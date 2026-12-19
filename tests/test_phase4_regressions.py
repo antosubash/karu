@@ -300,30 +300,12 @@ async def test_once_prop_expiry_uses_karu_controllable_clock() -> None:
 
 
 def test_mime_registries_are_immutable_mapping_proxies() -> None:
-    import importlib.util
+    from karu.vite import assets as vite_assets
 
-    def _load_mime_types(path: Path) -> Any:
-        spec = importlib.util.spec_from_file_location(f"mime_check_{path.parent.parent.name}", path)
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod._MIME_TYPES
-
-    starter_mimes = _load_mime_types(REPO_ROOT / "starter" / "app" / "handlers" / "welcome.py")
-    template_mimes = _load_mime_types(
-        REPO_ROOT
-        / "packages"
-        / "karu"
-        / "src"
-        / "karu"
-        / "_starter_template"
-        / "app"
-        / "handlers"
-        / "welcome.py"
-    )
     assets_mimes: Any = view_assets._EXPLICIT_MIME_TYPES
+    vite_mimes: Any = vite_assets._MIME_TYPES
 
-    for registry in (assets_mimes, starter_mimes, template_mimes):
+    for registry in (assets_mimes, vite_mimes):
         assert isinstance(registry, MappingProxyType)
         with pytest.raises(TypeError):
             registry[".evil"] = "text/plain"

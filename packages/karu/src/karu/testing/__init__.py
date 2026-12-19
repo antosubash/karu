@@ -4,6 +4,8 @@ from karu.testing.asgi import ASGIResult, call_asgi, run_lifespan
 from karu.testing.client import TestClient, fake_file, fake_image
 from karu.testing.command import CommandResult, CommandTester
 from karu.testing.event import EventFake
+from karu.testing.httpclient import HttpFake
+from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
 from karu.testing.web import TestResponse
@@ -13,6 +15,8 @@ __all__ = [
     "CommandResult",
     "CommandTester",
     "EventFake",
+    "HttpFake",
+    "ProcessFake",
     "QueueFake",
     "RefreshDatabase",
     "TestClient",

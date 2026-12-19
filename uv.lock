@@ -1002,7 +1002,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "karu" },
+    { name = "karu", extra = ["postgres", "sqlite"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1017,7 +1017,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "karu", editable = "packages/karu" },
+    { name = "karu", extras = ["postgres", "sqlite"], editable = "packages/karu" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },
     { name = "pytest-cov", specifier = ">=6.0" },

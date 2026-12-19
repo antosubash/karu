@@ -1,0 +1,158 @@
+"""Raw-bytes HMAC-SHA256 URL signing and verification."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from collections.abc import Sequence
+from urllib.parse import unquote_to_bytes
+
+from karu._internal.errors import ExpiredSignatureError, InvalidSignatureError
+from karu._internal.protocols import Clock, EncrypterProtocol
+from karu.crypt.types import MissingKeyError
+from karu.date import now as date_now
+
+SIGNATURE_PARAM = "signature"
+EXPIRES_PARAM = "expires"
+SIGNED_URL_DOMAIN = "signed-url"
+
+_SIG_BYTES = b"signature"
+_EXP_BYTES = b"expires"
+
+__all__ = [
+    "EXPIRES_PARAM",
+    "SIGNATURE_PARAM",
+    "SIGNED_URL_DOMAIN",
+    "canonical_message",
+    "sign_bytes",
+    "verify",
+]
+
+
+def _split_raw_query(raw_query: bytes) -> list[tuple[bytes, bytes, bool]]:
+    """Split raw query bytes into (key, value, has_equals) without decoding."""
+    if not raw_query:
+        return []
+    pairs: list[tuple[bytes, bytes, bool]] = []
+    for chunk in raw_query.split(b"&"):
+        if not chunk:
+            continue
+        key, sep, val = chunk.partition(b"=")
+        pairs.append((key, val, bool(sep)))
+    return pairs
+
+
+def _format_pair(key: bytes, val: bytes, has_eq: bool) -> bytes:
+    return key + b"=" + val if has_eq else key
+
+
+def canonical_message(
+    raw_path: bytes,
+    raw_query: bytes,
+    *,
+    ignore: Sequence[str] = (),
+) -> bytes:
+    """Build canonical wire-byte message for HMAC signing (un-decoded path & query)."""
+    path = raw_path if raw_path else b"/"
+    ignore_keys = frozenset(item.encode("utf-8") for item in ignore)
+    kept: list[bytes] = []
+    for key, val, has_eq in _split_raw_query(raw_query):
+        if key == _SIG_BYTES or key in ignore_keys:
+            continue
+        kept.append(_format_pair(key, val, has_eq))
+    kept.sort()
+    if not kept:
+        return path
+    return path + b"?" + b"&".join(kept)
+
+
+def sign_bytes(
+    raw_path: bytes,
+    raw_query: bytes,
+    encrypter: EncrypterProtocol,
+    *,
+    ignore: Sequence[str] = (),
+) -> str:
+    """Compute hex HMAC-SHA256 signature over raw_path and raw_query using active sign key."""
+    keys = encrypter.sign_keys(domain=SIGNED_URL_DOMAIN)
+    if not keys:
+        raise MissingKeyError("No signing key available for signed URLs.")
+    message = canonical_message(raw_path, raw_query, ignore=ignore)
+    return hmac.new(keys[0], message, hashlib.sha256).hexdigest()
+
+
+def _parse_expires(raw_val: bytes) -> int:
+    try:
+        text = raw_val.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise InvalidSignatureError("Invalid expires parameter.") from exc
+    if not text or not text.isdigit():
+        raise InvalidSignatureError("Invalid expires parameter.")
+    return int(text)
+
+
+def verify(
+    raw_path: str | bytes,
+    raw_query: str | bytes,
+    *,
+    encrypter: EncrypterProtocol,
+    clock: Clock | None = None,
+    ignore: Sequence[str] = (),
+) -> None:
+    """Verify HMAC-SHA256 signature on exact raw ASGI path and query bytes.
+
+    Rejects missing/duplicate signature parameters, percent-encoded parameter
+    smuggling for signature/expires, duplicate expires parameters, invalid
+    MACs, and expired timestamps.
+    """
+    path_bytes = raw_path.encode("utf-8") if isinstance(raw_path, str) else raw_path
+    query_bytes = raw_query.encode("utf-8") if isinstance(raw_query, str) else raw_query
+    if not path_bytes:
+        path_bytes = b"/"
+
+    keys = encrypter.sign_keys(domain=SIGNED_URL_DOMAIN)
+    if not keys:
+        raise MissingKeyError("No signing key available for verifying signed URLs.")
+
+    pairs = _split_raw_query(query_bytes)
+    signatures: list[bytes] = []
+    expiries: list[bytes] = []
+
+    for key, val, has_eq in pairs:
+        decoded_key = unquote_to_bytes(key).lower()
+        if decoded_key == _SIG_BYTES:
+            if key != _SIG_BYTES or not has_eq:
+                raise InvalidSignatureError("Malformed signature parameter.")
+            signatures.append(val)
+        elif decoded_key == _EXP_BYTES:
+            if key != _EXP_BYTES or not has_eq:
+                raise InvalidSignatureError("Malformed expires parameter.")
+            expiries.append(val)
+
+    if len(signatures) == 0:
+        raise InvalidSignatureError("Missing URL signature.")
+    if len(signatures) > 1:
+        raise InvalidSignatureError("Duplicate signature parameter.")
+    if len(expiries) > 1:
+        raise InvalidSignatureError("Duplicate expires parameter.")
+
+    try:
+        provided_sig = signatures[0].decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise InvalidSignatureError("Invalid signature encoding.") from exc
+
+    message = canonical_message(path_bytes, query_bytes, ignore=ignore)
+    matched = False
+    for key in keys:
+        expected = hmac.new(key, message, hashlib.sha256).hexdigest()
+        if hmac.compare_digest(provided_sig, expected):
+            matched = True
+            break
+    if not matched:
+        raise InvalidSignatureError("Invalid signature.")
+
+    if expiries:
+        expires_ts = _parse_expires(expiries[0])
+        current_dt = clock.now() if clock is not None else date_now()
+        if int(current_dt.timestamp()) >= expires_ts:
+            raise ExpiredSignatureError("Signature has expired.")

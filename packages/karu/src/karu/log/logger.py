@@ -1,0 +1,230 @@
+"""Per-App structlog wrapped loggers and COW UnitScope logging helpers."""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import sys
+from collections.abc import Callable, MutableMapping, Sequence
+from pathlib import Path
+from typing import Any, TextIO
+
+import structlog
+
+from karu._internal.scope import (
+    current_unit,
+    drop_cow_attrs,
+    get_hidden_log_attrs,
+    get_log_attrs,
+    merge_cow_attrs,
+    set_hidden_log_attrs,
+    set_log_attrs,
+)
+from karu.config.models import LogConfig
+from karu.log.scrubber import scrub_processor
+
+type LogHandler = Callable[[Any], Any]
+
+_LEVEL_MAP: dict[str, int] = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "WARN": logging.WARNING,
+    "ERROR": logging.ERROR,
+    "CRITICAL": logging.CRITICAL,
+}
+
+__all__ = [
+    "LogHandler",
+    "attrs",
+    "create_logger",
+    "debug",
+    "error",
+    "exception",
+    "hidden",
+    "info",
+    "logger",
+    "value",
+    "warning",
+    "with_",
+    "with_hidden",
+    "without",
+    "without_hidden",
+    "wrap",
+]
+
+
+class _DiscardSink:
+    """No-op sink used by the discard/null channel."""
+
+    def msg(self, message: str) -> None:
+        return None
+
+    debug = info = warn = warning = err = error = fatal = exception = critical = msg
+
+
+class _DailyFileSink:
+    """Isolated TimedRotatingFileHandler sink without touching root logging."""
+
+    def __init__(self, path: Path, *, days: int = 14) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._handler = logging.handlers.TimedRotatingFileHandler(
+            filename=path,
+            when="midnight",
+            backupCount=days,
+            encoding="utf-8",
+        )
+        self._handler.setFormatter(logging.Formatter("%(message)s"))
+
+    def msg(self, message: str) -> None:
+        record = logging.LogRecord(
+            name="karu",
+            level=logging.INFO,
+            pathname="",
+            lineno=0,
+            msg=message,
+            args=(),
+            exc_info=None,
+        )
+        self._handler.emit(record)
+
+    def close(self) -> None:
+        self._handler.close()
+
+    debug = info = warn = warning = err = error = fatal = exception = critical = msg
+
+
+def _inject_scope_attrs(
+    wrapped: Any,
+    method_name: str,
+    event_dict: MutableMapping[str, Any],
+) -> MutableMapping[str, Any]:
+    for key, val in get_log_attrs():
+        event_dict.setdefault(key, val)
+    return event_dict
+
+
+def _build_sink(
+    config: LogConfig,
+    *,
+    stream: TextIO | None = None,
+    root: Path | None = None,
+) -> Any:
+    channel = config.channel.strip().lower()
+    if channel in ("discard", "null"):
+        return _DiscardSink()
+    if channel == "daily":
+        log_path = Path(config.path)
+        if not log_path.is_absolute() and root is not None:
+            log_path = root / log_path
+        return _DailyFileSink(log_path, days=config.days)
+    return structlog.PrintLogger(file=stream if stream is not None else sys.stderr)
+
+
+def create_logger(
+    config: LogConfig | None = None,
+    *,
+    env: str = "production",
+    stream: TextIO | None = None,
+    handlers: Sequence[LogHandler] = (),
+    root: Path | None = None,
+    extra_processors: Sequence[structlog.typing.Processor] = (),
+) -> Any:
+    """Create an isolated per-App logger via structlog.wrap_logger (no global config)."""
+    cfg = LogConfig() if config is None else config
+    min_level = _LEVEL_MAP.get(cfg.level.strip().upper(), logging.INFO)
+    renderer: structlog.typing.Processor = (
+        structlog.dev.ConsoleRenderer(colors=False)
+        if env.strip().lower() == "local"
+        else structlog.processors.JSONRenderer()
+    )
+    processors: list[structlog.typing.Processor] = [
+        _inject_scope_attrs,
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso", utc=True),
+        structlog.processors.StackInfoRenderer(),
+        structlog.processors.format_exc_info,
+        scrub_processor,
+        *extra_processors,
+        renderer,
+    ]
+    sink = _build_sink(cfg, stream=stream, root=root)
+    wrapped: Any = structlog.wrap_logger(
+        sink,
+        processors=processors,
+        wrapper_class=structlog.make_filtering_bound_logger(min_level),
+        cache_logger_on_first_use=False,
+    )
+    for handler in handlers:
+        wrapped = handler(wrapped)
+    return wrapped
+
+
+def wrap(target: Any, handler: LogHandler) -> Any:
+    """Wrap a logger instance through a custom LogHandler callback."""
+    return handler(target)
+
+
+def logger() -> Any:
+    """Return the active App logger, or a fresh local stderr logger when unscoped."""
+    unit = current_unit()
+    if unit is not None:
+        app_logger = getattr(unit.app, "logger", None)
+        if app_logger is not None:
+            return app_logger
+    return create_logger(LogConfig(channel="stderr"), env="local")
+
+
+def with_(**new_attrs: Any) -> None:
+    """Attach copy-on-write structured log attributes to the current context."""
+    set_log_attrs(merge_cow_attrs(get_log_attrs(), new_attrs))
+
+
+def without(*keys: str) -> None:
+    """Remove structured log attribute keys from the current context."""
+    set_log_attrs(drop_cow_attrs(get_log_attrs(), keys))
+
+
+def value(key: str, default: Any = None) -> Any:
+    """Return a single structured log attribute from the current context."""
+    return dict(get_log_attrs()).get(key, default)
+
+
+def attrs() -> dict[str, Any]:
+    """Return a shallow dict copy of the current context's structured log attributes."""
+    return dict(get_log_attrs())
+
+
+def with_hidden(**new_attrs: Any) -> None:
+    """Attach hidden (job-propagated, non-rendered) attributes to the current context."""
+    set_hidden_log_attrs(merge_cow_attrs(get_hidden_log_attrs(), new_attrs))
+
+
+def hidden() -> dict[str, Any]:
+    """Return a shallow dict copy of the current context's hidden log attributes."""
+    return dict(get_hidden_log_attrs())
+
+
+def without_hidden(*keys: str) -> None:
+    """Remove hidden attribute keys from the current context."""
+    set_hidden_log_attrs(drop_cow_attrs(get_hidden_log_attrs(), keys))
+
+
+def debug(event: str, **kw: Any) -> None:
+    logger().debug(event, **kw)
+
+
+def info(event: str, **kw: Any) -> None:
+    logger().info(event, **kw)
+
+
+def warning(event: str, **kw: Any) -> None:
+    logger().warning(event, **kw)
+
+
+def error(event: str, **kw: Any) -> None:
+    logger().error(event, **kw)
+
+
+def exception(event: str, **kw: Any) -> None:
+    logger().exception(event, **kw)

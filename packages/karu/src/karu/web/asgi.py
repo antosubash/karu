@@ -1,0 +1,94 @@
+"""Internal ASGI lifespan, request-ID, reporter/tracer, and hook execution helpers."""
+
+from __future__ import annotations
+
+import contextlib
+import inspect
+import re
+import secrets
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from starlette.datastructures import Headers
+
+from karu._internal.protocols import ErrorReporterProtocol, NoOpTracer, TelemetryTracer
+from karu.web.body import ASGIReceive
+from karu.web.request import LifecycleHook
+from karu.web.send import ASGISend
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+__all__ = [
+    "handle_lifespan",
+    "parse_content_length",
+    "resolve_reporter",
+    "resolve_request_id",
+    "resolve_tracer",
+    "run_hook",
+]
+
+
+def resolve_request_id(headers: Headers) -> str:
+    """Reuse a validated ASCII X-Request-Id or generate a 128-bit hex token."""
+    incoming = headers.get("x-request-id", "").strip()
+    return incoming if incoming and _REQUEST_ID_RE.match(incoming) else secrets.token_hex(16)
+
+
+def parse_content_length(headers: Headers) -> int | None:
+    """Parse a non-negative integer Content-Length header if present."""
+    raw = headers.get("content-length", "").strip()
+    return int(raw) if raw and raw.isdigit() else None
+
+
+def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:
+    reporter = getattr(app, "error_reporter", None)
+    return reporter if isinstance(reporter, ErrorReporterProtocol) else None
+
+
+def resolve_tracer(app: Any) -> TelemetryTracer:
+    tracer = getattr(app, "tracer", None)
+    return tracer if isinstance(tracer, TelemetryTracer) else NoOpTracer()
+
+
+async def run_hook(
+    fn: LifecycleHook,
+    reporter: ErrorReporterProtocol | None,
+    phase: str,
+) -> None:
+    """Invoke a sync or async lifecycle hook, reporting exceptions without raising."""
+    try:
+        result = fn()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as exc:
+        if reporter is not None:
+            with contextlib.suppress(Exception):
+                await reporter.report(exc, phase=phase)
+
+
+async def handle_lifespan(
+    receive: ASGIReceive,
+    send: ASGISend,
+    startup: Callable[[], Awaitable[None]] | None,
+    shutdown: Callable[[], Awaitable[None]] | None,
+) -> None:
+    """Handle ASGI lifespan.startup and lifespan.shutdown protocol messages."""
+    while True:
+        msg_type = (await receive()).get("type")
+        if msg_type == "lifespan.startup":
+            try:
+                if startup is not None:
+                    await startup()
+            except Exception as exc:
+                await send({"type": "lifespan.startup.failed", "message": str(exc)})
+                return
+            await send({"type": "lifespan.startup.complete"})
+        elif msg_type == "lifespan.shutdown":
+            try:
+                if shutdown is not None:
+                    await shutdown()
+            except Exception as exc:
+                await send({"type": "lifespan.shutdown.failed", "message": str(exc)})
+                return
+            await send({"type": "lifespan.shutdown.complete"})
+            return

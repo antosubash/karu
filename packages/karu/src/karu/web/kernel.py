@@ -1,0 +1,270 @@
+"""Pure ASGI 3.0 HTTP kernel owning lifespan, proxy resolution, UnitScope, and streaming."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from starlette.datastructures import Headers
+
+from karu._internal.errors import MethodNotAllowedError, NotFoundError, RequestTimeoutError
+from karu._internal.protocols import ErrorReporterProtocol
+from karu._internal.routepattern import normalize_uri
+from karu._internal.scope import (
+    UnitScope,
+    create_background_context,
+    enter_unit,
+    get_log_attrs,
+    merge_cow_attrs,
+    set_log_attrs,
+    snapshot_for_finish,
+)
+from karu.middleware.base import MiddlewareStacks, compose
+from karu.routing.matcher import CompiledRoute, CompiledRouter
+from karu.web.asgi import (
+    handle_lifespan,
+    parse_content_length,
+    resolve_reporter,
+    resolve_request_id,
+    resolve_tracer,
+    run_hook,
+)
+from karu.web.body import ASGIReceive, BoundedReceive
+from karu.web.errors import Errors, handle_error
+from karu.web.proxy import Proxies, parse_proxies
+from karu.web.request import Request
+from karu.web.response import Response, no_content, text
+from karu.web.send import ASGISend, send_buffered, send_file, send_stream
+
+__all__ = ["Kernel"]
+
+
+class Kernel:
+    """Pure ASGI 3.0 HTTP kernel with zero Starlette middleware or router coupling."""
+
+    def __init__(
+        self,
+        app: Any,
+        router: CompiledRouter,
+        middleware: MiddlewareStacks,
+        *,
+        proxies: Proxies | None = None,
+        errors: Errors | None = None,
+        health_path: str | None = "/up",
+        lifespan_startup: Callable[[], Awaitable[None]] | None = None,
+        lifespan_shutdown: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        self._app = app
+        self._router = router
+        self._middleware = middleware
+        cfg = getattr(app, "config", None)
+        if proxies is not None:
+            self._proxies = proxies
+        elif cfg is not None:
+            self._proxies = parse_proxies(*cfg.server.trusted_proxies)
+        else:
+            self._proxies = parse_proxies("*")
+        self._errors = errors
+        self._health_path = normalize_uri(health_path) if health_path else None
+        self._lifespan_startup = lifespan_startup
+        self._lifespan_shutdown = lifespan_shutdown
+
+    def _limits_and_env(self) -> tuple[int, int, float, bool, str]:
+        cfg = getattr(self._app, "config", None)
+        if cfg is None:
+            return (10 * 1024 * 1024, 50 * 1024 * 1024, 60.0, False, "production")
+        return (
+            cfg.server.max_body_bytes,
+            cfg.server.max_upload_bytes,
+            cfg.server.body_timeout,
+            bool(cfg.app.debug),
+            str(cfg.app.env),
+        )
+
+    def _stack_for(self, route: CompiledRoute) -> tuple[Any, ...]:
+        base = self._middleware.for_name(route.stack).without(route.without_middleware)
+        return (*base, *route.middleware) if route.middleware else base
+
+    async def _dispatch_route(self, r: Request) -> Response:
+        match = self._router.match(r.method, r.path, r.hostname)
+        if match.kind == "options":
+            return no_content(headers={"Allow": ", ".join(match.allow)}).with_status(200)
+        if match.kind == "method_not_allowed":
+            raise MethodNotAllowedError(match.allow)
+        if match.kind == "fallback":
+            fallback = self._router.fallback_handler
+            if fallback is not None:
+                return await fallback(r)
+            raise NotFoundError()
+        if match.kind == "not_found" or match.route is None:
+            raise NotFoundError()
+
+        route = match.route
+        r.set_route_info(
+            name=route.name,
+            pattern=route.pattern.raw,
+            path_params=match.params,
+            limits=route.limits,
+            json_only=route.json_only,
+        )
+        chain = compose(self._stack_for(route), route.handler)
+        if route.timeout is not None and route.timeout > 0:
+            try:
+                return await asyncio.wait_for(chain(r), timeout=route.timeout)
+            except TimeoutError as exc:
+                raise RequestTimeoutError("Request handler timed out.") from exc
+        return await chain(r)
+
+    def _log_access(self, env: str, req: Request, status: int, ms: float, rid: str) -> None:
+        app_logger = getattr(self._app, "logger", None)
+        if app_logger is None:
+            return
+        log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
+        with contextlib.suppress(Exception):
+            log_fn(
+                "http.request",
+                method=req.method,
+                path=req.path,
+                status=status,
+                duration_ms=round(ms, 3),
+                request_id=rid,
+            )
+
+    async def _run_post_response(
+        self, r: Request, unit: UnitScope, reporter: ErrorReporterProtocol | None
+    ) -> None:
+        after_hooks = r.pop_after_response()
+        if after_hooks:
+            snap = snapshot_for_finish()
+            for fn in after_hooks:
+                await asyncio.create_task(run_hook(fn, reporter, "after_response"), context=snap)
+        bg_tasks = r.pop_background_tasks()
+        if bg_tasks:
+            bg_ctx = create_background_context(unit)
+            for fn in bg_tasks:
+                await asyncio.create_task(run_hook(fn, reporter, "background"), context=bg_ctx)
+
+    async def _emit(
+        self,
+        scope: dict[str, Any],
+        receive: ASGIReceive,
+        send: ASGISend,
+        resp: Response,
+        bounded: BoundedReceive,
+        unit: UnitScope,
+        reporter: ErrorReporterProtocol | None,
+        head_request: bool,
+    ) -> int:
+        stop_event: asyncio.Event | None = getattr(self._app, "stop_event", None)
+        if resp.stream_factory is not None:
+            client_gone = False
+            try:
+                status, client_gone = await send_stream(
+                    send,
+                    receive,
+                    resp,
+                    head_request=head_request,
+                    disconnect_event=bounded.disconnected,
+                    stop_event=stop_event,
+                )
+            finally:
+                if unit.finisher is not None:
+                    await unit.finisher.close(reporter)
+            return 499 if client_gone else status
+
+        if unit.finisher is not None:
+            await unit.finisher.close(reporter)
+        if resp.file_path is not None:
+            status = await send_file(scope, receive, send, resp)
+        else:
+            status = await send_buffered(send, resp, head_request=head_request)
+        return 499 if bounded.disconnected.is_set() else status
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: ASGIReceive,
+        send: ASGISend,
+    ) -> None:
+        scope_type = scope.get("type")
+        if scope_type == "lifespan":
+            await handle_lifespan(receive, send, self._lifespan_startup, self._lifespan_shutdown)
+            return
+        if scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1000})
+            return
+        if scope_type != "http":
+            return
+
+        method = str(scope.get("method", "GET")).upper()
+        path = normalize_uri(str(scope.get("path", "/")))
+        if (
+            self._health_path is not None
+            and method in ("GET", "HEAD")
+            and path == self._health_path
+        ):
+            await send_buffered(send, text("ok", status=200), head_request=(method == "HEAD"))
+            return
+
+        started = time.perf_counter()
+        mutable_headers = Headers(raw=scope.get("headers", [])).mutablecopy()
+        client = scope.get("client")
+        ip, is_secure, host = self._proxies.apply(
+            str(client[0]) if client else "", str(scope.get("scheme", "http")), mutable_headers
+        )
+        headers = Headers(raw=mutable_headers.raw)
+        request_id = resolve_request_id(headers)
+
+        max_body, max_upload, body_timeout, debug, env = self._limits_and_env()
+        ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        bounded = BoundedReceive(
+            receive,
+            max_bytes=max_upload if ctype == "multipart/form-data" else max_body,
+            body_timeout=body_timeout,
+            content_length=parse_content_length(headers),
+        )
+        req = Request(
+            scope,
+            bounded,
+            headers=headers,
+            ip=ip,
+            is_secure=is_secure,
+            host=host,
+            app=self._app,
+            path=path,
+        )
+        reporter = resolve_reporter(self._app)
+        tracer = resolve_tracer(self._app)
+        status = 500
+        duration_ms = 0.0
+
+        async with enter_unit(self._app, request=req, reporter=reporter) as unit:
+            set_log_attrs(
+                merge_cow_attrs(
+                    get_log_attrs(),
+                    {"request_id": request_id, "method": req.method, "path": req.path},
+                )
+            )
+            async with tracer.start_span(
+                "http.request", {"http.method": req.method, "http.route": req.path}
+            ) as span:
+                try:
+                    bounded.check_content_length()
+                    pipeline = compose(self._middleware.global_.items(), self._dispatch_route)
+                    resp = await pipeline(req)
+                except Exception as exc:
+                    span.record_exception(exc)
+                    resp = await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
+                if "x-request-id" not in resp.headers:
+                    resp = resp.with_header("X-Request-Id", request_id)
+                status = await self._emit(
+                    scope, receive, send, resp, bounded, unit, reporter, req.method == "HEAD"
+                )
+                duration_ms = (time.perf_counter() - started) * 1000.0
+                span.set_attribute("http.status_code", status)
+                await self._run_post_response(req, unit, reporter)
+
+        self._log_access(env, req, status, duration_ms, request_id)

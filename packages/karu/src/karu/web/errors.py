@@ -1,0 +1,187 @@
+"""Error configuration, JSON/HTML error rendering, and secret-scrubbed debug pages."""
+
+from __future__ import annotations
+
+import html
+import inspect
+import traceback
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from karu._internal.errors import HttpError, ValidationError
+from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key
+from karu.web.request import Request
+from karu.web.response import Response
+from karu.web.response import html as html_response
+from karu.web.response import json as json_response
+
+type ErrorReportHook = Callable[[BaseException, Request], Awaitable[Any] | Any]
+type ErrorRenderHook = Callable[
+    [Request, BaseException], Awaitable[Response | None] | Response | None
+]
+
+SECRET_HEADERS: frozenset[str] = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-csrf-token",
+    }
+)
+
+__all__ = [
+    "SECRET_HEADERS",
+    "Errors",
+    "handle_error",
+    "render_error",
+    "scrub_headers",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Errors:
+    """Application-level HTTP error reporting and rendering customization."""
+
+    ignore: tuple[type[BaseException], ...] = ()
+    report: ErrorReportHook | None = None
+    render: ErrorRenderHook | None = None
+
+
+def scrub_headers(headers: Any) -> list[tuple[str, str]]:
+    """Return header (name, value) pairs with sensitive values replaced by [REDACTED]."""
+    scrubbed: list[tuple[str, str]] = []
+    for key, val in headers.items():
+        lowered = str(key).lower()
+        if lowered in SECRET_HEADERS or is_secret_key(lowered) or is_refused_secret(val):
+            scrubbed.append((str(key), REDACTED))
+        else:
+            scrubbed.append((str(key), str(val)))
+    return scrubbed
+
+
+def _scrub_secret_text(text: str, headers: Any) -> str:
+    cleaned = text
+    for key, val in headers.items():
+        lowered = str(key).lower()
+        if (lowered in SECRET_HEADERS or is_secret_key(lowered)) and val:
+            cleaned = cleaned.replace(str(val), REDACTED)
+    return cleaned
+
+
+def _render_prod_html(status: int, detail: str) -> Response:
+    safe_detail = html.escape(detail, quote=True)
+    body = (
+        "<!doctype html>"
+        '<html lang="en"><head><meta charset="utf-8">'
+        f"<title>{status} — {safe_detail}</title></head>"
+        f"<body><h1>{status}</h1><p>{safe_detail}</p></body></html>"
+    )
+    return html_response(body, status=status)
+
+
+def _render_debug_html(
+    r: Request,
+    exc: BaseException,
+    status: int,
+    detail: str,
+) -> Response:
+    exc_name = html.escape(type(exc).__name__, quote=True)
+    raw_msg = _scrub_secret_text(str(exc), r.headers)
+    safe_msg = html.escape(raw_msg, quote=True)
+    safe_detail = html.escape(detail, quote=True)
+    safe_method = html.escape(r.method, quote=True)
+    safe_path = html.escape(r.path, quote=True)
+    raw_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    safe_tb = html.escape(_scrub_secret_text(raw_tb, r.headers), quote=True)
+
+    header_rows = "".join(
+        f"<tr><th>{html.escape(k, quote=True)}</th><td>{html.escape(v, quote=True)}</td></tr>"
+        for k, v in scrub_headers(r.headers)
+    )
+    body = (
+        "<!doctype html>"
+        '<html lang="en"><head><meta charset="utf-8">'
+        f"<title>{status} {exc_name}</title></head><body>"
+        f"<h1>{status} — {exc_name}</h1>"
+        f"<p>{safe_msg or safe_detail}</p>"
+        f"<p><strong>Request:</strong> {safe_method} {safe_path}</p>"
+        f"<pre>{safe_tb}</pre>"
+        f"<h2>Headers</h2><table>{header_rows}</table>"
+        "</body></html>"
+    )
+    return html_response(body, status=status)
+
+
+def render_error(
+    r: Request,
+    exc: BaseException,
+    *,
+    debug: bool = False,
+    errors_cfg: Errors | None = None,
+) -> Response:
+    """Render an exception into a JSON or HTML Response without leaking secrets."""
+    del errors_cfg
+    if isinstance(exc, HttpError):
+        status = exc.status_code
+        detail = exc.detail
+        headers = exc.headers
+    else:
+        status = 500
+        detail = "Internal Server Error"
+        headers = {}
+
+    if r.expects_json():
+        if isinstance(exc, ValidationError):
+            return json_response(
+                {"message": exc.detail, "errors": exc.errors},
+                status=status,
+                headers=headers,
+            )
+        payload: dict[str, Any] = {"message": detail}
+        if debug and not isinstance(exc, HttpError):
+            payload["exception"] = type(exc).__name__
+            payload["message"] = _scrub_secret_text(str(exc), r.headers) or detail
+        return json_response(payload, status=status, headers=headers)
+
+    if debug:
+        resp = _render_debug_html(r, exc, status, detail)
+    else:
+        resp = _render_prod_html(status, detail)
+    for k, v in headers.items():
+        resp = resp.with_header(k, v)
+    return resp
+
+
+async def handle_error(
+    r: Request,
+    exc: BaseException,
+    *,
+    debug: bool = False,
+    errors_cfg: Errors | None = None,
+) -> Response:
+    """Invoke optional ignore/report/render hooks before falling back to render_error."""
+    should_ignore = errors_cfg is not None and isinstance(exc, errors_cfg.ignore)
+    should_report = not should_ignore and (not isinstance(exc, HttpError) or exc.status_code >= 500)
+
+    if should_report:
+        if errors_cfg is not None and errors_cfg.report is not None:
+            try:
+                res = errors_cfg.report(exc, r)
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as report_exc:
+                await r.report(report_exc, phase="errors.report")
+        else:
+            await r.report(exc, phase="http", method=r.method, path=r.path)
+
+    if errors_cfg is not None and errors_cfg.render is not None:
+        rendered = errors_cfg.render(r, exc)
+        if inspect.isawaitable(rendered):
+            rendered = await rendered
+        if isinstance(rendered, Response):
+            return rendered
+
+    return render_error(r, exc, debug=debug, errors_cfg=errors_cfg)

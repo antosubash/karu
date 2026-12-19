@@ -497,3 +497,48 @@ def test_dx025_and_dx015_schedule_tasks_and_hint(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(builtins, "__import__", _block_croniter)
     with pytest.raises(RuntimeError, match='uv add "karu\\[schedule\\]"'):
         require_croniter()
+
+
+# ---------------------------------------------------------------------------
+# DX-028: TestClient.inertia_headers() includes active X-Inertia-Version
+# ---------------------------------------------------------------------------
+
+
+def test_dx028_test_client_inertia_headers_includes_version() -> None:
+    opts = Options(inertia_version=lambda: "abc123")
+    client = TestClient(opts)
+    headers = client.inertia_headers({"Accept": "application/json"})
+    assert headers == {
+        "X-Inertia": "true",
+        "X-Inertia-Version": "abc123",
+        "Accept": "application/json",
+    }
+
+
+# ---------------------------------------------------------------------------
+# DX-029: Strip Pydantic "Value error, " / "Assertion failed, " prefixes
+# ---------------------------------------------------------------------------
+
+
+def test_dx029_extract_pydantic_errors_strips_value_error_prefix() -> None:
+    from pydantic import BaseModel, ValidationError, field_validator
+
+    from karu.validation._format import extract_pydantic_errors
+
+    class _EmailForm(BaseModel):
+        email: str
+
+        @field_validator("email")
+        @classmethod
+        def check_email(cls, v: str) -> str:
+            if "@" not in v:
+                raise ValueError("Please enter a valid email address.")
+            return v
+
+    try:
+        _EmailForm(email="not-an-email")
+    except ValidationError as exc:
+        errors, _ = extract_pydantic_errors(exc, _EmailForm)
+        assert errors["email"] == ["Please enter a valid email address."]
+    else:
+        raise AssertionError("Expected ValidationError")

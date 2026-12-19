@@ -249,3 +249,13 @@ class TestClient:
         self, validate_only: str | Sequence[str] | None = None
     ) -> PrecognitionClient:
         return PrecognitionClient(self, validate_only)
+
+    def inertia_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        """Return Inertia request headers matching the app's current asset version."""
+        headers: dict[str, str] = {"X-Inertia": "true"}
+        version = self._app.inertia.version()
+        if version:
+            headers["X-Inertia-Version"] = version
+        if extra:
+            headers.update(extra)
+        return headers

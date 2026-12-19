@@ -73,10 +73,15 @@ def extract_pydantic_errors(
             continue
         path = format_loc(raw_loc)
         failed_paths.add(path)
+        raw_msg = str(err.get("msg", "Invalid value."))
+        for prefix in ("Value error, ", "Assertion failed, "):
+            if raw_msg.startswith(prefix):
+                raw_msg = raw_msg[len(prefix) :]
+                break
         msg = _apply_overrides(
             path,
             str(err.get("type", "")),
-            str(err.get("msg", "Invalid value.")),
+            raw_msg,
             messages,
             labels,
         )

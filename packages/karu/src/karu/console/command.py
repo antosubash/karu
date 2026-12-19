@@ -13,7 +13,7 @@ type InputFn = Callable[[str], str]
 type ChoicesFn = Callable[[str], Sequence[str]]
 type SearchFn = Callable[[str, ChoicesFn], str]
 
-__all__ = ["ChoicesFn", "Command", "ConsoleContext", "InputFn", "SearchFn"]
+__all__ = ["ChoicesFn", "Command", "ConsoleContext", "InputFn", "Isolation", "SearchFn"]
 
 _TRUE_ANSWERS = frozenset({"y", "yes", "true", "1"})
 _FALSE_ANSWERS = frozenset({"n", "no", "false", "0"})
@@ -27,6 +27,15 @@ class Command(Protocol):
     description: str
 
     async def handle(self, c: ConsoleContext) -> int: ...
+
+
+@runtime_checkable
+class Isolation(Protocol):
+    """Optional contract configuring distributed lock behavior for --isolated commands."""
+
+    def isolation_lock_name(self, c: ConsoleContext) -> str: ...
+
+    def isolation_expires_after(self) -> float: ...
 
 
 @dataclass(slots=True)

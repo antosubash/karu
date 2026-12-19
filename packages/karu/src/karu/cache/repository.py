@@ -1,0 +1,204 @@
+"""High-level cache Repository with remember, single-flight SWR flexible(), and locks."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from karu._internal.protocols import Clock
+from karu.cache.lock import AtomicLock
+from karu.cache.store import Envelope, now_ts
+
+__all__ = ["FactoryFn", "Repository"]
+
+_MISS: Any = object()
+_logger = logging.getLogger("karu.cache")
+
+type FactoryFn[T] = Callable[[], Awaitable[T] | T]
+
+
+async def _invoke_factory(factory: FactoryFn[Any]) -> Any:
+    result = factory()
+    return await result if inspect.isawaitable(result) else result
+
+
+class Repository:
+    """High-level cache repository with remember, single-flight flexible SWR, and locks."""
+
+    def __init__(
+        self,
+        store: Any,
+        *,
+        manager: Any = None,
+        default_ttl: float | None = None,
+        clock: Clock | None = None,
+    ) -> None:
+        self._store = store
+        self._manager = manager
+        self._default_ttl = default_ttl
+        self._clock = clock
+        self._inflight: dict[str, asyncio.Future[Any]] = {}
+        self._refresh_tasks: set[asyncio.Task[Any]] = set()
+
+    @property
+    def store(self) -> Any:
+        return self._store
+
+    def _ttl(self, ttl: float | None) -> float | None:
+        return self._default_ttl if ttl is None else ttl
+
+    async def get(self, key: str, default: Any = None) -> Any:
+        value = await self._store.get(key, _MISS)
+        return default if value is _MISS else value
+
+    async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        result: dict[str, Any] = await self._store.many(list(keys))
+        return result
+
+    async def pull(self, key: str, default: Any = None) -> Any:
+        value = await self.get(key, _MISS)
+        if value is _MISS:
+            return default
+        await self._store.forget(key)
+        return value
+
+    async def has(self, key: str) -> bool:
+        return await self.get(key, _MISS) is not _MISS
+
+    async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        return bool(await self._store.put(key, value, self._ttl(ttl)))
+
+    async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
+        return bool(await self._store.put_many(values, self._ttl(ttl)))
+
+    async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        return bool(await self._store.add(key, value, self._ttl(ttl)))
+
+    async def compare_and_swap(
+        self, key: str, expected: Any, new_value: Any, ttl: float | None = None
+    ) -> bool:
+        return bool(await self._store.compare_and_swap(key, expected, new_value, self._ttl(ttl)))
+
+    async def touch(self, key: str, ttl: float | None) -> bool:
+        return bool(await self._store.touch(key, ttl))
+
+    async def increment(self, key: str, amount: int | float = 1) -> int | float:
+        result: int | float = await self._store.increment(key, amount)
+        return result
+
+    async def decrement(self, key: str, amount: int | float = 1) -> int | float:
+        result: int | float = await self._store.decrement(key, amount)
+        return result
+
+    async def forget(self, key: str) -> bool:
+        return bool(await self._store.forget(key))
+
+    async def flush(self) -> int:
+        return int(await self._store.flush())
+
+    async def prune(self) -> int:
+        prune_fn = getattr(self._store, "prune", None)
+        return 0 if prune_fn is None else int(await prune_fn())
+
+    async def remember(self, key: str, ttl: float | None, factory: FactoryFn[Any]) -> Any:
+        existing = await self.get(key, _MISS)
+        if existing is not _MISS:
+            return existing
+        value = await _invoke_factory(factory)
+        await self._store.put(key, value, ttl)
+        return value
+
+    async def remember_forever(self, key: str, factory: FactoryFn[Any]) -> Any:
+        return await self.remember(key, None, factory)
+
+    async def _read_envelope(self, key: str) -> Envelope | None:
+        get_env = getattr(self._store, "get_envelope", None)
+        if callable(get_env):
+            env: Envelope | None = await get_env(key)
+            return env
+        value = await self._store.get(key, _MISS)
+        return None if value is _MISS else Envelope(value=value)
+
+    async def _write_flexible(
+        self, key: str, value: Any, fresh_ttl: float, stale_ttl: float
+    ) -> None:
+        now = now_ts(self._clock)
+        fresh = max(0.0, float(fresh_ttl))
+        stale = max(0.0, float(stale_ttl))
+        env = Envelope(value=value, expires_at=now + fresh, stale_at=now + fresh + stale)
+        put_env = getattr(self._store, "put_envelope", None)
+        if callable(put_env):
+            await put_env(key, env, fresh + stale)
+        else:
+            await self._store.put(key, value, fresh + stale)
+
+    async def _compute_single_flight(
+        self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
+    ) -> Any:
+        existing = self._inflight.get(key)
+        if existing is not None:
+            return await asyncio.shield(existing)
+        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._inflight[key] = fut
+        try:
+            value = await _invoke_factory(factory)
+            await self._write_flexible(key, value, fresh_ttl, stale_ttl)
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+                fut.exception()
+            raise
+        else:
+            if not fut.done():
+                fut.set_result(value)
+            return value
+        finally:
+            self._inflight.pop(key, None)
+
+    def _schedule_refresh(
+        self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
+    ) -> None:
+        if key in self._inflight:
+            return
+
+        async def _refresh() -> None:
+            try:
+                await self._compute_single_flight(key, fresh_ttl, stale_ttl, factory)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                _logger.exception("Background cache refresh failed for key %r.", key)
+
+        task = asyncio.create_task(_refresh())
+        self._refresh_tasks.add(task)
+        task.add_done_callback(self._refresh_tasks.discard)
+
+    async def flexible(
+        self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
+    ) -> Any:
+        """Serve fresh entries, SWR-refresh stale entries, and coalesce misses."""
+        env = await self._read_envelope(key)
+        now = now_ts(self._clock)
+        if env is not None and not env.is_expired(now):
+            if env.is_stale(now):
+                self._schedule_refresh(key, fresh_ttl, stale_ttl, factory)
+            return env.value
+        return await self._compute_single_flight(key, fresh_ttl, stale_ttl, factory)
+
+    def lock(self, name: str, seconds: float = 10.0, owner: str | None = None) -> AtomicLock:
+        return AtomicLock(self._store, name, seconds=seconds, owner=owner)
+
+    def restore_lock(self, name: str, owner: str, seconds: float = 10.0) -> AtomicLock:
+        return AtomicLock(self._store, name, seconds=seconds, owner=owner)
+
+    async def force_release_lock(self, name: str) -> None:
+        await self._store.force_release_lock(name)
+
+    async def close(self) -> None:
+        if self._refresh_tasks:
+            tasks = tuple(self._refresh_tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._refresh_tasks.clear()

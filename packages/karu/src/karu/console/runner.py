@@ -13,24 +13,64 @@ from rich.console import Console as RichConsole
 from karu import __version__
 from karu._internal.scope import enter_unit
 from karu.console.builtin import default_commands, standalone_commands
-from karu.console.command import Command, ConsoleContext, InputFn, SearchFn
+from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
 __all__ = ["Console"]
 
+_DEFAULT_ISOLATION_TTL = 3600.0
 
-def _split_common_flags(argv: Sequence[str]) -> tuple[tuple[str, ...], bool, bool]:
+
+def _split_common_flags(
+    argv: Sequence[str],
+) -> tuple[tuple[str, ...], bool, bool, int | None]:
     remaining: list[str] = []
     force = False
     show = False
+    isolated_code: int | None = None
     for arg in argv:
         if arg == "--force":
             force = True
         elif arg == "--show":
             show = True
             remaining.append(arg)
+        elif arg == "--isolated":
+            isolated_code = 0
+        elif arg.startswith("--isolated="):
+            raw_code = arg.split("=", 1)[1]
+            try:
+                isolated_code = int(raw_code)
+            except ValueError as exc:
+                raise ValueError(f"Invalid --isolated exit code: {raw_code!r}.") from exc
         else:
             remaining.append(arg)
-    return tuple(remaining), force, show
+    return tuple(remaining), force, show, isolated_code
+
+
+async def _run_command(
+    command: Command,
+    ctx: ConsoleContext,
+    isolated_code: int | None,
+) -> int:
+    if isolated_code is None:
+        return int(await command.handle(ctx))
+    cache = getattr(ctx.app, "cache", None) if ctx.app is not None else None
+    if cache is None:
+        ctx.error("--isolated requires a cache manager on the application.")
+        return 1
+    if isinstance(command, Isolation):
+        lock_name = command.isolation_lock_name(ctx)
+        ttl = command.isolation_expires_after()
+    else:
+        lock_name = f"console:{command.name}"
+        ttl = _DEFAULT_ISOLATION_TTL
+    lock = cache.lock(lock_name, seconds=ttl)
+    if not await lock.acquire():
+        ctx.warning(f"Command '{command.name}' is already running (lock '{lock_name}').")
+        return isolated_code
+    try:
+        return int(await command.handle(ctx))
+    finally:
+        await lock.release()
 
 
 class Console:
@@ -81,25 +121,32 @@ class Console:
         *,
         enter_app: bool = True,
     ) -> int:
-        args = tuple(sys.argv[1:] if argv is None else argv)
-        if not args:
-            args = ("list",)
-        if args[0] in ("--version", "-V"):
+        raw_args = tuple(sys.argv[1:] if argv is None else argv)
+        if not raw_args:
+            raw_args = ("list",)
+        if raw_args[0] in ("--version", "-V"):
             self._console.print(f"karu {__version__}", markup=False)
             return 0
 
+        try:
+            args, force, show, isolated_code = _split_common_flags(raw_args)
+        except ValueError as exc:
+            self._console.print(f"[red]ERROR[/red] {exc}")
+            return 1
+
+        if not args:
+            args = ("list",)
         cmd_name = args[0]
         command = self.commands.get(cmd_name)
         if command is None:
             self._console.print(f"[red]ERROR[/red] Unknown command: {cmd_name}")
             return 1
 
-        rest, force, show = _split_common_flags(args[1:])
         ctx = ConsoleContext(
             app=self._app,
             console=self._console,
-            args=rest,
-            options={"show": show},
+            args=args[1:],
+            options={"show": show, "isolated": isolated_code is not None},
             commands=self.commands,
             input_fn=self._input_fn,
             search_fn=self._search_fn,
@@ -108,14 +155,14 @@ class Console:
         )
 
         if self._app is None:
-            return int(await command.handle(ctx))
+            return await _run_command(command, ctx, isolated_code)
 
         if cmd_name == "serve" or not enter_app:
             async with enter_unit(self._app):
-                return int(await command.handle(ctx))
+                return await _run_command(command, ctx, isolated_code)
 
         async with self._app, enter_unit(self._app):
-            return int(await command.handle(ctx))
+            return await _run_command(command, ctx, isolated_code)
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         try:

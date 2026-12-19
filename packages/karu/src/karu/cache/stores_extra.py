@@ -1,0 +1,157 @@
+"""Fallback and no-op cache stores: FailoverStore and DiscardStore."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from karu.cache.store import Envelope
+from karu.db.errors import DBError
+
+__all__ = ["DiscardStore", "FailoverStore"]
+
+_logger = logging.getLogger("karu.cache")
+
+
+def _operational_errors() -> tuple[type[BaseException], ...]:
+    errors: list[type[BaseException]] = [OSError, TimeoutError, DBError]
+    try:
+        from redis.exceptions import RedisError
+
+        errors.append(RedisError)
+    except ImportError:
+        pass
+    return tuple(errors)
+
+
+class FailoverStore:
+    """Cache store that falls back to a secondary store on operational errors."""
+
+    def __init__(self, primary: Any, fallback: Any) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self._errors = _operational_errors()
+
+    async def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        try:
+            fn: Callable[..., Awaitable[Any]] = getattr(self._primary, name)
+            return await fn(*args, **kwargs)
+        except self._errors as exc:
+            _logger.warning("Cache primary %s failed (%s); using fallback.", name, exc)
+            fb: Callable[..., Awaitable[Any]] = getattr(self._fallback, name)
+            return await fb(*args, **kwargs)
+
+    async def get_envelope(self, key: str) -> Envelope | None:
+        result: Envelope | None = await self._call("get_envelope", key)
+        return result
+
+    async def get(self, key: str, default: Any = None) -> Any:
+        return await self._call("get", key, default)
+
+    async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        result: dict[str, Any] = await self._call("many", keys)
+        return result
+
+    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
+        return bool(await self._call("put_envelope", key, envelope, ttl))
+
+    async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        return bool(await self._call("put", key, value, ttl))
+
+    async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
+        return bool(await self._call("put_many", values, ttl))
+
+    async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        return bool(await self._call("add", key, value, ttl))
+
+    async def compare_and_swap(
+        self, key: str, expected: Any, new_value: Any, ttl: float | None = None
+    ) -> bool:
+        return bool(await self._call("compare_and_swap", key, expected, new_value, ttl))
+
+    async def touch(self, key: str, ttl: float | None) -> bool:
+        return bool(await self._call("touch", key, ttl))
+
+    async def increment(self, key: str, amount: int | float = 1) -> int | float:
+        result: int | float = await self._call("increment", key, amount)
+        return result
+
+    async def decrement(self, key: str, amount: int | float = 1) -> int | float:
+        result: int | float = await self._call("decrement", key, amount)
+        return result
+
+    async def forget(self, key: str) -> bool:
+        return bool(await self._call("forget", key))
+
+    async def flush(self) -> int:
+        return int(await self._call("flush"))
+
+    async def prune(self) -> int:
+        return int(await self._call("prune"))
+
+    async def acquire_lock(self, name: str, owner: str, ttl_seconds: float) -> bool:
+        return bool(await self._call("acquire_lock", name, owner, ttl_seconds))
+
+    async def release_lock(self, name: str, owner: str) -> bool:
+        return bool(await self._call("release_lock", name, owner))
+
+    async def force_release_lock(self, name: str) -> None:
+        await self._call("force_release_lock", name)
+
+
+class DiscardStore:
+    """No-op cache store that drops all writes and always misses reads."""
+
+    async def get_envelope(self, key: str) -> Envelope | None:
+        return None
+
+    async def get(self, key: str, default: Any = None) -> Any:
+        return default
+
+    async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        return dict.fromkeys(keys)
+
+    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
+        return True
+
+    async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        return True
+
+    async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
+        return True
+
+    async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        return True
+
+    async def compare_and_swap(
+        self, key: str, expected: Any, new_value: Any, ttl: float | None = None
+    ) -> bool:
+        return False
+
+    async def touch(self, key: str, ttl: float | None) -> bool:
+        return False
+
+    async def increment(self, key: str, amount: int | float = 1) -> int | float:
+        return amount
+
+    async def decrement(self, key: str, amount: int | float = 1) -> int | float:
+        return -amount
+
+    async def forget(self, key: str) -> bool:
+        return True
+
+    async def flush(self) -> int:
+        return 0
+
+    async def prune(self) -> int:
+        return 0
+
+    async def acquire_lock(self, name: str, owner: str, ttl_seconds: float) -> bool:
+        return True
+
+    async def release_lock(self, name: str, owner: str) -> bool:
+        return True
+
+    async def force_release_lock(self, name: str) -> None:
+        return None

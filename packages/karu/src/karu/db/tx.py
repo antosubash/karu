@@ -70,6 +70,7 @@ class TransactionScope:
         "conn",
         "db",
         "depth",
+        "statement_savepoints",
     )
 
     def __init__(
@@ -86,6 +87,7 @@ class TransactionScope:
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
         self.as_committed: bool = False
+        self.statement_savepoints: bool = False
 
     def check_owner(self) -> None:
         """Ensure only the owning asyncio.Task uses a savepoint-scoped transaction."""
@@ -120,6 +122,8 @@ class TransactionScope:
         self.depth -= 1
         if self.depth == 0:
             self.as_committed = True
+            return level_callbacks
+        if self.as_committed and self.depth == 1:
             return level_callbacks
         self._after_commit_stack[-1].extend(level_callbacks)
         return []
@@ -204,13 +208,16 @@ async def open_savepoint(
         await existing.notify_rollback()
         raise_mapped(exc, only_db=True)
     else:
+        flushed: list[AfterCommitFn] = []
         try:
             with existing.acquire_guard():
                 await savepoint.commit()
         finally:
-            existing.pop_commit()
+            flushed = existing.pop_commit()
             existing._owner_task = prev_owner
         await existing.notify_release()
+        if flushed:
+            await run_after_commit(flushed)
 
 
 @contextlib.asynccontextmanager

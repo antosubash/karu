@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -65,3 +65,5 @@ class Options:
     migrations: Sequence[Any] = ()
     schema_dump: str | None = None
     listeners: Sequence[Any] = ()
+    seeders: Sequence[Any] = ()
+    morphs: Mapping[str, type[Any]] = field(default_factory=dict)

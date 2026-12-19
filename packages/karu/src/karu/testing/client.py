@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -19,6 +19,8 @@ from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
 from karu.testing.command import CommandTester
+from karu.testing.refresh import RefreshDatabase
+from karu.testing.refresh import seed_once as _seed_once
 from karu.testing.web import TestResponse
 
 __all__ = ["TestClient"]
@@ -118,6 +120,26 @@ class TestClient:
 
     def command(self) -> CommandTester:
         return CommandTester(self._app)
+
+    def refresh_database(
+        self,
+        *,
+        seed: bool = False,
+        statement_savepoints: bool = True,
+    ) -> RefreshDatabase:
+        return RefreshDatabase(
+            self,
+            seed=seed,
+            statement_savepoints=statement_savepoints,
+        )
+
+    async def seed_once(
+        self,
+        *,
+        seeders: Sequence[Any] | None = None,
+        mute_events: bool = False,
+    ) -> list[str]:
+        return await _seed_once(self, seeders=seeders, mute_events=mute_events)
 
     async def __aenter__(self) -> Self:
         stack = AsyncExitStack()

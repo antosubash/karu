@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from typing import Any, Self, cast
 
@@ -15,6 +15,7 @@ from karu._boot import (
     register_and_validate_routes,
     validate_commands_and_services,
     validate_migrations_and_listeners,
+    validate_seeders_and_morphs,
 )
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
@@ -64,12 +65,7 @@ class _AppErrorReporter:
         if app_logger is None:
             return
         with contextlib.suppress(Exception):
-            app_logger.error(
-                "app.error",
-                error_type=type(exc).__name__,
-                error=str(exc),
-                **context,
-            )
+            app_logger.error("app.error", error_type=type(exc).__name__, error=str(exc), **context)
 
 
 class App:
@@ -108,6 +104,7 @@ class App:
         migrations, listeners, query_listeners = validate_migrations_and_listeners(
             opts, registrar, errors
         )
+        seeders, morphs = validate_seeders_and_morphs(opts, registrar, errors)
 
         log_handlers = (*registrar.log_handlers, *normalize_log_handlers(opts.log_handler))
         if opts.logger is not None:
@@ -116,10 +113,7 @@ class App:
                 app_logger = wrap(app_logger, handler)
         else:
             app_logger = create_logger(
-                self.config.log,
-                env=self.config.app.env,
-                handlers=log_handlers,
-                root=self.env.root,
+                self.config.log, env=self.config.app.env, handlers=log_handlers, root=self.env.root
             )
 
         encrypter: Encrypter | None = None
@@ -145,6 +139,8 @@ class App:
         self.error_reporter: _AppErrorReporter = _AppErrorReporter(self)
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations
+        self.seeders: tuple[Any, ...] = seeders
+        self.morphs: Mapping[str, type[Any]] = morphs
         self._query_listeners: tuple[Any, ...] = query_listeners
         self._db: Any = opts.db
         self._owns_db: bool = False
@@ -196,12 +192,13 @@ class App:
     def migrator(self) -> Any:
         from karu.migrate.migration import Migrator
 
-        return Migrator(
-            self.db,
-            self.migrations,
-            schema_dump=self.options.schema_dump,
-            clock=_AppClockProxy(self),
-        )
+        clk = _AppClockProxy(self)
+        return Migrator(self.db, self.migrations, schema_dump=self.options.schema_dump, clock=clk)
+
+    def seeder(self, *, mute_events: bool = False) -> Any:
+        from karu.seed.seeder import SeedRunner
+
+        return SeedRunner(self.db, self.seeders, mute_events=mute_events, events=self.events)
 
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""
@@ -263,12 +260,8 @@ class App:
 
     def scope(self, *, with_finish: bool = True) -> AbstractAsyncContextManager[UnitScope]:
         """Enter an isolated UnitScope bound to this App."""
-        return enter_unit(
-            self,
-            clock=self.clock,
-            with_finish=with_finish,
-            reporter=self.error_reporter,
-        )
+        rep = self.error_reporter
+        return enter_unit(self, clock=self.clock, with_finish=with_finish, reporter=rep)
 
     def background(self, fn: BackgroundFn) -> None:
         """Schedule post-commit background work tracked by this App."""

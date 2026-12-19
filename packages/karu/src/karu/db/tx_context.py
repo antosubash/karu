@@ -147,6 +147,9 @@ async def run_in_tx[T](
     start, err = time.perf_counter(), None
     try:
         with tx.acquire_guard():
+            if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
+                async with tx.conn.begin_nested():
+                    return await fn(tx.conn)
             return await fn(tx.conn)
     except BaseException as exc:
         err = str(exc)

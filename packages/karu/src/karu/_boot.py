@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Sequence
+from types import MappingProxyType
 from typing import Any
 
 from karu.config.models import Config, CORSConfig
@@ -26,6 +27,7 @@ __all__ = [
     "register_and_validate_routes",
     "validate_commands_and_services",
     "validate_migrations_and_listeners",
+    "validate_seeders_and_morphs",
 ]
 
 
@@ -244,3 +246,47 @@ def validate_migrations_and_listeners(
 
     query_listeners = (*registrar.query_listener_items, *options.query_listeners)
     return all_migrations, tuple(normalized_listeners), query_listeners
+
+
+def validate_seeders_and_morphs(
+    options: Options,
+    registrar: Registrar,
+    errors: list[Exception],
+) -> tuple[tuple[Any, ...], MappingProxyType[str, type[Any]]]:
+    all_seeders = (*registrar.seeder_items, *options.seeders)
+    seen_seeder_names: set[str] = set()
+    for item in all_seeders:
+        name = getattr(item, "name", "")
+        if not name or not isinstance(name, str):
+            errors.append(ValueError(f"Seeder {item!r} must define a non-empty string name."))
+        elif name in seen_seeder_names:
+            errors.append(ValueError(f"Duplicate seeder name: {name!r}."))
+        else:
+            seen_seeder_names.add(name)
+
+    morphs_map: dict[str, type[Any]] = {}
+    reverse_map: dict[type[Any], str] = {}
+    for alias, cls in (*registrar.morph_items.items(), *options.morphs.items()):
+        if not alias or not isinstance(alias, str):
+            errors.append(ValueError(f"Morph alias must be a non-empty string, got {alias!r}."))
+            continue
+        if not isinstance(cls, type):
+            errors.append(ValueError(f"Morph target for {alias!r} must be a class, got {cls!r}."))
+            continue
+        existing_cls = morphs_map.get(alias)
+        if existing_cls is not None and existing_cls is not cls:
+            errors.append(
+                ValueError(f"Conflicting morph alias {alias!r}: {existing_cls!r} vs {cls!r}.")
+            )
+            continue
+        existing_alias = reverse_map.get(cls)
+        if existing_alias is not None and existing_alias != alias:
+            errors.append(
+                ValueError(
+                    f"Conflicting morph aliases for {cls!r}: {existing_alias!r} vs {alias!r}."
+                )
+            )
+            continue
+        morphs_map[alias] = cls
+        reverse_map[cls] = alias
+    return all_seeders, MappingProxyType(morphs_map)

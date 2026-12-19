@@ -220,6 +220,7 @@ def default_commands() -> tuple[Command, ...]:
         MigrateStatusCommand,
         SchemaDumpCommand,
     )
+    from karu.seed.commands import DbSeedCommand
 
     return (
         *standalone_commands(),
@@ -230,4 +231,5 @@ def default_commands() -> tuple[Command, ...]:
         MigrateStatusCommand(),
         MakeMigrationCommand(),
         SchemaDumpCommand(),
+        DbSeedCommand(),
     )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from karu._internal.protocols import Package
@@ -29,6 +29,8 @@ class Registrar:
         self.command_items: list[Any] = []
         self.service_items: list[Any] = []
         self.migration_items: list[Any] = []
+        self.seeder_items: list[Any] = []
+        self.morph_items: dict[str, type[Any]] = {}
         self.listener_items: list[Any] = []
         self.query_listener_items: list[Any] = []
         self.log_handlers: list[LogHandler] = []
@@ -95,6 +97,19 @@ class Registrar:
 
     def migrations(self, *migs: Any) -> None:
         self.migration_items.extend(migs)
+
+    def seeders(self, *items: Any) -> None:
+        self.seeder_items.extend(items)
+
+    def morphs(self, mapping: Mapping[str, type[Any]]) -> None:
+        for alias, cls in mapping.items():
+            existing = self.morph_items.get(alias)
+            if existing is not None and existing is not cls:
+                self.problems.append(
+                    ValueError(f"Conflicting morph alias {alias!r}: {existing!r} vs {cls!r}.")
+                )
+            else:
+                self.morph_items[alias] = cls
 
     def listen(
         self,

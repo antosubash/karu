@@ -67,6 +67,12 @@ class DB:
         self._replica_idx = itertools.count()
         self._listeners: list[QueryListener] = list(listeners)
         self._observers: list[TransactionObserver] = list(observers)
+        self._karu_migrated: bool = False
+
+    def strip_replicas(self) -> DB:
+        """Drop read replicas so all reads route to the primary connection."""
+        self.read_engines = ()
+        return self
 
     def on_query(self, listener: QueryListener) -> None:
         self._listeners.append(listener)

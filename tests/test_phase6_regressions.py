@@ -213,12 +213,16 @@ async def test_local_disk_stream_cancellation_does_not_leak_fds(
     # Cancel get_stream while open_read_fd_safe is still running in a thread.
     started_open = threading.Event()
     release_open = threading.Event()
+    finished_open = threading.Event()
     real_open_read = stream_ops.open_read_fd_safe
 
     def _slow_open_read(root: Path, norm: str) -> int:
         started_open.set()
         release_open.wait(timeout=2.0)
-        return real_open_read(root, norm)
+        try:
+            return real_open_read(root, norm)
+        finally:
+            finished_open.set()
 
     monkeypatch.setattr(stream_ops, "open_read_fd_safe", _slow_open_read)
 
@@ -233,17 +237,23 @@ async def test_local_disk_stream_cancellation_does_not_leak_fds(
     release_open.set()
     with pytest.raises(asyncio.CancelledError):
         await read_task
+    await asyncio.to_thread(finished_open.wait, 2.0)
+    await asyncio.sleep(0.02)
     assert await _wait_for_fd_baseline(baseline) <= baseline
 
     # Cancel put_stream while open_temp_write_safe is still running in a thread.
     started_tmp = threading.Event()
     release_tmp = threading.Event()
+    finished_tmp = threading.Event()
     real_open_tmp = stream_ops.open_temp_write_safe
 
     def _slow_open_tmp(root: Path, norm: str) -> tuple[int, str, int, str]:
         started_tmp.set()
         release_tmp.wait(timeout=2.0)
-        return real_open_tmp(root, norm)
+        try:
+            return real_open_tmp(root, norm)
+        finally:
+            finished_tmp.set()
 
     monkeypatch.setattr(stream_ops, "open_temp_write_safe", _slow_open_tmp)
 
@@ -258,7 +268,14 @@ async def test_local_disk_stream_cancellation_does_not_leak_fds(
     release_tmp.set()
     with pytest.raises(asyncio.CancelledError):
         await put_task
+    await asyncio.to_thread(finished_tmp.wait, 2.0)
+    await asyncio.sleep(0.02)
     assert await _wait_for_fd_baseline(baseline) <= baseline
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline and any(
+        p.name.startswith(".karu-tmp-") for p in tmp_path.iterdir()
+    ):
+        await asyncio.sleep(0.01)
     assert [p for p in tmp_path.iterdir() if p.name.startswith(".karu-tmp-")] == []
 
     # Cancel put_stream mid-iteration after temp file has already been opened.

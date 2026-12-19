@@ -1,0 +1,77 @@
+---
+name: database-and-models
+description: Use karu.db, karu.schema, forward-only karu.migrate, @model.dataclass models, relations, pagination, factories, seeders, and RefreshDatabase.
+---
+
+# Database and Models (`v0.1.0`)
+
+Locate the bundled guides for full details:
+
+```bash
+uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
+```
+
+Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir()`. Requires `karu[sqlite]` or `karu[postgres]`.
+
+## `karu.db` (SQLAlchemy Core, Never ORM)
+
+- Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db()` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
+- Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`).
+- Transactions: `async with db.transaction() as tx:` (nested calls use savepoints). Sticky replica routing pins subsequent reads after writes to the primary; call `.use_writer()` or `db.writer()` to force primary explicitly.
+- Raw SQL must pass bound parameters via `db.raw(sql, params)`.
+
+## `karu.schema` and Forward-Only `karu.migrate`
+
+Migrations are **forward-only** (`name: str` and `async def up(self, s: Schema) -> None` — no `down()`). Register them on `Options(migrations=[...])` or `registrar.migrations(...)`.
+
+```python
+from karu.schema import Blueprint, Schema
+
+
+class CreatePosts:
+    name = "m20260101_create_posts"
+
+    async def up(self, s: Schema) -> None:
+        def define(t: Blueprint) -> None:
+            t.id()
+            t.string("title", 200)
+            t.foreign_id("author_id")
+            t.foreign("author_id", "users", on_delete="cascade")
+            t.timestamps_tz()
+            t.soft_deletes_tz()
+
+        await s.create("posts", define)
+```
+
+On SQLite, alterations use local Alembic `Operations` and `batch_alter_table` rebuilds (never global `alembic.op`). Run `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>`, and `schema:dump`.
+
+## `@model.dataclass` ORM (`karu.model`)
+
+Models are plain dataclasses decorated with `@model.dataclass(table="...")` (optionally subclassing `model.Model` for loaded-relation and connection helpers):
+
+- Column helpers: `pk`, `ulid_pk`, `uuid7_pk`, `Column`, `hidden`, `encrypted`, `json_col`, `pivot`, `created_at_col`, `updated_at_col`, `soft_delete_col`.
+- CRUD helpers: `query(Model)`, `find`, `find_or_fail`, `fresh`, `refresh`, `create`, `save`, `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `delete`, `restore`.
+- Soft deletes exclude trashed rows automatically unless `.with_trashed()` or `.only_trashed()` is chained on `ModelQuery`.
+- Lifecycle events: `Creating`, `Created`, `Updating`, `Updated`, `Saving`, `Saved`, `Deleting`, `Deleted`, `Restoring`, `Restored` (suppress with `muted()`).
+
+### All 10 Relationships & Eager Loading
+
+1. `BelongsTo`
+2. `HasOne`
+3. `HasMany`
+4. `BelongsToMany`
+5. `HasOneOfMany`
+6. `HasOneThrough`
+7. `HasManyThrough`
+8. `MorphTo`
+9. `MorphMany`
+10. `MorphToMany`
+
+Register polymorphic aliases via `Options(morphs={"post": Post, "video": Video})` or `registrar.morphs(...)`. Load relations explicitly with `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, and `resolve_relation`. Manage M2M links with `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, and `update_join_row`.
+
+## Pagination, Factories, Seeders & `RefreshDatabase`
+
+- **`karu.pagination`:** `Paginator` (`.paginate()`), `SimplePaginator` (`.simple_paginate()`), `CursorPaginator` / `Cursor` (`.cursor_paginate()`), and `ScrollMetadata`.
+- **`karu.factory`:** `Factory(Model, lambda f: {...})` (optional `karu[testing]` extra for Faker).
+- **`karu.seed`:** `Seeder`, `FunctionSeeder`, `@seeder`, registered on `Options(seeders=[...])` and executed via `db:seed [--force] [--seeder=<name>] [--mute-events]`.
+- **`RefreshDatabase`:** Use `async with client.refresh_database(seed=False, statement_savepoints=True):` in tests to migrate once, optionally seed once via `seed_once()`, strip replicas, and roll back via savepoints on teardown.

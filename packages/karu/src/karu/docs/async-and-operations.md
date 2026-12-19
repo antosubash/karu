@@ -31,13 +31,14 @@ Jobs are **JSON-only** and must be registered on `Options(jobs=[...])` or `regis
 from karu.queue import job
 
 
-@job(queue="emails", tries=3, backoff=(1.0, 5.0, 30.0), timeout=60.0, unique=True, after_commit=True)
+@job(
+    queue="emails", tries=3, backoff=(1.0, 5.0, 30.0), timeout=60.0, unique=True, after_commit=True
+)
 class SendWelcomeEmail:
     def __init__(self, user_id: int) -> None:
         self.user_id = user_id
 
-    async def handle(self) -> None:
-        ...
+    async def handle(self) -> None: ...
 ```
 
 Drivers exported by `karu.queue`:

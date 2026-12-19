@@ -91,10 +91,7 @@ Access the per-app `Mailer` via `app.mail()`. Build messages with `Email` or `Ma
 from karu.mail import Email
 
 await app.mail().send(
-    Email()
-    .to("alice@example.com")
-    .subject("Welcome")
-    .text("Thanks for signing up.")
+    Email().to("alice@example.com").subject("Welcome").text("Thanks for signing up.")
 )
 ```
 

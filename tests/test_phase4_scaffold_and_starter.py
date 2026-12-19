@@ -257,6 +257,14 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
     assert "karu/_starter_template/resources/views/app.html" in names
     assert "karu/_starter_template/.env.example" in names
     assert "karu/_starter_template/.gitignore" in names
+    bundled_docs = {n for n in names if n.startswith("karu/docs/") and n.endswith(".md")}
+    assert len(bundled_docs) == 10, f"Expected 10 bundled docs, got {sorted(bundled_docs)}"
+    bundled_skills = {
+        n
+        for n in names
+        if n.startswith("karu/_starter_template/.agents/skills/") and n.endswith("/SKILL.md")
+    }
+    assert len(bundled_skills) == 6, f"Expected 6 bundled skills, got {sorted(bundled_skills)}"
 
     venv_dir = tmp_path / "venv"
     subprocess.run(  # noqa: S603
@@ -274,6 +282,21 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
         text=True,
     )
 
+    subprocess.run(  # noqa: S603
+        [
+            str(venv_python),
+            "-c",
+            (
+                "import karu; from karu.docs import list_docs; "
+                "assert karu.__version__ == '0.1.0'; "
+                "assert len(list_docs()) == 10"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
     scaffold_res = subprocess.run(  # noqa: S603
         [str(venv_karu), "new", "demo-app"],
         cwd=tmp_path,
@@ -284,6 +307,8 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
     assert "demo-app" in scaffold_res.stdout
 
     demo_dir = tmp_path / "demo-app"
+    copied_skills = list((demo_dir / ".agents" / "skills").glob("*/SKILL.md"))
+    assert len(copied_skills) == 6, f"Expected 6 copied skills, got {copied_skills}"
     env_path = demo_dir / ".env"
     assert env_path.is_file()
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600

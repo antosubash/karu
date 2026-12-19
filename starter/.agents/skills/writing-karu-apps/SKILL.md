@@ -1,0 +1,62 @@
+---
+name: writing-karu-apps
+description: Build and structure Karu v0.1.0 apps with explicit Options, zero global state, lean handlers, bundled docs lookup, and CLI commands.
+---
+
+# Writing Karu Apps (`v0.1.0`)
+
+Always consult the bundled, version-matched documentation before inventing APIs:
+
+```bash
+uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
+uv run python -c "from karu.docs import read_doc; print(read_doc('structure-and-config.md'))"
+```
+
+Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `http-and-routing.md`.
+
+## Core Rules
+
+- **Zero global mutable state:** Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Never call `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
+- **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, morphs, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
+- **Lean handlers:** Keep handlers as thin `async def handler(r: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`, `abort`).
+- **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`.
+- **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers.
+- **No optional imports at core import time:** Optional extras (`sqlite`, `postgres`, `redis`, `storage`, `mail`, `schedule`, `bcrypt`, `testing`) are imported lazily.
+
+## Starter Layout
+
+```text
+main.py                    # CLI / uvicorn entrypoint
+app/
+  bootstrap.py             # create_options(env: Env | None = None) -> Options
+  routes.py                # web(router, cfg) and api(router, cfg)
+  handlers/                # thin route handlers
+  models/                  # @model.dataclass models (starter/)
+  migrations/              # forward-only Migration classes (starter/)
+  factories.py             # Factory definitions (starter/)
+  seeders.py               # Seeder definitions (starter/)
+resources/
+  views/app.html           # Jinja2 root shell
+  js/app.tsx, pages/       # React + Inertia v3 frontend
+  css/app.css              # Tailwind CSS entry
+public/build/              # Vite build manifest & assets
+vite.config.ts             # React + Tailwind + karuHotFilePlugin()
+```
+
+Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...})`; do not mutate `os.environ`.
+
+## App & CLI Commands
+
+**Standalone (`karu` CLI, no `App` required):**
+
+- `help [command]`, `list`, `info`
+- `key:generate [--show] [--env-file=<path>]`
+- `new <name> [--dir=<path>] [--force]`
+
+**App commands (via `python main.py <cmd>` / `App` console):**
+
+- Core & frontend: `route:list`, `serve`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`
+- Database & cache (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`, `cache:clear [store]`, `cache:prune [store]`
+- Queues & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `schedule:list`, `schedule:run`, `schedule:work`
+
+Use `--isolated` (or `--isolated=<exit_code>`) on commands that require a cache-backed lock.

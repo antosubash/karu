@@ -1,0 +1,67 @@
+---
+name: inertia-frontend
+description: Build Karu frontends with sync Jinja2 views, Vite + karuHotFilePlugin, karu.head/JSON-LD, and Inertia v3 middleware, props, flash, and SSR.
+---
+
+# Inertia Frontend (`v0.1.0`)
+
+Locate the bundled guide for full reference:
+
+```bash
+uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
+```
+
+Read `frontend-and-inertia.md` inside `docs_dir()`.
+
+## Sync Jinja2 Views (`karu.view`)
+
+Karu uses Jinja2 with **sync rendering (`enable_async=False`)** via `app.views()` (`ViewEngine`):
+
+- Methods: `register_namespace(ns, path)`, `register_function(name, fn)`, `share(key, value)`, `share_request(fn)`, `exists(name)`, `render(name, context)`, `view(name, context)`.
+- Publish package views/assets with `vendor:publish [--namespace=<ns>] [--force]`.
+- Configured by `VIEWS_PATH` (default `"resources/views"`) and `PUBLIC_PATH` (default `"public"`).
+
+## Vite Integration (`karu.vite`) & `karuHotFilePlugin`
+
+`app.vite()` (`Vite`) reads `public/build/manifest.json` in production and enables HMR only when `public/hot` is present in local dev (`APP_ENV == "local"`). Key methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
+
+In `vite.config.ts`, `karuHotFilePlugin()` writes `public/hot` on dev server listen and removes it cleanly on close/`SIGINT`/`SIGTERM`:
+
+```ts
+export default defineConfig({
+  base: "/build/",
+  plugins: [react(), tailwindcss(), karuHotFilePlugin()],
+  build: {
+    outDir: "public/build",
+    manifest: "manifest.json",
+    emptyOutDir: true,
+    rollupOptions: { input: "resources/js/app.tsx" },
+  },
+});
+```
+
+## Head Tags & JSON-LD (`karu.head`)
+
+Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`).
+
+- Security guards: `guard_head`, `guard_text`, `guard_url`.
+- Structured data (`karu.head.jsonld`): `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
+
+## Inertia v3 (`karu.inertia`)
+
+Attach `InertiaMiddleware(render_errors=True)` on the `web` stack and return pages with `render(r, component, props)`:
+
+```python
+from karu.inertia import InertiaMiddleware, defer, flash, render
+from karu.web import Request, Response
+
+
+async def dashboard(r: Request) -> Response:
+    return render(r, "Dashboard", {"stats": defer(lambda: load_stats())})
+```
+
+- Initial HTML responses embed the page payload in `<script data-page="app" type="application/json">...</script>` (escaped safely via `html_safe_json_dumps()`).
+- Prop helpers: `lazy`, `optional`, `always`, `defer`, `merge`, `deep_merge`, `once`, `scroll` (pairs with `karu.pagination.ScrollMetadata`), plus `preserve_big_integers` (`JS_MAX_SAFE_INT`).
+- Shared data & errors/flash: `share`, `share_request`, `flash` (`INERTIA_FLASH_KEY`), `location` (`validate_inertia_location`). Validation errors redirect `303` and populate the `errors` prop automatically.
+- SSR & DevTools: Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED`, `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT`, `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY`. `SSRClient` renders server-side HTML when enabled.
+- Note: `inertia.live()` (WebSocket live props) is deferred to `v0.2.0+` (`reverb`).

@@ -208,21 +208,30 @@ def validate_commands_and_services(
 
 def validate_migrations_and_listeners(
     options: Options, registrar: Registrar, errors: list[Exception]
-) -> tuple[tuple[Any, ...], tuple[tuple[type[Any], Any, bool], ...], tuple[Any, ...]]:
-    from karu.event.dispatcher import ListenerRegistration
+) -> tuple[tuple[Any, ...], tuple[Any, ...], tuple[Any, ...]]:
+    from karu.event.dispatcher import ListenerRegistration, queued_listener_name
 
     all_migrations = (*registrar.migration_items, *options.migrations)
     _check_unique_names(all_migrations, "Migration", errors)
-    normalized: list[tuple[type[Any], Any, bool]] = []
+    normalized: list[ListenerRegistration] = []
+    seen_queued: set[str] = set()
     for item in (*registrar.listener_items, *options.listeners):
         if isinstance(item, ListenerRegistration):
-            normalized.append((item.event_type, item.handler, item.after_commit))
+            reg = item
         elif isinstance(item, tuple) and len(item) == 2:
-            normalized.append((item[0], item[1], False))
+            reg = ListenerRegistration(item[0], item[1], after_commit=False)
         elif isinstance(item, tuple) and len(item) == 3:
-            normalized.append((item[0], item[1], bool(item[2])))
+            reg = ListenerRegistration(item[0], item[1], after_commit=bool(item[2]))
         else:
             errors.append(ValueError(f"Invalid event listener registration: {item!r}."))
+            continue
+        if reg.queued:
+            qname = queued_listener_name(reg)
+            if qname in seen_queued:
+                errors.append(ValueError(f"Duplicate queued listener name: {qname!r}."))
+                continue
+            seen_queued.add(qname)
+        normalized.append(reg)
     return (
         all_migrations,
         tuple(normalized),

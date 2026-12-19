@@ -13,6 +13,7 @@ from typing import Any, get_type_hints
 from karu._boot import invoke_hook
 from karu._internal.json import decode_json, encode_json
 from karu._internal.scope import require_app
+from karu.event.dispatcher import queued_listener_name as _queued_listener_name
 from karu.queue.contracts import UnknownJobError
 
 _logger = logging.getLogger("karu.runtime")
@@ -54,19 +55,6 @@ def validate_queue_config(
             )
 
 
-def _queued_listener_name(reg: Any) -> str:
-    if reg.name:
-        return str(reg.name)
-    ev_name = f"{reg.event_type.__module__}.{reg.event_type.__qualname__}"
-    h_mod = getattr(reg.handler, "__module__", "")
-    h_qual = (
-        getattr(reg.handler, "__qualname__", None)
-        or getattr(reg.handler, "__name__", None)
-        or type(reg.handler).__qualname__
-    )
-    return f"{ev_name}:{h_mod}.{h_qual}"
-
-
 def _serialize_event(event: Any) -> dict[str, Any]:
     if hasattr(event, "to_payload") and callable(event.to_payload):
         raw: Any = event.to_payload()
@@ -87,7 +75,7 @@ def _serialize_event(event: Any) -> dict[str, Any]:
 
 
 def _deserialize_event(event_type: type[Any], data: Mapping[str, Any]) -> Any:
-    from karu.queue.job import _coerce_value
+    from karu.queue._job_serde import coerce_value as _coerce_value
 
     if hasattr(event_type, "from_payload") and callable(event_type.from_payload):
         return event_type.from_payload(dict(data))

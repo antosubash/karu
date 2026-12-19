@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import signal
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +87,7 @@ class QueueWorkCommand:
         except ValueError:
             c.error("Invalid integer option for --max-jobs or --concurrency.")
             return 1
+        stop_event = getattr(c.app, "stop_event", None)
         worker = Worker(
             manager,
             queues=queues,
@@ -92,8 +95,22 @@ class QueueWorkCommand:
             concurrency=concurrency,
             max_jobs=max_jobs,
             once=once,
+            stop_event=stop_event,
         )
-        processed = await worker.run()
+        installed: list[signal.Signals] = []
+        loop = asyncio.get_running_loop()
+        if stop_event is not None:
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                try:
+                    loop.add_signal_handler(sig, stop_event.set)
+                    installed.append(sig)
+                except (NotImplementedError, RuntimeError, ValueError):
+                    continue
+        try:
+            processed = await worker.run()
+        finally:
+            for sig in installed:
+                loop.remove_signal_handler(sig)
         c.info(f"Processed {processed} job(s).")
         return 0
 

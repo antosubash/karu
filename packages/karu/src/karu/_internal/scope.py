@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import sys
 from collections.abc import AsyncGenerator, Awaitable, Generator
 from typing import Any
 
@@ -171,10 +172,19 @@ def drop_cow_attrs(existing: LogAttrs, keys: tuple[str, ...]) -> LogAttrs:
     return tuple((k, v) for k, v in existing if k not in drop)
 
 
+def _clear_db_tx_map() -> None:
+    """Clear karu.db.tx_context._db_tx_map if loaded, without importing sqlalchemy."""
+    tx_mod = sys.modules.get("karu.db.tx_context")
+    db_tx_var = getattr(tx_mod, "_db_tx_map", None) if tx_mod is not None else None
+    if db_tx_var is not None:
+        db_tx_var.set(())
+
+
 def snapshot_for_finish() -> contextvars.Context:
-    """Copy the current ContextVar mapping with _tx_scope cleared for finish callbacks."""
+    """Copy the current ContextVar mapping with _tx_scope and _db_tx_map cleared."""
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
+    snap.run(_clear_db_tx_map)
     return snap
 
 
@@ -193,6 +203,7 @@ def create_background_context(unit: UnitScope) -> contextvars.Context:
     )
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
+    snap.run(_clear_db_tx_map)
     snap.run(_unit_scope.set, bg_unit)
     snap.run(reset_computing_chain)
     return snap

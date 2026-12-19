@@ -7,33 +7,38 @@ import inspect
 import re
 from collections.abc import Callable
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "acquire_schedule_guards",
     "eval_predicate",
     "lock_key_for",
     "normalize_day",
+    "one_server_key_for",
     "parse_hhmm",
     "require_croniter",
 ]
 
 _HHMM_RE = re.compile(r"^(?P<h>\d{1,2}):(?P<m>\d{2})$")
-_WEEKDAYS: dict[str, int] = {
-    "sun": 0,
-    "sunday": 0,
-    "mon": 1,
-    "monday": 1,
-    "tue": 2,
-    "tuesday": 2,
-    "wed": 3,
-    "wednesday": 3,
-    "thu": 4,
-    "thursday": 4,
-    "fri": 5,
-    "friday": 5,
-    "sat": 6,
-    "saturday": 6,
-}
+_WEEKDAYS = MappingProxyType(
+    {
+        "sun": 0,
+        "sunday": 0,
+        "mon": 1,
+        "monday": 1,
+        "tue": 2,
+        "tuesday": 2,
+        "wed": 3,
+        "wednesday": 3,
+        "thu": 4,
+        "thursday": 4,
+        "fri": 5,
+        "friday": 5,
+        "sat": 6,
+        "saturday": 6,
+    }
+)
 
 
 def require_croniter() -> Any:
@@ -86,3 +91,26 @@ def lock_key_for(task_name: str) -> str:
     """Compute a deterministic cache lock key for a scheduled task name."""
     digest = hashlib.sha256(task_name.encode("utf-8")).hexdigest()
     return f"schedule:{digest}"
+
+
+def one_server_key_for(task_name: str, slot: str) -> str:
+    """Compute a per-slot election key so on_one_server tasks run once per slot."""
+    digest = hashlib.sha256(task_name.encode("utf-8")).hexdigest()
+    return f"schedule:once:{digest}:{slot}"
+
+
+async def acquire_schedule_guards(
+    app: Any, task: Any, label: str, current: datetime
+) -> tuple[bool, Any]:
+    """Acquire per-slot on_one_server key and overlap lock for a scheduled task."""
+    if task._on_one_server:
+        slot = current.strftime("%Y%m%d%H%M")
+        ttl = max(60.0, float(task._overlap_ttl))
+        if not bool(await app.cache.add(one_server_key_for(label, slot), True, ttl=ttl)):
+            return False, None
+    if task._overlap:
+        lock = app.cache.lock(lock_key_for(label), seconds=task._overlap_ttl)
+        if not bool(await lock.acquire()):
+            return False, None
+        return True, lock
+    return True, None

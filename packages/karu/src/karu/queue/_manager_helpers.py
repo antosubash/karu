@@ -1,27 +1,55 @@
-"""Helper functions for QueueManager envelope building, unique locks, and hooks."""
+"""Helper functions for QueueManager envelope building, unique locks, and shared guards."""
 
 from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
 from karu._internal.protocols import Clock
 from karu._internal.scope import get_hidden_log_attrs
+from karu.cache.stores_local import MemoryStore
+from karu.queue.chains import MemoryBatchStore
 from karu.queue.contracts import JobEnvelope, QueueError, now_ts
 from karu.queue.job import JobRegistry, job_options_of
 
 __all__ = [
     "acquire_unique",
+    "assert_shared_batch_store",
     "build_envelope",
-    "dispatch_batch_impl",
-    "dispatch_bulk_impl",
-    "dispatch_chain_impl",
     "envelope_to_row",
+    "is_memory_cache",
+    "is_shared_driver",
+    "push_many",
     "release_unique",
+    "release_unique_many",
     "unique_key_for",
 ]
+
+
+def is_shared_driver(driver: Any) -> bool:
+    """Return True if driver coordinates work across multiple processes/workers."""
+    return bool(getattr(driver, "is_shared", False))
+
+
+def is_memory_cache(cache: Any) -> bool:
+    """Return True if cache is backed by a process-local MemoryStore."""
+    if cache is None:
+        return False
+    try:
+        repo = cache.use() if hasattr(cache, "use") else cache
+        store = getattr(repo, "store", repo)
+        return isinstance(store, MemoryStore)
+    except Exception:
+        return False
+
+
+def assert_shared_batch_store(driver: Any, batches: Any) -> None:
+    """Reject process-local MemoryBatchStore when dispatching batches on a shared queue."""
+    if is_shared_driver(driver) and isinstance(batches, MemoryBatchStore):
+        raise QueueError("Job batches on shared queues require a shared BatchRepository.")
 
 
 def unique_key_for(job_obj: Any, job_name: str, payload: dict[str, Any]) -> str:
@@ -45,6 +73,7 @@ def build_envelope(
     queue: str | None = None,
     delay: float | None = None,
     chain: tuple[dict[str, Any], ...] = (),
+    chain_id: str | None = None,
     batch_id: str | None = None,
 ) -> tuple[JobEnvelope, bool, float, bool]:
     """Serialize job via allowlist and build its JobEnvelope plus dispatch flags."""
@@ -69,6 +98,7 @@ def build_envelope(
         unique_key=unique_key,
         unique_owner=None,
         chain=chain,
+        chain_id=chain_id,
         batch_id=batch_id,
         hidden_log_attrs=get_hidden_log_attrs(),
     )
@@ -76,13 +106,25 @@ def build_envelope(
 
 
 async def acquire_unique(
-    cache: Any, envelope: JobEnvelope, unique_for: float
+    cache: Any,
+    envelope: JobEnvelope,
+    unique_for: float,
+    *,
+    driver: Any = None,
+    allow_local_cache: bool = False,
 ) -> JobEnvelope | None:
     """Acquire bounded unique-job lock and return updated envelope with owner token."""
     if envelope.unique_key is None:
         return envelope
     if cache is None:
         raise QueueError("Unique jobs require a cache store on QueueManager.")
+    if (
+        driver is not None
+        and is_shared_driver(driver)
+        and not allow_local_cache
+        and is_memory_cache(cache)
+    ):
+        raise QueueError("Unique jobs on shared queues require a shared cache store.")
     lock = cache.lock(envelope.unique_key, seconds=unique_for)
     if not await lock.acquire():
         return None
@@ -95,6 +137,12 @@ async def release_unique(cache: Any, envelope: JobEnvelope) -> None:
         return
     lock = cache.restore_lock(envelope.unique_key, envelope.unique_owner)
     await lock.release()
+
+
+async def release_unique_many(cache: Any, envelopes: Sequence[JobEnvelope]) -> None:
+    """Best-effort release of unique-job locks acquired before a failed push."""
+    for env in envelopes:
+        await release_unique(cache, env)
 
 
 def envelope_to_row(envelope: JobEnvelope, now: float) -> tuple[JobEnvelope, dict[str, Any]]:
@@ -120,119 +168,3 @@ async def push_many(driver: Any, envelopes: list[JobEnvelope]) -> None:
     else:
         for env in envelopes:
             await driver.push(env)
-
-
-async def dispatch_bulk_impl(
-    manager: Any,
-    jobs: Any,
-    *,
-    queue: str | None = None,
-    delay: float | None = None,
-    connection: str | None = None,
-    after_commit: bool | None = None,
-) -> list[JobEnvelope]:
-    built = [manager._build_envelope(j, queue=queue, delay=delay) for j in jobs]
-    if not built:
-        return []
-    should_defer = all(b[3] for b in built) if after_commit is None else bool(after_commit)
-    target_conn = manager.default_connection if connection is None else connection
-
-    async def _commit_bulk() -> list[JobEnvelope]:
-        if manager.interceptor is not None:
-            envs: list[JobEnvelope] = []
-            for job_obj, (env, _, _, _) in zip(jobs, built, strict=True):
-                manager.interceptor(
-                    "push", {"job": job_obj, "envelope": env, "connection": target_conn}
-                )
-                envs.append(env)
-            return envs
-        ready_envs: list[JobEnvelope] = []
-        for env, unique, unique_for, _ in built:
-            if unique:
-                acquired = await manager._acquire_unique(env, unique_for)
-                if acquired is None:
-                    continue
-                ready_envs.append(acquired)
-            else:
-                ready_envs.append(env)
-        await push_many(manager.use(target_conn), ready_envs)
-        return ready_envs
-
-    result = await manager._run_maybe_after_commit(_commit_bulk, use_after_commit=should_defer)
-    return [] if result is None else list(result)
-
-
-async def dispatch_chain_impl(
-    manager: Any,
-    jobs: Any,
-    *,
-    queue: str | None = None,
-    connection: str | None = None,
-    catch_fn: Any = None,
-) -> JobEnvelope | None:
-    if not jobs:
-        return None
-    chain_id = uuid.uuid4().hex
-    serialized_rest: list[dict[str, Any]] = []
-    for next_job in jobs[1:]:
-        env, _, _, _ = manager._build_envelope(next_job, queue=queue)
-        data = env.to_dict()
-        data["_chain_id"] = chain_id
-        serialized_rest.append(data)
-    first_env, unique, unique_for, should_defer = manager._build_envelope(
-        jobs[0], queue=queue, chain=tuple(serialized_rest)
-    )
-    if catch_fn is not None:
-        manager.register_chain_catch(chain_id, catch_fn)
-    target_conn = manager.default_connection if connection is None else connection
-
-    async def _commit_chain() -> JobEnvelope | None:
-        if manager.interceptor is not None:
-            manager.interceptor(
-                "chain", {"jobs": list(jobs), "envelope": first_env, "connection": target_conn}
-            )
-            return first_env
-        final_env = first_env
-        if unique:
-            acquired = await manager._acquire_unique(first_env, unique_for)
-            if acquired is None:
-                return None
-            final_env = acquired
-        await manager.use(target_conn).push(final_env)
-        return final_env
-
-    result: JobEnvelope | None = await manager._run_maybe_after_commit(
-        _commit_chain, use_after_commit=should_defer
-    )
-    return result
-
-
-async def dispatch_batch_impl(
-    manager: Any,
-    jobs: Any,
-    *,
-    name: str = "",
-    allow_failures: bool = False,
-    queue: str | None = None,
-    connection: str | None = None,
-    then_fn: Any = None,
-    catch_fn: Any = None,
-    finally_fn: Any = None,
-) -> Any:
-    target_conn = manager.default_connection if connection is None else connection
-    batch = await manager.batches.create(
-        name=name,
-        total_jobs=len(jobs),
-        options={"allow_failures": allow_failures},
-        then_fn=then_fn,
-        catch_fn=catch_fn,
-        finally_fn=finally_fn,
-    )
-    if manager.interceptor is not None:
-        manager.interceptor(
-            "batch", {"batch": batch, "jobs": list(jobs), "connection": target_conn}
-        )
-        return batch
-    envs = [manager._build_envelope(j, queue=queue, batch_id=batch.id)[0] for j in jobs]
-    await push_many(manager.use(target_conn), envs)
-    return batch

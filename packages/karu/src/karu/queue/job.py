@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import dataclasses
 import inspect
 from collections.abc import Mapping
-from datetime import date, datetime
-from decimal import Decimal
-from typing import Any, get_type_hints
-from uuid import UUID
+from typing import Any
 
-from karu._internal.json import decode_json, encode_json
+from karu.queue._job_serde import construct_job as _construct_job
+from karu.queue._job_serde import extract_payload as _extract_payload
 from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, UnknownJobError, validate_unique_for
 
 __all__ = [
@@ -108,21 +105,21 @@ def job(
             obj.queue = getattr(obj, "queue", queue)
             if name is not None:
                 obj.__karu_job_name__ = name
-            obj.tries = int(tries) if not hasattr(obj, "tries") or tries != 3 else obj.tries
-            obj.backoff = (
-                tuple(float(x) for x in backoff)
-                if not hasattr(obj, "backoff") or backoff != (1.0, 5.0, 30.0)
-                else tuple(float(x) for x in obj.backoff)
+            if not hasattr(obj, "tries") or tries != 3:
+                obj.tries = int(tries)
+            raw_bo = (
+                obj.backoff if hasattr(obj, "backoff") and backoff == (1.0, 5.0, 30.0) else backoff
             )
-            obj.timeout = (
-                float(timeout) if not hasattr(obj, "timeout") or timeout != 60.0 else obj.timeout
-            )
+            obj.backoff = tuple(float(x) for x in raw_bo)
+            if not hasattr(obj, "timeout") or timeout != 60.0:
+                obj.timeout = float(timeout)
             obj.unique = bool(unique) if not hasattr(obj, "unique") or unique else bool(obj.unique)
-            obj.unique_for = (
+            raw_uf = (
                 validated_unique_for
                 if not hasattr(obj, "unique_for") or unique_for != DEFAULT_UNIQUE_FOR_SECONDS
                 else validate_unique_for(obj.unique_for)
             )
+            obj.unique_for = raw_uf
             if middleware or not hasattr(obj, "middleware"):
                 obj.middleware = tuple(middleware)
             if not hasattr(obj, "after_commit") or not after_commit:
@@ -149,12 +146,20 @@ def job(
 
 
 def job_name_of(job_cls_or_instance: Any) -> str:
-    """Return the canonical registry name for a job class, wrapped function, or instance."""
-    cls = job_cls_or_instance if inspect.isclass(job_cls_or_instance) else type(job_cls_or_instance)
-    explicit = getattr(cls, "__karu_job_name__", None)
+    """Return canonical registry name for a job class, function, wrapped job, or instance."""
+    if inspect.isclass(job_cls_or_instance):
+        target = job_cls_or_instance
+    elif inspect.isfunction(job_cls_or_instance) or inspect.ismethod(job_cls_or_instance):
+        explicit = getattr(job_cls_or_instance, "__karu_job_name__", None)
+        if isinstance(explicit, str) and explicit:
+            return explicit
+        return f"{job_cls_or_instance.__module__}.{job_cls_or_instance.__qualname__}"
+    else:
+        target = type(job_cls_or_instance)
+    explicit = getattr(target, "__karu_job_name__", None)
     if isinstance(explicit, str) and explicit:
         return explicit
-    return f"{cls.__module__}.{cls.__qualname__}"
+    return f"{target.__module__}.{target.__qualname__}"
 
 
 def job_options_of(job_obj: Any) -> dict[str, Any]:
@@ -182,78 +187,30 @@ def job_options_of(job_obj: Any) -> dict[str, Any]:
     }
 
 
-def _json_roundtrip_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
-    encoded = encode_json(dict(raw))
-    decoded = decode_json(encoded)
-    if not isinstance(decoded, dict):
-        raise ValueError("Serialized job payload must be a JSON object.")
-    return decoded
-
-
-def _coerce_value(value: Any, hint: Any) -> Any:
-    if value is None or hint is None or hint is Any:
-        return value
-    if hint is datetime and isinstance(value, str):
-        return datetime.fromisoformat(value)
-    if hint is date and isinstance(value, str):
-        return date.fromisoformat(value)
-    if hint is UUID and isinstance(value, str):
-        return UUID(value)
-    if hint is Decimal and isinstance(value, (str, int, float)):
-        return Decimal(str(value))
-    origin = getattr(hint, "__origin__", None)
-    if origin is tuple and isinstance(value, list):
-        return tuple(value)
-    return value
-
-
-def _extract_payload(job_obj: Any) -> dict[str, Any]:
-    if hasattr(job_obj, "to_payload") and callable(job_obj.to_payload):
-        return _json_roundtrip_dict(job_obj.to_payload())
-    if dataclasses.is_dataclass(job_obj) and not isinstance(job_obj, type):
-        raw = {f.name: getattr(job_obj, f.name) for f in dataclasses.fields(job_obj)}
-        return _json_roundtrip_dict(raw)
-    if hasattr(job_obj, "__dict__"):
-        raw = {k: v for k, v in vars(job_obj).items() if not k.startswith("_") and not callable(v)}
-        return _json_roundtrip_dict(raw)
-    return {}
-
-
-def _construct_job(cls: Any, payload: Mapping[str, Any]) -> Any:
-    if hasattr(cls, "from_payload") and callable(cls.from_payload):
-        return cls.from_payload(dict(payload))
-    if dataclasses.is_dataclass(cls):
-        try:
-            hints = get_type_hints(cls)
-        except Exception:
-            hints = {}
-        kwargs: dict[str, Any] = {}
-        for field in dataclasses.fields(cls):
-            if field.name in payload:
-                kwargs[field.name] = _coerce_value(payload[field.name], hints.get(field.name))
-        return cls(**kwargs)
-    return cls(**dict(payload))
-
-
 class JobRegistry:
     """Per-QueueManager explicit job allowlist with JSON-only serialization."""
 
     def __init__(self) -> None:
         self._jobs: dict[str, type[Any]] = {}
         self._names: dict[type[Any], str] = {}
+        self._fn_names: dict[Any, str] = {}
 
     def register(self, job_cls_or_fn: Any, *, name: str | None = None) -> Any:
         """Register a job class or callable; rejects duplicate names with ValueError."""
         target = job_cls_or_fn
+        orig_fn: Any = None
         if not inspect.isclass(target):
             if not callable(target):
                 raise TypeError(f"Expected a job class or callable, got {type(target).__name__}.")
+            orig_fn = target
             target = _wrap_function_job(target, name=name)
         resolved = name or job_name_of(target)
         if resolved in self._jobs:
             raise ValueError(f"Job name {resolved!r} is already registered.")
         self._jobs[resolved] = target
         self._names[target] = resolved
+        if orig_fn is not None:
+            self._fn_names[orig_fn] = resolved
         return target
 
     def is_registered(self, job_name: str) -> bool:
@@ -272,11 +229,20 @@ class JobRegistry:
         return cls
 
     def serialize(self, job_obj: Any) -> tuple[str, dict[str, Any]]:
-        """Verify job is allowlisted and serialize its state strictly to JSON."""
+        """Verify job is allowlisted by exact identity and serialize its state to JSON."""
         cls = job_obj if inspect.isclass(job_obj) else type(job_obj)
-        name = self._names.get(cls) or job_name_of(job_obj)
-        if name not in self._jobs:
-            raise UnknownJobError(f"Job {name!r} is not registered in the QueueManager allowlist.")
+        name = self._names.get(cls)
+        if name is None and not inspect.isclass(job_obj):
+            fn_ref = job_obj.fn if isinstance(job_obj, FunctionJob) else job_obj
+            try:
+                name = self._fn_names.get(fn_ref)
+            except TypeError:
+                name = None
+        if name is None:
+            candidate = job_name_of(job_obj)
+            raise UnknownJobError(
+                f"Job {candidate!r} is not registered in the QueueManager allowlist."
+            )
         return name, _extract_payload(job_obj)
 
     def deserialize(self, job_name: str, payload: Mapping[str, Any]) -> Any:

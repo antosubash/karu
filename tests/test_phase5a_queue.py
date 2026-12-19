@@ -611,9 +611,10 @@ async def test_batch_allow_failures_and_cancel() -> None:
     await Worker(mgr, once=True).run()
     await Worker(mgr, once=True).run()
     assert ran == ["x1"]
-    assert hooks == ["catch"]
+    assert hooks == ["catch", "finally"]
     b1_done = await store.find(b1.id)
     assert b1_done is not None and b1_done.cancelled() and b1_done.has_failures()
+    assert b1_done.finished() and b1_done.pending_jobs == 0
 
     # allow_failures=True runs remaining jobs
     ran.clear()

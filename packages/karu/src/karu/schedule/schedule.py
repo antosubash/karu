@@ -13,8 +13,8 @@ from typing import Any, Literal, Self
 
 from karu.queue.job import job_name_of
 from karu.schedule._helpers import (
+    acquire_schedule_guards,
     eval_predicate,
-    lock_key_for,
     normalize_day,
     parse_hhmm,
     require_croniter,
@@ -268,11 +268,10 @@ class Schedule:
             label = task.display_name()
             lock: Any = None
             acquired = False
-            if task.prevents_overlap:
-                lock = app.cache.lock(lock_key_for(label), seconds=task._overlap_ttl)
-                acquired = bool(await lock.acquire())
-                if not acquired:
-                    continue
+            ok, lock = await acquire_schedule_guards(app, task, label, current)
+            if not ok:
+                continue
+            acquired = lock is not None
             t0 = time.perf_counter()
             try:
                 await app.events.dispatch(ScheduledTaskStarting(task=task))

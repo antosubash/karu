@@ -10,7 +10,13 @@ from typing import Any
 
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
-from karu.queue._redis_scripts import ACK_SCRIPT, POP_SCRIPT, PUSH_SCRIPT, RELEASE_SCRIPT
+from karu.queue._redis_scripts import (
+    ACK_SCRIPT,
+    FAIL_SCRIPT,
+    POP_SCRIPT,
+    PUSH_SCRIPT,
+    RELEASE_SCRIPT,
+)
 from karu.queue.contracts import JobEnvelope, escape_redis_glob, now_ts
 
 __all__ = ["RedisDriver"]
@@ -25,7 +31,9 @@ def _format_exc(exc: BaseException) -> str:
 
 
 class RedisDriver:
-    """Async Redis queue driver with delayed zset, reservation reclaim, and failed hash."""
+    """Async Redis queue driver with delayed zset, owner-checked reservations, and failed hash."""
+
+    is_shared: bool = True
 
     def __init__(
         self,
@@ -55,19 +63,26 @@ class RedisDriver:
     def _reserved_k(self, queue: str) -> str:
         return f"{self._prefix}reserved:{queue}"
 
+    def _owners_k(self, queue: str) -> str:
+        return f"{self._prefix}owners:{queue}"
+
+    def _attempts_k(self) -> str:
+        return f"{self._prefix}attempts"
+
     def _failed_k(self) -> str:
         return f"{self._prefix}failed"
 
     @staticmethod
-    def _make_receipt(queue: str, job_id: str) -> str:
-        return f"{queue}:{job_id}"
+    def _make_receipt(queue: str, job_id: str, token: str) -> str:
+        return f"{queue}:{job_id}:{token}"
 
     @staticmethod
-    def _split_receipt(receipt_id: str) -> tuple[str, str]:
-        queue, sep, job_id = receipt_id.rpartition(":")
-        if not sep:
+    def _split_receipt(receipt_id: str) -> tuple[str, str, str]:
+        head, sep2, token = receipt_id.rpartition(":")
+        queue, sep1, job_id = head.rpartition(":")
+        if not sep1 or not sep2 or not token:
             raise ValueError(f"Invalid Redis receipt_id: {receipt_id!r}.")
-        return queue, job_id
+        return queue, job_id, token
 
     async def push(self, envelope: JobEnvelope) -> str:
         now = now_ts(self._clock)
@@ -77,16 +92,18 @@ class RedisDriver:
         stored = replace(envelope, id=job_id, available_at=available_at, created_at=created_at)
         await self._client.eval(
             PUSH_SCRIPT,
-            3,
+            4,
             self._payload_k(job_id),
             self._ready_k(stored.queue),
             self._delayed_k(stored.queue),
+            self._attempts_k(),
             job_id,
             stored.to_json(),
             str(available_at),
             str(now),
+            str(stored.attempts),
         )
-        return self._make_receipt(stored.queue, job_id)
+        return self._make_receipt(stored.queue, job_id, "")
 
     async def bulk(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
         return [await self.push(env) for env in envelopes]
@@ -98,49 +115,62 @@ class RedisDriver:
         stale = now - self._retry_after
         payload_prefix = self._payload_prefix()
         for qname in queues:
+            owner_token = uuid.uuid4().hex
             res = await self._client.eval(
                 POP_SCRIPT,
-                3,
+                5,
                 self._ready_k(qname),
                 self._delayed_k(qname),
                 self._reserved_k(qname),
+                self._owners_k(qname),
+                self._attempts_k(),
                 str(now),
                 str(stale),
                 payload_prefix,
+                owner_token,
             )
             if not res:
                 continue
             job_id = _decode_text(res[0])
             raw_payload = _decode_text(res[1])
-            return self._make_receipt(qname, job_id), JobEnvelope.from_json(raw_payload)
+            attempts = int(_decode_text(res[2]))
+            env = replace(JobEnvelope.from_json(raw_payload), attempts=attempts)
+            return self._make_receipt(qname, job_id, owner_token), env
         return None
 
     async def ack(self, receipt_id: str) -> None:
-        queue, job_id = self._split_receipt(receipt_id)
+        queue, job_id, token = self._split_receipt(receipt_id)
         await self._client.eval(
             ACK_SCRIPT,
-            2,
+            4,
             self._reserved_k(queue),
+            self._owners_k(queue),
+            self._attempts_k(),
             self._payload_k(job_id),
             job_id,
+            token,
         )
 
     async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
-        queue, job_id = self._split_receipt(receipt_id)
+        queue, job_id, token = self._split_receipt(receipt_id)
         now = now_ts(self._clock)
         available_at = now + max(0.0, float(delay))
         updated = replace(envelope, available_at=available_at)
         await self._client.eval(
             RELEASE_SCRIPT,
-            4,
+            6,
             self._reserved_k(queue),
+            self._owners_k(queue),
             self._ready_k(queue),
             self._delayed_k(queue),
             self._payload_k(job_id),
+            self._attempts_k(),
             job_id,
+            token,
             updated.to_json(),
             str(available_at),
             str(now),
+            str(updated.attempts),
         )
 
     async def size(self, queue: str = "default") -> int:
@@ -152,14 +182,17 @@ class RedisDriver:
         ready_k = self._ready_k(queue)
         delayed_k = self._delayed_k(queue)
         reserved_k = self._reserved_k(queue)
+        owners_k = self._owners_k(queue)
         ready_ids = [_decode_text(x) for x in await self._client.lrange(ready_k, 0, -1)]
         delayed_ids = [_decode_text(x) for x in await self._client.zrange(delayed_k, 0, -1)]
         reserved_ids = [_decode_text(x) for x in await self._client.zrange(reserved_k, 0, -1)]
         unique_ids = set(ready_ids) | set(delayed_ids) | set(reserved_ids)
-        keys_to_delete: list[str] = [ready_k, delayed_k, reserved_k]
+        keys_to_delete: list[str] = [ready_k, delayed_k, reserved_k, owners_k]
         keys_to_delete.extend(self._payload_k(jid) for jid in unique_ids)
         for i in range(0, len(keys_to_delete), 200):
             await self._client.delete(*keys_to_delete[i : i + 200])
+        if unique_ids:
+            await self._client.hdel(self._attempts_k(), *unique_ids)
         return len(unique_ids)
 
     async def scan_keys(self) -> list[bytes | str]:
@@ -175,7 +208,7 @@ class RedisDriver:
         *,
         connection: str = "redis",
     ) -> str:
-        await self.ack(receipt_id)
+        queue, job_id, token = self._split_receipt(receipt_id)
         fail_uuid = uuid.uuid4().hex
         record = {
             "uuid": fail_uuid,
@@ -185,8 +218,20 @@ class RedisDriver:
             "exception": _format_exc(exc),
             "failed_at": now_ts(self._clock),
         }
-        await self._client.hset(self._failed_k(), fail_uuid, encode_json_str(record))
-        return fail_uuid
+        moved = await self._client.eval(
+            FAIL_SCRIPT,
+            5,
+            self._reserved_k(queue),
+            self._owners_k(queue),
+            self._attempts_k(),
+            self._payload_k(job_id),
+            self._failed_k(),
+            job_id,
+            token,
+            fail_uuid,
+            encode_json_str(record),
+        )
+        return fail_uuid if int(moved or 0) == 1 else ""
 
     async def failed_jobs(self) -> list[dict[str, Any]]:
         raw_map: dict[Any, Any] = await self._client.hgetall(self._failed_k())

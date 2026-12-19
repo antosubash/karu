@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import traceback
 import uuid
 from collections.abc import Sequence
@@ -12,72 +13,11 @@ from karu._internal.protocols import Clock
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 from karu.db.types import raw
+from karu.queue._db_schema import create_queue_tables
 from karu.queue._manager_helpers import envelope_to_row
 from karu.queue.contracts import JobEnvelope, now_ts
-from karu.schema.blueprint import Blueprint
-from karu.schema.runner import Schema
 
 __all__ = ["DatabaseDriver", "create_queue_tables"]
-
-
-async def create_queue_tables(
-    schema: Schema,
-    *,
-    jobs_table: str = "jobs",
-    failed_table: str = "failed_jobs",
-    batches_table: str = "job_batches",
-) -> None:
-    """Create jobs, failed_jobs, and job_batches tables (with partial ready index)."""
-    jobs = validate_identifier(jobs_table)
-    failed = validate_identifier(failed_table)
-    batches = validate_identifier(batches_table)
-
-    if not await schema.has_table(jobs):
-
-        def _jobs_bp(bp: Blueprint) -> None:
-            bp.id()
-            bp.string("queue", 128)
-            bp.text("payload")
-            bp.integer("attempts").default(0)
-            bp.float_("reserved_at").nullable()
-            bp.float_("available_at")
-            bp.float_("created_at")
-            bp.index(
-                ("queue", "available_at"),
-                name=f"{jobs}_ready_idx",
-                where="reserved_at IS NULL",
-            )
-
-        await schema.create(jobs, _jobs_bp)
-
-    if not await schema.has_table(failed):
-
-        def _failed_bp(bp: Blueprint) -> None:
-            bp.id()
-            bp.string("uuid", 64).unique()
-            bp.string("connection", 64)
-            bp.string("queue", 128)
-            bp.text("payload")
-            bp.text("exception")
-            bp.float_("failed_at")
-
-        await schema.create(failed, _failed_bp)
-
-    if not await schema.has_table(batches):
-
-        def _batches_bp(bp: Blueprint) -> None:
-            bp.string("id", 64).primary()
-            bp.string("name", 255)
-            bp.integer("total_jobs")
-            bp.integer("pending_jobs")
-            bp.integer("failed_jobs")
-            bp.text("failed_job_ids")
-            bp.text("options")
-            bp.float_("cancelled_at").nullable()
-            bp.float_("created_at")
-            bp.float_("finished_at").nullable()
-
-        await schema.create(batches, _batches_bp)
 
 
 def _row_to_envelope(row: dict[str, Any]) -> JobEnvelope:
@@ -90,7 +30,9 @@ def _format_exc(exc: BaseException) -> str:
 
 
 class DatabaseDriver:
-    """Async SQL queue driver using SKIP LOCKED on Postgres and conditional update on SQLite."""
+    """Async SQL queue driver using SKIP LOCKED on Postgres and atomic UPDATE on SQLite."""
+
+    is_shared: bool = True
 
     def __init__(
         self,
@@ -132,6 +74,17 @@ class DatabaseDriver:
             params[key] = name
         return ", ".join(placeholders), params
 
+    @staticmethod
+    def _make_receipt(job_id: int, attempts: int) -> str:
+        return f"{job_id}:{attempts}"
+
+    @staticmethod
+    def _split_receipt(receipt_id: str) -> tuple[int, int]:
+        id_part, sep, gen_part = receipt_id.partition(":")
+        if not sep:
+            raise ValueError(f"Invalid Database receipt_id: {receipt_id!r}.")
+        return int(id_part), int(gen_part)
+
     async def _pop_postgres(
         self, queues: Sequence[str], now: float, stale: float
     ) -> tuple[str, JobEnvelope] | None:
@@ -161,7 +114,8 @@ class DatabaseDriver:
             )
             if updated is None:
                 return None
-            return str(updated["id"]), _row_to_envelope(updated)
+            env = _row_to_envelope(updated)
+            return self._make_receipt(int(updated["id"]), env.attempts), env
 
     async def _pop_sqlite(
         self, queues: Sequence[str], now: float, stale: float
@@ -170,27 +124,31 @@ class DatabaseDriver:
         params["now"] = now
         params["stale"] = stale
         tbl = self._jobs_table
-        for _ in range(8):
-            async with self._db.transaction():
-                select_sql = (
-                    f"SELECT id, queue, payload, attempts, reserved_at, available_at, created_at "  # noqa: S608
-                    f"FROM {tbl} WHERE queue IN ({in_sql}) "
-                    f"AND ((reserved_at IS NULL AND available_at <= :now) "
-                    f"OR reserved_at <= :stale) "
-                    f"ORDER BY available_at ASC, id ASC LIMIT 1"
-                )
-                row = await self._db.select_first(select_sql, params, force_writer=True)
-                if row is None:
-                    return None
-                job_id = int(row["id"])
-                update_sql = (
-                    f"UPDATE {tbl} SET reserved_at = :now, attempts = attempts + 1 "  # noqa: S608
-                    f"WHERE id = :id AND (reserved_at IS NULL OR reserved_at <= :stale)"
-                )
-                res = await self._db.exec(update_sql, {"now": now, "id": job_id, "stale": stale})
-                if res.rowcount == 1:
-                    env = JobEnvelope.from_json(str(row["payload"]))
-                    return str(job_id), replace(env, attempts=int(row["attempts"]) + 1)
+        update_sql = (
+            f"UPDATE {tbl} SET reserved_at = :now, attempts = attempts + 1 "  # noqa: S608
+            f"WHERE id = ("
+            f"SELECT id FROM {tbl} WHERE queue IN ({in_sql}) "
+            f"AND ((reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale) "
+            f"ORDER BY available_at ASC, id ASC LIMIT 1"
+            f") AND (reserved_at IS NULL OR reserved_at <= :stale) "
+            f"RETURNING id, queue, payload, attempts, reserved_at, available_at, created_at"
+        )
+        for attempt in range(8):
+            try:
+                res = await self._db.exec(update_sql, params)
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "locked" in msg or "busy" in msg:
+                    if attempt == 7:
+                        raise
+                    await asyncio.sleep(0.005 * (attempt + 1))
+                    continue
+                raise
+            if not res.rows:
+                return None
+            updated = res.rows[0]
+            env = _row_to_envelope(updated)
+            return self._make_receipt(int(updated["id"]), env.attempts), env
         return None
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
@@ -203,23 +161,33 @@ class DatabaseDriver:
         return await self._pop_sqlite(queues, now, stale)
 
     async def ack(self, receipt_id: str) -> None:
-        await self._db.table(self._jobs_table).where("id", int(receipt_id)).delete()
+        job_id, expected = self._split_receipt(receipt_id)
+        sql = (
+            f"DELETE FROM {self._jobs_table} "  # noqa: S608
+            "WHERE id = :id AND attempts = :attempts AND reserved_at IS NOT NULL"
+        )
+        await self._db.exec(sql, {"id": job_id, "attempts": expected})
 
     async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
+        job_id, expected = self._split_receipt(receipt_id)
         now = now_ts(self._clock)
         available_at = now + max(0.0, float(delay))
         updated = replace(envelope, available_at=available_at)
-        await (
-            self._db.table(self._jobs_table)
-            .where("id", int(receipt_id))
-            .update(
-                {
-                    "payload": updated.to_json(),
-                    "attempts": updated.attempts,
-                    "reserved_at": None,
-                    "available_at": available_at,
-                }
-            )
+        sql = (
+            f"UPDATE {self._jobs_table} "  # noqa: S608
+            "SET payload = :payload, attempts = :attempts, reserved_at = NULL, "
+            "available_at = :available_at "
+            "WHERE id = :id AND attempts = :expected AND reserved_at IS NOT NULL"
+        )
+        await self._db.exec(
+            sql,
+            {
+                "payload": updated.to_json(),
+                "attempts": updated.attempts,
+                "available_at": available_at,
+                "id": job_id,
+                "expected": expected,
+            },
         )
 
     async def size(self, queue: str = "default") -> int:
@@ -238,10 +206,17 @@ class DatabaseDriver:
         *,
         connection: str = "database",
     ) -> str:
+        job_id, expected = self._split_receipt(receipt_id)
         fail_uuid = uuid.uuid4().hex
         now = now_ts(self._clock)
+        del_sql = (
+            f"DELETE FROM {self._jobs_table} "  # noqa: S608
+            "WHERE id = :id AND attempts = :attempts AND reserved_at IS NOT NULL"
+        )
         async with self._db.transaction():
-            await self._db.table(self._jobs_table).where("id", int(receipt_id)).delete()
+            res = await self._db.exec(del_sql, {"id": job_id, "attempts": expected})
+            if res.rowcount != 1:
+                return ""
             await self._db.table(self._failed_table).insert(
                 {
                     "uuid": fail_uuid,

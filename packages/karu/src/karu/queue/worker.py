@@ -3,94 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import replace
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from karu._internal.scope import enter_unit, set_hidden_log_attrs
+from karu.queue._worker_exec import (
+    advance_chain,
+    backoff_delay,
+    execute_job_body,
+    fail_job,
+    handle_deserialize_error,
+)
 from karu.queue.contracts import (
-    Failer,
     JobEnvelope,
-    JobFailed,
     JobProcessed,
     JobProcessing,
     JobReleasedError,
     JobTimeoutError,
     UnknownJobError,
-    now_ts,
 )
 
 __all__ = ["Worker", "execute_envelope"]
-
-
-def _backoff_delay(envelope: JobEnvelope) -> float:
-    if not envelope.backoff:
-        return 0.0
-    idx = min(max(0, envelope.attempts - 1), len(envelope.backoff) - 1)
-    return max(0.0, float(envelope.backoff[idx]))
-
-
-async def _run_middleware(
-    middleware: Sequence[Any],
-    job_obj: Any,
-    envelope: JobEnvelope,
-    handler: Callable[[], Awaitable[Any]],
-) -> Any:
-    async def _call_at(index: int) -> Any:
-        if index >= len(middleware):
-            return await handler()
-        mw = middleware[index]
-        return await mw.handle(job_obj, envelope, lambda: _call_at(index + 1))
-
-    return await _call_at(0)
-
-
-async def _advance_chain(manager: Any, envelope: JobEnvelope, *, connection: str | None) -> None:
-    if not envelope.chain:
-        return
-    next_raw = dict(envelope.chain[0])
-    next_raw.pop("_chain_id", None)
-    rest = envelope.chain[1:]
-    next_env = JobEnvelope.from_dict(next_raw)
-    next_env = replace(next_env, chain=rest, available_at=now_ts(manager.clock))
-    await manager.push_raw_envelope(next_env, connection=connection)
-
-
-async def _fail_job(
-    manager: Any,
-    envelope: JobEnvelope,
-    exc: BaseException,
-    *,
-    driver: Any,
-    receipt_id: str | None,
-    connection: str,
-) -> None:
-    await manager.release_unique_lock(envelope)
-    if driver is not None and receipt_id is not None:
-        if isinstance(driver, Failer):
-            await driver.fail(receipt_id, envelope, exc, connection=connection)
-        else:
-            await driver.ack(receipt_id)
-    if envelope.batch_id is not None:
-        await manager.batches.record_failure(envelope.batch_id, envelope.id)
-    if envelope.chain:
-        await manager.handle_chain_failure(envelope, exc)
-    await manager.emit_event(JobFailed(envelope=envelope, err=exc))
-
-
-async def _execute_job_body(manager: Any, job_obj: Any, envelope: JobEnvelope) -> Any:
-    raw_mw = getattr(job_obj, "middleware", ())
-    middleware = tuple(raw_mw) if isinstance(raw_mw, (list, tuple)) else ()
-
-    async def _invoke() -> Any:
-        result = job_obj.handle()
-        if inspect.isawaitable(result):
-            return await result
-        return result
-
-    async with asyncio.timeout(envelope.timeout):
-        return await _run_middleware(middleware, job_obj, envelope, _invoke)
 
 
 async def execute_envelope(
@@ -101,16 +35,21 @@ async def execute_envelope(
     receipt_id: str | None = None,
     connection: str = "default",
     rethrow: bool = False,
+    executor: ThreadPoolExecutor | None = None,
 ) -> Any:
     """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
     try:
         job_obj = manager.registry.deserialize(envelope.job_name, envelope.payload)
-    except UnknownJobError as exc:
-        await _fail_job(
-            manager, envelope, exc, driver=driver, receipt_id=receipt_id, connection=connection
+    except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
+        await handle_deserialize_error(
+            manager,
+            envelope,
+            exc,
+            driver=driver,
+            receipt_id=receipt_id,
+            connection=connection,
+            rethrow=rethrow,
         )
-        if rethrow:
-            raise
         return None
 
     if envelope.batch_id is not None:
@@ -119,21 +58,29 @@ async def execute_envelope(
             if driver is not None and receipt_id is not None:
                 await driver.ack(receipt_id)
             await manager.release_unique_lock(envelope)
+            await manager.batches.record_success(envelope.batch_id)
             return None
 
     await manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
+    can_retry = (
+        driver is not None
+        and receipt_id is not None
+        and bool(getattr(driver, "supports_retry", True))
+    )
 
     try:
         async with enter_unit(manager.app, clock=manager.clock):
             token = set_hidden_log_attrs(envelope.hidden_log_attrs)
             try:
-                result = await _execute_job_body(manager, job_obj, envelope)
+                result = await execute_job_body(job_obj, envelope, executor=executor)
             finally:
                 set_hidden_log_attrs(())
                 del token
     except JobReleasedError as rel:
-        if driver is not None and receipt_id is not None:
+        if can_retry:
             await driver.release(receipt_id, envelope, delay=rel.delay)
+        else:
+            await manager.release_unique_lock(envelope)
         await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=rel))
         return None
     except BaseException as exc:
@@ -144,16 +91,12 @@ async def execute_envelope(
             if isinstance(exc, TimeoutError)
             else exc
         )
-        if envelope.attempts < envelope.max_tries and driver is not None and receipt_id is not None:
-            delay = _backoff_delay(envelope)
-            await driver.release(receipt_id, envelope, delay=delay)
-            await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
-            if rethrow:
-                raise err from exc
-            return None
-        await _fail_job(
-            manager, envelope, err, driver=driver, receipt_id=receipt_id, connection=connection
-        )
+        if can_retry and envelope.attempts < envelope.max_tries:
+            await driver.release(receipt_id, envelope, delay=backoff_delay(envelope))
+        else:
+            await fail_job(
+                manager, envelope, err, driver=driver, receipt_id=receipt_id, connection=connection
+            )
         await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
         if rethrow:
             raise err from exc
@@ -162,7 +105,7 @@ async def execute_envelope(
     if driver is not None and receipt_id is not None:
         await driver.ack(receipt_id)
     await manager.release_unique_lock(envelope)
-    await _advance_chain(manager, envelope, connection=connection)
+    await advance_chain(manager, envelope, connection=connection)
     if envelope.batch_id is not None:
         await manager.batches.record_success(envelope.batch_id)
     await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=None))
@@ -210,7 +153,13 @@ class Worker:
         except TimeoutError:
             return
 
-    async def _run_one(self, driver: Any, receipt_id: str, envelope: JobEnvelope) -> None:
+    async def _run_one(
+        self,
+        driver: Any,
+        receipt_id: str,
+        envelope: JobEnvelope,
+        executor: ThreadPoolExecutor,
+    ) -> None:
         await execute_envelope(
             self._manager,
             envelope,
@@ -218,16 +167,16 @@ class Worker:
             receipt_id=receipt_id,
             connection=self._connection,
             rethrow=False,
+            executor=executor,
         )
 
     async def run(self) -> int:
         driver = self._manager.use(self._connection)
-        processed = 0
-        claimed = 0
+        processed, claimed = 0, 0
         sleep_delay = self._min_sleep
         in_flight: set[asyncio.Task[None]] = set()
         limit = 1 if self._once else self._max_jobs
-
+        executor = ThreadPoolExecutor(max_workers=self._concurrency, thread_name_prefix="karu-q")
         try:
             while not self._stop_event.is_set():
                 if limit is not None and claimed >= limit:
@@ -243,26 +192,28 @@ class Worker:
                     receipt_id, envelope = popped
                     claimed += 1
                     sleep_delay = self._min_sleep
-                    task = asyncio.create_task(self._run_one(driver, receipt_id, envelope))
+                    task = asyncio.create_task(
+                        self._run_one(driver, receipt_id, envelope, executor)
+                    )
                     in_flight.add(task)
-
                 if not in_flight:
                     if self._once:
                         break
                     await self._sleep_or_stop(sleep_delay)
                     sleep_delay = min(self._max_sleep, sleep_delay * 2.0)
                     continue
-
                 done, in_flight = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     await task
                     processed += 1
         finally:
-            if in_flight:
-                results = await asyncio.gather(*in_flight, return_exceptions=True)
-                for res in results:
-                    if isinstance(res, BaseException):
-                        raise res
-                    processed += 1
-
+            try:
+                if in_flight:
+                    results = await asyncio.gather(*in_flight, return_exceptions=True)
+                    for res in results:
+                        if isinstance(res, BaseException):
+                            raise res
+                        processed += 1
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
         return processed

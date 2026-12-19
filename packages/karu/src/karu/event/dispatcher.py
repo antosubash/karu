@@ -25,6 +25,7 @@ __all__ = [
     "dispatch",
     "has_listeners",
     "muted",
+    "queued_listener_name",
 ]
 
 
@@ -38,6 +39,20 @@ class ListenerRegistration:
     queued: bool = False
     queue: str | None = None
     name: str = ""
+
+
+def queued_listener_name(reg: ListenerRegistration) -> str:
+    """Return the canonical unique identifier for a queued listener registration."""
+    if reg.name:
+        return str(reg.name)
+    ev_name = f"{reg.event_type.__module__}.{reg.event_type.__qualname__}"
+    h_mod = getattr(reg.handler, "__module__", "")
+    h_qual = (
+        getattr(reg.handler, "__qualname__", None)
+        or getattr(reg.handler, "__name__", None)
+        or type(reg.handler).__qualname__
+    )
+    return f"{ev_name}:{h_mod}.{h_qual}"
 
 
 def _type_hierarchy(event_type: type[Any]) -> frozenset[type[Any]]:

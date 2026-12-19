@@ -100,8 +100,17 @@ class App(_boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
         self.users: Any = opts.users
         self.password_rule: Any = opts.password_rule
         self.events: Dispatcher = Dispatcher()
-        for ev_type, handler, after_commit in listeners:
-            self.events.listen(ev_type, handler, after_commit=after_commit)
+        for reg in listeners:
+            if reg.queued:
+                self.events.listen_queued(
+                    reg.event_type,
+                    reg.handler,
+                    queue=reg.queue,
+                    name=reg.name,
+                    after_commit=reg.after_commit,
+                )
+            else:
+                self.events.listen(reg.event_type, reg.handler, after_commit=reg.after_commit)
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router

@@ -16,7 +16,12 @@ __all__ = ["DatabaseBatchStore"]
 
 
 class DatabaseBatchStore:
-    """SQL-backed BatchRepository using the job_batches table."""
+    """SQL-backed BatchRepository using the job_batches table.
+
+    Note: ``then_fn``, ``catch_fn``, and ``finally_fn`` callbacks are stored in an
+    in-process map keyed by ``batch_id`` (JSON-only; never pickled) and fire only
+    within the process that registered them.
+    """
 
     def __init__(
         self,
@@ -99,6 +104,13 @@ class DatabaseBatchStore:
             created_at=now,
             finished_at=finished_at,
         )
+        for cb_name, cb in (
+            ("then_fn", then_fn),
+            ("catch_fn", catch_fn),
+            ("finally_fn", finally_fn),
+        ):
+            if cb is not None and not callable(cb):
+                raise TypeError(f"Batch callback {cb_name} must be callable or None.")
         self._hooks[bid] = (then_fn, catch_fn, finally_fn)
         if batch.finished():
             await fire_batch_hooks(batch, hooks=self._hooks)

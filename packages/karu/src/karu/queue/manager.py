@@ -10,14 +10,14 @@ from typing import Any
 from karu._internal.protocols import Clock
 from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx
-from karu.queue._manager_helpers import (
-    acquire_unique,
-    build_envelope,
+from karu.queue._manager_dispatch import (
     dispatch_batch_impl,
     dispatch_bulk_impl,
     dispatch_chain_impl,
-    release_unique,
+    dispatch_single_impl,
+    retry_failed_impl,
 )
+from karu.queue._manager_helpers import acquire_unique, build_envelope, release_unique
 from karu.queue.chains import (
     Batch,
     BatchCallback,
@@ -27,9 +27,9 @@ from karu.queue.chains import (
     MemoryBatchStore,
     PendingBatch,
 )
-from karu.queue.contracts import Failer, JobEnvelope, QueueError, now_ts
+from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, JobEnvelope
 from karu.queue.drivers_local import SyncDriver
-from karu.queue.job import JobRegistry
+from karu.queue.job import JobRegistry, job_options_of
 
 type QueueInterceptorFn = Callable[[str, Any], Any]
 
@@ -50,6 +50,7 @@ class QueueManager:
         events: Any = None,
         clock: Clock | None = None,
         app: Any = None,
+        allow_local_cache_for_unique: bool = False,
     ) -> None:
         self._default = default
         self._drivers: dict[str, Any] = dict(drivers) if drivers else {}
@@ -63,6 +64,7 @@ class QueueManager:
         self.events = events
         self.clock = clock
         self.app = app
+        self._allow_local_cache_for_unique = bool(allow_local_cache_for_unique)
         self.interceptor: QueueInterceptorFn | None = None
         self._chain_catch_hooks: dict[str, ChainCatchCallback] = {}
 
@@ -97,6 +99,7 @@ class QueueManager:
         queue: str | None = None,
         delay: float | None = None,
         chain: tuple[dict[str, Any], ...] = (),
+        chain_id: str | None = None,
         batch_id: str | None = None,
     ) -> tuple[JobEnvelope, bool, float, bool]:
         return build_envelope(
@@ -106,11 +109,29 @@ class QueueManager:
             queue=queue,
             delay=delay,
             chain=chain,
+            chain_id=chain_id,
             batch_id=batch_id,
         )
 
-    async def _acquire_unique(self, env: JobEnvelope, unique_for: float) -> JobEnvelope | None:
-        return await acquire_unique(self.cache, env, unique_for)
+    async def _acquire_unique(
+        self, env: JobEnvelope, unique_for: float, *, driver: Any = None
+    ) -> JobEnvelope | None:
+        return await acquire_unique(
+            self.cache,
+            env,
+            unique_for,
+            driver=driver,
+            allow_local_cache=self._allow_local_cache_for_unique,
+        )
+
+    def unique_for_envelope(self, envelope: JobEnvelope) -> float:
+        if self.registry.is_registered(envelope.job_name):
+            return float(job_options_of(self.registry.resolve(envelope.job_name))["unique_for"])
+        return DEFAULT_UNIQUE_FOR_SECONDS
+
+    def clear_chain_catch(self, chain_id: str | None) -> None:
+        if chain_id is not None:
+            self._chain_catch_hooks.pop(chain_id, None)
 
     async def release_unique_lock(self, envelope: JobEnvelope) -> None:
         await release_unique(self.cache, envelope)
@@ -126,10 +147,11 @@ class QueueManager:
         self._chain_catch_hooks[chain_id] = fn
 
     async def handle_chain_failure(self, envelope: JobEnvelope, err: BaseException) -> None:
-        if not envelope.chain:
-            return
-        chain_id = envelope.chain[0].get("_chain_id")
-        if not isinstance(chain_id, str):
+        chain_id = envelope.chain_id
+        if chain_id is None and envelope.chain:
+            raw_cid = envelope.chain[0].get("_chain_id")
+            chain_id = raw_cid if isinstance(raw_cid, str) else None
+        if chain_id is None:
             return
         fn = self._chain_catch_hooks.pop(chain_id, None)
         if fn is None:
@@ -164,28 +186,14 @@ class QueueManager:
         connection: str | None = None,
         after_commit: bool | None = None,
     ) -> JobEnvelope | None:
-        env, unique, unique_for, default_after_commit = self._build_envelope(
-            job_obj, queue=queue, delay=delay
+        return await dispatch_single_impl(
+            self,
+            job_obj,
+            queue=queue,
+            delay=delay,
+            connection=connection,
+            after_commit=after_commit,
         )
-        should_defer = default_after_commit if after_commit is None else bool(after_commit)
-        target_conn = self._default if connection is None else connection
-
-        async def _commit_push() -> JobEnvelope | None:
-            if self.interceptor is not None:
-                self.interceptor(
-                    "push", {"job": job_obj, "envelope": env, "connection": target_conn}
-                )
-                return env
-            final_env = env
-            if unique:
-                acquired = await self._acquire_unique(env, unique_for)
-                if acquired is None:
-                    return None
-                final_env = acquired
-            await self.use(target_conn).push(final_env)
-            return final_env
-
-        return await self._run_maybe_after_commit(_commit_push, use_after_commit=should_defer)
 
     async def dispatch_sync(self, job_obj: Any, *, queue: str | None = None) -> Any:
         from karu.queue.worker import execute_envelope
@@ -270,15 +278,4 @@ class QueueManager:
         return batch
 
     async def retry_failed(self, fail_uuid: str, *, connection: str | None = None) -> JobEnvelope:
-        drv = self.use(connection)
-        if not isinstance(drv, Failer):
-            raise QueueError(f"Connection {connection or self._default!r} does not store failures.")
-        record = await drv.find_failed(fail_uuid)
-        if record is None:
-            raise QueueError(f"Failed job {fail_uuid!r} not found.")
-        env = JobEnvelope.from_json(str(record["payload"]))
-        requeued = replace(env, attempts=0, available_at=now_ts(self.clock))
-        target_conn = str(record.get("connection") or connection or self._default)
-        await self.use(target_conn).push(requeued)
-        await drv.forget_failed(fail_uuid)
-        return requeued
+        return await retry_failed_impl(self, fail_uuid, connection=connection)

@@ -104,7 +104,7 @@ async def fire_batch_hooks(
     hooks: dict[str, tuple[BatchCallback | None, BatchCallback | None, BatchCallback | None]],
     first_failure: bool = False,
 ) -> None:
-    entry = hooks.get(batch.id)
+    entry = hooks.pop(batch.id, None) if batch.finished() else hooks.get(batch.id)
     if entry is None:
         return
     then_fn, catch_fn, finally_fn = entry
@@ -114,7 +114,6 @@ async def fire_batch_hooks(
         if batch.failed_jobs == 0 and not batch.cancelled():
             await _invoke(then_fn, batch)
         await _invoke(finally_fn, batch)
-        hooks.pop(batch.id, None)
 
 
 class MemoryBatchStore:

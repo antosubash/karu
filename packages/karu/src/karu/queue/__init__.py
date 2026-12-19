@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from karu.queue.chains import (
@@ -50,11 +51,13 @@ if TYPE_CHECKING:
     from karu.queue.batch_database import DatabaseBatchStore
     from karu.queue.database import DatabaseDriver, create_queue_tables
 
-_LAZY_DB_EXPORTS = {
-    "DatabaseBatchStore": ("karu.queue.batch_database", "DatabaseBatchStore"),
-    "DatabaseDriver": ("karu.queue.database", "DatabaseDriver"),
-    "create_queue_tables": ("karu.queue.database", "create_queue_tables"),
-}
+_LAZY_DB_EXPORTS = MappingProxyType(
+    {
+        "DatabaseBatchStore": ("karu.queue.batch_database", "DatabaseBatchStore"),
+        "DatabaseDriver": ("karu.queue.database", "DatabaseDriver"),
+        "create_queue_tables": ("karu.queue.database", "create_queue_tables"),
+    }
+)
 
 
 def __getattr__(name: str) -> Any:

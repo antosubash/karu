@@ -18,6 +18,8 @@ __all__ = ["DiscardDriver", "MemoryDriver", "SyncDriver"]
 class SyncDriver:
     """Execute pushed jobs inline inside an isolated UnitScope (honoring manager hooks)."""
 
+    supports_retry: bool = False
+
     def __init__(self, manager: Any) -> None:
         self._manager = manager
 

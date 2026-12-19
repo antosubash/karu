@@ -110,6 +110,7 @@ class JobEnvelope:
     unique_key: str | None = None
     unique_owner: str | None = None
     chain: tuple[dict[str, Any], ...] = ()
+    chain_id: str | None = None
     batch_id: str | None = None
     hidden_log_attrs: tuple[tuple[str, Any], ...] = ()
 
@@ -129,6 +130,7 @@ class JobEnvelope:
             "unique_key": self.unique_key,
             "unique_owner": self.unique_owner,
             "chain": list(self.chain),
+            "chain_id": self.chain_id,
             "batch_id": self.batch_id,
             "hidden_log_attrs": [[k, v] for k, v in self.hidden_log_attrs],
         }
@@ -167,6 +169,7 @@ class JobEnvelope:
             unique_key=None if data.get("unique_key") is None else str(data["unique_key"]),
             unique_owner=None if data.get("unique_owner") is None else str(data["unique_owner"]),
             chain=chain,
+            chain_id=None if data.get("chain_id") is None else str(data["chain_id"]),
             batch_id=None if data.get("batch_id") is None else str(data["batch_id"]),
             hidden_log_attrs=tuple(hidden),
         )

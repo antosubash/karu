@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 authors = [{ name = "Anto Subash", email = "antosubash@live.com" }]
 dependencies = [
     "starlette>=0.45",
-    "uvicorn>=0.34",
+    "uvicorn[standard]>=0.34",
     "pydantic>=2.10,<3",
     "jinja2>=3.1",
     "httpx>=0.28",
@@ -23,13 +23,16 @@ dependencies = [
 
 [project.optional-dependencies]
 db = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14"]
-postgres = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14", "psycopg[binary,pool]>=3.2"]
+postgres = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14", "psycopg[binary]>=3.2"]
 sqlite = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14", "aiosqlite>=0.20"]
 mysql = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14", "aiomysql>=0.2"]
 redis = ["redis>=5.2"]
 storage = ["obstore>=0.5"]
 mail = ["aiosmtplib>=3.0"]
 websockets = ["websockets>=14.0"]
+bcrypt = ["bcrypt>=4.2"]
+schedule = ["croniter>=5.0"]
+testing = ["faker>=33.0"]
 otel = [
     "opentelemetry-api>=1.29",
     "opentelemetry-sdk>=1.29",

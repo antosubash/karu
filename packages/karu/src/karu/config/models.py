@@ -6,6 +6,12 @@ from dataclasses import dataclass, field
 
 from karu._internal.json import SecretStr
 from karu._internal.scope import require_app
+from karu.config._models_phase6 import (
+    FilesystemsConfig,
+    MailConfig,
+    filesystems_from_env,
+    mail_from_env,
+)
 from karu.config.env import Env
 
 __all__ = [
@@ -14,9 +20,11 @@ __all__ = [
     "CacheConfig",
     "Config",
     "DatabaseConfig",
+    "FilesystemsConfig",
     "HashingConfig",
     "InertiaConfig",
     "LogConfig",
+    "MailConfig",
     "QueueConfig",
     "RedisConfig",
     "ServerConfig",
@@ -166,6 +174,8 @@ class Config:
     hashing: HashingConfig = field(default_factory=HashingConfig)
     views: ViewsConfig = field(default_factory=ViewsConfig)
     inertia: InertiaConfig = field(default_factory=InertiaConfig)
+    filesystems: FilesystemsConfig = field(default_factory=FilesystemsConfig)
+    mail: MailConfig = field(default_factory=MailConfig)
 
 
 def default() -> Config:
@@ -273,6 +283,8 @@ def from_env(env: Env) -> Config:
             devtools_hosts=env.list_("INERTIA_DEVTOOLS_HOSTS", base.inertia.devtools_hosts),
             encrypt_history=env.bool_("INERTIA_ENCRYPT_HISTORY", base.inertia.encrypt_history),
         ),
+        filesystems=filesystems_from_env(env),
+        mail=mail_from_env(env),
     )
 
 

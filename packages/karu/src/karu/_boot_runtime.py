@@ -255,10 +255,12 @@ class Phase4AppMixin:
 
 
 async def shutdown_runtime(app: Any) -> None:
-    """Close lazy Phase 3/5 resources safely: ticks -> cache -> redis -> hasher -> db."""
+    """Close lazy Phase 3/5/6 resources safely: ticks -> http -> cache -> redis -> hasher -> db."""
     from karu._boot_phase5 import shutdown_phase5
+    from karu._boot_phase6 import shutdown_phase6
 
     await shutdown_phase5(app)
+    await shutdown_phase6(app)
     errors: list[tuple[str, Exception]] = []
     targets: list[tuple[str, Any, bool]] = [
         ("cache", app._cache, True),

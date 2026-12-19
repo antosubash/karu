@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from typing import Any, Self, cast
 
-from karu import _boot, _boot_phase5, _boot_runtime
+from karu import _boot, _boot_phase5, _boot_phase6, _boot_runtime
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
 from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
@@ -31,7 +31,7 @@ from karu.web.send import ASGISend
 __all__ = ["App", "services_of"]
 
 
-class App(_boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
+class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
 
     def __init__(self, options: Options | None = None) -> None:
@@ -112,6 +112,7 @@ class App(_boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
             else:
                 self.events.listen(reg.event_type, reg.handler, after_commit=reg.after_commit)
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
+        _boot_phase6.init_phase6_state(self, registrar)
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks

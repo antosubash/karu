@@ -82,3 +82,6 @@ class Options:
     inertia_ssr: Any = None
     views_path: str | None = None
     public_path: str | None = None
+    disks: Mapping[str, Any] = field(default_factory=dict)
+    mailers: Mapping[str, Any] = field(default_factory=dict)
+    http_client: Any = None

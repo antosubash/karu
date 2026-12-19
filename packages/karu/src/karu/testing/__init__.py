@@ -5,6 +5,7 @@ from karu.testing.client import TestClient, fake_file, fake_image
 from karu.testing.command import CommandResult, CommandTester
 from karu.testing.event import EventFake
 from karu.testing.httpclient import HttpFake
+from karu.testing.mail import MailFake
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
@@ -17,6 +18,7 @@ __all__ = [
     "CommandTester",
     "EventFake",
     "HttpFake",
+    "MailFake",
     "ProcessFake",
     "QueueFake",
     "RefreshDatabase",

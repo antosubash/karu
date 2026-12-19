@@ -42,6 +42,8 @@ class Registrar:
         self.error_configs: list[Errors] = []
         self.view_namespaces: dict[str, Path] = {}
         self.vendor_asset_dirs: dict[str, Path] = {}
+        self.disk_items: dict[str, Any] = {}
+        self.mailer_items: dict[str, Any] = {}
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
 
@@ -167,6 +169,18 @@ class Registrar:
             self.problems.append(exc)
             return
         self.vendor_asset_dirs[valid_ns] = Path(path)
+
+    def disk(self, name: str, disk: Any) -> None:
+        if not name or not name.strip():
+            self.problems.append(ValueError("Disk name must be a non-empty string."))
+            return
+        self.disk_items[name] = disk
+
+    def mailer(self, name: str, transport: Any) -> None:
+        if not name or not name.strip():
+            self.problems.append(ValueError("Mailer name must be a non-empty string."))
+            return
+        self.mailer_items[name] = transport
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

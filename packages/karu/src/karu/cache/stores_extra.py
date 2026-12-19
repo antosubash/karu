@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from karu.cache.store import Envelope
-from karu.db.errors import DBError
 
 __all__ = ["DiscardStore", "FailoverStore"]
 
@@ -15,7 +14,13 @@ _logger = logging.getLogger("karu.cache")
 
 
 def _operational_errors() -> tuple[type[BaseException], ...]:
-    errors: list[type[BaseException]] = [OSError, TimeoutError, DBError]
+    errors: list[type[BaseException]] = [OSError, TimeoutError]
+    try:
+        from karu.db.errors import DBError
+
+        errors.append(DBError)
+    except ImportError:
+        pass
     try:
         from redis.exceptions import RedisError
 

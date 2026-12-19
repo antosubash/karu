@@ -291,7 +291,7 @@ async def test_task_preserves_scope_and_log_attrs_while_clearing_sqlite_tx(
 async def test_tick_runner_runs_isolates_errors_and_stops_immediately() -> None:
     reported: list[tuple[BaseException, dict[str, Any]]] = []
     runs: list[str] = []
-    tick_seen_units: set[int] = set()
+    tick_seen_units: list[Any] = []
 
     class _Reporter:
         async def report(self, exc: BaseException, **context: Any) -> None:
@@ -310,7 +310,7 @@ async def test_tick_runner_runs_isolates_errors_and_stops_immediately() -> None:
     async def healthy() -> None:
         unit = current_unit()
         assert unit is not None
-        tick_seen_units.add(id(unit))
+        tick_seen_units.append(unit)
         runs.append("ok")
 
     async def failing() -> None:
@@ -332,7 +332,7 @@ async def test_tick_runner_runs_isolates_errors_and_stops_immediately() -> None:
     await asyncio.sleep(0.09)
 
     assert len(runs) >= 2
-    assert len(tick_seen_units) == len(runs)
+    assert len({id(u) for u in tick_seen_units}) == len(runs)
     assert reported
     assert all(isinstance(exc, RuntimeError) for exc, _ in reported)
     assert all(ctx.get("phase") == "tick" and ctx.get("tick") == "failing" for _, ctx in reported)

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import statistics
 import time
+from typing import Annotated
 
 import pytest
 
-from karu import App, Options, Routes
+from karu import App, Options, Routes, model
 from karu._internal.json import SecretStr
 from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
@@ -74,5 +75,47 @@ async def test_benchmark_db_select_by_pk() -> None:
             f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
         )
         assert p50_us < 5000.0
+    finally:
+        await db.close()
+
+
+@model.dataclass(kw_only=True, slots=True, table="bench_models")
+class _BenchModel(model.Model):
+    id: Annotated[int | None, model.pk()] = None
+    name: str
+    score: int
+
+
+@pytest.mark.benchmark
+async def test_benchmark_model_hydration() -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await Schema(db).create(
+            "bench_models",
+            lambda t: (t.id(), t.string("name", 80), t.integer("score")),
+        )
+        await db.table("bench_models").insert_many(
+            [{"name": f"item-{i}", "score": i} for i in range(100)]
+        )
+
+        for _ in range(20):
+            items = await model.query(_BenchModel, db=db).get()
+            assert len(items) == 100
+
+        samples_us: list[float] = []
+        for _ in range(200):
+            t0 = time.perf_counter_ns()
+            items = await model.query(_BenchModel, db=db).get()
+            t1 = time.perf_counter_ns()
+            assert len(items) == 100
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(
+            "\n[benchmark] ModelQuery.get() 100 rows SQLite (n=200): "
+            f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+        )
+        assert p50_us < 10000.0
     finally:
         await db.close()

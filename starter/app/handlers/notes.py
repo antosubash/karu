@@ -1,17 +1,36 @@
-"""Minimal CRUD handlers for the starter app notes resource."""
+"""CRUD handlers for the starter app notes resource using karu.model."""
 
 from __future__ import annotations
 
-from karu import date, db
+from app.models import Note
+from karu import model
 from karu.web import Request, Response, created
 from karu.web import json as json_response
 
 
+def _parse_int(raw: str | None, default: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return default
+
+
 async def index(r: Request) -> Response:
-    """List notes ordered newest first."""
-    del r
-    rows = await db.table("notes").order_by("id", "desc").get()
-    return json_response({"notes": rows})
+    """List notes ordered newest first with length-aware pagination."""
+    page = _parse_int(r.query_params.get("page"), 1)
+    per_page = min(_parse_int(r.query_params.get("per_page"), 15), 100)
+    paginator = (
+        await model.query(Note).order_by("id", "desc").paginate(page=page, per_page=per_page)
+    )
+    return json_response(paginator.to_dict())
+
+
+async def show(r: Request) -> Response:
+    """Fetch a single note by route parameter."""
+    note = await model.from_route(Note, r)
+    return json_response(note)
 
 
 async def store(r: Request) -> Response:
@@ -20,12 +39,5 @@ async def store(r: Request) -> Response:
     title = str(payload.get("title", "")).strip()
     if not title:
         return json_response({"error": "title is required"}, status=422)
-    body = payload.get("body")
-    now = date.now()
-    ts = now.isoformat() if db.current().dialect.name == "sqlite" else now
-    res = await db.table("notes").insert(
-        {"title": title, "body": body, "created_at": ts, "updated_at": ts},
-        returning=("id", "title", "body"),
-    )
-    row = res.rows[0] if res.rows else {"id": res.lastrowid, "title": title, "body": body}
-    return created(row)
+    note = await model.create(Note, {"title": title, "body": payload.get("body")})
+    return created(note)

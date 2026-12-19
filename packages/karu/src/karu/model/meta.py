@@ -45,7 +45,7 @@ __all__ = [
     "uuid7_pk",
 ]
 
-_MODEL_INTERNAL_SLOTS = ("_karu_aggregates", "_karu_db_id", "_karu_loaded_relations")
+_MODEL_INTERNAL_SLOTS = ("_karu_aggregates", "_karu_db_id", "_karu_loaded_relations", "_karu_pivot")
 
 
 def _find_route_key_field(spec: ModelSpec) -> str:
@@ -69,6 +69,7 @@ def _init_model_slots(self: Any) -> None:
         ("_karu_db_id", None),
         ("_karu_loaded_relations", frozenset()),
         ("_karu_aggregates", None),
+        ("_karu_pivot", None),
     ):
         if _supports_internal_slot(self, slot_name) and not hasattr(self, slot_name):
             object.__setattr__(self, slot_name, default_val)

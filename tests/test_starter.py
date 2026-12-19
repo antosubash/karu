@@ -1,15 +1,17 @@
-"""Tests for the incremental Phase 1 & Phase 2a starter application."""
+"""Tests for the incremental Phase 1, Phase 2a, and Phase 2b starter application."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from app.bootstrap import create_options
+from app.factories import NoteFactory
+from app.seeders import NoteSeeder
 from karu.config import read_testing_env
 from karu.testing import TestClient
 
 
-async def test_starter_routes_and_cli(tmp_path: Path) -> None:
+async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> None:
     db_file = tmp_path / "starter.db"
     opts = create_options(
         env=read_testing_env(
@@ -31,18 +33,39 @@ async def test_starter_routes_and_cli(tmp_path: Path) -> None:
         route_list = await client.command().run("route:list")
         assert route_list.exit_code == 0
         assert "home" in route_list.output
-        assert "api.ping" in route_list.output
-        assert "/up" in route_list.output
+        assert "api.notes.show" in route_list.output
 
         mig_res = await client.command().run("migrate")
         assert mig_res.exit_code == 0
         assert "m20260101000000_create_notes" in mig_res.output
 
+        # Exercise NoteFactory & NoteSeeder directly.
+        made = NoteFactory().make(title="Unsaved")
+        assert made.id is None and made.title == "Unsaved"
+        await NoteSeeder.run(client.app.db)
+
         created = await client.post("/api/notes", json={"title": "Hello", "body": "World"})
         created.assert_status(201)
-        listed = await client.get("/api/notes")
+        created_data = created.json()
+        assert created_data["title"] == "Hello"
+        assert created_data["body"] == "World"
+        note_id = created_data["id"]
+
+        listed = await client.get("/api/notes?page=1&per_page=2")
         listed.assert_ok()
         data = listed.json()
-        assert len(data["notes"]) == 1
-        assert data["notes"][0]["title"] == "Hello"
-        assert data["notes"][0]["body"] == "World"
+        assert data["total"] == 4
+        assert data["per_page"] == 2
+        assert data["current_page"] == 1
+        assert data["last_page"] == 2
+        assert data["has_more_pages"] is True
+        assert len(data["items"]) == 2
+        assert data["items"][0]["id"] == note_id
+        assert data["items"][0]["title"] == "Hello"
+
+        shown = await client.get(f"/api/notes/{note_id}")
+        shown.assert_ok()
+        assert shown.json()["title"] == "Hello"
+
+        missing = await client.get("/api/notes/999999")
+        missing.assert_status(404)

@@ -18,4 +18,5 @@ def api(router: Router, cfg: Config) -> None:
     del cfg
     router.get("/ping", welcome.ping).name("api.ping")
     router.get("/notes", notes.index).name("api.notes.index")
+    router.get("/notes/{note}", notes.show).name("api.notes.show")
     router.post("/notes", notes.store).name("api.notes.store")

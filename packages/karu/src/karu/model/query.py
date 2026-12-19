@@ -11,8 +11,11 @@ from typing import Any
 from karu._internal.errors import NotFoundError
 from karu.db import DB, MultipleRowsError, Query, RawExpr
 from karu.db import current as current_db
+from karu.model._query_relations import QueryRelationsMixin, record_exists, unique_exists
+from karu.model._rel_agg import run_aggregates
 from karu.model.hydrate import hydrate_row
 from karu.model.meta import ModelSpec, model_spec
+from karu.model.relations_eager import run_eager_loads
 from karu.pagination import (
     Cursor,
     CursorPaginator,
@@ -41,7 +44,7 @@ def _call_where(fn: Callable[..., Query], col: str | RawExpr, op_or_val: Any, va
 
 
 @dataclass(frozen=True, slots=True)
-class ModelQuery[M]:
+class ModelQuery[M](QueryRelationsMixin):
     """Immutable model-scoped query builder hydrating results into M instances."""
 
     model_cls: type[M]
@@ -72,7 +75,15 @@ class ModelQuery[M]:
 
     async def _post_hydrate(self, items: list[M]) -> list[M]:
         if items and self._eager_loader is not None:
-            return await self._eager_loader(items, self)
+            items = await self._eager_loader(items, self)
+        if items and self._eager:
+            items = await run_eager_loads(
+                items, self._eager, db=self.db, force_writer=self._force_writer
+            )
+        if items and self._aggregates:
+            items = await run_aggregates(
+                items, self._aggregates, db=self.db, force_writer=self._force_writer
+            )
         return items
 
     def with_trashed(self) -> ModelQuery[M]:
@@ -270,26 +281,3 @@ def query[M](cls: type[M], *, db: DB | None = None) -> ModelQuery[M]:
     spec = model_spec(cls)
     resolved_db = _resolve_db(db)
     return ModelQuery(model_cls=cls, spec=spec, db=resolved_db, base=resolved_db.table(spec.table))
-
-
-async def unique_exists(
-    cls: type[Any],
-    column: str,
-    value: Any,
-    *,
-    ignore_id: Any = None,
-    db: DB | None = None,
-) -> bool:
-    """Return True if a row with column == value already exists (optionally ignoring ignore_id)."""
-    spec = model_spec(cls)
-    db_col = spec.field_to_column.get(column, column)
-    q = query(cls, db=db).with_trashed().where(db_col, value)
-    if ignore_id is not None:
-        q = q.where(spec.pk_column, "!=", ignore_id)
-    return await q.exists()
-
-
-async def record_exists(cls: type[Any], column: str, value: Any, *, db: DB | None = None) -> bool:
-    """Return True if a non-deleted row with column == value exists."""
-    spec = model_spec(cls)
-    return await query(cls, db=db).where(spec.field_to_column.get(column, column), value).exists()

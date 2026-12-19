@@ -10,10 +10,20 @@ from karu.testing.contracts.db_schema import (
     contract_postgres_concurrent_index,
     contract_schema_and_migrations,
 )
+from karu.testing.contracts.model import (
+    contract_model_aggregates_and_writes,
+    contract_model_crud_and_refresh,
+    contract_model_morphs_and_json,
+    contract_model_relationships,
+)
 
 __all__ = [
     "contract_crud_and_query_builder",
     "contract_json_decimal_and_listeners",
+    "contract_model_aggregates_and_writes",
+    "contract_model_crud_and_refresh",
+    "contract_model_morphs_and_json",
+    "contract_model_relationships",
     "contract_postgres_concurrent_index",
     "contract_replicas_and_sticky",
     "contract_schema_and_migrations",

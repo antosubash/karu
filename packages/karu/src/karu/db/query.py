@@ -246,7 +246,9 @@ class Query(QueryWriteMixin):
         )
 
     async def _aggregate(self, expr: Any) -> Any:
-        stmt = replace(self, _limit=None, _offset=None).to_select(override_select=(expr,))
+        stmt = replace(self, _limit=None, _offset=None, orders=()).to_select(
+            override_select=(expr,)
+        )
         return await exec_aggregate(self, stmt)
 
     async def count(self, col: str = "*") -> int:

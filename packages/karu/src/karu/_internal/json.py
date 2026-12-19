@@ -146,6 +146,8 @@ def _prepare_for_json(obj: Any) -> Any:
         return obj
     if _is_secret_refusal(obj):
         raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
+    if bool(getattr(type(obj), "__karu_hidden__", False)):
+        return UNSET
     if isinstance(obj, Sometimes):
         if not obj.is_set:
             return UNSET

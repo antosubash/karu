@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from karu._internal.errors import ShutdownError
+from karu._internal.errors import ScopeError, ShutdownError
 from karu._internal.lifecycle import Finisher, OnceStore
 from karu._internal.scope import (
     UnitScope,
@@ -31,6 +31,11 @@ class BackgroundGroup:
     def __init__(self, app: Any) -> None:
         self._app = app
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._closed: bool = False
+
+    def reopen(self) -> None:
+        """Allow scheduling new tasks again when an App is restarted."""
+        self._closed = False
 
     @property
     def pending_count(self) -> int:
@@ -38,7 +43,13 @@ class BackgroundGroup:
 
     def spawn(self, fn: BackgroundFn) -> None:
         """Schedule fn to run after the active transaction commits in an isolated context."""
+        if self._closed:
+            raise ShutdownError("BackgroundGroup is closed; cannot schedule new tasks.")
         unit = current_unit()
+        if unit is not None and unit.app is not self._app:
+            raise ScopeError(
+                "Cannot schedule background work on one App from inside another App's scope."
+            )
         if unit is None:
             unit = UnitScope(
                 self._app,
@@ -50,6 +61,8 @@ class BackgroundGroup:
         bg_ctx = create_background_context(unit)
 
         def _launch() -> None:
+            if self._closed:
+                raise ShutdownError("BackgroundGroup is closed; cannot schedule new tasks.")
             task = asyncio.create_task(self._run(fn), context=bg_ctx)
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
@@ -103,18 +116,26 @@ class BackgroundGroup:
 
     async def shutdown(self, timeout: float = 30.0) -> None:
         """Signal shutdown, wait up to timeout for tasks, then cancel stragglers."""
+        self._closed = True
         stop_event: asyncio.Event | None = getattr(self._app, "stop_event", None)
         if stop_event is not None:
             stop_event.set()
         finished = await self.wait(timeout=timeout)
         if finished:
             return
-        pending = tuple(self._tasks)
-        for task in pending:
-            task.cancel()
-        for task in pending:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        grace_deadline = time.monotonic() + 1.0
+        while self._tasks:
+            remaining = grace_deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            pending = tuple(self._tasks)
+            for task in pending:
+                task.cancel()
+            done, _ = await asyncio.wait(pending, timeout=remaining)
+            for task in done:
+                if not task.cancelled():
+                    with contextlib.suppress(Exception):
+                        task.exception()
 
 
 def background(fn: BackgroundFn) -> None:

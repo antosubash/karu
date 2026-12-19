@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from karu._internal.errors import InvalidSignatureError
 from karu._internal.protocols import Clock, EncrypterProtocol, RouteKeyable
@@ -15,11 +16,20 @@ from karu.date import now as date_now
 from karu.urls.signed import EXPIRES_PARAM, SIGNATURE_PARAM, sign_bytes
 from karu.urls.signed import verify as verify_signed
 
-type RouteResolver = Callable[[str], CompiledPattern | str | None]
+
+@dataclass(frozen=True, slots=True)
+class ResolvedRoute:
+    """Resolved named route pattern and optional fixed host/domain."""
+
+    pattern: CompiledPattern
+    domain: str | None = None
+
+
+type RouteResolver = Callable[[str], ResolvedRoute | CompiledPattern | str | None]
 
 _RESERVED_QUERY = frozenset({SIGNATURE_PARAM, EXPIRES_PARAM})
 
-__all__ = ["Generator", "RouteResolver"]
+__all__ = ["Generator", "ResolvedRoute", "RouteResolver"]
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -123,20 +133,27 @@ class Generator:
             raise MissingKeyError("URL Generator requires an encrypter for signing/verifying.")
         return self._encrypter
 
-    def _resolve(self, name: str) -> CompiledPattern | None:
+    def _resolve(self, name: str) -> ResolvedRoute | None:
         if self._route_resolver is None:
             return None
         found = self._route_resolver(name)
         if found is None:
             return None
-        if isinstance(found, CompiledPattern):
+        if isinstance(found, ResolvedRoute):
             return found
-        return parse_pattern(found)
+        if isinstance(found, CompiledPattern):
+            return ResolvedRoute(pattern=found)
+        return ResolvedRoute(pattern=parse_pattern(found))
 
-    def _build_url(self, raw_path: str, raw_query: str) -> str:
-        if raw_query:
-            return f"{self.root}{raw_path}?{raw_query}"
-        return f"{self.root}{raw_path}"
+    def _root_for(self, domain: str | None) -> str:
+        if not domain or "*" in domain:
+            return self.root
+        scheme = urlsplit(self.root).scheme or "http"
+        return f"{scheme}://{domain}"
+
+    def _build_url(self, raw_path: str, raw_query: str, *, domain: str | None = None) -> str:
+        root = self._root_for(domain)
+        return f"{root}{raw_path}?{raw_query}" if raw_query else f"{root}{raw_path}"
 
     def _sign_url(
         self,
@@ -144,6 +161,7 @@ class Generator:
         query: Mapping[str, Any] | None,
         *,
         expires_at: datetime | None = None,
+        domain: str | None = None,
     ) -> str:
         _reject_reserved(query)
         encrypter = self._require_encrypter()
@@ -160,7 +178,7 @@ class Generator:
         )
         sig_part = f"{SIGNATURE_PARAM}={signature}"
         full_query = f"{raw_query}&{sig_part}" if raw_query else sig_part
-        return self._build_url(raw_path, full_query)
+        return self._build_url(raw_path, full_query, domain=domain)
 
     def has(self, name: str) -> bool:
         """Return True if a named route exists in the resolver."""
@@ -175,22 +193,22 @@ class Generator:
         name: str,
         params: tuple[Any, ...],
         named_params: Mapping[str, Any],
-    ) -> tuple[str, dict[str, Any]]:
-        pattern = self._resolve(name)
-        if pattern is None:
+    ) -> tuple[str, dict[str, Any], str | None]:
+        resolved = self._resolve(name)
+        if resolved is None:
             raise KeyError(f"Route {name!r} is not defined.")
-        bound, extra_query = _bind_route_params(pattern, params, named_params)
-        return format_pattern(pattern, bound), extra_query
+        bound, extra_query = _bind_route_params(resolved.pattern, params, named_params)
+        return format_pattern(resolved.pattern, bound), extra_query, resolved.domain
 
     def route(self, name: str, *params: Any, **named_params: Any) -> str:
         """Build an absolute URL for a named route."""
-        path, extra_query = self._resolve_route_parts(name, params, named_params)
-        return self._build_url(path, _encode_query(extra_query))
+        path, extra_query, domain = self._resolve_route_parts(name, params, named_params)
+        return self._build_url(path, _encode_query(extra_query), domain=domain)
 
     def signed_route(self, name: str, *params: Any, **named_params: Any) -> str:
         """Build a permanently signed URL for a named route."""
-        path, extra_query = self._resolve_route_parts(name, params, named_params)
-        return self._sign_url(path, extra_query)
+        path, extra_query, domain = self._resolve_route_parts(name, params, named_params)
+        return self._sign_url(path, extra_query, domain=domain)
 
     def temporary_signed_route(
         self,
@@ -211,8 +229,8 @@ class Generator:
         **named_params: Any,
     ) -> str:
         """Build a signed route URL expiring at the given UTC datetime."""
-        path, extra_query = self._resolve_route_parts(name, params, named_params)
-        return self._sign_url(path, extra_query, expires_at=expires)
+        path, extra_query, domain = self._resolve_route_parts(name, params, named_params)
+        return self._sign_url(path, extra_query, expires_at=expires, domain=domain)
 
     def temporary_signed_url(
         self,

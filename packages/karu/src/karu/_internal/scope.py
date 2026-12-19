@@ -218,13 +218,15 @@ async def enter_unit(
     try:
         yield unit
     finally:
-        if finisher is not None:
-            resolved_reporter = reporter if reporter is not None else _find_reporter(app)
-            await finisher.close(resolved_reporter)
-        _hidden_log_attrs.reset(hidden_token)
-        _log_attrs.reset(log_token)
-        _tx_scope.reset(tx_token)
-        _unit_scope.reset(unit_token)
+        try:
+            if finisher is not None:
+                resolved_reporter = reporter if reporter is not None else _find_reporter(app)
+                await finisher.close(resolved_reporter)
+        finally:
+            _hidden_log_attrs.reset(hidden_token)
+            _log_attrs.reset(log_token)
+            _tx_scope.reset(tx_token)
+            _unit_scope.reset(unit_token)
 
 
 def _find_reporter(app: Any) -> ErrorReporterProtocol | None:

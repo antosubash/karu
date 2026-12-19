@@ -144,7 +144,7 @@ class App:
         self._middleware: MiddlewareStacks = stacks
         self._urls: Generator = Generator(
             self.config.app.url,
-            route_resolver=compiled_router.resolve,
+            route_resolver=compiled_router.resolve_named,
             encrypter=encrypter,
             clock=_AppClockProxy(self),
         )
@@ -176,6 +176,7 @@ class App:
         if self._started:
             return
         self.stop_event.clear()
+        self._background.reopen()
         self._exit_stack = AsyncExitStack()
         await self._exit_stack.__aenter__()
         self._started = True

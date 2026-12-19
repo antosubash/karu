@@ -8,6 +8,8 @@ from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from karu.web.form import encode_raw_path
+
 __all__ = ["ASGIResult", "call_asgi", "run_lifespan"]
 
 
@@ -75,7 +77,7 @@ async def call_asgi(
         "method": method.upper(),
         "scheme": scheme,
         "path": path,
-        "raw_path": raw_path if raw_path is not None else path.encode("latin-1"),
+        "raw_path": raw_path if raw_path is not None else encode_raw_path(path),
         "query_string": query_string,
         "root_path": "",
         "headers": raw_headers,

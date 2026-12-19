@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from starlette.datastructures import Headers
 
-from karu._internal.errors import MethodNotAllowedError, NotFoundError, RequestTimeoutError
+from karu._internal.errors import (
+    ClientDisconnectedError,
+    MethodNotAllowedError,
+    NotFoundError,
+    RequestTimeoutError,
+)
 from karu._internal.protocols import ErrorReporterProtocol
 from karu._internal.routepattern import normalize_uri
 from karu._internal.scope import (
@@ -25,7 +29,9 @@ from karu._internal.scope import (
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.web.asgi import (
+    ensure_security_headers,
     handle_lifespan,
+    log_access,
     parse_content_length,
     resolve_reporter,
     resolve_request_id,
@@ -117,21 +123,6 @@ class Kernel:
             except TimeoutError as exc:
                 raise RequestTimeoutError("Request handler timed out.") from exc
         return await chain(r)
-
-    def _log_access(self, env: str, req: Request, status: int, ms: float, rid: str) -> None:
-        app_logger = getattr(self._app, "logger", None)
-        if app_logger is None:
-            return
-        log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
-        with contextlib.suppress(Exception):
-            log_fn(
-                "http.request",
-                method=req.method,
-                path=req.path,
-                status=status,
-                duration_ms=round(ms, 3),
-                request_id=rid,
-            )
 
     async def _run_post_response(
         self, r: Request, unit: UnitScope, reporter: ErrorReporterProtocol | None
@@ -241,30 +232,59 @@ class Kernel:
         status = 500
         duration_ms = 0.0
 
-        async with enter_unit(self._app, request=req, reporter=reporter) as unit:
-            set_log_attrs(
-                merge_cow_attrs(
-                    get_log_attrs(),
-                    {"request_id": request_id, "method": req.method, "path": req.path},
+        try:
+            async with enter_unit(self._app, request=req, reporter=reporter) as unit:
+                set_log_attrs(
+                    merge_cow_attrs(
+                        get_log_attrs(),
+                        {"request_id": request_id, "method": req.method, "path": req.path},
+                    )
                 )
-            )
-            async with tracer.start_span(
-                "http.request", {"http.method": req.method, "http.route": req.path}
-            ) as span:
-                try:
-                    bounded.check_content_length()
-                    pipeline = compose(self._middleware.global_.items(), self._dispatch_route)
-                    resp = await pipeline(req)
-                except Exception as exc:
-                    span.record_exception(exc)
-                    resp = await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
-                if "x-request-id" not in resp.headers:
-                    resp = resp.with_header("X-Request-Id", request_id)
-                status = await self._emit(
-                    scope, receive, send, resp, bounded, unit, reporter, req.method == "HEAD"
-                )
-                duration_ms = (time.perf_counter() - started) * 1000.0
-                span.set_attribute("http.status_code", status)
-                await self._run_post_response(req, unit, reporter)
+                async with tracer.start_span(
+                    "http.request", {"http.method": req.method, "http.route": req.path}
+                ) as span:
 
-        self._log_access(env, req, status, duration_ms, request_id)
+                    async def _dispatch_inner(inner_req: Request) -> Response:
+                        try:
+                            return await self._dispatch_route(inner_req)
+                        except ClientDisconnectedError:
+                            raise
+                        except Exception as exc:
+                            span.record_exception(exc)
+                            return await handle_error(
+                                inner_req, exc, debug=debug, errors_cfg=self._errors
+                            )
+
+                    resp: Response | None = None
+                    try:
+                        bounded.check_content_length()
+                        pipeline = compose(self._middleware.global_.items(), _dispatch_inner)
+                        resp = await pipeline(req)
+                    except ClientDisconnectedError:
+                        status = 499
+                    except Exception as exc:
+                        span.record_exception(exc)
+                        resp = ensure_security_headers(
+                            await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
+                        )
+                    if resp is not None:
+                        if "x-request-id" not in resp.headers:
+                            resp = resp.with_header("X-Request-Id", request_id)
+                        status = await self._emit(
+                            scope,
+                            receive,
+                            send,
+                            resp,
+                            bounded,
+                            unit,
+                            reporter,
+                            req.method == "HEAD",
+                        )
+                    duration_ms = (time.perf_counter() - started) * 1000.0
+                    span.set_attribute("http.status_code", status)
+                    if resp is not None:
+                        await self._run_post_response(req, unit, reporter)
+        finally:
+            await req.close()
+
+        log_access(self._app, env, req, status, duration_ms, request_id)

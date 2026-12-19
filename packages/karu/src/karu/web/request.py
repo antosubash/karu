@@ -3,31 +3,36 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
 
-from karu._internal.errors import BadRequestError
-from karu._internal.json import decode_json
 from karu._internal.routepattern import normalize_uri
 from karu.web.body import BoundedReceive, Limits
 from karu.web.form import (
     coerce_raw_bytes,
+    coerce_raw_path,
+    decode_request_json,
     extract_hostname,
     lookup_dot,
     match_path_patterns,
-    multidict_to_dict,
+    merge_request_input,
     parse_form_data,
     parse_path_int,
+    report_request_error,
+    route_body_limit,
 )
 from karu.web.input import (
     InputTransform,
-    apply_transforms,
     build_full_url_with_query,
+    expects_json_request,
+    extract_bearer_token,
+    format_full_url,
+    format_request_root,
     negotiate_media_type,
     parse_cookies,
+    wants_json_accept,
 )
 from karu.web.proxy import ip_network as compute_ip_network
 
@@ -69,7 +74,7 @@ class Request:
         self._app = app
         self._limits = limits if limits is not None else Limits()
         self._method = str(scope.get("method", "GET")).upper()
-        self._raw_path = coerce_raw_bytes(scope.get("raw_path"), str(scope.get("path", "/")))
+        self._raw_path = coerce_raw_path(scope.get("raw_path"), str(scope.get("path", "/")))
         self._raw_query = coerce_raw_bytes(scope.get("query_string"), "")
         self._path = normalize_uri(path if path is not None else str(scope.get("path", "/")))
         self._cookies: dict[str, str] | None = None
@@ -113,15 +118,11 @@ class Request:
 
     @property
     def root(self) -> str:
-        return f"{'https' if self._is_secure else 'http'}://{self._host}"
+        return format_request_root(self._is_secure, self._host)
 
     @property
     def full_url(self) -> str:
-        return (
-            f"{self.root}{self._path}?{self.query_string}"
-            if self._raw_query
-            else f"{self.root}{self._path}"
-        )
+        return format_full_url(self.root, self._path, self.query_string)
 
     @property
     def host(self) -> str:
@@ -195,8 +196,7 @@ class Request:
         self._path_params, self._json_only = path_params, json_only
         if limits is not None:
             self._limits = limits
-            cap = limits.uploads if self._content_type() == "multipart/form-data" else limits.body
-            if cap is not None:
+            if (cap := route_body_limit(limits, self._content_type())) is not None:
                 self._receive.set_limit(cap)
 
     def _content_type(self) -> str:
@@ -215,8 +215,7 @@ class Request:
         return build_full_url_with_query(self.full_url, self.query_params, overrides)
 
     def bearer_token(self) -> str | None:
-        scheme, _, token = self._headers.get("authorization", "").partition(" ")
-        return (token.strip() or None) if scheme.lower() == "bearer" else None
+        return extract_bearer_token(self._headers.get("authorization", ""))
 
     def accepts(self, *types: str) -> bool:
         return self.prefers(*types) is not None
@@ -225,19 +224,13 @@ class Request:
         return negotiate_media_type(self._headers.get("accept", ""), types)
 
     def wants_json(self) -> bool:
-        accept = self._headers.get("accept", "")
-        if not accept:
-            return False
-        if negotiate_media_type(accept, ("application/json", "text/html")) == "application/json":
-            return True
-        lowered = accept.lower()
-        return "+json" in lowered or "application/json" in lowered
+        return wants_json_accept(self._headers.get("accept", ""))
 
     def expects_json(self) -> bool:
-        return (
-            self._json_only
-            or self._headers.get("x-requested-with", "").lower() == "xmlhttprequest"
-            or self.wants_json()
+        return expects_json_request(
+            self._json_only,
+            self._headers.get("x-requested-with", ""),
+            self._headers.get("accept", ""),
         )
 
     def transform(self, fn: InputTransform) -> None:
@@ -252,14 +245,7 @@ class Request:
 
     async def json(self) -> Any:
         if not self._json_loaded:
-            raw = await self.body()
-            if not raw:
-                raise BadRequestError("Request body is empty.")
-            try:
-                parsed = decode_json(raw)
-            except ValueError as exc:
-                raise BadRequestError("Invalid JSON request body.") from exc
-            self._json_value = apply_transforms(parsed, self._transforms)
+            self._json_value = await decode_request_json(self.body, self._transforms)
             self._json_loaded = True
         return self._json_value
 
@@ -278,15 +264,9 @@ class Request:
         return [item for item in (await self.form()).getlist(name) if isinstance(item, UploadFile)]
 
     async def all_input(self) -> dict[str, Any]:
-        merged = multidict_to_dict(list(self.query_params.multi_items()), self._transforms)
-        ctype = self._content_type()
-        if ctype == "application/json" or ctype.endswith("+json"):
-            payload = await self.json()
-            if isinstance(payload, Mapping):
-                merged.update(payload)
-        elif ctype in ("multipart/form-data", "application/x-www-form-urlencoded"):
-            merged.update(multidict_to_dict(list((await self.form()).multi_items()), ()))
-        return merged
+        return await merge_request_input(
+            self.query_params, self._content_type(), self._transforms, self.json, self.form
+        )
 
     async def input(self, key: str, default: Any = None) -> Any:
         return lookup_dot(await self.all_input(), key, default)
@@ -302,10 +282,13 @@ class Request:
             self._background_tasks.append(fn)
 
     async def report(self, exc: BaseException, **ctx: Any) -> None:
-        reporter = getattr(self._app, "error_reporter", None) if self._app is not None else None
-        if reporter is not None and callable(getattr(reporter, "report", None)):
-            with contextlib.suppress(Exception):
-                await reporter.report(exc, **ctx)
+        await report_request_error(self._app, exc, ctx)
+
+    async def close(self) -> None:
+        """Close cached multipart form data and release temporary upload files."""
+        if self._form_data is not None:
+            form, self._form_data = self._form_data, None
+            await form.close()
 
     def pop_after_response(self) -> list[LifecycleHook]:
         hooks, self._after_response = self._after_response, []

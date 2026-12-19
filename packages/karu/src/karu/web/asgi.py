@@ -13,19 +13,48 @@ from starlette.datastructures import Headers
 
 from karu._internal.protocols import ErrorReporterProtocol, NoOpTracer, TelemetryTracer
 from karu.web.body import ASGIReceive
-from karu.web.request import LifecycleHook
+from karu.web.request import LifecycleHook, Request
+from karu.web.response import Response
 from karu.web.send import ASGISend
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 __all__ = [
+    "ensure_security_headers",
     "handle_lifespan",
+    "log_access",
     "parse_content_length",
     "resolve_reporter",
     "resolve_request_id",
     "resolve_tracer",
     "run_hook",
 ]
+
+
+def ensure_security_headers(resp: Response) -> Response:
+    """Attach default security headers when absent (used on outer error safety nets)."""
+    if "x-frame-options" not in resp.headers:
+        resp = resp.with_header("X-Frame-Options", "SAMEORIGIN")
+    if "x-content-type-options" not in resp.headers:
+        resp = resp.with_header("X-Content-Type-Options", "nosniff")
+    return resp
+
+
+def log_access(app: Any, env: str, req: Request, status: int, ms: float, rid: str) -> None:
+    """Emit a structured HTTP access log line to the App's logger."""
+    app_logger = getattr(app, "logger", None)
+    if app_logger is None:
+        return
+    log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
+    with contextlib.suppress(Exception):
+        log_fn(
+            "http.request",
+            method=req.method,
+            path=req.path,
+            status=status,
+            duration_ms=round(ms, 3),
+            request_id=rid,
+        )
 
 
 def resolve_request_id(headers: Headers) -> str:

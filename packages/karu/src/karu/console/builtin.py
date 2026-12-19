@@ -20,6 +20,7 @@ __all__ = [
     "RouteListCommand",
     "ServeCommand",
     "default_commands",
+    "standalone_commands",
     "write_env_key",
 ]
 
@@ -200,13 +201,20 @@ class ServeCommand:
         return 0
 
 
-def default_commands() -> tuple[Command, ...]:
-    """Return all built-in Karu console commands."""
+def standalone_commands() -> tuple[Command, ...]:
+    """Return built-in commands that execute without an App instance."""
     return (
         HelpCommand(),
         ListCommand(),
         InfoCommand(),
         KeyGenerateCommand(),
+    )
+
+
+def default_commands() -> tuple[Command, ...]:
+    """Return all built-in Karu console commands."""
+    return (
+        *standalone_commands(),
         RouteListCommand(),
         ServeCommand(),
     )

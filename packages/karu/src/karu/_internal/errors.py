@@ -17,6 +17,10 @@ class ShutdownError(KaruError):
     """Raised or used as a cancellation cause when the application shuts down."""
 
 
+class ClientDisconnectedError(KaruError):
+    """Raised when the client disconnects before the request body stream completes."""
+
+
 class StartupError(KaruError):
     """Aggregates all configuration and registration errors discovered at boot."""
 

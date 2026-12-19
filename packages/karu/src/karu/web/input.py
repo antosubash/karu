@@ -15,10 +15,46 @@ __all__ = [
     "apply_transforms",
     "apply_transforms_to_mapping",
     "build_full_url_with_query",
+    "expects_json_request",
+    "extract_bearer_token",
+    "format_full_url",
+    "format_request_root",
     "negotiate_media_type",
     "parse_accept",
     "parse_cookies",
+    "wants_json_accept",
 ]
+
+
+def expects_json_request(json_only: bool, x_requested_with: str, accept: str) -> bool:
+    """Return True for JSON-only routes, XMLHttpRequests, or JSON-preferring Accept headers."""
+    return json_only or x_requested_with.lower() == "xmlhttprequest" or wants_json_accept(accept)
+
+
+def format_request_root(is_secure: bool, host: str) -> str:
+    """Format the scheme://host root URL for a request."""
+    return f"{'https' if is_secure else 'http'}://{host}"
+
+
+def format_full_url(root: str, path: str, query_string: str) -> str:
+    """Format the full request URL including query string when non-empty."""
+    return f"{root}{path}?{query_string}" if query_string else f"{root}{path}"
+
+
+def extract_bearer_token(authorization: str) -> str | None:
+    """Extract Bearer token from an Authorization header value."""
+    scheme, _, token = authorization.partition(" ")
+    return (token.strip() or None) if scheme.lower() == "bearer" else None
+
+
+def wants_json_accept(accept: str) -> bool:
+    """Return True when an HTTP Accept header expresses JSON preference."""
+    if not accept:
+        return False
+    if negotiate_media_type(accept, ("application/json", "text/html")) == "application/json":
+        return True
+    lowered = accept.lower()
+    return "+json" in lowered or "application/json" in lowered
 
 
 def apply_transforms(

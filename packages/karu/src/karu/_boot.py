@@ -84,6 +84,15 @@ def _build_cors(options: Options, cfg: Config) -> HandleCORS:
     )
 
 
+def _validate_cors_items(items: Sequence[Any], errors: list[Exception]) -> None:
+    for mw in items:
+        if isinstance(mw, HandleCORS):
+            try:
+                mw.validate()
+            except ValueError as exc:
+                errors.append(exc)
+
+
 def build_middleware_stacks(
     options: Options,
     cfg: Config,
@@ -111,12 +120,7 @@ def build_middleware_stacks(
         except Exception as exc:
             errors.append(exc)
     for stack in (stacks.global_, stacks.web, stacks.api, stacks.bare):
-        for mw in stack.items():
-            if isinstance(mw, HandleCORS):
-                try:
-                    mw.validate()
-                except ValueError as exc:
-                    errors.append(exc)
+        _validate_cors_items(stack.items(), errors)
     return stacks
 
 
@@ -161,7 +165,16 @@ def register_and_validate_routes(
 
     compiled, route_errors = validate_routes(router.routes, health_path=options.routes.health)
     errors.extend(route_errors)
-    return CompiledRouter(compiled, fallback=router._fallback)
+    compiled_router = CompiledRouter(compiled, fallback=router._fallback)
+    for route in compiled_router.routes:
+        _validate_cors_items(route.middleware, errors)
+    fallback = compiled_router.fallback_handler
+    if isinstance(fallback, HandleCORS):
+        _validate_cors_items((fallback,), errors)
+    fallback_mw = getattr(fallback, "middleware", ())
+    if isinstance(fallback_mw, (list, tuple)):
+        _validate_cors_items(fallback_mw, errors)
+    return compiled_router
 
 
 def validate_commands_and_services(

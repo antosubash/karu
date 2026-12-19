@@ -9,6 +9,7 @@ import click
 from rich.console import Console as RichConsole
 
 from karu import __version__
+from karu.console.builtin import standalone_commands
 from karu.console.runner import Console
 
 
@@ -18,7 +19,7 @@ def _run_console(argv: list[str]) -> int:
         force_terminal=False,
         no_color=True,
     )
-    runner = Console(console=rich_console)
+    runner = Console(console=rich_console, defaults=standalone_commands())
     return asyncio.run(runner.arun(argv))
 
 

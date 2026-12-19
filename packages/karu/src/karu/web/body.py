@@ -7,7 +7,11 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from karu._internal.errors import PayloadTooLargeError, RequestTimeoutError
+from karu._internal.errors import (
+    ClientDisconnectedError,
+    PayloadTooLargeError,
+    RequestTimeoutError,
+)
 
 type ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
 
@@ -67,8 +71,18 @@ class BoundedReceive:
         return self._max_bytes
 
     def set_limit(self, max_bytes: int) -> None:
-        """Adjust the active streaming byte cap (e.g., after matching route Limits)."""
+        """Adjust the active streaming byte cap and validate declared/consumed bytes."""
         self._max_bytes = max_bytes
+        self.check_content_length()
+        consumed = max(
+            self._bytes_read,
+            len(self._peek_buf),
+            len(self._cached_body) if self._cached_body is not None else 0,
+        )
+        if consumed > self._max_bytes:
+            raise PayloadTooLargeError(
+                f"Request body exceeds maximum allowed size of {self._max_bytes} bytes."
+            )
 
     def check_content_length(self) -> None:
         """Reject upfront when a declared Content-Length exceeds max_bytes."""
@@ -99,7 +113,10 @@ class BoundedReceive:
         msg_type = message.get("type")
         if msg_type == "http.disconnect":
             self.disconnected.set()
+            was_incomplete = not self._eof
             self._eof = True
+            if was_incomplete:
+                raise ClientDisconnectedError("Client disconnected before request body completed.")
             return b""
         if msg_type != "http.request":
             return b""

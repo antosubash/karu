@@ -17,7 +17,7 @@ from karu._internal.routepattern import (
     patterns_conflict,
     specificity_key,
 )
-from karu.urls.generator import Generator
+from karu.urls.generator import Generator, ResolvedRoute
 from karu.web.body import Limits
 from karu.web.form import extract_hostname
 
@@ -247,6 +247,10 @@ class CompiledRouter:
     def resolve(self, name: str) -> CompiledPattern | None:
         route = self._named.get(name)
         return route.pattern if route is not None else None
+
+    def resolve_named(self, name: str) -> ResolvedRoute | None:
+        route = self._named.get(name)
+        return ResolvedRoute(route.pattern, route.domain or None) if route is not None else None
 
     def url_for(self, name: str, *params: Any, **named: Any) -> str:
         """Render a relative URL for a named route (supports RouteKeyable in any order)."""

@@ -12,7 +12,7 @@ from rich.console import Console as RichConsole
 
 from karu import __version__
 from karu._internal.scope import enter_unit
-from karu.console.builtin import default_commands
+from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, SearchFn
 
 __all__ = ["Console"]
@@ -45,6 +45,7 @@ class Console:
         input_fn: InputFn | None = None,
         search_fn: SearchFn | None = None,
         env_name: str | None = None,
+        defaults: Sequence[Command] | None = None,
     ) -> None:
         self._app = app
         self._console = console if console is not None else RichConsole()
@@ -58,7 +59,12 @@ class Console:
             self._env_name = "production"
 
         self.commands: dict[str, Command] = {}
-        for cmd in default_commands():
+        base_commands = (
+            defaults
+            if defaults is not None
+            else (default_commands() if app is not None else standalone_commands())
+        )
+        for cmd in base_commands:
             self.register(cmd)
         for cmd in commands:
             self.register(cmd)

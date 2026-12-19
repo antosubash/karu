@@ -216,15 +216,19 @@ class Finisher:
             return
 
         while self._entries:
-            batch = self._entries
-            self._entries = []
-            self._keys = None
-            for entry in batch:
-                task = asyncio.create_task(
-                    _invoke_finish(entry.fn, reporter),
-                    context=entry.values_ctx,
-                )
-                await task
+            entry = self._entries.pop(0)
+            if self._keys is not None:
+                if entry.has_key:
+                    self._keys.pop(entry.key, None)
+                if self._keys:
+                    self._keys = {k: idx - 1 for k, idx in self._keys.items()}
+                else:
+                    self._keys = None
+            task = asyncio.create_task(
+                _invoke_finish(entry.fn, reporter),
+                context=entry.values_ctx,
+            )
+            await task
 
         self._state = _FINISH_CLOSED if close_after else _FINISH_EMPTY
 

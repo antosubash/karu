@@ -74,7 +74,7 @@ def scrub_value(value: Any, *, key: str | None = None, _depth: int = 0) -> Any:
     if is_refused_secret(value):
         return REDACTED
     if _depth >= _MAX_DEPTH:
-        return value
+        return "[REDACTED:MAX_DEPTH]"
     if isinstance(value, Mapping):
         return {k: scrub_value(v, key=str(k), _depth=_depth + 1) for k, v in value.items()}
     if isinstance(value, list):

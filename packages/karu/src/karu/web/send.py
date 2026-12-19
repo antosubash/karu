@@ -119,6 +119,40 @@ async def send_file(
     return status_seen
 
 
+class _StreamEOF:
+    __slots__ = ()
+
+
+class _StreamError:
+    __slots__ = ("exc",)
+
+    def __init__(self, exc: BaseException) -> None:
+        self.exc = exc
+
+
+_STREAM_EOF = _StreamEOF()
+type _StreamQueueItem = bytes | _StreamError | _StreamEOF
+
+
+async def _produce_stream(
+    factory: Callable[[], Any],
+    queue: asyncio.Queue[_StreamQueueItem],
+) -> None:
+    try:
+        stream_iter = factory()
+        async with _maybe_aclosing(stream_iter) as it:
+            async for chunk in it:
+                await queue.put(chunk)
+    except asyncio.CancelledError:
+        raise
+    except BaseException as exc:
+        with contextlib.suppress(asyncio.CancelledError):
+            await queue.put(_StreamError(exc))
+        return
+    with contextlib.suppress(asyncio.CancelledError):
+        await queue.put(_STREAM_EOF)
+
+
 async def _watch_disconnect(
     raw_receive: ASGIReceive,
     disconnect_event: asyncio.Event,
@@ -150,7 +184,7 @@ async def send_stream(
     disconnect_event: asyncio.Event,
     stop_event: asyncio.Event | None = None,
 ) -> tuple[int, bool]:
-    """Stream response chunks with aclosing() and prompt disconnect/shutdown cancellation."""
+    """Stream response chunks in one producer task with prompt disconnect/shutdown cleanup."""
     factory = resp.stream_factory
     if factory is None:
         raise ValueError("send_stream requires response.stream_factory to be set.")
@@ -173,9 +207,9 @@ async def send_stream(
         await send({"type": "http.response.body", "body": b"", "more_body": False})
         return resp.status, disconnect_event.is_set()
 
-    watch_tasks: list[asyncio.Task[Any]] = [
-        asyncio.create_task(_watch_disconnect(raw_receive, disconnect_event))
-    ]
+    queue: asyncio.Queue[_StreamQueueItem] = asyncio.Queue(maxsize=1)
+    producer = asyncio.create_task(_produce_stream(factory, queue))
+    watch_task = asyncio.create_task(_watch_disconnect(raw_receive, disconnect_event))
     disconnect_wait = asyncio.create_task(disconnect_event.wait())
     stop_wait: asyncio.Task[Any] | None = (
         asyncio.create_task(stop_event.wait()) if stop_event is not None else None
@@ -184,37 +218,42 @@ async def send_stream(
     if stop_wait is not None:
         waiters.append(stop_wait)
 
-    stream_iter = factory()
     client_gone = False
     try:
-        async with _maybe_aclosing(stream_iter) as it:
-            while True:
-                if disconnect_event.is_set():
-                    client_gone = True
-                    break
-                if stop_event is not None and stop_event.is_set():
-                    break
-                next_task: asyncio.Task[bytes] = asyncio.create_task(it.__anext__())  # type: ignore[arg-type]
+        while True:
+            if disconnect_event.is_set():
+                client_gone = True
+                break
+            if stop_event is not None and stop_event.is_set():
+                break
+            get_task: asyncio.Task[_StreamQueueItem] = asyncio.create_task(queue.get())
+            try:
                 done, _ = await asyncio.wait(
-                    [next_task, *waiters],
+                    [get_task, *waiters],
                     return_when=asyncio.FIRST_COMPLETED,
                 )
-                if next_task in done:
-                    try:
-                        chunk = next_task.result()
-                    except StopAsyncIteration:
-                        break
-                    await send({"type": "http.response.body", "body": chunk, "more_body": True})
-                else:
-                    await _cancel_task(next_task)
-                    if disconnect_event.is_set():
-                        client_gone = True
-                    break
+            except BaseException:
+                await _cancel_task(get_task)
+                raise
+            if get_task not in done:
+                await _cancel_task(get_task)
+                if disconnect_event.is_set():
+                    client_gone = True
+                break
+            item = get_task.result()
+            if isinstance(item, _StreamEOF):
+                break
+            if isinstance(item, _StreamError):
+                raise item.exc
+            if disconnect_event.is_set():
+                client_gone = True
+                break
+            await send({"type": "http.response.body", "body": item, "more_body": True})
     finally:
+        await _cancel_task(producer)
         for task in waiters:
             await _cancel_task(task)
-        for task in watch_tasks:
-            await _cancel_task(task)
+        await _cancel_task(watch_task)
 
     if not client_gone and not disconnect_event.is_set():
         await send({"type": "http.response.body", "body": b"", "more_body": False})

@@ -989,11 +989,11 @@ name = "karu-starter"
 version = "0.1.0"
 source = { virtual = "starter" }
 dependencies = [
-    { name = "karu" },
+    { name = "karu", extra = ["sqlite"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "karu", editable = "packages/karu" }]
+requires-dist = [{ name = "karu", extras = ["sqlite"], editable = "packages/karu" }]
 
 [[package]]
 name = "karu-workspace"

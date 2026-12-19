@@ -82,7 +82,8 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
-- Lazy subsystem accessors: `app.urls()`, `app.db()`, `app.redis()`, `app.cache()`, `app.hasher()`, `app.rate_limiter()`, `app.social()`, `app.migrator()`, `app.seeder(mute_events=False)`, `app.views()`, `app.vendor_assets()`, `app.vite()`, `app.head_config()`, `app.inertia()`, `app.queue()`, `app.schedule()`, `app.storage()`, `app.http()`, `app.mail()`.
+- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`.
+- Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
 ## Configuration (`karu.config`)
 

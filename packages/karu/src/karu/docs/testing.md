@@ -18,7 +18,7 @@ async def test_health() -> None:
         res.assert_ok()
 ```
 
-2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text()`, `header(name)`). Pair with `run_lifespan` for low-level streaming/header/lifespan assertions.
+2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text` property, `header(name)`). Pair with `run_lifespan` for low-level streaming/header/lifespan assertions.
 3. **Tier 3 — Live server (real TCP socket):** `v0.1.0` does not ship a built-in `live_server` fixture in `karu.testing`. For browser/E2E or socket-level tests, run `App(options)` under `uvicorn.Server` on an ephemeral `127.0.0.1` port inside a pytest fixture and hit it with `httpx.AsyncClient` or Playwright.
 
 ## `TestClient` Helpers & `TestResponse` Assertions
@@ -46,14 +46,14 @@ Use `async with client.refresh_database(seed=False, statement_savepoints=True):`
 
 | Fake | `TestClient` Helper | Key Assertion Methods |
 | --- | --- | --- |
-| `EventFake` | `client.fake_events(except_=())` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
-| `QueueFake` | `client.fake_queue()` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times` |
-| `StorageFake` | `client.fake_disk(name="local")` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
-| `HttpFake` | `client.fake_http()` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
-| `ProcessFake` | `client.fake_process()` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
-| `MailFake` | `client.fake_mail()` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to` |
+| `EventFake` | `with client.fake_events(except_=()) as fake:` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
+| `QueueFake` | `with client.fake_queue() as fake:` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times` |
+| `StorageFake` | `fake = client.fake_disk(name="local")` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
+| `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
+| `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
+| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to` |
 
-For upload tests, `karu.testing` also exports `fake_file` and `fake_image`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, and `fake_mail()` are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` and `fake_image`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

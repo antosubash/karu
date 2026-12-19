@@ -15,32 +15,33 @@ Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir
 
 ## `karu.db` (SQLAlchemy Core, Never ORM)
 
-- Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db()` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
+- Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
 - Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`).
 - Transactions: `async with db.transaction() as tx:` (nested calls use savepoints). Sticky replica routing pins subsequent reads after writes to the primary; call `.use_writer()` or `db.writer()` to force primary explicitly.
 - Raw SQL must pass bound parameters via `db.raw(sql, params)`.
 
 ## `karu.schema` and Forward-Only `karu.migrate`
 
-Migrations are **forward-only** (`name: str` and `async def up(self, s: Schema) -> None` — no `down()`). Register them on `Options(migrations=[...])` or `registrar.migrations(...)`.
+Migrations are **forward-only** (`Migration(name=..., up=...)` — no `down()`). Register `Migration` instances on `Options(migrations=[...])` or `registrar.migrations(...)`.
 
 ```python
+from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
 
 
-class CreatePosts:
-    name = "m20260101_create_posts"
+async def up(s: Schema) -> None:
+    def define(t: Blueprint) -> None:
+        t.id()
+        t.string("title", 200)
+        t.foreign_id("author_id")
+        t.foreign("author_id", "users", on_delete="cascade")
+        t.timestamps_tz()
+        t.soft_deletes_tz()
 
-    async def up(self, s: Schema) -> None:
-        def define(t: Blueprint) -> None:
-            t.id()
-            t.string("title", 200)
-            t.foreign_id("author_id")
-            t.foreign("author_id", "users", on_delete="cascade")
-            t.timestamps_tz()
-            t.soft_deletes_tz()
+    await s.create("posts", define)
 
-        await s.create("posts", define)
+
+migration = Migration(name="m20260101_create_posts", up=up)
 ```
 
 On SQLite, alterations use local Alembic `Operations` and `batch_alter_table` rebuilds (never global `alembic.op`). Run `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>`, and `schema:dump`.
@@ -72,6 +73,6 @@ Register polymorphic aliases via `Options(morphs={"post": Post, "video": Video})
 ## Pagination, Factories, Seeders & `RefreshDatabase`
 
 - **`karu.pagination`:** `Paginator` (`.paginate()`), `SimplePaginator` (`.simple_paginate()`), `CursorPaginator` / `Cursor` (`.cursor_paginate()`), and `ScrollMetadata`.
-- **`karu.factory`:** `Factory(Model, lambda f: {...})` (optional `karu[testing]` extra for Faker).
-- **`karu.seed`:** `Seeder`, `FunctionSeeder`, `@seeder`, registered on `Options(seeders=[...])` and executed via `db:seed [--force] [--seeder=<name>] [--mute-events]`.
+- **`karu.factory`:** `Factory.for_model(User, lambda f: {"name": f.name(), "email": f.email()}).unique("email")` (optional `karu[testing]` extra for Faker).
+- **`karu.seed`:** `Seeder`, `FunctionSeeder`, `UserSeeder = seeder("users", seed_users)`, registered on `Options(seeders=[...])` and executed via `db:seed [--force] [--seeder=<name>] [--mute-events]`.
 - **`RefreshDatabase`:** Use `async with client.refresh_database(seed=False, statement_savepoints=True):` in tests to migrate once, optionally seed once via `seed_once()`, strip replicas, and roll back via savepoints on teardown.

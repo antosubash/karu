@@ -43,7 +43,7 @@ class NewCommand:
             app_name = str(raw_opt) if raw_opt else None
         if dest_dir is None and c.options.get("dir"):
             dest_dir = Path(str(c.options["dir"]))
-        force = force or bool(c.options.get("force", False))
+        force = force or bool(c.force) or bool(c.options.get("force", False))
 
         if not app_name:
             c.error("Usage: karu new <name> [--dir=<parent>] [--force]")

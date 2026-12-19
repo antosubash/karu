@@ -32,7 +32,7 @@ app/
   routes.py                # web(router, cfg) and api(router, cfg)
   handlers/                # thin route handlers
   models/                  # @model.dataclass models (starter/)
-  migrations/              # forward-only Migration classes (starter/)
+  migrations/              # forward-only Migration instances (starter/)
   factories.py             # Factory definitions (starter/)
   seeders.py               # Seeder definitions (starter/)
 resources/

@@ -45,25 +45,26 @@ from karu.web import Limits, Request, Response, json
 
 
 def api_routes(r: Router) -> None:
-    v1 = r.prefix("/v1").name("api.v1.")
+    def register_v1(v1: Router) -> None:
+        v1.get("/health", health_handler).name("health")
+        v1.post("/uploads", upload_handler).limits(Limits(uploads=10 * 1024 * 1024))
+        v1.resource("posts", PostsController, only=["index", "show", "store", "update", "destroy"])
+        v1.singleton("profile", ProfileController, except_=["destroy"])
 
-    v1.get("/health", lambda req: _ok()).name("health")
-    v1.post("/uploads", upload_handler).limits(Limits(uploads=10 * 1024 * 1024))
-    v1.resource("posts", PostsController, only=["index", "show", "store", "update", "destroy"])
-    v1.singleton("profile", ProfileController, except_=["destroy"])
+    r.prefix("/v1").name("api.v1.").group(register_v1)
 ```
 
 Key `Router` methods:
 
 - **HTTP verbs:** `match(methods, uri, handler)`, `get`, `post`, `put`, `patch`, `delete`, `options`, `any`.
 - **Shortcuts:** `redirect(uri, target, status=302)`, `permanent_redirect(uri, target)`, `view(uri, template, data=None)`, `inertia(uri, component, props=None)`, `fallback(handler)`.
-- **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)`.
+- **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)` (call `.group(fn)` on the returned `RouteGroup` to register routes inside the scope).
 - **Resources:** `resource(name, target, *, only=None, except_=None, middleware=None, parameter=None)` and `singleton(...)`.
-- **Inspection & validation:** `routes()`, `compile(health_path="/up")`, plus helpers `register_resource`, `register_singleton`, `compile_router`, `validate_routes`, `singularize`.
+- **Inspection & validation:** `router.routes` (property returning `tuple[Route, ...]`), `compile(health_path="/up")`, plus helpers `register_resource`, `register_singleton`, `compile_router`, `validate_routes`, `singularize`.
 
 ## URL Generation and Signed URLs (`karu.urls`)
 
-Access the per-app `Generator` via `app.urls()` (or `r.url_for` / `app.url_for`):
+Access the per-app `Generator` via `app.urls` (or `r.app.url_for(...)` / `app.url_for(...)`):
 
 - `urls.has(name) -> bool`
 - `urls.to(path, query=None) -> str`

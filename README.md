@@ -6,10 +6,10 @@ Karu pairs a cohesive, zero-global-state application spine with best-in-class Py
 
 ## Core Principles
 
-- **Zero global state & no hidden singletons** — Each HTTP request, queued job, console command, scheduled task, workflow step, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Karu never calls `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
+- **Zero global state & no hidden singletons** — Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Karu never calls `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
 - **Explicit wiring** — `bootstrap.py` returns an `Options` object declaring routes, middleware, drivers, migrations, seeders, commands, schedule, listeners, jobs, ticks, packages, and services. Startup collects every configuration and registration error at once into a single `StartupError` and fails fast.
 - **Strict hybrid ecosystem boundary** — Rather than rewriting low-level plumbing from scratch or leaking framework globals, Karu builds its spine over carefully bounded engines:
-  - **HTTP / ASGI / WebSockets:** Pure ASGI 3.0 `Kernel` (with full `lifespan`), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is restricted strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`. Served by `uvicorn[standard]` with `proxy_headers=False` (or `granian`).
+  - **HTTP / ASGI / WebSockets:** Pure ASGI 3.0 `Kernel` (with full `lifespan`), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is restricted strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`. Built-in `serve` uses `uvicorn[standard]` with `proxy_headers=False` (Granian can be used as an external ASGI deployment server).
   - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` *(never SQLAlchemy ORM or global `alembic.op`)* with `psycopg` and `aiosqlite` (`aiomysql` planned for `v0.2.0+`).
   - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) with single-pass JSON transforms, `Sometimes[T]`, and `html_safe_json_dumps()`.
   - **Views, HTTP client, logs, crypto, storage, CLI:** Jinja2 (sync `enable_async=False`), `httpx`, per-`App` `structlog.wrap_logger()`, `cryptography` (HKDF-SHA256 + AES-256-GCM with AAD), bounded-pool `argon2-cffi`, `obstore`, `click`, `rich`.
@@ -22,7 +22,8 @@ Scaffold a full-stack Karu + Inertia v3 + React + Vite + Tailwind app:
 ```bash
 karu new my-app
 cd my-app
-python main.py route:list
+uv sync
+uv run python main.py route:list
 ```
 
 Inspect the version-matched documentation bundled inside `karu.docs`:

@@ -33,37 +33,37 @@ data = await validate_request(r, CreateUser, field("email", Unique("users", "ema
 - Core: `validate`, `validate_request`, `ValidationError`, `field`, `Rule`, `FieldRule`, `ValidationContext`, `Custom`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`, `FileRule`, `ImageRule`, `sniff_mime`.
 - **Omitted vs explicit `null`:** Import `Sometimes` and `UNSET` from `karu._internal.json` (not from `karu.validation`).
-- **Precognition:** Attach `HandlePrecognition` middleware (or mark routes `.precognitive()`) for incremental field validation (`is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`).
+- **Precognition:** Both `HandlePrecognition` middleware **and** `.precognitive()` on the route are required (`is_precognition_request()` checks both route opt-in and the `Precognition: true` request header). `HandlePrecognition` alone does not enable Precognition (`parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`).
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 
 ## Sessions, CSRF & Encrypted Cookies (`karu.session`)
 
-Typical `web` stack middleware order:
+Wire `StartSession(store)` explicitly on your `web` stack middleware (for example constructing `CookieSessionStore(encrypter)` or passing `options.session_store`). `SESSION_DRIVER` is parsed into config, not auto-wired. Typical order:
 
 ```python
 (EncryptCookies(), StartSession(store), InertiaMiddleware(render_errors=True), ValidateCSRFToken())
 ```
 
 - Session helpers: `Session`, `current_session`, `generate_session_id`, `is_valid_session_id`.
-- Stores: `CookieSessionStore` (default), `DatabaseSessionStore` (`create_sessions_table`), `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore`.
+- Stores: `CookieSessionStore(encrypter)` (default convention), `DatabaseSessionStore` (`create_sessions_table`), `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore`.
 - CSRF mismatches fail closed with HTTP `403` and `X-CSRF-Error: token-mismatch` (`CSRFTokenMismatchError`).
 - Respect `MAX_COOKIE_HEADER_BYTES` (4096B) and `SESSION_SECURE_COOKIE` (defaults to `True`).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
 
-Access `app.cache()` (`CacheManager`). Repositories provide:
+Access `app.cache` (`CacheManager`). Repositories provide:
 
 - CRUD & compute: `get`, `many`, `pull`, `has`, `put`, `put_many`, `add`, `compare_and_swap`, `touch`, `increment`, `decrement`, `forget`, `flush`, `prune`, `remember`, `remember_forever`.
 - Stale-while-revalidate: `flexible(key, fresh_ttl, stale_ttl, factory)`.
 - Per-request/scope memoization: `MemoRepository` (`memo`).
 - Atomic locks: `lock(name, seconds=10.0, owner=None)`, `restore_lock`, `force_release_lock` (`AtomicLock`, `LockTimeoutError`).
 - Stores: `MemoryStore`, `FileStore`, `DatabaseStore` (`create_cache_tables`), `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, plus `RedisCacheStore` / `RedisSessionStore` in `karu.redis` (requires `karu[redis]`).
-- Commands (when `sqlalchemy` is installed): `cache:clear [store]`, `cache:prune [store]`.
+- Commands (when the DB extra / `sqlalchemy` is installed): `cache:clear [store]`, `cache:prune [store]`.
 
 ## Rate Limiting (`karu.rate`) & Hashing (`karu.hash`)
 
 - **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows keyed by client IP network with **IPv6 `/64` grouping** (`r.ip_network`) or a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
-- **Password hashing:** `app.hasher()` (`Hasher`) defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`make`, `check`, `needs_rehash`, `dummy_check`, `close`). Install `karu[bcrypt]` for bcrypt. Enforce `PasswordRule` and `MAX_PASSWORD_BYTES`.
+- **Password hashing:** `app.hasher` (`Hasher`) defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`make`, `check`, `needs_rehash`, `dummy_check`, `close`). Install `karu[bcrypt]` for bcrypt. Enforce `PasswordRule` and `MAX_PASSWORD_BYTES`.
 
 ## Auth, Policies & OAuth2 (`karu.auth`, `karu.auth.social`)
 
@@ -71,4 +71,4 @@ Access `app.cache()` (`CacheManager`). Repositories provide:
 - Current actor helpers: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `check_ability()`, `authorize()`, `allows()`, `denies()`.
 - Password reset & verification: `PasswordBroker`, `create_password_reset_tokens_table`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
-- Social OAuth2 (`karu.auth.social`): Register `GitHubProvider`, `GoogleProvider`, or `MicrosoftProvider` on `Options(social_providers={...})` and access via `app.social()` (`SocialManager`, `OAuthConfig`, `OAuthError`, `SocialUser`, `validate_oauth_url`).
+- Social OAuth2 (`karu.auth.social`): Register `GitHubProvider`, `GoogleProvider`, or `MicrosoftProvider` on `Options(social_providers={...})` and access via `app.social` (`SocialManager`, `OAuthConfig`, `OAuthError`, `SocialUser`, `validate_oauth_url`).

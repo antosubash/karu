@@ -16,7 +16,7 @@ Inspect registered listeners with the `event:list` console command.
 Structured concurrency helpers built on `asyncio.TaskGroup`:
 
 - Helpers: `Group`, `TaskFn`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`.
-- Periodic background loops: `Tick` and `TickRunner` (register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed via `app.start_ticks()` / `app.stop_ticks()`).
+- Periodic background loops: `Tick` and `TickRunner` (register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed via `app.start_ticks()` / `await app.stop_ticks()`).
 
 ## Lottery & Inspiring (`karu.lottery`, `karu.inspiring`)
 
@@ -49,12 +49,12 @@ Drivers exported by `karu.queue`:
 - `RedisDriver` (requires `karu[redis]`)
 - `DiscardDriver`
 
-`QueueManager` (`app.queue()`) supports:
+`QueueManager` (`app.queue`) supports:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`).
 - Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=...)` (`Batch`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`).
-- Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`.
+- Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.
 - Lifecycle events & errors: `JobProcessing`, `JobProcessed`, `JobFailed`, `JobReleasedError`, `JobTimeoutError`, `QueueError`, `UnknownJobError`.
 - Worker: `Worker` (`run()`, `stop()`, `stop_event`).
 
@@ -96,8 +96,8 @@ Scheduler commands:
 
 ## Console (`karu.console`)
 
-Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; implement the `Isolation` protocol to customize lock name and expiry).
+Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force]`.
 
-Additional built-in commands registered on `App` via `default_commands()`: `route:list`, `serve`, `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, and (when `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `schema:dump`, `db:seed`, `cache:clear`, `cache:prune`.
+`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `route:list`, `serve`, `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `schema:dump`, `db:seed`, `cache:clear`, `cache:prune`.

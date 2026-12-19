@@ -2,7 +2,7 @@
 
 ## Storage (`karu.storage`)
 
-Access disks through `app.storage()` (`StorageManager`): `register(name, disk, default=False)`, `has(name)`, `names()`, `disk(name=None)`, `fake(name=None)`.
+Access disks through `app.storage` (`StorageManager`): `register(name, disk, default=False)`, `has(name)`, `names()`, `disk(name=None)`, `fake(name=None)`.
 
 ### Local Disk (`LocalDisk`)
 
@@ -18,7 +18,7 @@ Use `mount_storage_routes()` or `disk_file()` / `disk_download()` to serve files
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
-- Sanitized `Content-Disposition` via `safe_content_disposition()`.
+- Sanitized `Content-Disposition` via `safe_content_disposition()` (when a `filename` is supplied).
 
 ### S3 Disk (`S3Disk`)
 
@@ -32,8 +32,8 @@ s3 = S3Disk(
         bucket="uploads",
         endpoint="http://127.0.0.1:9000",
         region="us-east-1",
-        access_key_id="...",
-        secret_access_key=...,
+        access_key_id=cfg.filesystems.s3_access_key,
+        secret_access_key=cfg.filesystems.s3_secret_key,
         allow_http=True,
     )
 )
@@ -47,7 +47,7 @@ s3 = S3Disk(
 
 ## HTTP Client (`karu.httpclient`)
 
-Async `httpx`-backed fluent client (`app.http()` or module-level facade functions):
+Async `httpx`-backed fluent client (`app.http` or module-level facade functions):
 
 ```python
 from karu import httpclient
@@ -85,12 +85,12 @@ Top-level helpers in `karu.process`:
 
 ## Mail (`karu.mail`)
 
-Access the per-app `Mailer` via `app.mail()`. Build messages with `Email` or `Mailable`:
+Access the per-app `Mailer` via `app.mail`. Build messages with `Email` or `Mailable`:
 
 ```python
 from karu.mail import Email
 
-await app.mail().send(
+await app.mail.send(
     Email().to("alice@example.com").subject("Welcome").text("Thanks for signing up.")
 )
 ```

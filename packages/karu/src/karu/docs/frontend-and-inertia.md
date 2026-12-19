@@ -2,7 +2,7 @@
 
 ## Sync Jinja2 Views (`karu.view`)
 
-Karu renders templates synchronously with Jinja2 (`enable_async=False`) via `ViewEngine` (accessible on `app.views()`):
+Karu renders templates synchronously with Jinja2 (`enable_async=False`) via `ViewEngine` (accessible on `app.views`):
 
 - Methods: `register_namespace(ns, path)`, `register_function(name, fn)`, `share(key, value)`, `share_request(fn)`, `exists(name)`, `render(name, context)`, `view(name, context)`.
 - Top-level helpers: `view`, `share`, `vendor_asset`, `VendorAssets`, `ViewNotFoundError`.
@@ -12,7 +12,7 @@ Configure directories with `VIEWS_PATH` (default `"resources/views"`) and `PUBLI
 
 ## Vite Integration (`karu.vite`)
 
-`Vite` (`app.vite()`) resolves assets from `public/build/manifest.json` in production and switches to HMR when `public/hot` exists locally:
+`Vite` (`app.vite`) resolves assets from `public/build/manifest.json` in production and switches to HMR when `public/hot` exists locally:
 
 - Properties / methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
 
@@ -55,13 +55,7 @@ from karu.web import Request, Response
 
 
 async def dashboard(r: Request) -> Response:
-    return render(
-        r,
-        "Dashboard",
-        {
-            "stats": defer(lambda: load_stats()),
-        },
-    )
+    return await render("Dashboard", {"stats": defer(lambda: load_stats())}, r=r)
 ```
 
 Key exports in `karu.inertia`:

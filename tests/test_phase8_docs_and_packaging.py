@@ -2,18 +2,39 @@
 
 from __future__ import annotations
 
+import inspect
+import io
+import re
+import textwrap
+import tomllib
+from dataclasses import field
+from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
 import pytest
+from rich.console import Console as RichConsole
 
 import karu
+from karu import model
+from karu.console.builtin import standalone_commands
+from karu.console.runner import Console
 from karu.docs import docs_dir, list_docs, read_doc
+from karu.factory import Factory
+from karu.inertia import defer, render
+from karu.migrate import Migration
+from karu.routing import Router
+from karu.schema import Schema
+from karu.seed import FunctionSeeder, seeder
+from karu.web import Request, Response, json
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STARTER_SKILLS_DIR = REPO_ROOT / "starter" / ".agents" / "skills"
 TEMPLATE_SKILLS_DIR = (
     REPO_ROOT / "packages" / "karu" / "src" / "karu" / "_starter_template" / ".agents" / "skills"
 )
+DOCS_DIR = REPO_ROOT / "packages" / "karu" / "src" / "karu" / "docs"
+_PYTHON_FENCE_RE = re.compile(r"```python\n(.*?)\n```", re.DOTALL)
 
 EXPECTED_DOCS = (
     "async-and-operations.md",
@@ -38,8 +59,15 @@ EXPECTED_SKILLS = (
 )
 
 
+def _read_pyproject_version(path: Path) -> str:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return str(data["project"]["version"])
+
+
 def test_version_is_0_1_0() -> None:
     assert karu.__version__ == "0.1.0"
+    for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
+        assert _read_pyproject_version(REPO_ROOT / rel) == karu.__version__, rel
 
 
 def test_bundled_docs_complete_and_linked() -> None:
@@ -70,7 +98,8 @@ def test_bundled_docs_complete_and_linked() -> None:
         "sub/documentation.md",
         "sub\\documentation.md",
         "..documentation.md",
-        "documentation.md\x00.txt",
+        "doc\x00.md",
+        "C:doc.md",
     ],
 )
 def test_read_doc_rejects_invalid_and_traversal_names(bad_name: str) -> None:
@@ -101,3 +130,100 @@ def test_starter_and_template_agent_skills_match_identically() -> None:
         assert f"name: {skill}\n" in starter_text
         assert "description:" in starter_text
         assert "karu.docs" in starter_text
+
+
+async def test_karu_new_force_flag_forwarded_through_console(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[tuple[str, Path | None, bool]] = []
+
+    def fake_scaffold(name: str, *, dest_dir: Path | None = None, force: bool = False) -> Path:
+        captured.append((name, dest_dir, force))
+        return tmp_path / name
+
+    monkeypatch.setattr("karu.scaffold.commands.scaffold_app", fake_scaffold)
+
+    buf = io.StringIO()
+    rich_con = RichConsole(file=buf, force_terminal=False, no_color=True)
+    runner = Console(console=rich_con, defaults=standalone_commands())
+
+    exit_code = await runner.arun(["new", "demo", f"--dir={tmp_path}", "--force"])
+    assert exit_code == 0, buf.getvalue()
+    assert captured == [("demo", tmp_path, True)]
+
+
+def test_docs_python_fenced_blocks_compile() -> None:
+    compiled_count = 0
+    for doc_path in sorted(DOCS_DIR.glob("*.md")):
+        text = doc_path.read_text(encoding="utf-8")
+        for idx, match in enumerate(_PYTHON_FENCE_RE.finditer(text), start=1):
+            snippet = match.group(1)
+            label = f"{doc_path.name}#block-{idx}"
+            try:
+                compile(snippet, label, "exec")
+            except SyntaxError:
+                wrapped = "async def _karu_doc_check():\n" + textwrap.indent(snippet, "    ")
+                compile(wrapped, label, "exec")
+            compiled_count += 1
+    assert compiled_count >= 10
+
+
+def test_documented_api_patterns_smoke() -> None:
+    @model.dataclass(table="doc_smoke_posts")
+    class DocPost(model.Model):
+        author_id: int
+        title: str
+        body: str
+        id: Annotated[int | None, model.pk()] = None
+        secret_note: Annotated[str | None, model.hidden()] = None
+        meta: Annotated[dict[str, object], model.json_col()] = field(default_factory=dict)
+        created_at: Annotated[datetime | None, model.created_at_col()] = None
+        updated_at: Annotated[datetime | None, model.updated_at_col()] = None
+        deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
+
+    spec = model.model_spec(DocPost)
+    assert spec.table == "doc_smoke_posts"
+    assert spec.pk_field == "id"
+    assert "secret_note" in spec.hidden_fields
+    assert "meta" in spec.json_fields
+    assert spec.created_at_field == "created_at"
+    assert spec.updated_at_field == "updated_at"
+    assert spec.deleted_at_field == "deleted_at"
+
+    async def up(s: Schema) -> None:
+        await s.create("posts", lambda t: (t.id(), t.string("title"), t.timestamps_tz()))
+
+    mig = Migration(name="m20260101_create_posts", up=up)
+    assert mig.name == "m20260101_create_posts"
+    assert mig.up is up
+
+    router = Router()
+
+    async def health(req: Request) -> Response:
+        return json({"ok": True})
+
+    def register_v1(v1: Router) -> None:
+        v1.get("/health", health).name("health")
+
+    router.prefix("/v1").name("api.v1.").group(register_v1)
+    assert len(router.routes) == 1
+    assert router.routes[0].uri == "/v1/health"
+    assert router.routes[0].route_name == "api.v1.health"
+
+    user_factory = Factory.for_model(
+        DocPost, lambda f: {"author_id": 1, "title": f.name(), "body": "ok"}
+    ).unique("title")
+    assert user_factory._unique_fields == ("title",)
+
+    async def seed_users(db: object) -> None:
+        _ = db
+
+    user_seeder = seeder("users", seed_users)
+    assert isinstance(user_seeder, FunctionSeeder)
+    assert user_seeder.name == "users"
+
+    assert inspect.iscoroutinefunction(render)
+    render_sig = inspect.signature(render)
+    assert render_sig.parameters["r"].kind is inspect.Parameter.KEYWORD_ONLY
+    deferred = defer(lambda: {"count": 1})
+    assert deferred is not None

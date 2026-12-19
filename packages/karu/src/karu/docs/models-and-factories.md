@@ -5,21 +5,24 @@ Karu models are plain `@dataclass` classes decorated with `@model.dataclass` (op
 ## Defining Models (`karu.model`)
 
 ```python
+from dataclasses import field
 from datetime import datetime
+from typing import Annotated
+
 from karu import model
 
 
 @model.dataclass(table="posts")
 class Post(model.Model):
-    id: int = model.pk()
-    author_id: int = model.Column()
-    title: str = model.Column()
-    body: str = model.Column()
-    secret_note: str | None = model.hidden(default=None)
-    meta: dict[str, object] = model.json_col(default_factory=dict)
-    created_at: datetime | None = model.created_at_col()
-    updated_at: datetime | None = model.updated_at_col()
-    deleted_at: datetime | None = model.soft_delete_col()
+    author_id: int
+    title: str
+    body: str
+    id: Annotated[int | None, model.pk()] = None
+    secret_note: Annotated[str | None, model.hidden()] = None
+    meta: Annotated[dict[str, object], model.json_col()] = field(default_factory=dict)
+    created_at: Annotated[datetime | None, model.created_at_col()] = None
+    updated_at: Annotated[datetime | None, model.updated_at_col()] = None
+    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
 ```
 
 Column & primary-key helpers in `karu.model`:
@@ -95,13 +98,15 @@ Eager loading and relation helpers:
 ```python
 from karu.factory import Factory
 
-user_factory = Factory(User, lambda f: {"name": f.name(), "email": f.unique().email()})
+user_factory = Factory.for_model(User, lambda f: {"name": f.name(), "email": f.email()}).unique(
+    "email"
+)
 user = await user_factory.create()
 ```
 
 ## Seeders (`karu.seed`)
 
-Define seeders with `Seeder`, `FunctionSeeder`, or `@seeder`, register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:
+Define seeders with `Seeder`, `FunctionSeeder`, or `seeder(name, fn)` (for example `UserSeeder = seeder("users", seed_users)`), register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:
 
 - `db:seed [--force] [--seeder=<name> | --class=<name>] [--mute-events]`
 

@@ -31,10 +31,13 @@ def read_doc(name: str) -> str:
         or not name.endswith(".md")
         or "/" in name
         or "\\" in name
+        or ":" in name
         or ".." in name
         or "\x00" in name
     ):
         raise ValueError(f"Invalid documentation filename: {name!r}.")
+    if name not in list_docs():
+        raise FileNotFoundError(f"Documentation file not found: {name!r}.")
     target = docs_dir().joinpath(name)
     if not target.is_file():
         raise FileNotFoundError(f"Documentation file not found: {name!r}.")

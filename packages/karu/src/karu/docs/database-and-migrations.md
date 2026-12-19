@@ -13,7 +13,7 @@ from karu.db import open_db
 db = open_db(DatabaseConfig())  # defaults to sqlite+aiosqlite:///storage/karu.db
 ```
 
-On an `App`, pass `Options(db=db)` (or let `app.db()` open it lazily from `cfg.database`).
+On an `App`, pass `Options(db=db)` (or let `app.db` open it lazily from `cfg.database`).
 
 Key top-level helpers in `karu.db`:
 
@@ -90,21 +90,21 @@ Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dum
 
 ## Forward-Only Migrations (`karu.migrate`)
 
-Karu migrations are **forward-only** (`Migration` defines `name` and `up(schema)`; there is no `down()`). Register migrations on `Options(migrations=[...])` or via `registrar.migrations(...)`.
+Karu migrations are **forward-only** (`Migration` defines `name` and `up(schema)`; there is no `down()`). Register `Migration` instances on `Options(migrations=[...])` or via `registrar.migrations(...)`.
 
 ```python
 from karu.migrate import Migration
-from karu.schema import Blueprint, Schema
+from karu.schema import Schema
 
 
-class CreatePosts:
-    name = "m20260101_create_posts"
+async def up(s: Schema) -> None:
+    await s.create("posts", lambda t: (t.id(), t.string("title"), t.timestamps_tz()))
 
-    async def up(self, s: Schema) -> None:
-        await s.create("posts", lambda t: (t.id(), t.string("title"), t.timestamps_tz()))
+
+migration = Migration(name="m20260101_create_posts", up=up)
 ```
 
-Console commands (registered when `sqlalchemy` is installed):
+Console commands (registered by `default_commands()` when `sqlalchemy` is installed):
 
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
@@ -114,4 +114,4 @@ Console commands (registered when `sqlalchemy` is installed):
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration file |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or file |
 
-Run them via your app's `Console` runner (`app.commands` includes them automatically when `sqlalchemy` is installed).
+`app.commands` contains only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()` automatically.

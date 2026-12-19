@@ -33,7 +33,7 @@ Key exports in `karu.validation`:
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
-> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` live in `karu._internal.json` (also imported by `karu.db.types`) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`. They are not re-exported from `karu.validation.__init__`.
+> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` live in `karu._internal.json` (`karu.db.types` imports `Sometimes` and `_UnsetType` only) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`. They are not re-exported from `karu.validation.__init__`.
 
 ## Sessions & CSRF (`karu.session`)
 
@@ -44,11 +44,11 @@ Exports:
 - Stores: `SessionStore`, `CookieSessionStore`, `DatabaseSessionStore`, `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore` (also in `karu.redis`).
 - Schema & errors: `create_sessions_table`, `CSRFTokenMismatchError`, `SessionTooLargeError`, `MAX_COOKIE_HEADER_BYTES`.
 
-Configure via `SESSION_DRIVER`, `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH`.
+Wire `StartSession(store)` explicitly on your `web` middleware stack (for example constructing `CookieSessionStore(encrypter)` or passing `options.session_store`). `SESSION_DRIVER` is parsed into `Config.session`, not auto-wired by `App`. Additional cookie/session settings are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH`.
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
 
-Access the per-app `CacheManager` via `app.cache()`. Repositories support:
+Access the per-app `CacheManager` via `app.cache`. Repositories support:
 
 - Basic ops: `get`, `many`, `pull`, `has`, `put`, `put_many`, `add`, `compare_and_swap`, `touch`, `increment`, `decrement`, `forget`, `flush`, `prune`.
 - Compute helpers: `remember(key, ttl, factory)`, `remember_forever(key, factory)`, and stale-while-revalidate `flexible(key, fresh_ttl, stale_ttl, factory)`.
@@ -56,7 +56,7 @@ Access the per-app `CacheManager` via `app.cache()`. Repositories support:
 
 Stores exported by `karu.cache`: `MemoryStore`, `FileStore`, `DatabaseStore`, `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, `MemoRepository`, `LockStore`, `PruningStore`, `Store`, `Envelope`, `create_cache_tables`.
 
-Console commands (when `sqlalchemy` is installed): `cache:clear [store]` and `cache:prune [store]`.
+Console commands (registered when the DB extra / `sqlalchemy` is installed): `cache:clear [store]` and `cache:prune [store]`.
 
 `karu.redis` (requires `karu[redis]`) exports `Connections`, `RedisCacheStore`, and `RedisSessionStore`.
 
@@ -94,7 +94,7 @@ Guards and helpers:
 
 ## Social OAuth2 (`karu.auth.social`)
 
-Register providers on `Options(social_providers={...})` and access via `app.social()`:
+Register providers on `Options(social_providers={...})` and access via `app.social`:
 
 - Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`.
 - Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.

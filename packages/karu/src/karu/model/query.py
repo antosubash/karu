@@ -1,0 +1,295 @@
+"""Immutable ModelQuery wrapper over karu.db.Query with soft deletes and pagination."""
+
+from __future__ import annotations
+
+import contextlib
+import inspect
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+from karu._internal.errors import NotFoundError
+from karu.db import DB, MultipleRowsError, Query, RawExpr
+from karu.db import current as current_db
+from karu.model.hydrate import hydrate_row
+from karu.model.meta import ModelSpec, model_spec
+from karu.pagination import (
+    Cursor,
+    CursorPaginator,
+    Paginator,
+    SimplePaginator,
+    cursor_paginate_query,
+    paginate_query,
+    simple_paginate_query,
+)
+
+__all__ = ["ModelQuery", "query", "record_exists", "unique_exists"]
+
+_SENTINEL: Any = object()
+
+
+def _resolve_db(explicit: DB | None = None) -> DB:
+    return explicit if explicit is not None else current_db()
+
+
+def _call_where(fn: Callable[..., Query], col: str | RawExpr, op_or_val: Any, val: Any) -> Query:
+    if op_or_val is _SENTINEL:
+        return fn(col)
+    if val is _SENTINEL:
+        return fn(col, op_or_val)
+    return fn(col, op_or_val, val)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelQuery[M]:
+    """Immutable model-scoped query builder hydrating results into M instances."""
+
+    model_cls: type[M]
+    spec: ModelSpec
+    db: DB
+    base: Query
+    _trashed: str = "without"
+    _eager: tuple[Any, ...] = ()
+    _aggregates: tuple[Any, ...] = ()
+    _force_writer: bool = False
+    _eager_loader: Callable[[list[M], ModelQuery[M]], Awaitable[list[M]]] | None = None
+
+    def _with_base(self, new_base: Query) -> ModelQuery[M]:
+        return replace(self, base=new_base)
+
+    def _effective_query(self) -> Query:
+        q = self.base
+        if self.spec.deleted_at_field is not None:
+            del_col = self.spec.field_to_column[self.spec.deleted_at_field]
+            if self._trashed == "without":
+                q = q.where_null(del_col)
+            elif self._trashed == "only":
+                q = q.where_not_null(del_col)
+        return q.use_writer() if self._force_writer else q
+
+    def _hydrate(self, row: dict[str, Any]) -> M:
+        return hydrate_row(self.model_cls, row, db=self.db)
+
+    async def _post_hydrate(self, items: list[M]) -> list[M]:
+        if items and self._eager_loader is not None:
+            return await self._eager_loader(items, self)
+        return items
+
+    def with_trashed(self) -> ModelQuery[M]:
+        return replace(self, _trashed="with")
+
+    def only_trashed(self) -> ModelQuery[M]:
+        return replace(self, _trashed="only")
+
+    def where(
+        self, col: str | RawExpr, op_or_val: Any = _SENTINEL, val: Any = _SENTINEL
+    ) -> ModelQuery[M]:
+        return self._with_base(_call_where(self.base.where, col, op_or_val, val))
+
+    def or_where(
+        self, col: str | RawExpr, op_or_val: Any = _SENTINEL, val: Any = _SENTINEL
+    ) -> ModelQuery[M]:
+        return self._with_base(_call_where(self.base.or_where, col, op_or_val, val))
+
+    def where_eq_if(self, col: str, val: Any) -> ModelQuery[M]:
+        return self._with_base(self.base.where_eq_if(col, val))
+
+    def where_contains(self, col: str, needle: str) -> ModelQuery[M]:
+        return self._with_base(self.base.where_contains(col, needle))
+
+    def where_contains_if(self, col: str, needle: str | None) -> ModelQuery[M]:
+        return self._with_base(self.base.where_contains_if(col, needle))
+
+    def where_in(self, col: str, vals: Sequence[Any]) -> ModelQuery[M]:
+        return self._with_base(self.base.where_in(col, vals))
+
+    def where_not_in(self, col: str, vals: Sequence[Any]) -> ModelQuery[M]:
+        return self._with_base(self.base.where_not_in(col, vals))
+
+    def where_null(self, col: str) -> ModelQuery[M]:
+        return self._with_base(self.base.where_null(col))
+
+    def where_not_null(self, col: str) -> ModelQuery[M]:
+        return self._with_base(self.base.where_not_null(col))
+
+    def where_between(self, col: str, low: Any, high: Any) -> ModelQuery[M]:
+        return self._with_base(self.base.where_between(col, low, high))
+
+    def where_date(self, col: str, value: Any) -> ModelQuery[M]:
+        return self._with_base(self.base.where_date(col, value))
+
+    def where_json(self, col: str, path: str, value: Any) -> ModelQuery[M]:
+        return self._with_base(self.base.where_json(col, path, value))
+
+    def when(self, cond: Any, fn: Callable[[ModelQuery[M]], ModelQuery[M]]) -> ModelQuery[M]:
+        return fn(self) if cond else self
+
+    def scope(self, fn: Callable[..., ModelQuery[M]], *args: Any, **kwargs: Any) -> ModelQuery[M]:
+        return fn(self, *args, **kwargs)
+
+    def order_by(self, col: str | RawExpr, direction: str = "asc") -> ModelQuery[M]:
+        return self._with_base(self.base.order_by(col, direction))
+
+    def latest(self, col: str = "created_at") -> ModelQuery[M]:
+        return self._with_base(self.base.latest(col))
+
+    def oldest(self, col: str = "created_at") -> ModelQuery[M]:
+        return self._with_base(self.base.oldest(col))
+
+    def limit(self, n: int) -> ModelQuery[M]:
+        return self._with_base(self.base.limit(n))
+
+    def without_limit(self) -> ModelQuery[M]:
+        return self._with_base(self.base.without_limit())
+
+    def offset(self, n: int) -> ModelQuery[M]:
+        return self._with_base(self.base.offset(n))
+
+    def lock_for_update(self) -> ModelQuery[M]:
+        return replace(self, base=self.base.lock_for_update(), _force_writer=True)
+
+    def use_writer(self) -> ModelQuery[M]:
+        return replace(self, base=self.base.use_writer(), _force_writer=True)
+
+    async def get(self) -> list[M]:
+        rows = await self._effective_query().get()
+        return await self._post_hydrate([self._hydrate(row) for row in rows])
+
+    async def first(self) -> M | None:
+        items = await self.limit(1).get()
+        return items[0] if items else None
+
+    async def first_or_fail(self) -> M:
+        item = await self.first()
+        if item is None:
+            raise NotFoundError(f"{self.model_cls.__name__} not found.")
+        return item
+
+    async def sole(self) -> M:
+        items = await self.limit(2).get()
+        if not items:
+            raise NotFoundError(f"{self.model_cls.__name__} not found.")
+        if len(items) > 1:
+            raise MultipleRowsError(f"Expected 1 {self.model_cls.__name__} row, found multiple.")
+        return items[0]
+
+    async def find(self, pk: Any) -> M | None:
+        return await self.where(self.spec.pk_column, pk).first()
+
+    async def find_or_fail(self, pk: Any) -> M:
+        item = await self.find(pk)
+        if item is None:
+            raise NotFoundError(f"{self.model_cls.__name__} not found.")
+        return item
+
+    async def count(self, col: str = "*") -> int:
+        return await self._effective_query().count(col)
+
+    async def exists(self) -> bool:
+        return await self._effective_query().exists()
+
+    async def pluck(self, col: str) -> list[Any]:
+        return await self._effective_query().pluck(col)
+
+    async def value(self, col: str) -> Any:
+        return await self._effective_query().value(col)
+
+    async def sum(self, col: str) -> Any:
+        return await self._effective_query().sum(col)
+
+    async def avg(self, col: str) -> Any:
+        return await self._effective_query().avg(col)
+
+    async def min(self, col: str) -> Any:
+        return await self._effective_query().min(col)
+
+    async def max(self, col: str) -> Any:
+        return await self._effective_query().max(col)
+
+    async def paginate(self, page: int = 1, per_page: int = 15) -> Paginator[M]:
+        page_res = await paginate_query(
+            self._effective_query(), page=page, per_page=per_page, mapper=self._hydrate
+        )
+        page_res.items = await self._post_hydrate(page_res.items)
+        return page_res
+
+    async def simple_paginate(self, page: int = 1, per_page: int = 15) -> SimplePaginator[M]:
+        page_res = await simple_paginate_query(
+            self._effective_query(), page=page, per_page=per_page, mapper=self._hydrate
+        )
+        page_res.items = await self._post_hydrate(page_res.items)
+        return page_res
+
+    async def cursor_paginate(
+        self,
+        *,
+        order_column: str | None = None,
+        direction: str = "asc",
+        cursor: str | Cursor | None = None,
+        per_page: int = 15,
+    ) -> CursorPaginator[M]:
+        page_res = await cursor_paginate_query(
+            self._effective_query(),
+            order_column=order_column or self.spec.pk_column,
+            direction=direction,
+            cursor=cursor,
+            per_page=per_page,
+            mapper=self._hydrate,
+        )
+        page_res.items = await self._post_hydrate(page_res.items)
+        return page_res
+
+    async def chunk(self, size: int, fn: Callable[[list[M]], Awaitable[Any] | Any]) -> None:
+        if size <= 0:
+            raise ValueError("chunk size must be positive.")
+        offset = self.base._offset or 0
+        while True:
+            batch = await self.limit(size).offset(offset).get()
+            if not batch:
+                break
+            res = fn(batch)
+            if inspect.isawaitable(res):
+                await res
+            if len(batch) < size:
+                break
+            offset += size
+
+    @contextlib.asynccontextmanager
+    async def cursor(self) -> AsyncGenerator[AsyncIterator[M]]:
+        async with self._effective_query().cursor() as rows:
+
+            async def _iter() -> AsyncIterator[M]:
+                async for row in rows:
+                    yield self._hydrate(row)
+
+            yield _iter()
+
+
+def query[M](cls: type[M], *, db: DB | None = None) -> ModelQuery[M]:
+    """Create an immutable ModelQuery scoped to cls and db (or active UnitScope DB)."""
+    spec = model_spec(cls)
+    resolved_db = _resolve_db(db)
+    return ModelQuery(model_cls=cls, spec=spec, db=resolved_db, base=resolved_db.table(spec.table))
+
+
+async def unique_exists(
+    cls: type[Any],
+    column: str,
+    value: Any,
+    *,
+    ignore_id: Any = None,
+    db: DB | None = None,
+) -> bool:
+    """Return True if a row with column == value already exists (optionally ignoring ignore_id)."""
+    spec = model_spec(cls)
+    db_col = spec.field_to_column.get(column, column)
+    q = query(cls, db=db).with_trashed().where(db_col, value)
+    if ignore_id is not None:
+        q = q.where(spec.pk_column, "!=", ignore_id)
+    return await q.exists()
+
+
+async def record_exists(cls: type[Any], column: str, value: Any, *, db: DB | None = None) -> bool:
+    """Return True if a non-deleted row with column == value exists."""
+    spec = model_spec(cls)
+    return await query(cls, db=db).where(spec.field_to_column.get(column, column), value).exists()

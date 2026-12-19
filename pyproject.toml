@@ -13,7 +13,7 @@ members = [
 
 [dependency-groups]
 dev = [
-    "karu[postgres,sqlite]",
+    "karu[postgres,sqlite,testing]",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "pytest-cov>=6.0",

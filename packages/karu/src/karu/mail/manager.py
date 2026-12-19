@@ -112,6 +112,7 @@ class Mailer:
         default_from: Address | None = None,
         views: Any = None,
         queue_manager: Any = None,
+        queue_resolver: Callable[[], Any] | None = None,
     ) -> None:
         self._transports: dict[str, Transport] = dict(transports) if transports else {}
         self._default = default
@@ -121,8 +122,20 @@ class Mailer:
             else Address(email="noreply@example.com", name="Karu")
         )
         self.views = views
-        self.queue_manager = queue_manager
+        self._queue_manager = queue_manager
+        self._queue_resolver = queue_resolver
         self.interceptor: MailInterceptorFn | None = None
+
+    @property
+    def queue_manager(self) -> Any:
+        if self._queue_resolver is not None:
+            return self._queue_resolver()
+        return self._queue_manager
+
+    @queue_manager.setter
+    def queue_manager(self, value: Any) -> None:
+        self._queue_manager = value
+        self._queue_resolver = None
 
     @property
     def default_name(self) -> str:
@@ -180,9 +193,25 @@ class Mailer:
             return message.html
         return message.text or ""
 
-    async def send_message(self, message: Message, *, mailer: str | None = None) -> Message:
+    async def send_message(
+        self,
+        message: Message,
+        *,
+        mailer: str | None = None,
+        _mailable: Any = None,
+    ) -> Message:
         """Deliver an already-resolved Message directly to the selected transport."""
         target = self._default if mailer is None else mailer
+        if self.interceptor is not None:
+            self.interceptor(
+                "send",
+                {
+                    "mailable": message if _mailable is None else _mailable,
+                    "message": message,
+                    "mailer": target,
+                },
+            )
+            return message
         transport = self.use(target)
         await transport.send(message)
         return message
@@ -199,17 +228,7 @@ class Mailer:
         """Resolve and deliver a Mailable or Email through the selected transport."""
         message = self.resolve(mailable_or_email, to=to, cc=cc, bcc=bcc)
         target = self._default if mailer is None else mailer
-        if self.interceptor is not None:
-            self.interceptor(
-                "send",
-                {
-                    "mailable": mailable_or_email,
-                    "message": message,
-                    "mailer": target,
-                },
-            )
-            return message
-        return await self.send_message(message, mailer=target)
+        return await self.send_message(message, mailer=target, _mailable=mailable_or_email)
 
     async def queue(
         self,

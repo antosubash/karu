@@ -4,10 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import signal
 
 from karu.process.result import Result
 
 __all__ = ["RunningProcess"]
+
+
+def _signal_process_group(proc: asyncio.subprocess.Process, sig: int) -> None:
+    """Send ``sig`` to ``proc``'s process group on POSIX, or ``proc`` otherwise."""
+    if os.name == "posix":
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+        return
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proc.send_signal(sig)
 
 
 class RunningProcess:
@@ -38,34 +51,51 @@ class RunningProcess:
 
     def terminate(self) -> None:
         if self._proc is not None and self._proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                self._proc.terminate()
+            if os.name == "posix":
+                _signal_process_group(self._proc, signal.SIGTERM)
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    self._proc.terminate()
 
     def kill(self) -> None:
         if self._proc is not None and self._proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                self._proc.kill()
+            if os.name == "posix":
+                _signal_process_group(self._proc, signal.SIGKILL)
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    self._proc.kill()
 
     def signal(self, sig: int) -> None:
         if self._proc is not None and self._proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                self._proc.send_signal(sig)
+            _signal_process_group(self._proc, sig)
 
 
 async def _terminate_and_reap(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is not None:
-        return
-    try:
-        proc.terminate()
-    except ProcessLookupError:
-        await proc.wait()
-        return
+    if os.name == "posix":
+        _signal_process_group(proc, signal.SIGTERM)
+    elif proc.returncode is None:
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            await proc.wait()
+            return
     try:
         await asyncio.wait_for(proc.wait(), timeout=0.5)
     except TimeoutError:
+        if os.name == "posix":
+            _signal_process_group(proc, signal.SIGKILL)
+        else:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        await proc.wait()
+
+
+def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
+    if os.name == "posix":
+        _signal_process_group(proc, signal.SIGKILL)
+    elif proc.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
-        await proc.wait()
 
 
 async def _write_stdin(stream: asyncio.StreamWriter | None, data: bytes | None) -> None:

@@ -32,16 +32,15 @@ class ProcessFake:
         self._rules: list[tuple[str, ProcessResponder]] = []
         self._prevent_stray = False
         self._recorded: list[tuple[str, Result]] = []
-        self._token: Token[ProcessFake | None] | None = None
+        self._tokens: list[Token[ProcessFake | None]] = []
 
     def __enter__(self) -> Self:
-        self._token = _active_process_fake.set(self)
+        self._tokens.append(_active_process_fake.set(self))
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._token is not None:
-            _active_process_fake.reset(self._token)
-            self._token = None
+        if self._tokens:
+            _active_process_fake.reset(self._tokens.pop())
 
     def fake(self, pattern: str, result_or_fn: ProcessResponder) -> Self:
         """Register a wildcard command pattern mapped to a ``Result`` or callable."""

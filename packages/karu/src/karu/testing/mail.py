@@ -16,22 +16,18 @@ class MailFake:
 
     def __init__(self, mailer: Mailer) -> None:
         self._mailer = mailer
-        self._previous: MailInterceptorFn | None = None
+        self._previous_stack: list[MailInterceptorFn | None] = []
         self._sent: list[tuple[Any, Message, str]] = []
         self._queued: list[tuple[Any, Message, str, str | None]] = []
-        self._active = False
 
     def __enter__(self) -> Self:
-        self._previous = self._mailer.interceptor
+        self._previous_stack.append(self._mailer.interceptor)
         self._mailer.set_interceptor(self._intercept)
-        self._active = True
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            self._mailer.set_interceptor(self._previous)
-            self._previous = None
-            self._active = False
+        if self._previous_stack:
+            self._mailer.set_interceptor(self._previous_stack.pop())
 
     def _intercept(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "send":

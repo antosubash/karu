@@ -42,16 +42,15 @@ class HttpFake:
         self._rules: list[tuple[str, HttpResponder]] = []
         self._prevent_stray = False
         self._recorded: list[tuple[httpx.Request, HttpResponse]] = []
-        self._token: Token[HttpFake | None] | None = None
+        self._tokens: list[Token[HttpFake | None]] = []
 
     def __enter__(self) -> Self:
-        self._token = _active_http_fake.set(self)
+        self._tokens.append(_active_http_fake.set(self))
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._token is not None:
-            _active_http_fake.reset(self._token)
-            self._token = None
+        if self._tokens:
+            _active_http_fake.reset(self._tokens.pop())
 
     def fake(self, pattern: str, responder_or_response: HttpResponder) -> Self:
         """Register a wildcard URL pattern mapped to a response or callable."""

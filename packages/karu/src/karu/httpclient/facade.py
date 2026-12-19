@@ -107,8 +107,14 @@ def retry(
     *,
     backoff: float = 0.05,
     retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES,
+    allow_non_idempotent: bool = False,
 ) -> Client:
-    return Client().retry(times, backoff=backoff, retry_on=retry_on)
+    return Client().retry(
+        times,
+        backoff=backoff,
+        retry_on=retry_on,
+        allow_non_idempotent=allow_non_idempotent,
+    )
 
 
 def with_follow_redirects(flag: bool = False) -> Client:

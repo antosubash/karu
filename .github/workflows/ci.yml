@@ -55,7 +55,46 @@ jobs:
       - name: Start RustFS (S3)
         run: |
           docker run -d --name karu-s3 -e RUSTFS_ACCESS_KEY=karuadmin -e RUSTFS_SECRET_KEY=karupassword -p 9000:9000 ghcr.io/rustfs/rustfs:latest /data
-          for i in $(seq 1 30); do curl -sf http://localhost:9000/health && break; sleep 1; done
+          healthy=0
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:9000/health; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" -ne 1 ]; then
+            echo "RustFS failed to become healthy within 30s" >&2
+            docker logs karu-s3 >&2 || true
+            exit 1
+          fi
+          uv run python -c '
+          import datetime, hashlib, hmac, urllib.error, urllib.request
+          endpoint, host, bucket, region = "http://localhost:9000", "localhost:9000", "karu-test", "us-east-1"
+          access_key, secret_key = "karuadmin", "karupassword"
+          now = datetime.datetime.now(datetime.UTC)
+          amz_date, date_stamp = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
+          payload_hash = hashlib.sha256(b"").hexdigest()
+          uri = f"/{bucket}"
+          canon_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+          signed = "host;x-amz-content-sha256;x-amz-date"
+          canon_req = f"PUT\n{uri}\n\n{canon_headers}\n{signed}\n{payload_hash}"
+          scope = f"{date_stamp}/{region}/s3/aws4_request"
+          sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hashlib.sha256(canon_req.encode()).hexdigest()}"
+          def s(k, m): return hmac.new(k, m.encode(), hashlib.sha256).digest()
+          key = s(s(s(s(f"AWS4{secret_key}".encode(), date_stamp), region), "s3"), "aws4_request")
+          sig = hmac.new(key, sts.encode(), hashlib.sha256).hexdigest()
+          auth = f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed}, Signature={sig}"
+          req = urllib.request.Request(f"{endpoint}{uri}", method="PUT", headers={"Host": host, "x-amz-content-sha256": payload_hash, "x-amz-date": amz_date, "Authorization": auth})
+          try:
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  status = resp.status
+          except urllib.error.HTTPError as exc:
+              status = exc.code
+          if status not in (200, 204, 409):
+              raise SystemExit(f"Failed to create bucket {bucket}: HTTP {status}")
+          print(f"Bucket {bucket} ready (HTTP {status})")
+          '
       - run: uv run pytest
         env:
           KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test

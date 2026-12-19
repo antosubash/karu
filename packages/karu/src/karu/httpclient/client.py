@@ -13,10 +13,11 @@ from urllib.parse import quote
 
 import httpx
 
+from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
 from karu.httpclient.errors import HttpConnectionError
 from karu.httpclient.response import HttpResponse
 
-__all__ = ["DEFAULT_RETRY_STATUSES", "Client"]
+__all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client"]
 
 type BodyFormat = Literal["json", "form", "multipart"]
 type Attachment = tuple[str, tuple[str | None, bytes | str] | tuple[str | None, bytes | str, str]]
@@ -47,9 +48,11 @@ class Client:
     _retry_times: int = 0
     _retry_backoff: float = 0.05
     _retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES
+    _retry_non_idempotent: bool = False
     _follow_redirects: bool = False
     _transport: httpx.AsyncBaseTransport | None = None
     _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    _pool: ClientPool = field(default_factory=ClientPool, repr=False, compare=False)
 
     def _clone(self, **changes: Any) -> Self:
         return replace(self, _client=None, **changes)
@@ -120,8 +123,14 @@ class Client:
         *,
         backoff: float = 0.05,
         retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES,
+        allow_non_idempotent: bool = False,
     ) -> Self:
-        return self._clone(_retry_times=max(0, times), _retry_backoff=backoff, _retry_on=retry_on)
+        return self._clone(
+            _retry_times=max(0, times),
+            _retry_backoff=backoff,
+            _retry_on=retry_on,
+            _retry_non_idempotent=allow_non_idempotent,
+        )
 
     def with_follow_redirects(self, flag: bool = False) -> Self:
         return self._clone(_follow_redirects=flag)
@@ -155,9 +164,10 @@ class Client:
             fake = _active_http_fake()
             if fake is not None:
                 return self._build_client(fake.transport()), True
-        if self._client is not None:
+        if self._client is not None and not self._client.is_closed:
             return self._client, False
         client = self._build_client(self._transport)
+        self._pool.track(client)
         object.__setattr__(self, "_client", client)
         return client, False
 
@@ -200,24 +210,25 @@ class Client:
         target = self._resolve_url(url)
         return target, self._prepare_request_kwargs(**kwargs)
 
-    async def send(
-        self,
-        method: str,
-        url: str,
-        **req_kwargs: Any,
-    ) -> HttpResponse:
+    async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
         target, kwargs = self._prepare(url, req_kwargs)
+        upper = method.upper()
+        max_retries = (
+            self._retry_times
+            if self._retry_non_idempotent or upper in IDEMPOTENT_HTTP_METHODS
+            else 0
+        )
         client, ephemeral = self._acquire_client()
         try:
-            for attempt in range(self._retry_times + 1):
+            for attempt in range(max_retries + 1):
                 try:
-                    raw = await client.request(method.upper(), target, **kwargs)
+                    raw = await client.request(upper, target, **kwargs)
                 except httpx.TransportError as exc:
-                    if attempt < self._retry_times:
+                    if attempt < max_retries:
                         await asyncio.sleep(self._retry_backoff * (2**attempt))
                         continue
                     raise HttpConnectionError(str(exc)) from exc
-                if raw.status_code in self._retry_on and attempt < self._retry_times:
+                if raw.status_code in self._retry_on and attempt < max_retries:
                     await asyncio.sleep(self._retry_backoff * (2**attempt))
                     continue
                 return HttpResponse(raw)
@@ -282,7 +293,5 @@ class Client:
         return (await self.delete(url, **kwargs)).ensure_successful().json()
 
     async def close(self) -> None:
-        client = self._client
-        if client is not None:
-            object.__setattr__(self, "_client", None)
-            await client.aclose()
+        object.__setattr__(self, "_client", None)
+        await self._pool.close()

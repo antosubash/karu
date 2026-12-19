@@ -136,12 +136,13 @@ def build_mail(app: Any) -> Any:
         default=cfg.mailer,
         default_from=Address(email=cfg.from_address, name=cfg.from_name),
         views=app.views,
-        queue_manager=app.queue,
+        queue_resolver=lambda: app.queue,
     )
 
 
 async def shutdown_phase6(app: Any) -> None:
-    """Close lazy Phase 6 resources (app.http) cleanly during App shutdown."""
+    """Close lazy Phase 6 resources (app.http) and reset mail cleanly on shutdown."""
+    app._mail = None
     http_client = getattr(app, "_http", None)
     if http_client is not None:
         app._http = None

@@ -111,12 +111,23 @@ def copy_file_safe(root: Path, src: str, dst: str) -> None:
     src_norm = normalize_storage_path(src)
     dst_norm = normalize_storage_path(dst)
     src_fd = open_read_fd_safe(root, src_norm)
-    parent_fd, leaf, tmp_fd, tmp_name = open_temp_write_safe(root, dst_norm)
     try:
-        with os.fdopen(src_fd, "rb") as reader, os.fdopen(tmp_fd, "wb") as writer:
-            shutil.copyfileobj(reader, writer, length=65536)
+        parent_fd, leaf, tmp_fd, tmp_name = open_temp_write_safe(root, dst_norm)
+    except BaseException:
+        os.close(src_fd)
+        raise
+    try:
+        with os.fdopen(src_fd, "rb") as reader:
+            src_fd = -1
+            with os.fdopen(tmp_fd, "wb") as writer:
+                tmp_fd = -1
+                shutil.copyfileobj(reader, writer, length=65536)
         replace_temp_safe(parent_fd, leaf, tmp_name, dst_norm)
     except BaseException:
+        if src_fd >= 0:
+            os.close(src_fd)
+        if tmp_fd >= 0:
+            os.close(tmp_fd)
         unlink_temp_safe(parent_fd, tmp_name)
         raise
     finally:

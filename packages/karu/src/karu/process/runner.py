@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any, Self
 
 from karu.process.errors import ProcessTimeoutError
-from karu.process.handle import RunningProcess, _terminate_and_reap, _write_stdin
+from karu.process.handle import (
+    RunningProcess,
+    _kill_process_group,
+    _terminate_and_reap,
+    _write_stdin,
+)
 from karu.process.result import Result
 
 __all__ = ["OutputCallback", "PendingProcess", "RunningProcess"]
@@ -90,6 +95,7 @@ class PendingProcess:
         out_mode = asyncio.subprocess.PIPE if capture else asyncio.subprocess.DEVNULL
         cwd = os.fspath(self._cwd) if self._cwd is not None else None
         env_map = self._build_env()
+        session_kwargs: dict[str, Any] = {"start_new_session": True} if os.name == "posix" else {}
         if cmd is not None:
             return await asyncio.create_subprocess_shell(
                 cmd,
@@ -98,6 +104,7 @@ class PendingProcess:
                 stderr=out_mode,
                 cwd=cwd,
                 env=env_map,
+                **session_kwargs,
             )
         exec_args = tuple(args) if args is not None else ()
         return await asyncio.create_subprocess_exec(
@@ -107,6 +114,7 @@ class PendingProcess:
             stderr=out_mode,
             cwd=cwd,
             env=env_map,
+            **session_kwargs,
         )
 
     async def _execute(
@@ -181,7 +189,21 @@ class PendingProcess:
             watchdog_task = asyncio.create_task(_watchdog())
 
         try:
-            await asyncio.gather(*tasks)
+            await asyncio.wait_for(asyncio.shield(wait_task), timeout=None)
+            io_tasks = (stdin_task, stdout_task, stderr_task)
+            if timeout_reason is not None:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*io_tasks),
+                        timeout=0.5,
+                    )
+                except TimeoutError:
+                    _kill_process_group(proc)
+                    for task in io_tasks:
+                        task.cancel()
+                    await asyncio.gather(*io_tasks, return_exceptions=True)
+            else:
+                await asyncio.gather(*io_tasks)
         except BaseException:
             await _terminate_and_reap(proc)
             for task in tasks:
@@ -220,12 +242,20 @@ class PendingProcess:
         args: Sequence[str] | None = None,
         cmd: str | None = None,
     ) -> RunningProcess:
+        if self._timeout is not None or self._idle_timeout is not None:
+            raise ValueError(
+                "start() / start_shell() do not support timeout or idle_timeout; "
+                "use run() or shell() for supervised execution."
+            )
+        if self._input is not None:
+            raise ValueError(
+                "start() / start_shell() do not support input(); "
+                "use run() or shell() to pipe stdin."
+            )
         fake = _active_process_fake()
         if fake is not None:
             return RunningProcess(None, fake_result=fake.handle(cmd_text, cmd_repr=cmd_repr))
         proc = await self._spawn(args=args, cmd=cmd, capture=False)
-        if self._input is not None:
-            await _write_stdin(proc.stdin, self._input)
         return RunningProcess(proc)
 
     async def start(self, args: Sequence[str]) -> RunningProcess:

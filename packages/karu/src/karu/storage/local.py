@@ -10,6 +10,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from karu._internal.protocols import Clock, EncrypterProtocol
+from karu.storage._stream_ops import (
+    cleanup_temp_fds,
+    close_fd_safe,
+    open_read_shielded,
+    open_temp_shielded,
+    write_all_fd,
+)
 from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,
@@ -23,12 +30,9 @@ from karu.storage.path_safety import (
     list_files_safe,
     move_file_safe,
     normalize_storage_path,
-    open_read_fd_safe,
-    open_temp_write_safe,
     read_bytes_safe,
     replace_temp_safe,
     stat_file_safe,
-    unlink_temp_safe,
     write_bytes_atomic_safe,
 )
 from karu.storage.signing import (
@@ -78,15 +82,20 @@ class LocalDisk:
         norm = normalize_storage_path(path)
         if chunk_size <= 0:
             raise ValueError("chunk_size must be positive.")
-        fd = await asyncio.to_thread(open_read_fd_safe, self._root, norm)
+        fd = await open_read_shielded(self._root, norm)
+        io_task: asyncio.Task[bytes] | None = None
         try:
             while True:
-                chunk = await asyncio.to_thread(os.read, fd, chunk_size)
+                io_task = asyncio.create_task(asyncio.to_thread(os.read, fd, chunk_size))
+                chunk = await asyncio.shield(io_task)
                 if not chunk:
                     break
                 yield chunk
         finally:
-            await asyncio.to_thread(os.close, fd)
+            if io_task is not None and not io_task.done():
+                io_task.add_done_callback(lambda _t: close_fd_safe(fd))
+            else:
+                close_fd_safe(fd)
 
     async def put(
         self,
@@ -109,24 +118,34 @@ class LocalDisk:
     ) -> None:
         del content_type
         norm = normalize_storage_path(path)
-        parent_fd, leaf, tmp_fd, tmp_name = await asyncio.to_thread(
-            open_temp_write_safe, self._root, norm
-        )
-        tmp_closed = False
+        parent_fd, leaf, tmp_fd, tmp_name = await open_temp_shielded(self._root, norm)
+        tmp_open = True
+        replaced = False
+        io_task: asyncio.Task[None] | None = None
         try:
             async for chunk in chunks:
                 if chunk:
-                    await asyncio.to_thread(_write_all_fd, tmp_fd, bytes(chunk))
-            await asyncio.to_thread(os.close, tmp_fd)
-            tmp_closed = True
-            await asyncio.to_thread(replace_temp_safe, parent_fd, leaf, tmp_name, norm)
-        except BaseException:
-            if not tmp_closed:
-                await asyncio.to_thread(os.close, tmp_fd)
-            await asyncio.to_thread(unlink_temp_safe, parent_fd, tmp_name)
-            raise
+                    io_task = asyncio.create_task(
+                        asyncio.to_thread(write_all_fd, tmp_fd, bytes(chunk))
+                    )
+                    await asyncio.shield(io_task)
+            close_fd_safe(tmp_fd)
+            tmp_open = False
+            io_task = asyncio.create_task(
+                asyncio.to_thread(replace_temp_safe, parent_fd, leaf, tmp_name, norm)
+            )
+            await asyncio.shield(io_task)
+            replaced = True
         finally:
-            await asyncio.to_thread(os.close, parent_fd)
+            pending_tmp = tmp_fd if tmp_open else None
+            if io_task is not None and not io_task.done():
+                io_task.add_done_callback(
+                    lambda _t: cleanup_temp_fds(
+                        parent_fd, tmp_name, pending_tmp, unlink=not replaced
+                    )
+                )
+            else:
+                cleanup_temp_fds(parent_fd, tmp_name, pending_tmp, unlink=not replaced)
 
     async def exists(self, path: str) -> bool:
         norm = normalize_storage_path(path)
@@ -221,10 +240,3 @@ class LocalDisk:
             clock=self._clock,
             content_type=content_type,
         )
-
-
-def _write_all_fd(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    written = 0
-    while written < len(view):
-        written += os.write(fd, view[written:])

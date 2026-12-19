@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -10,6 +11,8 @@ from karu.cache.lock import AtomicLock
 from karu.cache.memo import MemoRepository
 from karu.cache.repository import FactoryFn, Repository
 from karu.cache.stores_local import MemoryStore
+
+_logger = logging.getLogger("karu.cache")
 
 __all__ = ["CacheManager", "MemoRepository", "Repository"]
 
@@ -115,6 +118,9 @@ class CacheManager:
     async def force_release_lock(self, name: str) -> None:
         await self.use().force_release_lock(name)
 
-    async def close(self) -> None:
-        for repo in self._repos.values():
-            await repo.close()
+    async def close(self, timeout: float = 5.0) -> None:
+        for name, repo in self._repos.items():
+            try:
+                await repo.close(timeout=timeout)
+            except Exception:
+                _logger.exception("Error closing cache repository %r.", name)

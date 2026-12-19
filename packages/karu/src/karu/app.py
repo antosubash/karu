@@ -219,16 +219,16 @@ class App:
 
     async def _shutdown(self) -> None:
         self.stop_event.set()
-        await self._background.shutdown(self.config.server.shutdown_timeout)
-        if self._exit_stack is not None:
-            stack, self._exit_stack = self._exit_stack, None
-            await stack.aclose()
-        if self._owns_db and self._db is not None:
-            db, self._db, self._owns_db = self._db, None, False
-            await db.close()
-        await shutdown_runtime(self)
-        self._started = False
-        self._close_logger_sink()
+        try:
+            await self._background.shutdown(self.config.server.shutdown_timeout)
+        finally:
+            if self._exit_stack is not None:
+                stack, self._exit_stack = self._exit_stack, None
+                with contextlib.suppress(Exception):
+                    await stack.aclose()
+            await shutdown_runtime(self)
+            self._started = False
+            self._close_logger_sink()
 
     def _close_logger_sink(self) -> None:
         sink = getattr(self.logger, "_logger", None)

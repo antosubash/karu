@@ -38,6 +38,7 @@ async def create_sessions_table(
         bp.text("user_agent").nullable()
         bp.text("payload")
         bp.float_("last_activity").index()
+        bp.float_("expires_at").nullable().index()
 
     await schema.create(tbl, _sessions_bp)
 
@@ -55,24 +56,22 @@ class DatabaseSessionStore:
         self._db = db
         self._table = validate_identifier(table)
         self._clock = clock
-        self._last_lifetime = 7200.0
 
     async def read(self, session_id: str) -> dict[str, Any] | None:
         if not is_valid_session_id(session_id):
             return None
         row = (
             await self._db.table(self._table)
-            .select("payload", "last_activity")
+            .select("payload", "last_activity", "expires_at")
             .where("id", session_id)
             .use_writer()
             .first()
         )
         if row is None:
             return None
-        last_activity = row.get("last_activity")
-        if isinstance(last_activity, (int, float)) and float(
-            last_activity
-        ) + self._last_lifetime <= _now_ts(self._clock):
+        now = _now_ts(self._clock)
+        expires_at = row.get("expires_at")
+        if isinstance(expires_at, (int, float)) and float(expires_at) <= now:
             await self.destroy(session_id)
             return None
         try:
@@ -94,7 +93,7 @@ class DatabaseSessionStore:
     ) -> None:
         if not is_valid_session_id(session_id):
             raise ValueError(f"Invalid session ID: {session_id!r}")
-        self._last_lifetime = max(0.0, float(lifetime))
+        ttl = max(0.0, float(lifetime))
         encoded = encode_json_str(data)
         now = _now_ts(self._clock)
         uid_val: int | None = None
@@ -109,6 +108,7 @@ class DatabaseSessionStore:
             "user_agent": user_agent or None,
             "payload": encoded,
             "last_activity": now,
+            "expires_at": now + ttl,
         }
         updated = await self._db.table(self._table).where("id", session_id).update(record)
         if updated:
@@ -125,12 +125,17 @@ class DatabaseSessionStore:
         return deleted > 0
 
     async def gc(self, *, lifetime: float | None = None) -> int:
-        ttl = self._last_lifetime if lifetime is None else max(0.0, float(lifetime))
-        cutoff = _now_ts(self._clock) - ttl
-        deleted: int = (
-            await self._db.table(self._table).where("last_activity", "<=", cutoff).delete()
-        )
-        return deleted
+        now = _now_ts(self._clock)
+        if lifetime is None:
+            deleted: int = (
+                await self._db.table(self._table)
+                .where_not_null("expires_at")
+                .where("expires_at", "<=", now)
+                .delete()
+            )
+            return deleted
+        cutoff = now - max(0.0, float(lifetime))
+        return await self._db.table(self._table).where("last_activity", "<=", cutoff).delete()
 
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
         uid_val: int | str = user_id

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hmac
 import secrets
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from karu._internal.errors import CSRFTokenMismatchError, HttpError
+from karu._internal.errors import HttpError
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.protocols import EncrypterProtocol
 from karu._internal.scope import current_unit
@@ -15,6 +14,7 @@ from karu.cookie import Cookie
 from karu.cookie import decrypt as decrypt_cookie
 from karu.cookie import encrypt as encrypt_cookie
 from karu.middleware.base import Next
+from karu.session._csrf import ValidateCSRFToken
 from karu.session.session import SESSION_SCOPE_KEY, Session, is_valid_session_id
 from karu.session.stores import CookieSessionStore, SessionStore
 from karu.validation.precognition import PrecognitionShortCircuit
@@ -24,24 +24,12 @@ from karu.web.response import Response
 
 __all__ = ["EncryptCookies", "StartSession", "ValidateCSRFToken"]
 
-_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DECRYPTED_COOKIES_KEY = "karu.decrypted_cookies"
 _PRE_ENCRYPTED_COOKIES_KEY = "karu.pre_encrypted_cookies"
 
 
 def _matches_any(value: str, patterns: Sequence[str]) -> bool:
     return any(matches_wildcard(value, pattern) for pattern in patterns)
-
-
-def _matches_path(path: str, patterns: Sequence[str]) -> bool:
-    normalized = path.lstrip("/")
-    for pattern in patterns:
-        pat = pattern.strip().lstrip("/")
-        if len(pat) > 1:
-            pat = pat.rstrip("/")
-        if (pat == "" and normalized == "") or (pat != "" and matches_wildcard(normalized, pat)):
-            return True
-    return False
 
 
 def _resolve_encrypter(explicit: EncrypterProtocol | None, r: Request) -> EncrypterProtocol | None:
@@ -73,7 +61,9 @@ class EncryptCookies:
     async def handle(self, r: Request, next: Next) -> Response:
         encrypter = _resolve_encrypter(self._encrypter, r)
         if encrypter is None:
-            return await next(r)
+            raise RuntimeError(
+                "EncryptCookies requires an active Encrypter (set APP_KEY or pass encrypter=)."
+            )
 
         decrypted: dict[str, str] = {}
         decrypted_names: set[str] = set()
@@ -89,7 +79,7 @@ class EncryptCookies:
         r.replace_cookies(decrypted)
 
         unit = current_unit()
-        if unit is not None and decrypted_names:
+        if unit is not None:
             unit.set_extra(_DECRYPTED_COOKIES_KEY, frozenset(decrypted_names))
 
         resp = await next(r)
@@ -245,7 +235,7 @@ class StartSession:
         try:
             resp = await next(r)
         except PrecognitionShortCircuit as signal:
-            resp = signal.response
+            return signal.response
         except HttpError as exc:
             cfg = getattr(r.app, "config", None) if r.app is not None else None
             resp = render_error(
@@ -260,41 +250,3 @@ class StartSession:
         if odds > 0 and out_of > 0 and secrets.randbelow(out_of) < odds:
             await self._store.gc()
         return resp.with_cookie(cookie)
-
-
-class ValidateCSRFToken:
-    """Validate CSRF token on unsafe methods using constant-time HMAC comparison."""
-
-    def __init__(self, *, except_: Sequence[str] = ()) -> None:
-        self._except: tuple[str, ...] = tuple(except_)
-
-    async def _provided_token(self, r: Request) -> str | None:
-        header_tok = r.headers.get("x-csrf-token") or r.headers.get("x-xsrf-token")
-        if header_tok:
-            return header_tok.strip()
-        content_type = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if content_type in ("application/x-www-form-urlencoded", "multipart/form-data"):
-            form = await r.form()
-            raw = form.get("_token")
-            return raw if isinstance(raw, str) and raw else None
-        if content_type == "application/json" or content_type.endswith("+json"):
-            try:
-                payload = await r.json()
-            except Exception:
-                return None
-            if isinstance(payload, dict):
-                raw = payload.get("_token")
-                return raw if isinstance(raw, str) and raw else None
-        return None
-
-    async def handle(self, r: Request, next: Next) -> Response:
-        if r.method in _SAFE_METHODS or _matches_path(r.path, self._except):
-            return await next(r)
-        sess = r.session
-        if sess is None:
-            raise CSRFTokenMismatchError("CSRF token mismatch: no active session.")
-        provided = await self._provided_token(r)
-        expected = sess.token()
-        if not provided or not hmac.compare_digest(provided, expected):
-            raise CSRFTokenMismatchError()
-        return await next(r)

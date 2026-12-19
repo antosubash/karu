@@ -15,9 +15,27 @@ from karu.cache.store import (
     make_envelope,
     resolve_ttl_expiry,
 )
-from karu.redis._scripts import ADD_SCRIPT, CAS_SCRIPT, INCR_SCRIPT, RELEASE_LOCK_SCRIPT
+from karu.redis._scripts import (
+    ADD_SCRIPT,
+    CAS_SCRIPT,
+    INCR_SCRIPT,
+    RELEASE_LOCK_SCRIPT,
+    SESSION_INVALIDATE_SCRIPT,
+    SESSION_WRITE_SCRIPT,
+    TOUCH_SCRIPT,
+)
 
 __all__ = ["RedisCacheStore", "RedisSessionStore"]
+
+
+def _escape_redis_glob(pattern: str) -> str:
+    return (
+        pattern.replace("\\", "\\\\")
+        .replace("*", "\\*")
+        .replace("?", "\\?")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+    )
 
 
 def _ttl_ms(ttl: float | None) -> int:
@@ -53,10 +71,10 @@ class RedisCacheStore(BaseEnvelopeStore):
         self._clock = clock
 
     def _k(self, key: str) -> str:
-        return f"{self._prefix}{key}"
+        return f"{self._prefix}v:{key}"
 
     def _lock_k(self, name: str) -> str:
-        return f"{self._prefix}lock:{name}"
+        return f"{self._prefix}l:{name}"
 
     async def get_envelope(self, key: str) -> Envelope | None:
         raw = await self._client.get(self._k(key))
@@ -106,15 +124,18 @@ class RedisCacheStore(BaseEnvelopeStore):
         return bool(int(res))
 
     async def touch(self, key: str, ttl: float | None) -> bool:
-        env = await self.get_envelope(key)
-        if env is None:
-            return False
-        if ttl is not None and ttl <= 0:
-            await self.forget(key)
-            return True
-        updated = make_envelope(env.value, ttl, self._now())
-        await self.put_envelope(key, updated, ttl)
-        return True
+        now = self._now()
+        if ttl is None:
+            px = 0
+            exp_arg = ""
+        elif ttl <= 0:
+            px = -1
+            exp_arg = ""
+        else:
+            px = _ttl_ms(ttl)
+            exp_arg = str(resolve_ttl_expiry(ttl, now))
+        res = await self._client.eval(TOUCH_SCRIPT, 1, self._k(key), str(now), str(px), exp_arg)
+        return bool(int(res))
 
     async def increment(self, key: str, amount: int | float = 1) -> int | float:
         try:
@@ -133,7 +154,8 @@ class RedisCacheStore(BaseEnvelopeStore):
     async def flush(self) -> int:
         deleted = 0
         batch: list[Any] = []
-        async for key in self._client.scan_iter(match=f"{self._prefix}*", count=200):
+        pattern = f"{_escape_redis_glob(self._prefix)}v:*"
+        async for key in self._client.scan_iter(match=pattern, count=200):
             batch.append(key)
             if len(batch) >= 200:
                 deleted += int(await self._client.delete(*batch))
@@ -193,13 +215,24 @@ class RedisSessionStore:
     ) -> None:
         px = _ttl_ms(max(0.001, float(lifetime)))
         encoded = encode_json({"d": data, "u": user_id})
-        await self._client.set(self._k(session_id), encoded, px=px)
         if user_id is not None:
-            ukey = self._user_k(user_id)
-            await self._client.sadd(ukey, session_id.encode("utf-8"))
-            cur_pttl = int(await self._client.pttl(ukey))
-            if cur_pttl < px:
-                await self._client.pexpire(ukey, px)
+            await self._client.eval(
+                SESSION_WRITE_SCRIPT,
+                2,
+                self._k(session_id),
+                self._user_k(user_id),
+                encoded,
+                str(px),
+                session_id.encode("utf-8"),
+            )
+        else:
+            await self._client.eval(
+                SESSION_WRITE_SCRIPT,
+                1,
+                self._k(session_id),
+                encoded,
+                str(px),
+            )
 
     async def destroy(self, session_id: str) -> bool:
         skey = self._k(session_id)
@@ -217,11 +250,10 @@ class RedisSessionStore:
         return 0
 
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
-        ukey = self._user_k(user_id)
-        members = await self._client.smembers(ukey)
-        removed = 0
-        if members:
-            session_keys = [self._k(_decode_text(m)) for m in members]
-            removed = int(await self._client.delete(*session_keys))
-        await self._client.delete(ukey)
-        return removed
+        res = await self._client.eval(
+            SESSION_INVALIDATE_SCRIPT,
+            1,
+            self._user_k(user_id),
+            self._prefix,
+        )
+        return int(res)

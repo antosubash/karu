@@ -126,12 +126,16 @@ async def validate[T](
                 if isinstance(decoded, Mapping):
                     mapping_for_rules = decoded
         resolved_app = app if app is not None else getattr(request, "app", None)
+        resolved_user = user
+        if resolved_user is None and request is not None:
+            user_attr = getattr(request, "user", None)
+            resolved_user = user_attr() if callable(user_attr) else user_attr
         ctx = ValidationContext(
             request=request,
             app=resolved_app,
             db=db if db is not None else getattr(resolved_app, "db", None),
             hasher=hasher if hasher is not None else getattr(resolved_app, "hasher", None),
-            user=user if user is not None else getattr(request, "user", None),
+            user=resolved_user,
             data=mapping_for_rules,
         )
         await _run_phase_2(

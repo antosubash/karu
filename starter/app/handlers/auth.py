@@ -8,8 +8,9 @@ from app.models import User
 from karu import model
 from karu._internal.errors import UnauthorizedError
 from karu._internal.scope import require_app
-from karu.auth import ModelUsers, SessionGuard, apply_pending_auth_cookies
+from karu.auth import Authenticate, ModelUsers, SessionGuard, apply_pending_auth_cookies
 from karu.auth import user as auth_user
+from karu.middleware.base import Next
 from karu.session import DatabaseSessionStore
 from karu.web import Request, Response, created, no_content
 from karu.web import json as json_response
@@ -54,9 +55,28 @@ class LazyDatabaseSessionStore:
         return await self._store().invalidate_user_sessions(user_id)
 
 
-USER_PROVIDER = ModelUsers(User, remember_token_col="remember_token_hash")  # noqa: S106
-SESSION_STORE = LazyDatabaseSessionStore()
-GUARD = SessionGuard(USER_PROVIDER, session_store=SESSION_STORE)
+def user_provider(db: Any = None) -> ModelUsers[User]:
+    """Construct a ModelUsers provider scoped to db (or the active App's DB)."""
+    return ModelUsers(User, remember_token_col="remember_token_hash", db=db)  # noqa: S106
+
+
+def session_store(app: Any = None) -> DatabaseSessionStore | LazyDatabaseSessionStore:
+    """Construct a DatabaseSessionStore bound to app (or resolved lazily per scope)."""
+    if app is not None:
+        return DatabaseSessionStore(app.db, clock=app.clock)
+    return LazyDatabaseSessionStore()
+
+
+def guard(r: Request) -> SessionGuard[User]:
+    """Construct a SessionGuard scoped to the current request's App."""
+    return SessionGuard(user_provider(r.app.db), session_store=session_store(r.app))
+
+
+class PerRequestAuthenticate:
+    """Authentication middleware constructing a fresh SessionGuard per request."""
+
+    async def handle(self, r: Request, next: Next) -> Response:
+        return await Authenticate(guard(r)).handle(r, next)
 
 
 async def csrf(r: Request) -> Response:
@@ -72,12 +92,13 @@ async def register(r: Request) -> Response:
     password = str(payload.get("password", ""))
     if not name or not email or not password:
         return json_response({"error": "name, email, and password are required"}, status=422)
-    existing = await USER_PROVIDER.find_by_email(email)
+    users = user_provider(r.app.db)
+    existing = await users.find_by_email(email)
     if existing is not None:
         return json_response({"error": "email already registered"}, status=422)
     hashed = await r.app.hasher.make(password)
     account = await model.create(User, {"name": name, "email": email, "password": hashed})
-    await GUARD.login(r, account, remember=bool(payload.get("remember", False)))
+    await guard(r).login(r, account, remember=bool(payload.get("remember", False)))
     return apply_pending_auth_cookies(created(account))
 
 
@@ -87,7 +108,7 @@ async def login(r: Request) -> Response:
     email = str(payload.get("email", "")).strip().lower()
     password = str(payload.get("password", ""))
     remember = bool(payload.get("remember", False))
-    account = await GUARD.attempt_throttled(r, email, password, remember=remember)
+    account = await guard(r).attempt_throttled(r, email, password, remember=remember)
     if account is None:
         raise UnauthorizedError("Invalid credentials.")
     return apply_pending_auth_cookies(json_response(account))
@@ -101,5 +122,5 @@ async def me(r: Request) -> Response:
 
 async def logout(r: Request) -> Response:
     """Invalidate the active session and clear the remember cookie."""
-    await GUARD.logout(r)
+    await guard(r).logout(r)
     return apply_pending_auth_cookies(no_content())

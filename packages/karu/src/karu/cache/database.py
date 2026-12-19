@@ -188,35 +188,41 @@ class DatabaseStore(BaseEnvelopeStore):
             return True
 
     async def increment(self, key: str, amount: int | float = 1) -> int | float:
-        now = self._now()
-        async with self._db.transaction():
-            row = await self._select_row(key, lock=True)
-            env: Envelope | None = None
-            if row is not None:
-                row_exp = row.get("expiration")
-                if row_exp is None or float(row_exp) > now:
-                    decoded = decode_envelope(str(row["value"]))
-                    if not decoded.is_expired(now):
-                        env = decoded
-            value = next_numeric(None if env is None else env.value, amount)
-            new_env = Envelope(
-                value=value,
-                expires_at=None if env is None else env.expires_at,
-                stale_at=None if env is None else env.stale_at,
-            )
-            encoded = encode_envelope_str(new_env)
-            exp = new_env.hard_expiry()
-            if row is None:
-                await self._db.table(self._table).insert(
-                    {"key": key, "value": encoded, "expiration": exp}
+        for _ in range(16):
+            now = self._now()
+            async with self._db.transaction():
+                row = await self._select_row(key, lock=True)
+                env: Envelope | None = None
+                if row is not None:
+                    row_exp = row.get("expiration")
+                    if row_exp is None or float(row_exp) > now:
+                        decoded = decode_envelope(str(row["value"]))
+                        if not decoded.is_expired(now):
+                            env = decoded
+                value = next_numeric(None if env is None else env.value, amount)
+                new_env = Envelope(
+                    value=value,
+                    expires_at=None if env is None else env.expires_at,
+                    stale_at=None if env is None else env.stale_at,
                 )
-            else:
+                encoded = encode_envelope_str(new_env)
+                exp = new_env.hard_expiry()
+                if row is None:
+                    try:
+                        async with self._db.transaction():
+                            await self._db.table(self._table).insert(
+                                {"key": key, "value": encoded, "expiration": exp}
+                            )
+                    except UniqueViolationError:
+                        continue
+                    return value
                 await (
                     self._db.table(self._table)
                     .where("key", key)
                     .update({"value": encoded, "expiration": exp})
                 )
-            return value
+                return value
+        raise RuntimeError(f"Failed to increment cache key {key!r} after 16 contention retries.")
 
     async def forget(self, key: str) -> bool:
         deleted = await self._db.table(self._table).where("key", key).delete()

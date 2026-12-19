@@ -399,11 +399,11 @@ async def test_encrypt_cookies_tamper_aad_and_except() -> None:
         )
         assert r3.json()["cookies"] == {"plain_c": "beta"}
 
-    # No encrypter configured -> skips silently
+    # No encrypter configured -> fails closed (500 from kernel) instead of passing cookies through
     no_enc_kernel = _asgi_app(router, web_mw=[EncryptCookies()])
     async with await _httpx_client(no_enc_kernel) as client:
         r4 = await client.get("/cookies", headers={"Cookie": "raw=123"})
-        assert r4.json()["cookies"] == {"raw": "123"}
+        assert r4.status_code == 500
 
 
 async def test_start_session_cookie_store_and_csrf_middleware() -> None:

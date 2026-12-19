@@ -163,14 +163,31 @@ class Repository:
     ) -> None:
         if key in self._inflight:
             return
+        # Register the inflight future synchronously before create_task so concurrent
+        # stale reads coalesce onto a single background refresh.
+        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._inflight[key] = fut
 
         async def _refresh() -> None:
             try:
-                await self._compute_single_flight(key, fresh_ttl, stale_ttl, factory)
+                value = await _invoke_factory(factory)
+                await self._write_flexible(key, value, fresh_ttl, stale_ttl)
             except asyncio.CancelledError:
+                if not fut.done():
+                    fut.cancel()
                 raise
-            except Exception:
-                _logger.exception("Background cache refresh failed for key %r.", key)
+            except BaseException as exc:
+                if not fut.done():
+                    fut.set_exception(exc)
+                    fut.exception()
+                if isinstance(exc, Exception):
+                    _logger.exception("Background cache refresh failed for key %r.", key)
+            else:
+                if not fut.done():
+                    fut.set_result(value)
+            finally:
+                if self._inflight.get(key) is fut:
+                    self._inflight.pop(key, None)
 
         task = asyncio.create_task(_refresh())
         self._refresh_tasks.add(task)
@@ -197,8 +214,18 @@ class Repository:
     async def force_release_lock(self, name: str) -> None:
         await self._store.force_release_lock(name)
 
-    async def close(self) -> None:
-        if self._refresh_tasks:
-            tasks = tuple(self._refresh_tasks)
-            await asyncio.gather(*tasks, return_exceptions=True)
+    async def close(self, timeout: float = 5.0) -> None:
+        if not self._refresh_tasks:
+            return
+        tasks = set(self._refresh_tasks)
+        try:
+            _done, pending = await asyncio.wait(tasks, timeout=timeout)
+            if pending:
+                _logger.warning(
+                    "Timed out waiting for %d cache refresh task(s); cancelling.", len(pending)
+                )
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        finally:
             self._refresh_tasks.clear()

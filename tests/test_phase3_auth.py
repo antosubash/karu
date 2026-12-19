@@ -181,7 +181,9 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
             )
 
         async def me_handler(r: Request) -> Response:
-            return json_response({"id": r.user(AuthUser).id, "via_remember": via_remember()})
+            current = r.user(AuthUser)
+            assert current is not None
+            return json_response({"id": current.id, "via_remember": via_remember()})
 
         async def logout_handler(r: Request) -> Response:
             await guard.logout(r)
@@ -232,7 +234,8 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
             me.assert_ok().assert_json({"id": u.id, "via_remember": False})
 
             # Clear session cookie only, keep encrypted remember cookie -> via_remember is True!
-            client._http.cookies.delete("karu_session")  # type: ignore[union-attr]
+            assert client._http is not None
+            client._http.cookies.delete("karu_session")
             rem_me = await client.get("/api/me")
             rem_me.assert_ok().assert_json({"id": u.id, "via_remember": True})
 
@@ -318,14 +321,20 @@ async def test_attempt_throttled_ipv6_64_and_dummy_check_order() -> None:
         assert len(events) == 1 and isinstance(events[0], LoginThrottled)
 
         # Confirm direct exception raised too.
+        from typing import cast as _cast
+
         with pytest.raises(TooManyAttemptsError):
             async with client.app.scope():
-                await guard.attempt_throttled(
+                fake_req = _cast(
+                    Request,
                     type(
                         "_Req",
                         (),
                         {"ip_network": "2001:db8:abcd:1::/64", "app": client.app, "session": None},
-                    )(),  # type: ignore[arg-type]
+                    )(),
+                )
+                await guard.attempt_throttled(
+                    fake_req,
                     "ghost@example.com",
                     "bad",
                     max_attempts=2,
@@ -539,13 +548,16 @@ async def test_password_reset_and_sha256_email_verification() -> None:
             # Tampered signature fails.
             (await client.get(verify_url + "tamper")).assert_status(403)
             # RequireVerifiedEmail rejects unverified user.
+            from typing import cast as _cast
+
+            async def _next_ok(_r: Request) -> Response:
+                return json_response({"ok": True})
+
             unverified = AuthUser(id=99, name="U", email="u@example.com", password="x")
             async with client.app.scope():
                 with with_user(unverified), pytest.raises(ForbiddenError):
-                    await RequireVerifiedEmail().handle(
-                        type("_R", (), {"expects_json": lambda self: True})(),  # type: ignore[arg-type]
-                        lambda r: json_response({"ok": True}),  # type: ignore[arg-type,return-value]
-                    )
+                    fake_r = _cast(Request, type("_R", (), {"expects_json": lambda self: True})())
+                    await RequireVerifiedEmail().handle(fake_r, _next_ok)
     finally:
         hasher.close()
         await db.close()

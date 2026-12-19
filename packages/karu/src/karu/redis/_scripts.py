@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-__all__ = ["ADD_SCRIPT", "CAS_SCRIPT", "INCR_SCRIPT", "RELEASE_LOCK_SCRIPT"]
+__all__ = [
+    "ADD_SCRIPT",
+    "CAS_SCRIPT",
+    "INCR_SCRIPT",
+    "RELEASE_LOCK_SCRIPT",
+    "SESSION_INVALIDATE_SCRIPT",
+    "SESSION_WRITE_SCRIPT",
+    "TOUCH_SCRIPT",
+]
 
 ADD_SCRIPT = """
 local raw = redis.call('GET', KEYS[1])
@@ -102,4 +110,74 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
 end
 return 0
+"""
+
+TOUCH_SCRIPT = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local ok, env = pcall(cjson.decode, raw)
+if not ok or type(env) ~= 'table' then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+local now = tonumber(ARGV[1])
+local limit = env['s']
+if limit == nil or limit == cjson.null then limit = env['e'] end
+if limit ~= nil and limit ~= cjson.null and tonumber(limit) <= now then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+local px = tonumber(ARGV[2])
+if px < 0 then
+  redis.call('DEL', KEYS[1])
+  return 1
+end
+if ARGV[3] == '' then
+  env['e'] = cjson.null
+else
+  env['e'] = tonumber(ARGV[3])
+end
+env['s'] = cjson.null
+local encoded = cjson.encode(env)
+if px > 0 then
+  redis.call('SET', KEYS[1], encoded, 'PX', px)
+else
+  redis.call('SET', KEYS[1], encoded)
+end
+return 1
+"""
+
+SESSION_WRITE_SCRIPT = """
+local px = tonumber(ARGV[2])
+redis.call('SET', KEYS[1], ARGV[1], 'PX', px)
+if KEYS[2] then
+  redis.call('SADD', KEYS[2], ARGV[3])
+  local cur_pttl = redis.call('PTTL', KEYS[2])
+  if cur_pttl < px then
+    redis.call('PEXPIRE', KEYS[2], px)
+  end
+end
+return 1
+"""
+
+SESSION_INVALIDATE_SCRIPT = """
+local members = redis.call('SMEMBERS', KEYS[1])
+local removed = 0
+local prefix = ARGV[1]
+local n = #members
+local i = 1
+while i <= n do
+  local last = i + 499
+  if last > n then last = n end
+  local keys = {}
+  local idx = 1
+  for j = i, last do
+    keys[idx] = prefix .. members[j]
+    idx = idx + 1
+  end
+  removed = removed + redis.call('DEL', unpack(keys))
+  i = last + 1
+end
+redis.call('DEL', KEYS[1])
+return removed
 """

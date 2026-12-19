@@ -117,10 +117,11 @@ class SessionGuard[U]:
         if not raw:
             return None
         unit = current_unit()
-        if unit is not None:
-            dec = unit.get_extra(_DECRYPTED_COOKIES_KEY)
-            if isinstance(dec, frozenset) and self._cookie_name not in dec:
-                return None
+        if unit is None:
+            return None
+        dec = unit.get_extra(_DECRYPTED_COOKIES_KEY)
+        if not isinstance(dec, frozenset) or self._cookie_name not in dec:
+            return None
         return _parse_remember_cookie(raw)
 
     def _make_remember_cookie(self, r: Request, user_id: int | str, raw_token: str) -> Cookie:

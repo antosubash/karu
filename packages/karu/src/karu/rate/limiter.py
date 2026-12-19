@@ -161,7 +161,8 @@ class RateLimiter:
                     retry_after=0.0,
                     limit=max_attempts,
                 )
-        return await self.check(key, max_attempts, decay_seconds)
+        # Fail closed when CAS retries are exhausted under heavy contention.
+        return Quota(allowed=False, remaining=0, retry_after=decay, limit=max_attempts)
 
     async def clear(self, key: str) -> None:
         """Reset all attempts for key."""

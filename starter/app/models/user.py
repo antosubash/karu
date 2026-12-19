@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 
+from karu import date as karu_date
 from karu import model
 
 
@@ -42,4 +43,4 @@ class User(model.Model):
         return self.email_verified_at is not None
 
     def mark_email_as_verified(self) -> None:
-        self.email_verified_at = datetime.now(UTC)
+        self.email_verified_at = karu_date.now()

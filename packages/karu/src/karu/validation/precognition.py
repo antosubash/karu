@@ -38,7 +38,9 @@ class PrecognitionShortCircuit(Exception):  # noqa: N818 - control-flow signal, 
 
 
 def is_precognition_request(r: Request) -> bool:
-    """Return True when the request opts into Laravel Precognition."""
+    """Return True when the matched route opts into Precognition and the header is set."""
+    if not bool(getattr(r, "precognitive", False)):
+        return False
     return r.headers.get("precognition", "").strip().lower() == "true"
 
 

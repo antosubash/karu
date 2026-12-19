@@ -17,6 +17,6 @@ def create_options(env: Env | None = None) -> Options:
         routes=Routes(web=routes.web, api=routes.api),
         migrations=MIGRATIONS,
         seeders=(NoteSeeder,),
-        users=auth.USER_PROVIDER,
-        session_store=auth.SESSION_STORE,
+        users=auth.user_provider(),
+        session_store=auth.session_store(),
     )

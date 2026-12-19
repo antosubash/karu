@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from karu._internal.scope import current_unit
+from karu.auth.contracts import Authenticatable
 from karu.db.dialect import validate_identifier
 from karu.hash.password_rule import PasswordRule
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
@@ -166,14 +167,16 @@ class CurrentPassword:
             raise RuntimeError("CurrentPassword rule requires an active app.hasher.")
         user = ctx.user
         if user is None and ctx.request is not None:
-            user = getattr(ctx.request, "user", None)
+            user_attr = getattr(ctx.request, "user", None)
+            user = user_attr() if callable(user_attr) else user_attr
         if user is None:
             return self._message or "The password is incorrect."
-        hashed = (
-            user.get("password") or user.get("password_hash")
-            if isinstance(user, Mapping)
-            else getattr(user, "password", None) or getattr(user, "password_hash", None)
-        )
+        if isinstance(user, Authenticatable):
+            hashed: Any = user.auth_password()
+        elif isinstance(user, Mapping):
+            hashed = user.get("password") or user.get("password_hash")
+        else:
+            hashed = getattr(user, "password", None) or getattr(user, "password_hash", None)
         if not isinstance(hashed, str) or not await hasher.check(value, hashed):
             return self._message or "The password is incorrect."
         return None

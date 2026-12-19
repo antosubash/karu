@@ -7,7 +7,7 @@ import hmac
 import inspect
 import secrets
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from karu._internal.errors import InvalidSignatureError
@@ -136,10 +136,11 @@ class PasswordBroker[U]:
         return True
 
     async def reset(self, email: str, raw_token: str, new_password: str) -> bool:
-        """Validate TTL and SHA-256 token digest, consume row, update password, emit event."""
+        """Validate TTL and SHA-256 token digest, hash password, atomically consume and update."""
         normalized = email.strip().lower()
         if not normalized or not raw_token:
             return False
+        expected_hash = hash_reset_token(raw_token)
         row = await self._db.table(self._table).where("email", normalized).use_writer().first()
         if row is None:
             return False
@@ -149,15 +150,31 @@ class PasswordBroker[U]:
             await self._db.table(self._table).where("email", normalized).delete()
             return False
         stored_hash = str(row.get("token", ""))
-        if not hmac.compare_digest(stored_hash, hash_reset_token(raw_token)):
+        if not hmac.compare_digest(stored_hash.encode("utf-8"), expected_hash.encode("utf-8")):
             return False
         found = await self._users.find_by_email(normalized)
         if found is None or not isinstance(found, Authenticatable):
-            await self._db.table(self._table).where("email", normalized).delete()
+            await (
+                self._db.table(self._table)
+                .where("email", normalized)
+                .where("token", expected_hash)
+                .delete()
+            )
             return False
-        await self._db.table(self._table).where("email", normalized).delete()
+        # Hash password BEFORE consuming the token so hashing failures never burn a valid token.
         hashed_pw = await self._hasher.make(new_password)
-        await self._users.update_password(found, hashed_pw)
+        cutoff = _utc_now(self._clock) - timedelta(seconds=self._expires_seconds)
+        async with self._db.transaction():
+            deleted = await (
+                self._db.table(self._table)
+                .where("email", normalized)
+                .where("token", expected_hash)
+                .where("created_at", ">=", cutoff)
+                .delete()
+            )
+            if deleted != 1:
+                return False
+            await self._users.update_password(found, hashed_pw)
         if self._events is not None:
             await self._events.dispatch(PasswordReset(user=found))
         return True

@@ -194,3 +194,45 @@ async def test_benchmark_cache_memo() -> None:
         assert p50_us < 500.0
     finally:
         await manager.close()
+
+
+@pytest.mark.benchmark
+async def test_benchmark_queue_dispatch_and_pop() -> None:
+    from karu.queue import DatabaseDriver, JobEnvelope, create_queue_tables
+
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await create_queue_tables(Schema(db))
+        driver = DatabaseDriver(db)
+        base_env = JobEnvelope(
+            id="bench-job",
+            job_name="bench.noop",
+            payload={"n": 1},
+            queue="default",
+        )
+
+        for _ in range(20):
+            await driver.push(base_env)
+            popped = await driver.pop(("default",))
+            assert popped is not None
+            await driver.ack(popped[0])
+
+        samples_us: list[float] = []
+        for _ in range(200):
+            t0 = time.perf_counter_ns()
+            await driver.push(base_env)
+            popped = await driver.pop(("default",))
+            assert popped is not None
+            await driver.ack(popped[0])
+            t1 = time.perf_counter_ns()
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(
+            "\n[benchmark] Queue push+pop+ack SQLite (n=200): "
+            f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+        )
+        assert p50_us < 10000.0
+    finally:
+        await db.close()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.cookies import SimpleCookie
@@ -20,6 +20,8 @@ from karu.config.models import Config
 from karu.options import Options
 from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
 from karu.testing.command import CommandTester
+from karu.testing.event import EventFake
+from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase
 from karu.testing.refresh import seed_once as _seed_once
 from karu.testing.web import TestResponse
@@ -121,6 +123,17 @@ class TestClient:
 
     def command(self) -> CommandTester:
         return CommandTester(self._app)
+
+    def fake_events(self, *, except_: Sequence[type[Any]] = ()) -> EventFake:
+        return EventFake(self._app.events, except_=except_)
+
+    def fake_queue(self) -> QueueFake:
+        return QueueFake(self._app.queue)
+
+    def lottery(self, sequence: Sequence[bool]) -> AbstractContextManager[None]:
+        from karu.lottery import fix
+
+        return fix(sequence)
 
     def refresh_database(
         self,

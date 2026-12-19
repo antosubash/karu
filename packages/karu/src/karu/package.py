@@ -33,6 +33,10 @@ class Registrar:
         self.seeder_items: list[Any] = []
         self.morph_items: dict[str, type[Any]] = {}
         self.listener_items: list[Any] = []
+        self.job_items: list[Any] = []
+        self.tick_items: list[Any] = []
+        self.schedule_hooks: list[Callable[..., Any]] = []
+        self.queue_connection_items: dict[str, Any] = {}
         self.query_listener_items: list[Any] = []
         self.log_handlers: list[LogHandler] = []
         self.error_configs: list[Errors] = []
@@ -122,6 +126,18 @@ class Registrar:
         after_commit: bool = False,
     ) -> None:
         self.listener_items.append((event_type, handler, after_commit))
+
+    def jobs(self, *items: Any) -> None:
+        self.job_items.extend(items)
+
+    def ticks(self, *items: Any) -> None:
+        self.tick_items.extend(items)
+
+    def schedule(self, fn: Callable[..., Any]) -> None:
+        self.schedule_hooks.append(fn)
+
+    def queue_connection(self, name: str, driver: Any) -> None:
+        self.queue_connection_items[name] = driver
 
     def query_listeners(self, *listeners: Any) -> None:
         self.query_listener_items.extend(listeners)

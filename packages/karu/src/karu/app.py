@@ -8,27 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from typing import Any, Self, cast
 
-from karu._boot import (
-    build_middleware_stacks,
-    merge_errors,
-    register_and_validate_routes,
-    validate_commands_and_services,
-    validate_migrations_and_listeners,
-    validate_seeders_and_morphs,
-)
-from karu._boot_runtime import (
-    AppClockProxy,
-    AppErrorReporter,
-    Phase4AppMixin,
-    build_cache,
-    build_hasher,
-    build_rate_limiter,
-    build_redis,
-    build_social,
-    init_core_services,
-    init_phase4_state,
-    shutdown_runtime,
-)
+from karu import _boot, _boot_phase5, _boot_runtime
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
 from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
@@ -51,7 +31,7 @@ from karu.web.send import ASGISend
 __all__ = ["App", "services_of"]
 
 
-class App(Phase4AppMixin):
+class App(_boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
 
     def __init__(self, options: Options | None = None) -> None:
@@ -81,17 +61,19 @@ class App(Phase4AppMixin):
                 errors.append(exc)
         errors.extend(registrar.problems)
 
-        stacks = build_middleware_stacks(opts, self.config, registrar, errors)
-        compiled_router = register_and_validate_routes(opts, self.config, registrar, errors)
-        commands, services_map = validate_commands_and_services(opts, registrar, errors)
-        migrations, listeners, query_listeners = validate_migrations_and_listeners(
+        stacks = _boot.build_middleware_stacks(opts, self.config, registrar, errors)
+        compiled_router = _boot.register_and_validate_routes(opts, self.config, registrar, errors)
+        commands, services_map = _boot.validate_commands_and_services(opts, registrar, errors)
+        migrations, listeners, query_listeners = _boot.validate_migrations_and_listeners(
             opts, registrar, errors
         )
-        seeders, morphs = validate_seeders_and_morphs(opts, registrar, errors)
+        seeders, morphs = _boot.validate_seeders_and_morphs(opts, registrar, errors)
+        jobs, ticks, queue_conns = _boot.validate_jobs_and_schedule(opts, registrar, errors)
 
-        app_logger, encrypter, proxies = init_core_services(
+        app_logger, encrypter, proxies = _boot_runtime.init_core_services(
             opts, self.config, self.env, registrar, errors
         )
+        _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors)
 
         if errors:
             raise StartupError(errors)
@@ -100,7 +82,7 @@ class App(Phase4AppMixin):
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
         self.tracer: TelemetryTracer = opts.tracer if opts.tracer is not None else NoOpTracer()
-        self.error_reporter: AppErrorReporter = AppErrorReporter(self)
+        self.error_reporter: _boot_runtime.AppErrorReporter = _boot_runtime.AppErrorReporter(self)
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations
         self.seeders: tuple[Any, ...] = seeders
@@ -113,13 +95,14 @@ class App(Phase4AppMixin):
         self._hasher: Any = None
         self._rate_limiter: Any = None
         self._social: Any = None
-        init_phase4_state(self, registrar)
+        _boot_runtime.init_phase4_state(self, registrar)
         self._session_store: Any = opts.session_store
         self.users: Any = opts.users
         self.password_rule: Any = opts.password_rule
         self.events: Dispatcher = Dispatcher()
         for ev_type, handler, after_commit in listeners:
             self.events.listen(ev_type, handler, after_commit=after_commit)
+        _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks
@@ -127,11 +110,11 @@ class App(Phase4AppMixin):
             self.config.app.url,
             route_resolver=compiled_router.resolve_named,
             encrypter=encrypter,
-            clock=AppClockProxy(self),
+            clock=_boot_runtime.AppClockProxy(self),
         )
         self.stop_event: asyncio.Event = asyncio.Event()
         self._background: BackgroundGroup = BackgroundGroup(self)
-        self._errors: Errors | None = merge_errors(registrar.error_configs, opts.errors)
+        self._errors: Errors | None = _boot.merge_errors(registrar.error_configs, opts.errors)
         self._exit_stack: AsyncExitStack | None = None
         self._started = False
         self._kernel = Kernel(
@@ -165,31 +148,31 @@ class App(Phase4AppMixin):
     @property
     def redis(self) -> Any:
         if self._redis is None:
-            self._redis = build_redis(self)
+            self._redis = _boot_runtime.build_redis(self)
         return self._redis
 
     @property
     def cache(self) -> Any:
         if self._cache is None:
-            self._cache = build_cache(self)
+            self._cache = _boot_runtime.build_cache(self)
         return self._cache
 
     @property
     def hasher(self) -> Any:
         if self._hasher is None:
-            self._hasher = build_hasher(self)
+            self._hasher = _boot_runtime.build_hasher(self)
         return self._hasher
 
     @property
     def rate_limiter(self) -> Any:
         if self._rate_limiter is None:
-            self._rate_limiter = build_rate_limiter(self)
+            self._rate_limiter = _boot_runtime.build_rate_limiter(self)
         return self._rate_limiter
 
     @property
     def social(self) -> Any:
         if self._social is None:
-            self._social = build_social(self)
+            self._social = _boot_runtime.build_social(self)
         return self._social
 
     def migrator(self) -> Any:
@@ -199,7 +182,7 @@ class App(Phase4AppMixin):
             self.db,
             self.migrations,
             schema_dump=self.options.schema_dump,
-            clock=AppClockProxy(self),
+            clock=_boot_runtime.AppClockProxy(self),
         )
 
     def seeder(self, *, mute_events: bool = False) -> Any:
@@ -218,18 +201,20 @@ class App(Phase4AppMixin):
         self._background.reopen()
         self._exit_stack = AsyncExitStack()
         await self._exit_stack.__aenter__()
+        _boot_phase5.start_phase5(self)
         self._started = True
 
     async def _shutdown(self) -> None:
         self.stop_event.set()
         try:
+            await _boot_phase5.shutdown_phase5(self)
             await self._background.shutdown(self.config.server.shutdown_timeout)
         finally:
             if self._exit_stack is not None:
                 stack, self._exit_stack = self._exit_stack, None
                 with contextlib.suppress(Exception):
                     await stack.aclose()
-            await shutdown_runtime(self)
+            await _boot_runtime.shutdown_runtime(self)
             self._started = False
             self._close_logger_sink()
 

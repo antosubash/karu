@@ -26,6 +26,7 @@ __all__ = [
     "normalize_log_handlers",
     "register_and_validate_routes",
     "validate_commands_and_services",
+    "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
     "validate_seeders_and_morphs",
 ]
@@ -255,3 +256,26 @@ def validate_seeders_and_morphs(
             morphs_map[alias] = cls
             reverse_map[cls] = alias
     return all_seeders, MappingProxyType(morphs_map)
+
+
+def validate_jobs_and_schedule(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> tuple[tuple[Any, ...], tuple[Any, ...], MappingProxyType[str, Any]]:
+    from karu.queue.job import job_name_of
+
+    all_jobs = (*registrar.job_items, *options.jobs)
+    seen_jobs: set[str] = set()
+    for item in all_jobs:
+        if not inspect.isclass(item) and not callable(item):
+            errors.append(TypeError(f"Job registration must be a class or callable, got {item!r}."))
+            continue
+        name = job_name_of(item)
+        if name in seen_jobs:
+            errors.append(ValueError(f"Duplicate job name: {name!r}."))
+        else:
+            seen_jobs.add(name)
+    all_ticks = (*registrar.tick_items, *options.ticks)
+    _check_unique_names(all_ticks, "Tick", errors)
+    queue_conns: dict[str, Any] = dict(registrar.queue_connection_items)
+    queue_conns.update(options.queue_connections)
+    return all_jobs, all_ticks, MappingProxyType(queue_conns)

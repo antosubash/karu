@@ -65,6 +65,10 @@ class Options:
     migrations: Sequence[Any] = ()
     schema_dump: str | None = None
     listeners: Sequence[Any] = ()
+    jobs: Sequence[Any] = ()
+    ticks: Sequence[Any] = ()
+    schedule: Callable[..., Any] | None = None
+    queue_connections: Mapping[str, Any] = field(default_factory=dict)
     seeders: Sequence[Any] = ()
     morphs: Mapping[str, type[Any]] = field(default_factory=dict)
     redis_urls: Mapping[str, str] = field(default_factory=dict)

@@ -18,12 +18,13 @@ from karu.app import App
 from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
+from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
 from karu.testing.command import CommandTester
 from karu.testing.refresh import RefreshDatabase
 from karu.testing.refresh import seed_once as _seed_once
 from karu.testing.web import TestResponse
 
-__all__ = ["TestClient"]
+__all__ = ["TestClient", "fake_file", "fake_image"]
 
 
 def _ensure_utc(value: datetime) -> datetime:
@@ -214,3 +215,8 @@ class TestClient:
 
     async def head(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("HEAD", url, **kwargs)
+
+    def with_precognition(
+        self, validate_only: str | Sequence[str] | None = None
+    ) -> PrecognitionClient:
+        return PrecognitionClient(self, validate_only)

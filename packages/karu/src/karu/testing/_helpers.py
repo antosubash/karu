@@ -1,0 +1,93 @@
+"""Fake upload helpers (magic-byte images/files) and Precognition test client proxy."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from karu.testing.client import TestClient
+    from karu.testing.web import TestResponse
+
+__all__ = ["PrecognitionClient", "fake_file", "fake_image"]
+
+# Minimal valid magic-byte payloads matching karu.validation.sniff_mime.
+_FAKE_IMAGES: dict[str, tuple[bytes, str]] = {
+    "png": (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00"
+        b"\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82",
+        "image/png",
+    ),
+    "jpg": (
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9",
+        "image/jpeg",
+    ),
+    "jpeg": (
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9",
+        "image/jpeg",
+    ),
+    "gif": (
+        b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04"
+        b"\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;",
+        "image/gif",
+    ),
+    "webp": (
+        b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00\x02\x004%",
+        "image/webp",
+    ),
+}
+
+
+def fake_file(
+    name: str,
+    content: bytes | str = b"fake-file-content",
+    *,
+    content_type: str = "application/octet-stream",
+) -> tuple[str, bytes, str]:
+    """Return an httpx multipart tuple (filename, bytes, content_type)."""
+    data = content.encode("utf-8") if isinstance(content, str) else content
+    return (name, data, content_type)
+
+
+def fake_image(name: str = "photo.png", *, fmt: str | None = None) -> tuple[str, bytes, str]:
+    """Return an httpx multipart tuple with real magic bytes for PNG, JPEG, GIF, or WebP."""
+    ext = (fmt or name.rsplit(".", 1)[-1]).lower().lstrip(".")
+    if ext not in _FAKE_IMAGES:
+        raise ValueError(f"Unsupported fake_image format: {ext!r}. Use png, jpeg, gif, or webp.")
+    payload, mime = _FAKE_IMAGES[ext]
+    return (name, payload, mime)
+
+
+class PrecognitionClient:
+    """Thin request proxy adding Precognition headers without mutating TestClient."""
+
+    def __init__(self, client: TestClient, validate_only: str | Sequence[str] | None) -> None:
+        self._client = client
+        self._validate_only = (
+            validate_only
+            if isinstance(validate_only, str) or validate_only is None
+            else ",".join(validate_only)
+        )
+
+    def _merge_headers(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        headers = dict(kwargs.get("headers") or {})
+        headers["Precognition"] = "true"
+        if self._validate_only:
+            headers["Precognition-Validate-Only"] = self._validate_only
+        return {**kwargs, "headers": headers}
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
+        return await self._client.request(method, url, **self._merge_headers(kwargs))
+
+    async def post(self, url: str, **kwargs: Any) -> TestResponse:
+        return await self.request("POST", url, **kwargs)
+
+    async def put(self, url: str, **kwargs: Any) -> TestResponse:
+        return await self.request("PUT", url, **kwargs)
+
+    async def patch(self, url: str, **kwargs: Any) -> TestResponse:
+        return await self.request("PATCH", url, **kwargs)
+
+    async def delete(self, url: str, **kwargs: Any) -> TestResponse:
+        return await self.request("DELETE", url, **kwargs)

@@ -1,0 +1,113 @@
+"""Pydantic error formatting, message/label hooks, and Phase 0 authorize helper."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from pydantic import ValidationError as PydanticValidationError
+
+from karu._internal.errors import ForbiddenError
+
+__all__ = [
+    "call_hook",
+    "extract_pydantic_errors",
+    "path_has_failed",
+    "run_phase_0",
+    "to_plain_mapping",
+]
+
+
+def _is_internal_union_branch(part: str) -> bool:
+    return part == "is-instance[Sometimes]" or part.startswith(
+        ("function-after[Sometimes(", "function-after[Sometimes,")
+    )
+
+
+def format_loc(loc: Sequence[int | str]) -> str:
+    cleaned = [str(part) for part in loc if not _is_internal_union_branch(str(part))]
+    return ".".join(cleaned) if cleaned else "__root__"
+
+
+def path_has_failed(path: str, failed_paths: set[str]) -> bool:
+    if path in failed_paths or "__root__" in failed_paths:
+        return True
+    parts = path.split(".")
+    return any(".".join(parts[:end]) in failed_paths for end in range(1, len(parts)))
+
+
+def call_hook(cls: type[Any], name: str) -> Any:
+    hook = getattr(cls, name, None)
+    return hook() if callable(hook) else None
+
+
+def _apply_overrides(
+    field_path: str,
+    err_type: str,
+    default_msg: str,
+    messages: Mapping[str, str],
+    labels: Mapping[str, str],
+) -> str:
+    for key in (f"{field_path}.{err_type}", field_path, err_type):
+        if key in messages:
+            return messages[key].replace(":attribute", labels.get(field_path, field_path))
+    if field_path in labels:
+        return f"The {labels[field_path]} field: {default_msg}"
+    return default_msg
+
+
+def extract_pydantic_errors(
+    exc: PydanticValidationError,
+    cls: type[Any],
+) -> tuple[dict[str, list[str]], set[str]]:
+    raw_messages = call_hook(cls, "messages")
+    raw_labels = call_hook(cls, "labels")
+    messages = raw_messages if isinstance(raw_messages, Mapping) else {}
+    labels = raw_labels if isinstance(raw_labels, Mapping) else {}
+    errors: dict[str, list[str]] = {}
+    failed_paths: set[str] = set()
+    for err in exc.errors(include_url=False):
+        raw_loc = err.get("loc", ())
+        if any(str(part) == "is-instance[Sometimes]" for part in raw_loc):
+            continue
+        path = format_loc(raw_loc)
+        failed_paths.add(path)
+        msg = _apply_overrides(
+            path,
+            str(err.get("type", "")),
+            str(err.get("msg", "Invalid value.")),
+            messages,
+            labels,
+        )
+        errors.setdefault(path, []).append(msg)
+    return errors, failed_paths
+
+
+async def run_phase_0(cls: type[Any], r: Any) -> None:
+    authorize = getattr(cls, "authorize", None)
+    if not callable(authorize):
+        return
+    result = authorize(r)
+    if inspect.isawaitable(result):
+        result = await result
+    if result is None:
+        raise TypeError(f"{cls.__name__}.authorize() returned None; must explicitly return bool.")
+    if not isinstance(result, bool):
+        raise TypeError(
+            f"{cls.__name__}.authorize() must return bool, got {type(result).__name__}."
+        )
+    if not result:
+        raise ForbiddenError("This action is unauthorized.")
+
+
+def to_plain_mapping(validated: Any, raw_data: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if raw_data is not None:
+        return raw_data
+    if hasattr(validated, "model_dump") and callable(validated.model_dump):
+        dumped = validated.model_dump(mode="python")
+        if isinstance(dumped, Mapping):
+            return dumped
+    if hasattr(validated, "__dataclass_fields__"):
+        return {name: getattr(validated, name) for name in validated.__dataclass_fields__}
+    return {}

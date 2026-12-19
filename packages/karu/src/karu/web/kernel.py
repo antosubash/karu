@@ -28,6 +28,7 @@ from karu._internal.scope import (
 )
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
+from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
     ensure_security_headers,
     handle_lifespan,
@@ -115,6 +116,7 @@ class Kernel:
             path_params=match.params,
             limits=route.limits,
             json_only=route.json_only,
+            precognitive=route.precognitive,
         )
         chain = compose(self._stack_for(route), route.handler)
         if route.timeout is not None and route.timeout > 0:
@@ -249,6 +251,8 @@ class Kernel:
                             return await self._dispatch_route(inner_req)
                         except ClientDisconnectedError:
                             raise
+                        except PrecognitionShortCircuit as signal:
+                            return signal.response
                         except Exception as exc:
                             span.record_exception(exc)
                             return await handle_error(
@@ -262,6 +266,8 @@ class Kernel:
                         resp = await pipeline(req)
                     except ClientDisconnectedError:
                         status = 499
+                    except PrecognitionShortCircuit as signal:
+                        resp = ensure_security_headers(signal.response)
                     except Exception as exc:
                         span.record_exception(exc)
                         resp = ensure_security_headers(

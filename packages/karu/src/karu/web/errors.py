@@ -11,6 +11,7 @@ from typing import Any
 
 from karu._internal.errors import HttpError, ValidationError
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key
+from karu.web.redirect import back as redirect_back
 from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.response import html as html_response
@@ -133,7 +134,20 @@ def render_error(
         detail = "Internal Server Error"
         headers = {}
 
-    if r.expects_json():
+    is_precog = bool(isinstance(exc, ValidationError) and getattr(exc, "precognitive", False))
+    if isinstance(exc, ValidationError) and not r.expects_json() and not is_precog:
+        sess = r.session
+        if sess is not None and callable(getattr(sess, "flash_errors", None)):
+            sess.flash_errors(exc.errors, bag=exc.bag)
+            old_input = getattr(exc, "old_input", None)
+            if old_input and callable(getattr(sess, "flash_input", None)):
+                sess.flash_input(old_input)
+            resp = redirect_back(r).with_status(303)
+            for k, v in headers.items():
+                resp = resp.with_header(k, v)
+            return resp
+
+    if r.expects_json() or is_precog:
         if isinstance(exc, ValidationError):
             return json_response(
                 {"message": exc.detail, "errors": exc.errors},

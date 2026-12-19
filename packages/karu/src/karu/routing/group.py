@@ -63,6 +63,7 @@ class Route:
     route_timeout: float | None = None
     route_constraints: dict[str, Callable[[str], bool]] = field(default_factory=dict)
     is_json_only: bool = False
+    is_precognitive: bool = False
     _name_prefix: str = ""
 
     def name(self, value: str) -> Self:
@@ -110,6 +111,10 @@ class Route:
         self.is_json_only = flag
         return self
 
+    def precognitive(self, flag: bool = True) -> Self:
+        self.is_precognitive = flag
+        return self
+
 
 @dataclass(slots=True)
 class GroupScope:
@@ -125,6 +130,7 @@ class GroupScope:
     timeout: float | None = None
     constraints: dict[str, Callable[[str], bool]] = field(default_factory=dict)
     json_only: bool | None = None
+    precognitive: bool | None = None
 
 
 class RouteGroup:
@@ -146,6 +152,7 @@ class RouteGroup:
             timeout=changes.get("timeout", self._scope.timeout),
             constraints=dict(changes.get("constraints", self._scope.constraints)),
             json_only=changes.get("json_only", self._scope.json_only),
+            precognitive=changes.get("precognitive", self._scope.precognitive),
         )
         return RouteGroup(self._router, updated)
 
@@ -180,6 +187,9 @@ class RouteGroup:
 
     def json_only(self, flag: bool = True) -> RouteGroup:
         return self._clone(json_only=flag)
+
+    def precognitive(self, flag: bool = True) -> RouteGroup:
+        return self._clone(precognitive=flag)
 
     def group(self, fn: Callable[..., Any]) -> Router:
         return self._router._run_group(self._scope, fn)

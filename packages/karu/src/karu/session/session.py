@@ -1,0 +1,284 @@
+"""Core Session object, strict session ID validation, and SessionTooLargeError."""
+
+from __future__ import annotations
+
+import re
+import secrets
+from collections.abc import Mapping
+from typing import Any
+
+from karu._internal.errors import CSRFTokenMismatchError, KaruError
+from karu._internal.scope import current_unit
+
+__all__ = [
+    "SESSION_SCOPE_KEY",
+    "CSRFTokenMismatchError",
+    "Session",
+    "SessionTooLargeError",
+    "current_session",
+    "generate_session_id",
+    "is_valid_session_id",
+]
+
+SESSION_SCOPE_KEY = "karu.session"
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+_FLASH_KEY = "_flash"
+_TOKEN_KEY = "_token"  # noqa: S105
+_ERRORS_KEY = "_errors"
+_OLD_INPUT_KEY = "_old_input"
+_PREVIOUS_URL_KEY = "_previous_url"
+_USER_ID_KEY = "_user_id"
+
+
+class SessionTooLargeError(KaruError):
+    """Raised when a serialized encrypted session cookie exceeds the 4096-byte browser cap."""
+
+
+def generate_session_id() -> str:
+    """Generate a cryptographically random URL-safe session ID (256 bits of entropy)."""
+    return secrets.token_urlsafe(32)
+
+
+def is_valid_session_id(sid: str) -> bool:
+    """Return True only for strict base64url session IDs between 32 and 128 chars."""
+    return isinstance(sid, str) and _SESSION_ID_RE.fullmatch(sid) is not None
+
+
+def current_session() -> Session | None:
+    """Return the Session attached to the active UnitScope, if any."""
+    unit = current_unit()
+    if unit is None:
+        return None
+    sess = unit.get_extra(SESSION_SCOPE_KEY)
+    return sess if isinstance(sess, Session) else None
+
+
+class Session:
+    """Per-request JSON-serializable session state with flash data, errors, and CSRF token."""
+
+    __slots__ = ("_data", "_dirty", "_id", "_old_ids", "_regenerated")
+
+    def __init__(
+        self,
+        session_id: str | None = None,
+        data: Mapping[str, Any] | None = None,
+    ) -> None:
+        if session_id is None or not is_valid_session_id(session_id):
+            self._id = generate_session_id()
+            self._dirty = True
+        else:
+            self._id = session_id
+            self._dirty = False
+        self._data: dict[str, Any] = dict(data) if data is not None else {}
+        self._old_ids: list[str] = []
+        self._regenerated = False
+
+    @property
+    def id(self) -> str:
+        return self._id
+
+    @property
+    def is_dirty(self) -> bool:
+        return self._dirty
+
+    @property
+    def regenerated(self) -> bool:
+        return self._regenerated
+
+    @property
+    def old_ids(self) -> tuple[str, ...]:
+        return tuple(self._old_ids)
+
+    @property
+    def user_id(self) -> str | int | None:
+        uid = self._data.get(_USER_ID_KEY)
+        if uid is None:
+            uid = self._data.get("user_id")
+        if isinstance(uid, (str, int)) and not isinstance(uid, bool):
+            return uid
+        return None
+
+    @user_id.setter
+    def user_id(self, value: str | int | None) -> None:
+        if value is None:
+            self._data.pop(_USER_ID_KEY, None)
+        else:
+            self._data[_USER_ID_KEY] = value
+        self._dirty = True
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def value_or(self, key: str, default: Any) -> Any:
+        value = self._data.get(key)
+        return default if value is None else value
+
+    def put(self, key: str, value: Any) -> None:
+        self._data[key] = value
+        self._dirty = True
+
+    def has(self, key: str) -> bool:
+        return key in self._data
+
+    def forget(self, *keys: str) -> None:
+        for key in keys:
+            if key in self._data:
+                del self._data[key]
+                self._dirty = True
+
+    def pull(self, key: str, default: Any = None) -> Any:
+        if key in self._data:
+            self._dirty = True
+            return self._data.pop(key)
+        return default
+
+    def flush(self) -> None:
+        if self._data:
+            self._data.clear()
+            self._dirty = True
+
+    def all(self) -> dict[str, Any]:
+        return dict(self._data)
+
+    def regenerate(self, *, destroy_old: bool = True) -> str:
+        previous = self._id
+        if destroy_old and previous:
+            self._old_ids.append(previous)
+        self._id = generate_session_id()
+        self._regenerated = True
+        self._dirty = True
+        return self._id
+
+    def invalidate(self) -> str:
+        self._data.clear()
+        new_id = self.regenerate(destroy_old=True)
+        self.regenerate_token()
+        return new_id
+
+    def token(self) -> str:
+        existing = self._data.get(_TOKEN_KEY)
+        if isinstance(existing, str) and existing:
+            return existing
+        return self.regenerate_token()
+
+    def regenerate_token(self) -> str:
+        tok = secrets.token_urlsafe(32)
+        self._data[_TOKEN_KEY] = tok
+        self._dirty = True
+        return tok
+
+    def _flash_meta(self) -> dict[str, list[str]]:
+        meta = self._data.get(_FLASH_KEY)
+        if not isinstance(meta, dict):
+            meta = {"new": [], "old": []}
+            self._data[_FLASH_KEY] = meta
+        new_list = meta.get("new")
+        old_list = meta.get("old")
+        if not isinstance(new_list, list):
+            meta["new"] = []
+        if not isinstance(old_list, list):
+            meta["old"] = []
+        return meta
+
+    def flash(self, key: str, value: Any) -> None:
+        self._data[key] = value
+        meta = self._flash_meta()
+        if key not in meta["new"]:
+            meta["new"].append(key)
+        if key in meta["old"]:
+            meta["old"].remove(key)
+        self._dirty = True
+
+    def flash_now(self, key: str, value: Any) -> None:
+        self._data[key] = value
+        meta = self._flash_meta()
+        if key in meta["new"]:
+            meta["new"].remove(key)
+        if key not in meta["old"]:
+            meta["old"].append(key)
+        self._dirty = True
+
+    def reflash(self) -> None:
+        meta = self._flash_meta()
+        for key in meta["old"]:
+            if key not in meta["new"]:
+                meta["new"].append(key)
+        if meta["old"]:
+            self._dirty = True
+
+    def keep(self, *keys: str) -> None:
+        meta = self._flash_meta()
+        for key in keys:
+            if key not in meta["new"]:
+                meta["new"].append(key)
+            if key in meta["old"]:
+                meta["old"].remove(key)
+        if keys:
+            self._dirty = True
+
+    def age_flash_data(self) -> None:
+        meta = self._data.get(_FLASH_KEY)
+        if not isinstance(meta, dict):
+            return
+        old_keys = [k for k in meta.get("old", ()) if isinstance(k, str)]
+        new_keys = [k for k in meta.get("new", ()) if isinstance(k, str)]
+        new_set = set(new_keys)
+        changed = False
+        for key in old_keys:
+            if key not in new_set and key in self._data:
+                del self._data[key]
+                changed = True
+        if old_keys != new_keys or new_keys:
+            meta["old"] = new_keys
+            meta["new"] = []
+            changed = True
+        if not meta["old"] and not meta["new"]:
+            self._data.pop(_FLASH_KEY, None)
+            changed = True
+        if changed:
+            self._dirty = True
+
+    def old(self, key: str, default: Any = None) -> Any:
+        bucket = self._data.get(_OLD_INPUT_KEY)
+        if isinstance(bucket, Mapping):
+            return bucket.get(key, default)
+        return default
+
+    def flash_input(self, data: Mapping[str, Any]) -> None:
+        self.flash(_OLD_INPUT_KEY, dict(data))
+
+    def errors(self, bag: str = "default") -> dict[str, list[str]]:
+        bags = self._data.get(_ERRORS_KEY)
+        if not isinstance(bags, Mapping):
+            return {}
+        target = bags.get(bag)
+        if not isinstance(target, Mapping):
+            return {}
+        return {str(k): list(v) for k, v in target.items() if isinstance(v, (list, tuple))}
+
+    def flash_errors(
+        self,
+        errors: Mapping[str, list[str] | tuple[str, ...]],
+        *,
+        bag: str = "default",
+    ) -> None:
+        meta = self._flash_meta()
+        existing = self._data.get(_ERRORS_KEY)
+        bags: dict[str, dict[str, list[str]]] = (
+            dict(existing) if isinstance(existing, dict) and _ERRORS_KEY in meta["new"] else {}
+        )
+        bags[bag] = {str(k): list(v) for k, v in errors.items()}
+        self.flash(_ERRORS_KEY, bags)
+
+    def previous_url(self) -> str | None:
+        val = self._data.get(_PREVIOUS_URL_KEY)
+        return val if isinstance(val, str) else None
+
+    def set_previous_url(self, url: str) -> None:
+        self._data[_PREVIOUS_URL_KEY] = url
+        self._dirty = True
+
+    def mark_clean(self) -> None:
+        self._dirty = False
+        self._regenerated = False
+        self._old_ids.clear()

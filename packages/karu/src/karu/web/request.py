@@ -9,6 +9,7 @@ from typing import Any
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
 
 from karu._internal.routepattern import normalize_uri
+from karu.web._request_ext import RequestExtMixin
 from karu.web.body import BoundedReceive, Limits
 from karu.web.form import (
     coerce_raw_bytes,
@@ -41,15 +42,15 @@ type LifecycleHook = Callable[[], Awaitable[Any] | Any]
 __all__ = ["LifecycleHook", "Request"]
 
 
-class Request:
+class Request(RequestExtMixin):
     """Per-request view over an ASGI scope and streaming BoundedReceive."""
 
     __slots__ = (
         "_after_response", "_app", "_background_tasks", "_cookies", "_form_data",
         "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
-        "_json_value", "_limits", "_method", "_path", "_path_params", "_query_params",
-        "_raw_path", "_raw_query", "_receive", "_route_name", "_route_pattern",
-        "_scope", "_transforms",
+        "_json_value", "_limits", "_method", "_path", "_path_params", "_precognitive",
+        "_query_params", "_raw_path", "_raw_query", "_receive", "_route_name",
+        "_route_pattern", "_scope", "_session", "_transforms",
     )  # fmt: skip
 
     def __init__(
@@ -81,7 +82,8 @@ class Request:
         self._query_params: QueryParams | None = None
         self._path_params: dict[str, str] = {}
         self._route_name = self._route_pattern = ""
-        self._json_only = self._json_loaded = False
+        self._json_only = self._json_loaded = self._precognitive = False
+        self._session: Any = None
         self._transforms: list[InputTransform] = []
         self._json_value: Any = None
         self._form_data: FormData | None = None
@@ -191,9 +193,14 @@ class Request:
         path_params: dict[str, str],
         limits: Limits | None = None,
         json_only: bool = False,
+        precognitive: bool = False,
     ) -> None:
         self._route_name, self._route_pattern = name, pattern
-        self._path_params, self._json_only = path_params, json_only
+        self._path_params, self._json_only, self._precognitive = (
+            path_params,
+            json_only,
+            precognitive,
+        )
         if limits is not None:
             self._limits = limits
             if (cap := route_body_limit(limits, self._content_type())) is not None:
@@ -283,17 +290,3 @@ class Request:
 
     async def report(self, exc: BaseException, **ctx: Any) -> None:
         await report_request_error(self._app, exc, ctx)
-
-    async def close(self) -> None:
-        """Close cached multipart form data and release temporary upload files."""
-        if self._form_data is not None:
-            form, self._form_data = self._form_data, None
-            await form.close()
-
-    def pop_after_response(self) -> list[LifecycleHook]:
-        hooks, self._after_response = self._after_response, []
-        return hooks
-
-    def pop_background_tasks(self) -> list[LifecycleHook]:
-        tasks, self._background_tasks = self._background_tasks, []
-        return tasks

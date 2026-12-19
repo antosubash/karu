@@ -54,6 +54,7 @@ class Router:
         timeout: float | None = None
         constraints: dict[str, Callable[[str], bool]] = {}
         json_only = False
+        precognitive = False
 
         for scope in self._scopes:
             if scope.prefix:
@@ -74,6 +75,8 @@ class Router:
                 constraints.update(scope.constraints)
             if scope.json_only is not None:
                 json_only = scope.json_only
+            if scope.precognitive is not None:
+                precognitive = scope.precognitive
 
         route = Route(
             methods=tuple(m.upper() for m in methods),
@@ -87,6 +90,7 @@ class Router:
             route_timeout=timeout,
             route_constraints=constraints,
             is_json_only=json_only,
+            is_precognitive=precognitive,
             _name_prefix=name_prefix,
         )
         self._routes.append(route)
@@ -159,6 +163,9 @@ class Router:
 
     def json_only(self, flag: bool = True) -> RouteGroup:
         return RouteGroup(self).json_only(flag)
+
+    def precognitive(self, flag: bool = True) -> RouteGroup:
+        return RouteGroup(self).precognitive(flag)
 
     def resource(
         self,

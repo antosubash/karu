@@ -13,6 +13,7 @@ __all__ = ["TestResponse"]
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+_MISSING: Any = object()
 
 
 def _strip_html(raw: str) -> str:
@@ -53,8 +54,16 @@ class TestResponse:
 
     __test__ = False
 
-    def __init__(self, response: httpx.Response) -> None:
+    def __init__(
+        self,
+        response: httpx.Response,
+        *,
+        session_data: Mapping[str, Any] | None = None,
+    ) -> None:
         self._response = response
+        self._session_data: dict[str, Any] | None = (
+            dict(session_data) if session_data is not None else None
+        )
 
     @property
     def raw(self) -> httpx.Response:
@@ -210,5 +219,65 @@ class TestResponse:
         if actual != count:
             raise AssertionError(
                 f"Expected JSON count {count} at {path or '<root>'!r}, got {actual}."
+            )
+        return self
+
+    def assert_successful_precognition(self) -> Self:
+        self.assert_no_content()
+        self.assert_header("Precognition", "true")
+        self.assert_header("Precognition-Success", "true")
+        return self
+
+    def assert_validation_errors(
+        self,
+        fields: str | Sequence[str] | Mapping[str, str] | None = None,
+        *,
+        status: int = 422,
+        bag: str = "default",
+    ) -> Self:
+        errors: Mapping[str, Any] | None = None
+        ctype = self._response.headers.get("content-type", "").lower()
+        if "json" in ctype or self._response.status_code == status:
+            self.assert_status(status)
+            body = self.json()
+            if not isinstance(body, Mapping) or not isinstance(body.get("errors"), Mapping):
+                raise AssertionError(f"Expected validation errors dict in JSON body, got {body!r}.")
+            errors = body["errors"]
+        elif self._session_data is not None:
+            bags = self._session_data.get("_errors")
+            if isinstance(bags, Mapping) and isinstance(bags.get(bag), Mapping):
+                errors = bags[bag]
+        if errors is None:
+            raise AssertionError(f"Expected validation errors in bag {bag!r}, found none.")
+        if isinstance(fields, str):
+            expected_keys: list[str] = [fields]
+        elif isinstance(fields, Mapping):
+            expected_keys = list(fields.keys())
+        elif fields is not None:
+            expected_keys = list(fields)
+        else:
+            return self
+        for key in expected_keys:
+            if key not in errors or not errors[key]:
+                raise AssertionError(
+                    f"Expected validation error for {key!r}; actual keys: {sorted(errors.keys())}."
+                )
+            if isinstance(fields, Mapping):
+                needle = fields[key]
+                if not any(needle in str(msg) for msg in errors[key]):
+                    raise AssertionError(
+                        f"Expected error for {key!r} to contain {needle!r}; got {errors[key]!r}."
+                    )
+        return self
+
+    def assert_session_has(self, key: str, value: Any = _MISSING) -> Self:
+        if self._session_data is None:
+            raise AssertionError("No session snapshot attached to this TestResponse.")
+        if key not in self._session_data:
+            keys = sorted(self._session_data.keys())
+            raise AssertionError(f"Expected session to contain key {key!r}; keys={keys}.")
+        if value is not _MISSING and self._session_data[key] != value:
+            raise AssertionError(
+                f"Expected session[{key!r}] == {value!r}, got {self._session_data[key]!r}."
             )
         return self

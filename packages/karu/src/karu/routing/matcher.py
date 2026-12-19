@@ -66,6 +66,7 @@ class CompiledRoute:
     json_only: bool
     variants: tuple[tuple[Segment, ...], ...]
     specificity: tuple[int, int, tuple[int, ...], int]
+    precognitive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +120,7 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         json_only=route.is_json_only,
         variants=_expand_variants(pattern),
         specificity=specificity_key(pattern),
+        precognitive=route.is_precognitive,
     )
     return compiled, []
 

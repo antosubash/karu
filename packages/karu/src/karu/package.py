@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from karu._internal.protocols import Package
@@ -35,6 +36,8 @@ class Registrar:
         self.query_listener_items: list[Any] = []
         self.log_handlers: list[LogHandler] = []
         self.error_configs: list[Errors] = []
+        self.view_namespaces: dict[str, Path] = {}
+        self.vendor_asset_dirs: dict[str, Path] = {}
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
 
@@ -128,6 +131,26 @@ class Registrar:
 
     def errors(self, err_cfg: Errors) -> None:
         self.error_configs.append(err_cfg)
+
+    def views(self, ns: str, path: str | Path) -> None:
+        from karu.view.engine import validate_namespace
+
+        try:
+            valid_ns = validate_namespace(ns)
+        except ValueError as exc:
+            self.problems.append(exc)
+            return
+        self.view_namespaces[valid_ns] = Path(path)
+
+    def vendor_assets(self, ns: str, path: str | Path) -> None:
+        from karu.view.engine import validate_namespace
+
+        try:
+            valid_ns = validate_namespace(ns)
+        except ValueError as exc:
+            self.problems.append(exc)
+            return
+        self.vendor_asset_dirs[valid_ns] = Path(path)
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

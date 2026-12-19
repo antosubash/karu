@@ -73,3 +73,8 @@ class Options:
     users: Any = None
     social_providers: Mapping[str, Any] = field(default_factory=dict)
     password_rule: Any = None
+    head: Any = None
+    inertia_version: Any = None
+    inertia_ssr: Any = None
+    views_path: str | None = None
+    public_path: str | None = None

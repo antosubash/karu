@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Self
 
@@ -193,3 +193,21 @@ class RouteGroup:
 
     def group(self, fn: Callable[..., Any]) -> Router:
         return self._router._run_group(self._scope, fn)
+
+    def view(self, uri: str, template: str, data: Mapping[str, Any] | None = None) -> Route:
+        created: list[Route] = []
+        self._router._run_group(self._scope, lambda r: created.append(r.view(uri, template, data)))
+        return created[0]
+
+    def inertia(
+        self,
+        uri: str,
+        component: str,
+        props: Mapping[str, Any] | None = None,
+    ) -> Route:
+        created: list[Route] = []
+        self._router._run_group(
+            self._scope,
+            lambda r: created.append(r.inertia(uri, component, props)),
+        )
+        return created[0]

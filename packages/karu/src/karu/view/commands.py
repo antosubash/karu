@@ -48,7 +48,11 @@ def _copy_tree(src_root: Path, dst_root: Path, *, force: bool) -> tuple[int, int
 
 
 def _resolve_app_root(app: Any) -> Path:
-    root = getattr(app, "root_path", None) or getattr(app, "app_root", None)
+    root = (
+        getattr(app, "root_path", None)
+        or getattr(app, "app_root", None)
+        or getattr(getattr(app, "env", None), "root", None)
+    )
     if root is not None:
         return Path(root)
     return Path.cwd()

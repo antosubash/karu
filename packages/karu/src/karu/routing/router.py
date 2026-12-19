@@ -129,6 +129,29 @@ class Router:
     def permanent_redirect(self, uri: str, target: str) -> Route:
         return self.redirect(uri, target, status=301)
 
+    def view(self, uri: str, template: str, data: Mapping[str, Any] | None = None) -> Route:
+        """Register a GET/HEAD route that renders a named Jinja2 view template."""
+        payload = dict(data) if data is not None else None
+
+        async def _view_handler(r: Request) -> Response:
+            return r.app.views.view(template, payload)
+
+        return self.get(uri, _view_handler)
+
+    def inertia(
+        self,
+        uri: str,
+        component: str,
+        props: Mapping[str, Any] | None = None,
+    ) -> Route:
+        """Register a GET/HEAD route that renders an Inertia component."""
+        payload = dict(props) if props is not None else None
+
+        async def _inertia_handler(r: Request) -> Response:
+            return await r.app.inertia.render(r, component, payload)
+
+        return self.get(uri, _inertia_handler)
+
     def fallback(self, handler: Handler) -> Self:
         """Register a GET/HEAD-only fallback handler invoked when no route matches."""
         self._fallback = handler

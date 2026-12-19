@@ -281,3 +281,12 @@ class TestResponse:
                 f"Expected session[{key!r}] == {value!r}, got {self._session_data[key]!r}."
             )
         return self
+
+    def assert_inertia(self, component: str | None = None) -> Any:
+        """Decode an Inertia JSON or HTML response and return an AssertableInertia builder."""
+        from karu.testing._inertia import AssertableInertia, extract_inertia_page
+
+        assertion = AssertableInertia(extract_inertia_page(self._response))
+        if component is not None:
+            assertion.component(component)
+        return assertion

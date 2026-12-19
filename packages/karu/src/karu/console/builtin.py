@@ -222,6 +222,7 @@ def default_commands() -> tuple[Command, ...]:
         SchemaDumpCommand,
     )
     from karu.seed.commands import DbSeedCommand
+    from karu.view.commands import VendorPublishCommand
 
     return (
         *standalone_commands(),
@@ -235,4 +236,5 @@ def default_commands() -> tuple[Command, ...]:
         DbSeedCommand(),
         CacheClearCommand(),
         CachePruneCommand(),
+        VendorPublishCommand(),
     )

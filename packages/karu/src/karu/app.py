@@ -19,12 +19,14 @@ from karu._boot import (
 from karu._boot_runtime import (
     AppClockProxy,
     AppErrorReporter,
+    Phase4AppMixin,
     build_cache,
     build_hasher,
     build_rate_limiter,
     build_redis,
     build_social,
     init_core_services,
+    init_phase4_state,
     shutdown_runtime,
 )
 from karu._internal.clock import SystemClock
@@ -49,7 +51,7 @@ from karu.web.send import ASGISend
 __all__ = ["App", "services_of"]
 
 
-class App:
+class App(Phase4AppMixin):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
 
     def __init__(self, options: Options | None = None) -> None:
@@ -111,6 +113,7 @@ class App:
         self._hasher: Any = None
         self._rate_limiter: Any = None
         self._social: Any = None
+        init_phase4_state(self, registrar)
         self._session_store: Any = opts.session_store
         self.users: Any = opts.users
         self.password_rule: Any = opts.password_rule

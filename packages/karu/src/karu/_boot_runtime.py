@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from pathlib import Path
 from typing import Any
 
 _logger = logging.getLogger("karu.runtime")
@@ -11,12 +12,14 @@ _logger = logging.getLogger("karu.runtime")
 __all__ = [
     "AppClockProxy",
     "AppErrorReporter",
+    "Phase4AppMixin",
     "build_cache",
     "build_hasher",
     "build_rate_limiter",
     "build_redis",
     "build_social",
     "init_core_services",
+    "init_phase4_state",
     "shutdown_runtime",
 ]
 
@@ -161,36 +164,119 @@ def build_social(app: Any) -> Any:
     return SocialManager(app.options.social_providers or None)
 
 
+def _resolve_app_dir(app: Any, raw_path: str) -> Path:
+    path = Path(raw_path)
+    root = getattr(getattr(app, "env", None), "root", None)
+    return Path(root) / path if not path.is_absolute() and root is not None else path
+
+
+def init_phase4_state(app: Any, registrar: Any) -> None:
+    app._view_namespaces = dict(registrar.view_namespaces)
+    app._vendor_asset_dirs = dict(registrar.vendor_asset_dirs)
+    app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
+
+
+def _build_phase4(app: Any, attr: str) -> Any:
+    if attr == "head_config":
+        from karu.head.models import HeadConfig
+
+        opt = app.options.head
+        return opt if isinstance(opt, HeadConfig) else HeadConfig(site_name=app.config.app.name)
+    if attr == "vendor_assets":
+        from karu.view.assets import VendorAssets
+
+        assets = VendorAssets()
+        for ns, path in app._vendor_asset_dirs.items():
+            assets.register(ns, path)
+        return assets
+    if attr == "vite":
+        from karu.vite.vite import Vite
+
+        raw = app.options.public_path or app.config.views.public_path
+        return Vite(_resolve_app_dir(app, raw), app_env=app.config.app.env)
+    if attr == "views":
+        from karu.head.head import Head
+        from karu.view.engine import ViewEngine
+
+        raw = app.options.views_path or app.config.views.path
+        engine = ViewEngine(
+            _resolve_app_dir(app, raw), app_env=app.config.app.env, debug=app.config.app.debug
+        )
+        for ns, path in app._view_namespaces.items():
+            engine.register_namespace(ns, path)
+        engine.register_function("head", lambda: Head(app.head_config))
+        engine.register_function("vite", app.vite.tags)
+        engine.register_function("vite_react_refresh", app.vite.react_refresh)
+        engine.register_function("vendor_asset", app.vendor_assets.asset_url)
+        return engine
+    from karu.inertia.render import build_inertia_manager
+
+    return build_inertia_manager(app)
+
+
+class Phase4AppMixin:
+    """Lazy Phase 4 runtime properties mixed into App to keep app.py under 300 lines."""
+
+    _views: Any
+    _vendor_assets: Any
+    _vite: Any
+    _head_config: Any
+    _inertia: Any
+
+    @property
+    def views(self) -> Any:
+        if self._views is None:
+            self._views = _build_phase4(self, "views")
+        return self._views
+
+    @property
+    def vendor_assets(self) -> Any:
+        if self._vendor_assets is None:
+            self._vendor_assets = _build_phase4(self, "vendor_assets")
+        return self._vendor_assets
+
+    @property
+    def vite(self) -> Any:
+        if self._vite is None:
+            self._vite = _build_phase4(self, "vite")
+        return self._vite
+
+    @property
+    def head_config(self) -> Any:
+        if self._head_config is None:
+            self._head_config = _build_phase4(self, "head_config")
+        return self._head_config
+
+    @property
+    def inertia(self) -> Any:
+        if self._inertia is None:
+            self._inertia = _build_phase4(self, "inertia")
+        return self._inertia
+
+
 async def shutdown_runtime(app: Any) -> None:
     """Close lazy Phase 3 resources owned by App safely: cache -> redis -> hasher -> db."""
     errors: list[tuple[str, Exception]] = []
-    if app._cache is not None:
-        cache, app._cache = app._cache, None
-        try:
-            await cache.close()
-        except Exception as exc:
-            _logger.exception("Error closing cache during shutdown.")
-            errors.append(("cache", exc))
-    if app._redis is not None:
-        redis, app._redis = app._redis, None
-        try:
-            await redis.close()
-        except Exception as exc:
-            _logger.exception("Error closing redis during shutdown.")
-            errors.append(("redis", exc))
-    if app._hasher is not None:
-        hasher, app._hasher = app._hasher, None
-        try:
-            hasher.close()
-        except Exception as exc:
-            _logger.exception("Error closing hasher during shutdown.")
-            errors.append(("hasher", exc))
+    targets: list[tuple[str, Any, bool]] = [
+        ("cache", app._cache, True),
+        ("redis", app._redis, True),
+        ("hasher", app._hasher, False),
+    ]
+    for name, _, _ in targets:
+        setattr(app, f"_{name}", None)
     if getattr(app, "_owns_db", False) and getattr(app, "_db", None) is not None:
-        db, app._db, app._owns_db = app._db, None, False
+        targets.append(("db", app._db, True))
+        app._db, app._owns_db = None, False
+    for name, resource, is_async in targets:
+        if resource is None:
+            continue
         try:
-            await db.close()
+            if is_async:
+                await resource.close()
+            else:
+                resource.close()
         except Exception as exc:
-            _logger.exception("Error closing database during shutdown.")
-            errors.append(("db", exc))
+            _logger.exception("Error closing %s during shutdown.", name)
+            errors.append((name, exc))
     if errors:
         _logger.warning("Runtime shutdown encountered %d error(s).", len(errors))

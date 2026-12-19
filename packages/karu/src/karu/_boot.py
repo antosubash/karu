@@ -149,6 +149,16 @@ def register_and_validate_routes(
         except Exception as exc:
             errors.append(exc)
 
+    if registrar.vendor_asset_dirs:
+
+        async def _serve_vendor_asset(r: Any) -> Any:
+            return r.app.vendor_assets.serve_response(
+                r.path_value("ns"),
+                r.path_value("path"),
+            )
+
+        router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path...}", _serve_vendor_asset))
+
     compiled, route_errors = validate_routes(router.routes, health_path=options.routes.health)
     errors.extend(route_errors)
     compiled_router = CompiledRouter(compiled, fallback=router._fallback)

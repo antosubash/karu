@@ -15,12 +15,14 @@ __all__ = [
     "Config",
     "DatabaseConfig",
     "HashingConfig",
+    "InertiaConfig",
     "LogConfig",
     "QueueConfig",
     "RedisConfig",
     "ServerConfig",
     "SessionConfig",
     "TracingConfig",
+    "ViewsConfig",
     "current",
     "default",
     "from_env",
@@ -134,6 +136,22 @@ class HashingConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ViewsConfig:
+    path: str = "resources/views"
+    public_path: str = "public"
+
+
+@dataclass(frozen=True, slots=True)
+class InertiaConfig:
+    root_view: str = "app"
+    ssr_enabled: bool = False
+    ssr_url: str = "http://127.0.0.1:13714/render"
+    ssr_timeout: float = 2.0
+    devtools_hosts: tuple[str, ...] = ()
+    encrypt_history: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Config:
     app: AppConfig = field(default_factory=AppConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
@@ -146,6 +164,8 @@ class Config:
     queue: QueueConfig = field(default_factory=QueueConfig)
     redis: RedisConfig = field(default_factory=RedisConfig)
     hashing: HashingConfig = field(default_factory=HashingConfig)
+    views: ViewsConfig = field(default_factory=ViewsConfig)
+    inertia: InertiaConfig = field(default_factory=InertiaConfig)
 
 
 def default() -> Config:
@@ -240,6 +260,18 @@ def from_env(env: Env) -> Config:
             time_cost=env.int_("HASH_TIME_COST", base.hashing.time_cost),
             memory_cost=env.int_("HASH_MEMORY_COST", base.hashing.memory_cost),
             parallelism=env.int_("HASH_PARALLELISM", base.hashing.parallelism),
+        ),
+        views=ViewsConfig(
+            path=env.string("VIEWS_PATH", base.views.path),
+            public_path=env.string("PUBLIC_PATH", base.views.public_path),
+        ),
+        inertia=InertiaConfig(
+            root_view=env.string("INERTIA_ROOT_VIEW", base.inertia.root_view),
+            ssr_enabled=env.bool_("INERTIA_SSR_ENABLED", base.inertia.ssr_enabled),
+            ssr_url=env.string("INERTIA_SSR_URL", base.inertia.ssr_url),
+            ssr_timeout=env.duration("INERTIA_SSR_TIMEOUT", base.inertia.ssr_timeout),
+            devtools_hosts=env.list_("INERTIA_DEVTOOLS_HOSTS", base.inertia.devtools_hosts),
+            encrypt_history=env.bool_("INERTIA_ENCRYPT_HISTORY", base.inertia.encrypt_history),
         ),
     )
 

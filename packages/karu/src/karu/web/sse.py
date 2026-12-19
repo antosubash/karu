@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterable, Mapping
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +13,16 @@ if TYPE_CHECKING:
     from karu.web.response import Response
 
 __all__ = ["SSEEvent", "event_stream", "format_sse_item", "json_stream", "stream"]
+
+
+@contextlib.asynccontextmanager
+async def _aclosing_if_supported(iterable: Any) -> AsyncGenerator[Any]:
+    iterator = iterable.__aiter__()
+    if hasattr(iterator, "aclose"):
+        async with contextlib.aclosing(iterator) as managed:
+            yield managed
+    else:
+        yield iterator
 
 
 def _strip_crlf(value: str, field_name: str) -> str:
@@ -73,8 +84,9 @@ def stream(
     from karu.web.response import Response, _make_headers
 
     async def _factory() -> AsyncIterable[bytes]:
-        async for chunk in gen:
-            yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+        async with _aclosing_if_supported(gen) as managed:
+            async for chunk in managed:
+                yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
 
     return Response(
         status=status,
@@ -94,8 +106,9 @@ def json_stream(
     from karu.web.response import Response, _make_headers
 
     async def _factory() -> AsyncIterable[bytes]:
-        async for item in gen:
-            yield encode_json(item) + b"\n"
+        async with _aclosing_if_supported(gen) as managed:
+            async for item in managed:
+                yield encode_json(item) + b"\n"
 
     return Response(
         status=status,
@@ -119,8 +132,9 @@ def event_stream(
     hdrs.setdefault("X-Accel-Buffering", "no")
 
     async def _factory() -> AsyncIterable[bytes]:
-        async for item in gen:
-            yield format_sse_item(item)
+        async with _aclosing_if_supported(gen) as managed:
+            async for item in managed:
+                yield format_sse_item(item)
 
     return Response(
         status=status,

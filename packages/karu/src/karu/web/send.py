@@ -119,38 +119,14 @@ async def send_file(
     return status_seen
 
 
-class _StreamEOF:
-    __slots__ = ()
-
-
-class _StreamError:
-    __slots__ = ("exc",)
-
-    def __init__(self, exc: BaseException) -> None:
-        self.exc = exc
-
-
-_STREAM_EOF = _StreamEOF()
-type _StreamQueueItem = bytes | _StreamError | _StreamEOF
-
-
 async def _produce_stream(
     factory: Callable[[], Any],
-    queue: asyncio.Queue[_StreamQueueItem],
+    queue: asyncio.Queue[bytes],
 ) -> None:
-    try:
-        stream_iter = factory()
-        async with _maybe_aclosing(stream_iter) as it:
-            async for chunk in it:
-                await queue.put(chunk)
-    except asyncio.CancelledError:
-        raise
-    except BaseException as exc:
-        with contextlib.suppress(asyncio.CancelledError):
-            await queue.put(_StreamError(exc))
-        return
-    with contextlib.suppress(asyncio.CancelledError):
-        await queue.put(_STREAM_EOF)
+    stream_iter = factory()
+    async with _maybe_aclosing(stream_iter) as it:
+        async for chunk in it:
+            await queue.put(chunk)
 
 
 async def _watch_disconnect(
@@ -207,7 +183,7 @@ async def send_stream(
         await send({"type": "http.response.body", "body": b"", "more_body": False})
         return resp.status, disconnect_event.is_set()
 
-    queue: asyncio.Queue[_StreamQueueItem] = asyncio.Queue(maxsize=1)
+    queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=1)
     producer = asyncio.create_task(_produce_stream(factory, queue))
     watch_task = asyncio.create_task(_watch_disconnect(raw_receive, disconnect_event))
     disconnect_wait = asyncio.create_task(disconnect_event.wait())
@@ -226,10 +202,28 @@ async def send_stream(
                 break
             if stop_event is not None and stop_event.is_set():
                 break
-            get_task: asyncio.Task[_StreamQueueItem] = asyncio.create_task(queue.get())
+            if producer.done():
+                while not queue.empty() and not disconnect_event.is_set():
+                    await send(
+                        {
+                            "type": "http.response.body",
+                            "body": queue.get_nowait(),
+                            "more_body": True,
+                        }
+                    )
+                if disconnect_event.is_set():
+                    client_gone = True
+                    break
+                if producer.cancelled():
+                    raise asyncio.CancelledError("Stream producer task was cancelled.")
+                exc = producer.exception()
+                if exc is not None:
+                    raise exc
+                break
+            get_task: asyncio.Task[bytes] = asyncio.create_task(queue.get())
             try:
                 done, _ = await asyncio.wait(
-                    [get_task, *waiters],
+                    [get_task, producer, *waiters],
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             except BaseException:
@@ -239,12 +233,11 @@ async def send_stream(
                 await _cancel_task(get_task)
                 if disconnect_event.is_set():
                     client_gone = True
-                break
+                    break
+                if stop_event is not None and stop_event.is_set():
+                    break
+                continue
             item = get_task.result()
-            if isinstance(item, _StreamEOF):
-                break
-            if isinstance(item, _StreamError):
-                raise item.exc
             if disconnect_event.is_set():
                 client_gone = True
                 break

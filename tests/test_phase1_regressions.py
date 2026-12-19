@@ -759,3 +759,86 @@ async def test_l2_unicode_raw_path_fallback() -> None:
     res = await call_asgi(app, "GET", "/api/கரு")
     assert res.status == 200
     assert res.text == "/api/%E0%AE%95%E0%AE%B0%E0%AF%81"
+
+
+# ---------------------------------------------------------------------------
+# Confirmation pass fixes: inner generator aclosing, full-queue cleanup, Hidden subclass
+# ---------------------------------------------------------------------------
+
+
+async def test_stream_wrapper_closes_inner_generator_in_same_context() -> None:
+    import contextvars
+
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar("sse_marker", default="unset")
+    disconnect = asyncio.Event()
+    cleaned_in_same_ctx = False
+
+    async def inner() -> Any:
+        tok = marker.set("active")
+        try:
+            for _ in range(10):
+                yield b"x"
+        finally:
+            nonlocal cleaned_in_same_ctx
+            marker.reset(tok)
+            cleaned_in_same_ctx = True
+
+    async def send(msg: dict[str, Any]) -> None:
+        if msg.get("body"):
+            disconnect.set()
+
+    async def receive() -> dict[str, Any]:
+        await asyncio.Future()
+        return {"type": "http.disconnect"}
+
+    await send_stream(
+        send,
+        receive,
+        web.stream(inner()),
+        head_request=False,
+        disconnect_event=disconnect,
+    )
+    assert cleaned_in_same_ctx
+
+
+async def test_stream_cleanup_error_with_full_queue_does_not_deadlock() -> None:
+    disconnect = asyncio.Event()
+
+    async def gen() -> Any:
+        try:
+            for _ in range(10):
+                yield b"x"
+        finally:
+            raise RuntimeError("cleanup failed")
+
+    async def send(msg: dict[str, Any]) -> None:
+        if msg.get("body"):
+            disconnect.set()
+
+    async def receive() -> dict[str, Any]:
+        await asyncio.Future()
+        return {"type": "http.disconnect"}
+
+    status, client_gone = await asyncio.wait_for(
+        send_stream(
+            send,
+            receive,
+            web.Response(status=200, stream_factory=gen),
+            head_request=False,
+            disconnect_event=disconnect,
+        ),
+        timeout=1.0,
+    )
+    assert status == 200
+    assert client_gone is True
+
+
+def test_hidden_primitive_subclass_is_omitted_from_json() -> None:
+    from karu._internal.json import decode_json, encode_json
+
+    class HiddenStr(str):
+        __karu_hidden__ = True
+
+    assert decode_json(encode_json({"public": "ok", "secret": HiddenStr("leak")})) == {
+        "public": "ok"
+    }

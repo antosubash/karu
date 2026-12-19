@@ -142,7 +142,7 @@ def _is_secret_refusal(obj: Any) -> bool:
 
 def _prepare_for_json(obj: Any) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if obj is None or isinstance(obj, (bool, int, float, str)):
+    if obj is None or type(obj) in (bool, int, float, str):
         return obj
     if _is_secret_refusal(obj):
         raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+credentials*
+
+# Frontend / Vite / SSR
+node_modules/
+public/build/
+bootstrap/ssr/
+
+# Storage & runtime artifacts
+storage/logs/*.log
+storage/framework/sessions/*
+!storage/**/.gitignore
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

@@ -31,6 +31,11 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      mailpit:
+        image: axllent/mailpit
+        ports:
+          - 1025:1025
+          - 8025:8025
     strategy:
       fail-fast: false
       matrix:
@@ -47,9 +52,20 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run ty check packages/karu/src tests starter
+      - name: Start RustFS (S3)
+        run: |
+          docker run -d --name karu-s3 -e RUSTFS_ACCESS_KEY=karuadmin -e RUSTFS_SECRET_KEY=karupassword -p 9000:9000 ghcr.io/rustfs/rustfs:latest /data
+          for i in $(seq 1 30); do curl -sf http://localhost:9000/health && break; sleep 1; done
       - run: uv run pytest
         env:
           KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test
           KARU_TEST_REDIS_URL: redis://localhost:6379/0
+          KARU_TEST_S3_ENDPOINT: http://localhost:9000
+          KARU_TEST_S3_ACCESS_KEY: karuadmin
+          KARU_TEST_S3_SECRET_KEY: karupassword
+          KARU_TEST_S3_BUCKET: karu-test
+          KARU_TEST_SMTP_HOST: localhost
+          KARU_TEST_SMTP_PORT: "1025"
+          KARU_TEST_MAILPIT_API: http://localhost:8025
       - if: matrix.python-version == '3.13'
         run: uv run --with pip-audit pip-audit --desc on

@@ -6,7 +6,7 @@ import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, ClassVar, dataclass_transform, get_type_hints, overload
+from typing import Any, ClassVar, dataclass_transform, overload
 
 from karu.crypt.types import Encrypted, Hidden
 from karu.model._columns import (
@@ -23,6 +23,7 @@ from karu.model._columns import (
     json_col,
     merge_column_meta,
     pk,
+    resolve_type_hints,
     soft_delete_col,
     ulid_pk,
     unwrap_annotated,
@@ -181,7 +182,7 @@ def _wrap_post_init(cls: type[Any]) -> None:
 
 
 def _build_spec(cls: type[Any], table: str | None) -> ModelSpec:
-    hints = get_type_hints(cls, include_extras=True)
+    hints = resolve_type_hints(cls)
     f2c: dict[str, str] = {}
     c2f: dict[str, str] = {}
     fmeta: dict[str, Column] = {}

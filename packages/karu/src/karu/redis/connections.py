@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-import redis.asyncio as aioredis
-
 __all__ = ["Connections"]
 
 
@@ -49,6 +47,8 @@ class Connections:
         if entry is None:
             raise KeyError(f"Unknown Redis connection: {name!r}.")
         url, decode_responses = entry
+        import redis.asyncio as aioredis
+
         client = aioredis.from_url(url, decode_responses=decode_responses)
         self._clients[name] = client
         return client

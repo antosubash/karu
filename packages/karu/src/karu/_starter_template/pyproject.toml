@@ -3,7 +3,12 @@ name = "{{app_slug}}"
 version = "0.1.0"
 description = "{{app_name}} built with Karu"
 requires-python = ">=3.12"
-dependencies = ["karu"]
+dependencies = ["karu[sqlite]"]
 
 [tool.uv]
 package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]

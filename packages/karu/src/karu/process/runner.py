@@ -34,6 +34,15 @@ def _active_process_fake() -> Any:
     return mod.current_process_fake()
 
 
+def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
+    if isinstance(args, (str, bytes)):
+        raise TypeError(
+            f"{method}() expects a sequence of argv strings, not a bare str/bytes; "
+            "pass [cmd] or use shell()."
+        )
+    return tuple(args)
+
+
 @dataclass(frozen=True, slots=True)
 class PendingProcess:
     """Immutable configuration builder for executing OS subprocesses."""
@@ -228,7 +237,7 @@ class PendingProcess:
         return result
 
     async def run(self, args: Sequence[str]) -> Result:
-        cmd_tuple = tuple(args)
+        cmd_tuple = _coerce_argv(args, "run")
         return await self._execute(cmd_tuple, shlex.join(cmd_tuple), args=cmd_tuple)
 
     async def shell(self, cmd: str) -> Result:
@@ -259,7 +268,7 @@ class PendingProcess:
         return RunningProcess(proc)
 
     async def start(self, args: Sequence[str]) -> RunningProcess:
-        cmd_tuple = tuple(args)
+        cmd_tuple = _coerce_argv(args, "start")
         return await self._start(cmd_tuple, shlex.join(cmd_tuple), args=cmd_tuple)
 
     async def start_shell(self, cmd: str) -> RunningProcess:

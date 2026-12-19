@@ -18,6 +18,19 @@ from karu.console.command import Command, ConsoleContext, InputFn, Isolation, Se
 __all__ = ["Console"]
 
 _DEFAULT_ISOLATION_TTL = 3600.0
+_HELP_FLAGS = frozenset({"-h", "--help"})
+
+
+def _print_command_help(console: RichConsole, command: Command) -> None:
+    console.print(f"{command.name} — {command.description}", markup=False)
+    usage = getattr(command, "usage", None)
+    if not usage:
+        return
+    if isinstance(usage, str):
+        console.print(f"Usage: {usage}", markup=False)
+        return
+    for line in usage:
+        console.print(f"Usage: {line}", markup=False)
 
 
 def _split_common_flags(
@@ -127,6 +140,8 @@ class Console:
         if raw_args[0] in ("--version", "-V"):
             self._console.print(f"karu {__version__}", markup=False)
             return 0
+        if raw_args[0] in _HELP_FLAGS:
+            raw_args = ("help",)
 
         try:
             args, force, show, isolated_code = _split_common_flags(raw_args)
@@ -137,10 +152,17 @@ class Console:
         if not args:
             args = ("list",)
         cmd_name = args[0]
+        if cmd_name in _HELP_FLAGS:
+            cmd_name = "help"
+            args = ("help", *args[1:])
         command = self.commands.get(cmd_name)
         if command is None:
             self._console.print(f"[red]ERROR[/red] Unknown command: {cmd_name}")
             return 1
+
+        if any(flag in _HELP_FLAGS for flag in args[1:]):
+            _print_command_help(self._console, command)
+            return 0
 
         ctx = ConsoleContext(
             app=self._app,

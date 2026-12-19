@@ -35,6 +35,7 @@ class NewCommand:
 
     name = "new"
     description = "Create a new Karu application."
+    usage = "new <name> [--dir=<parent>] [--force]"
 
     async def handle(self, c: ConsoleContext) -> int:
         app_name, dest_dir, force = _parse_args(c.args)

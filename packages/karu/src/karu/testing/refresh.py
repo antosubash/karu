@@ -35,7 +35,7 @@ async def seed_once(
         from karu.seed.seeder import SeedRunner
 
         events = app.events if app is not None else None
-        runner = SeedRunner(db, seeders, mute_events=mute_events, events=events)
+        runner = SeedRunner(db, seeders, mute_events=mute_events, events=events, app=app)
     elif app is not None:
         runner = app.seeder(mute_events=mute_events)
     else:
@@ -64,8 +64,11 @@ class RefreshDatabase:
         self._migrations = migrations
         self._seeders = seeders
         self._tx_cm: Any = None
+        self._test_tx_token: Any = None
 
     async def __aenter__(self) -> Any:
+        from karu.db.tx_context import bind_test_tx
+
         app, db = _resolve_app_and_db(self._target)
         db.strip_replicas()
         if not getattr(db, "_karu_migrated", False):
@@ -82,17 +85,25 @@ class RefreshDatabase:
         tx = await self._tx_cm.__aenter__()
         tx.as_committed = True
         tx.statement_savepoints = self._statement_savepoints
+        self._test_tx_token = bind_test_tx(db.identity, tx)
         return tx
 
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        from karu.db.tx_context import reset_test_tx
+
         tx_cm, self._tx_cm = self._tx_cm, None
-        if tx_cm is None:
-            return False
-        if exc_type is None:
-            try:
-                await tx_cm.__aexit__(_RollbackRefresh, _RollbackRefresh(), None)
-            except _RollbackRefresh:
+        test_tok, self._test_tx_token = self._test_tx_token, None
+        try:
+            if tx_cm is None:
                 return False
+            if exc_type is None:
+                try:
+                    await tx_cm.__aexit__(_RollbackRefresh, _RollbackRefresh(), None)
+                except _RollbackRefresh:
+                    return False
+                return False
+            await tx_cm.__aexit__(exc_type, exc, tb)
             return False
-        await tx_cm.__aexit__(exc_type, exc, tb)
-        return False
+        finally:
+            if test_tok is not None:
+                reset_test_tx(test_tok)

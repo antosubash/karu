@@ -128,8 +128,8 @@ class QueueFailedCommand:
         connection = _flag_value(c.args, "--connection") or c.options.get("connection")
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
-            c.error("Selected queue connection does not support failed job storage.")
-            return 1
+            c.info("Selected queue connection does not store failed jobs.")
+            return 0
         rows = await drv.failed_jobs()
         if not rows:
             c.info("No failed jobs.")

@@ -61,6 +61,7 @@ class HelpCommand:
 
     name = "help"
     description = "Show available commands or help for a specific command."
+    usage = "help [command]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.args:
@@ -70,6 +71,12 @@ class HelpCommand:
                 c.error(f"Unknown command: {target}")
                 return 1
             c.echo(f"{cmd.name} — {cmd.description}")
+            usage = getattr(cmd, "usage", None)
+            if isinstance(usage, str) and usage:
+                c.echo(f"Usage: {usage}")
+            elif usage:
+                for line in usage:
+                    c.echo(f"Usage: {line}")
             return 0
         c.echo(f"Karu {__version__}")
         rows = [(cmd.name, cmd.description) for _, cmd in sorted(c.commands.items())]
@@ -82,6 +89,7 @@ class ListCommand:
 
     name = "list"
     description = "List all registered commands."
+    usage = "list"
 
     async def handle(self, c: ConsoleContext) -> int:
         rows = [(cmd.name, cmd.description) for _, cmd in sorted(c.commands.items())]
@@ -94,6 +102,7 @@ class InfoCommand:
 
     name = "info"
     description = "Display framework and application information."
+    usage = "info"
 
     async def handle(self, c: ConsoleContext) -> int:
         c.echo(f"karu {__version__}")
@@ -116,6 +125,7 @@ class KeyGenerateCommand:
 
     name = "key:generate"
     description = "Generate a new 256-bit base64 APP_KEY."
+    usage = "key:generate [--show] [--env-file=<path>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         key = generate_key()
@@ -139,6 +149,7 @@ class RouteListCommand:
 
     name = "route:list"
     description = "List all registered HTTP routes."
+    usage = "route:list"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -172,6 +183,7 @@ class ServeCommand:
 
     name = "serve"
     description = "Run the HTTP application with Uvicorn."
+    usage = "serve [--host=127.0.0.1] [--port=8000]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -197,6 +209,8 @@ class ServeCommand:
             log_config=None,
         )
         server = uvicorn.Server(uv_config)
+        display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        c.info(f"Listening on http://{display_host}:{port}")
         await server.serve()
         return 0
 

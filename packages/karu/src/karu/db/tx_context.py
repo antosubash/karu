@@ -11,17 +11,19 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from karu._internal.scope import bind_tx, current_tx, current_unit, reset_tx
+from karu._internal.scope import bind_tx, current_tx, current_unit, is_tx_suppressed, reset_tx
 
 __all__ = [
     "bind_db_tx",
     "bind_pinned_conn",
+    "bind_test_tx",
     "get_db_tx",
     "get_pinned_conn",
     "is_writer_forced",
     "mark_sticky",
     "reset_db_tx",
     "reset_pinned_conn",
+    "reset_test_tx",
     "run_after_commit",
     "run_in_tx",
     "run_pinned",
@@ -36,6 +38,9 @@ _writer_override: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVa
 )
 _db_tx_map: contextvars.ContextVar[tuple[tuple[str, Any], ...]] = contextvars.ContextVar(
     "karu_db_tx_map", default=()
+)
+_test_tx_map: contextvars.ContextVar[tuple[tuple[str, Any], ...]] = contextvars.ContextVar(
+    "karu_db_test_tx_map", default=()
 )
 _pinned_conns: contextvars.ContextVar[tuple[tuple[str, AsyncConnection], ...]] = (
     contextvars.ContextVar("karu_db_pinned_conns", default=())
@@ -58,9 +63,23 @@ def _map_set[T](
 
 def get_db_tx(db_identity: str) -> Any | None:
     """Return the active TransactionScope for db_identity, honoring without_transaction()."""
-    if current_tx() is None:
+    if is_tx_suppressed():
         return None
-    return _map_get(_db_tx_map.get(), db_identity)
+    if current_tx() is not None:
+        found = _map_get(_db_tx_map.get(), db_identity)
+        if found is not None:
+            return found
+    return _map_get(_test_tx_map.get(), db_identity)
+
+
+def bind_test_tx(db_identity: str, tx: Any) -> contextvars.Token[tuple[tuple[str, Any], ...]]:
+    """Bind a RefreshDatabase transaction preserved across enter_unit() boundaries."""
+    return _test_tx_map.set(_map_set(_test_tx_map.get(), db_identity, tx))
+
+
+def reset_test_tx(token: contextvars.Token[tuple[tuple[str, Any], ...]]) -> None:
+    """Restore the previous RefreshDatabase transaction map."""
+    _test_tx_map.reset(token)
 
 
 def bind_db_tx(db_identity: str, tx: Any) -> tuple[contextvars.Token[Any], contextvars.Token[Any]]:

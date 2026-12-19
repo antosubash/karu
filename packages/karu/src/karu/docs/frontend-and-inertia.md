@@ -15,8 +15,10 @@ Configure directories with `VIEWS_PATH` (default `"resources/views"`) and `PUBLI
 `Vite` (`app.vite`) resolves assets from `public/build/manifest.json` in production and switches to HMR when `public/hot` exists locally:
 
 - Properties / methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
+- Static build serving: `build_asset_handler(public_path="public")` (exported from `karu.vite`) serves `public/build/{path...}` with realpath containment, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, and sandbox CSP for active types such as SVG/HTML/JSON.
+- In `local` and `testing` environments, `vite()` returns empty markup (`""`) when neither `public/hot` nor `public/build/manifest.json` exists so templates do not need conditional `has_assets` flags. In `production`/`staging`, a missing manifest raises `FileNotFoundError`.
 
-In the scaffolded starter template (`vite.config.ts`), `karuHotFilePlugin()` writes `public/hot` when the Vite dev server starts and removes it cleanly on close/`SIGINT`/`SIGTERM`:
+In the scaffolded starter template (`vite.config.ts`), `publicDir: false` prevents Vite's `outDir inside publicDir` warning, and `karuHotFilePlugin()` writes `public/hot` when the Vite dev server starts and removes it cleanly on close/`SIGHUP`/`SIGINT`/`SIGTERM`/`SIGQUIT`/`exit`:
 
 ```ts
 import react from "@vitejs/plugin-react";
@@ -25,6 +27,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "/build/",
+  publicDir: false,
   plugins: [react(), tailwindcss(), karuHotFilePlugin()],
   build: {
     outDir: "public/build",
@@ -68,6 +71,9 @@ Key exports in `karu.inertia`:
 
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (`False`).
 
+- **CSRF (`XSRF-TOKEN` cookie):** `ValidateCSRFToken` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) alongside `X-CSRF-TOKEN` header support, so Inertia/Axios/fetch clients can echo `X-XSRF-TOKEN` automatically without extra controller plumbing.
+- **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings).
+
 ## Scaffolding New Apps (`karu new`)
 
 Generate a full-stack Karu + Inertia + React + Vite + Tailwind project:
@@ -77,4 +83,4 @@ karu new my-app
 karu new my-app --dir=/path/to/parent --force
 ```
 
-`karu.scaffold` exports `APP_NAME_RE`, `NewCommand`, and `scaffold_app`. The generated app includes `main.py`, `app/bootstrap.py`, `app/routes.py`, `app/handlers/welcome.py`, `resources/views/app.html`, `resources/js/app.tsx`, `resources/js/pages/Welcome.tsx`, `resources/css/app.css`, `vite.config.ts`, `tsconfig.json`, `package.json`, `pyproject.toml`, and `.env.example`.
+`karu.scaffold` exports `APP_NAME_RE`, `NewCommand`, and `scaffold_app`. The generated app includes `main.py`, `app/bootstrap.py`, `app/routes.py`, `app/handlers/welcome.py`, `resources/views/app.html`, `resources/js/app.tsx`, `resources/js/pages/Welcome.tsx`, `resources/css/app.css`, `vite.config.ts`, `tsconfig.json`, `package.json`, `pyproject.toml`, `.env.example`, `README.md`, and `tests/test_smoke.py`.

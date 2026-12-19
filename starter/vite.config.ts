@@ -4,6 +4,13 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
+const SIGNAL_CODES: Readonly<Record<string, number>> = {
+  SIGHUP: 1,
+  SIGINT: 2,
+  SIGQUIT: 3,
+  SIGTERM: 15,
+};
+
 function karuHotFilePlugin(): Plugin {
   const hotPath = path.resolve(process.cwd(), "public/hot");
   let cleanupRegistered = false;
@@ -43,11 +50,11 @@ function karuHotFilePlugin(): Plugin {
       if (!cleanupRegistered) {
         cleanupRegistered = true;
         process.once("exit", removeHotFile);
-        for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        for (const signal of ["SIGHUP", "SIGINT", "SIGTERM", "SIGQUIT"] as const) {
           process.once(signal, () => {
             removeHotFile();
             if (process.listenerCount(signal) === 0) {
-              process.kill(process.pid, signal);
+              process.exit(128 + (SIGNAL_CODES[signal] ?? 1));
             }
           });
         }
@@ -58,6 +65,7 @@ function karuHotFilePlugin(): Plugin {
 
 export default defineConfig({
   base: "/build/",
+  publicDir: false,
   plugins: [react(), tailwindcss(), karuHotFilePlugin()],
   build: {
     outDir: "public/build",

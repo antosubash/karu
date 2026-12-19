@@ -8,6 +8,7 @@ import sys
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
+from karu._internal.scope import current_unit
 from karu.db.connection import DB
 
 __all__ = ["FunctionSeeder", "SeedRunner", "Seeder", "seeder"]
@@ -52,11 +53,13 @@ class SeedRunner:
         *,
         mute_events: bool = False,
         events: Any = None,
+        app: Any = None,
     ) -> None:
         self._db = db
         self._seeders: tuple[Seeder, ...] = tuple(seeders)
         self._mute_events = mute_events
         self._events = events
+        self._app = app
 
     async def run(self, *, only: str | None = None) -> list[str]:
         """Run all registered seeders (or only the named one) and return names executed."""
@@ -67,15 +70,24 @@ class SeedRunner:
                 raise KeyError(f"Seeder {only!r} is not registered.")
 
         ran: list[str] = []
-        with contextlib.ExitStack() as stack:
-            if self._mute_events:
-                if self._events is not None and callable(getattr(self._events, "muted", None)):
-                    stack.enter_context(self._events.muted())
-                model_mod = sys.modules.get("karu.model")
-                model_muted = getattr(model_mod, "muted", None) if model_mod is not None else None
-                if callable(model_muted):
-                    stack.enter_context(model_muted())
-            for item in selected:
-                await item.run(self._db)
-                ran.append(item.name)
+        async with contextlib.AsyncExitStack() as astack:
+            if (
+                self._app is not None
+                and current_unit() is None
+                and callable(getattr(self._app, "scope", None))
+            ):
+                await astack.enter_async_context(self._app.scope())
+            with contextlib.ExitStack() as stack:
+                if self._mute_events:
+                    if self._events is not None and callable(getattr(self._events, "muted", None)):
+                        stack.enter_context(self._events.muted())
+                    model_mod = sys.modules.get("karu.model")
+                    model_muted = (
+                        getattr(model_mod, "muted", None) if model_mod is not None else None
+                    )
+                    if callable(model_muted):
+                        stack.enter_context(model_muted())
+                for item in selected:
+                    await item.run(self._db)
+                    ran.append(item.name)
         return ran

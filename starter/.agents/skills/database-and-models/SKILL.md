@@ -18,7 +18,7 @@ Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir
 - Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
 - Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`).
 - Transactions: `async with db.transaction() as tx:` (nested calls use savepoints). Sticky replica routing pins subsequent reads after writes to the primary; call `.use_writer()` or `db.writer()` to force primary explicitly.
-- Raw SQL must pass bound parameters via `db.raw(sql, params)`.
+- Raw SQL must pass bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions.
 
 ## `karu.schema` and Forward-Only `karu.migrate`
 

@@ -32,6 +32,7 @@ __all__ = [
     "enter_unit",
     "get_hidden_log_attrs",
     "get_log_attrs",
+    "is_tx_suppressed",
     "merge_cow_attrs",
     "require_app",
     "require_unit",
@@ -86,6 +87,9 @@ _unit_scope: contextvars.ContextVar[UnitScope | None] = contextvars.ContextVar(
 _tx_scope: contextvars.ContextVar[TransactionScopeProtocol | None] = contextvars.ContextVar(
     "karu_tx_scope", default=None
 )
+_tx_suppressed: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "karu_tx_suppressed", default=False
+)
 _log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar("karu_log_attrs", default=())
 _hidden_log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar(
     "karu_hidden_log_attrs", default=()
@@ -124,13 +128,19 @@ def reset_tx(token: contextvars.Token[TransactionScopeProtocol | None]) -> None:
     _tx_scope.reset(token)
 
 
+def is_tx_suppressed() -> bool:
+    return _tx_suppressed.get()
+
+
 @contextlib.contextmanager
 def without_transaction() -> Generator[None]:
     """Temporarily clear the active transaction scope inside the current task."""
     token = _tx_scope.set(None)
+    suppressed_token = _tx_suppressed.set(True)
     try:
         yield
     finally:
+        _tx_suppressed.reset(suppressed_token)
         _tx_scope.reset(token)
 
 

@@ -27,7 +27,7 @@ from karu.queue.chains import (
     MemoryBatchStore,
     PendingBatch,
 )
-from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, JobEnvelope
+from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, Failer, JobEnvelope, Sizer
 from karu.queue.drivers_local import SyncDriver
 from karu.queue.job import JobRegistry, job_options_of
 
@@ -279,3 +279,18 @@ class QueueManager:
 
     async def retry_failed(self, fail_uuid: str, *, connection: str | None = None) -> JobEnvelope:
         return await retry_failed_impl(self, fail_uuid, connection=connection)
+
+    async def pending_count(
+        self, queue: str | None = None, *, connection: str | None = None
+    ) -> int:
+        drv = self.use(connection)
+        target_queue = queue if queue is not None else "default"
+        if isinstance(drv, Sizer):
+            return max(0, int(await drv.size(target_queue)))
+        return 0
+
+    async def failed_count(self, *, connection: str | None = None) -> int:
+        drv = self.use(connection)
+        if isinstance(drv, Failer):
+            return len(await drv.failed_jobs())
+        return 0

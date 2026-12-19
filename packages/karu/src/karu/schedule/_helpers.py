@@ -47,7 +47,7 @@ def require_croniter() -> Any:
         from croniter import croniter
     except ImportError as exc:
         raise RuntimeError(
-            "croniter is required for karu.schedule; install with `pip install karu[schedule]`."
+            'croniter is required for karu.schedule; install with `uv add "karu[schedule]"`.'
         ) from exc
     return croniter
 

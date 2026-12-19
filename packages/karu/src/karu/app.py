@@ -198,7 +198,9 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
     def seeder(self, *, mute_events: bool = False) -> Any:
         from karu.seed.seeder import SeedRunner
 
-        return SeedRunner(self.db, self.seeders, mute_events=mute_events, events=self.events)
+        return SeedRunner(
+            self.db, self.seeders, mute_events=mute_events, events=self.events, app=self
+        )
 
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""

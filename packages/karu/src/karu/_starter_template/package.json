@@ -1,5 +1,5 @@
 {
-  "name": "{{app_slug}}",
+  "name": "{{app_name_kebab}}",
   "private": true,
   "type": "module",
   "version": "0.1.0",

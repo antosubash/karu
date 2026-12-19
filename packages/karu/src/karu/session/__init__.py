@@ -1,6 +1,9 @@
 """Karu session package: JSON-only stores, web security middleware, and CSRF protection."""
 
-from karu.redis.stores import RedisSessionStore
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 from karu.session.database import DatabaseSessionStore, create_sessions_table
 from karu.session.middleware import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.session.session import (
@@ -19,6 +22,18 @@ from karu.session.stores import (
     MemorySessionStore,
     SessionStore,
 )
+
+if TYPE_CHECKING:
+    from karu.redis.stores import RedisSessionStore
+
+
+def __getattr__(name: str) -> Any:
+    if name == "RedisSessionStore":
+        from karu.redis.stores import RedisSessionStore
+
+        return RedisSessionStore
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "MAX_COOKIE_HEADER_BYTES",

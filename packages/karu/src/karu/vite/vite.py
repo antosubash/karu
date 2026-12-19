@@ -209,6 +209,9 @@ class Vite:
                 lines.append(f'<script type="module" src="{hot}/{escape(clean)}"{nonce}></script>')
             return Markup("\n".join(lines))  # noqa: S704
 
+        if self._app_env in ("local", "testing") and not self._manifest_path().is_file():
+            return Markup("")
+
         manifest = self.manifest()
         visited: set[str] = set()
         preloads: list[str] = []

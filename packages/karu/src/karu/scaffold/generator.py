@@ -97,9 +97,11 @@ def scaffold_app(
         raise FileNotFoundError("Bundled Karu starter template not found in package data.")
 
     slug = valid_name.lower().replace("-", "_")
+    kebab = valid_name.lower().replace("_", "-")
     replacements = {
         "{{app_name}}": valid_name,
         "{{app_slug}}": slug,
+        "{{app_name_kebab}}": kebab,
     }
     _copy_tree(template_root, target, replacements)
     _write_env_file(target / ".env", valid_name, force=force)

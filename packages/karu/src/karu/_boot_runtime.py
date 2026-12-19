@@ -28,7 +28,7 @@ def _validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None
     if opts.cache_stores:
         return
     driver = str(cfg.cache.driver).strip().lower()
-    if driver == "memory":
+    if driver in ("memory", "database"):
         return
     if driver == "redis":
         has_cache_url = bool(cfg.cache.url.get_secret_value().strip())
@@ -136,6 +136,10 @@ def build_cache(app: Any) -> Any:
                 )
             prefix = app.config.cache.prefix.rstrip(":") + ":"
             stores = {"default": RedisCacheStore(app.redis.from_(conn_name), prefix=prefix)}
+        elif driver == "database":
+            from karu.cache.database import DatabaseStore
+
+            stores = {"default": DatabaseStore(app.db, clock=app.clock)}
         elif driver == "memory":
             stores = {"default": MemoryStore(clock=app.clock)}
         else:

@@ -33,7 +33,7 @@ Key exports in `karu.validation`:
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
-> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` live in `karu._internal.json` (`karu.db.types` imports `Sometimes` and `_UnsetType` only) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`. They are not re-exported from `karu.validation.__init__`.
+> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` are re-exported from `karu.validation` (canonical definition in `karu._internal.json`) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`.
 
 ## Sessions & CSRF (`karu.session`)
 

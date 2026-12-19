@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import re
+import sys
 import types
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, cast, get_args, get_origin
+from typing import Annotated, Any, cast, get_args, get_origin, get_type_hints
 
 from karu.str.case import snake
 
@@ -23,6 +25,7 @@ __all__ = [
     "json_col",
     "merge_column_meta",
     "pk",
+    "resolve_type_hints",
     "soft_delete_col",
     "supports_internal_slot",
     "ulid_pk",
@@ -181,3 +184,36 @@ def merge_column_meta(items: tuple[Any, ...]) -> tuple[Column, Any | None]:
         elif getattr(item, "__karu_relation__", False):
             relation_meta = item
     return Column(**meta_kwargs), relation_meta
+
+
+def _eval_annotation_fallback(ann: str, globalns: dict[str, Any]) -> Any:
+    """Evaluate a string annotation substituting Any for unresolved forward references."""
+    localns: dict[str, Any] = {}
+    for _ in range(16):
+        try:
+            return eval(ann, globalns, localns)  # noqa: S307
+        except NameError as exc:
+            missing = exc.name
+            if not missing or missing in localns:
+                return Any
+            localns[missing] = Any
+    return Any
+
+
+def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
+    """Resolve class type hints with extras, tolerating forward-referenced relation types."""
+    try:
+        return get_type_hints(cls, include_extras=True)
+    except NameError:
+        pass
+    hints: dict[str, Any] = {}
+    for base in reversed(cls.__mro__):
+        base_mod = sys.modules.get(getattr(base, "__module__", ""))
+        globalns = dict(vars(base_mod)) if base_mod is not None else {}
+        anns = inspect.get_annotations(base)
+        for name, ann in anns.items():
+            if not isinstance(ann, str):
+                hints[name] = ann
+                continue
+            hints[name] = _eval_annotation_fallback(ann, globalns)
+    return hints

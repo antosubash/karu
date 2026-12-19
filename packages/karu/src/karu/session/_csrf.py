@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 from collections.abc import Sequence
+from urllib.parse import unquote
 
 from karu._internal.errors import CSRFTokenMismatchError
 from karu._internal.hostpattern import matches_wildcard
@@ -34,9 +35,12 @@ class ValidateCSRFToken:
         self._except: tuple[str, ...] = tuple(except_)
 
     async def _provided_token(self, r: Request) -> str | None:
-        header_tok = r.headers.get("x-csrf-token") or r.headers.get("x-xsrf-token")
-        if header_tok:
-            return header_tok.strip()
+        csrf_tok = r.headers.get("x-csrf-token")
+        if csrf_tok:
+            return csrf_tok.strip()
+        xsrf_tok = r.headers.get("x-xsrf-token")
+        if xsrf_tok:
+            return unquote(xsrf_tok.strip())
         content_type = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type in ("application/x-www-form-urlencoded", "multipart/form-data"):
             form = await r.form()

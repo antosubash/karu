@@ -15,6 +15,7 @@ from karu.cookie import decrypt as decrypt_cookie
 from karu.cookie import encrypt as encrypt_cookie
 from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
+from karu.session._resolve import resolve_session_store
 from karu.session.session import SESSION_SCOPE_KEY, Session, is_valid_session_id
 from karu.session.stores import CookieSessionStore, SessionStore
 from karu.validation.precognition import PrecognitionShortCircuit
@@ -30,6 +31,15 @@ _PRE_ENCRYPTED_COOKIES_KEY = "karu.pre_encrypted_cookies"
 
 def _matches_any(value: str, patterns: Sequence[str]) -> bool:
     return any(matches_wildcard(value, pattern) for pattern in patterns)
+
+
+def _mark_pre_encrypted(cookie_name: str) -> None:
+    unit = current_unit()
+    if unit is not None:
+        existing_pre = unit.get_extra(_PRE_ENCRYPTED_COOKIES_KEY)
+        pre_set = set(existing_pre) if isinstance(existing_pre, frozenset) else set()
+        pre_set.add(cookie_name)
+        unit.set_extra(_PRE_ENCRYPTED_COOKIES_KEY, frozenset(pre_set))
 
 
 def _resolve_encrypter(explicit: EncrypterProtocol | None, r: Request) -> EncrypterProtocol | None:
@@ -110,7 +120,7 @@ class StartSession:
 
     def __init__(
         self,
-        store: SessionStore,
+        store: SessionStore | None = None,
         cfg: Any = None,
         *,
         lottery: tuple[int, int] = (2, 100),
@@ -118,6 +128,11 @@ class StartSession:
         self._store = store
         self._cfg = cfg
         self._lottery = lottery
+
+    def _resolve_store(self, r: Request, cookie_name: str) -> SessionStore:
+        if self._store is not None:
+            return self._store
+        return resolve_session_store(r, _session_cfg(self._cfg, r), cookie_name)
 
     def _cookie_settings(
         self, r: Request
@@ -137,7 +152,7 @@ class StartSession:
             str(getattr(scfg, "path", "/")),
         )
 
-    async def _load_session(self, r: Request, cookie_name: str) -> Session:
+    async def _load_session(self, r: Request, store: SessionStore, cookie_name: str) -> Session:
         raw_cookie = r.cookies.get(cookie_name)
         unit = current_unit()
         decrypted_names: frozenset[str] = frozenset()
@@ -146,8 +161,8 @@ class StartSession:
             if isinstance(raw_dec, frozenset):
                 decrypted_names = raw_dec
 
-        if isinstance(self._store, CookieSessionStore) and raw_cookie:
-            decoded = self._store.decode_cookie(
+        if isinstance(store, CookieSessionStore) and raw_cookie:
+            decoded = store.decode_cookie(
                 raw_cookie, already_decrypted=(cookie_name in decrypted_names)
             )
             if decoded is not None:
@@ -156,7 +171,7 @@ class StartSession:
             return Session()
 
         if raw_cookie and is_valid_session_id(raw_cookie):
-            existing = await self._store.read(raw_cookie)
+            existing = await store.read(raw_cookie)
             if existing is not None:
                 return Session(raw_cookie, existing)
         return Session()
@@ -164,6 +179,7 @@ class StartSession:
     async def _persist_session(
         self,
         r: Request,
+        store: SessionStore,
         sess: Session,
         cookie_name: str,
         lifetime: float,
@@ -175,12 +191,12 @@ class StartSession:
     ) -> Cookie:
         sess.age_flash_data()
         for old_id in sess.old_ids:
-            await self._store.destroy(old_id)
+            await store.destroy(old_id)
         data = sess.all()
         max_age = int(lifetime) if lifetime > 0 else None
 
-        if isinstance(self._store, CookieSessionStore):
-            cookie = self._store.encode_cookie(
+        if isinstance(store, CookieSessionStore):
+            cookie = store.encode_cookie(
                 sess.id,
                 data,
                 lifetime,
@@ -192,17 +208,12 @@ class StartSession:
                 samesite=samesite,
                 max_age=max_age,
             )
-            unit = current_unit()
-            if unit is not None:
-                existing_pre = unit.get_extra(_PRE_ENCRYPTED_COOKIES_KEY)
-                pre_set = set(existing_pre) if isinstance(existing_pre, frozenset) else set()
-                pre_set.add(cookie_name)
-                unit.set_extra(_PRE_ENCRYPTED_COOKIES_KEY, frozenset(pre_set))
+            _mark_pre_encrypted(cookie_name)
             sess.mark_clean()
             return cookie
 
-        if hasattr(self._store, "write"):
-            store_any: Any = self._store
+        if hasattr(store, "write"):
+            store_any: Any = store
             try:
                 await store_any.write(
                     sess.id,
@@ -213,7 +224,7 @@ class StartSession:
                     user_agent=r.headers.get("user-agent", ""),
                 )
             except TypeError:
-                await self._store.write(sess.id, data, lifetime, user_id=sess.user_id)
+                await store.write(sess.id, data, lifetime, user_id=sess.user_id)
         sess.mark_clean()
         return Cookie(
             name=cookie_name,
@@ -228,7 +239,8 @@ class StartSession:
 
     async def handle(self, r: Request, next: Next) -> Response:
         cookie_name, lifetime, secure, http_only, samesite, domain, path = self._cookie_settings(r)
-        sess = await self._load_session(r, cookie_name)
+        store = self._resolve_store(r, cookie_name)
+        sess = await self._load_session(r, store, cookie_name)
         if (unit := current_unit()) is not None:
             unit.set_extra(SESSION_SCOPE_KEY, sess)
         r.attach_session(sess)
@@ -244,9 +256,20 @@ class StartSession:
         if r.method == "GET" and not r.expects_json() and resp.status < 400:
             sess.set_previous_url(r.full_url)
         cookie = await self._persist_session(
-            r, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
+            r, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
         )
+        xsrf_cookie = Cookie(
+            name="XSRF-TOKEN",
+            value=sess.token(),
+            max_age=int(lifetime) if lifetime > 0 else None,
+            path=path,
+            domain=domain,
+            secure=secure,
+            httponly=False,
+            samesite=samesite,
+        )
+        _mark_pre_encrypted("XSRF-TOKEN")
         odds, out_of = self._lottery
         if odds > 0 and out_of > 0 and secrets.randbelow(out_of) < odds:
-            await self._store.gc()
-        return resp.with_cookie(cookie)
+            await store.gc()
+        return resp.with_cookie(cookie).with_cookie(xsrf_cookie)

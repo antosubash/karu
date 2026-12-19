@@ -52,7 +52,7 @@ Available clauses and reads:
 
 - `async with db.transaction() as tx:` opens a transaction (nested calls use savepoints).
 - When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query or use `db.writer()` to force the primary explicitly.
-- Raw SQL uses bound parameters through `raw(sql, params)`. Identifiers passed to query builders are checked with `validate_identifier()`.
+- Raw SQL uses bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions. Identifiers passed to query builders are checked with `validate_identifier()`.
 
 ## Schema Builder (`karu.schema`)
 

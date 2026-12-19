@@ -234,6 +234,10 @@ class Schedule:
         self._tasks.append(task)
         return task
 
+    @property
+    def tasks(self) -> tuple[ScheduledTask, ...]:
+        return self.events()
+
     def events(self) -> tuple[ScheduledTask, ...]:
         return tuple(self._tasks)
 

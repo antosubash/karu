@@ -65,3 +65,23 @@ def key_generate_cmd(show: bool, env_file: str | None) -> None:
     if env_file is not None:
         argv.extend(["--env-file", env_file])
     raise SystemExit(_run_console(argv))
+
+
+@main.command("new")
+@click.argument("name")
+@click.option(
+    "--dir",
+    "dest_dir",
+    type=click.Path(file_okay=False, path_type=str),
+    default=None,
+    help="Parent directory in which to create the application.",
+)
+@click.option("--force", is_flag=True, help="Overwrite files in a non-empty directory.")
+def new_cmd(name: str, dest_dir: str | None, force: bool) -> None:
+    """Scaffold a new Karu application."""
+    argv = ["new", name]
+    if dest_dir is not None:
+        argv.append(f"--dir={dest_dir}")
+    if force:
+        argv.append("--force")
+    raise SystemExit(_run_console(argv))

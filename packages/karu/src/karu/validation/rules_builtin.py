@@ -7,11 +7,16 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from karu._internal.scope import current_unit
-from karu.auth.contracts import Authenticatable
-from karu.db.dialect import validate_identifier
 from karu.hash.password_rule import PasswordRule
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
 from karu.validation.rule import ValidationContext, get_dot_value, normalize_rule_result
+
+
+def _validate_identifier(name: str) -> str:
+    from karu.db.dialect import validate_identifier
+
+    return validate_identifier(name)
+
 
 __all__ = [
     "Confirmed",
@@ -56,13 +61,13 @@ def _resolve_target(
 ) -> tuple[str, str]:
     leaf = field_path.rsplit(".", 1)[-1]
     if isinstance(target, str):
-        return validate_identifier(target), validate_identifier(column or leaf)
+        return _validate_identifier(target), _validate_identifier(column or leaf)
     spec = getattr(target, "__karu_model_spec__", None)
     if spec is None:
         raise TypeError(f"Expected table name or Karu model class, got {target!r}.")
     raw_col = column or leaf
     mapped_col = spec.field_to_column.get(raw_col, raw_col)
-    return validate_identifier(str(spec.table)), validate_identifier(str(mapped_col))
+    return _validate_identifier(str(spec.table)), _validate_identifier(str(mapped_col))
 
 
 def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tuple[str, Any]:
@@ -72,7 +77,7 @@ def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tu
         return str(ig_spec.pk_column), getattr(ignore, ig_spec.pk_field)
     if spec is not None and ignore_column == "id":
         return str(spec.pk_column), ignore
-    return validate_identifier(ignore_column), ignore
+    return _validate_identifier(ignore_column), ignore
 
 
 class Unique:
@@ -102,7 +107,7 @@ class Unique:
         table, col = _resolve_target(self._target, self._column, ctx.field_path)
         query = db.table(table).where(col, value)
         for k, v in self._where.items():
-            query = query.where(validate_identifier(k), v)
+            query = query.where(_validate_identifier(k), v)
         if self._ignore is not None:
             ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target)
             query = query.where(ig_col, "!=", ig_val)
@@ -134,7 +139,7 @@ class Exists:
         table, col = _resolve_target(self._target, self._column, ctx.field_path)
         query = db.table(table).where(col, value)
         for k, v in self._where.items():
-            query = query.where(validate_identifier(k), v)
+            query = query.where(_validate_identifier(k), v)
         if not await query.exists():
             return self._message or f"The selected {ctx.field_path} is invalid."
         return None
@@ -171,6 +176,8 @@ class CurrentPassword:
             user = user_attr() if callable(user_attr) else user_attr
         if user is None:
             return self._message or "The password is incorrect."
+        from karu.auth.contracts import Authenticatable
+
         if isinstance(user, Authenticatable):
             hashed: Any = user.auth_password()
         elif isinstance(user, Mapping):

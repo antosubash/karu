@@ -5,9 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from karu.migrate.migration import Migrator
-from karu.seed.seeder import SeedRunner
-
 __all__ = ["RefreshDatabase", "seed_once"]
 
 
@@ -35,6 +32,8 @@ async def seed_once(
     if getattr(db, "_karu_seeded", False):
         return []
     if seeders is not None:
+        from karu.seed.seeder import SeedRunner
+
         events = app.events if app is not None else None
         runner = SeedRunner(db, seeders, mute_events=mute_events, events=events)
     elif app is not None:
@@ -71,6 +70,8 @@ class RefreshDatabase:
         db.strip_replicas()
         if not getattr(db, "_karu_migrated", False):
             if self._migrations is not None:
+                from karu.migrate.migration import Migrator
+
                 await Migrator(db, self._migrations).run()
             elif app is not None:
                 await app.migrator().run()

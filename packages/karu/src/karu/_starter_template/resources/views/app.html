@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {% if has_assets %}{{ vite_react_refresh() }}
+    {{ vite("resources/js/app.tsx") }}{% endif %}
+    {{ inertia_head }}
+  </head>
+  <body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+    {{ inertia_body }}
+  </body>
+</html>

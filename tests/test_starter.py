@@ -16,12 +16,25 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
     db_file = tmp_path / "starter.db"
     opts = create_options(
         env=read_testing_env(
-            {"APP_NAME": "Karu Starter", "DB_URL": f"sqlite+aiosqlite:///{db_file}"}
+            {
+                "APP_NAME": "Karu Starter",
+                "APP_KEY": generate_key(),
+                "DB_URL": f"sqlite+aiosqlite:///{db_file}",
+                "SESSION_SECURE_COOKIE": "false",
+            }
         )
     )
     async with TestClient(opts) as client:
-        (await client.get("/")).assert_ok().assert_see_text("Karu Starter").assert_see_text(
-            "testing"
+        mig_res = await client.command().run("migrate")
+        assert mig_res.exit_code == 0
+        assert "m20260101000000_create_notes" in mig_res.output
+
+        (
+            (await client.get("/"))
+            .assert_ok()
+            .assert_inertia("Welcome")
+            .where("app_name", "Karu Starter")
+            .where("app_env", "testing")
         )
         (await client.get("/api/ping")).assert_ok().assert_json(
             {"status": "ok", "framework": "karu"}
@@ -35,10 +48,6 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
         assert route_list.exit_code == 0
         assert "home" in route_list.output
         assert "api.notes.show" in route_list.output
-
-        mig_res = await client.command().run("migrate")
-        assert mig_res.exit_code == 0
-        assert "m20260101000000_create_notes" in mig_res.output
 
         # Exercise NoteFactory & NoteSeeder directly.
         made = NoteFactory().make(title="Unsaved")

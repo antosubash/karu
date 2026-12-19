@@ -203,38 +203,50 @@ class ServeCommand:
 
 def standalone_commands() -> tuple[Command, ...]:
     """Return built-in commands that execute without an App instance."""
+    from karu.scaffold.commands import NewCommand
+
     return (
         HelpCommand(),
         ListCommand(),
         InfoCommand(),
         KeyGenerateCommand(),
+        NewCommand(),
     )
 
 
 def default_commands() -> tuple[Command, ...]:
-    """Return all built-in Karu console commands."""
-    from karu.cache.commands import CacheClearCommand, CachePruneCommand
-    from karu.migrate.commands import (
-        MakeMigrationCommand,
-        MigrateCommand,
-        MigrateFreshCommand,
-        MigrateStatusCommand,
-        SchemaDumpCommand,
-    )
-    from karu.seed.commands import DbSeedCommand
+    """Return all built-in Karu console commands (skipping DB commands if sqlalchemy is absent)."""
+    import importlib.util
+
     from karu.view.commands import VendorPublishCommand
 
-    return (
+    cmds: list[Command] = [
         *standalone_commands(),
         RouteListCommand(),
         ServeCommand(),
-        MigrateCommand(),
-        MigrateFreshCommand(),
-        MigrateStatusCommand(),
-        MakeMigrationCommand(),
-        SchemaDumpCommand(),
-        DbSeedCommand(),
-        CacheClearCommand(),
-        CachePruneCommand(),
         VendorPublishCommand(),
-    )
+    ]
+    if importlib.util.find_spec("sqlalchemy") is not None:
+        from karu.cache.commands import CacheClearCommand, CachePruneCommand
+        from karu.migrate.commands import (
+            MakeMigrationCommand,
+            MigrateCommand,
+            MigrateFreshCommand,
+            MigrateStatusCommand,
+            SchemaDumpCommand,
+        )
+        from karu.seed.commands import DbSeedCommand
+
+        cmds.extend(
+            (
+                MigrateCommand(),
+                MigrateFreshCommand(),
+                MigrateStatusCommand(),
+                MakeMigrationCommand(),
+                SchemaDumpCommand(),
+                DbSeedCommand(),
+                CacheClearCommand(),
+                CachePruneCommand(),
+            )
+        )
+    return tuple(cmds)

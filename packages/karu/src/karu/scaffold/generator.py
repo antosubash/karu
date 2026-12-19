@@ -1,0 +1,106 @@
+"""Wheel-bundled application scaffolding generator with strict path safety."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
+
+from karu.crypt.encrypter import generate_key
+
+__all__ = ["APP_NAME_RE", "scaffold_app"]
+
+APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
+
+_SKIP_NAMES = frozenset({"__pycache__", ".DS_Store"})
+_SKIP_SUFFIXES = (".pyc", ".pyo")
+
+
+def _validate_name(name: str) -> str:
+    if not isinstance(name, str) or not APP_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"Invalid app name {name!r}. Must start with a letter and contain only "
+            "letters, digits, hyphens, or underscores (max 64 chars)."
+        )
+    return name
+
+
+def _write_env_file(env_path: Path, app_name: str, *, force: bool) -> None:
+    key = generate_key()
+    content = (
+        f"APP_NAME={app_name}\n"
+        "APP_ENV=local\n"
+        "APP_DEBUG=true\n"
+        "APP_URL=http://localhost:8000\n"
+        f"APP_KEY={key}\n"
+        "SESSION_SECURE_COOKIE=false\n"
+    )
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
+    fd = os.open(env_path, flags, 0o600)
+    with contextlib.suppress(OSError):
+        os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(content)
+
+
+def _copy_tree(
+    src: Traversable,
+    dst: Path,
+    replacements: dict[str, str],
+) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for entry in src.iterdir():
+        entry_name = entry.name
+        if entry_name in _SKIP_NAMES or entry_name.endswith(_SKIP_SUFFIXES):
+            continue
+        target_path = dst / entry_name
+        if entry.is_dir():
+            _copy_tree(entry, target_path, replacements)
+            continue
+        raw = entry.read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            target_path.write_bytes(raw)
+            continue
+        for token, value in replacements.items():
+            text = text.replace(token, value)
+        target_path.write_text(text, encoding="utf-8")
+
+
+def scaffold_app(
+    name: str,
+    *,
+    dest_dir: Path | None = None,
+    force: bool = False,
+) -> Path:
+    """Scaffold a new Karu application from the wheel-bundled starter template."""
+    valid_name = _validate_name(name)
+    parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
+    target = (parent / valid_name).resolve()
+    if target.parent != parent:
+        raise ValueError(f"Target path escapes destination directory: {name!r}.")
+
+    if target.exists():
+        if not target.is_dir():
+            raise FileExistsError(f"Target path already exists and is not a directory: {target}")
+        if any(target.iterdir()) and not force:
+            raise FileExistsError(
+                f"Target directory is not empty: {target}. Pass --force to overwrite."
+            )
+
+    template_root = files("karu").joinpath("_starter_template")
+    if not template_root.is_dir():
+        raise FileNotFoundError("Bundled Karu starter template not found in package data.")
+
+    slug = valid_name.lower().replace("-", "_")
+    replacements = {
+        "{{app_name}}": valid_name,
+        "{{app_slug}}": slug,
+    }
+    _copy_tree(template_root, target, replacements)
+    _write_env_file(target / ".env", valid_name, force=force)
+    return target

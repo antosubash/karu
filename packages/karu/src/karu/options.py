@@ -67,3 +67,9 @@ class Options:
     listeners: Sequence[Any] = ()
     seeders: Sequence[Any] = ()
     morphs: Mapping[str, type[Any]] = field(default_factory=dict)
+    redis_urls: Mapping[str, str] = field(default_factory=dict)
+    cache_stores: Mapping[str, Any] = field(default_factory=dict)
+    session_store: Any = None
+    users: Any = None
+    social_providers: Mapping[str, Any] = field(default_factory=dict)
+    password_rule: Any = None

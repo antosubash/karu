@@ -213,6 +213,7 @@ def standalone_commands() -> tuple[Command, ...]:
 
 def default_commands() -> tuple[Command, ...]:
     """Return all built-in Karu console commands."""
+    from karu.cache.commands import CacheClearCommand, CachePruneCommand
     from karu.migrate.commands import (
         MakeMigrationCommand,
         MigrateCommand,
@@ -232,4 +233,6 @@ def default_commands() -> tuple[Command, ...]:
         MakeMigrationCommand(),
         SchemaDumpCommand(),
         DbSeedCommand(),
+        CacheClearCommand(),
+        CachePruneCommand(),
     )

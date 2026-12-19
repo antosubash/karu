@@ -7,7 +7,7 @@ import secrets
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from karu._internal.errors import CSRFTokenMismatchError, ValidationError
+from karu._internal.errors import CSRFTokenMismatchError, HttpError
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.protocols import EncrypterProtocol
 from karu._internal.scope import current_unit
@@ -246,7 +246,7 @@ class StartSession:
             resp = await next(r)
         except PrecognitionShortCircuit as signal:
             resp = signal.response
-        except ValidationError as exc:
+        except HttpError as exc:
             cfg = getattr(r.app, "config", None) if r.app is not None else None
             resp = render_error(
                 r, exc, debug=bool(getattr(getattr(cfg, "app", None), "debug", False))

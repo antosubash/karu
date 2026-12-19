@@ -8,6 +8,7 @@ from app.bootstrap import create_options
 from app.factories import NoteFactory
 from app.seeders import NoteSeeder
 from karu.config import read_testing_env
+from karu.crypt import generate_key
 from karu.testing import TestClient
 
 
@@ -69,3 +70,87 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
 
         missing = await client.get("/api/notes/999999")
         missing.assert_status(404)
+
+
+async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) -> None:
+    db_file = tmp_path / "starter_auth.db"
+    opts = create_options(
+        env=read_testing_env(
+            {
+                "APP_NAME": "Karu Starter",
+                "APP_KEY": generate_key(),
+                "DB_URL": f"sqlite+aiosqlite:///{db_file}",
+                "SESSION_SECURE_COOKIE": "false",
+                "HASH_TIME_COST": "1",
+                "HASH_MEMORY_COST": "16384",
+                "HASH_PARALLELISM": "1",
+            }
+        )
+    )
+    async with TestClient(opts) as client:
+        mig_res = await client.command().run("migrate")
+        assert mig_res.exit_code == 0
+        assert "m20260101000001_create_users" in mig_res.output
+        assert "m20260101000002_create_sessions" in mig_res.output
+
+        # Fetch CSRF token bound to session cookie.
+        csrf_res = await client.get("/api/auth/csrf")
+        csrf_res.assert_ok()
+        csrf_token = csrf_res.json()["csrf_token"]
+
+        # Unauthenticated /api/auth/me returns 401.
+        (await client.get("/api/auth/me")).assert_status(401)
+
+        # Register without CSRF token is rejected with 403.
+        (
+            await client.post(
+                "/api/auth/register",
+                json={"name": "Ada", "email": "ada@example.com", "password": "secret-password-1"},
+            )
+        ).assert_status(403)
+
+        # Register with CSRF token succeeds and logs in.
+        reg = await client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-TOKEN": csrf_token},
+            json={
+                "name": "Ada",
+                "email": "ada@example.com",
+                "password": "secret-password-1",
+                "remember": True,
+            },
+        )
+        reg.assert_status(201)
+        assert reg.json()["email"] == "ada@example.com"
+        assert "password" not in reg.json()
+
+        # Authenticated /api/auth/me succeeds.
+        (await client.get("/api/auth/me")).assert_ok().assert_json(
+            {
+                "id": reg.json()["id"],
+                "name": "Ada",
+                "email": "ada@example.com",
+                "email_verified_at": None,
+                "created_at": reg.json()["created_at"],
+                "updated_at": reg.json()["updated_at"],
+            }
+        )
+
+        # Logout without CSRF fails with 403, then succeeds with CSRF token.
+        (await client.post("/api/auth/logout")).assert_status(403)
+        (await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token})).assert_status(
+            204
+        )
+        (await client.get("/api/auth/me")).assert_status(401)
+
+        # After session invalidation, refresh CSRF token and log back in.
+        csrf_res2 = await client.get("/api/auth/csrf")
+        csrf_token2 = csrf_res2.json()["csrf_token"]
+        login = await client.post(
+            "/api/auth/login",
+            headers={"X-CSRF-TOKEN": csrf_token2},
+            json={"email": "ada@example.com", "password": "secret-password-1"},
+        )
+        login.assert_ok()
+        assert login.json()["email"] == "ada@example.com"
+        (await client.get("/api/auth/me")).assert_ok()

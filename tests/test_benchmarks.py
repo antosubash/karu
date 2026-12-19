@@ -7,15 +7,18 @@ import time
 from typing import Annotated
 
 import pytest
+from pydantic import BaseModel
 
 from karu import App, Options, Routes, model
-from karu._internal.json import SecretStr
+from karu._internal.json import SecretStr, Sometimes
+from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import open_db
 from karu.routing import Router
 from karu.schema import Schema
 from karu.testing import call_asgi
+from karu.validation import validate_request
 from karu.web import Request, Response, json
 
 
@@ -119,3 +122,75 @@ async def test_benchmark_model_hydration() -> None:
         assert p50_us < 10000.0
     finally:
         await db.close()
+
+
+class _BenchPatchPayload(BaseModel):
+    title: str
+    score: int
+    note: Sometimes[str] = Sometimes()
+
+
+@pytest.mark.benchmark
+async def test_benchmark_json_validation() -> None:
+    def api(router: Router) -> None:
+        async def patch_item(r: Request) -> Response:
+            payload = await validate_request(r, _BenchPatchPayload)
+            return json(
+                {"title": payload.title, "score": payload.score, "has_note": payload.note.is_set}
+            )
+
+        router.post("/items", patch_item)
+
+    raw_body = b'{"title":"alpha","score":42}'
+    headers = {"content-type": "application/json"}
+    app = App(Options(env=read_testing_env(), routes=Routes(api=api)))
+    async with app:
+        for _ in range(50):
+            warmup = await call_asgi(
+                app, "POST", "/api/items", body_chunks=(raw_body,), headers=headers
+            )
+            assert warmup.status == 200
+
+        samples_us: list[float] = []
+        for _ in range(500):
+            t0 = time.perf_counter_ns()
+            res = await call_asgi(
+                app, "POST", "/api/items", body_chunks=(raw_body,), headers=headers
+            )
+            t1 = time.perf_counter_ns()
+            assert res.status == 200
+            samples_us.append((t1 - t0) / 1000.0)
+
+    p50_us = statistics.median(samples_us)
+    p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+    print(
+        "\n[benchmark] Pydantic v2 + Sometimes raw JSON (n=500): "
+        f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+    )
+    assert p50_us < 3000.0
+
+
+@pytest.mark.benchmark
+async def test_benchmark_cache_memo() -> None:
+    manager = CacheManager({"default": MemoryStore()})
+    memo = manager.memo()
+    await memo.put("hot", {"value": 123, "items": [1, 2, 3]}, ttl=60.0)
+    try:
+        for _ in range(50):
+            hit = await memo.get("hot")
+            assert hit is not None and hit["value"] == 123
+
+        samples_us: list[float] = []
+        for _ in range(1000):
+            t0 = time.perf_counter_ns()
+            hit = await memo.get("hot")
+            t1 = time.perf_counter_ns()
+            assert hit is not None and hit["value"] == 123
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(f"\n[benchmark] Cache memo hit (n=1000): p50={p50_us:.1f} us, p95={p95_us:.1f} us")
+        assert p50_us < 500.0
+    finally:
+        await manager.close()

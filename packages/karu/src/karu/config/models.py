@@ -17,6 +17,7 @@ __all__ = [
     "HashingConfig",
     "LogConfig",
     "QueueConfig",
+    "RedisConfig",
     "ServerConfig",
     "SessionConfig",
     "TracingConfig",
@@ -119,6 +120,11 @@ class QueueConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class RedisConfig:
+    url: SecretStr = field(default_factory=lambda: SecretStr(""))
+
+
+@dataclass(frozen=True, slots=True)
 class HashingConfig:
     driver: str = "argon2id"
     max_concurrency: int = 4
@@ -138,6 +144,7 @@ class Config:
     cache: CacheConfig = field(default_factory=CacheConfig)
     session: SessionConfig = field(default_factory=SessionConfig)
     queue: QueueConfig = field(default_factory=QueueConfig)
+    redis: RedisConfig = field(default_factory=RedisConfig)
     hashing: HashingConfig = field(default_factory=HashingConfig)
 
 
@@ -223,6 +230,9 @@ def from_env(env: Env) -> Config:
             default_queue=env.string("QUEUE_DEFAULT", base.queue.default_queue),
             retry_after=env.duration("QUEUE_RETRY_AFTER", base.queue.retry_after),
             timeout=env.duration("QUEUE_TIMEOUT", base.queue.timeout),
+        ),
+        redis=RedisConfig(
+            url=env.secret("REDIS_URL", ""),
         ),
         hashing=HashingConfig(
             driver=env.string("HASH_DRIVER", base.hashing.driver),

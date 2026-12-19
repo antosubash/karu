@@ -49,6 +49,12 @@ class RequestExtMixin:
         result: dict[str, list[str]] = sess.errors(bag)
         return result
 
+    def user[U](self, cls: type[U] | None = None) -> U | Any | None:
+        """Return the authenticated user bound to the active UnitScope, if any."""
+        from karu.auth.via import user as scope_user
+
+        return scope_user(cls)
+
     async def validate[T](self, cls: type[T], *inline_rules: Any, bag: str = "default") -> T:
         """Validate request body/input against cls (two-phase Pydantic v2 + async rules)."""
         from karu.validation.validator import validate_request

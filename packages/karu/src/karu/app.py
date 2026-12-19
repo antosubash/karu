@@ -11,11 +11,21 @@ from typing import Any, Self, cast
 from karu._boot import (
     build_middleware_stacks,
     merge_errors,
-    normalize_log_handlers,
     register_and_validate_routes,
     validate_commands_and_services,
     validate_migrations_and_listeners,
     validate_seeders_and_morphs,
+)
+from karu._boot_runtime import (
+    AppClockProxy,
+    AppErrorReporter,
+    build_cache,
+    build_hasher,
+    build_rate_limiter,
+    build_redis,
+    build_social,
+    init_core_services,
+    shutdown_runtime,
 )
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
@@ -25,9 +35,7 @@ from karu.background import BackgroundFn, BackgroundGroup
 from karu.config.env import Env, read_env
 from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
-from karu.crypt.types import CryptError
 from karu.event.dispatcher import Dispatcher
-from karu.log.logger import create_logger, wrap
 from karu.middleware.base import MiddlewareStacks
 from karu.options import Options
 from karu.package import Registrar
@@ -36,36 +44,9 @@ from karu.urls.generator import Generator
 from karu.web.body import ASGIReceive
 from karu.web.errors import Errors
 from karu.web.kernel import Kernel
-from karu.web.proxy import Proxies, parse_proxies
 from karu.web.send import ASGISend
 
 __all__ = ["App", "services_of"]
-
-
-class _AppClockProxy:
-    """Delegates clock lookups to the owning App so TestClient travel/freeze applies to URLs."""
-
-    __slots__ = ("_app",)
-
-    def __init__(self, app: App) -> None:
-        self._app = app
-
-    def now(self) -> Any:
-        return self._app.clock.now()
-
-
-class _AppErrorReporter:
-    """Default ErrorReporterProtocol implementation logging to the App's own logger."""
-
-    def __init__(self, app: App) -> None:
-        self._app = app
-
-    async def report(self, exc: BaseException, **context: Any) -> None:
-        app_logger = self._app.logger
-        if app_logger is None:
-            return
-        with contextlib.suppress(Exception):
-            app_logger.error("app.error", error_type=type(exc).__name__, error=str(exc), **context)
 
 
 class App:
@@ -106,28 +87,9 @@ class App:
         )
         seeders, morphs = validate_seeders_and_morphs(opts, registrar, errors)
 
-        log_handlers = (*registrar.log_handlers, *normalize_log_handlers(opts.log_handler))
-        if opts.logger is not None:
-            app_logger = opts.logger
-            for handler in log_handlers:
-                app_logger = wrap(app_logger, handler)
-        else:
-            app_logger = create_logger(
-                self.config.log, env=self.config.app.env, handlers=log_handlers, root=self.env.root
-            )
-
-        encrypter: Encrypter | None = None
-        if self.config.app.key.get_secret_value().strip():
-            try:
-                encrypter = Encrypter(self.config.app.key, self.config.app.previous_keys)
-            except (ValueError, CryptError) as exc:
-                errors.append(exc)
-
-        proxies: Proxies | None = None
-        try:
-            proxies = parse_proxies(*self.config.server.trusted_proxies)
-        except ValueError as exc:
-            errors.append(exc)
+        app_logger, encrypter, proxies = init_core_services(
+            opts, self.config, self.env, registrar, errors
+        )
 
         if errors:
             raise StartupError(errors)
@@ -136,7 +98,7 @@ class App:
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
         self.tracer: TelemetryTracer = opts.tracer if opts.tracer is not None else NoOpTracer()
-        self.error_reporter: _AppErrorReporter = _AppErrorReporter(self)
+        self.error_reporter: AppErrorReporter = AppErrorReporter(self)
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations
         self.seeders: tuple[Any, ...] = seeders
@@ -144,6 +106,14 @@ class App:
         self._query_listeners: tuple[Any, ...] = query_listeners
         self._db: Any = opts.db
         self._owns_db: bool = False
+        self._redis: Any = None
+        self._cache: Any = None
+        self._hasher: Any = None
+        self._rate_limiter: Any = None
+        self._social: Any = None
+        self._session_store: Any = opts.session_store
+        self.users: Any = opts.users
+        self.password_rule: Any = opts.password_rule
         self.events: Dispatcher = Dispatcher()
         for ev_type, handler, after_commit in listeners:
             self.events.listen(ev_type, handler, after_commit=after_commit)
@@ -154,7 +124,7 @@ class App:
             self.config.app.url,
             route_resolver=compiled_router.resolve_named,
             encrypter=encrypter,
-            clock=_AppClockProxy(self),
+            clock=AppClockProxy(self),
         )
         self.stop_event: asyncio.Event = asyncio.Event()
         self._background: BackgroundGroup = BackgroundGroup(self)
@@ -189,11 +159,45 @@ class App:
             self._owns_db = True
         return self._db
 
+    @property
+    def redis(self) -> Any:
+        if self._redis is None:
+            self._redis = build_redis(self)
+        return self._redis
+
+    @property
+    def cache(self) -> Any:
+        if self._cache is None:
+            self._cache = build_cache(self)
+        return self._cache
+
+    @property
+    def hasher(self) -> Any:
+        if self._hasher is None:
+            self._hasher = build_hasher(self)
+        return self._hasher
+
+    @property
+    def rate_limiter(self) -> Any:
+        if self._rate_limiter is None:
+            self._rate_limiter = build_rate_limiter(self)
+        return self._rate_limiter
+
+    @property
+    def social(self) -> Any:
+        if self._social is None:
+            self._social = build_social(self)
+        return self._social
+
     def migrator(self) -> Any:
         from karu.migrate.migration import Migrator
 
-        clk = _AppClockProxy(self)
-        return Migrator(self.db, self.migrations, schema_dump=self.options.schema_dump, clock=clk)
+        return Migrator(
+            self.db,
+            self.migrations,
+            schema_dump=self.options.schema_dump,
+            clock=AppClockProxy(self),
+        )
 
     def seeder(self, *, mute_events: bool = False) -> Any:
         from karu.seed.seeder import SeedRunner
@@ -222,6 +226,7 @@ class App:
         if self._owns_db and self._db is not None:
             db, self._db, self._owns_db = self._db, None, False
             await db.close()
+        await shutdown_runtime(self)
         self._started = False
         self._close_logger_sink()
 
@@ -260,8 +265,9 @@ class App:
 
     def scope(self, *, with_finish: bool = True) -> AbstractAsyncContextManager[UnitScope]:
         """Enter an isolated UnitScope bound to this App."""
-        rep = self.error_reporter
-        return enter_unit(self, clock=self.clock, with_finish=with_finish, reporter=rep)
+        return enter_unit(
+            self, clock=self.clock, with_finish=with_finish, reporter=self.error_reporter
+        )
 
     def background(self, fn: BackgroundFn) -> None:
         """Schedule post-commit background work tracked by this App."""

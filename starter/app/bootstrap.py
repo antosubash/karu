@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app import routes
+from app.handlers import auth
 from app.migrations import MIGRATIONS
 from app.seeders import NoteSeeder
 from karu import Options, Routes
@@ -16,4 +17,6 @@ def create_options(env: Env | None = None) -> Options:
         routes=Routes(web=routes.web, api=routes.api),
         migrations=MIGRATIONS,
         seeders=(NoteSeeder,),
+        users=auth.USER_PROVIDER,
+        session_store=auth.SESSION_STORE,
     )

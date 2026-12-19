@@ -8,6 +8,7 @@ from karu.testing.httpclient import HttpFake
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
+from karu.testing.storage import StorageFake
 from karu.testing.web import TestResponse
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "ProcessFake",
     "QueueFake",
     "RefreshDatabase",
+    "StorageFake",
     "TestClient",
     "TestResponse",
     "call_asgi",

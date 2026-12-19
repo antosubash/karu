@@ -140,6 +140,12 @@ def _is_secret_refusal(obj: Any) -> bool:
     return bool(getattr(type(obj), "__karu_refuse_json__", False))
 
 
+def _format_decimal(obj: Decimal) -> str:
+    if not obj.is_finite():
+        raise ValueError(f"Cannot serialize non-finite Decimal {obj!r} to JSON.")
+    return format(obj, "f")
+
+
 def _prepare_for_json(obj: Any) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
     if obj is None or type(obj) in (bool, int, float, str):
@@ -153,7 +159,7 @@ def _prepare_for_json(obj: Any) -> Any:
             return UNSET
         return _prepare_for_json(obj.value)
     if isinstance(obj, Decimal):
-        return str(obj)
+        return _format_decimal(obj)
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
     if isinstance(obj, UUID):
@@ -191,7 +197,7 @@ def _json_fallback(obj: Any) -> Any:
     if _is_secret_refusal(obj):
         raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
     if isinstance(obj, Decimal):
-        return str(obj)
+        return _format_decimal(obj)
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
     if isinstance(obj, UUID):

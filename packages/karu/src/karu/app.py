@@ -14,6 +14,7 @@ from karu._boot import (
     normalize_log_handlers,
     register_and_validate_routes,
     validate_commands_and_services,
+    validate_migrations_and_listeners,
 )
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
@@ -24,6 +25,7 @@ from karu.config.env import Env, read_env
 from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
 from karu.crypt.types import CryptError
+from karu.event.dispatcher import Dispatcher
 from karu.log.logger import create_logger, wrap
 from karu.middleware.base import MiddlewareStacks
 from karu.options import Options
@@ -103,6 +105,9 @@ class App:
         stacks = build_middleware_stacks(opts, self.config, registrar, errors)
         compiled_router = register_and_validate_routes(opts, self.config, registrar, errors)
         commands, services_map = validate_commands_and_services(opts, registrar, errors)
+        migrations, listeners, query_listeners = validate_migrations_and_listeners(
+            opts, registrar, errors
+        )
 
         log_handlers = (*registrar.log_handlers, *normalize_log_handlers(opts.log_handler))
         if opts.logger is not None:
@@ -139,6 +144,13 @@ class App:
         self.tracer: TelemetryTracer = opts.tracer if opts.tracer is not None else NoOpTracer()
         self.error_reporter: _AppErrorReporter = _AppErrorReporter(self)
         self.commands: tuple[Any, ...] = commands
+        self.migrations: tuple[Any, ...] = migrations
+        self._query_listeners: tuple[Any, ...] = query_listeners
+        self._db: Any = opts.db
+        self._owns_db: bool = False
+        self.events: Dispatcher = Dispatcher()
+        for ev_type, handler, after_commit in listeners:
+            self.events.listen(ev_type, handler, after_commit=after_commit)
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks
@@ -168,6 +180,29 @@ class App:
     def urls(self) -> Generator:
         return self._urls
 
+    @property
+    def db(self) -> Any:
+        if self._db is None:
+            from karu.db import open_db
+
+            self._db = open_db(
+                self.config.database,
+                password_provider=self.options.db_password,
+                query_listeners=self._query_listeners,
+            )
+            self._owns_db = True
+        return self._db
+
+    def migrator(self) -> Any:
+        from karu.migrate.migration import Migrator
+
+        return Migrator(
+            self.db,
+            self.migrations,
+            schema_dump=self.options.schema_dump,
+            clock=_AppClockProxy(self),
+        )
+
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""
         self.clock = clock
@@ -187,6 +222,9 @@ class App:
         if self._exit_stack is not None:
             stack, self._exit_stack = self._exit_stack, None
             await stack.aclose()
+        if self._owns_db and self._db is not None:
+            db, self._db, self._owns_db = self._db, None, False
+            await db.close()
         self._started = False
         self._close_logger_sink()
 

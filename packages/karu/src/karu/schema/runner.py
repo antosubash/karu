@@ -1,0 +1,231 @@
+"""Dialect-aware async Schema runner and introspection helpers."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import AsyncGenerator, Callable
+from typing import Any
+
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+
+from karu.db.connection import DB
+from karu.db.dialect import validate_identifier
+from karu.db.errors import DialectCapabilityError
+from karu.schema.blueprint import Blueprint
+from karu.schema.columns import IndexDef
+from karu.schema.ops import (
+    alter_postgres_sync,
+    alter_sqlite_sync,
+    concurrent_index_sql,
+    create_table_sync,
+)
+
+__all__ = ["Schema"]
+
+
+class Schema:
+    """Async DDL and schema introspection runner bound to a DB instance."""
+
+    def __init__(self, db: DB) -> None:
+        self.db = db
+
+    def _validate_online_indexes(self, indexes: list[IndexDef]) -> list[IndexDef]:
+        online = [idx for idx in indexes if idx.online]
+        if not online:
+            return []
+        if not self.db.dialect.supports_concurrent_index:
+            raise DialectCapabilityError(
+                f"Concurrent (online=True) indexes are not supported on {self.db.dialect.name}."
+            )
+        if self.db.in_transaction():
+            raise DialectCapabilityError(
+                "online=True concurrent indexes require NoTransaction (outside any transaction)."
+            )
+        return online
+
+    async def _run_concurrent_indexes(self, table: str, indexes: list[IndexDef]) -> None:
+        async with self.db.primary_engine.connect() as conn:
+            autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            for idx in indexes:
+                await autocommit.exec_driver_sql(concurrent_index_sql(table, idx))
+
+    async def create(self, table: str, fn: Callable[[Blueprint], Any]) -> None:
+        bp = Blueprint(table)
+        fn(bp)
+        online = self._validate_online_indexes(bp.indexes)
+        dialect = self.db.dialect.name
+        await self.db._run_write(
+            lambda c: c.run_sync(lambda sc: create_table_sync(sc, bp, dialect)),
+            sql_hint=f"CREATE TABLE {bp.table}",
+        )
+        if online:
+            await self._run_concurrent_indexes(bp.table, online)
+
+    async def alter(self, table: str, fn: Callable[[Blueprint], Any]) -> None:
+        bp = Blueprint(table)
+        fn(bp)
+        online = self._validate_online_indexes(bp.indexes)
+        dialect = self.db.dialect.name
+        has_sync_ops = any(
+            (
+                bp.columns,
+                bp.uniques,
+                bp.foreign_keys,
+                bp.checks,
+                bp.dropped_columns,
+                bp.renamed_columns,
+                bp.dropped_indexes,
+                bp.dropped_foreigns,
+                [i for i in bp.indexes if not i.online],
+            )
+        )
+        if has_sync_ops:
+            sync_fn = (
+                (lambda sc: alter_sqlite_sync(sc, bp))
+                if dialect == "sqlite"
+                else (lambda sc: alter_postgres_sync(sc, bp))
+            )
+            await self.db._run_write(
+                lambda c: c.run_sync(sync_fn),
+                sql_hint=f"ALTER TABLE {bp.table}",
+            )
+        if online:
+            await self._run_concurrent_indexes(bp.table, online)
+
+    async def rename(self, old: str, new: str) -> None:
+        old_id, new_id = validate_identifier(old), validate_identifier(new)
+
+        def _sync(sc: Any) -> None:
+            Operations(MigrationContext.configure(sc)).rename_table(old_id, new_id)
+
+        await self.db._run_write(lambda c: c.run_sync(_sync), sql_hint=f"RENAME {old_id}->{new_id}")
+
+    async def drop(self, table: str) -> None:
+        tbl = validate_identifier(table)
+
+        def _sync(sc: Any) -> None:
+            Operations(MigrationContext.configure(sc)).drop_table(tbl)
+
+        await self.db._run_write(lambda c: c.run_sync(_sync), sql_hint=f"DROP TABLE {tbl}")
+
+    async def drop_if_exists(self, table: str) -> None:
+        tbl = validate_identifier(table)
+        await self.db._run_write(
+            lambda c: c.exec_driver_sql(f'DROP TABLE IF EXISTS "{tbl}"'),
+            sql_hint=f"DROP TABLE IF EXISTS {tbl}",
+        )
+
+    async def drop_all_tables(self) -> None:
+        names = await self.tables()
+        if not names:
+            return
+        if self.db.dialect.name == "postgresql":
+            quoted = ", ".join(f'"{validate_identifier(n)}"' for n in names)
+            await self.db._run_write(
+                lambda c: c.exec_driver_sql(f"DROP TABLE IF EXISTS {quoted} CASCADE"),
+                sql_hint="DROP ALL TABLES",
+            )
+            return
+
+        def _drop_sqlite_sync(sc: Any) -> None:
+            sc.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
+            metadata = sa.MetaData()
+            metadata.reflect(bind=sc)
+            ordered = [t.name for t in reversed(metadata.sorted_tables)]
+            remaining = [n for n in names if n not in ordered]
+            for name in (*ordered, *remaining):
+                tbl = validate_identifier(name)
+                sc.exec_driver_sql(f'DROP TABLE IF EXISTS "{tbl}"')
+
+        await self.db._run_write(
+            lambda c: c.run_sync(_drop_sqlite_sync), sql_hint="DROP ALL TABLES"
+        )
+
+    async def has_table(self, table: str) -> bool:
+        tbl = validate_identifier(table)
+        return await self.db._run_read(
+            lambda c: c.run_sync(lambda sc: bool(sa.inspect(sc).has_table(tbl))),
+            sql_hint=f"HAS TABLE {tbl}",
+            force_writer=True,
+        )
+
+    async def has_column(self, table: str, column: str) -> bool:
+        cols = await self.columns(table)
+        return any(col["name"] == column for col in cols)
+
+    async def tables(self) -> list[str]:
+        return await self.db._run_read(
+            lambda c: c.run_sync(lambda sc: sorted(sa.inspect(sc).get_table_names())),
+            sql_hint="LIST TABLES",
+            force_writer=True,
+        )
+
+    async def columns(self, table: str) -> list[dict[str, Any]]:
+        tbl = validate_identifier(table)
+        return await self.db._run_read(
+            lambda c: c.run_sync(lambda sc: [dict(col) for col in sa.inspect(sc).get_columns(tbl)]),
+            sql_hint=f"LIST COLUMNS {tbl}",
+            force_writer=True,
+        )
+
+    async def indexes(self, table: str) -> list[dict[str, Any]]:
+        tbl = validate_identifier(table)
+        return await self.db._run_read(
+            lambda c: c.run_sync(lambda sc: [dict(idx) for idx in sa.inspect(sc).get_indexes(tbl)]),
+            sql_hint=f"LIST INDEXES {tbl}",
+            force_writer=True,
+        )
+
+    async def foreign_keys(self, table: str) -> list[dict[str, Any]]:
+        tbl = validate_identifier(table)
+        return await self.db._run_read(
+            lambda c: c.run_sync(
+                lambda sc: [dict(fk) for fk in sa.inspect(sc).get_foreign_keys(tbl)]
+            ),
+            sql_hint=f"LIST FKS {tbl}",
+            force_writer=True,
+        )
+
+    @contextlib.asynccontextmanager
+    async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:
+        if self.db.dialect.name == "postgresql":
+            tx = self.db.active_tx()
+            if tx is not None:
+                await tx.conn.exec_driver_sql("SET LOCAL session_replication_role = 'replica'")
+                try:
+                    yield
+                finally:
+                    await tx.conn.exec_driver_sql("SET LOCAL session_replication_role = 'origin'")
+                return
+            async with self.db.primary_engine.connect() as conn:
+                autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+                await autocommit.exec_driver_sql("SET session_replication_role = 'replica'")
+                try:
+                    yield
+                finally:
+                    await autocommit.exec_driver_sql("SET session_replication_role = 'origin'")
+            return
+        tx = self.db.active_tx()
+        if tx is not None:
+            await tx.conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
+            yield
+            return
+        async with self.db.primary_engine.connect() as conn:
+            autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            await autocommit.exec_driver_sql("PRAGMA foreign_keys = OFF")
+            try:
+                yield
+            finally:
+                await autocommit.exec_driver_sql("PRAGMA foreign_keys = ON")
+
+    async def ensure_vector_extension(self) -> None:
+        if not self.db.dialect.supports_vector:
+            raise DialectCapabilityError(
+                f"pgvector extension is not supported on {self.db.dialect.name}."
+            )
+        await self.db._run_write(
+            lambda c: c.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector"),
+            sql_hint="CREATE EXTENSION vector",
+        )

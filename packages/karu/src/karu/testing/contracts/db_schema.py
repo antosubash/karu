@@ -1,0 +1,138 @@
+"""Reusable schema, dump/reload, migration, and Postgres concurrent-index contracts."""
+
+from __future__ import annotations
+
+from karu.db import DB, DialectCapabilityError
+from karu.migrate import Migration, Migrator
+from karu.schema import Schema, dump_schema, load_schema_dump
+
+__all__ = ["contract_postgres_concurrent_index", "contract_schema_and_migrations"]
+
+
+def _require(cond: bool, message: str) -> None:
+    if not cond:
+        raise AssertionError(message)
+
+
+async def contract_schema_and_migrations(db: DB) -> None:
+    """Verify Schema DDL/alter/introspection, dump/load round-trip, and Migrator lifecycle."""
+    schema = Schema(db)
+    await schema.drop_all_tables()
+
+    await schema.create(
+        "contract_parents",
+        lambda t: (
+            t.id(),
+            t.string("slug", 100).unique(),
+            t.boolean("active").default(True),
+            t.timestamps_tz(),
+        ),
+    )
+    await schema.create(
+        "contract_children",
+        lambda t: (
+            t.id(),
+            t.foreign_id("parent_id").constrained("contract_parents", on_delete="CASCADE"),
+            t.string("label", 100),
+            t.integer("rank").default(1),
+            t.check("rank >= 0", name="ck_contract_children_rank"),
+            t.index(("parent_id", "rank"), name="idx_cc_parent_rank"),
+            t.index(("label",), name="idx_cc_active_label", where="rank > 0"),
+        ),
+    )
+
+    _require(await schema.has_table("contract_parents"), "has_table(contract_parents) failed")
+    _require(await schema.has_column("contract_children", "label"), "has_column(label) failed")
+    fks = await schema.foreign_keys("contract_children")
+    _require(
+        any(fk.get("referred_table") == "contract_parents" for fk in fks), f"missing FK: {fks}"
+    )
+    idxs = await schema.indexes("contract_children")
+    idx_names = {i.get("name") for i in idxs}
+    _require("idx_cc_parent_rank" in idx_names, f"missing index in {idx_names}")
+    _require("idx_cc_active_label" in idx_names, f"missing partial index in {idx_names}")
+
+    # Alter: add, rename, change, drop column
+    await schema.alter(
+        "contract_children",
+        lambda t: (
+            t.string("temp_col", 40).nullable(),
+            t.rename_column("label", "title"),
+        ),
+    )
+    _require(await schema.has_column("contract_children", "title"), "rename_column failed")
+    _require(await schema.has_column("contract_children", "temp_col"), "add column failed")
+
+    await schema.alter(
+        "contract_children",
+        lambda t: (
+            t.string("title", 180).nullable().change(),
+            t.drop_column("temp_col"),
+        ),
+    )
+    _require(not await schema.has_column("contract_children", "temp_col"), "drop_column failed")
+
+    # Dump & reload round-trip
+    ddl = await dump_schema(db)
+    _require("contract_parents" in ddl and "contract_children" in ddl, "dump_schema missing tables")
+    await schema.drop_all_tables()
+    _require(await schema.tables() == [], "drop_all_tables left tables behind")
+    await load_schema_dump(db, ddl)
+    reloaded = await schema.tables()
+    _require(
+        "contract_parents" in reloaded and "contract_children" in reloaded,
+        f"load_schema_dump failed: {reloaded}",
+    )
+
+    # Migrator lifecycle: status, run, idempotency, no_transaction, fresh
+    await schema.drop_all_tables()
+
+    async def _m1(s: Schema) -> None:
+        await s.create("mig_a", lambda t: (t.id(), t.string("name", 80)))
+
+    async def _m2(s: Schema) -> None:
+        await s.create("mig_b", lambda t: (t.id(), t.string("tag", 40)))
+
+    migs = (
+        Migration(name="m001_create_mig_a", up=_m1),
+        Migration(name="m002_create_mig_b", up=_m2, no_transaction=True),
+    )
+    migrator = Migrator(db, migs)
+    pending = await migrator.status()
+    _require([p.ran for p in pending] == [False, False], f"expected pending status: {pending}")
+
+    ran = await migrator.run()
+    _require(ran == ["m001_create_mig_a", "m002_create_mig_b"], f"unexpected ran list: {ran}")
+    _require(await migrator.run() == [], "second migrate run must be idempotent")
+    done = await migrator.status()
+    _require(
+        all(s.ran and s.batch == 1 and s.ran_at is not None for s in done), f"bad status: {done}"
+    )
+
+    fresh_ran = await migrator.fresh()
+    _require(fresh_ran == ["m001_create_mig_a", "m002_create_mig_b"], f"fresh failed: {fresh_ran}")
+
+
+async def contract_postgres_concurrent_index(db: DB) -> None:
+    """Verify PostgreSQL online=True concurrent index enforces NoTransaction."""
+    schema = Schema(db)
+    await schema.drop_if_exists("contract_concurrent")
+    await schema.create("contract_concurrent", lambda t: (t.id(), t.string("code", 64)))
+
+    raised = False
+    try:
+        async with db.transaction():
+            await schema.alter(
+                "contract_concurrent",
+                lambda t: t.index(("code",), name="idx_conc_code", online=True),
+            )
+    except DialectCapabilityError:
+        raised = True
+    _require(raised, "expected DialectCapabilityError for online=True index inside transaction")
+
+    await schema.alter(
+        "contract_concurrent",
+        lambda t: t.index(("code",), name="idx_conc_code", online=True),
+    )
+    idx_names = {i.get("name") for i in await schema.indexes("contract_concurrent")}
+    _require("idx_conc_code" in idx_names, f"concurrent index missing: {idx_names}")

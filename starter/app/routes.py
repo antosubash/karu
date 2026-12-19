@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.handlers import welcome
+from app.handlers import notes, welcome
 from karu.config import Config
 from karu.routing import Router
 
@@ -17,3 +17,5 @@ def api(router: Router, cfg: Config) -> None:
     """Register JSON API routes (mounted under /api)."""
     del cfg
     router.get("/ping", welcome.ping).name("api.ping")
+    router.get("/notes", notes.index).name("api.notes.index")
+    router.post("/notes", notes.store).name("api.notes.store")

@@ -59,3 +59,9 @@ class Options:
     register: RegisterHook | None = None
     tracer: TelemetryTracer | None = None
     cors: HandleCORS | CORSConfig | None = None
+    db: Any = None
+    db_password: Any = None
+    query_listeners: Sequence[Any] = ()
+    migrations: Sequence[Any] = ()
+    schema_dump: str | None = None
+    listeners: Sequence[Any] = ()

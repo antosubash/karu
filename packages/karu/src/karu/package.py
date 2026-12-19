@@ -28,6 +28,9 @@ class Registrar:
         self.middleware_hooks: list[Callable[..., Any]] = []
         self.command_items: list[Any] = []
         self.service_items: list[Any] = []
+        self.migration_items: list[Any] = []
+        self.listener_items: list[Any] = []
+        self.query_listener_items: list[Any] = []
         self.log_handlers: list[LogHandler] = []
         self.error_configs: list[Errors] = []
         self.builders: dict[type[Any], Any] = {}
@@ -89,6 +92,21 @@ class Registrar:
 
     def services(self, *svcs: Any) -> None:
         self.service_items.extend(svcs)
+
+    def migrations(self, *migs: Any) -> None:
+        self.migration_items.extend(migs)
+
+    def listen(
+        self,
+        event_type: type[Any],
+        handler: Any,
+        *,
+        after_commit: bool = False,
+    ) -> None:
+        self.listener_items.append((event_type, handler, after_commit))
+
+    def query_listeners(self, *listeners: Any) -> None:
+        self.query_listener_items.extend(listeners)
 
     def log_handler(self, fn: LogHandler) -> None:
         self.log_handlers.append(fn)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app import routes
+from app.migrations import MIGRATIONS
 from karu import Options, Routes
 from karu.config import Env
 
@@ -12,4 +13,5 @@ def create_options(env: Env | None = None) -> Options:
     return Options(
         env=env,
         routes=Routes(web=routes.web, api=routes.api),
+        migrations=MIGRATIONS,
     )

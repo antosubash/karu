@@ -25,6 +25,7 @@ __all__ = [
     "normalize_log_handlers",
     "register_and_validate_routes",
     "validate_commands_and_services",
+    "validate_migrations_and_listeners",
 ]
 
 
@@ -207,3 +208,39 @@ def validate_commands_and_services(
         services_map.setdefault(cls, instance)
 
     return all_commands, services_map
+
+
+def validate_migrations_and_listeners(
+    options: Options,
+    registrar: Registrar,
+    errors: list[Exception],
+) -> tuple[tuple[Any, ...], tuple[tuple[type[Any], Any, bool], ...], tuple[Any, ...]]:
+    from karu.event.dispatcher import ListenerRegistration
+
+    all_migrations = (*registrar.migration_items, *options.migrations)
+    seen_mig_names: set[str] = set()
+    for mig in all_migrations:
+        name = getattr(mig, "name", "")
+        if not name or not isinstance(name, str):
+            errors.append(ValueError(f"Migration {mig!r} must define a non-empty string name."))
+            continue
+        if name in seen_mig_names:
+            errors.append(ValueError(f"Duplicate migration name: {name!r}."))
+        else:
+            seen_mig_names.add(name)
+
+    normalized_listeners: list[tuple[type[Any], Any, bool]] = []
+    for item in (*registrar.listener_items, *options.listeners):
+        if isinstance(item, ListenerRegistration):
+            normalized_listeners.append((item.event_type, item.handler, item.after_commit))
+        elif isinstance(item, tuple) and len(item) == 2:
+            ev_type, handler = item
+            normalized_listeners.append((ev_type, handler, False))
+        elif isinstance(item, tuple) and len(item) == 3:
+            ev_type, handler, after_commit = item
+            normalized_listeners.append((ev_type, handler, bool(after_commit)))
+        else:
+            errors.append(ValueError(f"Invalid event listener registration: {item!r}."))
+
+    query_listeners = (*registrar.query_listener_items, *options.query_listeners)
+    return all_migrations, tuple(normalized_listeners), query_listeners

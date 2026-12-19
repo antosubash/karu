@@ -8,6 +8,20 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: karu
+          POSTGRES_PASSWORD: karu
+          POSTGRES_DB: karu_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U karu -d karu_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     strategy:
       fail-fast: false
       matrix:
@@ -25,5 +39,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ty check packages/karu/src tests starter
       - run: uv run pytest
+        env:
+          KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test
       - if: matrix.python-version == '3.13'
         run: uv run --with pip-audit pip-audit --desc on

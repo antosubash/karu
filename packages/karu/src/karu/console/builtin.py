@@ -213,8 +213,21 @@ def standalone_commands() -> tuple[Command, ...]:
 
 def default_commands() -> tuple[Command, ...]:
     """Return all built-in Karu console commands."""
+    from karu.migrate.commands import (
+        MakeMigrationCommand,
+        MigrateCommand,
+        MigrateFreshCommand,
+        MigrateStatusCommand,
+        SchemaDumpCommand,
+    )
+
     return (
         *standalone_commands(),
         RouteListCommand(),
         ServeCommand(),
+        MigrateCommand(),
+        MigrateFreshCommand(),
+        MigrateStatusCommand(),
+        MakeMigrationCommand(),
+        SchemaDumpCommand(),
     )

@@ -1,0 +1,100 @@
+# Validation and Security
+
+## Validation (`karu.validation`)
+
+Karu wraps Pydantic v2 with async rule evaluation, inline field rules, secret scrubbing, and Precognition support:
+
+```python
+from pydantic import BaseModel
+from karu.validation import Unique, field, validate_request
+from karu.web import Request
+
+
+class CreateUser(BaseModel):
+    email: str
+    name: str
+
+
+async def store(r: Request):
+    data = await validate_request(
+        r,
+        CreateUser,
+        field("email", Unique("users", "email")),
+    )
+    ...
+```
+
+Key exports in `karu.validation`:
+
+- Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(r, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
+- Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`.
+- Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
+- File & image rules: `FileRule`, `ImageRule`, `sniff_mime`.
+- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
+- Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
+
+> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` live in `karu._internal.json` (also imported by `karu.db.types`) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`. They are not re-exported from `karu.validation.__init__`.
+
+## Sessions & CSRF (`karu.session`)
+
+Exports:
+
+- Middleware: `EncryptCookies`, `StartSession`, `ValidateCSRFToken`.
+- Session API: `Session`, `current_session`, `SESSION_SCOPE_KEY`, `generate_session_id`, `is_valid_session_id`.
+- Stores: `SessionStore`, `CookieSessionStore`, `DatabaseSessionStore`, `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore` (also in `karu.redis`).
+- Schema & errors: `create_sessions_table`, `CSRFTokenMismatchError`, `SessionTooLargeError`, `MAX_COOKIE_HEADER_BYTES`.
+
+Configure via `SESSION_DRIVER`, `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH`.
+
+## Cache (`karu.cache`) & Redis (`karu.redis`)
+
+Access the per-app `CacheManager` via `app.cache()`. Repositories support:
+
+- Basic ops: `get`, `many`, `pull`, `has`, `put`, `put_many`, `add`, `compare_and_swap`, `touch`, `increment`, `decrement`, `forget`, `flush`, `prune`.
+- Compute helpers: `remember(key, ttl, factory)`, `remember_forever(key, factory)`, and stale-while-revalidate `flexible(key, fresh_ttl, stale_ttl, factory)`.
+- Locks: `lock(name, seconds=10.0, owner=None)`, `restore_lock(name, owner, seconds=10.0)`, `force_release_lock(name)` (`AtomicLock`, `LockTimeoutError`).
+
+Stores exported by `karu.cache`: `MemoryStore`, `FileStore`, `DatabaseStore`, `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, `MemoRepository`, `LockStore`, `PruningStore`, `Store`, `Envelope`, `create_cache_tables`.
+
+Console commands (when `sqlalchemy` is installed): `cache:clear [store]` and `cache:prune [store]`.
+
+`karu.redis` (requires `karu[redis]`) exports `Connections`, `RedisCacheStore`, and `RedisSessionStore`.
+
+## Rate Limiting (`karu.rate`)
+
+Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `r.ip_network`, or a custom `key_fn`):
+
+```python
+from karu.rate import Throttle
+
+r.post("/login", login).middleware(Throttle(max_attempts=5, decay_seconds=60.0))
+```
+
+Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `available_in`), `Limit` (`per`, `per_second`, `per_minute`, `per_hour`, `per_day`), `Quota`, and `TooManyAttemptsError`.
+
+## Password Hashing (`karu.hash`)
+
+`Hasher` defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`HASH_DRIVER`, `HASH_MAX_CONCURRENCY`, `HASH_TIME_COST`, `HASH_MEMORY_COST`, `HASH_PARALLELISM`). Install `karu[bcrypt]` for bcrypt support.
+
+- Methods: `await make(password)`, `await check(password, hashed)`, `needs_rehash(hashed)`, `await dummy_check()`, `close()`.
+- Policy & constants: `PasswordRule`, `MAX_PASSWORD_BYTES`, `MAX_BCRYPT_BYTES`.
+
+## Authentication & Authorization (`karu.auth`)
+
+Guards and helpers:
+
+- Guards: `SessionGuard`, `ViaGuard`, `via(...)`, `Users`, `ModelUsers`, `Authenticatable`.
+- Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
+- Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
+- Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.
+- Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `check_ability()`, `authorize()`, `allows()`, `denies()`.
+- Password reset: `PasswordBroker`, `create_password_reset_tokens_table`, `hash_reset_token`.
+- Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
+- Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
+
+## Social OAuth2 (`karu.auth.social`)
+
+Register providers on `Options(social_providers={...})` and access via `app.social()`:
+
+- Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`.
+- Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.

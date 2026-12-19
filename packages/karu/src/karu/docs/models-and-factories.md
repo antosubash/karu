@@ -1,0 +1,110 @@
+# Models and Factories
+
+Karu models are plain `@dataclass` classes decorated with `@model.dataclass` (optionally inheriting from `model.Model` for loaded-relation and connection helpers). There is no SQLAlchemy ORM session or identity map.
+
+## Defining Models (`karu.model`)
+
+```python
+from datetime import datetime
+from karu import model
+
+
+@model.dataclass(table="posts")
+class Post(model.Model):
+    id: int = model.pk()
+    author_id: int = model.Column()
+    title: str = model.Column()
+    body: str = model.Column()
+    secret_note: str | None = model.hidden(default=None)
+    meta: dict[str, object] = model.json_col(default_factory=dict)
+    created_at: datetime | None = model.created_at_col()
+    updated_at: datetime | None = model.updated_at_col()
+    deleted_at: datetime | None = model.soft_delete_col()
+```
+
+Column & primary-key helpers in `karu.model`:
+
+- `pk`, `ulid_pk`, `uuid7_pk`
+- `Column`, `hidden`, `encrypted`, `json_col`, `pivot`
+- `created_at_col`, `updated_at_col`, `soft_delete_col`
+- Metadata: `ModelSpec`, `model_spec`
+
+## CRUD and `ModelQuery`
+
+Top-level CRUD helpers in `karu.model`:
+
+- Read: `query(Post)`, `find`, `find_or_fail`, `fresh`, `refresh`, `record_exists`, `unique_exists`, `aggregate`, `from_route`, `is_same`.
+- Write: `create`, `save`, `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `dehydrate_insert`, `dehydrate_update`, `hydrate_row`.
+- Soft deletes & removal: `delete`, `restore` (soft-deleted models are excluded automatically unless `.with_trashed()` or `.only_trashed()` is called on `ModelQuery`).
+
+`ModelQuery` methods include:
+
+- Filters & scopes: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_date`, `where_json`, `when`, `scope`, `with_trashed`, `only_trashed`.
+- Ordering & locking: `order_by`, `latest`, `oldest`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
+- Execution: `get`, `first`, `first_or_fail`, `sole`, `find`, `find_or_fail`, `count`, `exists`, `pluck`, `value`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`.
+- Pagination: `paginate(page=1, per_page=15)`, `simple_paginate(page=1, per_page=15)`, `cursor_paginate(order_column=None, direction="asc", cursor=None, per_page=15)`.
+
+## Model Lifecycle Events
+
+Lifecycle events exported by `karu.model`:
+
+- `Creating`, `Created`
+- `Updating`, `Updated`
+- `Saving`, `Saved`
+- `Deleting`, `Deleted`
+- `Restoring`, `Restored`
+
+Use `muted()` / `is_muted()` to suppress model events (for example during seeding).
+
+## All 10 Relationship Types & Eager Loading
+
+Karu exports all 10 relationship descriptors in `karu.model`:
+
+1. `BelongsTo`
+2. `HasOne`
+3. `HasMany`
+4. `BelongsToMany`
+5. `HasOneOfMany`
+6. `HasOneThrough`
+7. `HasManyThrough`
+8. `MorphTo`
+9. `MorphMany`
+10. `MorphToMany`
+
+Register polymorphic type aliases on `Options(morphs={"post": Post, "video": Video})` or via `registrar.morphs(...)`.
+
+Eager loading and relation helpers:
+
+- Load: `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, `resolve_relation`.
+- Many-to-many / write helpers: `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, `update_join_row`.
+
+## Pagination (`karu.pagination`)
+
+`karu.pagination` exports:
+
+- `Paginator` (offset pagination with total count)
+- `SimplePaginator` (offset pagination without `COUNT(*)`)
+- `CursorPaginator` and `Cursor` (keyset pagination)
+- `ScrollMetadata` (used with Inertia `scroll()` props)
+- Query helpers: `paginate_query`, `simple_paginate_query`, `cursor_paginate_query`
+
+## Factories (`karu.factory`)
+
+`Factory` (optional `karu[testing]` extra for Faker) builds and persists test models with deterministic sequences/states:
+
+```python
+from karu.factory import Factory
+
+user_factory = Factory(User, lambda f: {"name": f.name(), "email": f.unique().email()})
+user = await user_factory.create()
+```
+
+## Seeders (`karu.seed`)
+
+Define seeders with `Seeder`, `FunctionSeeder`, or `@seeder`, register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:
+
+- `db:seed [--force] [--seeder=<name> | --class=<name>] [--mute-events]`
+
+## Testing with `RefreshDatabase`
+
+Wrap database tests in `RefreshDatabase` (from `karu.testing` or `client.refresh_database(seed=False, statement_savepoints=True)`): it runs migrations once, optionally seeds once via `seed_once()`, strips replicas, opens a primary transaction with savepoints, and rolls it back at teardown. See [Testing](testing.md) for full details.

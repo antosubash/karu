@@ -1,0 +1,108 @@
+# HTTP and Routing
+
+## Requests and Responses (`karu.web`)
+
+Handlers have the async signature `async def handler(r: Request) -> Response`.
+
+Response builders exported by `karu.web`:
+
+- `text(content, *, status=200, headers=None)`
+- `html(content, *, status=200, headers=None)`
+- `json(data, *, status=200, headers=None)`
+- `created(data=None, *, location=None, headers=None)`
+- `no_content(*, headers=None)`
+- `file(path, *, media_type=None, headers=None)`
+- `download(path, filename=None, *, media_type=None, headers=None)`
+- `redirect(url, *, status=302, headers=None)` / `redirect_route(...)` / `back(...)`
+- `is_safe_redirect(target, *, allowed_host=None, allowed_scheme=None)`
+- `stream(...)` / `json_stream(...)`
+- `event_stream(gen, *, status=200, headers=None)` with `SSEEvent(data="", event=None, id=None, retry=None, comment=None)` (sets `Cache-Control: no-cache` and `X-Accel-Buffering: no`)
+
+Error helpers:
+
+- `abort(status, detail=None)` / `abortf(status, fmt, *args)` / `fail(exc)`
+- `Errors` and `render_error` customize error rendering.
+
+Per-route body/upload limits use `Limits`:
+
+```python
+from karu.web import Limits
+
+upload_limits = Limits(body=1024 * 1024, uploads=20 * 1024 * 1024, max_files=10, max_fields=100)
+```
+
+`karu.web` also exports `ASGIReceive`, `ASGISend`, `BoundedReceive`, `InputTransform`, `Kernel`, `LifecycleHook`, `Proxies`, `Request`, `Response`, `StreamFactory`, `FORWARDED_HEADERS`, `SECRET_HEADERS`, `ip_network`, `parse_proxies`, and `scrub_headers`.
+
+> **Note:** HTTP errors (`HttpError`, `NotFoundError`, etc.) live in `karu._internal.errors`; prefer `abort()` / `abortf()` in handlers.
+
+## Routing (`karu.routing`)
+
+Register routes on `Router` inside your `web`, `api`, or `bare` route hooks:
+
+```python
+from karu.routing import Router
+from karu.web import Limits, Request, Response, json
+
+
+def api_routes(r: Router) -> None:
+    v1 = r.prefix("/v1").name("api.v1.")
+
+    v1.get("/health", lambda req: _ok()).name("health")
+    v1.post("/uploads", upload_handler).limits(Limits(uploads=10 * 1024 * 1024))
+    v1.resource("posts", PostsController, only=["index", "show", "store", "update", "destroy"])
+    v1.singleton("profile", ProfileController, except_=["destroy"])
+```
+
+Key `Router` methods:
+
+- **HTTP verbs:** `match(methods, uri, handler)`, `get`, `post`, `put`, `patch`, `delete`, `options`, `any`.
+- **Shortcuts:** `redirect(uri, target, status=302)`, `permanent_redirect(uri, target)`, `view(uri, template, data=None)`, `inertia(uri, component, props=None)`, `fallback(handler)`.
+- **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)`.
+- **Resources:** `resource(name, target, *, only=None, except_=None, middleware=None, parameter=None)` and `singleton(...)`.
+- **Inspection & validation:** `routes()`, `compile(health_path="/up")`, plus helpers `register_resource`, `register_singleton`, `compile_router`, `validate_routes`, `singularize`.
+
+## URL Generation and Signed URLs (`karu.urls`)
+
+Access the per-app `Generator` via `app.urls()` (or `r.url_for` / `app.url_for`):
+
+- `urls.has(name) -> bool`
+- `urls.to(path, query=None) -> str`
+- `urls.route(name, *params, **named_params) -> str`
+- `urls.signed_route(name, *params, **named_params) -> str`
+- `urls.temporary_signed_route(name, lifetime, *params, **named_params) -> str`
+- `urls.temporary_signed_route_until(name, expires, *params, **named_params) -> str`
+- `urls.temporary_signed_url(path, lifetime, query=None) -> str`
+- `urls.temporary_signed_url_until(path, expires, query=None) -> str`
+- `urls.verify(raw_path, raw_query, *, ignore=())` / `urls.verify_request(request, *, ignore=())`
+
+Low-level helpers exported by `karu.urls`: `EXPIRES_PARAM`, `SIGNATURE_PARAM`, `SIGNED_URL_DOMAIN`, `RouteResolver`, `canonical_message`, `sign_bytes`, `verify`.
+
+Protect signed routes with `karu.middleware.ValidateSignature`.
+
+## Cookies (`karu.cookie`)
+
+`karu.cookie` provides immutable cookie builders and encryption helpers:
+
+- Builders: `new(...)`, `session(...)`, `forever(...)` (`FOREVER_MAX_AGE`), `forget(...)`, `Cookie`, `SameSite`.
+- Crypto: `encrypt(...)`, `decrypt(...)`.
+
+## Middleware (`karu.middleware`)
+
+Middleware follows `async def handle(r: Request, next: Next) -> Response` (classes with `handle` or callables wrapped with `middleware_func`).
+
+Default global stack configured during `App` boot:
+
+1. `TrustHosts(app_url=cfg.app.url, env=cfg.app.env)`
+2. `HandleCORS` (from `options.cors` or `cfg.cors`)
+3. `SecurityHeaders()`
+4. `SpoofMethods()` (`ALLOWED_SPOOF_METHODS`)
+5. `TrimStrings()` (`DEFAULT_TRIM_EXCEPT`)
+6. `ConvertEmptyStrings()`
+
+Other exports in `karu.middleware`:
+
+- `CacheHeaders`
+- `ValidateSignature`
+- `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `compose`, `middleware_func`, `PEEK_LIMIT`
+
+Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).

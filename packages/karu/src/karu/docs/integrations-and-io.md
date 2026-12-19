@@ -1,0 +1,114 @@
+# Integrations and I/O
+
+## Storage (`karu.storage`)
+
+Access disks through `app.storage()` (`StorageManager`): `register(name, disk, default=False)`, `has(name)`, `names()`, `disk(name=None)`, `fake(name=None)`.
+
+### Local Disk (`LocalDisk`)
+
+Strictly confined to `root` using `dir_fd` + `O_NOFOLLOW` to prevent symlink escapes and path traversal:
+
+```python
+from karu.storage import LocalDisk, mount_storage_routes
+
+disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
+```
+
+Use `mount_storage_routes()` or `disk_file()` / `disk_download()` to serve files safely. Every streamed file response sets:
+
+- `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
+- `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
+- Sanitized `Content-Disposition` via `safe_content_disposition()`.
+
+### S3 Disk (`S3Disk`)
+
+Install `karu[storage]` (`obstore`) for AWS S3, RustFS, Cloudflare R2, or MinIO:
+
+```python
+from karu.storage import S3Config, S3Disk
+
+s3 = S3Disk(
+    S3Config(
+        bucket="uploads",
+        endpoint="http://127.0.0.1:9000",
+        region="us-east-1",
+        access_key_id="...",
+        secret_access_key=...,
+        allow_http=True,
+    )
+)
+```
+
+`S3Disk` imports `obstore` lazily so bare installs never require it.
+
+### Signed Requests & Helpers
+
+`karu.storage` also exports `MemoryDisk`, `Disk`, `Metadata`, `SignedRequest`, `VerifiedStorageSignature`, `STORAGE_URL_DOMAIN`, `DEFAULT_MAX_UPLOAD_BYTES`, `guess_content_type`, `normalize_prefix`, `normalize_storage_path`, and errors `StorageError`, `StorageForbiddenError`, `FileNotFoundOnDiskError`, `InvalidSignatureError`, `PathTraversalError`.
+
+## HTTP Client (`karu.httpclient`)
+
+Async `httpx`-backed fluent client (`app.http()` or module-level facade functions):
+
+```python
+from karu import httpclient
+
+resp = await (
+    httpclient.base_url("https://api.example.com")
+    .with_token("secret")
+    .timeout(10.0)
+    .retry(3)
+    .get_json("/v1/status")
+)
+```
+
+Exports:
+
+- Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
+- Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
+- Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
+
+## Subprocess Execution (`karu.process`)
+
+Fluent async subprocess wrapper with timeouts and process-group cleanup (`PendingProcess`, `RunningProcess`, `Result`):
+
+```python
+from karu import process
+
+result = await process.timeout(15.0).path("/srv/app").run(["git", "rev-parse", "HEAD"])
+```
+
+Top-level helpers in `karu.process`:
+
+- Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`.
+- Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`.
+- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Result`, `ProcessError`, `ProcessTimeoutError`.
+
+## Mail (`karu.mail`)
+
+Access the per-app `Mailer` via `app.mail()`. Build messages with `Email` or `Mailable`:
+
+```python
+from karu.mail import Email
+
+await app.mail().send(
+    Email()
+    .to("alice@example.com")
+    .subject("Welcome")
+    .text("Thanks for signing up.")
+)
+```
+
+Transports exported by `karu.mail`:
+
+- `LogTransport` (default; `MAIL_MAILER=log`)
+- `DiscardTransport`
+- `MemoryTransport`
+- `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`)
+- `ResendTransport` (`RESEND_API_KEY`)
+
+Queued mail & auth bridge:
+
+- `PendingMail.queue()` / `Mailer.queue()` dispatches `SendMailJob` onto the app's queue.
+- `make_password_reset_sender(mailer, subject="Reset Password", template=None)` plugs into `PasswordBroker.on_send_reset`.
+- `make_verification_sender(mailer, ...)` plugs into email verification flows.
+- Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.

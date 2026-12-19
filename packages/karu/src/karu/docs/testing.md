@@ -1,0 +1,65 @@
+# Testing
+
+`karu.testing` provides zero-global-state test clients, database rollback isolation, Inertia assertions, 6 subsystem fakes, and reusable driver contract suites.
+
+## 3-Tier HTTP Testing
+
+1. **Tier 1 — `TestClient` (in-process ASGI + lifespan):** enters `App` lifespan explicitly, manages cookies with clock-aware expiry, controls time (`travel()`, `freeze_time()`), seeds/rolls back DB, runs commands, and installs fakes.
+
+```python
+from karu import App, Options
+from karu.testing import TestClient
+
+
+async def test_health() -> None:
+    app = App(Options())
+    async with TestClient(app) as client:
+        res = await client.get("/up")
+        res.assert_ok()
+```
+
+2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text()`, `header(name)`). Pair with `run_lifespan` for low-level streaming/header/lifespan assertions.
+3. **Tier 3 — Live server (real TCP socket):** `v0.1.0` does not ship a built-in `live_server` fixture in `karu.testing`. For browser/E2E or socket-level tests, run `App(options)` under `uvicorn.Server` on an ephemeral `127.0.0.1` port inside a pytest fixture and hit it with `httpx.AsyncClient` or Playwright.
+
+## `TestClient` Helpers & `TestResponse` Assertions
+
+`TestClient` helpers:
+
+- HTTP: `request`, `get`, `post`, `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)`.
+- Lifecycle & time: `travel(delta_or_dt)`, `freeze_time(dt=None)`, `wait_background(timeout=None)`, `scope(with_finish=True)`, `get_route(name, *params, **named)`.
+- DB & CLI: `refresh_database(seed=False, statement_savepoints=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester` producing `CommandResult`).
+- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `lottery(sequence)`.
+
+`TestResponse` assertions:
+
+- Status & headers: `assert_status`, `assert_ok`, `assert_created`, `assert_no_content`, `assert_not_found`, `assert_forbidden`, `assert_unauthorized`, `assert_redirect`, `assert_header`, `assert_cookie`.
+- Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json`, `assert_json_path`, `assert_json_count`.
+- Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors`, `assert_session_has`, **`assert_inertia(component=None)`**.
+
+> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`.
+
+## `RefreshDatabase`
+
+Use `async with client.refresh_database(seed=False, statement_savepoints=True):` or `RefreshDatabase(app_or_db, ...)`. On first entry it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit.
+
+## All 6 Built-In Fakes
+
+| Fake | `TestClient` Helper | Key Assertion Methods |
+| --- | --- | --- |
+| `EventFake` | `client.fake_events(except_=())` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
+| `QueueFake` | `client.fake_queue()` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times` |
+| `StorageFake` | `client.fake_disk(name="local")` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
+| `HttpFake` | `client.fake_http()` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
+| `ProcessFake` | `client.fake_process()` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
+| `MailFake` | `client.fake_mail()` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to` |
+
+For upload tests, `karu.testing` also exports `fake_file` and `fake_image`.
+
+## Contract Suites (`karu.testing.contracts`)
+
+Reusable backend-agnostic contract suites verify driver and fake parity across SQLite, PostgreSQL, local/memory/S3 storage, and models:
+
+- DB core & query: `contract_crud_and_query_builder`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`.
+- Schema & migrations: `contract_schema_and_migrations`, `contract_postgres_concurrent_index`.
+- Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`.
+- Storage: `contract_disk_operations`.

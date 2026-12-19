@@ -1,0 +1,117 @@
+# Database and Migrations
+
+Database features require `karu[sqlite]` or `karu[postgres]` (both include `sqlalchemy[asyncio]` and `alembic`). Karu uses **SQLAlchemy Core** and local Alembic `Operations` — never SQLAlchemy ORM or global `alembic.op`.
+
+## Opening a Database (`karu.db`)
+
+Configure `DatabaseConfig` via `DB_URL` / `DB_READ_URLS` / `DB_STICKY` or construct a `DB` explicitly:
+
+```python
+from karu.config import DatabaseConfig
+from karu.db import open_db
+
+db = open_db(DatabaseConfig())  # defaults to sqlite+aiosqlite:///storage/karu.db
+```
+
+On an `App`, pass `Options(db=db)` (or let `app.db()` open it lazily from `cfg.database`).
+
+Key top-level helpers in `karu.db`:
+
+- Query entrypoints: `table(name)`, `select`, `select_first`, `select_one`, `scalar`, `cursor`, `exec`, `values`, `raw`.
+- Transactions: `transaction()`, `in_transaction()`, `observe_transaction(...)`, `TransactionScope`, `TransactionObserver`, `BaseTransactionObserver`.
+- Replicas & dialects: `writer()`, `get_dialect`, `PostgresDialect`, `SQLiteDialect`, `Dialect`, `DialectCapabilityError`, `normalize_db_url`, `is_sqlite_memory`, `is_connection_lost`.
+- Types & errors: `JSON`, `Vector`, `RawExpr`, `ExecResult`, `QueryEvent`, `QueryListener`, `PasswordProvider`, `TableRegistry`, `DBError`, `ConnectionLostError`, `ForeignKeyViolationError`, `InvalidIdentifierError`, `MultipleRowsError`, `NotFoundError`, `NotNullViolationError`, `TransactionConcurrencyError`, `UniqueViolationError`, `translate_db_error`, `validate_identifier`.
+
+## Query Builder (`db.Query`)
+
+`Query` is immutable — every chained method returns a new query:
+
+```python
+from karu import db
+
+rows = await (
+    db.table("posts")
+    .select("id", "title", "published_at")
+    .where("status", "published")
+    .where_not_null("published_at")
+    .where_contains_if("title", search)
+    .order_by("published_at", "desc")
+    .limit(20)
+    .get()
+)
+```
+
+Available clauses and reads:
+
+- Select / joins / unions: `select`, `add_select`, `distinct`, `join`, `left_join`, `right_join`, `union`, `union_all`.
+- Filters: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_not_exists`, `where_json`, `where_date`, `where_raw`, `when`.
+- Ordering / grouping / locking: `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
+- Execution: `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk(size, fn)`, `cursor()`, `to_select(...)`.
+
+## Transactions & Sticky Replicas
+
+- `async with db.transaction() as tx:` opens a transaction (nested calls use savepoints).
+- When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query or use `db.writer()` to force the primary explicitly.
+- Raw SQL uses bound parameters through `raw(sql, params)`. Identifiers passed to query builders are checked with `validate_identifier()`.
+
+## Schema Builder (`karu.schema`)
+
+Define portable DDL with `Schema` (or the `schema` helper) and `Blueprint`:
+
+```python
+from karu.schema import Blueprint, Schema
+
+
+async def up(s: Schema) -> None:
+    def define(t: Blueprint) -> None:
+        t.id()
+        t.string("title", 200)
+        t.text("body")
+        t.foreign_id("author_id")
+        t.foreign("author_id", "users", on_delete="cascade")
+        t.timestamps_tz()
+        t.soft_deletes_tz()
+        t.index(["author_id", "created_at"])
+
+    await s.create("posts", define)
+```
+
+`Blueprint` column and constraint helpers:
+
+- Keys & integers: `id`, `uuid`, `ulid`, `integer`, `big_integer`, `small_integer`, `foreign_id`.
+- Text & numbers: `string(name, length=255)`, `text`, `boolean`, `float_`, `decimal(name, precision=10, scale=2)`.
+- Dates: `date`, `datetime`, `timestamp`, `timestamp_tz`, `timestamps`, `timestamps_tz`, `soft_deletes`, `soft_deletes_tz`.
+- Structured & binary: `json`, `jsonb`, `binary`, `vector(name, dimensions)`.
+- Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_foreign`.
+
+On SQLite, schema alterations use Alembic `batch_alter_table` rebuilds so dropping/renaming columns and adding constraints work cleanly.
+
+Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`.
+
+## Forward-Only Migrations (`karu.migrate`)
+
+Karu migrations are **forward-only** (`Migration` defines `name` and `up(schema)`; there is no `down()`). Register migrations on `Options(migrations=[...])` or via `registrar.migrations(...)`.
+
+```python
+from karu.migrate import Migration
+from karu.schema import Blueprint, Schema
+
+
+class CreatePosts:
+    name = "m20260101_create_posts"
+
+    async def up(self, s: Schema) -> None:
+        await s.create("posts", lambda t: (t.id(), t.string("title"), t.timestamps_tz()))
+```
+
+Console commands (registered when `sqlalchemy` is installed):
+
+| Command | Flags / Args | Purpose |
+| --- | --- | --- |
+| `migrate` | — | Run pending database migrations |
+| `migrate:status` | — | Show the status of each migration |
+| `migrate:fresh` | `--force` | Drop all tables and re-run all migrations |
+| `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration file |
+| `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or file |
+
+Run them via your app's `Console` runner (`app.commands` includes them automatically when `sqlalchemy` is installed).

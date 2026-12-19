@@ -1,0 +1,290 @@
+"""Immutable SQLAlchemy Core query builder for Karu."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+import sqlalchemy as sa
+
+from karu.db.dialect import validate_identifier
+from karu.db.errors import MultipleRowsError, NotFoundError
+from karu.db.query_clauses import (
+    JoinClause,
+    OrderClause,
+    WhereClause,
+    build_select_stmt,
+    col_ref,
+    validate_operator,
+)
+from karu.db.query_write import QueryWriteMixin, exec_chunk
+from karu.db.types import RawExpr, raw
+
+__all__ = ["Query"]
+
+_SENTINEL: Any = object()
+
+
+@dataclass(frozen=True, slots=True)
+class Query(QueryWriteMixin):
+    """Immutable query builder producing a new Query instance on every chained call."""
+
+    db: Any
+    table_name: str
+    columns: tuple[str | RawExpr, ...] = ()
+    _distinct: bool = False
+    joins: tuple[JoinClause, ...] = ()
+    wheres: tuple[WhereClause, ...] = ()
+    _group_by: tuple[str, ...] = ()
+    havings: tuple[tuple[str, str, Any], ...] = ()
+    orders: tuple[OrderClause, ...] = ()
+    _limit: int | None = None
+    _offset: int | None = None
+    _for_update: bool = False
+    _force_writer: bool = False
+    unions: tuple[tuple[Query, bool], ...] = ()
+
+    def __post_init__(self) -> None:
+        validate_identifier(self.table_name)
+
+    def _add_where(self, boolean: str, kind: str, *args: Any) -> Query:
+        return replace(self, wheres=(*self.wheres, WhereClause(boolean, kind, args)))
+
+    def select(self, *cols: str | RawExpr) -> Query:
+        for c in cols:
+            if isinstance(c, str) and c != "*" and not c.endswith(".*"):
+                validate_identifier(c)
+        return replace(self, columns=tuple(cols))
+
+    def add_select(self, *cols: str | RawExpr) -> Query:
+        for c in cols:
+            if isinstance(c, str) and c != "*" and not c.endswith(".*"):
+                validate_identifier(c)
+        return replace(self, columns=(*self.columns, *cols))
+
+    def distinct(self) -> Query:
+        return replace(self, _distinct=True)
+
+    def _build_where(self, boolean: str, col: str | RawExpr, op_or_val: Any, val: Any) -> Query:
+        if isinstance(col, RawExpr):
+            return self._add_where(boolean, "raw", col)
+        validate_identifier(col)
+        if val is _SENTINEL:
+            return self._add_where(boolean, "cmp", col, "=", op_or_val)
+        return self._add_where(boolean, "cmp", col, validate_operator(str(op_or_val)), val)
+
+    def where(self, col: str | RawExpr, op_or_val: Any = _SENTINEL, val: Any = _SENTINEL) -> Query:
+        return self._build_where("and", col, op_or_val, val)
+
+    def or_where(
+        self, col: str | RawExpr, op_or_val: Any = _SENTINEL, val: Any = _SENTINEL
+    ) -> Query:
+        return self._build_where("or", col, op_or_val, val)
+
+    def where_eq_if(self, col: str, val: Any) -> Query:
+        return self if val is None else self.where(col, val)
+
+    def where_contains(self, col: str, needle: str) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "contains", col, needle)
+
+    def where_contains_if(self, col: str, needle: str | None) -> Query:
+        if not needle:
+            return self
+        return self.where_contains(col, needle)
+
+    def where_in(self, col: str, vals: Sequence[Any]) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "in", col, tuple(vals), False)
+
+    def where_not_in(self, col: str, vals: Sequence[Any]) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "in", col, tuple(vals), True)
+
+    def where_null(self, col: str) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "null", col)
+
+    def where_not_null(self, col: str) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "not_null", col)
+
+    def where_between(self, col: str, low: Any, high: Any) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "between", col, low, high)
+
+    def where_exists(self, subquery: Query) -> Query:
+        return self._add_where("and", "exists", subquery, False)
+
+    def where_not_exists(self, subquery: Query) -> Query:
+        return self._add_where("and", "exists", subquery, True)
+
+    def where_json(self, col: str, path: str, value: Any) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "json", col, path, value)
+
+    def where_date(self, col: str, value: Any) -> Query:
+        validate_identifier(col)
+        return self._add_where("and", "date", col, value)
+
+    def where_raw(self, sql: str, params: dict[str, Any] | None = None) -> Query:
+        return self._add_where("and", "raw", raw(sql, params))
+
+    def when(self, cond: Any, fn: Callable[[Query], Query]) -> Query:
+        return fn(self) if cond else self
+
+    def _add_join(self, join_type: str, table: str, left: str, op: str, right: str) -> Query:
+        validate_identifier(table)
+        validate_identifier(left)
+        validate_identifier(right)
+        clause = JoinClause(join_type, table, left, validate_operator(op), right)
+        return replace(self, joins=(*self.joins, clause))
+
+    def join(self, table: str, left: str, op: str, right: str) -> Query:
+        return self._add_join("inner", table, left, op, right)
+
+    def left_join(self, table: str, left: str, op: str, right: str) -> Query:
+        return self._add_join("left", table, left, op, right)
+
+    def right_join(self, table: str, left: str, op: str, right: str) -> Query:
+        return self._add_join("right", table, left, op, right)
+
+    def union(self, other: Query) -> Query:
+        return replace(self, unions=(*self.unions, (other, False)))
+
+    def union_all(self, other: Query) -> Query:
+        return replace(self, unions=(*self.unions, (other, True)))
+
+    def order_by(self, col: str | RawExpr, direction: str = "asc") -> Query:
+        if isinstance(col, str):
+            validate_identifier(col)
+        norm = direction.strip().lower()
+        if norm not in ("asc", "desc"):
+            raise ValueError(f"Invalid sort direction: {direction!r}")
+        return replace(self, orders=(*self.orders, OrderClause(col, norm)))
+
+    def latest(self, col: str = "created_at") -> Query:
+        return self.order_by(col, "desc")
+
+    def oldest(self, col: str = "created_at") -> Query:
+        return self.order_by(col, "asc")
+
+    def group_by(self, *cols: str) -> Query:
+        for c in cols:
+            validate_identifier(c)
+        return replace(self, _group_by=(*self._group_by, *cols))
+
+    def having(self, col: str, op: str, val: Any) -> Query:
+        validate_identifier(col)
+        return replace(self, havings=(*self.havings, (col, validate_operator(op), val)))
+
+    def limit(self, n: int) -> Query:
+        return replace(self, _limit=n)
+
+    def without_limit(self) -> Query:
+        return replace(self, _limit=None)
+
+    def offset(self, n: int) -> Query:
+        return replace(self, _offset=n)
+
+    def lock_for_update(self) -> Query:
+        return replace(self, _for_update=True)
+
+    def use_writer(self) -> Query:
+        return replace(self, _force_writer=True)
+
+    def to_select(self, *, override_select: tuple[Any, ...] | None = None) -> Any:
+        return build_select_stmt(
+            registry=self.db.registry,
+            dialect=self.db.dialect,
+            table_name=self.table_name,
+            columns=self.columns,
+            distinct=self._distinct,
+            joins=self.joins,
+            wheres=self.wheres,
+            group_by=self._group_by,
+            havings=self.havings,
+            orders=self.orders,
+            limit=self._limit,
+            offset=self._offset,
+            for_update=self._for_update,
+            unions=self.unions,
+            override_select=override_select,
+        )
+
+    async def get(self) -> list[dict[str, Any]]:
+        stmt = self.to_select()
+
+        async def _run(conn: Any) -> list[dict[str, Any]]:
+            res = await conn.execute(stmt)
+            return [dict(r) for r in res.mappings().all()]
+
+        return await self.db._run_read(_run, sql_hint=str(stmt), force_writer=self._force_writer)
+
+    async def first(self) -> dict[str, Any] | None:
+        rows = await self.limit(1).get()
+        return rows[0] if rows else None
+
+    async def sole(self) -> dict[str, Any]:
+        rows = await self.limit(2).get()
+        if not rows:
+            raise NotFoundError(f"No row found in table {self.table_name!r}.")
+        if len(rows) > 1:
+            raise MultipleRowsError(f"Expected 1 row in table {self.table_name!r}, found multiple.")
+        return rows[0]
+
+    async def value(self, col: str) -> Any:
+        validate_identifier(col)
+        row = await self.select(col).first()
+        return None if row is None else row.get(col.split(".")[-1])
+
+    async def pluck(self, col: str) -> list[Any]:
+        validate_identifier(col)
+        key = col.split(".")[-1]
+        return [row.get(key) for row in await self.select(col).get()]
+
+    async def exists(self) -> bool:
+        return (await self.select(raw("1")).first()) is not None
+
+    async def _aggregate(self, expr: Any) -> Any:
+        stmt = replace(self, _limit=None, _offset=None).to_select(override_select=(expr,))
+
+        async def _run(conn: Any) -> Any:
+            return (await conn.execute(stmt)).scalar_one_or_none()
+
+        return await self.db._run_read(_run, sql_hint=str(stmt), force_writer=self._force_writer)
+
+    async def count(self, col: str = "*") -> int:
+        if col == "*":
+            return int(await self._aggregate(sa.func.count()) or 0)
+        validate_identifier(col)
+        c = col_ref(self.db.registry, self.table_name, col)
+        return int(await self._aggregate(sa.func.count(c)) or 0)
+
+    async def sum(self, col: str) -> Any:
+        validate_identifier(col)
+        return await self._aggregate(sa.func.sum(col_ref(self.db.registry, self.table_name, col)))
+
+    async def avg(self, col: str) -> Any:
+        validate_identifier(col)
+        return await self._aggregate(sa.func.avg(col_ref(self.db.registry, self.table_name, col)))
+
+    async def min(self, col: str) -> Any:
+        validate_identifier(col)
+        return await self._aggregate(sa.func.min(col_ref(self.db.registry, self.table_name, col)))
+
+    async def max(self, col: str) -> Any:
+        validate_identifier(col)
+        return await self._aggregate(sa.func.max(col_ref(self.db.registry, self.table_name, col)))
+
+    async def chunk(
+        self, size: int, fn: Callable[[list[dict[str, Any]]], Awaitable[Any] | Any]
+    ) -> None:
+        await exec_chunk(self, size, fn)
+
+    @contextlib.asynccontextmanager
+    async def cursor(self) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
+        async with self.db.cursor(self.to_select(), force_writer=self._force_writer) as it:
+            yield it

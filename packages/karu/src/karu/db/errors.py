@@ -1,0 +1,159 @@
+"""Database exception hierarchy, disconnect detection, and error translation."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.exc import DBAPIError
+
+from karu._internal.errors import KaruError
+
+__all__ = [
+    "ConnectionLostError",
+    "DBError",
+    "DialectCapabilityError",
+    "ForeignKeyViolationError",
+    "InvalidIdentifierError",
+    "MultipleRowsError",
+    "NotFoundError",
+    "NotNullViolationError",
+    "TransactionConcurrencyError",
+    "UniqueViolationError",
+    "is_connection_lost",
+    "translate_db_error",
+]
+
+_PG_CONNECTION_LOST_SQLSTATES: frozenset[str] = frozenset(
+    {"08000", "08003", "08006", "57P01", "57P02", "57P03"}
+)
+
+_DISCONNECT_SUBSTRINGS: tuple[str, ...] = (
+    "connection is closed",
+    "server closed the connection",
+    "consuming input failed",
+    "broken pipe",
+    "eof detected",
+    "connection reset by peer",
+    "terminating connection",
+)
+
+
+class DBError(KaruError):
+    """Base exception for all Karu database errors."""
+
+    status_code: int = 500
+
+
+class NotFoundError(DBError):
+    """Raised when a query expecting a single row finds zero rows."""
+
+    status_code: int = 404
+
+
+class MultipleRowsError(DBError):
+    """Raised when a query expecting a single row finds more than one row."""
+
+
+class UniqueViolationError(DBError):
+    """Raised when a unique or primary key constraint is violated."""
+
+    status_code: int = 409
+
+
+class ForeignKeyViolationError(DBError):
+    """Raised when a foreign key constraint is violated."""
+
+
+class NotNullViolationError(DBError):
+    """Raised when a NOT NULL constraint is violated."""
+
+
+class ConnectionLostError(DBError):
+    """Raised when the database connection is lost or invalidated."""
+
+
+class TransactionConcurrencyError(DBError):
+    """Raised when concurrent operations attempt to share one active transaction."""
+
+
+class DialectCapabilityError(DBError):
+    """Raised when a requested URL scheme or feature is unsupported by the dialect."""
+
+
+class InvalidIdentifierError(DBError):
+    """Raised when an SQL identifier fails validation."""
+
+
+def _extract_orig(exc: BaseException) -> BaseException | None:
+    orig = getattr(exc, "orig", None)
+    if isinstance(orig, BaseException):
+        return orig
+    cause = exc.__cause__
+    if isinstance(cause, BaseException):
+        return cause
+    return None
+
+
+def _extract_sqlstate(exc: BaseException) -> str | None:
+    for candidate in (exc, _extract_orig(exc)):
+        if candidate is None:
+            continue
+        state = getattr(candidate, "sqlstate", None) or getattr(candidate, "pgcode", None)
+        if isinstance(state, str) and state:
+            return state
+    return None
+
+
+def _message_of(exc: BaseException) -> str:
+    parts = [str(exc)]
+    orig = _extract_orig(exc)
+    if orig is not None:
+        parts.append(str(orig))
+    return " ".join(parts).lower()
+
+
+def is_connection_lost(exc: BaseException) -> bool:
+    """Return True if exc indicates a dropped, closed, or invalidated DB connection."""
+    if isinstance(exc, (ConnectionLostError, ConnectionResetError, BrokenPipeError)):
+        return True
+    orig = _extract_orig(exc)
+    if isinstance(orig, (ConnectionResetError, BrokenPipeError)):
+        return True
+    if isinstance(exc, DBAPIError) and exc.connection_invalidated is True:
+        return True
+    sqlstate = _extract_sqlstate(exc)
+    if sqlstate in _PG_CONNECTION_LOST_SQLSTATES:
+        return True
+    msg = _message_of(exc)
+    return any(marker in msg for marker in _DISCONNECT_SUBSTRINGS)
+
+
+def _translate_constraint(exc: BaseException, dialect: str, msg: str) -> DBError | None:
+    if dialect == "postgresql":
+        sqlstate = _extract_sqlstate(exc)
+        if sqlstate == "23505":
+            return UniqueViolationError(str(exc))
+        if sqlstate == "23503":
+            return ForeignKeyViolationError(str(exc))
+        if sqlstate == "23502":
+            return NotNullViolationError(str(exc))
+    if "unique constraint failed" in msg:
+        return UniqueViolationError(str(exc))
+    if "foreign key constraint failed" in msg:
+        return ForeignKeyViolationError(str(exc))
+    if "not null constraint failed" in msg:
+        return NotNullViolationError(str(exc))
+    return None
+
+
+def translate_db_error(exc: BaseException, dialect: str) -> DBError:
+    """Map a driver or SQLAlchemy exception to a typed DBError subclass."""
+    if isinstance(exc, DBError):
+        return exc
+    msg = _message_of(exc)
+    mapped: Any = _translate_constraint(exc, dialect, msg)
+    if mapped is not None:
+        return mapped
+    if is_connection_lost(exc):
+        return ConnectionLostError(str(exc))
+    return DBError(str(exc))

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from karu.web.request import Request
-from karu.web.response import Response
+if TYPE_CHECKING:
+    from karu.web.request import Request
+    from karu.web.response import Response
 
 type Next = Callable[[Request], Awaitable[Response]]
 type MiddlewareFn = Callable[[Request, Next], Awaitable[Response]]

@@ -1,0 +1,15 @@
+"""Application bootstrap builder for the Karu starter app."""
+
+from __future__ import annotations
+
+from app import routes
+from karu import Options, Routes
+from karu.config import Env
+
+
+def create_options(env: Env | None = None) -> Options:
+    """Construct Options for the starter app without mutating os.environ."""
+    return Options(
+        env=env,
+        routes=Routes(web=routes.web, api=routes.api),
+    )

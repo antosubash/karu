@@ -1,0 +1,212 @@
+"""Built-in Karu console commands (help, list, info, key:generate, route:list, serve)."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import uvicorn
+
+from karu import __version__
+from karu.console.command import Command, ConsoleContext
+from karu.crypt.encrypter import generate_key
+
+__all__ = [
+    "HelpCommand",
+    "InfoCommand",
+    "KeyGenerateCommand",
+    "ListCommand",
+    "RouteListCommand",
+    "ServeCommand",
+    "default_commands",
+    "write_env_key",
+]
+
+_APP_KEY_LINE_RE = re.compile(r"^APP_KEY=.*$", re.MULTILINE)
+
+
+def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
+    prefix = f"{flag}="
+    for idx, arg in enumerate(args):
+        if arg == flag and idx + 1 < len(args):
+            return args[idx + 1]
+        if arg.startswith(prefix):
+            return arg[len(prefix) :]
+    return None
+
+
+def write_env_key(env_path: Path, key: str) -> None:
+    """Set or append APP_KEY in env_path safely without mutating os.environ."""
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    line = f"APP_KEY={key}"
+    if env_path.is_file():
+        content = env_path.read_text(encoding="utf-8")
+        if _APP_KEY_LINE_RE.search(content):
+            updated = _APP_KEY_LINE_RE.sub(lambda _: line, content, count=1)
+        else:
+            sep = "" if not content or content.endswith("\n") else "\n"
+            updated = f"{content}{sep}{line}\n"
+        env_path.write_text(updated, encoding="utf-8")
+        return
+
+    fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(f"{line}\n")
+
+
+class HelpCommand:
+    """Display usage summary for all commands or a specific named command."""
+
+    name = "help"
+    description = "Show available commands or help for a specific command."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        if c.args:
+            target = c.args[0]
+            cmd = c.commands.get(target)
+            if cmd is None:
+                c.error(f"Unknown command: {target}")
+                return 1
+            c.echo(f"{cmd.name} — {cmd.description}")
+            return 0
+        c.echo(f"Karu {__version__}")
+        rows = [(cmd.name, cmd.description) for _, cmd in sorted(c.commands.items())]
+        c.table(("Command", "Description"), rows, title="Available Commands")
+        return 0
+
+
+class ListCommand:
+    """List all registered console commands."""
+
+    name = "list"
+    description = "List all registered commands."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        rows = [(cmd.name, cmd.description) for _, cmd in sorted(c.commands.items())]
+        c.table(("Command", "Description"), rows, title="Commands")
+        return 0
+
+
+class InfoCommand:
+    """Display framework and application summary metadata."""
+
+    name = "info"
+    description = "Display framework and application information."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        c.echo(f"karu {__version__}")
+        if c.app is None:
+            return 0
+        cfg = c.app.config
+        rows = [
+            ("App Name", str(cfg.app.name)),
+            ("Environment", str(cfg.app.env)),
+            ("Debug", str(cfg.app.debug)),
+            ("URL", str(cfg.app.url)),
+            ("Routes", str(len(c.app.route_entries()))),
+        ]
+        c.table(("Setting", "Value"), rows, title="Application Info")
+        return 0
+
+
+class KeyGenerateCommand:
+    """Generate a new 256-bit base64 APP_KEY and print or persist it in .env."""
+
+    name = "key:generate"
+    description = "Generate a new 256-bit base64 APP_KEY."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        key = generate_key()
+        if c.options.get("show") or "--show" in c.args:
+            c.echo(key)
+            return 0
+        env_file_arg = _flag_value(c.args, "--env-file") or c.options.get("env_file")
+        if env_file_arg:
+            env_path = Path(str(env_file_arg))
+        else:
+            root = getattr(getattr(c.app, "env", None), "root", None)
+            base_dir = Path(root) if root is not None else Path.cwd()
+            env_path = base_dir / ".env"
+        write_env_key(env_path, key)
+        c.info(f"Application key set in {env_path}")
+        return 0
+
+
+class RouteListCommand:
+    """Print the compiled route table for the current application."""
+
+    name = "route:list"
+    description = "List all registered HTTP routes."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        if c.app is None:
+            c.error("route:list requires an application instance.")
+            return 1
+        entries = c.app.route_entries()
+        rows = [
+            (
+                "|".join(entry.methods),
+                entry.uri,
+                entry.name or "-",
+                entry.domain or "-",
+                entry.stack,
+                str(entry.middleware_count),
+            )
+            for entry in entries
+        ]
+        health_path = getattr(getattr(c.app, "options", None), "routes", None)
+        if health_path is not None and health_path.health:
+            rows.append(("GET|HEAD", health_path.health, "health", "-", "bare", "0"))
+        c.table(
+            ("Methods", "URI", "Name", "Domain", "Stack", "MW"),
+            rows,
+            title="Registered Routes",
+        )
+        return 0
+
+
+class ServeCommand:
+    """Serve the Karu ASGI application using Uvicorn with proxy_headers=False."""
+
+    name = "serve"
+    description = "Run the HTTP application with Uvicorn."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        if c.app is None:
+            c.error("serve requires an application instance.")
+            return 1
+        cfg = c.app.config
+        host = _flag_value(c.args, "--host") or cfg.server.host
+        port_raw = _flag_value(c.args, "--port")
+        if port_raw is not None:
+            try:
+                port = int(port_raw)
+            except ValueError:
+                c.error(f"Invalid port: {port_raw!r}")
+                return 1
+        else:
+            port = cfg.server.port
+        uv_config = uvicorn.Config(
+            c.app,
+            host=host,
+            port=port,
+            proxy_headers=False,
+            lifespan="on",
+            log_config=None,
+        )
+        server = uvicorn.Server(uv_config)
+        await server.serve()
+        return 0
+
+
+def default_commands() -> tuple[Command, ...]:
+    """Return all built-in Karu console commands."""
+    return (
+        HelpCommand(),
+        ListCommand(),
+        InfoCommand(),
+        KeyGenerateCommand(),
+        RouteListCommand(),
+        ServeCommand(),
+    )

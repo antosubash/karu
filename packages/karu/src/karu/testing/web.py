@@ -1,0 +1,214 @@
+"""Fluent TestResponse assertions wrapping httpx.Response without bare asserts."""
+
+from __future__ import annotations
+
+import html
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any, Self
+
+import httpx
+
+__all__ = ["TestResponse"]
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+
+
+def _strip_html(raw: str) -> str:
+    unescaped = html.unescape(_HTML_TAG_RE.sub(" ", raw))
+    return _WS_RE.sub(" ", unescaped).strip()
+
+
+def _resolve_json_path(data: Any, path: str) -> Any:
+    current = data
+    for segment in path.split("."):
+        if isinstance(current, Mapping):
+            if segment not in current:
+                raise AssertionError(f"JSON path {path!r} missing key {segment!r} in {current!r}.")
+            current = current[segment]
+        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
+            try:
+                idx = int(segment)
+            except ValueError as exc:
+                raise AssertionError(
+                    f"JSON path {path!r} expected integer index, got {segment!r}."
+                ) from exc
+            try:
+                current = current[idx]
+            except IndexError as exc:
+                raise AssertionError(
+                    f"JSON path {path!r} index {idx} out of range (len={len(current)})."
+                ) from exc
+        else:
+            type_name = type(current).__name__
+            raise AssertionError(
+                f"JSON path {path!r} cannot traverse segment {segment!r} on {type_name}."
+            )
+    return current
+
+
+class TestResponse:
+    """Fluent assertion wrapper over an httpx.Response returned by TestClient."""
+
+    __test__ = False
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+
+    @property
+    def raw(self) -> httpx.Response:
+        return self._response
+
+    @property
+    def status_code(self) -> int:
+        return self._response.status_code
+
+    @property
+    def headers(self) -> httpx.Headers:
+        return self._response.headers
+
+    @property
+    def text(self) -> str:
+        return self._response.text
+
+    @property
+    def content(self) -> bytes:
+        return self._response.content
+
+    @property
+    def cookies(self) -> httpx.Cookies:
+        return self._response.cookies
+
+    def json(self) -> Any:
+        return self._response.json()
+
+    def assert_status(self, code: int) -> Self:
+        if self._response.status_code != code:
+            raise AssertionError(
+                f"Expected HTTP status {code}, got {self._response.status_code}. "
+                f"Body: {self._response.text[:300]!r}"
+            )
+        return self
+
+    def assert_ok(self) -> Self:
+        return self.assert_status(200)
+
+    def assert_created(self) -> Self:
+        return self.assert_status(201)
+
+    def assert_no_content(self) -> Self:
+        return self.assert_status(204)
+
+    def assert_not_found(self) -> Self:
+        return self.assert_status(404)
+
+    def assert_forbidden(self) -> Self:
+        return self.assert_status(403)
+
+    def assert_unauthorized(self) -> Self:
+        return self.assert_status(401)
+
+    def assert_redirect(self, location: str | None = None, *, status: int | None = None) -> Self:
+        actual_status = self._response.status_code
+        if status is not None:
+            if actual_status != status:
+                raise AssertionError(f"Expected redirect status {status}, got {actual_status}.")
+        elif actual_status not in (301, 302, 303, 307, 308):
+            raise AssertionError(f"Expected a 3xx redirect status, got {actual_status}.")
+        if location is not None:
+            actual_loc = self._response.headers.get("location")
+            if actual_loc != location:
+                raise AssertionError(
+                    f"Expected redirect Location {location!r}, got {actual_loc!r}."
+                )
+        return self
+
+    def assert_header(self, name: str, value: str | None = None) -> Self:
+        if name not in self._response.headers:
+            raise AssertionError(f"Expected response header {name!r} to be present.")
+        if value is not None:
+            actual = self._response.headers.get(name)
+            if actual != value:
+                raise AssertionError(
+                    f"Expected header {name!r} to equal {value!r}, got {actual!r}."
+                )
+        return self
+
+    def assert_cookie(self, name: str, value: str | None = None) -> Self:
+        found: str | None = None
+        for header_val in self._response.headers.get_list("set-cookie"):
+            pair = header_val.split(";", 1)[0]
+            cookie_name, sep, cookie_val = pair.partition("=")
+            if sep and cookie_name.strip() == name:
+                found = cookie_val.strip()
+        if found is None and name in self._response.cookies:
+            found = self._response.cookies.get(name)
+        if found is None:
+            raise AssertionError(f"Expected response cookie {name!r} to be present.")
+        if value is not None and found != value:
+            raise AssertionError(f"Expected cookie {name!r} to equal {value!r}, got {found!r}.")
+        return self
+
+    def assert_see(self, needle: str) -> Self:
+        if needle not in self._response.text:
+            raise AssertionError(f"Expected response body to contain {needle!r}.")
+        return self
+
+    def assert_dont_see(self, needle: str) -> Self:
+        if needle in self._response.text:
+            raise AssertionError(f"Did not expect response body to contain {needle!r}.")
+        return self
+
+    def assert_see_text(self, needle: str) -> Self:
+        visible = _strip_html(self._response.text)
+        if needle not in visible:
+            raise AssertionError(f"Expected visible response text to contain {needle!r}.")
+        return self
+
+    def assert_dont_see_text(self, needle: str) -> Self:
+        visible = _strip_html(self._response.text)
+        if needle in visible:
+            raise AssertionError(f"Did not expect visible response text to contain {needle!r}.")
+        return self
+
+    def assert_see_text_in_order(self, items: Sequence[str]) -> Self:
+        visible = _strip_html(self._response.text)
+        cursor = 0
+        for item in items:
+            pos = visible.find(item, cursor)
+            if pos == -1:
+                raise AssertionError(
+                    f"Expected visible text sequence {list(items)!r} in order; "
+                    f"missing {item!r} after position {cursor}."
+                )
+            cursor = pos + len(item)
+        return self
+
+    def assert_json(self, expected: Any) -> Self:
+        actual = self.json()
+        if actual != expected:
+            raise AssertionError(f"Expected JSON {expected!r}, got {actual!r}.")
+        return self
+
+    def assert_json_path(self, path: str, expected: Any) -> Self:
+        actual = _resolve_json_path(self.json(), path)
+        if actual != expected:
+            raise AssertionError(f"Expected JSON path {path!r} == {expected!r}, got {actual!r}.")
+        return self
+
+    def assert_json_count(self, count: int, path: str | None = None) -> Self:
+        target = self.json() if path is None else _resolve_json_path(self.json(), path)
+        if not isinstance(target, (Mapping, Sequence)) or isinstance(
+            target, (str, bytes, bytearray)
+        ):
+            type_name = type(target).__name__
+            raise AssertionError(
+                f"Expected collection at JSON path {path or '<root>'!r}, got {type_name}."
+            )
+        actual = len(target)
+        if actual != count:
+            raise AssertionError(
+                f"Expected JSON count {count} at {path or '<root>'!r}, got {actual}."
+            )
+        return self

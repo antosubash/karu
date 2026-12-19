@@ -1,0 +1,122 @@
+"""Tracked post-commit background task group bound to an App instance."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import inspect
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from karu._internal.errors import ShutdownError
+from karu._internal.lifecycle import Finisher, OnceStore
+from karu._internal.scope import (
+    UnitScope,
+    after_commit,
+    create_background_context,
+    current_unit,
+    require_app,
+)
+from karu.web.asgi import resolve_reporter
+
+type BackgroundFn = Callable[[], Awaitable[Any] | Any]
+
+__all__ = ["BackgroundFn", "BackgroundGroup", "background"]
+
+
+class BackgroundGroup:
+    """Tracks background asyncio tasks spawned by an App and drains them on shutdown."""
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    @property
+    def pending_count(self) -> int:
+        return len(self._tasks)
+
+    def spawn(self, fn: BackgroundFn) -> None:
+        """Schedule fn to run after the active transaction commits in an isolated context."""
+        unit = current_unit()
+        if unit is None:
+            unit = UnitScope(
+                self._app,
+                clock=getattr(self._app, "clock", None),
+                finisher=Finisher(),
+                once=OnceStore(),
+                request=None,
+            )
+        bg_ctx = create_background_context(unit)
+
+        def _launch() -> None:
+            task = asyncio.create_task(self._run(fn), context=bg_ctx)
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+        after_commit(_launch)
+
+    async def _run(self, fn: BackgroundFn) -> None:
+        unit = current_unit()
+        reporter = resolve_reporter(self._app)
+        try:
+            result = fn()
+            if inspect.isawaitable(result):
+                await result
+        except ShutdownError as exc:
+            if not self._is_stopping():
+                await self._report(exc, reporter)
+        except asyncio.CancelledError:
+            if not self._is_stopping():
+                raise
+        except Exception as exc:
+            await self._report(exc, reporter)
+        finally:
+            if unit is not None and unit.finisher is not None:
+                await unit.finisher.close(reporter)
+
+    def _is_stopping(self) -> bool:
+        stop_event: asyncio.Event | None = getattr(self._app, "stop_event", None)
+        return stop_event.is_set() if stop_event is not None else False
+
+    async def _report(self, exc: BaseException, reporter: Any) -> None:
+        if reporter is None:
+            return
+        with contextlib.suppress(Exception):
+            await reporter.report(exc, phase="background")
+
+    async def wait(self, timeout: float | None = None) -> bool:
+        """Wait for all tracked tasks (including ones spawned by running tasks) to finish."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self._tasks:
+            pending = tuple(self._tasks)
+            if deadline is None:
+                await asyncio.gather(*pending, return_exceptions=True)
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            _, still_pending = await asyncio.wait(pending, timeout=remaining)
+            if still_pending:
+                return False
+        return True
+
+    async def shutdown(self, timeout: float = 30.0) -> None:
+        """Signal shutdown, wait up to timeout for tasks, then cancel stragglers."""
+        stop_event: asyncio.Event | None = getattr(self._app, "stop_event", None)
+        if stop_event is not None:
+            stop_event.set()
+        finished = await self.wait(timeout=timeout)
+        if finished:
+            return
+        pending = tuple(self._tasks)
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+
+def background(fn: BackgroundFn) -> None:
+    """Spawn a tracked background task on the active UnitScope's App."""
+    require_app("karu.background").background(fn)

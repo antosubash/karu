@@ -1,0 +1,123 @@
+"""Command protocol and injectable Rich ConsoleContext for Karu CLI commands."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+from rich.console import Console as RichConsole
+from rich.table import Table
+
+type InputFn = Callable[[str], str]
+type ChoicesFn = Callable[[str], Sequence[str]]
+type SearchFn = Callable[[str, ChoicesFn], str]
+
+__all__ = ["ChoicesFn", "Command", "ConsoleContext", "InputFn", "SearchFn"]
+
+_TRUE_ANSWERS = frozenset({"y", "yes", "true", "1"})
+_FALSE_ANSWERS = frozenset({"n", "no", "false", "0"})
+
+
+@runtime_checkable
+class Command(Protocol):
+    """Contract implemented by all Karu console commands."""
+
+    name: str
+    description: str
+
+    async def handle(self, c: ConsoleContext) -> int: ...
+
+
+@dataclass(slots=True)
+class ConsoleContext:
+    """Injectable I/O and environment context passed into Command.handle()."""
+
+    app: Any = None
+    console: RichConsole = field(default_factory=RichConsole)
+    args: tuple[str, ...] = ()
+    options: dict[str, Any] = field(default_factory=dict)
+    commands: dict[str, Command] = field(default_factory=dict)
+    input_fn: InputFn | None = None
+    search_fn: SearchFn | None = None
+    env_name: str = "production"
+    force: bool = False
+
+    def echo(self, message: str = "") -> None:
+        self.console.print(message, markup=False)
+
+    def info(self, message: str) -> None:
+        self.console.print(f"[green]INFO[/green] {message}")
+
+    def warning(self, message: str) -> None:
+        self.console.print(f"[yellow]WARN[/yellow] {message}")
+
+    def error(self, message: str) -> None:
+        self.console.print(f"[red]ERROR[/red] {message}")
+
+    def table(
+        self,
+        headers: Sequence[str],
+        rows: Sequence[Sequence[str]],
+        *,
+        title: str | None = None,
+    ) -> None:
+        grid = Table(title=title, show_header=True, header_style="bold")
+        for col in headers:
+            grid.add_column(col)
+        for row in rows:
+            grid.add_row(*row)
+        self.console.print(grid)
+
+    def _read_input(self, prompt: str) -> str:
+        reader = self.input_fn if self.input_fn is not None else input
+        return reader(prompt)
+
+    def ask(self, prompt: str, default: str = "") -> str:
+        suffix = f" [{default}]" if default else ""
+        answer = self._read_input(f"{prompt}{suffix}: ").strip()
+        return answer if answer else default
+
+    def confirm(self, prompt: str, default: bool = False) -> bool:
+        hint = "Y/n" if default else "y/N"
+        answer = self._read_input(f"{prompt} [{hint}]: ").strip().lower()
+        if not answer:
+            return default
+        if answer in _TRUE_ANSWERS:
+            return True
+        if answer in _FALSE_ANSWERS:
+            return False
+        return default
+
+    def confirm_to_proceed(
+        self,
+        message: str = "Application is in production. Do you really wish to run this command?",
+    ) -> bool:
+        """Auto-proceed outside production or when --force is set; otherwise prompt."""
+        if self.force or self.env_name.strip().lower() != "production":
+            return True
+        confirmed = self.confirm(message, default=False)
+        if not confirmed:
+            self.warning("Command cancelled.")
+        return confirmed
+
+    def search(self, prompt: str, choices_fn: ChoicesFn) -> str:
+        """Prompt dynamically using choices_fn(query) or delegate to injected search_fn."""
+        if self.search_fn is not None:
+            return self.search_fn(prompt, choices_fn)
+        query = self._read_input(f"{prompt} (search): ").strip()
+        choices = list(choices_fn(query))
+        if not choices:
+            raise ValueError(f"No choices matched query {query!r}.")
+        if len(choices) == 1:
+            return choices[0]
+        for idx, item in enumerate(choices, start=1):
+            self.echo(f"  {idx}. {item}")
+        raw = self._read_input("Select number: ").strip()
+        try:
+            pos = int(raw) - 1
+        except ValueError as exc:
+            raise ValueError(f"Invalid selection: {raw!r}.") from exc
+        if pos < 0 or pos >= len(choices):
+            raise ValueError(f"Selection {raw!r} is out of range.")
+        return choices[pos]

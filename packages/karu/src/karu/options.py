@@ -1,0 +1,61 @@
+"""Declarative application and route configuration dataclasses for Karu."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from karu._internal.protocols import Package, TelemetryTracer
+from karu.config.env import Env
+from karu.config.models import Config, CORSConfig
+from karu.log.logger import LogHandler
+from karu.middleware.base import MiddlewareStacks
+from karu.middleware.cors import HandleCORS
+from karu.routing.router import Router
+from karu.web.errors import Errors
+
+type RouteHook = Callable[[Router, Config], Any] | Callable[[Router], Any]
+type ConfigureHook = Callable[[Config, Env], Config | None]
+type MiddlewareHook = Callable[[MiddlewareStacks, Config], Any] | Callable[[MiddlewareStacks], Any]
+type RegisterHook = Callable[[Any], Any]
+
+__all__ = [
+    "ConfigureHook",
+    "MiddlewareHook",
+    "Options",
+    "RegisterHook",
+    "RouteHook",
+    "Routes",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Routes:
+    """Declarative route stack registration callbacks and health check path."""
+
+    web: RouteHook | None = None
+    api: RouteHook | None = None
+    bare: RouteHook | None = None
+    api_prefix: str = "/api"
+    health: str | None = "/up"
+
+
+@dataclass(frozen=True, slots=True)
+class Options:
+    """Top-level configuration passed to App(options) or karu.run(options)."""
+
+    config: Config | None = None
+    configure: ConfigureHook | None = None
+    env: Env | None = None
+    packages: Sequence[Package] = ()
+    routes: Routes = field(default_factory=Routes)
+    middleware: MiddlewareHook | None = None
+    commands: Sequence[Any] = ()
+    logger: Any = None
+    log_handler: LogHandler | Sequence[LogHandler] | None = None
+    errors: Errors | None = None
+    services: Sequence[Any] = ()
+    register: RegisterHook | None = None
+    tracer: TelemetryTracer | None = None
+    cors: HandleCORS | CORSConfig | None = None

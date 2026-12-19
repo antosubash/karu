@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import pytest
 
@@ -26,23 +28,55 @@ def _postgres_url() -> str | None:
     return os.environ.get("KARU_TEST_POSTGRES_URL")
 
 
+def _with_search_path(pg_url: str, schema_name: str) -> str:
+    parsed = urlparse(pg_url)
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    existing = params.get("options", "").strip()
+    opt = f"-csearch_path={schema_name}"
+    params["options"] = f"{existing} {opt}".strip() if existing else opt
+    return urlunparse(parsed._replace(query=urlencode(params)))
+
+
+@asynccontextmanager
+async def _isolated_pg_schema(pg_url: str) -> AsyncGenerator[str]:
+    schema_name = f"karu_t_{uuid.uuid4().hex[:12]}"
+    admin = open_db(DatabaseConfig(url=SecretStr(pg_url)))
+    try:
+        await admin.exec(f'CREATE SCHEMA "{schema_name}"')
+        yield _with_search_path(pg_url, schema_name)
+    finally:
+        try:
+            await admin.exec(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE')
+        finally:
+            await admin.close()
+
+
 @pytest.fixture(params=["sqlite_memory", "sqlite_wal", "postgres"])
 async def contract_db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[DB]:
     backend = request.param
     if backend == "sqlite_memory":
         db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+        try:
+            yield db
+        finally:
+            await db.close()
     elif backend == "sqlite_wal":
         db_file = tmp_path / "contract.db"
         db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{db_file}")))
+        try:
+            yield db
+        finally:
+            await db.close()
     else:
         pg_url = _postgres_url()
         if not pg_url:
             pytest.skip("KARU_TEST_POSTGRES_URL not set")
-        db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
-    try:
-        yield db
-    finally:
-        await db.close()
+        async with _isolated_pg_schema(pg_url) as scoped_url:
+            db = open_db(DatabaseConfig(url=SecretStr(scoped_url)))
+            try:
+                yield db
+            finally:
+                await db.close()
 
 
 async def test_contract_crud_and_query_builder(contract_db: DB) -> None:
@@ -85,13 +119,18 @@ async def test_contract_postgres_concurrent_index_and_password_provider() -> Non
         pw_calls += 1
         return password
 
-    db = open_db(
-        DatabaseConfig(url=SecretStr(pg_url), read_urls=(SecretStr(pg_url),), sticky=True),
-        password_provider=_provider,
-    )
-    try:
-        await contract_postgres_concurrent_index(db)
-        await contract_replicas_and_sticky(db)
-        assert pw_calls >= 1
-    finally:
-        await db.close()
+    async with _isolated_pg_schema(pg_url) as scoped_url:
+        db = open_db(
+            DatabaseConfig(
+                url=SecretStr(scoped_url),
+                read_urls=(SecretStr(scoped_url),),
+                sticky=True,
+            ),
+            password_provider=_provider,
+        )
+        try:
+            await contract_postgres_concurrent_index(db)
+            await contract_replicas_and_sticky(db)
+            assert pw_calls >= 1
+        finally:
+            await db.close()

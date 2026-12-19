@@ -1,4 +1,4 @@
-"""Minimal in-process event dispatcher with per-instance mute contexts."""
+"""In-process event dispatcher with mute contexts, queued hook, and instance interceptor."""
 
 from __future__ import annotations
 
@@ -13,11 +13,15 @@ from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx, require_app
 
 type Listener = Callable[[Any], Awaitable[Any] | Any]
+type QueueDispatchFn = Callable[[ListenerRegistration, Any], Awaitable[Any] | Any]
+type InterceptorFn = Callable[[Any], bool]
 
 __all__ = [
     "Dispatcher",
+    "InterceptorFn",
     "Listener",
     "ListenerRegistration",
+    "QueueDispatchFn",
     "dispatch",
     "has_listeners",
     "muted",
@@ -31,19 +35,28 @@ class ListenerRegistration:
     event_type: type[Any]
     handler: Listener
     after_commit: bool = False
+    queued: bool = False
+    queue: str | None = None
+    name: str = ""
 
 
 def _type_hierarchy(event_type: type[Any]) -> frozenset[type[Any]]:
     return frozenset(cls for cls in event_type.__mro__ if cls is not object)
 
 
+async def _invoke_handler(handler: Listener, event: Any) -> None:
+    result = handler(event)
+    if inspect.isawaitable(result):
+        await result
+
+
 class Dispatcher:
     """Per-app event dispatcher backed by an instance-scoped ContextVar mute stack.
 
     Listeners registered with ``after_commit=False`` run at dispatch time.
-    Listeners registered with ``after_commit=True`` (or ``listen_after_commit``)
-    defer until the outermost active transaction commits when dispatched inside
-    a transaction, and run immediately otherwise.
+    Listeners registered with ``after_commit=True`` (or ``listen_after_commit`` /
+    ``listen_queued``) defer until the outermost active transaction commits when
+    dispatched inside a transaction, and run immediately otherwise.
     """
 
     def __init__(self) -> None:
@@ -51,6 +64,16 @@ class Dispatcher:
         self._muted: contextvars.ContextVar[tuple[frozenset[type[Any]] | None, ...]] = (
             contextvars.ContextVar(f"karu_event_muted_{id(self)}", default=())
         )
+        self.queue_dispatch: QueueDispatchFn | None = None
+        self.interceptor: InterceptorFn | None = None
+
+    def set_queue_dispatch(self, fn: QueueDispatchFn | None) -> None:
+        """Configure the JSON-safe enqueue callback used for queued listeners."""
+        self.queue_dispatch = fn
+
+    def set_interceptor(self, fn: InterceptorFn | None) -> None:
+        """Install or clear an instance-scoped dispatch interceptor (e.g. EventFake)."""
+        self.interceptor = fn
 
     def listen(
         self,
@@ -58,18 +81,19 @@ class Dispatcher:
         handler: Listener,
         *,
         after_commit: bool = False,
+        queued: bool = False,
+        queue: str | None = None,
+        name: str = "",
     ) -> None:
-        """Register a listener for event_type and its subclasses.
-
-        Runs at dispatch time by default (``after_commit=False``). Pass
-        ``after_commit=True`` (or call ``listen_after_commit``) to defer
-        execution until transaction commit.
-        """
+        """Register a listener for event_type and its subclasses."""
         self._registrations.append(
             ListenerRegistration(
                 event_type=event_type,
                 handler=handler,
                 after_commit=after_commit,
+                queued=queued,
+                queue=queue,
+                name=name,
             )
         )
 
@@ -80,6 +104,25 @@ class Dispatcher:
     def listen_at_dispatch(self, event_type: type[Any], handler: Listener) -> None:
         """Register a listener that always runs immediately at dispatch time."""
         self.listen(event_type, handler, after_commit=False)
+
+    def listen_queued(
+        self,
+        event_type: type[Any],
+        handler: Listener,
+        *,
+        queue: str | None = None,
+        name: str = "",
+        after_commit: bool = True,
+    ) -> None:
+        """Register a listener dispatched through ``queue_dispatch`` when configured."""
+        self.listen(
+            event_type,
+            handler,
+            after_commit=after_commit,
+            queued=True,
+            queue=queue,
+            name=name,
+        )
 
     def registrations(self) -> tuple[ListenerRegistration, ...]:
         """Return an immutable snapshot of all registered listeners."""
@@ -108,20 +151,46 @@ class Dispatcher:
         event_type = type(event)
         if self.is_muted(event_type):
             return
+        if self.interceptor is not None and self.interceptor(event) is False:
+            return
         hierarchy = _type_hierarchy(event_type)
         matches = tuple(reg for reg in self._registrations if reg.event_type in hierarchy)
         in_tx = current_tx() is not None
+        q_dispatch = self.queue_dispatch
         for reg in matches:
-            if reg.after_commit and in_tx:
+            if reg.queued and q_dispatch is not None:
+                await self._dispatch_queued(q_dispatch, reg, event, in_tx=in_tx)
+            elif reg.after_commit and in_tx:
 
                 def _run(_h: Listener = reg.handler, _e: Any = event) -> Awaitable[Any] | Any:
                     return _h(_e)
 
                 schedule_after_commit(_run)
             else:
-                result = reg.handler(event)
-                if inspect.isawaitable(result):
-                    await result
+                await _invoke_handler(reg.handler, event)
+
+    async def _dispatch_queued(
+        self,
+        q_dispatch: QueueDispatchFn,
+        reg: ListenerRegistration,
+        event: Any,
+        *,
+        in_tx: bool,
+    ) -> None:
+        if reg.after_commit and in_tx:
+
+            def _enqueue(
+                _q: QueueDispatchFn = q_dispatch,
+                _r: ListenerRegistration = reg,
+                _e: Any = event,
+            ) -> Awaitable[Any] | Any:
+                return _q(_r, _e)
+
+            schedule_after_commit(_enqueue)
+            return
+        result = q_dispatch(reg, event)
+        if inspect.isawaitable(result):
+            await result
 
     @contextlib.contextmanager
     def muted(self, *event_types: type[Any]) -> Generator[None]:

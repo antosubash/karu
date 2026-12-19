@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from karu.db import DB
-from karu.model.hydrate import hydrate_row
+from karu.model.hydrate import _strip_optional, hydrate_row
 from karu.model.meta import _supports_internal_slot, model_spec
 from karu.model.relations import (
     BelongsToMany,
@@ -194,6 +194,22 @@ async def load_through(
         set_rel(p, res.name, list(bucket) if res.is_many else (bucket[0] if bucket else None))
 
 
+def _coerce_pk(raw: Any, target_spec: Any) -> Any:
+    if raw is None:
+        return None
+    pk_type = _strip_optional(target_spec.field_types.get(target_spec.pk_field))
+    if pk_type is int and not isinstance(raw, bool):
+        if isinstance(raw, int):
+            return raw
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return raw
+    if pk_type is str:
+        return raw if isinstance(raw, str) else str(raw)
+    return raw
+
+
 async def load_morph_to(
     parents: list[Any],
     res: ResolvedRelation,
@@ -209,15 +225,23 @@ async def load_morph_to(
         if t_val is not None and i_val is not None:
             by_alias[str(t_val)].append(i_val)
     resolved: dict[tuple[str, Any], Any] = {}
+    target_specs: dict[str, Any] = {}
     for alias, raw_ids in by_alias.items():
         target_cls = morph_alias_to_class(alias, morphs)
-        pk_col = model_spec(target_cls).pk_column
-        mq = _child_model_query(target_cls, db, force_writer, fn).where_in(pk_col, _dedupe(raw_ids))
+        t_spec = model_spec(target_cls)
+        target_specs[alias] = t_spec
+        pk_col = t_spec.pk_column
+        coerced_ids = _dedupe([_coerce_pk(raw_id, t_spec) for raw_id in raw_ids])
+        mq = _child_model_query(target_cls, db, force_writer, fn).where_in(pk_col, coerced_ids)
         for item in await mq.get():
-            resolved[(alias, get_key_value(item, pk_col))] = item
+            resolved[(alias, _coerce_pk(get_key_value(item, pk_col), t_spec))] = item
     for p in parents:
         t_val, i_val = get_key_value(p, type_col), get_key_value(p, id_col)
-        key = (str(t_val), i_val) if t_val is not None and i_val is not None else None
+        if t_val is not None and i_val is not None:
+            alias = str(t_val)
+            key: tuple[str, Any] | None = (alias, _coerce_pk(i_val, target_specs[alias]))
+        else:
+            key = None
         set_rel(p, res.name, resolved.get(key) if key is not None else None)
 
 

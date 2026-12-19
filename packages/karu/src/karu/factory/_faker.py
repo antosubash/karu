@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import secrets
 import uuid
 from typing import Any
 
@@ -69,6 +70,5 @@ def make_fake(seed: int | None) -> Any:
     except ImportError:
         return _FallbackFaker(seed)
     instance = Faker()
-    if seed is not None:
-        instance.seed_instance(seed)
+    instance.seed_instance(seed if seed is not None else secrets.randbits(64))
     return instance

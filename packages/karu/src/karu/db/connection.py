@@ -59,7 +59,8 @@ class DB:
         observers: Sequence[TransactionObserver] = (),
     ) -> None:
         self.primary_engine = primary_engine
-        self.read_engines: tuple[AsyncEngine, ...] = tuple(read_engines)
+        self._all_read_engines: tuple[AsyncEngine, ...] = tuple(read_engines)
+        self.read_engines: tuple[AsyncEngine, ...] = self._all_read_engines
         self.dialect = dialect
         self.sticky = sticky
         self.identity: str = uuid.uuid4().hex
@@ -289,5 +290,5 @@ class DB:
 
     async def close(self) -> None:
         await self.primary_engine.dispose()
-        for replica in self.read_engines:
+        for replica in self._all_read_engines:
             await replica.dispose()

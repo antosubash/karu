@@ -238,13 +238,16 @@ class ModelQuery[M](QueryRelationsMixin):
         direction: str = "asc",
         cursor: str | Cursor | None = None,
         per_page: int = 15,
+        tie_breaker: Any = _SENTINEL,
     ) -> CursorPaginator[M]:
+        eff_tie = self.spec.pk_column if tie_breaker is _SENTINEL else tie_breaker
         page_res = await cursor_paginate_query(
             self._effective_query(),
             order_column=order_column or self.spec.pk_column,
             direction=direction,
             cursor=cursor,
             per_page=per_page,
+            tie_breaker=eff_tie,
             mapper=self._hydrate,
         )
         page_res.items = await self._post_hydrate(page_res.items)

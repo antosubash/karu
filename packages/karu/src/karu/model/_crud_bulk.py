@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from karu.date import now as date_now
@@ -38,6 +38,15 @@ def _base_query(spec: ModelSpec, db: DB) -> Any:
     return q
 
 
+async def _run_guarded_insert[T](db: DB, fn: Callable[[], Awaitable[T]]) -> T:
+    """Wrap speculative INSERT in a savepoint so UniqueViolationError leaves outer tx healthy."""
+    tx = db.active_tx()
+    if tx is not None and not (tx.statement_savepoints and db.dialect.name == "postgresql"):
+        async with db.transaction():
+            return await fn()
+    return await fn()
+
+
 async def insert_many(
     cls: type[Any],
     rows: Sequence[Any],
@@ -54,7 +63,7 @@ async def insert_many(
     now = date_now()
     payloads = [dehydrate_insert(row, spec, now=now) for row in rows]
     res = await resolved_db.table(spec.table).insert_many(payloads)
-    return int(res.rowcount)
+    return len(payloads) if res.rowcount < 0 else int(res.rowcount)
 
 
 async def first_or_create[M](
@@ -74,7 +83,9 @@ async def first_or_create[M](
     if existing is not None:
         return hydrate_row(cls, existing, db=resolved_db), False
     try:
-        created = await create(cls, {**lookup, **(defaults or {})}, db=resolved_db)
+        created = await _run_guarded_insert(
+            resolved_db, lambda: create(cls, {**lookup, **(defaults or {})}, db=resolved_db)
+        )
         return created, True
     except UniqueViolationError:
         raced = await _apply_lookup(
@@ -104,7 +115,9 @@ async def update_or_create[M](
         updated = await update(hydrate_row(cls, existing, db=resolved_db), vals, db=resolved_db)
         return updated, False
     try:
-        created = await create(cls, {**lookup, **vals}, db=resolved_db)
+        created = await _run_guarded_insert(
+            resolved_db, lambda: create(cls, {**lookup, **vals}, db=resolved_db)
+        )
         return created, True
     except UniqueViolationError:
         raced = await _apply_lookup(
@@ -135,16 +148,23 @@ async def update_or_insert(
     if existing is not None:
         payload = dehydrate_update(vals, spec, now=now)
         if payload:
-            await _apply_lookup(resolved_db.table(spec.table), spec, lookup).update(payload)
+            await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).update(payload)
         return False
     payload = dehydrate_insert({**lookup, **vals}, spec, now=now)
     try:
-        await resolved_db.table(spec.table).insert(payload)
+        await _run_guarded_insert(
+            resolved_db, lambda: resolved_db.table(spec.table).insert(payload)
+        )
         return True
     except UniqueViolationError:
+        raced = await _apply_lookup(
+            _base_query(spec, resolved_db).use_writer(), spec, lookup
+        ).first()
+        if raced is None:
+            raise
         upd_payload = dehydrate_update(vals, spec, now=now)
         if upd_payload:
-            await _apply_lookup(resolved_db.table(spec.table), spec, lookup).update(upd_payload)
+            await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).update(upd_payload)
         return False
 
 
@@ -167,5 +187,10 @@ async def upsert(
     payloads = [dehydrate_insert(row, spec, now=now) for row in rows]
     c_cols = tuple(spec.field_to_column.get(c, c) for c in conflict_cols)
     u_cols = tuple(spec.field_to_column.get(c, c) for c in update_cols)
+    if resolved_db.dialect.supports_returning:
+        res = await resolved_db.table(spec.table).upsert(
+            payloads, c_cols, u_cols, returning=(spec.pk_column,)
+        )
+        return len(res.rows)
     res = await resolved_db.table(spec.table).upsert(payloads, c_cols, u_cols)
-    return int(res.rowcount)
+    return len(payloads) if res.rowcount < 0 else int(res.rowcount)

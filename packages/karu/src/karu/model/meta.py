@@ -10,12 +10,16 @@ from typing import Any, ClassVar, dataclass_transform, get_type_hints, overload
 
 from karu.crypt.types import Encrypted, Hidden
 from karu.model._columns import (
+    MODEL_INTERNAL_SLOTS as _MODEL_INTERNAL_SLOTS,
+)
+from karu.model._columns import (
     Column,
     contains_wrapper,
     created_at_col,
     encrypted,
     hidden,
     infer_table_name,
+    inject_internal_slots,
     json_col,
     merge_column_meta,
     pk,
@@ -24,6 +28,9 @@ from karu.model._columns import (
     unwrap_annotated,
     updated_at_col,
     uuid7_pk,
+)
+from karu.model._columns import (
+    supports_internal_slot as _supports_internal_slot,
 )
 
 __all__ = [
@@ -45,8 +52,6 @@ __all__ = [
     "uuid7_pk",
 ]
 
-_MODEL_INTERNAL_SLOTS = ("_karu_aggregates", "_karu_db_id", "_karu_loaded_relations", "_karu_pivot")
-
 
 def _find_route_key_field(spec: ModelSpec) -> str:
     route_key_name = getattr(spec.model_cls, "__route_key__", None)
@@ -55,13 +60,6 @@ def _find_route_key_field(spec: ModelSpec) -> str:
     if route_key_name in spec.field_to_column:
         return route_key_name
     return spec.column_to_field.get(route_key_name, spec.pk_field)
-
-
-def _supports_internal_slot(cls_or_instance: Any, name: str) -> bool:
-    cls = cls_or_instance if isinstance(cls_or_instance, type) else type(cls_or_instance)
-    if hasattr(cls, name):
-        return True
-    return any("__dict__" in base.__dict__ for base in cls.__mro__)
 
 
 def _init_model_slots(self: Any) -> None:
@@ -276,6 +274,8 @@ def dataclass[M](
     def wrap(target: type[M]) -> type[M]:
         use_slots = slots and "__slots__" not in target.__dict__
         if not dataclasses.is_dataclass(target):
+            if use_slots:
+                target = inject_internal_slots(target)
             _wrap_post_init(target)
             target = dataclasses.dataclass(kw_only=kw_only, slots=use_slots)(target)
         spec = _build_spec(target, table)

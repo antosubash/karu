@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 from karu import model
 from karu._internal.json import decode_json, encode_json_str
 from karu.db import DB
@@ -29,7 +31,7 @@ __all__ = [
     "contract_model_relationships",
 ]
 
-_MORPHS = {"post": Post, "video": Video}
+_MORPHS = MappingProxyType({"post": Post, "video": Video})
 
 
 def _require(cond: bool, message: str) -> None:

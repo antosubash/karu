@@ -29,13 +29,10 @@ class QueryRelationsMixin:
 
     def with_required(self: Any, rel: str) -> Any:
         mq = replace(self, _eager=(*self._eager, EagerSpec(rel, required=True)))
-        head = rel.split(".", 1)[0]
-        return apply_has_filter(mq, head)
+        return apply_has_filter(mq, rel)
 
     def with_required_where(self: Any, rel: str, fn: Callable[[Any], Any]) -> Any:
         mq = replace(self, _eager=(*self._eager, EagerSpec(rel, constraint=fn, required=True)))
-        if "." in rel:
-            return apply_has_filter(mq, rel.split(".", 1)[0])
         return apply_has_filter(mq, rel, fn=fn)
 
     def has(self: Any, rel: str) -> Any:

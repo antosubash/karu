@@ -73,6 +73,13 @@ def _base_pivot_query(
     return q
 
 
+def _validate_pivot_data(data: Mapping[str, Any], res: ResolvedRelation) -> None:
+    protected = {k for k in (res.foreign_key, res.related_pivot_key, res.type_column) if k}
+    for k in data:
+        if k in protected:
+            raise ValueError(f"Cannot override relationship key column {k!r} in pivot data.")
+
+
 def _pivot_row(
     parent: Any,
     rid: Any,
@@ -80,6 +87,7 @@ def _pivot_row(
     res: ResolvedRelation,
     morphs: Mapping[str, type[Any]] | None,
 ) -> dict[str, Any]:
+    _validate_pivot_data(extra, res)
     row: dict[str, Any] = {
         res.foreign_key or "": get_key_value(parent, res.local_key or ""),
         res.related_pivot_key or "": rid,
@@ -113,6 +121,8 @@ async def attach(
     resolved_db = _resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     items = _normalize_pivot_input(ids_or_models, res.related_key or "", pivot)
+    for extra in items.values():
+        _validate_pivot_data(extra, res)
     rows = [_pivot_row(parent, rid, extra, res, morphs) for rid, extra in items.items()]
     return await _insert_grouped(resolved_db, res.pivot_table or "", rows) if rows else 0
 
@@ -129,6 +139,8 @@ async def attach_missing(
     resolved_db = _resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     items = _normalize_pivot_input(ids_or_models, res.related_key or "", pivot)
+    for extra in items.values():
+        _validate_pivot_data(extra, res)
     if not items:
         return 0
     rpk = res.related_pivot_key or ""
@@ -175,6 +187,7 @@ async def update_join_row(
         return 0
     resolved_db = _resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
+    _validate_pivot_data(pivot_data, res)
     rid = _extract_id(target_id_or_model, res.related_key or "")
     return await (
         _base_pivot_query(resolved_db, parent, res, morphs)
@@ -196,6 +209,8 @@ async def sync(
     resolved_db = _resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     desired = _normalize_pivot_input(ids_or_models, res.related_key or "")
+    for extra in desired.values():
+        _validate_pivot_data(extra, res)
     rpk = res.related_pivot_key or ""
     existing_rows = await _base_pivot_query(resolved_db, parent, res, morphs).use_writer().get()
     existing_by_id = {r[rpk]: r for r in existing_rows}
@@ -241,6 +256,8 @@ async def toggle(
     resolved_db = _resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     desired = _normalize_pivot_input(ids_or_models, res.related_key or "")
+    for extra in desired.values():
+        _validate_pivot_data(extra, res)
     if not desired:
         return {"attached": [], "detached": []}
     rpk = res.related_pivot_key or ""

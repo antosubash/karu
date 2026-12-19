@@ -103,34 +103,73 @@ def _is_non_empty(val: Any) -> bool:
     return bool(val) if isinstance(val, list) else val is not None
 
 
-async def run_eager_loads[M](
+class _EagerNode:
+    __slots__ = ("children", "constraints", "required")
+
+    def __init__(self) -> None:
+        self.constraints: list[Callable[[Any], Any]] = []
+        self.required: bool = False
+        self.children: dict[str, _EagerNode] = {}
+
+
+def _combine_constraints(fns: Sequence[Callable[[Any], Any]]) -> Callable[[Any], Any] | None:
+    if not fns:
+        return None
+    if len(fns) == 1:
+        return fns[0]
+
+    def _combined(q: Any) -> Any:
+        for fn in fns:
+            q = fn(q)
+        return q
+
+    return _combined
+
+
+def _build_eager_tree(eager_specs: Sequence[EagerSpec]) -> dict[str, _EagerNode]:
+    root: dict[str, _EagerNode] = {}
+    for es in eager_specs:
+        level = root
+        node: _EagerNode | None = None
+        for seg in es.path.split("."):
+            node = level.setdefault(seg, _EagerNode())
+            level = node.children
+        if node is None:
+            continue
+        if es.constraint is not None and es.constraint not in node.constraints:
+            node.constraints.append(es.constraint)
+        if es.required:
+            node.required = True
+    return root
+
+
+def _has_required(node: _EagerNode) -> bool:
+    return node.required or any(_has_required(c) for c in node.children.values())
+
+
+async def _run_tree[M](
     items: list[M],
-    eager_specs: Sequence[EagerSpec],
+    tree: dict[str, _EagerNode],
     *,
     db: DB,
-    force_writer: bool = False,
-    morphs: Mapping[str, type[Any]] | None = None,
+    force_writer: bool,
+    morphs: Mapping[str, type[Any]] | None,
 ) -> list[M]:
-    """Execute batched eager loads (including dotted nested paths) on items."""
-    if not items or not eager_specs:
-        return items
     current = list(items)
-    loaded_heads: set[str] = set()
-    for es in eager_specs:
+    for head, node in tree.items():
         if not current:
             break
-        if "." in es.path:
-            head, tail = es.path.split(".", 1)
-            if head not in loaded_heads:
-                await _load_head(current, head, None, db, force_writer, morphs)
-                loaded_heads.add(head)
+        await _load_head(
+            current, head, _combine_constraints(node.constraints), db, force_writer, morphs
+        )
+        child_req = any(_has_required(c) for c in node.children.values())
+        if node.children:
             children = _collect_children(current, head)
             if children:
-                tail_spec = EagerSpec(tail, constraint=es.constraint, required=es.required)
-                kept = await run_eager_loads(
-                    children, (tail_spec,), db=db, force_writer=force_writer, morphs=morphs
+                kept = await _run_tree(
+                    children, node.children, db=db, force_writer=force_writer, morphs=morphs
                 )
-                if es.required:
+                if child_req:
                     kept_ids = {id(c) for c in kept}
                     new_current: list[M] = []
                     for p in current:
@@ -143,15 +182,26 @@ async def run_eager_loads[M](
                         elif val is not None and id(val) in kept_ids:
                             new_current.append(p)
                     current = new_current
-            elif es.required:
+            elif node.required or child_req:
                 current = []
-        else:
-            await _load_head(current, es.path, es.constraint, db, force_writer, morphs)
-            if es.constraint is None:
-                loaded_heads.add(es.path)
-            if es.required:
-                current = [p for p in current if _is_non_empty(getattr(p, es.path, None))]
+        if node.required and not child_req:
+            current = [p for p in current if _is_non_empty(getattr(p, head, None))]
     return current
+
+
+async def run_eager_loads[M](
+    items: list[M],
+    eager_specs: Sequence[EagerSpec],
+    *,
+    db: DB,
+    force_writer: bool = False,
+    morphs: Mapping[str, type[Any]] | None = None,
+) -> list[M]:
+    """Execute merged batched eager loads (preserving head constraints for nested paths)."""
+    if not items or not eager_specs:
+        return items
+    tree = _build_eager_tree(eager_specs)
+    return await _run_tree(items, tree, db=db, force_writer=force_writer, morphs=morphs)
 
 
 async def load_many(
@@ -198,30 +248,45 @@ async def load_where[M](
     return instance
 
 
+async def _load_missing_many(
+    instances: Sequence[Any], rel: str, db: DB, morphs: Mapping[str, type[Any]] | None
+) -> None:
+    if not instances:
+        return
+    if "." not in rel:
+        missing = [
+            inst
+            for inst in instances
+            if rel not in getattr(inst, "_karu_loaded_relations", frozenset())
+        ]
+        if missing:
+            await run_eager_loads(missing, (EagerSpec(rel),), db=db, morphs=morphs)
+        return
+    head, tail = rel.split(".", 1)
+    unloaded_head: list[Any] = []
+    loaded_children: list[Any] = []
+    seen_ids: set[int] = set()
+    for inst in instances:
+        if head not in getattr(inst, "_karu_loaded_relations", frozenset()):
+            unloaded_head.append(inst)
+            continue
+        val = getattr(inst, head, None)
+        vals = val if isinstance(val, list) else (() if val is None else (val,))
+        for c in vals:
+            if id(c) not in seen_ids:
+                seen_ids.add(id(c))
+                loaded_children.append(c)
+    if unloaded_head:
+        await run_eager_loads(unloaded_head, (EagerSpec(rel),), db=db, morphs=morphs)
+    if loaded_children:
+        await _load_missing_many(loaded_children, tail, db, morphs)
+
+
 async def load_missing[M](
     instance: M, *rels: str, db: DB | None = None, morphs: Mapping[str, type[Any]] | None = None
 ) -> M:
     """Eager-load relations not already in _karu_loaded_relations (even if loaded value is None)."""
     resolved_db = _resolve_db(db)
     for rel in rels:
-        loaded: frozenset[str] = getattr(instance, "_karu_loaded_relations", frozenset())
-        if "." not in rel:
-            if rel in loaded:
-                continue
-            await run_eager_loads([instance], (EagerSpec(rel),), db=resolved_db, morphs=morphs)
-            continue
-        head, tail = rel.split(".", 1)
-        if head not in loaded:
-            await run_eager_loads([instance], (EagerSpec(rel),), db=resolved_db, morphs=morphs)
-            continue
-        children = _collect_children([instance], head)
-        missing_children = [
-            c
-            for c in children
-            if tail.split(".", 1)[0] not in getattr(c, "_karu_loaded_relations", frozenset())
-        ]
-        if missing_children:
-            await run_eager_loads(
-                missing_children, (EagerSpec(tail),), db=resolved_db, morphs=morphs
-            )
+        await _load_missing_many([instance], rel, resolved_db, morphs)
     return instance

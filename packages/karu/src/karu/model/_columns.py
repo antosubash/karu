@@ -7,26 +7,63 @@ import re
 import types
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, get_args, get_origin
+from typing import Annotated, Any, cast, get_args, get_origin
 
 from karu.str.case import snake
 
 __all__ = [
+    "MODEL_INTERNAL_SLOTS",
     "Column",
     "contains_wrapper",
     "created_at_col",
     "encrypted",
     "hidden",
     "infer_table_name",
+    "inject_internal_slots",
     "json_col",
     "merge_column_meta",
     "pk",
     "soft_delete_col",
+    "supports_internal_slot",
     "ulid_pk",
     "unwrap_annotated",
     "updated_at_col",
     "uuid7_pk",
 ]
+
+MODEL_INTERNAL_SLOTS = ("_karu_aggregates", "_karu_db_id", "_karu_loaded_relations", "_karu_pivot")
+
+
+class _KaruInternalSlots:
+    """Lightweight slot carrier injected into plain slotted @model.dataclass models."""
+
+    __slots__ = MODEL_INTERNAL_SLOTS
+
+
+def supports_internal_slot(cls_or_instance: Any, name: str) -> bool:
+    cls = cls_or_instance if isinstance(cls_or_instance, type) else type(cls_or_instance)
+    if hasattr(cls, name):
+        return True
+    return any("__dict__" in base.__dict__ for base in cls.__mro__)
+
+
+def inject_internal_slots[M](target: type[M]) -> type[M]:
+    """Attach MODEL_INTERNAL_SLOTS to a plain class before @dataclass(slots=True)."""
+    base_has_dict = any("__dict__" in base.__dict__ for base in target.__mro__[1:])
+    if base_has_dict or all(hasattr(target, s) for s in MODEL_INTERNAL_SLOTS):
+        return target
+    ns = {
+        k: v
+        for k, v in target.__dict__.items()
+        if k not in ("__dict__", "__weakref__", "__slotnames__")
+    }
+    bases = (
+        (_KaruInternalSlots,)
+        if target.__bases__ == (object,)
+        else (*target.__bases__, _KaruInternalSlots)
+    )
+    return cast(type[M], type(target.__name__, bases, ns))
+
 
 _CONSONANT_Y_RE = re.compile(r"[^aeiou]y$")
 

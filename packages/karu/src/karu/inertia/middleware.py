@@ -74,6 +74,10 @@ class InertiaMiddleware:
         if is_inertia and r.method in _REDIRECT_303_METHODS and resp.status == 302:
             resp = resp.with_status(303)
 
-        if is_inertia or resp.headers.get("x-inertia", "").lower() == "true":
+        if (
+            is_inertia
+            or resp.headers.get("x-inertia", "").lower() == "true"
+            or 300 <= resp.status < 400
+        ):
             resp = _ensure_vary_inertia(resp)
         return resp

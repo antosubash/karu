@@ -685,12 +685,12 @@ def test_m10_standalone_cli_hides_app_only_commands() -> None:
     for cmd in ("list", "help"):
         result = runner.invoke(cli_main, [cmd])
         assert result.exit_code == 0
-        for expected in ("info", "list", "help", "key:generate"):
+        for expected in ("info", "list", "help", "key:generate", "new"):
             assert expected in result.output
         assert "serve" not in result.output
         assert "route:list" not in result.output
 
-    assert set(Console(app=None).commands) == {"help", "info", "key:generate", "list"}
+    assert set(Console(app=None).commands) == {"help", "info", "key:generate", "list", "new"}
     app = App(Options(env=read_testing_env()))
     assert {"serve", "route:list"}.issubset(Console(app=app).commands)
 

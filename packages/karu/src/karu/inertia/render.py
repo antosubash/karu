@@ -157,7 +157,7 @@ class InertiaManager:
                 .with_header("X-Inertia-Location", safe_url)
                 .with_vary("X-Inertia")
             )
-        return redirect(safe_url, status=303)
+        return redirect(safe_url, status=303).with_vary("X-Inertia")
 
     async def render(
         self,
@@ -215,8 +215,11 @@ class InertiaManager:
         page_script = _RenderableMarkup(
             f'<script data-page="app" type="application/json">{safe_json}</script>'
         )
-        ssr_body = ssr_res.body if ssr_res is not None else ""
-        inertia_body = _RenderableMarkup(f'{page_script}<div id="app">{ssr_body}</div>')
+        if ssr_res is not None and ssr_res.is_full_root:
+            inertia_body = _RenderableMarkup(ssr_res.body)
+        else:
+            ssr_body = ssr_res.body if ssr_res is not None else ""
+            inertia_body = _RenderableMarkup(f'{page_script}<div id="app">{ssr_body}</div>')
 
         head_obj = page.head if page.head is not None else Head(self.head_config)
         skip_title = ssr_res.has_title if ssr_res is not None else False

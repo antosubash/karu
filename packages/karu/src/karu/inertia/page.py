@@ -128,6 +128,7 @@ async def resolve_page_dict(
     reset = _split_csv_header(headers.get("x-inertia-reset", ""))
     except_once = _split_csv_header(headers.get("x-inertia-except-once-props", ""))
     error_bag = headers.get("x-inertia-error-bag", "").strip() or "default"
+    merge_intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
 
     merged_raw: dict[str, Any] = dict(shared_props)
     merged_raw.update(page.props)
@@ -135,6 +136,7 @@ async def resolve_page_dict(
     resolved_props: dict[str, Any] = {}
     deferred_props: dict[str, list[str]] = {}
     merge_props: list[str] = []
+    prepend_props: list[str] = []
     deep_merge_props: list[str] = []
     scroll_props: dict[str, dict[str, Any]] = {}
     once_props: dict[str, dict[str, Any]] = {}
@@ -163,6 +165,7 @@ async def resolve_page_dict(
             if is_partial and not _is_included_on_partial(key, only, excluded):
                 continue
             if once_key in except_once and not explicitly_requested:
+                once_props[once_key] = {"prop": key}
                 continue
             resolved_props[key] = await eval_prop_value(raw_val.fn)
             entry: dict[str, Any] = {"prop": key}
@@ -186,7 +189,8 @@ async def resolve_page_dict(
 
         if isinstance(raw_val, ScrollProp):
             evaluated = await eval_prop_value(raw_val.value)
-            if _is_cursor_paginator(evaluated):
+            is_paginator = _is_cursor_paginator(evaluated)
+            if is_paginator:
                 meta = evaluated.scroll_metadata(
                     raw_val.page_name,
                     current_cursor=raw_val.current_cursor,
@@ -209,13 +213,26 @@ async def resolve_page_dict(
                     "currentPage": raw_val.current_cursor,
                     "reset": key in reset,
                 }
+            if key not in reset:
+                has_wrapper = bool(raw_val.wrapper) and (
+                    is_paginator
+                    or (isinstance(evaluated, Mapping) and raw_val.wrapper in evaluated)
+                )
+                merge_target = f"{key}.{raw_val.wrapper}" if has_wrapper else key
+                if merge_intent == "prepend":
+                    prepend_props.append(merge_target)
+                else:
+                    merge_props.append(merge_target)
             continue
 
         # Explicitly preserve None -> JSON null.
         resolved_props[key] = await eval_prop_value(raw_val)
 
     if "errors" not in resolved_props:
-        resolved_props["errors"] = _extract_session_errors(r, error_bag)
+        bag_errors = _extract_session_errors(r, error_bag)
+        resolved_props["errors"] = (
+            {error_bag: bag_errors} if error_bag != "default" and bag_errors else bag_errors
+        )
 
     if page.preserve_big_integers:
         resolved_props = _stringify_big_ints(resolved_props)
@@ -234,6 +251,8 @@ async def resolve_page_dict(
         payload["deferredProps"] = deferred_props
     if merge_props:
         payload["mergeProps"] = merge_props
+    if prepend_props:
+        payload["prependProps"] = prepend_props
     if deep_merge_props:
         payload["deepMergeProps"] = deep_merge_props
     if scroll_props:

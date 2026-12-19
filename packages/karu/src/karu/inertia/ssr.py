@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +15,7 @@ from karu._internal.json import decode_json, encode_json
 __all__ = ["SSRClient", "SSRResponse"]
 
 _logger = logging.getLogger("karu.inertia.ssr")
+_APP_ROOT_RE = re.compile(r'<div\b[^>]*\bid=(["\'])app\1', re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +29,11 @@ class SSRResponse:
     def has_title(self) -> bool:
         """Return True when the SSR head includes a <title> tag."""
         return any("<title" in tag.lower() for tag in self.head)
+
+    @property
+    def is_full_root(self) -> bool:
+        """Return True when SSR body already includes data-page script or app root container."""
+        return "data-page=" in self.body.lower() or _APP_ROOT_RE.search(self.body) is not None
 
 
 class SSRClient:

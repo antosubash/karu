@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import inspect
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+
+from karu import date
 
 __all__ = [
     "JS_MAX_SAFE_INT",
@@ -171,7 +172,7 @@ def resolve_expires_ms(
     if isinstance(expires, datetime):
         return int(expires.timestamp() * 1000)
     if isinstance(expires, timedelta):
-        return int((time.time() + expires.total_seconds()) * 1000)
+        return int((date.now().timestamp() + expires.total_seconds()) * 1000)
     if isinstance(expires, bool):
         raise TypeError("OnceProp expires must not be a bool.")
     return int(expires)

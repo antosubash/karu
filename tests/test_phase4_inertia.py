@@ -407,7 +407,7 @@ async def test_all_prop_types_partial_reload_errors_and_big_ints(tmp_path: Path)
                 "X-Inertia-Error-Bag": "login",
             },
         )
-        r_bag.assert_inertia("Board").where("errors.email", ["invalid"])
+        r_bag.assert_inertia("Board").where("errors.login.email", ["invalid"])
 
     # Direct helper check on preserve_big_integers
     assert preserve_big_integers(
@@ -429,6 +429,18 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
         data = json.loads(request.content)
         if data["component"] == "Fail":
             return httpx.Response(500, text="boom")
+        if data["component"] == "FullRoot":
+            return httpx.Response(
+                200,
+                json={
+                    "head": ["<title>Full SSR</title>"],
+                    "body": (
+                        '<script data-page="app" type="application/json">'
+                        '{"component":"FullRoot","props":{},"url":"/full-root","version":"v1"}'
+                        '</script><div data-server-rendered="true" id="app"><main>Full</main></div>'
+                    ),
+                },
+            )
         return httpx.Response(
             200,
             json={
@@ -463,6 +475,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
             )
 
         router.get("/head", with_head)
+        router.inertia("/full-root", "FullRoot", {"x": 1})
         router.get("/fail", fail_page)
         router.get("/no-ssr", no_ssr)
 
@@ -473,6 +486,12 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
         assert "<TITLE>SSR Title</TITLE>" in r_head.text
         assert "<title>Server</title>" not in r_head.text
         assert "<main>SSR</main>" in r_head.text
+
+        r_full = await client.get("/full-root")
+        r_full.assert_ok()
+        assert r_full.text.count('data-page="app"') == 1
+        assert r_full.text.count('id="app"') == 1
+        assert '<div data-server-rendered="true" id="app"><main>Full</main></div>' in r_full.text
 
         r_fail = await client.get("/fail")
         r_fail.assert_ok()

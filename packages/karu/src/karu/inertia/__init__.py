@@ -155,4 +155,4 @@ def location(url: str, *, r: Request | None = None) -> Response:
         )
     from karu.web.response import redirect
 
-    return redirect(safe_url, status=303)
+    return redirect(safe_url, status=303).with_vary("X-Inertia")

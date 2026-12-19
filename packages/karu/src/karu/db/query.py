@@ -19,6 +19,7 @@ from karu.db.query_clauses import (
     col_ref,
     validate_operator,
 )
+from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, query_has_raw_expr
 from karu.db.query_write import QueryWriteMixin, exec_chunk
 from karu.db.types import RawExpr, raw
 
@@ -215,13 +216,7 @@ class Query(QueryWriteMixin):
         )
 
     async def get(self) -> list[dict[str, Any]]:
-        stmt = self.to_select()
-
-        async def _run(conn: Any) -> list[dict[str, Any]]:
-            res = await conn.execute(stmt)
-            return [dict(r) for r in res.mappings().all()]
-
-        return await self.db._run_read(_run, sql_hint=str(stmt), force_writer=self._force_writer)
+        return await exec_get(self)
 
     async def first(self) -> dict[str, Any] | None:
         rows = await self.limit(1).get()
@@ -246,15 +241,13 @@ class Query(QueryWriteMixin):
         return [row.get(key) for row in await self.select(col).get()]
 
     async def exists(self) -> bool:
-        return (await self.select(raw("1")).first()) is not None
+        return await exec_exists(
+            self, replace(self, _limit=1).to_select(override_select=(sa.literal(1),))
+        )
 
     async def _aggregate(self, expr: Any) -> Any:
         stmt = replace(self, _limit=None, _offset=None).to_select(override_select=(expr,))
-
-        async def _run(conn: Any) -> Any:
-            return (await conn.execute(stmt)).scalar_one_or_none()
-
-        return await self.db._run_read(_run, sql_hint=str(stmt), force_writer=self._force_writer)
+        return await exec_aggregate(self, stmt)
 
     async def count(self, col: str = "*") -> int:
         if col == "*":
@@ -286,5 +279,9 @@ class Query(QueryWriteMixin):
 
     @contextlib.asynccontextmanager
     async def cursor(self) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
-        async with self.db.cursor(self.to_select(), force_writer=self._force_writer) as it:
+        async with self.db.cursor(
+            self.to_select(),
+            force_writer=self._force_writer,
+            retry_safe=not query_has_raw_expr(self),
+        ) as it:
             yield it

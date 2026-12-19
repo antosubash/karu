@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import itertools
-import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from karu._internal.scope import bind_tx, current_tx, reset_tx
+from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
     coerce_sql,
@@ -21,18 +20,19 @@ from karu.db.engine import (
     fetch_all,
     fetch_scalar,
     is_db_exc,
-    open_cursor_stream,
-    stream_mappings,
 )
 from karu.db.errors import DBError, MultipleRowsError, NotFoundError, translate_db_error
 from karu.db.registry import TableRegistry
 from karu.db.tx import (
     TransactionScope,
+    get_db_tx,
+    get_pinned_conn,
     is_writer_forced,
     mark_sticky,
     open_root_tx,
     open_savepoint,
     run_in_tx,
+    run_pinned,
 )
 from karu.db.types import (
     ExecResult,
@@ -80,8 +80,8 @@ class DB:
         return Query(db=self, table_name=name)
 
     def active_tx(self) -> TransactionScope | None:
-        tx = current_tx()
-        return tx if isinstance(tx, TransactionScope) and tx.db is self else None
+        tx = get_db_tx(self.identity)
+        return tx if isinstance(tx, TransactionScope) else None
 
     def in_transaction(self) -> bool:
         return self.active_tx() is not None
@@ -108,13 +108,7 @@ class DB:
             return
         conn = await connect_with_retry(self.primary_engine, self.dialect.name)
         async with open_root_tx(
-            self,
-            conn,
-            tuple(self._observers),
-            bind_tx,
-            reset_tx,
-            self._raise_mapped,
-            translate_db_error,
+            self, conn, tuple(self._observers), self._raise_mapped, translate_db_error
         ) as tx:
             yield tx
 
@@ -127,6 +121,7 @@ class DB:
         is_write: bool,
         force_writer: bool = False,
         idempotent: bool = False,
+        retry_safe: bool = False,
     ) -> T:
         if is_write and self.sticky:
             mark_sticky(self.identity)
@@ -134,6 +129,17 @@ class DB:
         if tx is not None:
             return await run_in_tx(
                 tx,
+                fn,
+                sql_hint=sql_hint,
+                params_hint=params_hint,
+                is_write=is_write,
+                emit=self._emit,
+                raise_mapped=self._raise_mapped,
+            )
+        pinned = get_pinned_conn(self.identity)
+        if pinned is not None:
+            return await run_pinned(
+                pinned,
                 fn,
                 sql_hint=sql_hint,
                 params_hint=params_hint,
@@ -149,6 +155,7 @@ class DB:
             is_write=is_write,
             is_replica=is_replica,
             idempotent=idempotent,
+            retry_safe=retry_safe,
             emit=self._emit,
             sql_hint=sql_hint,
             params_hint=params_hint,
@@ -162,6 +169,7 @@ class DB:
         sql_hint: str,
         params_hint: Any = None,
         force_writer: bool = False,
+        retry_safe: bool = False,
     ) -> T:
         return await self._execute(
             fn,
@@ -169,6 +177,7 @@ class DB:
             params_hint=params_hint,
             is_write=False,
             force_writer=force_writer,
+            retry_safe=retry_safe,
         )
 
     async def _run_write[T](
@@ -189,6 +198,7 @@ class DB:
         params: Mapping[str, Any] | None = None,
         *,
         force_writer: bool = False,
+        retry_safe: bool = False,
     ) -> list[dict[str, Any]]:
         stmt, bound = coerce_sql(sql, params)
         return await self._run_read(
@@ -196,6 +206,7 @@ class DB:
             sql_hint=str(stmt),
             params_hint=bound,
             force_writer=force_writer,
+            retry_safe=retry_safe,
         )
 
     async def select_one(
@@ -204,8 +215,9 @@ class DB:
         params: Mapping[str, Any] | None = None,
         *,
         force_writer: bool = False,
+        retry_safe: bool = False,
     ) -> dict[str, Any]:
-        rows = await self.select(sql, params, force_writer=force_writer)
+        rows = await self.select(sql, params, force_writer=force_writer, retry_safe=retry_safe)
         if not rows:
             raise NotFoundError("Query returned no rows.")
         if len(rows) > 1:
@@ -218,8 +230,9 @@ class DB:
         params: Mapping[str, Any] | None = None,
         *,
         force_writer: bool = False,
+        retry_safe: bool = False,
     ) -> dict[str, Any] | None:
-        rows = await self.select(sql, params, force_writer=force_writer)
+        rows = await self.select(sql, params, force_writer=force_writer, retry_safe=retry_safe)
         return rows[0] if rows else None
 
     async def scalar(
@@ -228,6 +241,7 @@ class DB:
         params: Mapping[str, Any] | None = None,
         *,
         force_writer: bool = False,
+        retry_safe: bool = False,
     ) -> Any:
         stmt, bound = coerce_sql(sql, params)
         return await self._run_read(
@@ -235,6 +249,7 @@ class DB:
             sql_hint=str(stmt),
             params_hint=bound,
             force_writer=force_writer,
+            retry_safe=retry_safe,
         )
 
     async def exec(
@@ -259,34 +274,12 @@ class DB:
         params: Mapping[str, Any] | None = None,
         *,
         force_writer: bool = False,
+        retry_safe: bool = False,
     ) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
-        stmt, bound = (
-            coerce_sql(sql, params)
-            if isinstance(sql, (str, RawExpr))
-            else (sql, dict(params or {}))
-        )
-        tx = self.active_tx()
-        start, err = time.perf_counter(), None
-        if tx is not None:
-            try:
-                with tx.acquire_guard():
-                    yield stream_mappings(await tx.conn.stream(stmt, bound))
-            except BaseException as exc:
-                err = str(exc)
-                self._raise_mapped(exc)
-            finally:
-                self._emit(str(stmt), bound, start, is_write=False, is_replica=False, error=err)
-            return
-        engine, is_replica = self._select_engine(is_write=False, force_writer=force_writer)
-        conn, result = await open_cursor_stream(engine, self.dialect.name, stmt, bound)
-        try:
-            yield stream_mappings(result)
-        except BaseException as exc:
-            err = str(exc)
-            self._raise_mapped(exc)
-        finally:
-            await conn.close()
-            self._emit(str(stmt), bound, start, is_write=False, is_replica=is_replica, error=err)
+        async with open_db_cursor(
+            self, sql, params, force_writer=force_writer, retry_safe=retry_safe
+        ) as it:
+            yield it
 
     async def close(self) -> None:
         await self.primary_engine.dispose()

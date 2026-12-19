@@ -3,7 +3,7 @@
 from karu.db import current
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import CheckDef, ColumnDef, ForeignKeyDef, IndexDef, VectorType
-from karu.schema.dump import dump_schema, load_schema_dump
+from karu.schema.dump import dump_schema, load_schema_dump, parse_dump_migrations
 from karu.schema.runner import Schema
 
 __all__ = [
@@ -16,6 +16,7 @@ __all__ = [
     "VectorType",
     "dump_schema",
     "load_schema_dump",
+    "parse_dump_migrations",
     "schema",
 ]
 

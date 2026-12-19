@@ -63,6 +63,8 @@ def _configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
 
     @event.listens_for(engine.sync_engine, "begin")
     def _on_begin(conn: Any) -> None:
+        if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
+            return
         # Explicit BEGIN enables transactional DDL in SQLite.
         conn.exec_driver_sql("BEGIN")
 
@@ -89,15 +91,16 @@ def _build_psycopg_async_creator(
     password_provider: PasswordProvider,
 ) -> Callable[[], Awaitable[Any]]:
     parsed = sa.make_url(sa_url)
-    base_kwargs: dict[str, Any] = {}
-    if parsed.host is not None:
-        base_kwargs["host"] = parsed.host
-    if parsed.port is not None:
-        base_kwargs["port"] = parsed.port
-    if parsed.username is not None:
-        base_kwargs["user"] = parsed.username
-    if parsed.database is not None:
-        base_kwargs["dbname"] = parsed.database
+    base_kwargs: dict[str, Any] = {
+        k: v
+        for k, v in (
+            ("host", parsed.host),
+            ("port", parsed.port),
+            ("user", parsed.username),
+            ("dbname", parsed.database),
+        )
+        if v is not None
+    }
     for key, val in parsed.query.items():
         base_kwargs[key] = val[0] if isinstance(val, tuple) else val
 
@@ -161,6 +164,8 @@ async def ensure_fresh_connection(conn: AsyncConnection, dialect_name: str = "sq
         return
     try:
         await conn.execute(sa.text("SELECT 1"))
+        if conn.in_transaction():
+            await conn.rollback()
     except Exception as exc:
         await conn.invalidate(exc)
         translated = translate_db_error(exc, dialect_name)
@@ -183,6 +188,8 @@ async def connect_with_retry(engine: AsyncEngine, dialect_name: str) -> AsyncCon
                     await conn.invalidate(exc)
                 with contextlib.suppress(Exception):
                     await conn.close()
+            if not is_db_exc(exc):
+                raise
             if attempt == 0 and is_connection_lost(exc):
                 continue
             raise translate_db_error(exc, dialect_name) from exc
@@ -190,25 +197,28 @@ async def connect_with_retry(engine: AsyncEngine, dialect_name: str) -> AsyncCon
 
 
 async def open_cursor_stream(
-    engine: AsyncEngine, dialect_name: str, stmt: Any, bound: dict[str, Any]
+    engine: AsyncEngine,
+    dialect_name: str,
+    stmt: Any,
+    bound: dict[str, Any],
+    *,
+    retry_safe: bool = False,
 ) -> tuple[AsyncConnection, Any]:
-    """Open a streaming cursor outside a transaction, retrying once on lost connection."""
-    conn = await connect_with_retry(engine, dialect_name)
-    try:
-        return conn, await conn.stream(stmt, bound)
-    except BaseException as exc:
-        if not is_connection_lost(exc):
+    """Open a streaming cursor outside a transaction, retrying only when retry_safe=True."""
+    for attempt in range(2 if retry_safe else 1):
+        conn = await connect_with_retry(engine, dialect_name)
+        try:
+            return conn, await conn.stream(stmt, bound)
+        except BaseException as exc:
+            lost = is_connection_lost(exc)
+            if lost:
+                with contextlib.suppress(Exception):
+                    await conn.invalidate(exc)
             await conn.close()
+            if attempt == 0 and retry_safe and lost:
+                continue
             raise
-        with contextlib.suppress(Exception):
-            await conn.invalidate(exc)
-        await conn.close()
-    conn = await connect_with_retry(engine, dialect_name)
-    try:
-        return conn, await conn.stream(stmt, bound)
-    except BaseException:
-        await conn.close()
-        raise
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def execute_standalone[T](
@@ -219,13 +229,14 @@ async def execute_standalone[T](
     is_write: bool,
     is_replica: bool,
     idempotent: bool,
+    retry_safe: bool = False,
     emit: Callable[..., None],
     sql_hint: str,
     params_hint: Any,
-    raise_mapped: Callable[[BaseException], None],
+    raise_mapped: Callable[..., None],
 ) -> T:
     """Execute fn on a standalone connection with lost-connection retry policy."""
-    max_attempts = 2 if (not is_write or idempotent) else 1
+    max_attempts = 2 if (idempotent or (not is_write and retry_safe)) else 1
     for attempt in range(max_attempts):
         start, err, conn = time.perf_counter(), None, None
         try:
@@ -243,7 +254,7 @@ async def execute_standalone[T](
                     await conn.invalidate(exc)
             if attempt + 1 < max_attempts and lost:
                 continue
-            raise_mapped(exc)
+            raise_mapped(exc, only_db=True)
         finally:
             if conn is not None:
                 await conn.close()
@@ -253,15 +264,14 @@ async def execute_standalone[T](
 
 def coerce_sql(sql: str | RawExpr, params: Mapping[str, Any] | None) -> tuple[Any, dict[str, Any]]:
     if isinstance(sql, RawExpr):
-        merged = dict(sql.params)
-        if params:
-            merged.update(params)
-        return sa.text(sql.sql), merged
+        return sa.text(sql.sql), {**sql.params, **(params or {})}
     return sa.text(sql), dict(params) if params is not None else {}
 
 
 def is_db_exc(exc: BaseException) -> bool:
-    return isinstance(exc, (SQLAlchemyError, ConnectionResetError, BrokenPipeError))
+    return isinstance(
+        exc, (SQLAlchemyError, ConnectionResetError, BrokenPipeError, TimeoutError, OSError)
+    )
 
 
 async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:
@@ -285,8 +295,4 @@ async def fetch_scalar(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) 
 async def exec_stmt(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) -> ExecResult:
     res = await conn.execute(stmt, bound)
     rows = tuple(dict(r) for r in res.mappings().all()) if res.returns_rows else ()
-    return ExecResult(
-        rowcount=int(res.rowcount or 0),
-        lastrowid=getattr(res, "lastrowid", None),
-        rows=rows,
-    )
+    return ExecResult(int(res.rowcount or 0), getattr(res, "lastrowid", None), rows)

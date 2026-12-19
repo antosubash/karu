@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -25,9 +24,8 @@ __all__ = [
     "validate_identifier",
 ]
 
-_IDENT_SEGMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_JSON_SEGMENT = re.compile(r"^[A-Za-z0-9_-]+$")
-_PARAM_COUNTER = itertools.count(1)
+_IDENT_SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_JSON_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def validate_identifier(name: str) -> str:
@@ -35,7 +33,7 @@ def validate_identifier(name: str) -> str:
     if not isinstance(name, str) or not name:
         raise InvalidIdentifierError(f"Invalid SQL identifier: {name!r}")
     parts = name.split(".")
-    if len(parts) > 2 or any(not _IDENT_SEGMENT.match(part) for part in parts):
+    if len(parts) > 2 or any(not _IDENT_SEGMENT.fullmatch(part) for part in parts):
         raise InvalidIdentifierError(f"Invalid SQL identifier: {name!r}")
     return name
 
@@ -44,7 +42,7 @@ def _validate_json_path(path: str) -> tuple[str, ...]:
     if not isinstance(path, str) or not path:
         raise InvalidIdentifierError(f"Invalid JSON path: {path!r}")
     parts = path.split(".")
-    if any(not _JSON_SEGMENT.match(part) for part in parts):
+    if any(not _JSON_SEGMENT.fullmatch(part) for part in parts):
         raise InvalidIdentifierError(f"Invalid JSON path: {path!r}")
     return tuple(parts)
 
@@ -159,8 +157,7 @@ class SQLiteDialect(Dialect):
     ) -> ColumnElement[Any]:
         parts = _validate_json_path(path)
         json_path = "$." + ".".join(parts)
-        key = f"karu_jp_{next(_PARAM_COUNTER)}"
-        return sa.func.json_extract(col_expr, sa.bindparam(key, value=json_path, unique=True))
+        return sa.func.json_extract(col_expr, sa.bindparam("karu_jp", value=json_path, unique=True))
 
     def build_upsert(
         self,
@@ -211,8 +208,7 @@ class PostgresDialect(Dialect):
         if not non_null:
             return sa.false()
         elem_type = _infer_pg_array_type(non_null)
-        key = f"karu_any_{next(_PARAM_COUNTER)}"
-        bp = sa.bindparam(key, value=non_null, unique=True, type_=sa.ARRAY(elem_type))
+        bp = sa.bindparam("karu_any", value=non_null, unique=True, type_=sa.ARRAY(elem_type))
         pred = col_expr == sa.any_(bp)
         return sa.not_(pred) if negate else pred
 

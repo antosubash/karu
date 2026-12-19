@@ -9,15 +9,65 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 from karu.db.dialect import validate_identifier
+from karu.db.errors import ForeignKeyViolationError
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import ColumnDef, IndexDef, compile_server_default
 
 __all__ = [
+    "VERIFY_PG_INDEX_SQL",
     "alter_postgres_sync",
     "alter_sqlite_sync",
+    "concurrent_index_name",
     "concurrent_index_sql",
     "create_table_sync",
+    "has_sync_alter_ops",
+    "sqlite_has_referencing_fks",
+    "sqlite_needs_rebuild",
+    "verify_pg_index_row",
+    "verify_sqlite_foreign_keys",
 ]
+
+VERIFY_PG_INDEX_SQL = """
+SELECT i.indisvalid, i.indisunique, t.relname AS table_name
+FROM pg_class idx_cls
+JOIN pg_index i ON i.indexrelid = idx_cls.oid
+JOIN pg_class t ON t.oid = i.indrelid
+JOIN pg_namespace n ON n.oid = idx_cls.relnamespace
+WHERE idx_cls.relname = :idx_name
+  AND n.nspname = current_schema()
+""".strip()
+
+
+def has_sync_alter_ops(bp: Blueprint) -> bool:
+    return any(
+        (
+            bp.columns,
+            bp.uniques,
+            bp.foreign_keys,
+            bp.checks,
+            bp.dropped_columns,
+            bp.renamed_columns,
+            bp.dropped_indexes,
+            bp.dropped_foreigns,
+            [i for i in bp.indexes if not i.online],
+        )
+    )
+
+
+def verify_pg_index_row(idx_name: str, table: str, unique: bool, row: Any) -> None:
+    """Validate pg_index metadata after CREATE INDEX CONCURRENTLY."""
+    from karu.db.errors import DBError
+
+    if row is None:
+        raise DBError(f"Concurrent index {idx_name!r} was not created.")
+    if not row["indisvalid"]:
+        raise DBError(f"Concurrent index {idx_name!r} is INVALID (indisvalid=false).")
+    if row["table_name"] != table:
+        raise DBError(
+            f"Index {idx_name!r} belongs to table {row['table_name']!r}, expected {table!r}."
+        )
+    if bool(row["indisunique"]) != bool(unique):
+        raise DBError(f"Index {idx_name!r} uniqueness mismatch (expected unique={unique}).")
 
 
 def _idx_name(table: str, idx: IndexDef, *, prefix: str = "idx") -> str:
@@ -91,10 +141,43 @@ def create_table_sync(sync_conn: Any, bp: Blueprint, dialect_name: str) -> None:
             _create_index(ops, bp.table, idx, dialect_name)
 
 
-def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
-    """Alter a SQLite table using PRAGMA defer_foreign_keys + batch_alter_table."""
+def sqlite_needs_rebuild(bp: Blueprint) -> bool:
+    """Return True if a Blueprint requires SQLite batch table recreation."""
+    return bool(
+        bp.dropped_columns
+        or bp.renamed_columns
+        or bp.dropped_foreigns
+        or bp.foreign_keys
+        or bp.uniques
+        or bp.checks
+        or any(col.is_change for col in bp.columns)
+    )
+
+
+def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
+    """Return True if any other table defines a foreign key referencing table."""
+    insp = sa.inspect(sync_conn)
+    for other in insp.get_table_names():
+        for fk in insp.get_foreign_keys(other):
+            if fk.get("referred_table") == table:
+                return True
+    return False
+
+
+def verify_sqlite_foreign_keys(sync_conn: Any, table: str) -> None:
+    """Run PRAGMA foreign_key_check and raise ForeignKeyViolationError on any violation."""
+    violations = sync_conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+    if violations:
+        raise ForeignKeyViolationError(
+            f"Foreign key check failed after altering {table!r}: {violations!r}"
+        )
+
+
+def alter_sqlite_sync(sync_conn: Any, bp: Blueprint, *, defer_fk: bool = False) -> None:
+    """Alter a SQLite table using batch_alter_table (optionally with defer_foreign_keys)."""
     existing_cols = {c["name"]: c for c in sa.inspect(sync_conn).get_columns(bp.table)}
-    sync_conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
+    if defer_fk:
+        sync_conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
     ops = Operations(MigrationContext.configure(sync_conn))
     with ops.batch_alter_table(bp.table, recreate="auto") as batch_op:
         for idx_name in bp.dropped_indexes:
@@ -184,9 +267,14 @@ def alter_postgres_sync(sync_conn: Any, bp: Blueprint) -> None:
             _create_index(ops, bp.table, idx, "postgresql")
 
 
+def concurrent_index_name(table: str, idx: IndexDef) -> str:
+    """Return the validated index name used for concurrent index creation/verification."""
+    return validate_identifier(_idx_name(table, idx, prefix="uq" if idx.unique else "idx"))
+
+
 def concurrent_index_sql(table: str, idx: IndexDef) -> str:
     """Build PostgreSQL CREATE [UNIQUE] INDEX CONCURRENTLY statement with validated identifiers."""
-    name = validate_identifier(_idx_name(table, idx, prefix="uq" if idx.unique else "idx"))
+    name = concurrent_index_name(table, idx)
     cols = ", ".join(f'"{validate_identifier(c)}"' for c in idx.columns)
     unique_kw = "UNIQUE " if idx.unique else ""
     sql = f'CREATE {unique_kw}INDEX CONCURRENTLY IF NOT EXISTS "{name}" ON "{table}" ({cols})'

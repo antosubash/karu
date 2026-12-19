@@ -12,7 +12,7 @@ from karu._internal.protocols import Clock
 from karu.date import now as date_now
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
-from karu.schema.dump import load_schema_dump
+from karu.schema.dump import load_schema_dump, parse_dump_migrations
 from karu.schema.runner import Schema
 
 __all__ = ["Migration", "MigrationStatus", "MigrationUp", "Migrator"]
@@ -76,7 +76,7 @@ class Migrator:
     async def _applied_rows(self) -> dict[str, dict[str, Any]]:
         if not await self.schema.has_table(self.table):
             return {}
-        rows = await self.db.table(self.table).select("name", "batch", "ran_at").get()
+        rows = await self.db.table(self.table).use_writer().select("name", "batch", "ran_at").get()
         return {str(row["name"]): row for row in rows}
 
     async def _record(self, name: str, batch: int) -> None:
@@ -114,6 +114,12 @@ class Migrator:
         applied = await self._applied_rows()
         if not applied and not user_tables and self.schema_dump:
             await load_schema_dump(self.db, self.schema_dump)
+            baseline = parse_dump_migrations(self.schema_dump)
+            if baseline:
+                async with self.db.transaction():
+                    for name in baseline:
+                        await self._record(name, 0)
+                applied = await self._applied_rows()
 
         pending = [mig for mig in self.migrations if mig.name not in applied]
         if not pending:

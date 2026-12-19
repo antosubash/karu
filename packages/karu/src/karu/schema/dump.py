@@ -9,8 +9,11 @@ import sqlalchemy as sa
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from karu.db.connection import DB
+from karu.db.dialect import validate_identifier
 
-__all__ = ["dump_schema", "load_schema_dump"]
+__all__ = ["dump_schema", "load_schema_dump", "parse_dump_migrations"]
+
+_MIGRATION_HEADER_PREFIX = "-- karu-migration: "
 
 
 def _split_sql_statements(sql: str) -> list[str]:
@@ -47,11 +50,31 @@ def _split_sql_statements(sql: str) -> list[str]:
     return statements
 
 
-def _dump_sync(sync_conn: Any, exclude: frozenset[str]) -> str:
+def parse_dump_migrations(sql: str) -> list[str]:
+    """Extract migration baseline names embedded as '-- karu-migration: <name>' headers."""
+    seen: set[str] = set()
+    names: list[str] = []
+    for line in sql.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(_MIGRATION_HEADER_PREFIX):
+            name = stripped.removeprefix(_MIGRATION_HEADER_PREFIX).strip()
+            if name and name not in seen:
+                seen.add(name)
+                names.append(name)
+    return names
+
+
+def _dump_sync(sync_conn: Any, exclude: frozenset[str], migrations_table: str | None) -> str:
     metadata = sa.MetaData()
     metadata.reflect(bind=sync_conn)
     dialect = sync_conn.dialect
     blocks: list[str] = []
+    if migrations_table and migrations_table in metadata.tables:
+        mig_tbl = metadata.tables[migrations_table]
+        rows = sync_conn.execute(sa.select(mig_tbl.c.name).order_by(mig_tbl.c.name)).fetchall()
+        headers = [f"{_MIGRATION_HEADER_PREFIX}{row[0]}" for row in rows]
+        if headers:
+            blocks.append("\n".join(headers))
     for table in metadata.sorted_tables:
         if table.name in exclude:
             continue
@@ -63,13 +86,20 @@ def _dump_sync(sync_conn: Any, exclude: frozenset[str]) -> str:
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
-async def dump_schema(db: DB, *, exclude_tables: Sequence[str] = ("migrations",)) -> str:
-    """Reflect tables and compile deterministic DDL for the active DB dialect."""
+async def dump_schema(
+    db: DB,
+    *,
+    exclude_tables: Sequence[str] = ("migrations",),
+    migrations_table: str | None = "migrations",
+) -> str:
+    """Reflect tables and compile deterministic DDL plus migration baseline headers."""
     exclude = frozenset(exclude_tables)
+    mig_tbl = validate_identifier(migrations_table) if migrations_table else None
     return await db._run_read(
-        lambda c: c.run_sync(lambda sc: _dump_sync(sc, exclude)),
+        lambda c: c.run_sync(lambda sc: _dump_sync(sc, exclude, mig_tbl)),
         sql_hint="DUMP SCHEMA",
         force_writer=True,
+        retry_safe=True,
     )
 
 

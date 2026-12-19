@@ -468,9 +468,15 @@ async def test_lost_connection_retry_policy(tmp_path: Path) -> None:
 
         db.primary_engine = cast(Any, _FlakyEngine())
 
-        # Read retries once and succeeds.
+        # Raw reads default to retry_safe=False and do NOT replay side effects.
         attempts = 0
-        assert await db.scalar("SELECT 42") == 42
+        with pytest.raises(ConnectionLostError):
+            await db.scalar("SELECT 42")
+        assert attempts == 1
+
+        # Opt-in retry_safe=True retries once and succeeds.
+        attempts = 0
+        assert await db.scalar("SELECT 42", retry_safe=True) == 42
         assert attempts == 2
 
         # Normal write does NOT retry and raises ConnectionLostError immediately.

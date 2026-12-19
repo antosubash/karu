@@ -184,8 +184,9 @@ async def select(
     params: Mapping[str, Any] | None = None,
     *,
     force_writer: bool = False,
+    retry_safe: bool = False,
 ) -> list[dict[str, Any]]:
-    return await current().select(sql, params, force_writer=force_writer)
+    return await current().select(sql, params, force_writer=force_writer, retry_safe=retry_safe)
 
 
 async def select_one(
@@ -193,8 +194,9 @@ async def select_one(
     params: Mapping[str, Any] | None = None,
     *,
     force_writer: bool = False,
+    retry_safe: bool = False,
 ) -> dict[str, Any]:
-    return await current().select_one(sql, params, force_writer=force_writer)
+    return await current().select_one(sql, params, force_writer=force_writer, retry_safe=retry_safe)
 
 
 async def select_first(
@@ -202,8 +204,11 @@ async def select_first(
     params: Mapping[str, Any] | None = None,
     *,
     force_writer: bool = False,
+    retry_safe: bool = False,
 ) -> dict[str, Any] | None:
-    return await current().select_first(sql, params, force_writer=force_writer)
+    return await current().select_first(
+        sql, params, force_writer=force_writer, retry_safe=retry_safe
+    )
 
 
 async def scalar(
@@ -211,8 +216,9 @@ async def scalar(
     params: Mapping[str, Any] | None = None,
     *,
     force_writer: bool = False,
+    retry_safe: bool = False,
 ) -> Any:
-    return await current().scalar(sql, params, force_writer=force_writer)
+    return await current().scalar(sql, params, force_writer=force_writer, retry_safe=retry_safe)
 
 
 async def exec(
@@ -230,6 +236,9 @@ async def cursor(
     params: Mapping[str, Any] | None = None,
     *,
     force_writer: bool = False,
+    retry_safe: bool = False,
 ) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
-    async with current().cursor(sql, params, force_writer=force_writer) as it:
+    async with current().cursor(
+        sql, params, force_writer=force_writer, retry_safe=retry_safe
+    ) as it:
         yield it

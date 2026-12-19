@@ -167,6 +167,14 @@ def _prepare_for_json(obj: Any) -> Any:
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
+            if _is_secret_refusal(k):
+                raise TypeError(
+                    f"Refusing to serialize secret dict key of type {type(k).__name__} to JSON."
+                )
+            if bool(getattr(type(k), "__karu_hidden__", False)):
+                raise TypeError(
+                    f"Refusing to serialize hidden dict key of type {type(k).__name__} to JSON."
+                )
             prepared = _prepare_for_json(v)
             if prepared is not UNSET:
                 out[str(k)] = prepared

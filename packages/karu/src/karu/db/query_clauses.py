@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -20,10 +21,27 @@ __all__ = [
     "OrderClause",
     "WhereClause",
     "build_select_stmt",
+    "coerce_dialect_value",
     "col_ref",
     "escape_like",
     "validate_operator",
 ]
+
+
+def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
+    """Coerce datetime/date/Decimal values for untyped SQLite binds (Python 3.13 -Werror safe)."""
+    if dialect_name != "sqlite":
+        return val
+    if isinstance(val, datetime):
+        return val.isoformat()
+    if isinstance(val, date):
+        return val.isoformat()
+    if isinstance(val, Decimal):
+        if not val.is_finite():
+            raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
+        return format(val, "f")
+    return val
+
 
 ALLOWED_OPS: frozenset[str] = frozenset({"=", "!=", "<>", "<", "<=", ">", ">=", "like", "ilike"})
 
@@ -114,10 +132,14 @@ def _compile_where_clause(
     args = clause.args
     if kind == "cmp":
         col, op, val = args
-        return _apply_binary_op(col_ref(registry, table_name, col), op, val)
+        coerced = coerce_dialect_value(val, dialect.name)
+        return _apply_binary_op(col_ref(registry, table_name, col), op, coerced)
     if kind == "in":
         col, vals, negate = args
-        return dialect.build_in_predicate(col_ref(registry, table_name, col), vals, negate=negate)
+        coerced_vals = tuple(coerce_dialect_value(v, dialect.name) for v in vals)
+        return dialect.build_in_predicate(
+            col_ref(registry, table_name, col), coerced_vals, negate=negate
+        )
     if kind == "null":
         (col,) = args
         return col_ref(registry, table_name, col).is_(None)
@@ -126,7 +148,10 @@ def _compile_where_clause(
         return col_ref(registry, table_name, col).is_not(None)
     if kind == "between":
         col, low, high = args
-        return col_ref(registry, table_name, col).between(low, high)
+        return col_ref(registry, table_name, col).between(
+            coerce_dialect_value(low, dialect.name),
+            coerce_dialect_value(high, dialect.name),
+        )
     if kind == "contains":
         col, needle = args
         pattern = f"%{escape_like(needle)}%"
@@ -149,12 +174,18 @@ def _compile_where_clause(
     if kind == "date":
         col, value = args
         if isinstance(value, datetime):
-            iso = value.date().isoformat()
+            date_val = value.date()
         elif isinstance(value, date):
-            iso = value.isoformat()
+            date_val = value
         else:
-            iso = str(value)
-        return sa.func.date(col_ref(registry, table_name, col)) == iso
+            date_val = date.fromisoformat(str(value))
+        if dialect.name == "postgresql":
+            bp = sa.bindparam("karu_date", value=date_val, type_=sa.Date(), unique=True)
+        else:
+            bp = sa.bindparam(
+                "karu_date", value=date_val.isoformat(), type_=sa.String(), unique=True
+            )
+        return sa.func.date(col_ref(registry, table_name, col)) == bp
     if kind == "raw":
         (expr,) = args
         return sa.text(expr.sql).bindparams(**expr.params)

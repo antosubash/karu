@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import builtins
+from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
+from types import MappingProxyType
 from typing import Final
 
 __all__ = [
@@ -17,15 +19,17 @@ __all__ = [
     "percentage",
 ]
 
-_CURRENCY_SYMBOLS: Final[dict[str, str]] = {
-    "USD": "$",
-    "EUR": "€",
-    "GBP": "£",
-    "JPY": "¥",
-    "INR": "₹",
-    "CAD": "CA$",
-    "AUD": "A$",
-}
+_CURRENCY_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "USD": "$",
+        "EUR": "€",
+        "GBP": "£",
+        "JPY": "¥",
+        "INR": "₹",
+        "CAD": "CA$",
+        "AUD": "A$",
+    }
+)
 
 _FILE_SIZE_UNITS: Final[tuple[str, ...]] = ("B", "KB", "MB", "GB", "TB", "PB")
 _ABBREVIATE_UNITS: Final[tuple[str, ...]] = ("", "K", "M", "B", "T")

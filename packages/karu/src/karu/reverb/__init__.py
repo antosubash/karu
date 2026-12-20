@@ -69,13 +69,23 @@ def _invoke_authorizer(
         return fn(**kw_args)
     kw_args = {k: v for k, v in params.items() if k in kw_only_names}
     if has_var_kw:
-        first_pos = pos_params[0].name if pos_params and not has_var_pos else None
-        extra_kw = {k: v for k, v in params.items() if k != first_pos}
+        first_pos = (
+            pos_params[0].name
+            if pos_params and pos_params[0].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+            else None
+        )
         if first_pos is not None and first_pos in params:
             return fn(**params)
-        return fn(ws, **extra_kw)
+        return fn(ws, **params)
     if has_var_pos:
-        return fn(ws, *params.values(), **kw_args)
+        pos_values: list[str] = []
+        used: set[str] = set(kw_only_names)
+        for p in pos_params[1:]:
+            if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD and p.name in params:
+                pos_values.append(params[p.name])
+                used.add(p.name)
+        pos_values.extend(v for k, v in params.items() if k not in used)
+        return fn(ws, *pos_values, **kw_args)
     if len(pos_params) == 1 and not kw_only_names:
         return fn(ws)
     named_pos = {
@@ -84,7 +94,8 @@ def _invoke_authorizer(
     accepted_kw = named_pos | kw_only_names
     if params and set(params).issubset(accepted_kw):
         return fn(ws, **params)
-    return fn(ws, *params.values(), **kw_args)
+    pos_values = [v for k, v in params.items() if k not in kw_only_names]
+    return fn(ws, *pos_values, **kw_args)
 
 
 def _normalize_excluded_ids(exclude: Any) -> set[int]:

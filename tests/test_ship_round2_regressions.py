@@ -208,12 +208,28 @@ async def test_reverb_authorizer_signatures_and_id_collision_ownership() -> None
     hub.authorize("kw2.{room}.{user}", lambda *, room, user: room == "r1" and user == "u1")
     hub.authorize("self.{ws}", lambda ws, **kw: ws == "tok" and not kw)
 
+    expected_ws = object()
+    hub.authorize("posonly_ws.{ws}", lambda ws, /, **kw: ws is expected_ws and kw == {"ws": "tok"})
+    hub.authorize("varpos_varkw.{ws}", lambda ws, *args, **kw: ws == "tok" and not args and not kw)
+    hub.authorize("posonly_and_kwonly.{a}.{b}", lambda ws, x, /, *, b: x == "aval" and b == "bval")
+    hub.authorize(
+        "varpos_kwonly.{team}.{user}", lambda ws, *args, team: args == ("u1",) and team == "core"
+    )
+    hub.authorize(
+        "varpos_mixed.{b}.{a}", lambda ws, a, *args, b: a == "aval" and args == () and b == "bval"
+    )
+
     assert await hub.can_subscribe("varpos.core", object()) is True
     assert await hub.can_subscribe("varpos.nope", object()) is False
     assert await hub.can_subscribe("kw1.core", object()) is True
     assert await hub.can_subscribe("kw2.r1.u1", object()) is True
     assert await hub.can_subscribe("kw2.r1.u2", object()) is False
     assert await hub.can_subscribe("self.tok", object()) is True
+    assert await hub.can_subscribe("posonly_ws.tok", expected_ws) is True
+    assert await hub.can_subscribe("varpos_varkw.tok", expected_ws) is True
+    assert await hub.can_subscribe("posonly_and_kwonly.aval.bval", expected_ws) is True
+    assert await hub.can_subscribe("varpos_kwonly.core.u1", expected_ws) is True
+    assert await hub.can_subscribe("varpos_mixed.bval.aval", expected_ws) is True
 
     ws_old = object()
     ws_new = object()

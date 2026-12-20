@@ -24,6 +24,11 @@ __all__ = [
 ]
 
 
+def _resolve_backend_name(raw: str, custom: set[str], builtins: frozenset[str]) -> str:
+    name = raw.strip()
+    return name if name in custom or name.lower() not in builtins else name.lower()
+
+
 def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
     """Validate SESSION_DRIVER, MAIL_MAILER, and FILESYSTEM_DISK loudly at boot."""
     if opts.session_store is None:
@@ -42,23 +47,23 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
                 )
 
     custom_mailers = set(registrar.mailer_items) | set(opts.mailers or ())
-    mailer = str(cfg.mail.mailer).strip()
-    if mailer.lower() not in _BUILTIN_MAILERS and mailer not in custom_mailers:
+    mailer = _resolve_backend_name(str(cfg.mail.mailer), custom_mailers, _BUILTIN_MAILERS)
+    if mailer not in _BUILTIN_MAILERS and mailer not in custom_mailers:
         errors.append(ValueError(f"Unsupported MAIL_MAILER: {mailer!r}."))
     elif (
-        mailer.lower() == "resend"
+        mailer == "resend"
         and "resend" not in custom_mailers
         and not cfg.mail.resend_api_key.get_secret_value().strip()
     ):
         errors.append(ValueError("MAIL_MAILER is 'resend' but RESEND_API_KEY is not configured."))
 
     custom_disks = set(registrar.disk_items) | set(opts.disks or ())
-    disk = str(cfg.filesystems.default).strip()
-    if disk.lower() not in _BUILTIN_FILESYSTEM_DISKS and disk not in custom_disks:
+    disk = _resolve_backend_name(
+        str(cfg.filesystems.default), custom_disks, _BUILTIN_FILESYSTEM_DISKS
+    )
+    if disk not in _BUILTIN_FILESYSTEM_DISKS and disk not in custom_disks:
         errors.append(ValueError(f"Unsupported FILESYSTEM_DISK: {disk!r}."))
-    elif (
-        disk.lower() == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip()
-    ):
+    elif disk == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip():
         errors.append(ValueError("FILESYSTEM_DISK is 's3' but S3_BUCKET is not configured."))
 
 
@@ -133,11 +138,8 @@ def build_storage(app: Any) -> Any:
             clock=clock_proxy,
         )
     disks.update(app._disks)
-    raw_default = str(cfg.default).strip()
-    default_disk = (
-        raw_default.lower()
-        if raw_default not in app._disks and raw_default.lower() in _BUILTIN_FILESYSTEM_DISKS
-        else raw_default
+    default_disk = _resolve_backend_name(
+        str(cfg.default), set(app._disks), _BUILTIN_FILESYSTEM_DISKS
     )
     return StorageManager(default=default_disk, disks=disks)
 
@@ -185,12 +187,7 @@ def build_mail(app: Any) -> Any:
     transports.update(app._mailers)
 
     ensure_mail_job_registered(app.queue.registry)
-    raw_mailer = str(cfg.mailer).strip()
-    default_mailer = (
-        raw_mailer.lower()
-        if raw_mailer not in app._mailers and raw_mailer.lower() in _BUILTIN_MAILERS
-        else raw_mailer
-    )
+    default_mailer = _resolve_backend_name(str(cfg.mailer), set(app._mailers), _BUILTIN_MAILERS)
     return Mailer(
         transports,
         default=default_mailer,

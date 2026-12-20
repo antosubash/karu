@@ -36,6 +36,7 @@ __all__ = [
     "get_hidden_log_attrs",
     "get_log_attrs",
     "is_tx_suppressed",
+    "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
     "require_app",
     "require_unit",
@@ -190,12 +191,19 @@ def drop_cow_attrs(existing: LogAttrs, keys: tuple[str, ...]) -> LogAttrs:
     return tuple((k, v) for k, v in existing if k not in drop)
 
 
-def _clear_tx_maps() -> None:
+def iter_loaded_tx_map_vars() -> list[contextvars.ContextVar[Any]]:
+    """Return loaded DB transaction-map ContextVars without importing sqlalchemy."""
     tx_mod = sys.modules.get("karu.db.tx_context")
-    if tx_mod is not None:
-        for name in ("_db_tx_map", "_test_tx_map"):
-            if (var := getattr(tx_mod, name, None)) is not None:
-                var.set(())
+    if tx_mod is None:
+        return []
+    return [
+        v for n in ("_db_tx_map", "_test_tx_map") if (v := getattr(tx_mod, n, None)) is not None
+    ]
+
+
+def _clear_tx_maps() -> None:
+    for var in iter_loaded_tx_map_vars():
+        var.set(())
 
 
 def _lookup_test_tx(app: Any) -> TransactionScopeProtocol | None:
@@ -247,6 +255,9 @@ async def enter_unit(
         _tx_scope.get() if preserve_tx else (None if is_tx_suppressed() else _lookup_test_tx(app))
     )
     tx_token = _tx_scope.set(next_tx)
+    tx_mod = sys.modules.get("karu.db.tx_context")
+    db_map_var = None if preserve_tx or tx_mod is None else getattr(tx_mod, "_db_tx_map", None)
+    db_map_tok = db_map_var.set(()) if db_map_var is not None else None
     log_token, hidden_token = _log_attrs.set(()), _hidden_log_attrs.set(())
     try:
         yield unit
@@ -258,6 +269,8 @@ async def enter_unit(
         finally:
             _hidden_log_attrs.reset(hidden_token)
             _log_attrs.reset(log_token)
+            if db_map_var is not None and db_map_tok is not None:
+                db_map_var.reset(db_map_tok)
             _tx_scope.reset(tx_token)
             _unit_scope.reset(unit_token)
 

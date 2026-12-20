@@ -16,7 +16,15 @@ from karu.web.request import Request
 
 SESSION_STORE_SCOPE_KEY = "karu.session_store"
 
-__all__ = ["SESSION_STORE_SCOPE_KEY", "resolve_session_store"]
+__all__ = ["SESSION_STORE_SCOPE_KEY", "request_session_store", "resolve_session_store"]
+
+
+def request_session_store(r: Request) -> Any:
+    """Return the active session store attached to r.scope, else r.app._session_store."""
+    active = r.scope.get(SESSION_STORE_SCOPE_KEY)
+    if active is not None:
+        return active
+    return getattr(r.app, "_session_store", None) if r.app is not None else None
 
 
 def _cache_resolved(app: Any, key: tuple[Any, ...], factory: Any) -> SessionStore:

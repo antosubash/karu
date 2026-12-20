@@ -64,6 +64,7 @@ async def load_has_one_of_many_rows(
 ) -> list[Any]:
     """Fetch at most one child row per parent using ROW_NUMBER() windowing."""
     eff = mq._effective_query()
+    t_spec = model_spec(target_cls)
     if (
         eff._distinct
         or eff._for_update
@@ -72,9 +73,16 @@ async def load_has_one_of_many_rows(
         or eff.unions
         or eff.joins
     ):
-        return list(await mq.order_by(desc.order_by, desc.direction).get())
+        direction = desc.direction.strip().lower()
+        existing_cols = {c.col.split(".")[-1] for c in eff.orders if isinstance(c.col, str)}
+        fb_q = mq
+        if desc.order_by.split(".")[-1] not in existing_cols:
+            fb_q = fb_q.order_by(desc.order_by, direction)
+            existing_cols.add(desc.order_by.split(".")[-1])
+        if t_spec.pk_column not in existing_cols:
+            fb_q = fb_q.order_by(t_spec.pk_column, direction)
+        return list(await fb_q.get())
 
-    t_spec = model_spec(target_cls)
     order_exprs = _order_exprs(db, t_spec.table, desc, eff.orders, t_spec.pk_column)
     fk_expr = col_ref(db.registry, t_spec.table, fk)
     rn_expr = (

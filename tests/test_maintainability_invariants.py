@@ -204,20 +204,36 @@ def _is_async_client_call(node: ast.Call, direct_names: set[str]) -> bool:
     return isinstance(func, ast.Name) and func.id in direct_names
 
 
-def _calls_http_fake_helper(node: ast.AST) -> bool:
-    for sub in ast.walk(node):
-        if isinstance(sub, ast.Call):
-            fn = sub.func
-            name = (
-                fn.id
-                if isinstance(fn, ast.Name)
-                else fn.attr
-                if isinstance(fn, ast.Attribute)
-                else ""
-            )
-            if name in ("active_http_fake", "resolve_http_transport"):
-                return True
-    return False
+def _imports_http_fake_helpers(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in (
+            "karu._internal.fakes",
+            "karu.httpclient._helpers",
+        ):
+            for alias in node.names:
+                if alias.name in ("active_http_fake", "resolve_http_transport"):
+                    names.add(alias.asname or alias.name)
+    return names
+
+
+def _walk_current_scope(node: ast.AST) -> list[ast.AST]:
+    out: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        out.append(cur)
+        stack.extend(ast.iter_child_nodes(cur))
+    return out
+
+
+def _calls_http_fake_helper(node: ast.AST, helper_names: set[str]) -> bool:
+    return any(
+        isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id in helper_names
+        for sub in _walk_current_scope(node)
+    )
 
 
 def test_outbound_async_clients_check_active_http_fake() -> None:
@@ -228,14 +244,15 @@ def test_outbound_async_clients_check_active_http_fake() -> None:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         direct_names = _imports_httpx_async_client(tree)
+        helper_names = _imports_http_fake_helpers(tree)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             has_call = any(
                 isinstance(sub, ast.Call) and _is_async_client_call(sub, direct_names)
-                for sub in ast.walk(node)
+                for sub in _walk_current_scope(node)
             )
-            if has_call and not _calls_http_fake_helper(node):
+            if has_call and not _calls_http_fake_helper(node, helper_names):
                 violations.append(f"{rel}:{node.lineno}: {node.name}")
     assert not violations, (
         "Functions constructing httpx.AsyncClient without calling active_http_fake/"

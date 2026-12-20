@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
-import sys
 from collections.abc import Awaitable, Callable, Generator, Iterable
 from typing import Any, Self
 
-from karu._internal.scope import require_app, without_transaction
+from karu._internal.scope import iter_loaded_tx_map_vars, require_app, without_transaction
 
 type TaskFn = Callable[[], Awaitable[Any] | Any]
 
@@ -29,17 +28,9 @@ __all__ = [
 
 @contextlib.contextmanager
 def _clear_tx_state() -> Generator[None]:
-    """Clear _tx_scope, _db_tx_map, and _test_tx_map without importing sqlalchemy."""
+    """Clear _tx_scope and all loaded DB tx-map ContextVars without importing sqlalchemy."""
     with without_transaction():
-        tx_mod = sys.modules.get("karu.db.tx_context")
-        if tx_mod is None:
-            yield
-            return
-        tokens: list[tuple[Any, Any]] = []
-        for name in ("_db_tx_map", "_test_tx_map"):
-            var = getattr(tx_mod, name, None)
-            if var is not None:
-                tokens.append((var, var.set(())))
+        tokens = [(var, var.set(())) for var in iter_loaded_tx_map_vars()]
         try:
             yield
         finally:

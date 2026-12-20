@@ -188,25 +188,22 @@ def merge_column_meta(items: tuple[Any, ...]) -> tuple[Column, Any | None]:
     return Column(**meta_kwargs), relation_meta
 
 
-_RELATION_HINT_NAMES = (
-    "HasOne", "HasMany", "BelongsTo", "BelongsToMany", "HasOneOfMany", "HasOneThrough",
-    "HasManyThrough", "MorphOne", "MorphMany", "MorphTo", "MorphToMany", "MorphedByMany",
-)  # fmt: skip
-
-
 def _eval_annotation_fallback(ann: str, globalns: dict[str, Any]) -> Any:
-    """Evaluate a string annotation, substituting Any only for forward-ref relations."""
-    if not ("Annotated[" in ann and any(name in ann for name in _RELATION_HINT_NAMES)):
-        return eval(ann, globalns, {})  # noqa: S307
+    """Substitute Any only when resolved metadata carries __karu_relation__."""
     localns: dict[str, Any] = {}
     for _ in range(16):
         try:
-            return eval(ann, globalns, localns)  # noqa: S307
+            candidate = eval(ann, globalns, localns)  # noqa: S307
+            break
         except NameError as exc:
             if not exc.name or exc.name in localns:
-                return Any
+                return eval(ann, globalns, {})  # noqa: S307
             localns[exc.name] = Any
-    return Any
+    else:
+        return eval(ann, globalns, {})  # noqa: S307
+    if localns and merge_column_meta(unwrap_annotated(candidate)[1])[1] is None:
+        return eval(ann, globalns, {})  # noqa: S307
+    return candidate
 
 
 def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:

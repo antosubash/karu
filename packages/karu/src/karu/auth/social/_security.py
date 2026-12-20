@@ -127,7 +127,9 @@ async def consume_pending_atomic(
     remaining_ttl = max(1.0, float(expires_at) - now)
     app = r.app
     if app is not None:
-        store = r.scope.get("karu.session_store") or getattr(app, "_session_store", None)
+        from karu.session._resolve import request_session_store
+
+        store = request_session_store(r)
         if (
             store is not None
             and not isinstance(store, CookieSessionStore)

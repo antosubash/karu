@@ -20,7 +20,7 @@ from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
-from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
+from karu.testing._helpers import PrecognitionClient, fake_file, fake_image, merge_cookie_header
 from karu.testing.command import CommandTester
 from karu.testing.event import EventFake
 from karu.testing.httpclient import HttpFake
@@ -112,6 +112,15 @@ class TestClient:
         else:
             jar = self._cookies.jar
         return {c.name: c.value for c in jar if c.value is not None}
+
+    def set_cookie(self, name: str, value: str, *, domain: str = "", path: str = "/") -> None:
+        (self._http.cookies if self._http is not None else self._cookies).set(
+            name, value, domain=domain, path=path
+        )
+
+    def clear_cookies(self) -> None:
+        (self._http.cookies if self._http is not None else self._cookies).clear()
+        self._cookie_expiries.clear()
 
     def config(self) -> Config:
         return self._app.config
@@ -236,6 +245,10 @@ class TestClient:
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         client = self._require_http()
         self._prune_expired_cookies()
+        if req_cookies := kwargs.pop("cookies", None):
+            kwargs["headers"] = merge_cookie_header(
+                self.cookies, kwargs.get("headers"), req_cookies
+            )
         sink: dict[str, Any] = {}
         token = self._session_sink_var.set(sink)
         try:

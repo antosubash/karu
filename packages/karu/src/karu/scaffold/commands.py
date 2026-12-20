@@ -75,7 +75,7 @@ class NewCommand:
         c.info(f"Created Karu {label} '{app_name}' at {target}")
         c.echo("")
         c.echo("Next steps:")
-        c.echo(f"  cd {app_name}")
+        c.echo(f"  cd {target if dest_dir is not None else app_name}")
         c.echo("  uv sync")
         if not (api or ssr):
             c.echo("  pnpm install && pnpm run build")

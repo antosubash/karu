@@ -35,6 +35,7 @@ s3 = S3Disk(
         access_key_id=cfg.filesystems.s3_access_key,
         secret_access_key=cfg.filesystems.s3_secret_key,
         allow_http=True,
+        force_path_style=True,  # set S3_FORCE_PATH_STYLE=true for MinIO/RustFS path-style URLs
     )
 )
 ```
@@ -121,6 +122,8 @@ await app.mail.send(
     Email().to("alice@example.com").subject("Welcome").text("Thanks for signing up.")
 )
 ```
+
+Use `Email.view(template, data)` to render an HTML body from `app.views` and `Email.text_view(template, data)` to render a plain-text body (templates ending in `.txt`, `.txt.jinja`, or `.txt.jinja2` automatically disable Jinja2 HTML autoescaping).
 
 Transports exported by `karu.mail`:
 

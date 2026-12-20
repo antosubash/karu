@@ -130,7 +130,9 @@ def build_social(app: Any) -> Any:
     """Create the per-App SocialManager populated from options.social_providers."""
     from karu.auth.social.providers import SocialManager
 
-    return SocialManager(app.options.social_providers or None)
+    opt = app.options.social_providers
+    providers = opt(app.config) if callable(opt) else opt
+    return SocialManager(providers or None)
 
 
 def init_phase4_state(app: Any, registrar: Any) -> None:

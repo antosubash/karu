@@ -25,7 +25,16 @@ __all__ = [
 
 VIEW_SHARED_EXTRA_KEY = "karu_view_shared"
 _NAMESPACE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
-_EXTENSIONS: tuple[str, ...] = (".html", ".jinja", ".jinja2")
+_EXTENSIONS: tuple[str, ...] = (
+    ".txt.jinja2",
+    ".txt.jinja",
+    ".html.jinja2",
+    ".html.jinja",
+    ".html",
+    ".jinja2",
+    ".jinja",
+    ".txt",
+)
 
 
 class ViewNotFoundError(KaruError):
@@ -210,7 +219,10 @@ class ViewEngine:
             if template_name is None:
                 return base_autoescape(None)
             resolved = self._loader.resolve(template_name)
-            return base_autoescape(resolved.name if resolved is not None else template_name)
+            name = resolved.name if resolved is not None else template_name
+            if name.endswith((".txt", ".txt.jinja", ".txt.jinja2")):
+                return False
+            return base_autoescape(name)
 
         self.env = Environment(
             loader=self._loader,

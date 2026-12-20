@@ -23,9 +23,14 @@ _SKIP_SUFFIXES = (".pyc", ".pyo")
 
 def _validate_name(name: str) -> str:
     if not isinstance(name, str) or not APP_NAME_RE.fullmatch(name):
+        hint = (
+            " To create an app in a specific directory, use: karu new <name> --dir=<parent>"
+            if isinstance(name, str) and ("/" in name or "\\" in name)
+            else ""
+        )
         raise ValueError(
             f"Invalid app name {name!r}. Must start with a letter and contain only "
-            "letters, digits, hyphens, or underscores (max 64 chars)."
+            f"letters, digits, hyphens, or underscores (max 64 chars).{hint}"
         )
     return name
 

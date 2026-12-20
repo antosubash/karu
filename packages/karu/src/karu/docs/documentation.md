@@ -95,5 +95,5 @@ karu info
 | Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | — |
 | Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR), `karu new` | Embedded `reverb` WebSockets + `inertia.live()` |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `schedule` | `sqs` queue driver, durable `workflow` engine |
-| Integrations | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`, `resend`) — `MemoryDisk` and `MemoryTransport` require explicit `Options(disks=..., mailers=...)` wiring | `notification`, `sms`, `slack`, external `search`, `feature` flags, full `tracing` |
+| Integrations | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`, `resend`) | `notification`, `sms`, `slack`, external `search`, `feature` flags, full `tracing` |
 | Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 6 fakes, `karu.testing.contracts` | — |

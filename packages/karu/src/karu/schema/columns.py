@@ -213,7 +213,10 @@ class ColumnDef:
         if kind == "float":
             return sa.Float()
         if kind == "decimal":
-            return sa.Numeric(precision=self.precision or 10, scale=self.scale or 2)
+            return sa.Numeric(
+                precision=10 if self.precision is None else self.precision,
+                scale=2 if self.scale is None else self.scale,
+            )
         if kind == "date":
             return sa.Date()
         if kind in ("datetime", "timestamp"):

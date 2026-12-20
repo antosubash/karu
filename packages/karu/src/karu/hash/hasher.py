@@ -67,14 +67,18 @@ class Hasher:
         self,
         cfg: HashingConfig | None = None,
         *,
-        bcrypt_rounds: int = 12,
+        bcrypt_rounds: int | None = None,
     ) -> None:
         self._cfg = cfg if cfg is not None else HashingConfig()
         driver = self._cfg.driver.strip().lower()
+        if driver == "argon2":
+            driver = "argon2id"
         if driver not in ("argon2id", "bcrypt"):
             raise ValueError(f"Unsupported hashing driver: {self._cfg.driver!r}.")
         self._driver = driver
-        self._bcrypt_rounds = int(bcrypt_rounds)
+        self._bcrypt_rounds = int(
+            self._cfg.bcrypt_rounds if bcrypt_rounds is None else bcrypt_rounds
+        )
         self._max_workers = max(1, int(self._cfg.max_concurrency))
         self._executor: ThreadPoolExecutor | None = None
         self._argon2: PasswordHasher | None = None

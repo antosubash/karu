@@ -160,9 +160,11 @@ class PendingProcess:
                 if not raw:
                     break
 
+        on_stdout = None if self._quietly else self._on_stdout
+        on_stderr = None if self._quietly else self._on_stderr
         stdin_task = asyncio.create_task(_write_stdin(proc.stdin, self._input))
-        stdout_task = asyncio.create_task(_read_stream(proc.stdout, out_chunks, self._on_stdout))
-        stderr_task = asyncio.create_task(_read_stream(proc.stderr, err_chunks, self._on_stderr))
+        stdout_task = asyncio.create_task(_read_stream(proc.stdout, out_chunks, on_stdout))
+        stderr_task = asyncio.create_task(_read_stream(proc.stderr, err_chunks, on_stderr))
         wait_task = asyncio.create_task(proc.wait())
         tasks = [stdin_task, stdout_task, stderr_task, wait_task]
 

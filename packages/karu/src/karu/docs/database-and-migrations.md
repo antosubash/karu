@@ -84,9 +84,9 @@ async def up(s: Schema) -> None:
 - Structured & binary: `json`, `jsonb`, `binary`, `vector(name, dimensions)`.
 - Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_foreign`.
 
-On SQLite, schema alterations use Alembic `batch_alter_table` rebuilds so dropping/renaming columns and adding constraints work cleanly.
+On SQLite, schema alterations use Alembic `batch_alter_table` rebuilds so dropping/renaming columns and adding constraints work cleanly. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
 
-Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`.
+Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
 
 ## Forward-Only Migrations (`karu.migrate`)
 
@@ -109,7 +109,7 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
 | `migrate` | — | Run pending database migrations |
-| `migrate:status` | — | Show the status of each migration |
+| `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
 | `migrate:fresh` | `--force` | Drop all tables and re-run all migrations |
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration file |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or file |

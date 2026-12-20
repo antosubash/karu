@@ -2,14 +2,59 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+import httpx
 
 if TYPE_CHECKING:
     from karu.testing.client import TestClient
     from karu.testing.web import TestResponse
 
-__all__ = ["PrecognitionClient", "fake_file", "fake_image"]
+__all__ = [
+    "PrecognitionClient",
+    "fake_file",
+    "fake_image",
+    "merge_cookie_header",
+    "redirect_location_matches",
+]
+
+
+def merge_cookie_header(
+    jar_cookies: Mapping[str, str],
+    headers_in: Any,
+    req_cookies: Mapping[str, str],
+) -> httpx.Headers:
+    """Merge jar cookies, existing Cookie header, and per-request cookies without mutating jar."""
+    headers = httpx.Headers(headers_in)
+    merged: dict[str, str] = dict(jar_cookies)
+    raw_cookie = headers.get("cookie", "")
+    if raw_cookie:
+        for part in raw_cookie.split(";"):
+            key, sep, val = part.partition("=")
+            if sep and key.strip():
+                merged[key.strip()] = val.strip()
+    for key, val in req_cookies.items():
+        merged[str(key)] = str(val)
+    if merged:
+        headers["cookie"] = "; ".join(f"{k}={v}" for k, v in merged.items())
+    return headers
+
+
+def redirect_location_matches(expected: str, actual: str | None, request_url: httpx.URL) -> bool:
+    """Match exact Location or same-origin absolute URL for relative expected paths."""
+    if actual == expected:
+        return True
+    if not actual or not expected.startswith("/"):
+        return False
+    parts = urlsplit(actual)
+    req_netloc = request_url.netloc.decode("ascii").lower()
+    if parts.scheme.lower() != request_url.scheme.lower() or parts.netloc.lower() != req_netloc:
+        return False
+    actual_path = f"{parts.path}?{parts.query}" if parts.query else parts.path
+    return actual_path == expected
+
 
 # Minimal valid magic-byte payloads matching karu.validation.sniff_mime.
 _FAKE_IMAGES: dict[str, tuple[bytes, str]] = {

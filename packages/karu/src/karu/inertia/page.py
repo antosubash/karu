@@ -51,6 +51,25 @@ def _extract_session_errors(r: Request, bag: str) -> dict[str, list[str]]:
     return dict(err_map) if isinstance(err_map, Mapping) else {}
 
 
+def _extract_named_session_errors(r: Request) -> dict[str, dict[str, list[str]]]:
+    sess = getattr(r, "session", None)
+    if sess is None or not callable(getattr(sess, "get", None)):
+        return {}
+    raw_bags = sess.get("_errors")
+    if not isinstance(raw_bags, Mapping):
+        return {}
+    out: dict[str, dict[str, list[str]]] = {}
+    for bag_name, bag_map in raw_bags.items():
+        if bag_name == "default" or not isinstance(bag_map, Mapping):
+            continue
+        cleaned = {
+            str(k): list(v) for k, v in bag_map.items() if isinstance(v, (list, tuple)) and v
+        }
+        if cleaned:
+            out[str(bag_name)] = cleaned
+    return out
+
+
 def _extract_session_flash(r: Request) -> dict[str, Any]:
     sess = getattr(r, "session", None)
     if sess is None:
@@ -230,9 +249,12 @@ async def resolve_page_dict(
 
     if "errors" not in resolved_props:
         bag_errors = _extract_session_errors(r, error_bag)
-        resolved_props["errors"] = (
-            {error_bag: bag_errors} if error_bag != "default" and bag_errors else bag_errors
-        )
+        if error_bag != "default":
+            resolved_props["errors"] = {error_bag: bag_errors} if bag_errors else {}
+        elif bag_errors:
+            resolved_props["errors"] = bag_errors
+        else:
+            resolved_props["errors"] = _extract_named_session_errors(r)
 
     if page.preserve_big_integers:
         resolved_props = _stringify_big_ints(resolved_props)

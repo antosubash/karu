@@ -8,7 +8,7 @@ from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response
 
-__all__ = ["CacheHeaders"]
+__all__ = ["CacheHeaders", "if_none_match_hits"]
 
 
 def _normalize_etag(tag: str) -> str:
@@ -18,7 +18,7 @@ def _normalize_etag(tag: str) -> str:
     return cleaned
 
 
-def _if_none_match_hits(header: str, etag: str) -> bool:
+def if_none_match_hits(header: str, etag: str) -> bool:
     if not header.strip():
         return False
     target = _normalize_etag(etag)
@@ -60,7 +60,7 @@ class CacheHeaders:
                 digest = hashlib.sha256(resp.body).hexdigest()[:32]
                 etag_val = f'"{digest}"'
                 resp = resp.with_header("ETag", etag_val)
-            if _if_none_match_hits(r.headers.get("if-none-match", ""), etag_val):
+            if if_none_match_hits(r.headers.get("if-none-match", ""), etag_val):
                 not_modified = Response(status=304)
                 for header_name in ("etag", "cache-control", "vary", "expires"):
                     if header_name in resp.headers:

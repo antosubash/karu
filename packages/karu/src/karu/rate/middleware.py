@@ -53,7 +53,9 @@ class Throttle:
         quota = await limiter.attempt(key, self._max_attempts, self._decay_seconds)
         if not quota.allowed:
             retry_after = max(1, math.ceil(quota.retry_after))
-            raise TooManyAttemptsError(retry_after=retry_after)
+            raise TooManyAttemptsError(
+                retry_after=retry_after, limit=quota.limit, remaining=quota.remaining
+            )
         resp = await next(r)
         return resp.with_header("X-RateLimit-Limit", str(quota.limit)).with_header(
             "X-RateLimit-Remaining", str(quota.remaining)

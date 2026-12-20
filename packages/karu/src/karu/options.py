@@ -85,7 +85,9 @@ class Options:
     cache_stores: Mapping[str, Any] = field(default_factory=dict)
     session_store: Any = None
     users: Any = None
-    social_providers: Mapping[str, Any] = field(default_factory=dict)
+    social_providers: Mapping[str, Any] | Callable[[Config], Mapping[str, Any]] = field(
+        default_factory=dict
+    )
     password_rule: Any = None
     head: Any = None
     inertia_version: Any = None

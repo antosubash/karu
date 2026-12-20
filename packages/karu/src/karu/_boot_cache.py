@@ -42,6 +42,22 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     errors.append(ValueError(f"Unsupported CACHE_DRIVER: {driver!r}."))
 
 
+def _build_redis_cache_store(app: Any) -> Any:
+    from karu.redis.stores import RedisCacheStore
+
+    url = app.config.cache.url.get_secret_value().strip()
+    if url and "cache" not in app.redis.names():
+        app.redis.add("cache", url)
+    conn_name = "cache" if "cache" in app.redis.names() else "default"
+    if conn_name not in app.redis.names():
+        raise ValueError(
+            "CACHE_DRIVER is 'redis' but no Redis connection is configured "
+            "(set CACHE_URL or REDIS_URL, or pass options.redis_urls)."
+        )
+    prefix = app.config.cache.prefix.rstrip(":") + ":"
+    return RedisCacheStore(app.redis.from_(conn_name), prefix=prefix)
+
+
 def build_cache(app: Any) -> Any:
     """Create the per-App CacheManager honoring options.cache_stores and CACHE_DRIVER."""
     from karu._boot_runtime import AppClockProxy
@@ -53,19 +69,7 @@ def build_cache(app: Any) -> Any:
     if stores is None:
         driver = str(app.config.cache.driver).strip().lower()
         if driver == "redis":
-            from karu.redis.stores import RedisCacheStore
-
-            url = app.config.cache.url.get_secret_value().strip()
-            if url and "cache" not in app.redis.names():
-                app.redis.add("cache", url)
-            conn_name = "cache" if "cache" in app.redis.names() else "default"
-            if conn_name not in app.redis.names():
-                raise ValueError(
-                    "CACHE_DRIVER is 'redis' but no Redis connection is configured "
-                    "(set CACHE_URL or REDIS_URL, or pass options.redis_urls)."
-                )
-            prefix = app.config.cache.prefix.rstrip(":") + ":"
-            stores = {"default": RedisCacheStore(app.redis.from_(conn_name), prefix=prefix)}
+            stores = {"default": _build_redis_cache_store(app)}
         elif driver == "database":
             from karu.cache.database import DatabaseStore
 
@@ -78,19 +82,38 @@ def build_cache(app: Any) -> Any:
             from karu.cache.file_store import FileStore
             from karu.cache.stores_extra import FailoverStore
 
-            secondary = MemoryStore(clock=clock_proxy)
             cache_dir = _resolve_cache_dir(app)
-            try:
-                primary = FileStore(cache_dir, clock=clock_proxy)
-            except OSError as exc:
-                _logger.warning(
-                    "Failover cache primary initialization failed at %s; using memory store: %s",
-                    cache_dir,
-                    exc,
-                )
-                stores = {"default": secondary}
-            else:
+            has_redis = (
+                bool(app.config.cache.url.get_secret_value().strip())
+                or bool(app.config.redis.url.get_secret_value().strip())
+                or "cache" in app.redis.names()
+                or "default" in app.redis.names()
+            )
+            if has_redis:
+                primary: Any = _build_redis_cache_store(app)
+                try:
+                    secondary: Any = FileStore(cache_dir, clock=clock_proxy)
+                except OSError as exc:
+                    _logger.warning(
+                        "Failover cache fallback init failed at %s; using memory store: %s",
+                        cache_dir,
+                        exc,
+                    )
+                    secondary = MemoryStore(clock=clock_proxy)
                 stores = {"default": FailoverStore(primary, secondary)}
+            else:
+                secondary = MemoryStore(clock=clock_proxy)
+                try:
+                    primary = FileStore(cache_dir, clock=clock_proxy)
+                except OSError as exc:
+                    _logger.warning(
+                        "Failover cache primary init failed at %s; using memory store: %s",
+                        cache_dir,
+                        exc,
+                    )
+                    stores = {"default": secondary}
+                else:
+                    stores = {"default": FailoverStore(primary, secondary)}
         elif driver == "discard":
             from karu.cache.stores_extra import DiscardStore
 

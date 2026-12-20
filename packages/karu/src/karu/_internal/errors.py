@@ -131,10 +131,20 @@ class TooManyAttemptsError(HttpError):
         self,
         *,
         retry_after: int | None = None,
+        limit: int | None = None,
+        remaining: int | None = None,
         detail: str | None = None,
     ) -> None:
         self.retry_after = retry_after
-        headers = {"Retry-After": str(retry_after)} if retry_after is not None else {}
+        self.limit = limit
+        self.remaining = remaining
+        headers: dict[str, str] = {}
+        if retry_after is not None:
+            headers["Retry-After"] = str(retry_after)
+        if limit is not None:
+            headers["X-RateLimit-Limit"] = str(limit)
+        if remaining is not None:
+            headers["X-RateLimit-Remaining"] = str(remaining)
         super().__init__(detail, headers=headers)
 
 

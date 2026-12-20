@@ -82,10 +82,12 @@ class Factory[M]:
         model: type[Any] | None = None,
         table: str | None = None,
         definition_fn: Callable[[Any], Mapping[str, Any]] | None = None,
+        pk: str | None = "id",
     ) -> None:
         self._model: type[Any] | None = model if model is not None else type(self).model
         self._table: str | None = table if table is not None else type(self).table
         self._definition_fn = definition_fn
+        self._pk: str | None = pk
         self._count: int | None = None
         self._states: tuple[StateItem, ...] = ()
         self._sequence: tuple[SequenceItem, ...] = ()
@@ -107,8 +109,10 @@ class Factory[M]:
         cls,
         table: str,
         definition: Callable[[Any], Mapping[str, Any]],
+        *,
+        pk: str | None = "id",
     ) -> Factory[dict[str, Any]]:
-        return cast(Factory[dict[str, Any]], cls(table=table, definition_fn=definition))
+        return cast(Factory[dict[str, Any]], cls(table=table, definition_fn=definition, pk=pk))
 
     def definition(self, fake: Any) -> dict[str, Any]:
         if self._definition_fn is not None:
@@ -123,6 +127,7 @@ class Factory[M]:
             "_model",
             "_table",
             "_definition_fn",
+            "_pk",
             "_count",
             "_states",
             "_sequence",
@@ -236,13 +241,15 @@ class Factory[M]:
             model_mod: Any = importlib.import_module("karu.model")
             return await model_mod.create(self._model, attrs, db=db)
         if self._table is not None:
-            res = await db.table(self._table).insert(attrs, returning=("id",))
-            row_id = res.rows[0].get("id") if res.rows else res.lastrowid
+            if self._pk is None:
+                await db.table(self._table).insert(attrs)
+                return dict(attrs)
+            pk = self._pk
+            res = await db.table(self._table).insert(attrs, returning=(pk,))
+            row_id = res.rows[0].get(pk) if res.rows else res.lastrowid
             if row_id is not None:
-                row = await db.table(self._table).where("id", row_id).first()
-                if row is not None:
-                    return dict(row)
-                return {**attrs, "id": row_id}
+                row = await db.table(self._table).where(pk, row_id).first()
+                return dict(row) if row is not None else {**attrs, pk: row_id}
             return dict(attrs)
         raise TypeError(
             f"Factory for {self._model!r} requires a @model.dataclass model or Factory.for_table()."

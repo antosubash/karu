@@ -126,8 +126,10 @@ class TestResponse:
         elif actual_status not in (301, 302, 303, 307, 308):
             raise AssertionError(f"Expected a 3xx redirect status, got {actual_status}.")
         if location is not None:
+            from karu.testing._helpers import redirect_location_matches
+
             actual_loc = self._response.headers.get("location")
-            if actual_loc != location:
+            if not redirect_location_matches(location, actual_loc, self._response.request.url):
                 raise AssertionError(
                     f"Expected redirect Location {location!r}, got {actual_loc!r}."
                 )

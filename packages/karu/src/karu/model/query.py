@@ -52,6 +52,7 @@ class ModelQuery[M](QueryRelationsMixin):
     _aggregates: tuple[Any, ...] = ()
     _force_writer: bool = False
     _eager_loader: Callable[[list[M], ModelQuery[M]], Awaitable[list[M]]] | None = None
+    _encrypter: Any = None
 
     def _with_base(self, new_base: Query) -> ModelQuery[M]:
         return replace(self, base=new_base)
@@ -67,7 +68,7 @@ class ModelQuery[M](QueryRelationsMixin):
         return q.use_writer() if self._force_writer else q
 
     def _hydrate(self, row: dict[str, Any]) -> M:
-        return hydrate_row(self.model_cls, row, db=self.db)
+        return hydrate_row(self.model_cls, row, db=self.db, encrypter=self._encrypter)
 
     async def _post_hydrate(self, items: list[M]) -> list[M]:
         if items and self._eager_loader is not None:
@@ -278,8 +279,14 @@ class ModelQuery[M](QueryRelationsMixin):
             yield _iter()
 
 
-def query[M](cls: type[M], *, db: DB | None = None) -> ModelQuery[M]:
+def query[M](cls: type[M], *, db: DB | None = None, encrypter: Any = None) -> ModelQuery[M]:
     """Create an immutable ModelQuery scoped to cls and db (or active UnitScope DB)."""
     spec = model_spec(cls)
     resolved_db = resolve_db(db)
-    return ModelQuery(model_cls=cls, spec=spec, db=resolved_db, base=resolved_db.table(spec.table))
+    return ModelQuery(
+        model_cls=cls,
+        spec=spec,
+        db=resolved_db,
+        base=resolved_db.table(spec.table),
+        _encrypter=encrypter,
+    )

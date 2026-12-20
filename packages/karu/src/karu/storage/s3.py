@@ -13,6 +13,7 @@ from urllib.parse import quote
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
 from karu.date import now as date_now
+from karu.storage._s3_errors import build_s3_store, extract_s3_content_type, s3_errors
 from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,
@@ -73,27 +74,7 @@ class S3Disk:
     def _ensure_store(self) -> tuple[Any, Any]:
         obstore = _import_obstore()
         if self._store is None:
-            cfg = self._config
-            s3_cfg: dict[str, Any] = {"region": cfg.region}
-            if cfg.endpoint:
-                s3_cfg["endpoint"] = cfg.endpoint
-            if cfg.access_key_id:
-                s3_cfg["aws_access_key_id"] = cfg.access_key_id
-            secret = cfg.secret_access_key.get_secret_value()
-            if secret:
-                s3_cfg["aws_secret_access_key"] = secret
-            if cfg.force_path_style is not None:
-                s3_cfg["virtual_hosted_style_request"] = not cfg.force_path_style
-            client_opts: dict[str, Any] = {
-                "allow_http": cfg.allow_http,
-                "connect_timeout": timedelta(seconds=cfg.connect_timeout),
-                "timeout": timedelta(seconds=cfg.timeout),
-            }
-            self._store = obstore.store.S3Store(
-                bucket=cfg.bucket,
-                config=s3_cfg,
-                client_options=client_opts,
-            )
+            self._store = build_s3_store(obstore, self._config)
         return obstore, self._store
 
     def _full_key(self, path: str) -> tuple[str, str]:
@@ -113,23 +94,25 @@ class S3Disk:
     async def get(self, path: str) -> bytes:
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        try:
-            result = await obstore.get_async(store, full)
-        except FileNotFoundError as exc:
-            raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
-        return bytes(await result.bytes_async())
+        with s3_errors(obstore, "get", norm):
+            try:
+                result = await obstore.get_async(store, full)
+            except FileNotFoundError as exc:
+                raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+            return bytes(await result.bytes_async())
 
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         if chunk_size <= 0:
             raise ValueError("chunk_size must be positive.")
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        try:
-            result = await obstore.get_async(store, full)
-        except FileNotFoundError as exc:
-            raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
-        async for chunk in result.stream(min_chunk_size=chunk_size):
-            yield bytes(chunk)
+        with s3_errors(obstore, "get_stream", norm):
+            try:
+                result = await obstore.get_async(store, full)
+            except FileNotFoundError as exc:
+                raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+            async for chunk in result.stream(min_chunk_size=chunk_size):
+                yield bytes(chunk)
 
     async def put(
         self,
@@ -142,7 +125,8 @@ class S3Disk:
         norm, full = self._full_key(path)
         payload = data.encode("utf-8") if isinstance(data, str) else bytes(data)
         ct = content_type.strip() if content_type else guess_content_type(norm)
-        await obstore.put_async(store, full, payload, attributes={"Content-Type": ct})
+        with s3_errors(obstore, "put", norm):
+            await obstore.put_async(store, full, payload, attributes={"Content-Type": ct})
 
     async def put_stream(
         self,
@@ -154,7 +138,8 @@ class S3Disk:
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
         ct = content_type.strip() if content_type else guess_content_type(norm)
-        await obstore.put_async(store, full, chunks, attributes={"Content-Type": ct})
+        with s3_errors(obstore, "put_stream", norm):
+            await obstore.put_async(store, full, chunks, attributes={"Content-Type": ct})
 
     async def exists(self, path: str) -> bool:
         try:
@@ -165,61 +150,59 @@ class S3Disk:
 
     async def delete(self, path: str) -> None:
         obstore, store = self._ensure_store()
-        _, full = self._full_key(path)
-        try:
-            await obstore.delete_async(store, full)
-        except FileNotFoundError:
-            return
+        norm, full = self._full_key(path)
+        with s3_errors(obstore, "delete", norm):
+            try:
+                await obstore.delete_async(store, full)
+            except FileNotFoundError:
+                return
 
     async def copy(self, src: str, dst: str) -> None:
         obstore, store = self._ensure_store()
         src_norm, src_full = self._full_key(src)
         _, dst_full = self._full_key(dst)
-        try:
-            await obstore.copy_async(store, src_full, dst_full, overwrite=True)
-        except FileNotFoundError as exc:
-            raise FileNotFoundOnDiskError(f"File not found: {src_norm!r}.") from exc
+        with s3_errors(obstore, "copy", src_norm):
+            try:
+                await obstore.copy_async(store, src_full, dst_full, overwrite=True)
+            except FileNotFoundError as exc:
+                raise FileNotFoundOnDiskError(f"File not found: {src_norm!r}.") from exc
 
     async def move(self, src: str, dst: str) -> None:
         obstore, store = self._ensure_store()
         src_norm, src_full = self._full_key(src)
         dst_norm, dst_full = self._full_key(dst)
-        try:
-            await obstore.copy_async(store, src_full, dst_full, overwrite=True)
-        except FileNotFoundError as exc:
-            raise FileNotFoundOnDiskError(f"File not found: {src_norm!r}.") from exc
-        if dst_norm != src_norm:
-            await obstore.delete_async(store, src_full)
+        with s3_errors(obstore, "move", src_norm):
+            try:
+                await obstore.copy_async(store, src_full, dst_full, overwrite=True)
+            except FileNotFoundError as exc:
+                raise FileNotFoundOnDiskError(f"File not found: {src_norm!r}.") from exc
+            if dst_norm != src_norm:
+                await obstore.delete_async(store, src_full)
 
     async def stat(self, path: str) -> Metadata:
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        try:
-            res = await obstore.get_async(store, full, options={"head": True})
-        except FileNotFoundError as exc:
-            raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+        with s3_errors(obstore, "stat", norm):
+            try:
+                res = await obstore.get_async(store, full, options={"head": True})
+            except FileNotFoundError as exc:
+                raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
         meta = res.meta
-        ct: str | None = None
-        attrs = getattr(res, "attributes", None)
-        if isinstance(attrs, dict):
-            for key, val in attrs.items():
-                if str(key).lower() == "content-type" and val:
-                    ct = str(val).strip()
-                    break
         return Metadata(
             path=norm,
             size=int(meta["size"]),
             last_modified=meta["last_modified"],
-            content_type=ct or guess_content_type(norm),
+            content_type=extract_s3_content_type(res) or guess_content_type(norm),
             etag=meta.get("e_tag"),
         )
 
     async def _list_raw(self, obstore: Any, store: Any, prefix: str | None) -> builtins.list[str]:
-        keys = [
-            self._strip_prefix(meta["path"])
-            async for batch in obstore.list(store, prefix=prefix)
-            for meta in batch
-        ]
+        with s3_errors(obstore, "list", prefix or ""):
+            keys = [
+                self._strip_prefix(meta["path"])
+                async for batch in obstore.list(store, prefix=prefix)
+                for meta in batch
+            ]
         keys.sort()
         return keys
 
@@ -235,10 +218,11 @@ class S3Disk:
             return dir_keys
         if dir_keys:
             exact_full = f"{self._prefix}/{norm_prefix}" if self._prefix else norm_prefix
-            try:
-                await obstore.get_async(store, exact_full, options={"head": True})
-            except FileNotFoundError:
-                return dir_keys
+            with s3_errors(obstore, "list", norm_prefix):
+                try:
+                    await obstore.get_async(store, exact_full, options={"head": True})
+                except FileNotFoundError:
+                    return dir_keys
             return [norm_prefix, *dir_keys]
         parent_rel = norm_prefix.rsplit("/", 1)[0] if "/" in norm_prefix else ""
         if self._prefix:
@@ -274,8 +258,9 @@ class S3Disk:
                 stacklevel=2,
             )
         obstore, store = self._ensure_store()
-        _, full = self._full_key(path)
-        signed_url = obstore.sign(store, "GET", full, expires_in)
+        norm, full = self._full_key(path)
+        with s3_errors(obstore, "temporary_url", norm):
+            signed_url = obstore.sign(store, "GET", full, expires_in)
         return SignedRequest(
             method="GET", url=str(signed_url), headers={}, expires_at=self._now() + expires_in
         )
@@ -284,8 +269,9 @@ class S3Disk:
         self, path: str, expires_in: timedelta, *, content_type: str | None = None
     ) -> SignedRequest:
         obstore, store = self._ensure_store()
-        _, full = self._full_key(path)
-        signed_url = obstore.sign(store, "PUT", full, expires_in)
+        norm, full = self._full_key(path)
+        with s3_errors(obstore, "temporary_upload_url", norm):
+            signed_url = obstore.sign(store, "PUT", full, expires_in)
         headers = {"Content-Type": content_type.strip()} if content_type is not None else {}
         return SignedRequest(
             method="PUT", url=str(signed_url), headers=headers, expires_at=self._now() + expires_in

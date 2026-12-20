@@ -195,14 +195,16 @@ def build_queue_manager(app: Any) -> Any:
     if "sync" not in drivers:
         manager.register_driver("sync", SyncDriver(manager))
 
-    if driver_name == "database" and "database" not in drivers:
+    if driver_name == "database":
         from karu.queue.batch_database import DatabaseBatchStore
-        from karu.queue.database import DatabaseDriver
 
-        manager.register_driver(
-            "database",
-            DatabaseDriver(app.db, retry_after=retry_after, clock=clock_proxy),
-        )
+        if "database" not in drivers:
+            from karu.queue.database import DatabaseDriver
+
+            manager.register_driver(
+                "database",
+                DatabaseDriver(app.db, retry_after=retry_after, clock=clock_proxy),
+            )
         manager.batches = DatabaseBatchStore(app.db, clock=clock_proxy)
     elif driver_name == "redis" and "redis" not in drivers:
         from karu.queue.redis_driver import RedisDriver

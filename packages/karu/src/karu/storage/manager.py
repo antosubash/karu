@@ -58,14 +58,15 @@ class StorageManager:
 
         target = self._default_name if name is None else name
         existing = self._disks.get(target)
+        fallback = existing if existing is not None else self._disks.get(self._default_name)
         memory = MemoryDisk(
             public=bool(getattr(existing, "public", False)) if existing is not None else False,
             url_prefix=getattr(existing, "_url_prefix", "/storage")
             if existing is not None
             else "/storage",
             base_url=getattr(existing, "_base_url", "") if existing is not None else "",
-            encrypter=getattr(existing, "_encrypter", None) if existing is not None else None,
-            clock=getattr(existing, "_clock", None) if existing is not None else None,
+            encrypter=getattr(fallback, "_encrypter", None) if fallback is not None else None,
+            clock=getattr(fallback, "_clock", None) if fallback is not None else None,
         )
         fake_disk = StorageFake(memory)
         self._disks[target] = fake_disk

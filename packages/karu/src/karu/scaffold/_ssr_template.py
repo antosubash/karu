@@ -69,7 +69,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu.middleware import MiddlewareStacks\n"
         "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
         "from karu.view import ViewEngine\n\n"
-        "from app.routes import register_web\n\n"
+        "from app.routes import register_bare, register_web\n\n"
         '__all__ = ["create_options"]\n\n\n'
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
@@ -79,7 +79,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "def create_options() -> Options:\n"
         '    """Build Karu Options for this pure-Python Jinja2 SSR app."""\n'
         "    return Options(\n"
-        "        routes=Routes(web=register_web),\n"
+        "        routes=Routes(web=register_web, bare=register_bare),\n"
         "        middleware=_configure_middleware,\n"
         "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
         "        configure_views=_configure_views,\n"
@@ -91,16 +91,24 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu.config import Config\n"
         "from karu.routing import Router\n"
         "from karu.view import view\n"
-        "from karu.web import Request, Response, public_asset_handler\n\n"
-        '__all__ = ["register_web"]\n\n\n'
+        "from karu.web import Request, Response, public_asset_handler, redirect\n\n"
+        '__all__ = ["register_bare", "register_web"]\n\n\n'
         "async def home(r: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del r\n"
         '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
+        "async def submit(r: Request) -> Response:\n"
+        '    """Handle the sample CSRF-protected form submission."""\n'
+        "    del r\n"
+        '    return redirect("/", status=303)\n\n\n'
         "def register_web(router: Router, cfg: Config) -> None:\n"
-        '    """Register Jinja2 SSR web routes and static asset serving."""\n'
+        '    """Register Jinja2 SSR web routes."""\n'
         "    del cfg\n"
         '    router.get("/", home).name("home")\n'
+        '    router.post("/", submit).name("home.submit")\n\n\n'
+        "def register_bare(router: Router, cfg: Config) -> None:\n"
+        '    """Register stateless routes outside the session/cookie middleware stack."""\n'
+        "    del cfg\n"
         '    router.get("/static/{path...}", public_asset_handler("public"))\n'
     ),
     "public/css/app.css": (

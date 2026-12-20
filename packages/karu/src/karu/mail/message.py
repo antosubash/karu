@@ -211,6 +211,7 @@ class Message:
                     subtype=subtype,
                     cid=_format_cid(att.content_id),
                     filename=att.filename,
+                    disposition="inline",
                 )
             else:
                 kwargs: dict[str, Any] = {

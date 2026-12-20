@@ -6,7 +6,9 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from rich.cells import cell_len
 from rich.console import Console as RichConsole
+from rich.markup import escape
 from rich.table import Table
 
 type InputFn = Callable[[str], str]
@@ -80,13 +82,20 @@ class ConsoleContext:
         grid = Table(title=title, show_header=True, header_style="bold")
         no_wrap_set = set(no_wrap_columns)
         for col in headers:
-            grid.add_column(col, no_wrap=col in no_wrap_set)
+            grid.add_column(escape(str(col)), no_wrap=col in no_wrap_set)
         for row in rows:
-            grid.add_row(*row)
+            grid.add_row(*(escape(str(cell)) for cell in row))
         if no_wrap_set and rows:
             needed = (
                 sum(
-                    max(len(str(h)), *(len(str(r[i])) for r in rows)) for i, h in enumerate(headers)
+                    max(
+                        max((cell_len(line) for line in str(h).splitlines()), default=0),
+                        *(
+                            max((cell_len(line) for line in str(r[i]).splitlines()), default=0)
+                            for r in rows
+                        ),
+                    )
+                    for i, h in enumerate(headers)
                 )
                 + 3 * len(headers)
                 + 1

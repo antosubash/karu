@@ -143,6 +143,7 @@ class HashingConfig:
     time_cost: int = 3
     memory_cost: int = 65536
     parallelism: int = 1
+    bcrypt_rounds: int = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +275,7 @@ def from_env(env: Env) -> Config:
             time_cost=env.int_("HASH_TIME_COST", base.hashing.time_cost),
             memory_cost=env.int_("HASH_MEMORY_COST", base.hashing.memory_cost),
             parallelism=env.int_("HASH_PARALLELISM", base.hashing.parallelism),
+            bcrypt_rounds=env.int_("HASH_BCRYPT_ROUNDS", base.hashing.bcrypt_rounds),
         ),
         views=ViewsConfig(
             path=env.string("VIEWS_PATH", base.views.path),

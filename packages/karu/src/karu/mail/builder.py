@@ -31,6 +31,8 @@ class Email:
         self._html: str | None = None
         self._view_template: str | None = None
         self._view_data: dict[str, Any] = {}
+        self._text_view_template: str | None = None
+        self._text_view_data: dict[str, Any] = {}
         self._attachments: list[Attachment] = []
         self._headers: dict[str, str] = {}
 
@@ -72,6 +74,11 @@ class Email:
     def view(self, template: str, data: Mapping[str, Any] | None = None) -> Self:
         self._view_template = template
         self._view_data = dict(data) if data is not None else {}
+        return self
+
+    def text_view(self, template: str, data: Mapping[str, Any] | None = None) -> Self:
+        self._text_view_template = template
+        self._text_view_data = dict(data) if data is not None else {}
         return self
 
     def attach(
@@ -120,6 +127,14 @@ class Email:
                     "but no ViewEngine is configured."
                 )
             html_body = str(views.render(self._view_template, self._view_data))
+        text_body = self._text
+        if self._text_view_template is not None:
+            if views is None:
+                raise MailError(
+                    f"Email text view {self._text_view_template!r} requested, "
+                    "but no ViewEngine is configured."
+                )
+            text_body = str(views.render(self._text_view_template, self._text_view_data))
         return Message(
             from_address=self._from if self._from is not None else default_from,
             to=(*self._to, *extra_to),
@@ -127,7 +142,7 @@ class Email:
             bcc=(*self._bcc, *extra_bcc),
             reply_to=self._reply_to,
             subject=self._subject,
-            text=self._text,
+            text=text_body,
             html=html_body,
             attachments=tuple(self._attachments),
             headers=dict(self._headers),

@@ -57,8 +57,12 @@ class CommandTester:
         if not self._search_answers:
             raise AssertionError(f"Command searched {prompt!r} with no queued search answer.")
         selected = self._search_answers.popleft()
-        choices_fn(selected)
-        return selected
+        matches = list(choices_fn(selected))
+        if not matches:
+            raise AssertionError(
+                f"Search answer {selected!r} for prompt {prompt!r} matched no choices."
+            )
+        return selected if selected in matches else matches[0]
 
     async def run(self, name: str, *args: str, enter_app: bool = False) -> CommandResult:
         buffer = StringIO()

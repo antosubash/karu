@@ -82,7 +82,7 @@ Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `
 
 ## Password Hashing (`karu.hash`)
 
-`Hasher` defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`HASH_DRIVER`, `HASH_MAX_CONCURRENCY`, `HASH_TIME_COST`, `HASH_MEMORY_COST`, `HASH_PARALLELISM`). Install `karu[bcrypt]` for bcrypt support. Instantiate `Hasher()` directly or use `app.hasher` (there are no module-level `make()`/`check()` functions in `karu.hash`).
+`Hasher` defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`HASH_DRIVER` accepting `"argon2"`, `"argon2id"`, or `"bcrypt"`; `HASH_BCRYPT_ROUNDS` defaulting to `12`; plus `HASH_MAX_CONCURRENCY`, `HASH_TIME_COST`, `HASH_MEMORY_COST`, `HASH_PARALLELISM`). Install `karu[bcrypt]` for bcrypt support. Instantiate `Hasher()` directly or use `app.hasher` (there are no module-level `make()`/`check()` functions in `karu.hash`).
 
 - Methods: `await make(password)`, `await check(password, hashed)`, `needs_rehash(hashed)`, `await dummy_check()`, `close()`.
 - Policy & constants: `PasswordRule`, `MAX_PASSWORD_BYTES`, `MAX_BCRYPT_BYTES`.
@@ -91,7 +91,7 @@ Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `
 
 Guards and helpers:
 
-- Guards: `SessionGuard`, `ViaGuard`, `via(...)`, `Users`, `ModelUsers`, `Authenticatable`.
+- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `Authenticatable`.
 - Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
 - Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
 - Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.

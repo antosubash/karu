@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import stat
 from collections.abc import AsyncGenerator, Awaitable, Callable, MutableMapping, Sequence
 from typing import Any
 
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import FileResponse
 
 from karu.cookie import Cookie
@@ -109,13 +111,35 @@ async def send_file(
             out["headers"] = raw
         await send(out)
 
+    method = str(scope.get("method", "GET")).upper()
+    req_headers = Headers(scope=scope)
+    stat_result: os.stat_result | None = None
+    if method in ("GET", "HEAD") and resp.status == 200 and not req_headers.get("range"):
+        with contextlib.suppress(FileNotFoundError):
+            candidate = await asyncio.to_thread(os.stat, file_path)
+            if stat.S_ISREG(candidate.st_mode):
+                stat_result = candidate
+
     file_resp = FileResponse(
         path=file_path,
         status_code=resp.status,
         media_type=resp.media_type,
         filename=resp.filename,
         content_disposition_type=resp.content_disposition_type,
+        stat_result=stat_result,
     )
+    if stat_result is not None:
+        from karu.middleware.cache_headers import if_none_match_hits
+
+        etag_val = resp.headers.get("etag") or file_resp.headers.get("etag", "")
+        if etag_val and if_none_match_hits(req_headers.get("if-none-match", ""), etag_val):
+            not_mod = Response(status=304)
+            for name in ("etag", "last-modified", "cache-control", "vary", "expires"):
+                src = resp.headers if name in resp.headers else file_resp.headers
+                for val in src.getlist(name):
+                    not_mod.headers.append(name, val)
+            not_mod.cookies = cookies
+            return await send_buffered(send, not_mod, head_request=(method == "HEAD"))
     await file_resp(scope, receive, _wrapped_send)
     return status_seen
 

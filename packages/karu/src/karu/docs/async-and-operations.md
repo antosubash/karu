@@ -6,7 +6,7 @@ Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType,
 
 Exports in `karu.event`:
 
-- `Dispatcher`, `Listener`, `ListenerRegistration`, `InterceptorFn`, `QueueDispatchFn`.
+- `Dispatcher`, `Listener` (`TypeAliasType` for `Callable[[Any], Awaitable[Any] | Any]`; use `ListenerRegistration` for listener registration metadata/records), `ListenerRegistration`, `InterceptorFn`, `QueueDispatchFn`.
 - `dispatch`, `has_listeners`, `muted`.
 
 Inspect registered listeners with the `event:list` console command.
@@ -62,7 +62,7 @@ Drivers exported by `karu.queue`:
 
 - `SyncDriver` (default; `QUEUE_DRIVER=sync`)
 - `MemoryDriver`
-- `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables, then pass `DatabaseDriver(db)` and `DatabaseBatchStore(db)` when configuring durable database-backed queues.
+- `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` automatically wires both `DatabaseDriver` and `DatabaseBatchStore` (even when a custom `"database"` entry is pre-registered in `options.queue_connections`).
 - `RedisDriver` (requires `karu[redis]`)
 - `DiscardDriver`
 
@@ -113,8 +113,8 @@ Scheduler commands:
 
 ## Console (`karu.console`)
 
-Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
+Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`). `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
 
-Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force]`.
+Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force] [--api | --ssr]`.
 
 `app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `route:list`, `serve`, `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, `cache:clear`, `cache:prune`, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `schema:dump`, `db:seed`.

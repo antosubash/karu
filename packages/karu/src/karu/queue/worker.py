@@ -40,100 +40,105 @@ async def execute_envelope(
     on_outcome: Callable[[str], None] | None = None,
 ) -> Any:
     """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
-    try:
-        job_obj = manager.registry.deserialize(envelope.job_name, envelope.payload)
-    except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
-        await handle_deserialize_error(
-            manager,
-            envelope,
-            exc,
-            driver=driver,
-            receipt_id=receipt_id,
-            connection=connection,
-            rethrow=rethrow,
-        )
-        if on_outcome is not None:
-            on_outcome("failed")
-        return None
-
-    if envelope.batch_id is not None:
-        batch = await manager.batches.find(envelope.batch_id)
-        if batch is not None and batch.cancelled():
-            if driver is not None and receipt_id is not None:
-                await driver.ack(receipt_id)
-            await manager.release_unique_lock(envelope)
-            await manager.batches.record_success(envelope.batch_id)
+    async with enter_unit(manager.app, clock=manager.clock):
+        try:
+            job_obj = manager.registry.deserialize(envelope.job_name, envelope.payload)
+        except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
+            await handle_deserialize_error(
+                manager,
+                envelope,
+                exc,
+                driver=driver,
+                receipt_id=receipt_id,
+                connection=connection,
+                rethrow=rethrow,
+            )
             if on_outcome is not None:
-                on_outcome("succeeded")
+                on_outcome("failed")
             return None
 
-    await manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
-    can_retry = (
-        driver is not None
-        and receipt_id is not None
-        and bool(getattr(driver, "supports_retry", True))
-    )
+        if envelope.batch_id is not None:
+            batch = await manager.batches.find(envelope.batch_id)
+            if batch is not None and batch.cancelled():
+                if driver is not None and receipt_id is not None:
+                    await driver.ack(receipt_id)
+                await manager.release_unique_lock(envelope)
+                await manager.batches.record_success(envelope.batch_id)
+                if on_outcome is not None:
+                    on_outcome("succeeded")
+                return None
 
-    try:
-        async with enter_unit(manager.app, clock=manager.clock):
+        await manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
+        can_retry = (
+            driver is not None
+            and receipt_id is not None
+            and bool(getattr(driver, "supports_retry", True))
+        )
+
+        try:
             token = set_hidden_log_attrs(envelope.hidden_log_attrs)
             try:
                 result = await execute_job_body(job_obj, envelope, executor=executor)
             finally:
                 set_hidden_log_attrs(())
                 del token
-    except JobReleasedError as rel:
-        if can_retry:
-            await driver.release(receipt_id, envelope, delay=rel.delay)
-        else:
-            await manager.release_unique_lock(envelope)
-        log_job_event(manager, "debug", "queue.job.released", envelope, delay=rel.delay)
-        await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=rel))
-        if on_outcome is not None:
-            on_outcome("released")
-        return None
-    except BaseException as exc:
-        if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-            raise
-        err: BaseException = (
-            JobTimeoutError(f"Job {envelope.job_name!r} timed out after {envelope.timeout}s.")
-            if isinstance(exc, TimeoutError)
-            else exc
-        )
-        if can_retry and envelope.attempts < envelope.max_tries:
-            delay = backoff_delay(envelope)
-            await driver.release(receipt_id, envelope, delay=delay)
-            log_job_event(
-                manager, "warning", "queue.job.retrying", envelope,
-                delay=delay, error=f"{type(err).__name__}: {err}",
-            )  # fmt: skip
-            outcome = "released"
-        else:
-            await fail_job(
-                manager, envelope, err, driver=driver, receipt_id=receipt_id, connection=connection
+        except JobReleasedError as rel:
+            if can_retry:
+                await driver.release(receipt_id, envelope, delay=rel.delay)
+            else:
+                await manager.release_unique_lock(envelope)
+            log_job_event(manager, "debug", "queue.job.released", envelope, delay=rel.delay)
+            await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=rel))
+            if on_outcome is not None:
+                on_outcome("released")
+            return None
+        except BaseException as exc:
+            if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+                raise
+            err: BaseException = (
+                JobTimeoutError(f"Job {envelope.job_name!r} timed out after {envelope.timeout}s.")
+                if isinstance(exc, TimeoutError)
+                else exc
             )
-            log_job_event(
-                manager, "warning", "queue.job.failed", envelope,
-                error=f"{type(err).__name__}: {err}",
-            )  # fmt: skip
-            outcome = "failed"
-        await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
-        if on_outcome is not None:
-            on_outcome(outcome)
-        if rethrow:
-            raise err from exc
-        return None
+            if can_retry and envelope.attempts < envelope.max_tries:
+                delay = backoff_delay(envelope)
+                await driver.release(receipt_id, envelope, delay=delay)
+                log_job_event(
+                    manager, "warning", "queue.job.retrying", envelope,
+                    delay=delay, error=f"{type(err).__name__}: {err}",
+                )  # fmt: skip
+                outcome = "released"
+            else:
+                await fail_job(
+                    manager,
+                    envelope,
+                    err,
+                    driver=driver,
+                    receipt_id=receipt_id,
+                    connection=connection,
+                )
+                log_job_event(
+                    manager, "warning", "queue.job.failed", envelope,
+                    error=f"{type(err).__name__}: {err}",
+                )  # fmt: skip
+                outcome = "failed"
+            await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
+            if on_outcome is not None:
+                on_outcome(outcome)
+            if rethrow:
+                raise err from exc
+            return None
 
-    if driver is not None and receipt_id is not None:
-        await driver.ack(receipt_id)
-    await manager.release_unique_lock(envelope)
-    await advance_chain(manager, envelope, connection=connection)
-    if envelope.batch_id is not None:
-        await manager.batches.record_success(envelope.batch_id)
-    await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=None))
-    if on_outcome is not None:
-        on_outcome("succeeded")
-    return result
+        if driver is not None and receipt_id is not None:
+            await driver.ack(receipt_id)
+        await manager.release_unique_lock(envelope)
+        await advance_chain(manager, envelope, connection=connection)
+        if envelope.batch_id is not None:
+            await manager.batches.record_success(envelope.batch_id)
+        await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=None))
+        if on_outcome is not None:
+            on_outcome("succeeded")
+        return result
 
 
 class Worker:

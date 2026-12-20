@@ -108,17 +108,21 @@ async def _fetch_by_pk_writer[M](cls: type[M], spec: ModelSpec, pk_val: Any, db:
     return None if row is None else hydrate_row(cls, row, db=db)
 
 
-async def find[M](cls: type[M], pk: Any, *, db: DB | None = None) -> M | None:
+async def find[M](
+    cls: type[M], pk: Any, *, db: DB | None = None, encrypter: Any = None
+) -> M | None:
     """Find a model by primary key (excluding soft-deleted rows)."""
     spec = model_spec(cls)
     resolved_db = resolve_db(db)
     row = await base_table_query(spec, resolved_db).where(spec.pk_column, pk).first()
-    return None if row is None else hydrate_row(cls, row, db=resolved_db)
+    return None if row is None else hydrate_row(cls, row, db=resolved_db, encrypter=encrypter)
 
 
-async def find_or_fail[M](cls: type[M], pk: Any, *, db: DB | None = None) -> M:
+async def find_or_fail[M](
+    cls: type[M], pk: Any, *, db: DB | None = None, encrypter: Any = None
+) -> M:
     """Find a model by primary key or raise HTTP 404 NotFoundError."""
-    record = await find(cls, pk, db=db)
+    record = await find(cls, pk, db=db, encrypter=encrypter)
     if record is None:
         raise NotFoundError(f"{cls.__name__} not found.")
     return record

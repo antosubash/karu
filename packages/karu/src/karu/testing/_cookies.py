@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -45,6 +46,18 @@ def normalize_cookie_key(
     return (name, norm_dom, path.strip() or "/", host_only)
 
 
+def _request_host_matches_domain(req_host: str, domain: str) -> bool:
+    if not req_host or not domain:
+        return False
+    if req_host == domain:
+        return True
+    try:
+        ipaddress.ip_address(req_host)
+        return False
+    except ValueError:
+        return req_host.endswith(f".{domain}")
+
+
 def parse_cookie_expiry_updates(
     raw_header: str,
     now: datetime,
@@ -60,6 +73,8 @@ def parse_cookie_expiry_updates(
         raw_dom = morsel["domain"].strip().lower()
         host_only = not raw_dom
         eff_dom = req_host if host_only else raw_dom.lstrip(".")
+        if not host_only and not _request_host_matches_domain(req_host, eff_dom):
+            continue
         eff_path = morsel["path"].strip() or def_path
         key = normalize_cookie_key(name, eff_dom, eff_path, host_only=host_only)
         max_age = morsel["max-age"].strip()
@@ -80,16 +95,18 @@ def parse_cookie_expiry_updates(
     return updates
 
 
-def _jar_domain_matches(jar_domain: str, target_domain: str, *, host_only: bool) -> bool:
-    c_dom = jar_domain.strip().lower()
+def _jar_domain_matches(cookie: Any, target_domain: str, *, host_only: bool) -> bool:
+    c_dom = (cookie.domain or "").strip().lower()
     c_bare = c_dom.lstrip(".")
+    c_host_only = not bool(getattr(cookie, "domain_specified", False))
     if not target_domain:
         return not c_dom
     if host_only:
-        return c_bare == target_domain or (
-            target_domain == "localhost" and c_bare == "localhost.local"
+        return c_host_only and (
+            c_bare == target_domain
+            or (target_domain == "localhost" and c_bare == "localhost.local")
         )
-    return c_bare == target_domain or c_bare.endswith(f".{target_domain}")
+    return not c_host_only and c_bare == target_domain
 
 
 def clear_matching_expiries(
@@ -106,12 +123,9 @@ def clear_matching_expiries(
         if exp_name != name or exp_path != norm_path:
             continue
         if not norm_dom:
-            if exp_dom in ("", "localhost", "localhost.local"):
+            if exp_dom == "":
                 expiries.pop(key, None)
-        elif exp_host_only:
-            if exp_dom == norm_dom:
-                expiries.pop(key, None)
-        elif exp_dom == norm_dom or exp_dom.endswith(f".{norm_dom}"):
+        elif not exp_host_only and exp_dom == norm_dom:
             expiries.pop(key, None)
 
 
@@ -129,7 +143,7 @@ def prune_expired_cookie_jar(
             if (
                 cookie.name == name
                 and c_path == path
-                and _jar_domain_matches(cookie.domain or "", domain, host_only=host_only)
+                and _jar_domain_matches(cookie, domain, host_only=host_only)
             ):
                 jar.clear(cookie.domain, cookie.path, cookie.name)
 

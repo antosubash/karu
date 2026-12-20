@@ -38,14 +38,7 @@ def _split_etag_list(raw: str) -> list[str]:
     tags: list[str] = []
     start = 0
     in_quotes = False
-    escaped = False
     for idx, ch in enumerate(raw):
-        if escaped:
-            escaped = False
-            continue
-        if in_quotes and ch == "\\":
-            escaped = True
-            continue
         if ch == '"':
             in_quotes = not in_quotes
         elif ch == "," and not in_quotes:

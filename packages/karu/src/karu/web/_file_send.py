@@ -123,14 +123,16 @@ async def _send_body_with_disconnect(
     watch_fn: Callable[[Any, asyncio.Event], Coroutine[Any, Any, None]],
     cancel_fn: Callable[[asyncio.Task[Any]], Awaitable[None]],
     coro_fn: Callable[[asyncio.Event | None], Awaitable[Any]],
+    *,
+    disconnect_event: asyncio.Event | None = None,
 ) -> None:
     if spec_version >= (2, 4):
         await coro_fn(None)
         return
-    disconnect_event = asyncio.Event()
-    watch_task = asyncio.create_task(watch_fn(receive, disconnect_event))
+    event = disconnect_event if disconnect_event is not None else asyncio.Event()
+    watch_task = asyncio.create_task(watch_fn(receive, event))
     try:
-        await coro_fn(disconnect_event)
+        await coro_fn(event)
     finally:
         await cancel_fn(watch_task)
 
@@ -150,6 +152,7 @@ async def send_opened_file(
     spec_version: tuple[int, int],
     watch_fn: Callable[[Any, asyncio.Event], Coroutine[Any, Any, None]],
     cancel_fn: Callable[[asyncio.Task[Any]], Awaitable[None]],
+    disconnect_event: asyncio.Event | None = None,
 ) -> int:
     """Serve GET/HEAD 200/206/304/400/416 strictly from one opened file handle and fstat."""
     try:
@@ -203,6 +206,7 @@ async def send_opened_file(
                 watch_fn,
                 cancel_fn,
                 lambda ev: _stream_span(fh, send, 0, st.st_size, final=True, disconnect_event=ev),
+                disconnect_event=disconnect_event,
             )
             return 200
 
@@ -223,6 +227,7 @@ async def send_opened_file(
                 watch_fn,
                 cancel_fn,
                 lambda ev: _stream_span(fh, send, start, end, final=True, disconnect_event=ev),
+                disconnect_event=disconnect_event,
             )
             return 206
 
@@ -258,7 +263,14 @@ async def send_opened_file(
                 }
             )
 
-        await _send_body_with_disconnect(receive, spec_version, watch_fn, cancel_fn, _send_multi)
+        await _send_body_with_disconnect(
+            receive,
+            spec_version,
+            watch_fn,
+            cancel_fn,
+            _send_multi,
+            disconnect_event=disconnect_event,
+        )
         return 206
     finally:
         with contextlib.suppress(OSError):

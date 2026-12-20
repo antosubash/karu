@@ -62,11 +62,15 @@ def _infer_fk(target: Any, relation: str | None = None) -> str:
     return f"{snake(type(target).__name__)}_id"
 
 
-def _extract_pk(obj: Any, pk_name: str = "id") -> Any:
+def _extract_pk(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> Any:
     if isinstance(obj, Mapping):
-        return obj.get(pk_name)
+        return obj.get(pk_name or "id")
+    if explicit and pk_name is not None:
+        return getattr(obj, pk_name)
     spec = getattr(type(obj), "__karu_model_spec__", None)
-    return getattr(obj, getattr(spec, "primary_key", pk_name) if spec is not None else pk_name)
+    default_pk = pk_name or "id"
+    pk_attr = getattr(spec, "primary_key", default_pk) if spec is not None else default_pk
+    return getattr(obj, pk_attr)
 
 
 def _hashable_key(val: Any) -> Any:
@@ -163,9 +167,7 @@ class Factory[M]:
         foreign_key: str | None = None,
         parent_pk: str | None = None,
     ) -> Factory[M]:
-        spec = _ParentSpec(
-            parent_or_factory, relation=relation, foreign_key=foreign_key, parent_pk=parent_pk
-        )
+        spec = _ParentSpec(parent_or_factory, relation, foreign_key, parent_pk)
         return self._clone(_parents=(*self._parents, spec))
 
     def has(
@@ -224,7 +226,7 @@ class Factory[M]:
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {
             (p.foreign_key or _infer_fk(p.target, p.relation)): _extract_pk(
-                p.target, p.parent_pk or "id"
+                p.target, p.parent_pk, explicit=p.parent_pk is not None
             )
             for p in self._parents
             if not isinstance(p.target, Factory)
@@ -270,23 +272,20 @@ class Factory[M]:
         for p in self._parents:
             if isinstance(p.target, Factory):
                 p.target._require_pk_name("use parent in for_parent()")
-            elif _extract_pk(p.target, p.parent_pk or "id") is None:
-                pk_name = p.parent_pk or "id"
-                raise ValueError(f"Parent object is missing primary key {pk_name!r}.")
+            elif _extract_pk(p.target, p.parent_pk, explicit=p.parent_pk is not None) is None:
+                raise ValueError(f"Parent object is missing primary key {p.parent_pk or 'id'!r}.")
         fake = make_fake(self._seed)
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {}
         for p in self._parents:
-            parent_pk_name = p.parent_pk or (
-                p.target._pk if isinstance(p.target, Factory) else "id"
-            )
+            pk_name = p.parent_pk or (p.target._pk if isinstance(p.target, Factory) else "id")
             parent_obj = await p.target.create(db=db) if isinstance(p.target, Factory) else p.target
             if isinstance(parent_obj, list):
                 if not parent_obj:
                     raise ValueError("Parent factory created 0 records.")
                 parent_obj = parent_obj[0]
             fk_name = p.foreign_key or _infer_fk(p.target, p.relation)
-            parent_fks[fk_name] = _extract_pk(parent_obj, parent_pk_name or "id")
+            parent_fks[fk_name] = _extract_pk(parent_obj, pk_name, explicit=p.parent_pk is not None)
         total = 1 if self._count is None else self._count
         created: list[Any] = []
         for i in range(total):

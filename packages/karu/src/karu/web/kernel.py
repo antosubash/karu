@@ -174,7 +174,9 @@ class Kernel:
         if unit.finisher is not None:
             await unit.finisher.close(reporter)
         if resp.file_path is not None:
-            status = await send_file(scope, receive, send, resp)
+            status = await send_file(
+                scope, receive, send, resp, disconnect_event=bounded.disconnected
+            )
         else:
             status = await send_buffered(send, resp, head_request=head_request)
         return 499 if bounded.disconnected.is_set() else status

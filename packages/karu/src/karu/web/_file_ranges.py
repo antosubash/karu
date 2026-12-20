@@ -56,13 +56,14 @@ def parse_byte_ranges(http_range: str, file_size: int) -> tuple[list[tuple[int, 
         if not part or part == "-" or "-" not in part:
             continue
         start_s, end_s = (s.strip() for s in part.split("-", 1))
-        try:
-            if start_s and end_s and int(end_s) < int(start_s):
-                return None, 400
-            start = int(start_s) if start_s else max(file_size - int(end_s), 0)
-            end = int(end_s) + 1 if start_s and end_s and int(end_s) < file_size else file_size
-        except ValueError:
-            continue
+        if (start_s and not (start_s.isascii() and start_s.isdigit())) or (
+            end_s and not (end_s.isascii() and end_s.isdigit())
+        ):
+            return None, 400
+        if start_s and end_s and int(end_s) < int(start_s):
+            return None, 400
+        start = int(start_s) if start_s else max(file_size - int(end_s), 0)
+        end = int(end_s) + 1 if start_s and end_s and int(end_s) < file_size else file_size
         raw_ranges.append((start, end))
     if not raw_ranges:
         return None, 400

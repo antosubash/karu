@@ -75,6 +75,8 @@ async def send_file(
     receive: ASGIReceive,
     send: ASGISend,
     resp: Response,
+    *,
+    disconnect_event: asyncio.Event | None = None,
 ) -> int:
     """Delegate file serving to Starlette FileResponse while preserving Karu headers/cookies."""
     file_path = resp.file_path
@@ -129,6 +131,7 @@ async def send_file(
                 spec_version=spec_ver,
                 watch_fn=_watch_disconnect,
                 cancel_fn=_cancel_task,
+                disconnect_event=disconnect_event,
             )
 
     init_headers = {

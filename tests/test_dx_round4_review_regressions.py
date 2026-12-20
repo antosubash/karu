@@ -697,3 +697,128 @@ async def test_pass2_cookie_host_only_default_path_and_session_replacement() -> 
         assert "sid=session-new" in (await c.get("/check")).text
         assert "sid=" not in (await c.get("http://other.example/check")).text
         assert "sub=1" not in (await c.get("/app/check")).text
+
+
+async def test_pass3_cookie_domain_isolation_range_digits_etag_disconnect_and_factory_pk(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+    from dataclasses import dataclass
+    from datetime import UTC, datetime
+
+    from karu.factory import Factory
+    from karu.testing._cookies import clear_matching_expiries, parse_cookie_expiry_updates
+    from karu.web._file_ranges import parse_byte_ranges
+    from karu.web.conditional import if_none_match_hits
+
+    # 1. Host-only vs Domain= cookie expiry isolation + cross-domain poisoning guard
+    def routes(r: Router) -> None:
+        async def dom_and_host(_req: Request) -> Response:
+            resp = text("ok")
+            resp.headers.append("Set-Cookie", "sid=dom; Domain=app.example; Max-Age=5; Path=/")
+            resp.headers.append("Set-Cookie", "sid=host; Path=/")
+            return resp
+
+        async def host_exp_dom_sess(_req: Request) -> Response:
+            resp = text("ok")
+            resp.headers.append("Set-Cookie", "alt=dom; Domain=app.example; Path=/")
+            resp.headers.append("Set-Cookie", "alt=host; Max-Age=5; Path=/")
+            return resp
+
+        async def other_live(_req: Request) -> Response:
+            return text("ok").with_header("Set-Cookie", "tok=live; Domain=other.example; Path=/")
+
+        async def evil_clear(_req: Request) -> Response:
+            return text("ok").with_header(
+                "Set-Cookie", "tok=x; Domain=other.example; Max-Age=5; Path=/"
+            )
+
+        async def echo(req: Request) -> Response:
+            return text(req.headers.get("cookie", ""))
+
+        r.get("/both", dom_and_host)
+        r.get("/alt", host_exp_dom_sess)
+        r.get("/other", other_live)
+        r.get("/evil", evil_clear)
+        r.get("/echo", echo)
+
+    async with TestClient(Options(routes=Routes(bare=routes)), base_url="http://app.example") as c:
+        await c.get("/both")
+        await c.get("/alt")
+        await c.get("http://other.example/other")
+        await c.get("/evil")
+        c.travel(timedelta(seconds=10))
+        cookies = (await c.get("/echo")).text
+        assert "sid=host" in cookies and "sid=dom" not in cookies
+        assert "alt=dom" in cookies and "alt=host" not in cookies
+        assert "tok=live" in (await c.get("http://other.example/echo")).text
+
+    # 2. clear_matching_expiries only drops exact jar identity
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    expiries = {
+        ("sid", "sub.example.com", "/", False): now + timedelta(seconds=5),
+        ("sid", "localhost", "/", True): now + timedelta(seconds=5),
+    }
+    clear_matching_expiries(expiries, "sid", "example.com", "/")
+    clear_matching_expiries(expiries, "sid", "", "/")
+    assert ("sid", "sub.example.com", "/", False) in expiries
+    assert ("sid", "localhost", "/", True) in expiries
+    assert (
+        parse_cookie_expiry_updates(
+            "x=1; Domain=0.1; Max-Age=5", now, httpx.URL("http://127.0.0.1/")
+        )
+        == []
+    )
+
+    # 3. Signed/non-digit ranges rejected with 400
+    assert parse_byte_ranges("bytes=--5", 10) == (None, 400)
+    assert parse_byte_ranges("bytes=0-1,--5", 10) == (None, 400)
+    assert parse_byte_ranges("bytes=+0-+2", 10) == (None, 400)
+
+    # 4. Backslash is literal in RFC 9110 ETags
+    assert if_none_match_hits('"foo\\", "bar"', '"bar"')
+    assert if_none_match_hits('"foo\\", "bar"', '"foo\\"')
+
+    # 5. Mid-file disconnect propagates to disconnect_event
+    big = tmp_path / "disc.bin"
+    big.write_bytes(b"y" * (64 * 1024 * 3))
+    ext_disc = asyncio.Event()
+
+    async def disc_recv() -> dict[str, Any]:
+        await asyncio.sleep(0)
+        return {"type": "http.disconnect"}
+
+    async def disc_send(msg: dict[str, Any]) -> None:
+        if msg["type"] == "http.response.body":
+            await asyncio.sleep(0)
+
+    await send_file(
+        {"type": "http", "method": "GET", "asgi": {"spec_version": "2.3"}, "headers": []},
+        disc_recv,
+        disc_send,
+        file(big, media_type="application/octet-stream"),
+        disconnect_event=ext_disc,
+    )
+    assert ext_disc.is_set()
+
+    # 6. for_parent(..., parent_pk="code") honored on @model-like objects
+    @dataclass
+    class _Spec:
+        primary_key: str = "id"
+
+    @dataclass
+    class _Currency:
+        __karu_model_spec__ = _Spec()
+        id: int
+        code: str
+
+    @dataclass
+    class _Price:
+        currency_code: str
+
+    made = (
+        Factory.for_model(_Price, lambda _f: {"currency_code": "ZZZ"})
+        .for_parent(_Currency(id=99, code="EUR"), foreign_key="currency_code", parent_pk="code")
+        .make()
+    )
+    assert made.currency_code == "EUR"

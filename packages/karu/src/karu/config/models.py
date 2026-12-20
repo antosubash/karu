@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 
 from karu._internal.json import SecretStr
 from karu._internal.scope import require_app
+from karu.config._models_broadcast import (
+    BroadcastConfig,
+    broadcast_from_env,
+    server_workers_from_env,
+)
 from karu.config._models_phase6 import (
     FilesystemsConfig,
     MailConfig,
@@ -18,6 +23,7 @@ from karu.config.env import Env
 
 __all__ = [
     "AppConfig",
+    "BroadcastConfig",
     "CORSConfig",
     "CacheConfig",
     "Config",
@@ -60,6 +66,7 @@ class ServerConfig:
     trusted_proxies: tuple[str, ...] = ("*",)
     max_body_bytes: int = 10 * 1024 * 1024
     max_upload_bytes: int = 50 * 1024 * 1024
+    workers: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +176,7 @@ class Config:
     inertia: InertiaConfig = field(default_factory=InertiaConfig)
     filesystems: FilesystemsConfig = field(default_factory=FilesystemsConfig)
     mail: MailConfig = field(default_factory=MailConfig)
+    broadcast: BroadcastConfig = field(default_factory=BroadcastConfig)
 
 
 def default() -> Config:  # framework defaults
@@ -197,6 +205,7 @@ def from_env(env: Env) -> Config:
             trusted_proxies=env.list_("TRUSTED_PROXIES", base.server.trusted_proxies),
             max_body_bytes=env.int_("SERVER_MAX_BODY_BYTES", base.server.max_body_bytes),
             max_upload_bytes=env.int_("SERVER_MAX_UPLOAD_BYTES", base.server.max_upload_bytes),
+            workers=server_workers_from_env(env, base.server.workers),
         ),
         cors=CORSConfig(
             allowed_origins=env.list_("CORS_ALLOWED_ORIGINS", base.cors.allowed_origins),
@@ -273,6 +282,7 @@ def from_env(env: Env) -> Config:
         ),
         filesystems=filesystems_from_env(env),
         mail=mail_from_env(env),
+        broadcast=broadcast_from_env(env, base.broadcast),
     )
 
 

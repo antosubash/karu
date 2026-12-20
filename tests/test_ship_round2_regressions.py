@@ -240,7 +240,7 @@ async def test_reverb_authorizer_signatures_and_id_collision_ownership() -> None
     ws_new = object()
     hub.subscribe("room.a", ws_old)
     # Simulate id() collision by looking up ws_new under ws_old's id key
-    with patch("karu.reverb.id", return_value=id(ws_old)):
+    with patch("karu.reverb.hub.id", return_value=id(ws_old)):
         hub.unsubscribe("room.a", ws_new)
         assert hub.connection_count() == 1
         assert hub.connection_count("room.a") == 1

@@ -14,6 +14,7 @@ from karu._internal.errors import StartupError
 from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
 from karu._internal.scope import UnitScope, enter_unit, require_app
 from karu.background import BackgroundFn, BackgroundGroup
+from karu.broadcast import _boot as _boot_broadcast
 from karu.config.env import Env, read_env
 from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
@@ -31,7 +32,12 @@ from karu.web.send import ASGISend
 __all__ = ["App", "services_of"]
 
 
-class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
+class App(
+    _boot_phase6.Phase6AppMixin,
+    _boot_runtime.Phase4AppMixin,
+    _boot_phase5.Phase5AppMixin,
+    _boot_broadcast.BroadcastAppMixin,
+):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
 
     def __init__(self, options: Options | None = None) -> None:
@@ -78,6 +84,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors)
         _boot_phase5.validate_queued_listeners(listeners, queue_conns, errors)
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
+        _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
 
         errors.extend(self.env.errors[drained:])
         if errors:
@@ -109,6 +116,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             self.events.add(reg)
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
+        _boot_broadcast.init_broadcast_state(self, registrar)
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks

@@ -20,8 +20,8 @@ _MEMBER = re.compile(r"^(Registrar|registrar|app|r)\.([A-Za-z_]\w*)\b")
 
 # Dotted names that are intentionally illustrative or typed as patterns, not importable API.
 _IGNORED_DOTTED: frozenset[str] = frozenset(
-    {"karu.runtime", "karu.event.queued_listener"}
-)  # log name, job name
+    {"karu.runtime", "karu.event.queued_listener", "karu.broadcast.publish"}
+)  # log name, job names
 
 
 def _spans(path: Path) -> list[str]:

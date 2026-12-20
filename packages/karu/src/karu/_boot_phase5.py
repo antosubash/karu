@@ -89,6 +89,7 @@ def init_phase5_state(
 def build_queue_manager(app: Any) -> Any:
     """Build the per-App QueueManager with allowlisted jobs and configured drivers."""
     from karu._boot_runtime import AppClockProxy
+    from karu.broadcast.job import BroadcastJob
     from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
     from karu.queue.job import JobRegistry
     from karu.queue.manager import QueueManager
@@ -101,6 +102,7 @@ def build_queue_manager(app: Any) -> Any:
     for item in app._jobs:
         registry.register(item)
     registry.register(QueuedEventJob)
+    registry.register(BroadcastJob)
 
     drivers: dict[str, Any] = dict(app._queue_connections)
     drivers.setdefault("discard", DiscardDriver())

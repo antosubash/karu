@@ -4,6 +4,7 @@ from karu._internal.json import SecretStr
 from karu.config.env import Env, find_root, parse_duration, read_env, read_testing_env
 from karu.config.models import (
     AppConfig,
+    BroadcastConfig,
     CacheConfig,
     Config,
     CORSConfig,
@@ -21,6 +22,7 @@ from karu.config.models import (
 
 __all__ = [
     "AppConfig",
+    "BroadcastConfig",
     "CORSConfig",
     "CacheConfig",
     "Config",

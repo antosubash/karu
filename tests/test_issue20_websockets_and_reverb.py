@@ -285,8 +285,9 @@ async def test_channel_hub_auth_presence_broadcast_exclude_and_dead_cleanup() ->
     assert hub.connection_count("room.1") == 4
     assert [m.id for m in hub.members("room.1")] == ["u1", "u2"]
 
-    sent_count = await hub.broadcast("room.1", "msg.new", {"text": "hi"}, exclude=ws1)
-    assert sent_count == 2  # ws2 + ws1_tab2 (ws1 excluded, ws_dead failed & cleaned)
+    queued_count = await hub.broadcast("room.1", "msg.new", {"text": "hi"}, exclude=ws1)
+    assert queued_count == 3  # queued for ws2, ws1_tab2 and ws_dead (ws1 excluded)
+    await hub.flush()  # writers deliver; ws_dead's failed send prunes it from every channel
     assert ws1.sent == []
     assert ws2.sent == [{"channel": "room.1", "event": "msg.new", "data": {"text": "hi"}}]
     assert ws1_tab2.sent == [{"channel": "room.1", "event": "msg.new", "data": {"text": "hi"}}]

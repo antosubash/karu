@@ -47,6 +47,16 @@ class RedisDriver:
         self._retry_after = float(retry_after)
         self._clock = clock
 
+    @property
+    def client(self) -> Any:
+        """The underlying async Redis client (shared with RedisBatchStore)."""
+        return self._client
+
+    @property
+    def prefix(self) -> str:
+        """Key prefix for every key this driver writes (``QUEUE_PREFIX``)."""
+        return self._prefix
+
     def _payload_prefix(self) -> str:
         return f"{self._prefix}payload:"
 

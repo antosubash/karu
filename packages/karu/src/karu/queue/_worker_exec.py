@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
+from karu.queue._report import contained, report_queue_error
 from karu.queue.contracts import (
     Failer,
     JobEnvelope,
@@ -22,14 +23,26 @@ from karu.queue.contracts import (
 from karu.queue.job import FunctionJob
 
 __all__ = [
+    "SettleTracker",
     "advance_chain",
+    "after_success",
     "backoff_delay",
+    "contain_worker_crash",
     "execute_job_body",
     "fail_job",
     "handle_deserialize_error",
     "log_job_event",
     "run_middleware",
 ]
+
+
+class SettleTracker:
+    """Records whether a reserved job was handed back to the driver (ack/release/fail)."""
+
+    __slots__ = ("settled",)
+
+    def __init__(self) -> None:
+        self.settled = False
 
 
 def log_job_event(
@@ -84,7 +97,6 @@ async def _run_sync_in_executor(fn: Callable[[], Any], executor: ThreadPoolExecu
 
 async def advance_chain(manager: Any, envelope: JobEnvelope, *, connection: str | None) -> None:
     if not envelope.chain:
-        manager.clear_chain_catch(envelope.chain_id)
         return
     next_raw = dict(envelope.chain[0])
     raw_cid = next_raw.pop("_chain_id", None)
@@ -94,6 +106,7 @@ async def advance_chain(manager: Any, envelope: JobEnvelope, *, connection: str 
         next_env,
         chain=envelope.chain[1:],
         chain_id=chain_id,
+        chain_catch=envelope.chain_catch,
         unique_owner=None,
         available_at=now_ts(manager.clock),
     )
@@ -123,18 +136,34 @@ async def fail_job(
     driver: Any,
     receipt_id: str | None,
     connection: str,
+    tracker: Any = None,
 ) -> None:
-    await manager.release_unique_lock(envelope)
+    """Settle a permanently failed job, then run contained (never fatal) bookkeeping."""
     if driver is not None and receipt_id is not None:
         if isinstance(driver, Failer):
             await driver.fail(receipt_id, envelope, exc, connection=connection)
         else:
             await driver.ack(receipt_id)
+    if tracker is not None:
+        tracker.settled = True
+    await contained(manager, "release_unique", envelope, manager.release_unique_lock, envelope)
     if envelope.batch_id is not None:
-        await manager.batches.record_failure(envelope.batch_id, envelope.id)
-    if envelope.chain or envelope.chain_id is not None:
-        await manager.handle_chain_failure(envelope, exc)
-    await manager.emit_event(JobFailed(envelope=envelope, err=exc))
+        outcome = await contained(
+            manager, "batch.record_failure", envelope,
+            manager.batches.record_failure, envelope.batch_id, envelope.id, _retries=3,
+        )  # fmt: skip
+        await contained(
+            manager, "batch.callbacks", envelope, manager.settle_batch, outcome, error=exc
+        )
+    if envelope.chain_catch:
+        await contained(
+            manager, "chain.catch", envelope,
+            manager.handle_chain_failure, envelope, exc, connection=connection,
+        )  # fmt: skip
+    await contained(
+        manager, "event.job_failed", envelope,
+        manager.emit_event, JobFailed(envelope=envelope, err=exc),
+    )  # fmt: skip
 
 
 async def execute_job_body(
@@ -168,10 +197,67 @@ async def handle_deserialize_error(
     receipt_id: str | None,
     connection: str,
     rethrow: bool,
+    tracker: Any = None,
 ) -> None:
     await fail_job(
-        manager, envelope, exc, driver=driver, receipt_id=receipt_id, connection=connection
-    )
-    await manager.emit_event(JobProcessed(envelope=envelope, job=None, err=exc))
+        manager, envelope, exc, driver=driver, receipt_id=receipt_id,
+        connection=connection, tracker=tracker,
+    )  # fmt: skip
+    await contained(
+        manager, "event.job_processed", envelope,
+        manager.emit_event, JobProcessed(envelope=envelope, job=None, err=exc),
+    )  # fmt: skip
     if rethrow:
         raise exc
+
+
+async def after_success(
+    manager: Any, envelope: JobEnvelope, *, connection: str, advance: bool
+) -> None:
+    """Contained post-ack bookkeeping: unique lock, chain advance, batch counters/callbacks."""
+    await contained(manager, "release_unique", envelope, manager.release_unique_lock, envelope)
+    if advance:
+        await contained(
+            manager, "chain.advance", envelope, advance_chain, manager, envelope,
+            connection=connection, _retries=3,
+        )  # fmt: skip
+    if envelope.batch_id is not None:
+        outcome = await contained(
+            manager, "batch.record_success", envelope,
+            manager.batches.record_success, envelope.batch_id, _retries=3,
+        )  # fmt: skip
+        await contained(manager, "batch.callbacks", envelope, manager.settle_batch, outcome)
+
+
+async def contain_worker_crash(
+    manager: Any,
+    driver: Any,
+    receipt_id: str,
+    envelope: JobEnvelope,
+    exc: Exception,
+    *,
+    connection: str,
+    settled: bool,
+) -> str:
+    """Keep the worker alive when per-job processing raises outside the job body.
+
+    Reports the error; an unsettled job is released for retry (or failed once its
+    tries are exhausted). Returns the outcome label for the worker's counters.
+    """
+    await report_queue_error(
+        manager, "queue.worker.job_crashed", exc,
+        job=envelope.job_name, job_id=envelope.id, connection=connection,
+    )  # fmt: skip
+    if settled:
+        return "failed"
+    if envelope.attempts < envelope.max_tries:
+        await contained(
+            manager, "release_after_crash", envelope,
+            driver.release, receipt_id, envelope, delay=backoff_delay(envelope),
+        )  # fmt: skip
+        return "released"
+    await contained(
+        manager, "fail_after_crash", envelope, fail_job, manager, envelope, exc,
+        driver=driver, receipt_id=receipt_id, connection=connection,
+    )  # fmt: skip
+    return "failed"

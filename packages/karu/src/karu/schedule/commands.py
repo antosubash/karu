@@ -41,6 +41,7 @@ class ScheduleRunCommand:
     name = "schedule:run"
     description = "Run all due scheduled tasks once."
     usage = "schedule:run"
+    with_startup_hooks = True
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -65,6 +66,7 @@ class ScheduleWorkCommand:
     description = "Run the scheduler loop until stopped."
     usage = "schedule:work [--interval=<sec>]"
     with_ticks = True
+    tick_process = "schedule"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

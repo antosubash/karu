@@ -19,12 +19,20 @@ class Tick:
 
     With ``run_on_start=True`` the first run happens as soon as the tick loop starts (without
     delaying the host process) instead of after one ``interval``.
+
+    ``processes`` places the tick: ``None`` (default) runs it in every process that runs ticks
+    (``serve``, ``queue:work``, ``schedule:work`` and ``with_ticks`` commands); a tuple such as
+    ``("schedule",)`` or ``("serve", "queue")`` runs it only in those process kinds. Kinds are
+    ``"serve"``, ``"queue"``, ``"schedule"`` or a custom command's ``tick_process``/name.
+    For cross-process exclusivity (one run per interval over the whole fleet) use the scheduler's
+    ``on_one_server()`` instead.
     """
 
     name: str
     interval: float
     fn: Callable[[], Awaitable[Any] | Any]
     run_on_start: bool = False
+    processes: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
@@ -35,6 +43,15 @@ class Tick:
             or self.interval <= 0
         ):
             raise ValueError("Tick.interval must be a finite number > 0.")
+        if self.processes is not None:
+            procs = (self.processes,) if isinstance(self.processes, str) else tuple(self.processes)
+            if not procs or not all(isinstance(p, str) and p.strip() for p in procs):
+                raise ValueError("Tick.processes must be None or a non-empty tuple of names.")
+            object.__setattr__(self, "processes", procs)
+
+    def runs_in(self, process: str | None) -> bool:
+        """Whether this tick belongs in ``process`` (``None`` = unspecified, runs everything)."""
+        return process is None or self.processes is None or process in self.processes
 
 
 class TickRunner:

@@ -48,6 +48,10 @@ class QueueWorkCommand:
         "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty]"
     )
 
+    tick_process = "queue"
+    # Workers need hooks that register callbacks/listeners even for --once/--stop-when-empty.
+    with_startup_hooks = True
+
     def with_ticks(self, c: ConsoleContext) -> bool:
         """Long-running workers run ticks; one-shot (--once/--stop-when-empty) runs do not."""
         return not (

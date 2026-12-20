@@ -84,7 +84,7 @@ async def test_dx022_help_serve_shows_usage_and_serve_prints_banner(
         async def serve(self) -> None:
             served.append((self._cfg.host, self._cfg.port))
 
-    monkeypatch.setattr(uvicorn, "Server", _FakeServer)
+    monkeypatch.setattr("karu.console.builtin.GracefulServer", _FakeServer)
 
     opts = Options(env=read_testing_env({"APP_NAME": "BannerApp", "APP_KEY": generate_key()}))
     async with TestClient(opts) as client:

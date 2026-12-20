@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from karu._boot import invoke_hook
+from karu._boot_queue_checks import validate_redis_queue_connections, validate_unique_jobs
 from karu.event.queued import (
     BUILTIN_QUEUE_CONNECTIONS,
     QueuedEventJob,
@@ -38,6 +39,7 @@ def validate_queue_config(
     cfg: Any,
     queue_connections: Mapping[str, Any],
     errors: list[Exception],
+    jobs: tuple[Any, ...] = (),
 ) -> None:
     """Validate QUEUE_DRIVER and required Redis configuration loudly at boot."""
     prefix = str(cfg.queue.prefix)
@@ -48,6 +50,8 @@ def validate_queue_config(
                 "letters, digits and _ - . : { } (e.g. 'myapp_q:')."
             )
         )
+    validate_redis_queue_connections(opts, cfg, queue_connections, errors)
+    validate_unique_jobs(opts, cfg, jobs, queue_connections, errors)
     driver = str(cfg.queue.driver).strip().lower()
     if driver not in _BUILTIN_QUEUE_DRIVERS and driver not in queue_connections:
         errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))
@@ -104,7 +108,9 @@ def build_queue_manager(app: Any) -> Any:
     registry.register(QueuedEventJob)
     registry.register(BroadcastJob)
 
-    drivers: dict[str, Any] = dict(app._queue_connections)
+    from karu.queue.connections import resolve_queue_connections
+
+    drivers: dict[str, Any] = resolve_queue_connections(app, app._queue_connections, clock_proxy)
     drivers.setdefault("discard", DiscardDriver())
     drivers.setdefault("memory", MemoryDriver(retry_after=retry_after, clock=clock_proxy))
 
@@ -179,14 +185,15 @@ def build_schedule(app: Any) -> Any:
     return sched
 
 
-def start_phase5(app: Any) -> None:
-    """Start the per-App TickRunner only when periodic ticks are registered."""
-    if not app._ticks:
+def start_phase5(app: Any, process: str | None = None) -> None:
+    """Start the per-App TickRunner for the ticks placed in ``process`` (all when ``None``)."""
+    ticks = tuple(t for t in app._ticks if t.runs_in(process))
+    if not ticks:
         return
     from karu.task.ticks import TickRunner
 
     if app._tick_runner is None:
-        app._tick_runner = TickRunner(app, app._ticks)
+        app._tick_runner = TickRunner(app, ticks)
     app._tick_runner.start()
 
 
@@ -227,10 +234,14 @@ class Phase5AppMixin:
         """Registered :class:`~karu.task.ticks.Tick` definitions (options + packages), read-only."""
         return tuple(getattr(self, "_ticks", ()))
 
-    def start_ticks(self) -> None:
+    def start_ticks(self, process: str | None = None) -> None:
         """Start the in-process tick loops (idempotent). Called by serve/lifespan and by
-        long-running commands that declare ``with_ticks = True``; never by one-off commands."""
-        start_phase5(self)
+        long-running commands that declare ``with_ticks = True``; never by one-off commands.
+
+        ``process`` is the kind of process starting them (``"serve"``, ``"queue"``,
+        ``"schedule"``, ...); only ticks placed there (``Tick.processes``) start. ``None`` starts
+        every tick."""
+        start_phase5(self, process)
 
     async def run_tick(self, name: str) -> None:
         """Run the named tick once inside an app scope, propagating its exceptions (tests)."""

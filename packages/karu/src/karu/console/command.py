@@ -27,6 +27,11 @@ class Command(Protocol):
 
     Optional: set ``with_ticks = True`` (or define ``with_ticks(ctx) -> bool``) on a long-running
     command to run the app's registered ticks while it executes. One-off commands do not run ticks.
+    ``Registrar.on_startup`` hooks follow the same rule (they run only where ticks run, so
+    ``migrate`` never needs the hooks' tables); set ``with_startup_hooks = True`` (or a
+    ``(ctx) -> bool``) to opt a one-off command in, or ``False`` to opt a ticking one out.
+    ``tick_process = "name"`` sets the process kind used by ``Tick.processes`` (default: the
+    command name; ``queue:work`` is ``"queue"``, ``schedule:work`` is ``"schedule"``).
     """
 
     name: str

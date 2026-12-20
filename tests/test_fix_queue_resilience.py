@@ -33,7 +33,7 @@ class _Reporter:
     errors: list[tuple[str, str]]
 
     async def report(self, exc: BaseException, **context: Any) -> None:
-        self.errors.append((str(context.get("event")), str(exc)))
+        self.errors.append((str(context.get("phase")), str(exc)))
 
 
 @dataclass

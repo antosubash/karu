@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 import inspect
 import logging
 from typing import Any
 
 from karu._boot_cache import build_cache
 from karu._boot_cache import validate_cache_config as _validate_cache_config
+from karu._boot_reporter import AppErrorReporter
 from karu._internal.fs import resolve_app_dir
 
 _logger = logging.getLogger("karu.runtime")
@@ -79,22 +79,6 @@ class AppClockProxy:
         return self._app.clock.now()
 
 
-class AppErrorReporter:
-    """Default ErrorReporterProtocol implementation logging to the App's own logger."""
-
-    __slots__ = ("_app",)
-
-    def __init__(self, app: Any) -> None:
-        self._app = app
-
-    async def report(self, exc: BaseException, **context: Any) -> None:
-        app_logger = self._app.logger
-        if app_logger is None:
-            return
-        with contextlib.suppress(Exception):
-            app_logger.error("app.error", error_type=type(exc).__name__, error=str(exc), **context)
-
-
 def build_redis(app: Any) -> Any:
     """Create the per-App Connections registry from REDIS_URL and options.redis_urls."""
     from karu.redis.connections import Connections
@@ -140,6 +124,8 @@ def init_phase4_state(app: Any, registrar: Any) -> None:
     app._rate_limiter_rules = dict(getattr(registrar, "rate_limiter_items", {}))
     app._startup_hooks = tuple(getattr(registrar, "startup_hooks", ()))
     app._shutdown_hooks = tuple(getattr(registrar, "shutdown_hooks", ()))
+    app._user_shutdown_hooks = app._shutdown_hooks
+    app._startup_hooks_ran = True
     app._shutdown_hooks_armed = True
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
 
@@ -239,6 +225,9 @@ async def shutdown_runtime(app: Any) -> None:
         else ()
     )
     app._shutdown_hooks_armed = False
+    if not getattr(app, "_startup_hooks_ran", True):
+        user = getattr(app, "_user_shutdown_hooks", ())
+        hooks = tuple(h for h in hooks if h not in user)
     if hooks:
         async with app.scope():
             for hook in reversed(hooks):

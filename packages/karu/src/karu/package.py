@@ -170,7 +170,28 @@ class Registrar:
     def schedule(self, fn: Callable[..., Any]) -> None:
         self.schedule_hooks.append(fn)
 
-    def queue_connection(self, name: str, driver: Any) -> None:
+    def queue_connection(
+        self,
+        name: str,
+        driver: Any = "redis",
+        *,
+        redis: str = "default",
+        prefix: str | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        """Register an extra named queue connection.
+
+        Pass a ready ``Driver`` instance, or declare a Redis one by connection name:
+        ``r.queue_connection("audit", driver="redis", redis="default", prefix="aud:")``. The
+        declarative form uses the App's pooled ``app.redis`` (closed on shutdown); ``prefix``
+        defaults to ``QUEUE_PREFIX``.
+        """
+        if isinstance(driver, str):
+            from karu.queue.connections import declare_redis
+
+            driver = declare_redis(self.problems, name, driver, redis, prefix, retry_after)
+            if driver is None:
+                return
         self.queue_connection_items[name] = driver
 
     def query_listeners(self, *listeners: Any) -> None:

@@ -81,7 +81,7 @@ class App(
         app_logger, encrypter, proxies = _boot_runtime.init_core_services(
             opts, self.config, self.env, registrar, errors
         )
-        _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors)
+        _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors, jobs)
         _boot_phase5.validate_queued_listeners(listeners, queue_conns, errors)
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
         _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
@@ -208,17 +208,17 @@ class App(
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""
         self.clock = clock
 
-    async def _startup(self) -> None:
-        """Bring the app up (hooks, resources); never starts ticks (see `_serve_startup`)."""
+    async def _startup(self, *, hooks: bool = True) -> None:
+        """Bring the app up; never starts ticks. ``hooks=False`` skips on_startup/on_shutdown."""
         if self._started:
             return
-        await _boot_lifecycle.start_app(self)
+        await _boot_lifecycle.start_app(self, hooks=hooks)
 
     async def _serve_startup(self) -> None:
         """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
         await self._startup()
         _boot_lifecycle.warn_wildcard_proxies(self)
-        self.start_ticks()
+        self.start_ticks("serve")
 
     async def _shutdown(self) -> None:
         self.stop_event.set()

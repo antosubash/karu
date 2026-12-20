@@ -65,6 +65,21 @@ def _wants_ticks(command: Command, ctx: ConsoleContext) -> bool:
     return bool(flag(ctx)) if callable(flag) else bool(flag)
 
 
+def _tick_process(command: Command) -> str:
+    """Process kind used for ``Tick.processes`` placement (``tick_process`` or command name)."""
+    declared = getattr(command, "tick_process", None)
+    return str(declared) if declared else str(command.name)
+
+
+def _wants_startup_hooks(command: Command, ctx: ConsoleContext, wants_ticks: bool) -> bool:
+    """Whether ``Registrar.on_startup`` hooks run: ``with_startup_hooks`` (bool or
+    ``(ctx) -> bool``) if the command declares it, else wherever ticks run."""
+    flag = getattr(command, "with_startup_hooks", None)
+    if flag is None:
+        return wants_ticks
+    return bool(flag(ctx)) if callable(flag) else bool(flag)
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
@@ -189,10 +204,15 @@ class Console:
             async with enter_unit(self._app):
                 return await _run_command(command, ctx, isolated_code)
 
-        async with self._app, enter_unit(self._app):
-            if _wants_ticks(command, ctx):
-                self._app.start_ticks()
-            return await _run_command(command, ctx, isolated_code)
+        wants_ticks = _wants_ticks(command, ctx)
+        await self._app._startup(hooks=_wants_startup_hooks(command, ctx, wants_ticks))
+        try:
+            async with enter_unit(self._app):
+                if wants_ticks:
+                    self._app.start_ticks(_tick_process(command))
+                return await _run_command(command, ctx, isolated_code)
+        finally:
+            await self._app._shutdown()
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         try:

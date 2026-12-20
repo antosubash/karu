@@ -572,7 +572,13 @@ async def test_phase6_config_options_registrar_testclient_and_shutdown(tmp_path:
     assert client.app._http is None
 
     # Default lazy app.http works with fake_http() and closes cleanly on shutdown
-    async with TestClient(Options(env=env)) as client2:
+    async with TestClient(
+        Options(
+            env=env,
+            disks={"custom": custom_disk},
+            mailers={"custom_mail": custom_mail},
+        )
+    ) as client2:
         with client2.fake_http() as hf2:
             hf2.fake("https://api.test/*", HttpFake.response(json={"ok": True}))
             resp = await client2.app.http.get("https://api.test/ping")

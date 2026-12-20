@@ -74,6 +74,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             opts, self.config, self.env, registrar, errors
         )
         _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors)
+        _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
 
         if errors:
             raise StartupError(errors)

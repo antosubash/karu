@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from karu._internal.fakes import active_http_fake
 from karu._internal.json import SecretStr
 from karu.mail.message import MailError, Message
 
@@ -190,11 +191,16 @@ class ResendTransport:
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
+        transport = self._transport
+        if transport is None:
+            fake = active_http_fake()
+            if fake is not None:
+                transport = fake.transport()
         try:
             async with httpx.AsyncClient(
                 follow_redirects=False,
                 timeout=self._timeout,
-                transport=self._transport,
+                transport=transport,
             ) as client:
                 response = await client.post(self._endpoint, json=payload, headers=headers)
         except httpx.HTTPError as exc:

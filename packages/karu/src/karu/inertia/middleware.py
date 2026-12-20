@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karu._internal.errors import HttpError
+from karu._internal.scope import get_attr_without_masking
 from karu.inertia.render import InertiaManager, validate_inertia_location
 from karu.middleware.base import Next
 from karu.web.request import Request
@@ -33,7 +34,7 @@ class InertiaMiddleware:
     def _resolve_manager(self, r: Request) -> InertiaManager | None:
         if self._manager is not None:
             return self._manager
-        mgr = getattr(r.app, "inertia", None) if r.app is not None else None
+        mgr = get_attr_without_masking(r.app, "inertia") if r.app is not None else None
         return mgr if isinstance(mgr, InertiaManager) else None
 
     async def handle(self, r: Request, next: Next) -> Response:

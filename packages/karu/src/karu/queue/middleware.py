@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from karu._internal.scope import current_unit
+from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.queue.contracts import (
     JobEnvelope,
     JobReleasedError,
@@ -22,7 +22,7 @@ def _resolve_cache(explicit_cache: Any) -> Any:
         return explicit_cache
     unit = current_unit()
     if unit is not None:
-        cache = getattr(unit.app, "cache", None)
+        cache = get_attr_without_masking(unit.app, "cache")
         if cache is not None:
             return cache
     raise QueueError("Middleware requires a cache store (pass cache= or attach app.cache).")

@@ -6,6 +6,7 @@ import math
 from collections.abc import Callable
 
 from karu._internal.errors import TooManyAttemptsError
+from karu._internal.scope import get_attr_without_masking
 from karu.middleware.base import Next
 from karu.rate.limiter import RateLimiter
 from karu.web.request import Request
@@ -37,7 +38,7 @@ class Throttle:
     def _resolve_limiter(self, r: Request) -> RateLimiter:
         if self._limiter is not None:
             return self._limiter
-        app_limiter = getattr(r.app, "rate_limiter", None) if r.app is not None else None
+        app_limiter = get_attr_without_masking(r.app, "rate_limiter") if r.app is not None else None
         if app_limiter is None:
             raise RuntimeError("Throttle middleware requires a RateLimiter or app.rate_limiter.")
         return app_limiter

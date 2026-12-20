@@ -14,7 +14,7 @@ from karu.httpclient.response import HttpResponse
 
 __all__ = ["HttpFake", "current_http_fake"]
 
-type HttpPredicate = str | Callable[[httpx.Request, HttpResponse], bool]
+type HttpPredicate = str | Callable[[httpx.Request, Any], bool]
 type HttpResponder = httpx.Response | Callable[[httpx.Request], Any]
 
 _active_http_fake: ContextVar[HttpFake | None] = ContextVar("karu_http_fake", default=None)
@@ -145,17 +145,24 @@ class HttpFake:
 
     @staticmethod
     def _matches(
-        predicate: HttpPredicate, request: httpx.Request, response: HttpResponse | None
+        predicate: HttpPredicate,
+        request: httpx.Request,
+        response: HttpResponse | None,
+        *,
+        include_errors: bool = False,
     ) -> bool:
         if isinstance(predicate, str):
             return fnmatch.fnmatchcase(str(request.url), predicate)
-        if response is None:
+        if response is None and not include_errors:
             return False
         return bool(predicate(request, response))
 
-    def assert_sent(self, predicate: HttpPredicate) -> None:
+    def assert_sent(self, predicate: HttpPredicate, *, include_errors: bool = False) -> None:
         """Assert at least one recorded request matched ``predicate``."""
-        if not any(self._matches(predicate, req, resp) for req, resp in self._recorded):
+        if not any(
+            self._matches(predicate, req, resp, include_errors=include_errors)
+            for req, resp in self._recorded
+        ):
             raise AssertionError(f"Expected HTTP request matching {predicate!r} to be sent.")
 
     def assert_sent_count(self, count: int) -> None:
@@ -164,9 +171,12 @@ class HttpFake:
         if actual != count:
             raise AssertionError(f"Expected {count} HTTP request(s) to be sent, got {actual}.")
 
-    def assert_not_sent(self, predicate: HttpPredicate) -> None:
+    def assert_not_sent(self, predicate: HttpPredicate, *, include_errors: bool = False) -> None:
         """Assert no recorded request matched ``predicate``."""
-        if any(self._matches(predicate, req, resp) for req, resp in self._recorded):
+        if any(
+            self._matches(predicate, req, resp, include_errors=include_errors)
+            for req, resp in self._recorded
+        ):
             raise AssertionError(f"Expected no HTTP request matching {predicate!r} to be sent.")
 
     def assert_nothing_sent(self) -> None:

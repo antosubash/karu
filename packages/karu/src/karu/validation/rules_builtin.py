@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from karu._internal.scope import current_unit
+from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.hash.password_rule import PasswordRule
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
 from karu.validation.rule import ValidationContext, get_dot_value, normalize_rule_result
@@ -50,7 +50,7 @@ def _resolve_db(ctx: ValidationContext) -> Any:
     if ctx.db is not None:
         return ctx.db
     app = ctx.app if ctx.app is not None else _current_app()
-    db = getattr(app, "db", None) if app is not None else None
+    db = get_attr_without_masking(app, "db") if app is not None else None
     if db is None:
         raise RuntimeError("Database validation rule requires an active DB connection.")
     return db
@@ -167,7 +167,9 @@ class CurrentPassword:
         if not isinstance(value, str):
             return self._message or "The password is incorrect."
         app = ctx.app if ctx.app is not None else _current_app()
-        hasher = ctx.hasher if ctx.hasher is not None else getattr(app, "hasher", None)
+        hasher = ctx.hasher
+        if hasher is None and app is not None:
+            hasher = get_attr_without_masking(app, "hasher")
         if hasher is None:
             raise RuntimeError("CurrentPassword rule requires an active app.hasher.")
         user = ctx.user

@@ -182,3 +182,50 @@ def test_all_registered_cli_commands_define_metadata_and_usage() -> None:
             if not isinstance(value, str) or not value.strip():
                 missing.append(f"{type(cmd).__name__} ({name!r}) missing non-empty {field_name!r}")
     assert not missing, "CLI commands missing metadata:\n" + "\n".join(missing)
+
+
+_HTTP_CLIENT_EXEMPT = frozenset({"testing/client.py", "httpclient/client.py"})
+
+
+def _imports_httpx_async_client(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "httpx":
+            for alias in node.names:
+                if alias.name == "AsyncClient":
+                    names.add(alias.asname or alias.name)
+    return names
+
+
+def _is_async_client_call(node: ast.Call, direct_names: set[str]) -> bool:
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "AsyncClient":
+        return isinstance(func.value, ast.Name) and func.value.id == "httpx"
+    return isinstance(func, ast.Name) and func.id in direct_names
+
+
+def _references_active_http_fake(node: ast.AST) -> bool:
+    return any(isinstance(sub, ast.Name) and sub.id == "active_http_fake" for sub in ast.walk(node))
+
+
+def test_outbound_async_clients_check_active_http_fake() -> None:
+    violations: list[str] = []
+    for path in _iter_karu_py_files():
+        rel = path.relative_to(KARU_SRC).as_posix()
+        if rel in _HTTP_CLIENT_EXEMPT:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        direct_names = _imports_httpx_async_client(tree)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            has_call = any(
+                isinstance(sub, ast.Call) and _is_async_client_call(sub, direct_names)
+                for sub in ast.walk(node)
+            )
+            if has_call and not _references_active_http_fake(node):
+                violations.append(f"{rel}:{node.lineno}: {node.name}")
+    assert not violations, (
+        "Functions constructing httpx.AsyncClient without checking active_http_fake:\n"
+        + "\n".join(violations)
+    )

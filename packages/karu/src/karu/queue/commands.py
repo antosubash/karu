@@ -9,6 +9,7 @@ from typing import Any
 
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu._internal.scope import get_attr_without_masking
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
@@ -31,7 +32,7 @@ _VALUE_FLAGS = ("--queue", "--connection", "--max-jobs", "--concurrency", "--dir
 
 
 def _get_queue(c: ConsoleContext) -> Any | None:
-    queue = getattr(c.app, "queue", None) if c.app is not None else None
+    queue = get_attr_without_masking(c.app, "queue") if c.app is not None else None
     if queue is None:
         c.error("Queue manager is not configured on this app.")
         return None

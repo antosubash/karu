@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Generator, Mapping, S
 from typing import Any
 
 from karu._internal.errors import ScopeError
-from karu._internal.scope import require_app
+from karu._internal.scope import get_attr_without_masking, require_app
 from karu.config.models import DatabaseConfig
 from karu.db.connection import DB
 from karu.db.dialect import (
@@ -149,7 +149,7 @@ def open_db(
 def current() -> DB:
     """Return the DB instance attached to the active UnitScope's App."""
     app = require_app("karu.db.current")
-    db: DB | None = getattr(app, "db", None)
+    db: DB | None = get_attr_without_masking(app, "db")
     if db is None:
         raise ScopeError("No database is attached to the active App.")
     return db

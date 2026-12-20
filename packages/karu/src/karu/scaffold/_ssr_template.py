@@ -44,6 +44,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "# SESSION_DRIVER=file\n"
         "# SESSION_FILES_PATH=storage/sessions\n"
         "SESSION_SECURE_COOKIE=false\n"
+        "# S3_FORCE_PATH_STYLE=true  # required for MinIO/RustFS path-style endpoints\n"
         "# MAIL_MAILER=log\n"
         "# MAIL_HOST=127.0.0.1\n"
         "# MAIL_PORT=587\n"

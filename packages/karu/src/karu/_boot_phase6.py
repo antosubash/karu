@@ -8,6 +8,9 @@ from typing import Any
 from karu._internal.fs import resolve_app_dir
 
 _logger = logging.getLogger("karu.runtime")
+_BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "redis"})
+_BUILTIN_MAILERS = frozenset({"log", "discard", "memory", "smtp", "resend"})
+_BUILTIN_FILESYSTEM_DISKS = frozenset({"local", "public", "memory", "s3"})
 
 __all__ = [
     "Phase6AppMixin",
@@ -17,7 +20,26 @@ __all__ = [
     "ensure_mail_job_registered",
     "init_phase6_state",
     "shutdown_phase6",
+    "validate_phase6_config",
 ]
+
+
+def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
+    """Validate SESSION_DRIVER, MAIL_MAILER, and FILESYSTEM_DISK loudly at boot."""
+    if opts.session_store is None:
+        session_driver = str(cfg.session.driver).strip().lower()
+        if session_driver not in _BUILTIN_SESSION_DRIVERS:
+            errors.append(ValueError(f"Unsupported SESSION_DRIVER: {session_driver!r}."))
+
+    custom_mailers = set(registrar.mailer_items) | set(opts.mailers or ())
+    mailer = str(cfg.mail.mailer).strip()
+    if mailer.lower() not in _BUILTIN_MAILERS and mailer not in custom_mailers:
+        errors.append(ValueError(f"Unsupported MAIL_MAILER: {mailer!r}."))
+
+    custom_disks = set(registrar.disk_items) | set(opts.disks or ())
+    disk = str(cfg.filesystems.default).strip()
+    if disk.lower() not in _BUILTIN_FILESYSTEM_DISKS and disk not in custom_disks:
+        errors.append(ValueError(f"Unsupported FILESYSTEM_DISK: {disk!r}."))
 
 
 def init_phase6_state(app: Any, registrar: Any) -> None:
@@ -48,6 +70,7 @@ def build_storage(app: Any) -> Any:
     from karu._boot_runtime import AppClockProxy
     from karu.storage.local import LocalDisk
     from karu.storage.manager import StorageManager
+    from karu.storage.memory import MemoryDisk
     from karu.storage.s3 import S3Config, S3Disk
 
     cfg = app.config.filesystems
@@ -68,6 +91,12 @@ def build_storage(app: Any) -> Any:
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
+    if "memory" not in app._disks:
+        disks["memory"] = MemoryDisk(
+            public=False,
+            encrypter=app.encrypter,
+            clock=clock_proxy,
+        )
     if cfg.s3_bucket.strip() and "s3" not in app._disks:
         disks["s3"] = S3Disk(
             S3Config(
@@ -77,13 +106,20 @@ def build_storage(app: Any) -> Any:
                 access_key_id=cfg.s3_access_key.strip(),
                 secret_access_key=cfg.s3_secret_key,
                 allow_http=cfg.s3_allow_http,
+                force_path_style=cfg.s3_force_path_style,
                 connect_timeout=cfg.s3_connect_timeout,
                 timeout=cfg.s3_timeout,
             ),
             clock=clock_proxy,
         )
     disks.update(app._disks)
-    return StorageManager(default=cfg.default, disks=disks)
+    raw_default = str(cfg.default).strip()
+    default_disk = (
+        raw_default.lower()
+        if raw_default not in app._disks and raw_default.lower() in _BUILTIN_FILESYSTEM_DISKS
+        else raw_default
+    )
+    return StorageManager(default=default_disk, disks=disks)
 
 
 def build_http_client(app: Any) -> Any:
@@ -101,6 +137,7 @@ def build_mail(app: Any) -> Any:
     from karu.mail.transports import (
         DiscardTransport,
         LogTransport,
+        MemoryTransport,
         ResendTransport,
         SmtpTransport,
     )
@@ -112,6 +149,8 @@ def build_mail(app: Any) -> Any:
         transports["log"] = LogTransport(logger=app.logger)
     if "discard" not in app._mailers:
         transports["discard"] = DiscardTransport()
+    if "memory" not in app._mailers:
+        transports["memory"] = MemoryTransport()
     if "smtp" not in app._mailers:
         transports["smtp"] = SmtpTransport(
             cfg.host,
@@ -126,9 +165,15 @@ def build_mail(app: Any) -> Any:
     transports.update(app._mailers)
 
     ensure_mail_job_registered(app.queue.registry)
+    raw_mailer = str(cfg.mailer).strip()
+    default_mailer = (
+        raw_mailer.lower()
+        if raw_mailer not in app._mailers and raw_mailer.lower() in _BUILTIN_MAILERS
+        else raw_mailer
+    )
     return Mailer(
         transports,
-        default=cfg.mailer,
+        default=default_mailer,
         default_from=Address(email=cfg.from_address, name=cfg.from_name),
         views=app.views,
         queue_resolver=lambda: app.queue,

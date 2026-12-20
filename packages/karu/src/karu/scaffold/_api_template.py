@@ -48,6 +48,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "# QUEUE_DRIVER=sync\n"
         "# SESSION_DRIVER=cookie\n"
         "# REDIS_URL=redis://127.0.0.1:6379/0  # requires karu[redis]\n"
+        "# S3_FORCE_PATH_STYLE=true  # required for MinIO/RustFS path-style endpoints\n"
         "# MAIL_MAILER=log  # smtp requires karu[mail]\n"
         "# MAIL_HOST=127.0.0.1\n"
         "# MAIL_PORT=587\n"

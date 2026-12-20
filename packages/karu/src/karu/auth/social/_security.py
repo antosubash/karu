@@ -10,6 +10,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from karu._internal.scope import get_attr_without_masking
 from karu.session.stores import CookieSessionStore
 from karu.web.request import Request
 
@@ -136,7 +137,7 @@ async def consume_pending_atomic(
             lifetime = float(getattr(getattr(app_cfg, "session", None), "lifetime", 7200.0))
             await store.write(sess.id, sess.all(), lifetime, user_id=sess.user_id)
 
-        cache = getattr(app, "cache", None)
+        cache = get_attr_without_masking(app, "cache")
         if cache is not None and callable(getattr(cache, "add", None)):
             state_hash = hashlib.sha256(expected_state.encode("utf-8")).hexdigest()
             if not await cache.add(f"oauth_state:{state_hash}", True, ttl=remaining_ttl):

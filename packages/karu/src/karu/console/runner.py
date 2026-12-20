@@ -11,7 +11,7 @@ from typing import Any
 from rich.console import Console as RichConsole
 
 from karu import __version__
-from karu._internal.scope import enter_unit
+from karu._internal.scope import enter_unit, get_attr_without_masking
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -66,7 +66,7 @@ async def _run_command(
 ) -> int:
     if isolated_code is None:
         return int(await command.handle(ctx))
-    cache = getattr(ctx.app, "cache", None) if ctx.app is not None else None
+    cache = get_attr_without_masking(ctx.app, "cache") if ctx.app is not None else None
     if cache is None:
         ctx.error("--isolated requires a cache manager on the application.")
         return 1

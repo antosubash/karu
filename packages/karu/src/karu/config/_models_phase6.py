@@ -28,6 +28,7 @@ class FilesystemsConfig:
     s3_access_key: str = ""
     s3_secret_key: SecretStr = field(default_factory=lambda: SecretStr(""))
     s3_allow_http: bool = False
+    s3_force_path_style: bool | None = None
     s3_connect_timeout: float = 10.0
     s3_timeout: float = 30.0
 
@@ -48,6 +49,12 @@ class MailConfig:
     resend_api_key: SecretStr = field(default_factory=lambda: SecretStr(""))
 
 
+def _optional_bool(env: Env, key: str) -> bool | None:
+    if not env.string(key, "").strip():
+        return None
+    return env.bool_(key, False)
+
+
 def filesystems_from_env(env: Env) -> FilesystemsConfig:
     """Load FilesystemsConfig from an Env snapshot."""
     base = FilesystemsConfig()
@@ -61,6 +68,7 @@ def filesystems_from_env(env: Env) -> FilesystemsConfig:
         s3_access_key=env.string("S3_ACCESS_KEY_ID", base.s3_access_key),
         s3_secret_key=env.secret("S3_SECRET_ACCESS_KEY", ""),
         s3_allow_http=env.bool_("S3_ALLOW_HTTP", base.s3_allow_http),
+        s3_force_path_style=_optional_bool(env, "S3_FORCE_PATH_STYLE"),
         s3_connect_timeout=env.duration("S3_CONNECT_TIMEOUT", base.s3_connect_timeout),
         s3_timeout=env.duration("S3_TIMEOUT", base.s3_timeout),
     )

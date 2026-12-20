@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from karu._internal.fs import resolve_app_root
+from karu._internal.scope import get_attr_without_masking
 from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 from karu.view.engine import validate_namespace
@@ -65,7 +66,7 @@ class VendorPublishCommand:
         total_copied = 0
         total_skipped = 0
 
-        views_engine = getattr(c.app, "views", None)
+        views_engine = get_attr_without_masking(c.app, "views")
         if views_engine is not None and hasattr(views_engine, "namespaces"):
             view_ns: Mapping[str, Path] = views_engine.namespaces()
             for ns, src in sorted(view_ns.items()):
@@ -77,7 +78,7 @@ class VendorPublishCommand:
                 total_skipped += skipped
                 c.info(f"views/{ns}: copied {copied}, skipped {skipped}")
 
-        vendor_assets = getattr(c.app, "vendor_assets", None)
+        vendor_assets = get_attr_without_masking(c.app, "vendor_assets")
         if vendor_assets is not None and hasattr(vendor_assets, "namespaces"):
             asset_ns: Mapping[str, Path] = vendor_assets.namespaces()
             for ns, src in sorted(asset_ns.items()):

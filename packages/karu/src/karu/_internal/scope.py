@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import inspect
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Generator
 from typing import Any
@@ -31,6 +32,7 @@ __all__ = [
     "current_unit",
     "drop_cow_attrs",
     "enter_unit",
+    "get_attr_without_masking",
     "get_hidden_log_attrs",
     "get_log_attrs",
     "is_tx_suppressed",
@@ -263,3 +265,13 @@ def _find_reporter(app: Any) -> ErrorReporterProtocol | None:
     if isinstance(reporter, ErrorReporterProtocol):
         return reporter
     return None
+
+
+_MISSING: Any = object()
+
+
+def get_attr_without_masking(obj: Any, attr: str, default: Any = None) -> Any:
+    """Return ``obj.<attr>`` while letting AttributeError raised inside properties propagate."""
+    if inspect.getattr_static(obj, attr, _MISSING) is _MISSING:
+        return default
+    return getattr(obj, attr)

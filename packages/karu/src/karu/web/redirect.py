@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from karu._internal.scope import current_unit
+from karu._internal.scope import current_unit, get_attr_without_masking
 
 if TYPE_CHECKING:
     from karu.web.request import Request
@@ -96,7 +96,7 @@ def redirect_route(
     if unit is None:
         raise RuntimeError("redirect_route() requires an active UnitScope.")
     app = unit.app
-    urls_gen = getattr(app, "urls", None)
+    urls_gen = get_attr_without_masking(app, "urls")
     if urls_gen is not None and callable(getattr(urls_gen, "route", None)):
         return redirect(str(urls_gen.route(name, *params, **named)), status=status)
     router = getattr(app, "router", None)

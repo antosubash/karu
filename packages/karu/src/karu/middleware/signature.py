@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from karu._internal.errors import InvalidSignatureError
+from karu._internal.scope import get_attr_without_masking
 from karu.middleware.base import Next
 from karu.urls.generator import Generator
 from karu.web.request import Request
@@ -28,7 +29,7 @@ class ValidateSignature:
     async def handle(self, r: Request, next: Next) -> Response:
         gen = self._generator
         if gen is None:
-            app_urls = getattr(r.app, "urls", None) if r.app is not None else None
+            app_urls = get_attr_without_masking(r.app, "urls") if r.app is not None else None
             if isinstance(app_urls, Generator):
                 gen = app_urls
         if gen is None:

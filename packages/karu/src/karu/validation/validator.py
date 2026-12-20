@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
 from karu._internal.json import UNSET, Sometimes, decode_json
+from karu._internal.scope import get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
     call_hook,
@@ -155,8 +156,24 @@ async def validate[T](
         ctx = ValidationContext(
             request=request,
             app=resolved_app,
-            db=db if db is not None else getattr(resolved_app, "db", None),
-            hasher=hasher if hasher is not None else getattr(resolved_app, "hasher", None),
+            db=(
+                db
+                if db is not None
+                else (
+                    get_attr_without_masking(resolved_app, "db")
+                    if resolved_app is not None
+                    else None
+                )
+            ),
+            hasher=(
+                hasher
+                if hasher is not None
+                else (
+                    get_attr_without_masking(resolved_app, "hasher")
+                    if resolved_app is not None
+                    else None
+                )
+            ),
             user=resolved_user,
             data=rules_data,
         )

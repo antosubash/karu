@@ -182,13 +182,21 @@ class RedisPresence:
         )
 
     async def settle(self, key: tuple[str, str] | None = None) -> None:
-        """Wait for scheduled updates (and announcements): all, or one ``(channel, socket)``."""
+        """Wait for updates scheduled *before* this call: all, or one ``(channel, socket)``.
+
+        Bounded on purpose: each chain's tail awaits its predecessors, so one wait on a
+        snapshot of unfinished tasks covers earlier work. Re-gathering the live set (as
+        heartbeats keep adding to it, or while a finished task is still in it) could spin.
+        """
         if key is not None:
-            while (task := self._chains.get(key)) is not None:
-                await asyncio.gather(task, return_exceptions=True)
+            tail = self._chains.get(key)
+            if tail is not None and not tail.done():
+                await asyncio.gather(tail, return_exceptions=True)
             return
-        while self._pending:
+        self._pending = {t for t in self._pending if not t.done()}
+        if self._pending:
             await asyncio.gather(*list(self._pending), return_exceptions=True)
+            self._pending = {t for t in self._pending if not t.done()}
 
     # -- redis operations --------------------------------------------------------------------
     async def _join(self, channel: str, socket_id: str) -> None:

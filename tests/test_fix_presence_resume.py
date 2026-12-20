@@ -353,3 +353,46 @@ async def test_websocket_presence_roster_and_events_across_two_nodes() -> None:
         assert await _until([a.app.reverb, b.app.reverb], lambda: True)
         client = a.app.redis.from_()
         assert [k async for k in client.scan_iter(match=f"{prefix}*")] == []
+
+
+async def test_presence_settle_is_bounded_and_never_spins() -> None:
+    """settle() waits for work scheduled before the call, never chases or spins.
+
+    Regression: settle() looped ``while self._pending: gather(...)``; a finished task left
+    in the set (or a stream of newly scheduled heartbeat work) made it spin forever at
+    full CPU, hanging the suite under xdist.
+    """
+    from datetime import UTC, datetime
+
+    from karu.broadcast.presence import RedisPresence
+
+    async def _publish(_msg: Any) -> None:
+        return None
+
+    presence = RedisPresence(
+        lambda: None, _publish, prefix="p", node_id="n", clock=lambda: datetime.now(UTC)
+    )
+    finished = asyncio.get_running_loop().create_task(asyncio.sleep(0))
+    await finished
+    presence._pending.add(finished)  # a finished task whose done-callback never pruned it
+    await asyncio.wait_for(presence.settle(), timeout=1)
+    assert finished not in presence._pending
+
+    stop = asyncio.Event()
+
+    async def _keep_scheduling() -> None:  # heartbeat-like: work keeps arriving
+        n = 0
+        while not stop.is_set():
+            presence._schedule(("c", f"s{n % 3}"), lambda: asyncio.sleep(0.001))
+            n += 1
+            await asyncio.sleep(0.0005)
+
+    feeder = asyncio.get_running_loop().create_task(_keep_scheduling())
+    try:
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(presence.settle(), timeout=1)
+        await asyncio.wait_for(presence.settle(("c", "s1")), timeout=1)
+    finally:
+        stop.set()
+        await feeder
+        await presence.settle()

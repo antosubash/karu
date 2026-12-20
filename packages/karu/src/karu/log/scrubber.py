@@ -139,20 +139,14 @@ def _scrub_recursive(
             )
             for k, v in value.items()
         }
-    if isinstance(value, list):
-        return [
+    if isinstance(value, (list, tuple)):
+        items = [
             _scrub_recursive(
                 item, key=None, extra_keys=extra_keys, query_re=query_re, depth=depth + 1
             )
             for item in value
         ]
-    if isinstance(value, tuple):
-        return tuple(
-            _scrub_recursive(
-                item, key=None, extra_keys=extra_keys, query_re=query_re, depth=depth + 1
-            )
-            for item in value
-        )
+        return tuple(items) if isinstance(value, tuple) else items
     return value
 
 

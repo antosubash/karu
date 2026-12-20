@@ -458,6 +458,15 @@ class _SpyDisk:
         return self._inner.verify_signed_request(method, path, raw_query, content_type=content_type)
 
 
+def _storage_app(routes: Any) -> App:
+    return App(
+        Options(
+            env=read_testing_env({"APP_KEY": generate_key()}),
+            routes=Routes(api=routes, api_prefix=""),
+        )
+    )
+
+
 @pytest.mark.asyncio
 async def test_vault005_mount_storage_routes_lazy_disk_name_and_fake() -> None:
     enc = _make_encrypter()
@@ -470,12 +479,7 @@ async def test_vault005_mount_storage_routes_lazy_disk_name_and_fake() -> None:
     def routes(router: Router) -> None:
         mount_storage_routes(router, "local", prefix="/storage")
 
-    app = App(
-        Options(
-            env=read_testing_env({"APP_KEY": generate_key()}),
-            routes=Routes(api=routes, api_prefix=""),
-        )
-    )
+    app = _storage_app(routes)
     app.storage.register("local", real_disk, default=True)
 
     # Swapping via app.storage.fake("local") must redirect /storage/* to the fake disk.
@@ -508,12 +512,7 @@ async def test_vault005_mount_storage_routes_streams_uploads() -> None:
     def routes(router: Router) -> None:
         mount_storage_routes(router, spy, prefix="/storage", max_upload_bytes=16)
 
-    app = App(
-        Options(
-            env=read_testing_env({"APP_KEY": generate_key()}),
-            routes=Routes(api=routes, api_prefix=""),
-        )
-    )
+    app = _storage_app(routes)
 
     async def _chunked(parts: list[bytes]) -> AsyncIterator[bytes]:
         for part in parts:
@@ -575,12 +574,7 @@ async def test_vault005_named_private_s3_disk_rejected_at_request_time() -> None
     def routes(router: Router) -> None:
         mount_storage_routes(router, "priv_s3", prefix="/storage")
 
-    app = App(
-        Options(
-            env=read_testing_env({"APP_KEY": generate_key()}),
-            routes=Routes(api=routes, api_prefix=""),
-        )
-    )
+    app = _storage_app(routes)
     app.storage.register(
         "priv_s3",
         S3Disk(S3Config(bucket="demo", endpoint="http://127.0.0.1:9000", allow_http=True)),

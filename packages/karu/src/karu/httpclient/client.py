@@ -133,9 +133,6 @@ class Client:
     def with_transport(self, transport: httpx.AsyncBaseTransport | None) -> Self:
         return self._clone(_transport=transport)
 
-    def _resolve_url(self, url: str) -> str:
-        return resolve_url(url, self._base_url, self._url_params)
-
     def _build_client(self, transport: httpx.AsyncBaseTransport | None) -> httpx.AsyncClient:
         timeout_cfg = httpx.Timeout(self._timeout, connect=self._connect_timeout)
         return httpx.AsyncClient(
@@ -157,7 +154,7 @@ class Client:
         return client, False
 
     def _prepare(self, url: str, kwargs: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
-        target = self._resolve_url(url)
+        target = resolve_url(url, self._base_url, self._url_params)
         prepared = prepare_request_kwargs(
             default_headers=self._headers,
             auth=self._auth,

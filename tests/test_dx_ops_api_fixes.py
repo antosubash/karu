@@ -310,6 +310,15 @@ async def test_api006_and_api011_queue_failed_and_stop_when_empty() -> None:
     assert "UTC" not in tbl_out and "Z" in tbl_out
 
     # --json output returns structured failure records.
+    payload = await _failed_json(app)
+    assert len(payload) == 1
+    assert payload[0]["uuid"] == failed[0]["uuid"]
+    assert payload[0]["job"].endswith("OpsJob")
+    assert payload[0]["exception"] == "RuntimeError: webhook delivery failed"
+    assert payload[0]["failed_at"].endswith("Z")
+
+
+async def _failed_json(app: Any) -> Any:
     json_buf = io.StringIO()
     json_ctx = ConsoleContext(
         app=app,
@@ -317,12 +326,7 @@ async def test_api006_and_api011_queue_failed_and_stop_when_empty() -> None:
         console=RichConsole(file=json_buf, force_terminal=False, no_color=True),
     )
     assert await QueueFailedCommand().handle(json_ctx) == 0
-    payload = json.loads(json_buf.getvalue())
-    assert len(payload) == 1
-    assert payload[0]["uuid"] == failed[0]["uuid"]
-    assert payload[0]["job"].endswith("OpsJob")
-    assert payload[0]["exception"] == "RuntimeError: webhook delivery failed"
-    assert payload[0]["failed_at"].endswith("Z")
+    return json.loads(json_buf.getvalue())
 
 
 async def test_dx030_queue_failed_json_on_non_failer_driver() -> None:
@@ -336,14 +340,7 @@ async def test_dx030_queue_failed_json_on_non_failer_driver() -> None:
         queue = mgr
 
     app = _AppStub()
-    json_buf = io.StringIO()
-    json_ctx = ConsoleContext(
-        app=app,
-        args=("--json",),
-        console=RichConsole(file=json_buf, force_terminal=False, no_color=True),
-    )
-    assert await QueueFailedCommand().handle(json_ctx) == 0
-    assert json.loads(json_buf.getvalue()) == []
+    assert await _failed_json(app) == []
 
     plain_buf = io.StringIO()
     plain_ctx = ConsoleContext(

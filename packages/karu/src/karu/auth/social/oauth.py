@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -38,7 +39,12 @@ PENDING_LOGIN_SESSION_KEY = "_oauth_pending_login"
 
 
 class OAuthError(HttpError):
-    """Raised when an OAuth2 redirect, callback binding, or token exchange fails."""
+    """Raised when an OAuth2 redirect, callback binding, or token exchange fails.
+
+    Uses HTTP 400 by contract for all OAuth failures (including state, replay, and
+    client binding mismatches). Callers wanting HTTP 403 for state/binding checks
+    can catch ``OAuthError`` and re-raise ``karu.web.ForbiddenError``.
+    """
 
     status_code = 400
     default_detail = "OAuth authentication failed."
@@ -88,6 +94,11 @@ def _now_ts(clock: Clock | None) -> float:
     return clock.now().timestamp() if clock is not None else time.time()
 
 
+def _active_http_fake() -> Any:
+    mod = sys.modules.get("karu.testing.httpclient")
+    return mod.current_http_fake() if mod is not None else None
+
+
 class OAuthProvider:
     """Base OAuth2 authorization-code provider enforcing state/nonce/PKCE/TTL/HTTPS."""
 
@@ -107,6 +118,7 @@ class OAuthProvider:
         allow_http_for_testing: bool = False,
         clock: Clock | None = None,
         id_token_verifier: IdTokenVerifier | None = None,
+        allow_unverified_id_token: bool = False,
     ) -> None:
         self._config = config
         self._pending_ttl = max(30.0, float(pending_ttl))
@@ -114,6 +126,7 @@ class OAuthProvider:
         self._allow_http = bool(allow_http_for_testing)
         self._clock = clock
         self._id_token_verifier = id_token_verifier
+        self._allow_unverified_id_token = bool(allow_unverified_id_token)
         for ep in (self.authorize_url, self.token_url, self.userinfo_url):
             if ep:
                 validate_oauth_url(ep, allow_http_for_testing=self._allow_http)
@@ -124,11 +137,12 @@ class OAuthProvider:
         return self._config
 
     def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            follow_redirects=False,
-            transport=self._transport,
-            timeout=15.0,
-        )
+        transport = self._transport
+        if transport is None:
+            fake = _active_http_fake()
+            if fake is not None:
+                transport = fake.transport()
+        return httpx.AsyncClient(follow_redirects=False, transport=transport, timeout=15.0)
 
     def redirect(self, r: Request, *, scopes: Sequence[str] = ()) -> Response:
         """Initiate the OAuth2 redirect using this provider's default config."""
@@ -236,6 +250,7 @@ class OAuthProvider:
                     _now_ts(self._clock),
                     OAuthError,
                     verifier=self._id_token_verifier,
+                    allow_unverified=self._allow_unverified_id_token,
                 )
 
             profile = await self._fetch_userinfo(client, access_token)

@@ -40,8 +40,9 @@ async def verify_id_token(
     error_cls: type[Exception],
     *,
     verifier: IdTokenVerifier | None = None,
+    allow_unverified: bool = False,
 ) -> Mapping[str, Any]:
-    """Validate OIDC id_token signature (when verifier is supplied), aud, exp, and nonce."""
+    """Verify OIDC id_token signature (fail-closed unless allow_unverified), aud, exp, nonce."""
     if not isinstance(id_token, str) or not id_token.strip():
         raise error_cls("OAuth token response contains an invalid id_token.")
     if not expected_nonce:
@@ -57,8 +58,13 @@ async def verify_id_token(
             raise error_cls("OAuth id_token signature verification failed.") from exc
         if not isinstance(claims, Mapping):
             raise error_cls("OAuth id_token verifier returned non-mapping claims.")
-    else:
+    elif allow_unverified:
         claims = _decode_jwt_payload(id_token, error_cls)
+    else:
+        raise error_cls(
+            "OAuth id_token requires an id_token_verifier "
+            "(pass allow_unverified_id_token=True only for direct-TLS or trusted token endpoints)."
+        )
 
     exp = claims.get("exp")
     if isinstance(exp, bool) or not isinstance(exp, (int, float)) or float(exp) <= now:

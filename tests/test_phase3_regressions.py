@@ -163,7 +163,7 @@ async def test_oauth_id_token_validation_and_atomic_single_use_state() -> None:
             return resp
 
         async def cb_concurrent(r: Request) -> Response:
-            prov = _StubOAuth(cfg, transport=transport)
+            prov = _StubOAuth(cfg, transport=transport, allow_unverified_id_token=True)
             u = await prov.user(r)
             return json_response({"id": u.id})
 

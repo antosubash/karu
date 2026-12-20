@@ -1,5 +1,6 @@
 """Non-mutating configuration loading and typed config dataclasses."""
 
+from karu._internal.json import SecretStr
 from karu.config.env import Env, find_root, parse_duration, read_env, read_testing_env
 from karu.config.models import (
     AppConfig,
@@ -28,6 +29,7 @@ __all__ = [
     "HashingConfig",
     "LogConfig",
     "QueueConfig",
+    "SecretStr",
     "ServerConfig",
     "SessionConfig",
     "TracingConfig",

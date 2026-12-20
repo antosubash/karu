@@ -109,6 +109,16 @@ class TestClient:
     def app(self) -> App:
         return self._app
 
+    @property
+    def cookies(self) -> dict[str, str]:
+        """Return a snapshot mapping of cookie names to values from the client jar."""
+        if self._http is not None:
+            self._prune_expired_cookies()
+            jar = self._http.cookies.jar
+        else:
+            jar = self._cookies.jar
+        return {c.name: c.value for c in jar if c.value is not None}
+
     def config(self) -> Config:
         return self._app.config
 

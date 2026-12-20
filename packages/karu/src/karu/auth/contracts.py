@@ -4,7 +4,21 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-__all__ = ["Authenticatable", "MustVerifyEmail"]
+__all__ = ["Authenticatable", "MustVerifyEmail", "authenticatable_type_error"]
+
+_AUTHENTICATABLE_METHODS: tuple[str, ...] = (
+    "auth_id",
+    "auth_password",
+    "remember_token",
+    "set_remember_token",
+)
+
+
+def authenticatable_type_error(obj: object) -> TypeError:
+    """Build a TypeError naming any missing Authenticatable protocol method(s) on obj."""
+    missing = [name for name in _AUTHENTICATABLE_METHODS if not callable(getattr(obj, name, None))]
+    detail = f" (missing: {', '.join(missing)})" if missing else ""
+    return TypeError(f"User {type(obj).__name__} must implement Authenticatable{detail}.")
 
 
 @runtime_checkable

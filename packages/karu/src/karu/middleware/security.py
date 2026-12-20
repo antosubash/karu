@@ -22,9 +22,15 @@ class SecurityHeaders:
         *,
         frame_options: str = "SAMEORIGIN",
         content_type_options: str = "nosniff",
+        content_security_policy: str | None = None,
+        referrer_policy: str | None = None,
+        permissions_policy: str | None = None,
     ) -> None:
         self._frame_options = frame_options
         self._content_type_options = content_type_options
+        self._content_security_policy = content_security_policy
+        self._referrer_policy = referrer_policy
+        self._permissions_policy = permissions_policy
 
     async def handle(self, r: Request, next: Next) -> Response:
         resp = await next(r)
@@ -32,6 +38,12 @@ class SecurityHeaders:
             resp = resp.with_header("X-Frame-Options", self._frame_options)
         if self._content_type_options and "x-content-type-options" not in resp.headers:
             resp = resp.with_header("X-Content-Type-Options", self._content_type_options)
+        if self._content_security_policy and "content-security-policy" not in resp.headers:
+            resp = resp.with_header("Content-Security-Policy", self._content_security_policy)
+        if self._referrer_policy and "referrer-policy" not in resp.headers:
+            resp = resp.with_header("Referrer-Policy", self._referrer_policy)
+        if self._permissions_policy and "permissions-policy" not in resp.headers:
+            resp = resp.with_header("Permissions-Policy", self._permissions_policy)
         return resp
 
 

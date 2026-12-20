@@ -1,5 +1,6 @@
 """OAuth2 social authentication providers and per-App SocialManager."""
 
+from karu._internal.json import SecretStr
 from karu.auth.social.oauth import (
     PENDING_LOGIN_SESSION_KEY,
     OAuthConfig,
@@ -23,6 +24,7 @@ __all__ = [
     "OAuthConfig",
     "OAuthError",
     "OAuthProvider",
+    "SecretStr",
     "SocialManager",
     "SocialUser",
     "validate_oauth_url",

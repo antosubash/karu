@@ -109,4 +109,7 @@ Guards and helpers:
 Register providers on `Options(social_providers={...})` and access via `app.social`:
 
 - Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`.
-- Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.
+- Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.
+- `OAuthProvider` automatically routes outbound token/userinfo requests through an active `HttpFake` when `transport=None`.
+- `OAuthError` uses HTTP `400` by contract (including state/replay/binding mismatches); catch `OAuthError` and re-raise `karu.web.ForbiddenError` if you want `403`.
+- When a token response includes `id_token`, `OAuthProvider` fails closed unless `id_token_verifier` is supplied (or `allow_unverified_id_token=True` is explicitly passed for direct-TLS or testing token endpoints).

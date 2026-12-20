@@ -1,5 +1,6 @@
 """Authenticated encryption, key rotation, and fail-closed wrapper types."""
 
+from karu._internal.json import SecretStr
 from karu.crypt.encrypter import (
     Encrypter,
     current,
@@ -26,6 +27,7 @@ __all__ = [
     "Hidden",
     "InvalidPayloadError",
     "MissingKeyError",
+    "SecretStr",
     "current",
     "decrypt",
     "decrypt_string",

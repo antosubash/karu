@@ -17,7 +17,7 @@ from karu import (
     web,
 )
 from karu._internal.errors import ScopeError, ShutdownError, StartupError
-from karu._internal.scope import current_app, require_app
+from karu._internal.scope import current_app, current_unit, require_app
 from karu.app import App, services_of
 from karu.background import background
 from karu.finish import on_finish, on_finish_for
@@ -43,6 +43,7 @@ __all__ = [
     "cookie",
     "crypt",
     "current_app",
+    "current_unit",
     "date",
     "log",
     "middleware",

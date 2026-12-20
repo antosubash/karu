@@ -9,7 +9,7 @@ from typing import Any
 
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.scope import current_unit
-from karu.auth.contracts import Authenticatable
+from karu.auth.contracts import Authenticatable, authenticatable_type_error
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
 from karu.auth.users import Users
 from karu.auth.via import AUTH_USER_SCOPE_KEY, queue_auth_cookie, set_current_user, user
@@ -172,7 +172,7 @@ class SessionGuard[U]:
             await self._dispatch(r, LoginFailed(email=email, user=None))
             return None
         if not isinstance(candidate, Authenticatable):
-            raise TypeError(f"User {type(candidate).__name__} must implement Authenticatable.")
+            raise authenticatable_type_error(candidate)
         if not await hasher.check(password, candidate.auth_password()):
             await self._dispatch(r, LoginFailed(email=email, user=candidate))
             return None
@@ -214,7 +214,7 @@ class SessionGuard[U]:
     async def login(self, r: Request, u: U, *, remember: bool = False) -> Cookie | None:
         """Regenerate session, bind user, optionally rotate remember cookie, emit LoggedIn."""
         if not isinstance(u, Authenticatable):
-            raise TypeError(f"User {type(u).__name__} must implement Authenticatable.")
+            raise authenticatable_type_error(u)
         sess = r.session
         if sess is not None:
             sess.regenerate(destroy_old=True)
@@ -285,7 +285,7 @@ class SessionGuard[U]:
     async def check_password(self, u: U, password: str, *, hasher: Hasher | None = None) -> bool:
         """Verify password against an authenticated user's stored hash."""
         if not isinstance(u, Authenticatable):
-            raise TypeError(f"User {type(u).__name__} must implement Authenticatable.")
+            raise authenticatable_type_error(u)
         h = hasher if hasher is not None else self._get_hasher()
         return await h.check(password, u.auth_password())
 

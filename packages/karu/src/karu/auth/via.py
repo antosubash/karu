@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from typing import Any, overload
 
 from karu._internal.errors import ScopeError, UnauthorizedError
@@ -145,7 +145,23 @@ class ViaGuard:
         *,
         is_optional: bool = False,
     ) -> None:
-        self._resolvers = resolvers
+        if callable(resolvers):
+            raise TypeError(
+                "ViaGuard expects a sequence of resolvers, not a single callable. "
+                "Use via(fn), via(fn).or_session(guard), or via(fn).optional() instead."
+            )
+        if isinstance(resolvers, (str, bytes)) or not isinstance(resolvers, Sequence):
+            raise TypeError(
+                "ViaGuard expects a sequence of callable resolvers "
+                "(use via(fn), via(fn).or_session(guard), or via(fn).optional())."
+            )
+        resolver_tuple = tuple(resolvers)
+        if not resolver_tuple or not all(callable(r) for r in resolver_tuple):
+            raise TypeError(
+                "ViaGuard requires at least one callable resolver "
+                "(use via(fn), via(fn).or_session(guard), or via(fn).optional())."
+            )
+        self._resolvers = resolver_tuple
         self._optional = is_optional
 
     def or_(self, resolver: AuthResolver) -> ViaGuard:

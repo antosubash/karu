@@ -9,7 +9,7 @@ from typing import Any, Protocol, get_args, runtime_checkable
 
 from karu import model
 from karu._internal.scope import require_app
-from karu.auth.contracts import Authenticatable
+from karu.auth.contracts import Authenticatable, authenticatable_type_error
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 
@@ -98,7 +98,7 @@ class ModelUsers[U]:
 
     async def update_remember_token(self, user: U, raw_token: str | None) -> None:
         if not isinstance(user, Authenticatable):
-            raise TypeError(f"User {type(user).__name__} must implement Authenticatable.")
+            raise authenticatable_type_error(user)
         hashed = hash_remember_token(raw_token) if raw_token is not None else None
         user.set_remember_token(hashed)
         db = self._resolve_db()
@@ -110,7 +110,7 @@ class ModelUsers[U]:
 
     async def update_password(self, user: U, hashed_password: str) -> None:
         if not isinstance(user, Authenticatable):
-            raise TypeError(f"User {type(user).__name__} must implement Authenticatable.")
+            raise authenticatable_type_error(user)
         db = self._resolve_db()
         await (
             db.table(self._spec.table)

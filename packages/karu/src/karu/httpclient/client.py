@@ -231,13 +231,22 @@ class Client:
     async def get_json(self, url: str, **kwargs: Any) -> Any:
         return (await self.get(url, **kwargs)).ensure_successful().json()
 
-    async def post_json(self, url: str, **kwargs: Any) -> Any:
+    async def post_json(self, url: str, payload: Any = None, **kwargs: Any) -> Any:
+        """POST (optionally ``payload`` as the JSON body) and return the parsed JSON reply."""
+        if payload is not None:
+            kwargs["json"] = payload
         return (await self.post(url, **kwargs)).ensure_successful().json()
 
-    async def put_json(self, url: str, **kwargs: Any) -> Any:
+    async def put_json(self, url: str, payload: Any = None, **kwargs: Any) -> Any:
+        """PUT (optionally ``payload`` as the JSON body) and return the parsed JSON reply."""
+        if payload is not None:
+            kwargs["json"] = payload
         return (await self.put(url, **kwargs)).ensure_successful().json()
 
-    async def patch_json(self, url: str, **kwargs: Any) -> Any:
+    async def patch_json(self, url: str, payload: Any = None, **kwargs: Any) -> Any:
+        """PATCH (optionally ``payload`` as the JSON body) and return the parsed JSON reply."""
+        if payload is not None:
+            kwargs["json"] = payload
         return (await self.patch(url, **kwargs)).ensure_successful().json()
 
     async def delete_json(self, url: str, **kwargs: Any) -> Any:

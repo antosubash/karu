@@ -63,7 +63,9 @@ class TransactionScope:
 
     __slots__ = (
         "_after_commit_stack",
+        "_holder",
         "_in_use",
+        "_lock",
         "_observers",
         "_owner_task",
         "as_committed",
@@ -83,6 +85,8 @@ class TransactionScope:
         self.conn = conn
         self.depth: int = 1
         self._in_use: bool = False
+        self._lock: asyncio.Lock | None = None
+        self._holder: asyncio.Task[Any] | None = None
         self._owner_task: asyncio.Task[Any] | None = None
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
@@ -109,6 +113,34 @@ class TransactionScope:
             yield
         finally:
             self._in_use = False
+
+    @contextlib.asynccontextmanager
+    async def operation_guard(self) -> AsyncGenerator[None]:
+        """Guard one statement; serialize concurrent units when sharing the test transaction.
+
+        Under ``RefreshDatabase`` every request in a test shares one wrapping transaction, so
+        interleaved units wait their turn on a lock. Outside it, concurrent use is app misuse
+        and still raises ``TransactionConcurrencyError``.
+        """
+        if not self.as_committed:
+            with self.acquire_guard():
+                yield
+            return
+        self.check_owner()
+        holder = self._holder
+        if holder is not None and holder is _current_task():
+            raise TransactionConcurrencyError(
+                "Concurrent database operations on the same active transaction are not allowed."
+            )
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            self._holder = _current_task()
+            try:
+                with self.acquire_guard():
+                    yield
+            finally:
+                self._holder = None
 
     def push_level(self) -> None:
         self.check_owner()

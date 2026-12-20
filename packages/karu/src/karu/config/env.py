@@ -32,6 +32,8 @@ _DEFAULT_TESTING_ENV: dict[str, str] = {
     "SESSION_DRIVER": "memory",
     "QUEUE_DRIVER": "sync",
     "LOG_CHANNEL": "discard",
+    # Deterministic, non-secret key so EncryptCookies/cookie sessions work in tests.
+    "APP_KEY": "base64:a2FydS10ZXN0aW5nLWtleS1kby1ub3QtdXNlLWluLXA=",
 }
 
 __all__ = [
@@ -174,4 +176,15 @@ def read_testing_env(
     values = dict(_DEFAULT_TESTING_ENV)
     if overrides:
         values.update(overrides)
+        # An explicit APP_ENV wins over the testing APP_DEBUG default (production => not debug).
+        if "APP_ENV" in overrides and "APP_DEBUG" not in overrides:
+            values["APP_DEBUG"] = (
+                "false"
+                if overrides["APP_ENV"].strip().lower()
+                in (
+                    "production",
+                    "prod",
+                )
+                else values["APP_DEBUG"]
+            )
     return Env(values, root=root)

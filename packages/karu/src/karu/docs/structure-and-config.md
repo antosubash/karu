@@ -108,7 +108,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 
 - `read_env(root: Path | None = None) -> Env`
-- `read_testing_env(overrides: Mapping[str, str] | None = None, *, root: Path | None = None) -> Env`
+- `read_testing_env(overrides: Mapping[str, str] | None = None, *, root: Path | None = None) -> Env` — defaults include `APP_ENV=testing`, `APP_DEBUG=true` (switched off when `overrides` set `APP_ENV=production` without `APP_DEBUG`) and a fixed non-secret `APP_KEY`.
 - `find_root(start: Path | None = None) -> Path`
 - `parse_duration(raw: str) -> float`
 - `from_env(env: Env) -> Config`

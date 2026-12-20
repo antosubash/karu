@@ -66,6 +66,8 @@ Use `async with client.refresh_database(seed=False, statement_savepoints=True):`
 > **`after_commit` callbacks, listeners and queues:** While *only* the `RefreshDatabase` test transaction is open, `after_commit` work (`after_commit=True` listeners, `@job(after_commit=True)` dispatches, callbacks registered with `after_commit(fn)` on the current transaction scope) runs immediately, exactly as in production with no open transaction (Laravel behaves the same). Callbacks registered inside a nested application transaction (`async with db.transaction():`) still defer until that outermost *application* transaction commits and are discarded on rollback.
 
 > **SQLite `:memory:`:** `sqlite+aiosqlite:///:memory:` uses one shared connection handed to one checkout at a time, so concurrent requests queue instead of failing with "cannot start a transaction within a transaction". A task that holds the connection (an open transaction) and opens a second, independent checkout will wait for `pool_timeout` (30 s) and then fail; reuse the active transaction instead.
+>
+> Under `client.refresh_database()` (one shared test-wrapping transaction) concurrent requests (e.g. `asyncio.gather` of several `client.get(...)`) are **serialized** on that transaction: each statement waits for the previous one, none fail. Outside the test transaction, two tasks sharing one transaction connection is app misuse and still raises `TransactionConcurrencyError`.
 
 ## All 7 Built-In Fakes
 
@@ -77,7 +79,9 @@ Use `async with client.refresh_database(seed=False, statement_savepoints=True):`
 | `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` (or `karu.testing.fake_broadcast(app_or_client)`) | `assert_broadcast(EventCls or name, on=None, times=None, where=None, queued=None, except_socket=None)`, `assert_broadcast_on(channel, event=None)`, `assert_not_broadcast`, `assert_nothing_broadcast`, `broadcasts(event=None, on=None)` |
-| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued` (class, predicate, or no argument), `assert_queued_times(cls, n)` / `assert_queued_times(n)`, `assert_not_queued`, `assert_nothing_queued`, `assert_sent_to` |
+| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent` (sent only — queued mail is ignored, like Laravel), `assert_nothing_outgoing` (neither sent nor queued), `assert_queued` (class, predicate, or no argument), `assert_queued_times(cls, n)` / `assert_queued_times(n)`, `assert_not_queued`, `assert_nothing_queued`, `assert_sent_to`, `assert_queued_to` |
+
+`MailFake` predicates (`assert_sent(pred)`, `assert_queued(Cls, pred)`, …) receive a view of the *built* message: `m.subject`, `m.to`, `m.cc`, `m.html`, … come from the resolved `Message` (so `lambda m: m.subject == "Welcome"` works for a plain `Email()`), while attributes the message lacks fall through to your `Mailable` (`m.order`), and `isinstance(m, MyMailable)` still holds.
 
 `fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, and `fake_broadcast()` (also `async with`) are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
@@ -109,3 +113,11 @@ async def test_nodes_share_state() -> None:
 ```
 
 `contract_cross_node_shared_state(node_a, node_b)` lives in `karu.testing.contracts`; `:memory:` SQLite and `CACHE_DRIVER=memory` are private per node, so the contract fails against them by design.
+
+## Testing reference notes
+
+- **Environment defaults.** `read_testing_env()` (used by `TestClient`) sets `APP_ENV=testing`, `APP_DEBUG=true`, in-memory drivers and a fixed, non-secret `APP_KEY` so `EncryptCookies` and cookie sessions work without configuration. Override any of them: `TestClient(opts, env={"APP_KEY": generate_key()})`. An explicit `APP_ENV=production` (without `APP_DEBUG`) turns debug **off**, so `X-Karu-Reason` and other diagnostics are absent, as in production; pass `APP_DEBUG=true` too if you want both.
+- **`WebSocketClosed`.** `from karu.testing import WebSocketClosed` — raised by `WebSocketSession.receive_json()` etc. when the server closes the socket (`.code` is the close code, e.g. `4008` for a slow consumer). The server's close frame only becomes visible to a client after it reads again; a stalled client sees it on its next `receive`.
+- **Broadcast `where=`.** `BroadcastFake.assert_broadcast(..., where=pred)` calls `pred(message)` with a `BroadcastMessage` (`.channels`, `.event`, `.data`, `.except_socket`), not the payload dict: `where=lambda m: m.data["id"] == 1`.
+- **Presence shapes.** Channel authorizers for `presence-*` return `{"id": ..., "info": {...}}`; frames use that same shape with the id stringified: `karu_internal:member_added` data is `{"id": "2", "info": {...}}`, `karu_internal:member_removed` is `{"id": "2", "info": {...}}`, `subscription_succeeded` carries the roster of such members. `hub.members(channel)` / `broadcaster.members(channel)` return `ChannelMember` objects (`.id`, `.info`) sorted by id.
+- **Outbound HTTP.** `HttpFake.fake("https://api.test/*", response_or_callable)` (or `fake({"https://api.test/*": response, ...})` (patterns are full-URL wildcards)); `HttpFake.response({...})` / `response(json={...})` / `response("text", status=201)`. On the real client, `post_json(url, payload=None, **kw)` POSTs `payload` as a JSON body (same as `json=`) and returns the parsed JSON reply, raising on non-2xx; `put_json`/`patch_json` likewise.

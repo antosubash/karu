@@ -39,6 +39,7 @@ class ListenerRegistration:
     queued: bool = False
     queue: str | None = None
     name: str = ""
+    connection: str | None = None
 
 
 def queued_listener_name(reg: ListenerRegistration) -> str:
@@ -99,6 +100,7 @@ class Dispatcher:
         queued: bool = False,
         queue: str | None = None,
         name: str = "",
+        connection: str | None = None,
     ) -> None:
         """Register a listener for event_type and its subclasses."""
         self._registrations.append(
@@ -109,8 +111,13 @@ class Dispatcher:
                 queued=queued,
                 queue=queue,
                 name=name,
+                connection=connection,
             )
         )
+
+    def add(self, registration: ListenerRegistration) -> None:
+        """Register a prebuilt ListenerRegistration unchanged (all options preserved)."""
+        self._registrations.append(registration)
 
     def listen_after_commit(self, event_type: type[Any], handler: Listener) -> None:
         """Register a listener that defers until the active transaction commits."""
@@ -128,6 +135,7 @@ class Dispatcher:
         queue: str | None = None,
         name: str = "",
         after_commit: bool = True,
+        connection: str | None = None,
     ) -> None:
         """Register a listener dispatched through ``queue_dispatch`` when configured."""
         self.listen(
@@ -137,6 +145,7 @@ class Dispatcher:
             queued=True,
             queue=queue,
             name=name,
+            connection=connection,
         )
 
     def registrations(self) -> tuple[ListenerRegistration, ...]:

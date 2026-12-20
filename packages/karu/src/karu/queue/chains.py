@@ -1,8 +1,7 @@
-"""Job chains, batches, and batch repositories (Memory + Database)."""
+"""Job chains, batches, batch outcomes, and the in-memory batch repository."""
 
 from __future__ import annotations
 
-import inspect
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -11,27 +10,19 @@ from typing import Any, Protocol, runtime_checkable
 from karu._internal.protocols import Clock
 from karu.queue.contracts import JobEnvelope, now_ts
 
-type BatchCallback = Callable[[Batch], Awaitable[Any] | Any]
-type ChainCatchCallback = Callable[[JobEnvelope, BaseException], Awaitable[Any] | Any]
+type BatchCallback = Callable[..., Awaitable[Any] | Any]
+type ChainCatchCallback = Callable[..., Awaitable[Any] | Any]
 
 __all__ = [
     "Batch",
     "BatchCallback",
+    "BatchOutcome",
     "BatchRepository",
     "Chain",
     "ChainCatchCallback",
     "MemoryBatchStore",
     "PendingBatch",
-    "fire_batch_hooks",
 ]
-
-
-async def _invoke(fn: Callable[..., Any] | None, *args: Any) -> None:
-    if fn is None:
-        return
-    result = fn(*args)
-    if inspect.isawaitable(result):
-        await result
 
 
 @dataclass(slots=True)
@@ -71,9 +62,22 @@ class Batch:
         return bool(self.options.get("allow_failures", False))
 
 
+@dataclass(frozen=True, slots=True)
+class BatchOutcome:
+    """Result of recording one job outcome: the snapshot plus transitions this call won.
+
+    ``first_failure`` and ``finished_now`` are each True for exactly one caller across all
+    processes (the repository claims them atomically), so callbacks fire exactly once.
+    """
+
+    batch: Batch
+    first_failure: bool = False
+    finished_now: bool = False
+
+
 @runtime_checkable
 class BatchRepository(Protocol):
-    """Contract for persisting batch counters and lifecycle timestamps."""
+    """Contract for persisting batch counters and claiming lifecycle transitions atomically."""
 
     async def create(
         self,
@@ -82,49 +86,25 @@ class BatchRepository(Protocol):
         total_jobs: int,
         options: dict[str, Any] | None = None,
         batch_id: str | None = None,
-        then_fn: BatchCallback | None = None,
-        catch_fn: BatchCallback | None = None,
-        finally_fn: BatchCallback | None = None,
     ) -> Batch: ...
 
     async def find(self, batch_id: str) -> Batch | None: ...
 
-    async def record_success(self, batch_id: str) -> Batch | None: ...
+    async def record_success(self, batch_id: str) -> BatchOutcome | None: ...
 
-    async def record_failure(self, batch_id: str, job_id: str) -> Batch | None: ...
+    async def record_failure(self, batch_id: str, job_id: str) -> BatchOutcome | None: ...
 
     async def cancel(self, batch_id: str) -> Batch | None: ...
 
     async def delete(self, batch_id: str) -> bool: ...
 
 
-async def fire_batch_hooks(
-    batch: Batch,
-    *,
-    hooks: dict[str, tuple[BatchCallback | None, BatchCallback | None, BatchCallback | None]],
-    first_failure: bool = False,
-) -> None:
-    entry = hooks.pop(batch.id, None) if batch.finished() else hooks.get(batch.id)
-    if entry is None:
-        return
-    then_fn, catch_fn, finally_fn = entry
-    if first_failure and catch_fn is not None:
-        await _invoke(catch_fn, batch)
-    if batch.finished():
-        if batch.failed_jobs == 0 and not batch.cancelled():
-            await _invoke(then_fn, batch)
-        await _invoke(finally_fn, batch)
-
-
 class MemoryBatchStore:
-    """In-memory per-instance BatchRepository (zero globals)."""
+    """In-memory per-instance BatchRepository (zero globals, single process only)."""
 
     def __init__(self, *, clock: Clock | None = None) -> None:
         self._clock = clock
         self._batches: dict[str, Batch] = {}
-        self._hooks: dict[
-            str, tuple[BatchCallback | None, BatchCallback | None, BatchCallback | None]
-        ] = {}
 
     async def create(
         self,
@@ -133,9 +113,6 @@ class MemoryBatchStore:
         total_jobs: int,
         options: dict[str, Any] | None = None,
         batch_id: str | None = None,
-        then_fn: BatchCallback | None = None,
-        catch_fn: BatchCallback | None = None,
-        finally_fn: BatchCallback | None = None,
     ) -> Batch:
         now = now_ts(self._clock)
         bid = batch_id or uuid.uuid4().hex
@@ -150,40 +127,39 @@ class MemoryBatchStore:
             finished_at=now if total_jobs == 0 else None,
         )
         self._batches[bid] = batch
-        self._hooks[bid] = (then_fn, catch_fn, finally_fn)
-        if batch.finished():
-            await fire_batch_hooks(batch, hooks=self._hooks)
         return replace(batch)
 
     async def find(self, batch_id: str) -> Batch | None:
         batch = self._batches.get(batch_id)
         return replace(batch) if batch is not None else None
 
-    async def record_success(self, batch_id: str) -> Batch | None:
+    def _claim_finish(self, batch: Batch) -> bool:
+        if batch.pending_jobs == 0 and batch.finished_at is None:
+            batch.finished_at = now_ts(self._clock)
+            return True
+        return False
+
+    async def record_success(self, batch_id: str) -> BatchOutcome | None:
         batch = self._batches.get(batch_id)
         if batch is None:
             return None
         batch.pending_jobs = max(0, batch.pending_jobs - 1)
-        if batch.pending_jobs == 0 and batch.finished_at is None:
-            batch.finished_at = now_ts(self._clock)
-        await fire_batch_hooks(batch, hooks=self._hooks)
-        return replace(batch)
+        finished_now = self._claim_finish(batch)
+        return BatchOutcome(replace(batch), finished_now=finished_now)
 
-    async def record_failure(self, batch_id: str, job_id: str) -> Batch | None:
+    async def record_failure(self, batch_id: str, job_id: str) -> BatchOutcome | None:
         batch = self._batches.get(batch_id)
         if batch is None:
             return None
-        first_failure = batch.failed_jobs == 0
         batch.failed_jobs += 1
         batch.pending_jobs = max(0, batch.pending_jobs - 1)
         batch.failed_job_ids = (*batch.failed_job_ids, job_id)
-        now = now_ts(self._clock)
         if not batch.allows_failures() and batch.cancelled_at is None:
-            batch.cancelled_at = now
-        if batch.pending_jobs == 0 and batch.finished_at is None:
-            batch.finished_at = now
-        await fire_batch_hooks(batch, hooks=self._hooks, first_failure=first_failure)
-        return replace(batch)
+            batch.cancelled_at = now_ts(self._clock)
+        finished_now = self._claim_finish(batch)
+        return BatchOutcome(
+            replace(batch), first_failure=batch.failed_jobs == 1, finished_now=finished_now
+        )
 
     async def cancel(self, batch_id: str) -> Batch | None:
         batch = self._batches.get(batch_id)
@@ -194,7 +170,6 @@ class MemoryBatchStore:
         return replace(batch)
 
     async def delete(self, batch_id: str) -> bool:
-        self._hooks.pop(batch_id, None)
         return self._batches.pop(batch_id, None) is not None
 
 
@@ -208,13 +183,15 @@ class Chain:
         *,
         queue: str | None = None,
         connection: str | None = None,
-        catch_fn: ChainCatchCallback | None = None,
+        catch_fn: ChainCatchCallback | Any | None = None,
     ) -> None:
         self._manager, self._jobs = manager, list(jobs)
-        self._queue, self._connection, self._catch_fn = queue, connection, catch_fn
+        self._queue, self._connection = queue, connection
+        self._catch: list[Any] = [] if catch_fn is None else [catch_fn]
 
-    def catch(self, fn: ChainCatchCallback) -> Chain:
-        self._catch_fn = fn
+    def catch(self, *callbacks: ChainCatchCallback | Any) -> Chain:
+        """Add catch callbacks: registered functions ``fn(envelope, err)`` or job instances."""
+        self._catch.extend(callbacks)
         return self
 
     def on_queue(self, queue: str) -> Chain:
@@ -228,7 +205,7 @@ class Chain:
     async def dispatch(self, *, after_commit: bool | None = None) -> JobEnvelope | None:
         return await self._manager.dispatch_chain(
             self._jobs, queue=self._queue, connection=self._connection,
-            catch_fn=self._catch_fn, after_commit=after_commit,
+            catch_fn=tuple(self._catch), after_commit=after_commit,
         )  # fmt: skip
 
 
@@ -251,9 +228,7 @@ class PendingBatch:
         self._allow_failures = allow_failures
         self._queue = queue
         self._connection = connection
-        self._then_fn: BatchCallback | None = None
-        self._catch_fn: BatchCallback | None = None
-        self._finally_fn: BatchCallback | None = None
+        self._callbacks: dict[str, list[Any]] = {"then": [], "catch": [], "finally": []}
 
     def name(self, value: str) -> PendingBatch:
         self._name = value
@@ -271,22 +246,26 @@ class PendingBatch:
         self._connection = connection
         return self
 
-    def then(self, fn: BatchCallback) -> PendingBatch:
-        self._then_fn = fn
+    def then(self, *callbacks: BatchCallback | Any) -> PendingBatch:
+        """Run when every job succeeded: registered ``fn(batch)`` or job instances."""
+        self._callbacks["then"].extend(callbacks)
         return self
 
-    def catch(self, fn: BatchCallback) -> PendingBatch:
-        self._catch_fn = fn
+    def catch(self, *callbacks: BatchCallback | Any) -> PendingBatch:
+        """Run once on the first failure: registered ``fn(batch[, err])`` or job instances."""
+        self._callbacks["catch"].extend(callbacks)
         return self
 
-    def finally_(self, fn: BatchCallback) -> PendingBatch:
-        self._finally_fn = fn
+    def finally_(self, *callbacks: BatchCallback | Any) -> PendingBatch:
+        """Run once when the batch finishes: registered ``fn(batch)`` or job instances."""
+        self._callbacks["finally"].extend(callbacks)
         return self
 
     async def dispatch(self, *, after_commit: bool | None = None) -> Batch:
         return await self._manager.dispatch_batch(
             self._jobs, name=self._name, allow_failures=self._allow_failures,
             queue=self._queue, connection=self._connection,
-            then_fn=self._then_fn, catch_fn=self._catch_fn,
-            finally_fn=self._finally_fn, after_commit=after_commit,
+            then_fn=tuple(self._callbacks["then"]),
+            catch_fn=tuple(self._callbacks["catch"]),
+            finally_fn=tuple(self._callbacks["finally"]), after_commit=after_commit,
         )  # fmt: skip

@@ -245,6 +245,24 @@ class JobRegistry:
             )
         return name, _extract_payload(job_obj)
 
+    def function_name(self, fn: Any) -> str | None:
+        """Return the allowlisted name of a registered function (or ``@job`` function class)."""
+        if inspect.isclass(fn):
+            name = self._names.get(fn)
+            return name if name is not None and hasattr(fn, "__karu_job_fn__") else None
+        try:
+            return self._fn_names.get(fn)
+        except TypeError:
+            return None
+
+    def resolve_function(self, name: str) -> Any:
+        """Return the original callable registered under ``name`` or fail closed."""
+        cls = self.resolve(name)
+        fn = getattr(cls, "__karu_job_fn__", None)
+        if fn is None:
+            raise UnknownJobError(f"{name!r} is a job class, not a registered callback function.")
+        return fn
+
     def deserialize(self, job_name: str, payload: Mapping[str, Any]) -> Any:
         """Instantiate an allowlisted job from JSON payload (never imports modules)."""
         cls = self.resolve(job_name)

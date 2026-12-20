@@ -2,7 +2,19 @@
 
 ## Events (`karu.event`)
 
-Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=False)`.
+Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=None, name=None, queued=False, queue=None, connection=None)`.
+
+Queued listeners run on a queue worker instead of inline:
+
+```python
+def register(r: Registrar) -> None:
+    r.listen(OrderShipped, send_receipt, queued=True, connection="redis", queue="mail")
+```
+
+- `queued=True` pushes an allowlisted JSON job (`karu.event.queued_listener`) carrying the event payload; the listener runs on whichever worker pops it. `connection=` / `queue=` choose where it is pushed (default: the default connection and the job's default queue), so workers on a non-default connection pick it up.
+- `after_commit` defaults to `True` for queued listeners and `False` otherwise (`registrar.listen` only; a raw `ListenerRegistration` keeps its own `after_commit=False` default).
+- In `Options(listeners=[...])` use 2/3-tuples `(Event, handler[, after_commit])` for inline listeners or `ListenerRegistration(Event, handler, queued=True, queue=..., connection=..., name=...)` for queued ones; `Dispatcher.listen_queued(..., connection=...)` is the runtime equivalent.
+- Boot fails fast (`StartupError`) when a queued listener names an unknown queue connection, or when `queue=`/`connection=` is passed without `queued=True`.
 
 Exports in `karu.event`:
 
@@ -63,14 +75,23 @@ Drivers exported by `karu.queue`:
 - `SyncDriver` (default; `QUEUE_DRIVER=sync`)
 - `MemoryDriver`
 - `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` registers `DatabaseDriver` when no custom `"database"` driver is pre-registered in `options.queue_connections` (preserving any supplied driver) and always attaches `DatabaseBatchStore`.
-- `RedisDriver` (requires `karu[redis]`)
+- `RedisDriver` (requires `karu[redis]`). Keys are prefixed with `QUEUE_PREFIX` (default `karu_q:`, validated at boot: 1-64 chars of letters, digits and `_ - . : { }`) so several apps can share one Redis. `QUEUE_DRIVER=redis` also attaches `RedisBatchStore` (same client and prefix), so batches work on Redis.
 - `DiscardDriver`
 
 `QueueManager` (`app.queue`) supports:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
-- Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`).
-- Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`). **Process-local callbacks:** `DatabaseBatchStore` keeps `then`, `catch`, and `finally` callbacks in an in-memory map (JSON-only; never pickled), so they only fire inside the process that dispatched the batch. In multi-process deployments (web process + separate `queue:work` process), poll batch status or dispatch a chained follow-up job instead.
+- Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
+- Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `BatchOutcome`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`, `RedisBatchStore`). `PendingBatch.then/catch/finally_(*callbacks)` append.
+
+Batch and chain callbacks work across processes (the web process can dispatch, any `queue:work` process settles). They are stored as JSON with the batch record (in `job_batches.options` / the Redis batch hash) or in the chain's job envelope, and resolved only through the startup job allowlist — never pickled, never imported dynamically. A callback must be either:
+
+- a **registered function**, listed in `Options(jobs=[...])` / `registrar.jobs(...)` (a function decorated with `@job(name=...)` works too) or registered with `app.queue.register_callback(fn, name=...)`. It runs inline on the worker that settles the batch/chain: `then(batch)`, `finally_(batch)`, `catch(batch)` or `catch(batch, err)` (the real exception), chain `catch(envelope, err)`. Errors are reported through the app's error reporter and not retried (matching Laravel); or
+- an **instance of a registered job class**, which is dispatched as a normal queued job (with retries) on the batch's/chain's connection and queue when the stage fires.
+
+Passing an unregistered lambda, closure, bound method, or unregistered job raises `QueueError("... callback ... is not registered ...")` at dispatch time, before anything is pushed. Each stage fires exactly once across all workers: repositories claim transitions atomically (`UPDATE ... WHERE finished_at IS NULL` in SQL, `HSETNX` in a Lua script on Redis) and return them as `BatchOutcome(batch, first_failure, finished_now)`. `catch` fires on the first failure; `then` fires once all jobs finished with no failures and the batch was not cancelled; `finally` fires once all jobs finished. Custom repositories implement `create(name=, total_jobs=, options=, batch_id=)`, `find`, `record_success`/`record_failure` (returning `BatchOutcome | None`), `cancel`, `delete`; verify them with `karu.testing.contracts.contract_batch_repository(store_a, store_b)`. `RedisBatchStore` expires finished batches after `finished_ttl` (7 days).
+
+Worker resilience: once a job is acknowledged (or failed), post-processing — unique-lock release, chain advance, batch counters and callbacks, lifecycle events — is contained. Transient errors (for example SQLite `database is locked`) are retried up to three times, then reported as `queue.job.bookkeeping_failed`; the worker keeps running. If processing crashes before the job is settled (for example a `JobProcessing` listener raises), the error is reported as `queue.worker.job_crashed` and the job is released for retry, or failed once its tries are used up.
 - Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.
 - Lifecycle events & errors: `JobProcessing`, `JobProcessed`, `JobFailed`, `JobReleasedError`, `JobTimeoutError`, `QueueError`, `UnknownJobError`.
 - Worker: `Worker` (`run()`, `stop()`, `stop_event`).

@@ -6,8 +6,10 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.scope import current_app, require_app
+from karu.queue.batch_redis import RedisBatchStore
 from karu.queue.chains import (
     Batch,
+    BatchOutcome,
     BatchRepository,
     Chain,
     MemoryBatchStore,
@@ -74,6 +76,7 @@ def __getattr__(name: str) -> Any:
 __all__ = [
     "DEFAULT_UNIQUE_FOR_SECONDS",
     "Batch",
+    "BatchOutcome",
     "BatchRepository",
     "BulkPusher",
     "Chain",
@@ -106,6 +109,7 @@ __all__ = [
     "QueueRetryCommand",
     "QueueWorkCommand",
     "RateLimited",
+    "RedisBatchStore",
     "RedisDriver",
     "Sizer",
     "SyncDriver",

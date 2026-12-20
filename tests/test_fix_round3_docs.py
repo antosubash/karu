@@ -23,17 +23,33 @@ _STANDALONE = {c.name for c in standalone_commands()}
 _BIN_RE = re.compile(r"(?:\.venv/bin/|uv run (?:--no-sync )?|^\s*)karu\s+([a-z][\w:-]*)", re.M)
 
 
-def test_documented_karu_binary_commands_are_standalone() -> None:
+def _starter_commands() -> set[str]:
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "APP_KEY": "base64:" + "A" * 43 + "="}
+    res = subprocess.run(
+        [sys.executable, "main.py", "list"],
+        cwd=_REPO / "starter",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    return set(re.findall(r"^\W*([a-z][\w:-]*)\s", res.stdout, re.M))  # "│ queue:work │"
+
+
+def test_documented_karu_binary_commands_exist() -> None:
+    """`karu <cmd>` must be a standalone command or an app command the binary delegates to."""
+    known = _STANDALONE | _starter_commands()
     bad: list[str] = []
     for f in _FILES:
-        for m in _BIN_RE.finditer(f.read_text(encoding="utf-8")):
-            line = f.read_text(encoding="utf-8")[: m.start()].count("\n") + 1
-            if m.group(1) not in _STANDALONE:
-                bad.append(f"{f.name}:{line}: karu {m.group(1)}")
-    assert not bad, (
-        "the `karu` binary only has standalone commands; run app commands as "
-        f"`python main.py <cmd>`: {bad}"
-    )
+        text = f.read_text(encoding="utf-8")
+        for m in _BIN_RE.finditer(text):
+            if m.group(1) not in known:
+                bad.append(f"{f.name}:{text[: m.start()].count(chr(10)) + 1}: karu {m.group(1)}")
+    assert not bad, f"documented `karu` commands that do not exist: {bad}"
 
 
 def test_docs_do_not_promise_exactly_once_callbacks() -> None:
@@ -44,7 +60,7 @@ def test_docs_do_not_promise_exactly_once_callbacks() -> None:
 
 
 def test_supervisor_form_in_docs_works_for_the_starter_entrypoint() -> None:
-    """`python main.py queue:work` (the documented form) exists; the `karu` binary lacks it."""
+    """`python main.py queue:work` exists; the standalone CLI (no app) does not have it."""
     import os
     import subprocess
     import sys

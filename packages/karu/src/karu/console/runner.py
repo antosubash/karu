@@ -12,6 +12,7 @@ from rich.console import Console as RichConsole
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
+from karu.console._args import parse_options
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -188,7 +189,11 @@ class Console:
             app=self._app,
             console=self._console,
             args=args[1:],
-            options={"show": show, "isolated": isolated_code is not None},
+            options={
+                **parse_options(args[1:]),
+                "show": show,
+                "isolated": isolated_code is not None,
+            },
             commands=self.commands,
             input_fn=self._input_fn,
             search_fn=self._search_fn,

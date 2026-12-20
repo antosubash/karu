@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 
-__all__ = ["flag_value", "has_flag", "positional_args"]
+__all__ = ["flag_value", "has_flag", "parse_options", "positional_args"]
 
 
 def flag_value(args: Sequence[str], name: str, default: str | None = None) -> str | None:
@@ -39,3 +39,21 @@ def positional_args(args: Sequence[str], *, value_flags: Collection[str] = ()) -
             continue
         result.append(arg)
     return result
+
+
+def parse_options(args: Sequence[str]) -> dict[str, str | bool]:
+    """Map ``--name=value`` to ``{"name": "value"}`` and a bare ``--flag``/``-f`` to ``True``.
+
+    Space-separated values (``--limit 5``) stay ambiguous with positionals, so they are not
+    consumed here; read them with :func:`flag_value`. Everything after ``--`` is ignored.
+    """
+    options: dict[str, str | bool] = {}
+    for arg in args:
+        if arg == "--":
+            break
+        if not arg.startswith("-") or arg == "-":
+            continue
+        name, sep, value = arg.lstrip("-").partition("=")
+        if name:
+            options[name] = value if sep else True
+    return options

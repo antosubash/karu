@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
 from karu.date import now as date_now
 from karu.schema.dump import dump_schema
@@ -62,6 +63,7 @@ class MigrateCommand:
 
     name = "migrate"
     description = "Run pending database migrations."
+    usage = "migrate"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -81,6 +83,7 @@ class MigrateFreshCommand:
 
     name = "migrate:fresh"
     description = "Drop all tables and re-run all migrations."
+    usage = "migrate:fresh [--force]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -104,12 +107,26 @@ class MigrateStatusCommand:
 
     name = "migrate:status"
     description = "Show the status of each migration."
+    usage = "migrate:status [--json]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("migrate:status requires an application instance.")
             return 1
         statuses = await c.app.migrator().status()
+        if c.options.get("json") or "--json" in c.args:
+            records = [
+                {
+                    "migration": item.name,
+                    "status": "Ran" if item.ran else "Pending",
+                    "ran": bool(item.ran),
+                    "batch": item.batch,
+                    "ran_at": str(item.ran_at) if item.ran_at is not None else None,
+                }
+                for item in statuses
+            ]
+            c.echo_raw(encode_json_str(records))
+            return 0
         rows = [
             (
                 item.name,
@@ -119,7 +136,12 @@ class MigrateStatusCommand:
             )
             for item in statuses
         ]
-        c.table(("Migration", "Status", "Batch", "Ran At"), rows, title="Migration Status")
+        c.table(
+            ("Migration", "Status", "Batch", "Ran At"),
+            rows,
+            title="Migration Status",
+            no_wrap_columns=("Migration", "Ran At"),
+        )
         return 0
 
 
@@ -128,6 +150,7 @@ class MakeMigrationCommand:
 
     name = "make:migration"
     description = "Create a new timestamped migration file."
+    usage = "make:migration <name> [--dir=<path>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         positional = [a for a in c.args if not a.startswith("-")]
@@ -162,6 +185,7 @@ class SchemaDumpCommand:
 
     name = "schema:dump"
     description = "Dump database schema DDL to a file."
+    usage = "schema:dump [--stdout] [--output=<path>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

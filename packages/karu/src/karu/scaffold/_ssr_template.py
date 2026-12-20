@@ -63,8 +63,8 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "## Quickstart\n\n"
         "```bash\n"
         "uv sync\n"
-        "uv run python main.py serve\n"
         "uv run python main.py migrate\n"
+        "uv run python main.py serve\n"
         "uv run pytest\n"
         "```\n"
     ),
@@ -87,7 +87,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
         "from karu.view import ViewEngine\n\n"
         "from app.routes import register_web\n\n"
-        "__all__ = ['create_options']\n\n\n"
+        '__all__ = ["create_options"]\n\n\n'
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
         "    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())\n\n\n"
@@ -109,7 +109,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu.routing import Router\n"
         "from karu.view import view\n"
         "from karu.web import Request, Response, public_asset_handler\n\n"
-        "__all__ = ['register_web']\n\n\n"
+        '__all__ = ["register_web"]\n\n\n'
         "async def home(r: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del r\n"

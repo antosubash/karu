@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import functools
 import inspect
@@ -26,8 +27,31 @@ __all__ = [
     "execute_job_body",
     "fail_job",
     "handle_deserialize_error",
+    "log_job_event",
     "run_middleware",
 ]
+
+
+def log_job_event(
+    manager: Any, level: str, event: str, envelope: JobEnvelope, **fields: Any
+) -> None:
+    """Emit a structured queue job event on app.logger when configured."""
+    app_logger = getattr(getattr(manager, "app", None), "logger", None)
+    if app_logger is None:
+        return
+    log_fn = getattr(app_logger, level, None)
+    if not callable(log_fn):
+        return
+    with contextlib.suppress(Exception):
+        log_fn(
+            event,
+            job=envelope.job_name,
+            job_id=envelope.id,
+            queue=envelope.queue,
+            attempt=envelope.attempts,
+            max_tries=envelope.max_tries,
+            **fields,
+        )
 
 
 def backoff_delay(envelope: JobEnvelope) -> float:

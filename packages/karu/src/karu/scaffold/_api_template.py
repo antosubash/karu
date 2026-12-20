@@ -61,8 +61,8 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "## Quickstart\n\n"
         "```bash\n"
         "uv sync\n"
-        "uv run python main.py serve\n"
         "uv run python main.py migrate\n"
+        "uv run python main.py serve\n"
         "uv run pytest\n"
         "```\n"
     ),
@@ -80,7 +80,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "from __future__ import annotations\n\n"
         "from karu import Options, Routes\n\n"
         "from app.routes import register_api\n\n"
-        "__all__ = ['create_options']\n\n\n"
+        '__all__ = ["create_options"]\n\n\n'
         "def create_options() -> Options:\n"
         '    """Build Karu Options for this headless API service."""\n'
         "    return Options(\n"
@@ -94,7 +94,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "from karu.routing import Router\n"
         "from karu.web import Request, Response\n"
         "from karu.web.response import json as json_response\n\n"
-        "__all__ = ['register_api']\n\n\n"
+        '__all__ = ["register_api"]\n\n\n'
         "async def ping(r: Request) -> Response:\n"
         '    """Return a basic JSON health payload."""\n'
         "    del r\n"

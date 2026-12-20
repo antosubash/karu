@@ -99,6 +99,8 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 
 `karu.config` re-exports `AppConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `HashingConfig`, `LogConfig`, `QueueConfig`, `ServerConfig`, `SessionConfig`, and `TracingConfig`. Additional config dataclasses (`FilesystemsConfig`, `InertiaConfig`, `MailConfig`, `RedisConfig`, `ViewsConfig`) live in `karu.config.models`.
 
+> Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
+
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
 | `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |

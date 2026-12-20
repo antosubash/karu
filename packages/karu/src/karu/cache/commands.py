@@ -12,6 +12,7 @@ class CacheClearCommand:
 
     name = "cache:clear"
     description = "Flush the application cache."
+    usage = "cache:clear [store]"
 
     async def handle(self, c: ConsoleContext) -> int:
         cache = getattr(c.app, "cache", None) if c.app is not None else None
@@ -30,6 +31,7 @@ class CachePruneCommand:
 
     name = "cache:prune"
     description = "Prune expired entries from the application cache."
+    usage = "cache:prune [store]"
 
     async def handle(self, c: ConsoleContext) -> int:
         cache = getattr(c.app, "cache", None) if c.app is not None else None

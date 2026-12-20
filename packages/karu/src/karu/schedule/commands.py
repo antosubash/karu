@@ -48,6 +48,7 @@ class ScheduleRunCommand:
 
     name = "schedule:run"
     description = "Run all due scheduled tasks once."
+    usage = "schedule:run"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -70,6 +71,7 @@ class ScheduleWorkCommand:
 
     name = "schedule:work"
     description = "Run the scheduler loop until stopped."
+    usage = "schedule:work [--interval=<sec>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -108,6 +110,7 @@ class ScheduleListCommand:
 
     name = "schedule:list"
     description = "List all registered scheduled tasks."
+    usage = "schedule:list [--json]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

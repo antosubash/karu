@@ -48,7 +48,12 @@ class Routes:
 
 @dataclass(frozen=True, slots=True)
 class Options:
-    """Top-level configuration passed to App(options) or karu.run(options)."""
+    """Top-level configuration passed to App(options) or karu.run(options).
+
+    Note: ``Options.db`` and ``App.db`` hold the runtime ``DB`` handle, whereas
+    the ``Config`` passed to ``configure(cfg, env)`` stores database settings
+    on ``cfg.database`` (``DatabaseConfig``).
+    """
 
     config: Config | None = None
     configure: ConfigureHook | None = None

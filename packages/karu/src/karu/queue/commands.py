@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import signal
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ from typing import Any
 from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
+from karu.queue._make_job import scaffold_job_file
 from karu.queue.contracts import Failer, Sizer
 from karu.queue.worker import Worker
 
@@ -23,8 +23,6 @@ __all__ = [
     "QueueRetryCommand",
     "QueueWorkCommand",
 ]
-
-_JOB_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 
 def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
@@ -62,16 +60,15 @@ def _get_queue(c: ConsoleContext) -> Any | None:
     return queue
 
 
-def _camel_to_snake(name: str) -> str:
-    s1 = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
-    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
-
-
 class QueueWorkCommand:
     """Run the async queue worker loop."""
 
     name = "queue:work"
     description = "Process jobs from the queue."
+    usage = (
+        "queue:work [--queue=default] [--connection=<name>] "
+        "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty]"
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -109,8 +106,17 @@ class QueueWorkCommand:
         finally:
             for sig in installed:
                 loop.remove_signal_handler(sig)
-        if worker.failed_count:
-            c.warning(f"Processed {worker.succeeded_count} job(s), {worker.failed_count} failed.")
+        if worker.failed_count or worker.released_count:
+            parts = [f"Processed {worker.succeeded_count} job(s)"]
+            if worker.released_count:
+                parts.append(f"{worker.released_count} released")
+            if worker.failed_count:
+                parts.append(f"{worker.failed_count} failed")
+            summary = ", ".join(parts) + "."
+            if worker.failed_count:
+                c.warning(summary)
+            else:
+                c.info(summary)
         else:
             c.info(f"Processed {processed} job(s).")
         return 0
@@ -121,6 +127,7 @@ class QueueFailedCommand:
 
     name = "queue:failed"
     description = "List all failed queue jobs."
+    usage = "queue:failed [--connection=<name>] [--json]"
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -156,6 +163,7 @@ class QueueRetryCommand:
 
     name = "queue:retry"
     description = "Retry a failed queue job (UUID or 'all')."
+    usage = "queue:retry <uuid|all> [--connection=<name>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -187,6 +195,7 @@ class QueueForgetCommand:
 
     name = "queue:forget"
     description = "Delete a failed queue job record."
+    usage = "queue:forget <uuid> [--connection=<name>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -214,6 +223,7 @@ class QueueFlushCommand:
 
     name = "queue:flush"
     description = "Flush all failed queue jobs."
+    usage = "queue:flush [--connection=<name>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -234,6 +244,7 @@ class QueueClearCommand:
 
     name = "queue:clear"
     description = "Delete all jobs from the specified queue."
+    usage = "queue:clear [--queue=default] [--connection=<name>] [--force]"
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -259,15 +270,12 @@ class MakeJobCommand:
 
     name = "make:job"
     description = "Create a new queue job class."
+    usage = "make:job <Name> [--dir=<path>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         pos = _positional_args(c.args)
         if not pos:
             c.error("Usage: make:job <Name>")
-            return 1
-        class_name = pos[0]
-        if not _JOB_NAME_RE.match(class_name):
-            c.error(f"Invalid job name {class_name!r}. Must match ^[A-Za-z][A-Za-z0-9_]{{0,63}}$.")
             return 1
         dir_arg = _flag_value(c.args, "--dir") or c.options.get("dir")
         if dir_arg:
@@ -276,24 +284,10 @@ class MakeJobCommand:
             root = getattr(getattr(c.app, "env", None), "root", None)
             base = Path(root) if root is not None else Path.cwd()
             target_dir = base / "app" / "jobs"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        path = target_dir / f"{_camel_to_snake(class_name)}.py"
-        if path.exists():
-            c.error(f"Job file already exists: {path}")
+        try:
+            path = scaffold_job_file(pos[0], target_dir)
+        except (ValueError, FileExistsError) as exc:
+            c.error(str(exc))
             return 1
-        source = (
-            f'"""Queue job: {class_name}."""\n\n'
-            "from __future__ import annotations\n\n"
-            "from dataclasses import dataclass\n\n"
-            "from karu.queue import job\n\n\n"
-            "@job\n"
-            "@dataclass(slots=True)\n"
-            f"class {class_name}:\n"
-            '    queue: str = "default"\n\n'
-            "    async def handle(self) -> None:\n"
-            '        """Execute the job."""\n'
-            "        return None\n"
-        )
-        path.write_text(source, encoding="utf-8")
         c.info(f"Created job {path}")
         return 0

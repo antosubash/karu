@@ -13,7 +13,7 @@ from karu.db import open_db
 db = open_db(DatabaseConfig())  # defaults to sqlite+aiosqlite:///storage/karu.db
 ```
 
-On an `App`, pass `Options(db=db)` (or let `app.db` open it lazily from `cfg.database`).
+On an `App`, pass `Options(db=db)` (or let `app.db` open it lazily from `cfg.database`). In `Options.configure(cfg, env)`, update `cfg.database` (not `cfg.db`).
 
 Key top-level helpers in `karu.db`:
 

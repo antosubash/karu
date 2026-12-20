@@ -57,6 +57,37 @@ class MemoRepository:
         self._set_local(key, val)
         return default if val is _MISS else val
 
+    async def has(self, key: str) -> bool:
+        cache = self._lru()
+        if cache is not None and key in cache:
+            cache.move_to_end(key)
+            return cache[key] is not _MISS
+        val = await self._repo.get(key, _MISS)
+        self._set_local(key, val)
+        return val is not _MISS
+
+    async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        cache = self._lru()
+        key_list = list(keys)
+        result: dict[str, Any] = {}
+        missing: list[str] = []
+        for key in key_list:
+            if cache is not None and key in cache:
+                cache.move_to_end(key)
+                val = cache[key]
+                result[key] = None if val is _MISS else val
+            else:
+                missing.append(key)
+        if missing:
+            fetched: dict[str, Any] = await self._repo.many(missing)
+            for key in missing:
+                val = fetched.get(key)
+                result[key] = val
+                # Do not cache None as _MISS: Store.many() collapses absent keys and None.
+                if val is not None:
+                    self._set_local(key, val)
+        return {key: result[key] for key in key_list}
+
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
         ok = bool(await self._repo.put(key, value, ttl))
         if ok:
@@ -119,6 +150,22 @@ class MemoRepository:
         if cache is not None:
             cache.clear()
         return int(await self._repo.flush())
+
+    async def prune(self) -> int:
+        count = int(await self._repo.prune())
+        cache = self._lru()
+        if cache is not None:
+            cache.clear()
+        return count
+
+    def lock(self, name: str, seconds: float = 10.0, owner: str | None = None) -> Any:
+        return self._repo.lock(name, seconds=seconds, owner=owner)
+
+    def restore_lock(self, name: str, owner: str, seconds: float = 10.0) -> Any:
+        return self._repo.restore_lock(name, owner, seconds=seconds)
+
+    async def force_release_lock(self, name: str) -> None:
+        await self._repo.force_release_lock(name)
 
     async def remember(self, key: str, ttl: float | None, factory: _FactoryFn[Any]) -> Any:
         cache = self._lru()

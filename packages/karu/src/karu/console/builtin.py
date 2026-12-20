@@ -150,27 +150,28 @@ class RouteListCommand:
 
     name = "route:list"
     description = "List all registered HTTP routes."
-    usage = "route:list"
+    usage = "route:list [--json]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("route:list requires an application instance.")
             return 1
         entries = c.app.route_entries()
-        rows = [
+        items = [
             (
                 "|".join(e.methods), e.uri, e.name or "-",
-                e.domain or "-", e.stack, str(e.middleware_count),
+                e.domain or "-", e.stack, int(e.middleware_count),
             )
             for e in entries
         ]  # fmt: skip
         health_path = getattr(getattr(c.app, "options", None), "routes", None)
         if health_path is not None and health_path.health:
-            rows.append(("GET|HEAD", health_path.health, "health", "-", "bare", "0"))
+            items.append(("GET|HEAD", health_path.health, "health", "-", "bare", 0))
         if c.options.get("json") or "--json" in c.args:
             keys = ("methods", "uri", "name", "domain", "stack", "middleware_count")
-            c.echo_raw(encode_json_str([dict(zip(keys, row, strict=True)) for row in rows]))
+            c.echo_raw(encode_json_str([dict(zip(keys, row, strict=True)) for row in items]))
             return 0
+        rows = [(*row[:-1], str(row[-1])) for row in items]
         c.table(
             ("Methods", "URI", "Name", "Domain", "Stack", "MW"), rows,
             title="Registered Routes",

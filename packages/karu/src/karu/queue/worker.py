@@ -14,6 +14,7 @@ from karu.queue._worker_exec import (
     execute_job_body,
     fail_job,
     handle_deserialize_error,
+    log_job_event,
 )
 from karu.queue.contracts import (
     JobEnvelope,
@@ -86,6 +87,7 @@ async def execute_envelope(
             await driver.release(receipt_id, envelope, delay=rel.delay)
         else:
             await manager.release_unique_lock(envelope)
+        log_job_event(manager, "debug", "queue.job.released", envelope, delay=rel.delay)
         await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=rel))
         if on_outcome is not None:
             on_outcome("released")
@@ -99,12 +101,21 @@ async def execute_envelope(
             else exc
         )
         if can_retry and envelope.attempts < envelope.max_tries:
-            await driver.release(receipt_id, envelope, delay=backoff_delay(envelope))
+            delay = backoff_delay(envelope)
+            await driver.release(receipt_id, envelope, delay=delay)
+            log_job_event(
+                manager, "warning", "queue.job.retrying", envelope,
+                delay=delay, error=f"{type(err).__name__}: {err}",
+            )  # fmt: skip
             outcome = "released"
         else:
             await fail_job(
                 manager, envelope, err, driver=driver, receipt_id=receipt_id, connection=connection
             )
+            log_job_event(
+                manager, "warning", "queue.job.failed", envelope,
+                error=f"{type(err).__name__}: {err}",
+            )  # fmt: skip
             outcome = "failed"
         await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
         if on_outcome is not None:

@@ -27,7 +27,6 @@ from karu._internal.scope import (
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.validation.precognition import PrecognitionShortCircuit
-from karu.web.reasons import apply_reason
 from karu.web.asgi import (
     ensure_security_headers,
     handle_lifespan,
@@ -43,6 +42,7 @@ from karu.web.asgi import (
 from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.errors import Errors, handle_error
 from karu.web.proxy import Proxies, parse_proxies
+from karu.web.reasons import apply_reason
 from karu.web.request import Request
 from karu.web.response import Response, no_content, text
 from karu.web.send import ASGISend, send_buffered, send_file, send_stream

@@ -49,9 +49,8 @@ class Request(RequestExtMixin):
         "_after_response", "_app", "_background_tasks", "_cookies", "_form_data",
         "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
         "_json_value", "_limits", "_method", "_path", "_path_params", "_precognitive",
-        "_query_params", "_raw_path", "_raw_query", "_receive", "_reason", "_request_id",
-        "_route_name",
-        "_route_pattern", "_scope", "_session", "_transforms",
+        "_query_params", "_raw_path", "_raw_query", "_reason", "_receive", "_request_id",
+        "_route_name", "_route_pattern", "_scope", "_session", "_transforms",
     )  # fmt: skip
 
     def __init__(

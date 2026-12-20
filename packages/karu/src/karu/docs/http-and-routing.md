@@ -88,6 +88,27 @@ Protect signed routes with `karu.middleware.ValidateSignature`.
 - Builders: `new(...)`, `session(...)`, `forever(...)` (`FOREVER_MAX_AGE`), `forget(...)`, `Cookie`, `SameSite`.
 - Crypto: `encrypt(...)`, `decrypt(...)`.
 
+## Diagnosing guard responses: `X-Karu-Reason`
+
+When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced by framework guards carry a machine-readable `X-Karu-Reason` header so a 403/409/302/422 can be attributed without guessing (it is **never** emitted in production; `X-CSRF-Error` is kept as before). Application code can record its own cause with `r.set_reason("my-code")` (first reason wins; `r.reason` reads it).
+
+| Code | Produced by |
+| --- | --- |
+| `csrf-token-mismatch` | `ValidateCSRFToken` (403) |
+| `inertia-version-mismatch` | `InertiaMiddleware` stale `X-Inertia-Version` (409 + `X-Inertia-Location`) |
+| `inertia-location` | `inertia.location()` for Inertia visits (409) |
+| `unauthenticated` | `Authenticate` — 401 for JSON/`Accept` clients, redirect to login otherwise |
+| `email-unverified` | `RequireVerifiedEmail` redirect (JSON clients get `forbidden`) |
+| `forbidden` | `ForbiddenError`, policy denials (403) |
+| `throttled` | `Throttle` / login throttling (429) |
+| `untrusted-host` | `TrustHosts` (400) |
+| `validation-failed` | `ValidationError` (422, or 303 back for browser/Inertia requests) |
+| `precognition-success` / `precognition-validation-failed` | Precognition 204 / 422 |
+| `bad-request`, `not-found`, `method-not-allowed`, `request-timeout`, `payload-too-large` | the matching `HttpError` subclasses |
+| `invalid-signature`, `expired-signature` | signed-URL checks (403) |
+
+JSON vs redirect is decided by `r.expects_json()` (`Accept: application/json`, `X-Requested-With`, API prefix/`json_only` routes, Inertia XHR); send `Accept: application/json` from scripts and agents to get status codes instead of redirects.
+
 ## Middleware (`karu.middleware`)
 
 Middleware follows `async def handle(r: Request, next: Next) -> Response` (classes with `handle` or callables wrapped with `middleware_func`).

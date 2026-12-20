@@ -126,6 +126,23 @@ def define_schedule(s: Schedule) -> None:
 
 Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`.
 
+### Running workers and process signals
+
+`queue:work` and `schedule:work` stop gracefully on `SIGTERM` or `SIGINT` (Ctrl+C): the in-flight job/task finishes, ticks stop, `on_shutdown` hooks run and the process exits 0. Make sure the signal reaches the Python process itself, not a wrapper: `uv run karu queue:work` leaves `uv` as the parent and `kill $!` signals `uv`, which is what made workers look like they ignore SIGTERM. Prefer:
+
+```bash
+# supervisor / shell script: replace the shell with the worker so the PID is the worker's
+exec .venv/bin/karu queue:work --queue=default
+# or the venv interpreter directly
+exec .venv/bin/python -c "from karu.cli import main; main()" queue:work
+
+# from a test or script that must signal it later
+.venv/bin/karu queue:work & WORKER=$!   # NOT `uv run karu ...`
+kill -TERM "$WORKER"; wait "$WORKER"    # exit status 0 after a graceful drain
+```
+
+In Python test helpers use `subprocess.Popen([<venv>/bin/karu, "queue:work", ...])` (or `[sys.executable, "-c", "from karu.cli import main; main()", ...]`) and `proc.terminate()`; with `uv run` use `uv run --no-sync` plus `exec`, or signal the process group.
+
 Scheduler commands:
 
 - `schedule:list` — list all registered tasks.

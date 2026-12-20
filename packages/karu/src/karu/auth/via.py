@@ -87,8 +87,10 @@ def set_current_user(u: Any | None, *, remember: bool | None = None) -> None:
     """Bind (or clear) the authenticated user on the active UnitScope."""
     unit = current_unit()
     if unit is None:
-        raise ScopeError("Cannot bind authenticated user without an active UnitScope; wrap the call in "
-            "`async with app.scope(): ...` (or `client.scope()` in tests).")
+        raise ScopeError(
+            "Cannot bind authenticated user without an active UnitScope; wrap the call in "
+            "`async with app.scope(): ...` (or `client.scope()` in tests)."
+        )
     unit.set_extra(AUTH_USER_SCOPE_KEY, u)
     if u is None:
         unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, False)
@@ -127,8 +129,10 @@ def with_user(u: Any | None, *, remember: bool = False) -> Generator[None]:
     """Temporarily bind an authenticated user on the active UnitScope."""
     unit = current_unit()
     if unit is None:
-        raise ScopeError("with_user() requires an active UnitScope; wrap the call in "
-            "`async with app.scope(): ...` (or `client.scope()` in tests).")
+        raise ScopeError(
+            "with_user() requires an active UnitScope; wrap the call in "
+            "`async with app.scope(): ...` (or `client.scope()` in tests)."
+        )
     prev_user = unit.get_extra(AUTH_USER_SCOPE_KEY)
     prev_remember = bool(unit.get_extra(AUTH_VIA_REMEMBER_SCOPE_KEY))
     unit.set_extra(AUTH_USER_SCOPE_KEY, u)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from karu.web.request import Request
 from karu.web.response import Response
 
-__all__ = ["REASON_HEADER", "REASON_CODES", "apply_reason", "diagnostics_enabled"]
+__all__ = ["REASON_CODES", "REASON_HEADER", "apply_reason", "diagnostics_enabled"]
 
 REASON_HEADER = "X-Karu-Reason"
 
@@ -44,7 +44,11 @@ def apply_reason(resp: Response, r: Request, *, debug: bool, env: str) -> Respon
     if not diagnostics_enabled(debug=debug, env=env):
         return resp
     code = r.reason
-    if resp.status in (204, 422) and r.precognitive and r.headers.get("precognition", "").strip().lower() == "true":
+    if (
+        resp.status in (204, 422)
+        and r.precognitive
+        and r.headers.get("precognition", "").strip().lower() == "true"
+    ):
         code = "precognition-success" if resp.status == 204 else "precognition-validation-failed"
     if code is None or REASON_HEADER.lower() in resp.headers:
         return resp

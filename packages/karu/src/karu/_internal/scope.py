@@ -112,11 +112,8 @@ def require_unit(fn_name: str) -> UnitScope:
     if unit is None:
         raise ScopeError(
             f"{fn_name} requires an active Karu UnitScope, but none is bound to this task. "
-            "Requests, commands, jobs and background tasks run inside one automatically; "
-            "in scripts, ticks, on_shutdown hooks or any other code outside them, wrap the "
-            "call in `async with app.scope(): ...` (`async with client.scope():` in tests). "
-            "Model/query helpers can alternatively take an explicit `db=` argument, and "
-            "`karu.require_app()` only works inside such a scope."
+            "Requests, commands and jobs have one; in scripts, ticks or hooks use "
+            "`async with app.scope(): ...` (`client.scope()` in tests) or pass `db=`."
         )
     return unit
 

@@ -87,7 +87,8 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 ## `App` Lifecycle & Runtime Accessors
 
 - Ticks only run in processes that serve or work: the ASGI lifespan (`serve`/uvicorn), `queue:work` (unless `--once`/`--stop-when-empty`), `schedule:work`, and commands that set `with_ticks = True` (or define `with_ticks(ctx) -> bool`). One-off commands (`migrate`, `schedule:run`, `route:list`), `async with app` and `TestClient` never start ticks; in tests run one with `await client.tick("name")` / `await app.run_tick("name")`.
-- `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests).
+- `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests). Anything that needs the "current app" — `karu.require_app()`, `karu.db.current()`, model/query helpers, `redirect_route`, `view()`, morph aliases, `dispatch`/`mail.send` — raises `ScopeError` outside a request/command/job/scope; the fix is `async with app.scope(): ...` (or `client.scope()` in tests), or an explicit `db=` argument where the helper accepts one. Scopes are NOT inherited by ticks' child tasks you spawn yourself, nor by `on_shutdown` hooks run outside `app.close()`.
+- `app.ticks` is a read-only tuple of the registered `Tick` definitions (Options + packages); use `[t.name for t in app.ticks]` to list them and `await app.run_tick(name)` to run one.
 - `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks.
 - `await app.close()` shuts down pools, ticks, and resources cleanly.
 - `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
@@ -95,6 +96,10 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
 - Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
+
+## JSON encoding (`karu.json`)
+
+`karu.json.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 

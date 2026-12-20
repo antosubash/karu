@@ -90,9 +90,11 @@ def _resolve_request(caller: str, r: Request | None) -> Request:
         return r
     unit = current_unit()
     if unit is None or unit.request is None:
-        raise KaruError(f"{caller}() requires an active Request: pass `r=request` explicitly, or call it "
+        raise KaruError(
+            f"{caller}() requires an active Request: pass `r=request` explicitly, or call it "
             "from a request handler (it cannot work in scripts, ticks or `app.scope()` "
-            "blocks that have no request).")
+            "blocks that have no request)."
+        )
     return unit.request
 
 

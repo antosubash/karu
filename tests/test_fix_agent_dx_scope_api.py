@@ -11,15 +11,16 @@ import pytest
 import karu
 import karu.json
 from karu import App, Options, ScopeError, require_app
+from karu._internal.errors import KaruError
 from karu.config.env import read_testing_env
 from karu.crypt.encrypter import generate_key
 from karu.model.relations import morph_alias_to_class
 from karu.task.ticks import Tick
 
 
-def _app(tmp_path: Path, **kw: object) -> App:
+def _app(tmp_path: Path, ticks: list[Tick] | None = None) -> App:
     env = read_testing_env({"APP_KEY": generate_key(), "APP_ENV": "testing"}, root=tmp_path)
-    return App(Options(env=env, **kw))  # type: ignore[arg-type]
+    return App(Options(env=env, ticks=ticks or []))
 
 
 def test_require_app_outside_scope_names_helpers() -> None:
@@ -50,20 +51,20 @@ def test_unknown_morph_alias_names_scope_and_morphs() -> None:
     assert "morphs=" in msg
 
 
-async def test_redirect_route_and_via_messages() -> None:
+def test_redirect_route_and_via_messages() -> None:
     from karu.auth.via import set_current_user
     from karu.web.redirect import redirect_route
 
     with pytest.raises(ScopeError, match=r"app\.scope\(\)"):
         set_current_user(None)
     with pytest.raises(RuntimeError, match=r"app\.scope\(\)"):
-        await redirect_route("x")  # type: ignore[misc]
+        redirect_route("x")
 
 
 async def test_inertia_helper_message() -> None:
     from karu.inertia import flash
 
-    with pytest.raises(karu._internal.errors.KaruError, match=r"r=request"):  # type: ignore[attr-defined]
+    with pytest.raises(KaruError, match=r"r=request"):
         flash("k", "v")
 
 
@@ -72,7 +73,7 @@ def test_app_ticks_public(tmp_path: Path) -> None:
         return None
 
     t = Tick(name="beat", interval=5.0, fn=fn)
-    app = _app(tmp_path, ticks=[t])
+    app = _app(tmp_path, [t])
     assert app.ticks == (t,)
     assert _app(tmp_path).ticks == ()
 

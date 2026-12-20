@@ -132,6 +132,9 @@ class ModelQuery[M](QueryRelationsMixin):
     def where_json(self, col: str, path: str, value: Any) -> ModelQuery[M]:
         return self._with_base(self.base.where_json(col, path, value))
 
+    def where_raw(self, clause: str, params: dict[str, Any] | None = None) -> ModelQuery[M]:
+        return self._with_base(self.base.where_raw(clause, params))
+
     def when(self, cond: Any, fn: Callable[[ModelQuery[M]], ModelQuery[M]]) -> ModelQuery[M]:
         return fn(self) if cond else self
 

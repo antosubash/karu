@@ -10,6 +10,38 @@ Karu renders templates synchronously with Jinja2 (`enable_async=False`) via `Vie
 
 Configure directories with `VIEWS_PATH` (default `"resources/views"`) and `PUBLIC_PATH` (default `"public"`).
 
+### Classic Jinja2 SSR (No Node / Vite)
+
+Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitScope` ContextVars (zero global mutable state):
+
+- CSRF & method spoofing: `csrf_token()`, `csrf_field()` (hidden `_token` input), `method_field(verb)` (hidden `_method` input for `PUT`/`PATCH`/`DELETE`).
+- Flash & validation round-trips: `old(key, default="")`, `flash(key, default=None)`, `errors(bag="default")`, `error(key, bag="default")`.
+- Routing & auth: `route(name, *params, **named)` and `auth_user(cls=None)`.
+
+Configure custom Jinja2 filters or globals once at boot with `Options(configure_views=...)`, and serve plain static files from `public/` using `public_asset_handler()` from `karu.web`:
+
+```python
+from karu import Options, Routes
+from karu.routing import Router
+from karu.view import ViewEngine
+from karu.web import public_asset_handler
+
+
+def configure_views(engine: ViewEngine) -> None:
+    engine.env.filters["upper_trim"] = lambda s: str(s).strip().upper()
+
+
+def web_routes(r: Router) -> None:
+    r.get("/static/{path...}", public_asset_handler("public"))
+
+
+options = Options(routes=Routes(web=web_routes), configure_views=configure_views)
+```
+
+`public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default.
+
+> **SSR tests with `TestClient` / `httpx`:** Wildcard `Accept: */*` (the `httpx` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
+
 ## Vite Integration (`karu.vite`)
 
 `Vite` (`app.vite`) resolves assets from `public/build/manifest.json` in production and switches to HMR when `public/hot` exists locally:
@@ -73,7 +105,7 @@ Key exports in `karu.inertia`:
 
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (`False`).
 
-- **CSRF (`XSRF-TOKEN` cookie):** `ValidateCSRFToken` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) alongside `X-CSRF-TOKEN` header support, so Inertia/Axios/fetch clients can echo `X-XSRF-TOKEN` automatically without extra controller plumbing.
+- **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` returns HTTP `403 Forbidden` with header `X-CSRF-Error: token-mismatch`.
 - **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings).
 
 ## Scaffolding New Apps (`karu new`)

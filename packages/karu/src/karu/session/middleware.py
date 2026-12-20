@@ -16,10 +16,15 @@ from karu.cookie import encrypt as encrypt_cookie
 from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
 from karu.session._resolve import resolve_session_store
-from karu.session.session import SESSION_SCOPE_KEY, Session, is_valid_session_id
+from karu.session.session import (
+    SESSION_SCOPE_KEY,
+    SESSION_SNAPSHOT_SCOPE_KEY,
+    Session,
+    is_valid_session_id,
+)
 from karu.session.stores import CookieSessionStore, SessionStore
 from karu.validation.precognition import PrecognitionShortCircuit
-from karu.web.errors import render_error
+from karu.web.errors import handle_error
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -250,14 +255,21 @@ class StartSession:
             return signal.response
         except HttpError as exc:
             cfg = getattr(r.app, "config", None) if r.app is not None else None
-            resp = render_error(
-                r, exc, debug=bool(getattr(getattr(cfg, "app", None), "debug", False))
+            errors_cfg = getattr(r.app, "_errors", None) if r.app is not None else None
+            resp = await handle_error(
+                r,
+                exc,
+                debug=bool(getattr(getattr(cfg, "app", None), "debug", False)),
+                errors_cfg=errors_cfg,
             )
         if r.method == "GET" and not r.expects_json() and resp.status < 400:
             sess.set_previous_url(r.full_url)
         cookie = await self._persist_session(
             r, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
         )
+        sink = r.scope.get(SESSION_SNAPSHOT_SCOPE_KEY)
+        if isinstance(sink, dict):
+            sink["data"] = sess.all()
         xsrf_cookie = Cookie(
             name="XSRF-TOKEN",
             value=sess.token(),

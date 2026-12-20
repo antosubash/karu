@@ -10,7 +10,7 @@ from urllib.parse import quote
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
-from karu._internal.errors import BadRequestError, PayloadTooLargeError
+from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLargeError
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.json import decode_json
 from karu.web.body import BoundedReceive, Limits
@@ -83,7 +83,7 @@ def parse_path_int(params: Mapping[str, str], name: str) -> int:
     try:
         return int(raw)
     except ValueError as exc:
-        raise ValueError(f"Route parameter {name!r} is not a valid integer: {raw!r}.") from exc
+        raise NotFoundError(f"Invalid route parameter {name!r}.") from exc
 
 
 def extract_hostname(host: str) -> str:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu._internal.protocols import Package, TelemetryTracer
 from karu.config.env import Env
@@ -15,10 +15,14 @@ from karu.middleware.cors import HandleCORS
 from karu.routing.router import Router
 from karu.web.errors import Errors
 
+if TYPE_CHECKING:
+    from karu.view.engine import ViewEngine
+
 type RouteHook = Callable[[Router, Config], Any] | Callable[[Router], Any]
 type ConfigureHook = Callable[[Config, Env], Config | None]
 type MiddlewareHook = Callable[[MiddlewareStacks, Config], Any] | Callable[[MiddlewareStacks], Any]
 type RegisterHook = Callable[[Any], Any]
+type ViewsHook = Callable[[ViewEngine], Any]
 
 __all__ = [
     "ConfigureHook",
@@ -27,6 +31,7 @@ __all__ = [
     "RegisterHook",
     "RouteHook",
     "Routes",
+    "ViewsHook",
 ]
 
 
@@ -82,6 +87,7 @@ class Options:
     inertia_ssr: Any = None
     views_path: str | None = None
     public_path: str | None = None
+    configure_views: ViewsHook | None = None
     disks: Mapping[str, Any] = field(default_factory=dict)
     mailers: Mapping[str, Any] = field(default_factory=dict)
     http_client: Any = None

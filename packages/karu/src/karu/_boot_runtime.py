@@ -212,6 +212,8 @@ def _build_phase4(app: Any, attr: str) -> Any:
         engine.register_function("vite", app.vite.tags)
         engine.register_function("vite_react_refresh", app.vite.react_refresh)
         engine.register_function("vendor_asset", app.vendor_assets.asset_url)
+        if app.options.configure_views is not None:
+            app.options.configure_views(engine)
         return engine
     from karu.inertia.render import build_inertia_manager
 

@@ -31,9 +31,9 @@ from karu.web import Limits
 upload_limits = Limits(body=1024 * 1024, uploads=20 * 1024 * 1024, max_files=10, max_fields=100)
 ```
 
-`karu.web` also exports `ASGIReceive`, `ASGISend`, `BoundedReceive`, `InputTransform`, `Kernel`, `LifecycleHook`, `Proxies`, `Request`, `Response`, `StreamFactory`, `FORWARDED_HEADERS`, `SECRET_HEADERS`, `ip_network`, `parse_proxies`, and `scrub_headers`.
+`karu.web` also exports `ASGIReceive`, `ASGISend`, `BoundedReceive`, `InputTransform`, `Kernel`, `LifecycleHook`, `Proxies`, `Request`, `Response`, `StreamFactory`, `FORWARDED_HEADERS`, `SECRET_HEADERS`, `ip_network`, `parse_proxies`, `public_asset_handler`, and `scrub_headers`.
 
-> **Note:** HTTP errors (`HttpError`, `NotFoundError`, etc.) live in `karu._internal.errors`; prefer `abort()` / `abortf()` in handlers.
+> **Note:** HTTP errors (`HttpError`, `NotFoundError`, etc.) live in `karu._internal.errors`; prefer `abort()` / `abortf()` in handlers. `r.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer.
 
 ## Routing (`karu.routing`)
 
@@ -107,5 +107,7 @@ Other exports in `karu.middleware`:
 - `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `Next`, `compose`, `middleware_func`, `PEEK_LIMIT`
 
 > **Headless JSON API note:** The default `global_` stack applies `TrimStrings()`, `ConvertEmptyStrings()`, `SpoofMethods()`, and `SecurityHeaders()` (including `X-Frame-Options: SAMEORIGIN`) to all routes. If a headless JSON API must preserve raw whitespace or empty strings instead of converting `""` to `None`, remove `TrimStrings` / `ConvertEmptyStrings` inside your `Options(middleware=...)` hook.
+>
+> **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 
 Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).

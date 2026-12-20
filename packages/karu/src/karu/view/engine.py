@@ -12,6 +12,7 @@ from jinja2 import BaseLoader, Environment, TemplateNotFound, select_autoescape
 
 from karu._internal.errors import KaruError
 from karu._internal.scope import UnitScope, current_unit, require_unit
+from karu.view._ssr_helpers import register_ssr_helpers
 from karu.web.response import Response, html
 
 __all__ = [
@@ -218,6 +219,7 @@ class ViewEngine:
             # Wraps select_autoescape after resolving dot-notation names to real filenames.
             autoescape=_autoescape,  # noqa: S701
         )
+        register_ssr_helpers(self)
 
     @property
     def views_dir(self) -> Path:

@@ -1,0 +1,89 @@
+"""Request-scoped classic SSR Jinja2 globals registered on every ViewEngine."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from markupsafe import Markup
+
+from karu._internal.errors import ScopeError
+from karu._internal.scope import current_unit
+from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS
+from karu.session.session import current_session
+
+if TYPE_CHECKING:
+    from karu.view.engine import ViewEngine
+
+__all__ = ["register_ssr_helpers"]
+
+
+def _csrf_token() -> str:
+    sess = current_session()
+    return sess.token() if sess is not None else ""
+
+
+def _csrf_field() -> Markup:
+    return Markup('<input type="hidden" name="_token" value="{}">').format(_csrf_token())
+
+
+def _method_field(verb: str) -> Markup:
+    normalized = str(verb).strip().upper()
+    if normalized not in ALLOWED_SPOOF_METHODS:
+        raise ValueError(
+            f"Unsupported spoofed HTTP method {verb!r}; "
+            f"expected one of {sorted(ALLOWED_SPOOF_METHODS)}."
+        )
+    return Markup('<input type="hidden" name="_method" value="{}">').format(normalized)
+
+
+def _old(key: str, default: Any = "") -> Any:
+    sess = current_session()
+    if sess is None:
+        return default
+    return sess.old(key, default)
+
+
+def _flash(key: str, default: Any = None) -> Any:
+    sess = current_session()
+    if sess is None:
+        return default
+    return sess.get(key, default)
+
+
+def _errors(bag: str = "default") -> dict[str, list[str]]:
+    sess = current_session()
+    if sess is None:
+        return {}
+    return sess.errors(bag)
+
+
+def _error(key: str, bag: str = "default") -> str | None:
+    msgs = _errors(bag).get(key)
+    return msgs[0] if msgs else None
+
+
+def _route(name: str, *params: Any, **named: Any) -> str:
+    unit = current_unit()
+    app = unit.app if unit is not None else None
+    if app is None:
+        raise ScopeError("route() template helper requires an active App/UnitScope.")
+    return str(app.url_for(name, *params, **named))
+
+
+def _auth_user(cls: type[Any] | None = None) -> Any | None:
+    from karu.auth.via import user as scope_user
+
+    return scope_user(cls)
+
+
+def register_ssr_helpers(engine: ViewEngine) -> None:
+    """Register request-scoped classic SSR globals backed by active UnitScope ContextVars."""
+    engine.register_function("csrf_token", _csrf_token)
+    engine.register_function("csrf_field", _csrf_field)
+    engine.register_function("method_field", _method_field)
+    engine.register_function("old", _old)
+    engine.register_function("flash", _flash)
+    engine.register_function("errors", _errors)
+    engine.register_function("error", _error)
+    engine.register_function("route", _route)
+    engine.register_function("auth_user", _auth_user)

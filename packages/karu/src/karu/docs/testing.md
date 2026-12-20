@@ -38,7 +38,9 @@ async def test_health() -> None:
 
 > Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`).
 >
-> **HTML redirects with `TestClient`:** `httpx` sends `Accept: */*` by default, so `Authenticate` returns `401` JSON unless you pass `headers={"Accept": "text/html"}` when asserting browser redirects to `/login`.
+> **HTML / SSR assertions with `TestClient`:** `httpx` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
+>
+> **Session snapshots:** For requests that run through `StartSession`, `TestClient` automatically attaches the persisted session snapshot to `TestResponse`, so `resp.assert_session_has(...)` and `resp.assert_validation_errors(...)` work directly on both redirect and non-redirect responses.
 
 ## `RefreshDatabase`
 

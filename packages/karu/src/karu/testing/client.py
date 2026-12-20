@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import contextvars
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -18,6 +19,7 @@ from karu.app import App
 from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
+from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
 from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
 from karu.testing.command import CommandTester
 from karu.testing.event import EventFake
@@ -99,6 +101,9 @@ class TestClient:
         self._cookie_expiries: dict[tuple[str, str, str], datetime] = {}
         self._http: httpx.AsyncClient | None = None
         self._stack: AsyncExitStack | None = None
+        self._session_sink_var: contextvars.ContextVar[dict[str, Any] | None] = (
+            contextvars.ContextVar("karu_test_session_sink", default=None)
+        )
 
     @property
     def app(self) -> App:
@@ -174,7 +179,14 @@ class TestClient:
     async def __aenter__(self) -> Self:
         stack = AsyncExitStack()
         await stack.enter_async_context(self._app)
-        transport = httpx.ASGITransport(app=self._app)
+
+        async def _capture_asgi(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
+            sink = self._session_sink_var.get()
+            if sink is not None and scope.get("type") == "http":
+                scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
+            await self._app(scope, receive, send)
+
+        transport = httpx.ASGITransport(app=_capture_asgi)
         http_client = httpx.AsyncClient(
             transport=transport,
             base_url=self._base_url,
@@ -220,9 +232,16 @@ class TestClient:
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         client = self._require_http()
         self._prune_expired_cookies()
-        response = await client.request(method, url, **kwargs)
+        sink: dict[str, Any] = {}
+        token = self._session_sink_var.set(sink)
+        try:
+            response = await client.request(method, url, **kwargs)
+        finally:
+            self._session_sink_var.reset(token)
         self._record_cookie_expiries(response)
-        return TestResponse(response)
+        raw_session = sink.get("data")
+        session_data = raw_session if isinstance(raw_session, Mapping) else None
+        return TestResponse(response, session_data=session_data)
 
     async def get(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("GET", url, **kwargs)

@@ -29,6 +29,7 @@ from karu.web.response import (
     text,
 )
 from karu.web.send import ASGISend
+from karu.web.static import public_asset_handler
 
 __all__ = [
     "FORWARDED_HEADERS",
@@ -61,6 +62,7 @@ __all__ = [
     "json_stream",
     "no_content",
     "parse_proxies",
+    "public_asset_handler",
     "redirect",
     "redirect_route",
     "render_error",

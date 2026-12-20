@@ -2,78 +2,22 @@
 
 from __future__ import annotations
 
-import mimetypes
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from types import MappingProxyType
 
-from karu.web import Request, Response, file, text
-
-__all__ = ["build_asset_handler"]
-
-_MIME_TYPES: Mapping[str, str] = MappingProxyType(
-    {
-        ".css": "text/css; charset=utf-8",
-        ".js": "text/javascript; charset=utf-8",
-        ".mjs": "text/javascript; charset=utf-8",
-        ".json": "application/json",
-        ".map": "application/json",
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".gif": "image/gif",
-        ".webp": "image/webp",
-        ".avif": "image/avif",
-        ".ico": "image/x-icon",
-        ".svg": "image/svg+xml",
-        ".woff": "font/woff",
-        ".woff2": "font/woff2",
-        ".ttf": "font/ttf",
-        ".otf": "font/otf",
-    }
+from karu.web import Request, Response, text
+from karu.web.static import (
+    _MIME_TYPES,
+    _UNSANDBOXED_EXTS,
+    _safe_static_path,
+    _serve_static_file,
 )
 
-_UNSANDBOXED_EXTS: frozenset[str] = frozenset(
-    {
-        ".css",
-        ".js",
-        ".mjs",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".avif",
-        ".ico",
-        ".woff",
-        ".woff2",
-        ".ttf",
-        ".otf",
-    }
-)
+__all__ = ["_MIME_TYPES", "_UNSANDBOXED_EXTS", "build_asset_handler"]
 
 
 def _safe_build_path(build_root: Path, rel_path: str) -> Path | None:
-    if (
-        not rel_path
-        or "\x00" in rel_path
-        or "\r" in rel_path
-        or "\n" in rel_path
-        or "\\" in rel_path
-        or rel_path.startswith("/")
-    ):
-        return None
-    parts = rel_path.split("/")
-    if any(not part or part in {".", ".."} for part in parts):
-        return None
-    try:
-        base = build_root.resolve()
-        candidate = (base / "/".join(parts)).resolve()
-    except (OSError, ValueError):
-        return None
-    if not candidate.is_relative_to(base) or not candidate.is_file():
-        return None
-    return candidate
+    return _safe_static_path(build_root, rel_path, allow_prefixes=None, block_dotfiles=False)
 
 
 def build_asset_handler(
@@ -96,18 +40,6 @@ def build_asset_handler(
         target = _safe_build_path(build_root, r.path_value("path"))
         if target is None:
             return text("Not Found", status=404)
-        ext = target.suffix.lower()
-        media_type = (
-            _MIME_TYPES.get(ext)
-            or mimetypes.guess_type(target.name)[0]
-            or "application/octet-stream"
-        )
-        headers = {
-            "Cache-Control": "public, max-age=31536000, immutable",
-            "X-Content-Type-Options": "nosniff",
-        }
-        if ext not in _UNSANDBOXED_EXTS:
-            headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
-        return file(target, media_type=media_type, headers=headers)
+        return _serve_static_file(target, cache_control="public, max-age=31536000, immutable")
 
     return _serve_build_asset

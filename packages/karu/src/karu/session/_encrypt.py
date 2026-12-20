@@ -1,0 +1,90 @@
+"""EncryptCookies middleware: decrypt inbound and encrypt outbound cookies with name-bound AAD."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from karu._internal.hostpattern import matches_wildcard
+from karu._internal.protocols import EncrypterProtocol
+from karu._internal.scope import current_unit
+from karu.cookie import Cookie
+from karu.cookie import decrypt as decrypt_cookie
+from karu.cookie import encrypt as encrypt_cookie
+from karu.middleware.base import Next
+from karu.web.request import Request
+from karu.web.response import Response
+
+__all__ = ["EncryptCookies"]
+
+_DECRYPTED_COOKIES_KEY = "karu.decrypted_cookies"
+_PRE_ENCRYPTED_COOKIES_KEY = "karu.pre_encrypted_cookies"
+
+
+def _matches_any(value: str, patterns: Sequence[str]) -> bool:
+    return any(matches_wildcard(value, pattern) for pattern in patterns)
+
+
+def _resolve_encrypter(explicit: EncrypterProtocol | None, r: Request) -> EncrypterProtocol | None:
+    if explicit is not None:
+        return explicit
+    enc = getattr(r.app, "encrypter", None) if r.app is not None else None
+    return enc if isinstance(enc, EncrypterProtocol) else None
+
+
+class EncryptCookies:
+    """Decrypt incoming cookies and encrypt outgoing Set-Cookie headers with cookie-name AAD."""
+
+    def __init__(
+        self,
+        *,
+        except_: Sequence[str] = (),
+        encrypter: EncrypterProtocol | None = None,
+    ) -> None:
+        self._except: tuple[str, ...] = tuple(except_)
+        self._encrypter = encrypter
+
+    async def handle(self, r: Request, next: Next) -> Response:
+        encrypter = _resolve_encrypter(self._encrypter, r)
+        if encrypter is None:
+            raise RuntimeError(
+                "EncryptCookies requires an active Encrypter (set APP_KEY or pass encrypter=)."
+            )
+
+        decrypted: dict[str, str] = {}
+        decrypted_names: set[str] = set()
+        for name, raw in r.cookies.items():
+            if _matches_any(name, self._except):
+                decrypted[name] = raw
+                continue
+            try:
+                decrypted[name] = decrypt_cookie(name, raw, encrypter)
+                decrypted_names.add(name)
+            except Exception:  # noqa: S112 - drop tampered or AAD-mismatched cookies silently
+                continue
+        r.replace_cookies(decrypted)
+
+        unit = current_unit()
+        if unit is not None:
+            unit.set_extra(_DECRYPTED_COOKIES_KEY, frozenset(decrypted_names))
+
+        resp = await next(r)
+
+        pre_encrypted: frozenset[str] = frozenset()
+        if unit is not None:
+            raw_pre = unit.get_extra(_PRE_ENCRYPTED_COOKIES_KEY)
+            if isinstance(raw_pre, frozenset):
+                pre_encrypted = raw_pre
+
+        if not resp.cookies:
+            return resp
+        updated_cookies: list[Cookie] = []
+        for item in resp.cookies:
+            if (
+                _matches_any(item.name, self._except)
+                or item.name in pre_encrypted
+                or (item.max_age == 0 and item.value == "")
+            ):
+                updated_cookies.append(item)
+            else:
+                updated_cookies.append(encrypt_cookie(item, encrypter))
+        return resp._clone(cookies=updated_cookies)

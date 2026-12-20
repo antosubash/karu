@@ -1,0 +1,81 @@
+"""Live-service test helpers: skip (with a clear reason) when Redis/Postgres is unreachable."""
+
+from __future__ import annotations
+
+import errno
+import os
+import socket
+from urllib.parse import urlsplit
+
+__all__ = [
+    "POSTGRES_URL_ENV",
+    "REDIS_URL_ENV",
+    "is_connection_refused",
+    "require_postgres",
+    "require_redis",
+    "require_service",
+    "service_reachable",
+]
+
+REDIS_URL_ENV = "KARU_TEST_REDIS_URL"
+POSTGRES_URL_ENV = "KARU_TEST_POSTGRES_URL"
+
+_DEFAULT_PORTS = {"redis": 6379, "rediss": 6379, "postgresql": 5432, "postgres": 5432}
+_REFUSED_MARKERS = ("connection refused", "connect call failed", "errno 111", "could not connect")
+
+
+def service_reachable(url: str, *, timeout: float = 1.0) -> bool:
+    """Return True if a TCP connection to the URL's host:port succeeds within ``timeout``."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.split("+", 1)[0]
+    port = parts.port or _DEFAULT_PORTS.get(scheme)
+    if port is None:
+        return True  # unknown scheme: cannot probe, let the test decide
+    try:
+        with socket.create_connection((parts.hostname or "127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def require_service(name: str, env_var: str, default: str | None = None) -> str:
+    """Return the live-service URL from ``env_var`` (or ``default``); ``pytest.skip`` otherwise."""
+    import pytest
+
+    url = os.environ.get(env_var) or default
+    if not url:
+        pytest.skip(f"{name} test skipped: set {env_var} to a reachable {name} URL.")
+    if not service_reachable(url):
+        pytest.skip(f"{name} unreachable at {url!r}: start it or point {env_var} at a live one.")
+    return url
+
+
+def require_redis(default: str | None = None) -> str:
+    """Return ``$KARU_TEST_REDIS_URL`` or skip the test if unset/unreachable."""
+    return require_service("Redis", REDIS_URL_ENV, default)
+
+
+def require_postgres(default: str | None = None) -> str:
+    """Return ``$KARU_TEST_POSTGRES_URL`` or skip the test if unset/unreachable."""
+    return require_service("Postgres", POSTGRES_URL_ENV, default)
+
+
+def is_connection_refused(exc: BaseException | None) -> bool:
+    """True if ``exc`` (or anything in its cause/context chain) is a refused connection."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ConnectionRefusedError) or (
+            isinstance(exc, OSError) and exc.errno == errno.ECONNREFUSED
+        ):
+            return True
+        text = str(exc).lower()
+        if any(marker in text for marker in _REFUSED_MARKERS) and type(exc).__name__ in {
+            "OperationalError",
+            "ConnectionError",
+            "DBError",
+            "ConnectionLostError",
+        }:
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False

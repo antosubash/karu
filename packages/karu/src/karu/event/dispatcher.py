@@ -66,6 +66,11 @@ async def _invoke_handler(handler: Listener, event: Any) -> None:
         await result
 
 
+async def _await_if(result: Any) -> None:
+    if inspect.isawaitable(result):
+        await result
+
+
 class Dispatcher:
     """Per-app event dispatcher backed by an instance-scoped ContextVar mute stack.
 
@@ -189,7 +194,7 @@ class Dispatcher:
                 def _run(_h: Listener = reg.handler, _e: Any = event) -> Awaitable[Any] | Any:
                     return _h(_e)
 
-                schedule_after_commit(_run)
+                await _await_if(schedule_after_commit(_run))
             else:
                 await _invoke_handler(reg.handler, event)
 
@@ -210,7 +215,7 @@ class Dispatcher:
             ) -> Awaitable[Any] | Any:
                 return _q(_r, _e)
 
-            schedule_after_commit(_enqueue)
+            await _await_if(schedule_after_commit(_enqueue))
             return
         result = q_dispatch(reg, event)
         if inspect.isawaitable(result):

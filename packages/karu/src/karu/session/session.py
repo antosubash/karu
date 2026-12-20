@@ -11,6 +11,7 @@ from karu._internal.errors import CSRFTokenMismatchError, KaruError
 from karu._internal.scope import current_unit
 
 __all__ = [
+    "SESSION_ACT_AS_SCOPE_KEY",
     "SESSION_SCOPE_KEY",
     "SESSION_SNAPSHOT_SCOPE_KEY",
     "CSRFTokenMismatchError",
@@ -23,6 +24,7 @@ __all__ = [
 
 SESSION_SCOPE_KEY = "karu.session"
 SESSION_SNAPSHOT_SCOPE_KEY = "_karu_session_snapshot"
+SESSION_ACT_AS_SCOPE_KEY = "karu.testing.acting_as"
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _FLASH_KEY = "_flash"
 _TOKEN_KEY = "_token"  # noqa: S105

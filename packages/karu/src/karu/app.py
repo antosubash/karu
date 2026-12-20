@@ -268,8 +268,8 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         self._background.spawn(fn)
 
     async def wait_background(self, timeout: float | None = None) -> bool:
-        """Await pending background tasks registered on this App."""
-        return await self._background.wait(timeout=timeout)
+        """Await pending background tasks and ``cache.flexible()`` refreshes on this App."""
+        return await self._background.wait_all(self._cache, timeout=timeout)
 
     async def close(self) -> None:
         """Drain background tasks and release application resources."""

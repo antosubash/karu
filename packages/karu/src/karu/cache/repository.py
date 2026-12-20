@@ -224,6 +224,18 @@ class Repository:
     async def force_release_lock(self, name: str) -> None:
         await self._store.force_release_lock(name)
 
+    @property
+    def refresh_pending(self) -> int:
+        """Number of in-flight ``flexible()`` background refreshes."""
+        return len(self._refresh_tasks)
+
+    async def wait_refresh(self, timeout: float | None = None) -> bool:
+        """Await in-flight ``flexible()`` background refreshes (True if all finished)."""
+        if not self._refresh_tasks:
+            return True
+        _done, pending = await asyncio.wait(set(self._refresh_tasks), timeout=timeout)
+        return not pending
+
     async def close(self, timeout: float = 5.0) -> None:
         if not self._refresh_tasks:
             return

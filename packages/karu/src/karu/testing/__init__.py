@@ -9,11 +9,14 @@ from karu.testing.mail import MailFake
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
+from karu.testing.services import require_postgres, require_redis, service_reachable
 from karu.testing.storage import StorageFake
+from karu.testing.two_apps import AppPair, two_apps
 from karu.testing.web import TestResponse
 
 __all__ = [
     "ASGIResult",
+    "AppPair",
     "CommandResult",
     "CommandTester",
     "EventFake",
@@ -28,6 +31,10 @@ __all__ = [
     "call_asgi",
     "fake_file",
     "fake_image",
+    "require_postgres",
+    "require_redis",
     "run_lifespan",
     "seed_once",
+    "service_reachable",
+    "two_apps",
 ]

@@ -174,8 +174,10 @@ class QueueManager:
         self, fn: Callable[[], Awaitable[Any] | Any], *, use_after_commit: bool
     ) -> Any:
         if use_after_commit and current_tx() is not None:
-            schedule_after_commit(fn)
-            return None
+            res = schedule_after_commit(fn)
+            if inspect.isawaitable(res):
+                return await res
+            return res
         res = fn()
         if inspect.isawaitable(res):
             return await res

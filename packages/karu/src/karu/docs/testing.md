@@ -25,9 +25,10 @@ async def test_health() -> None:
 
 `TestClient` helpers:
 
-- HTTP: `request`, `get`, `post`, `post_json` (accepts positional `data` or `json=`; `None` encodes JSON `null`, omitted body sends `{}`), `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)`.
-- Lifecycle & time: `travel(delta_or_dt)`, `freeze_time(dt=None)`, `wait_background(timeout=None)`, `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
+- HTTP: `request`, `get`, `post`, `post_json` (accepts positional `data` or `json=`; `None` encodes JSON `null`, omitted body sends `{}`), `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)` (returns a `PrecognitionClient` with `request`, `post`, `post_json`, `put`, `patch`, `delete`).
+- Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
+- Request modes: `acting_as(user)` and `without_csrf()` (see below).
 - Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `lottery(sequence)`.
 
 `TestResponse` assertions:
@@ -36,7 +37,7 @@ async def test_health() -> None:
 - Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json`, `assert_json_path`, `assert_json_count`.
 - Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors`, `assert_session_has`, **`assert_inertia(component=None)`**.
 
-> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. `TestClient` has no `APP_KEY` configured by default — pass `env={"APP_KEY": generate_key()}` when testing encrypted cookies, sessions, or signed URLs. Use `client.set_cookie(name, value, *, domain="", path="/")` and `client.clear_cookies()` to manage the client cookie jar (or pass per-request `cookies={...}`). There is no built-in `acting_as()` helper in `v0.1.0`; use a small `login()` helper in `tests/conftest.py` (CSRF fetch + `POST /login`) for authenticated feature tests.
+> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. `TestClient` has no `APP_KEY` configured by default — pass `env={"APP_KEY": generate_key()}` when testing encrypted cookies, sessions, or signed URLs. Use `client.set_cookie(name, value, *, domain="", path="/")` and `client.clear_cookies()` to manage the client cookie jar (or pass per-request `cookies={...}`).
 >
 > **HTML / SSR assertions with `TestClient`:** `httpx` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >
@@ -44,11 +45,26 @@ async def test_health() -> None:
 >
 > **Session snapshots:** For requests that run through `StartSession`, `TestClient` automatically attaches the persisted session snapshot to `TestResponse`, so `resp.assert_session_has(...)` and `resp.assert_validation_errors(...)` work directly on both redirect and non-redirect responses.
 
+## `acting_as()` and `without_csrf()`
+
+```python
+async with TestClient(app) as client:
+    with client.acting_as(user):  # Authenticatable, a raw user id, or None to clear
+        (await client.get("/dashboard")).assert_ok()
+    with client.without_csrf():  # skip ValidateCSRFToken inside the block only
+        (await client.post("/submit", json={})).assert_ok()
+```
+
+- `acting_as(user)` seeds `session.user_id` for each request in `StartSession`, so your real guard (`Authenticate(guard)`, `SessionGuard.authenticate_request`) resolves the user with no login round trip. It needs `StartSession` in the route's middleware stack, is applied immediately (call `acting_as(None)` to clear) and also works as a context manager that restores the previous identity. The identity is never persisted to the session store, so clearing it logs the client out again. Objects without `auth_id()` raise `TypeError`.
+- `without_csrf()` skips `ValidateCSRFToken` only while active (context manager; applied immediately). CSRF stays enforced by default so security tests remain honest. Both modes travel as ASGI scope flags set only by `TestClient`; a real server never sets them.
+
 ## `RefreshDatabase`
 
 Use `async with client.refresh_database(seed=False, statement_savepoints=True):` or `RefreshDatabase(app_or_db, ...)`. On first entry it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit.
 
-> **Queues with `after_commit=True`:** Jobs decorated with `@job(after_commit=True)` (the default) defer enqueueing until the enclosing transaction commits. Inside `RefreshDatabase`, the outer transaction rolls back rather than committing, so `dispatch()`, `chain().dispatch()`, and `batch().dispatch()` return `None` (or a placeholder batch) unless you pass `after_commit=False`.
+> **`after_commit` callbacks, listeners and queues:** While *only* the `RefreshDatabase` test transaction is open, `after_commit` work (`after_commit=True` listeners, `@job(after_commit=True)` dispatches, `karu.after_commit(fn)`) runs immediately, exactly as in production with no open transaction (Laravel behaves the same). Callbacks registered inside a nested application transaction (`async with db.transaction():`) still defer until that outermost *application* transaction commits and are discarded on rollback.
+
+> **SQLite `:memory:`:** `sqlite+aiosqlite:///:memory:` uses one shared connection handed to one checkout at a time, so concurrent requests queue instead of failing with "cannot start a transaction within a transaction". A task that holds the connection (an open transaction) and opens a second, independent checkout will wait for `pool_timeout` (30 s) and then fail; reuse the active transaction instead.
 
 ## All 6 Built-In Fakes
 
@@ -59,7 +75,7 @@ Use `async with client.refresh_database(seed=False, statement_savepoints=True):`
 | `StorageFake` | `fake = client.fake_disk(name="local")` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
 | `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
-| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to` |
+| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued` (class, predicate, or no argument), `assert_queued_times(cls, n)` / `assert_queued_times(n)`, `assert_not_queued`, `assert_nothing_queued`, `assert_sent_to` |
 
 `fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, and `fake_mail()` are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
@@ -71,3 +87,20 @@ Reusable backend-agnostic contract suites verify driver and fake parity across S
 - Schema & migrations: `contract_schema_and_migrations`, `contract_postgres_concurrent_index`.
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`.
 - Storage: `contract_disk_operations`.
+
+## Live-service tests and multi-node harness
+
+- **Skip, don't fail:** `karu.testing.require_redis()` / `require_postgres()` return `$KARU_TEST_REDIS_URL` / `$KARU_TEST_POSTGRES_URL` (or `pytest.skip` with a reason naming the variable when it is unset or the port is unreachable); `service_reachable(url)` is the underlying TCP probe. The framework's own `tests/conftest.py` also converts "connection refused" failures to live services into skips, so a clone without Redis/Postgres runs green.
+- **`two_apps(options=None, *, env=None, redis_url=None, db_url=None)`** boots two independent `App`/`TestClient` nodes (`AppPair`, unpackable as `a, b`) that share Redis (`redis_url` also selects `CACHE_DRIVER=redis`) and/or a database. Use it for cross-process behaviour: queues, locks, rate limits, caches, broadcasting.
+
+```python
+from karu.testing import require_redis, two_apps
+from karu.testing.contracts import contract_cross_node_shared_state
+
+
+async def test_nodes_share_state() -> None:
+    async with two_apps(Options(), redis_url=require_redis()) as (a, b):
+        await contract_cross_node_shared_state(a, b)  # cache, atomic increment, locks, rate limits
+```
+
+`contract_cross_node_shared_state(node_a, node_b)` lives in `karu.testing.contracts`; `:memory:` SQLite and `CACHE_DRIVER=memory` are private per node, so the contract fails against them by design.

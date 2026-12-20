@@ -23,6 +23,7 @@ class EventListCommand:
 
     name = "event:list"
     description = "List all registered event listeners."
+    usage = "event:list"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

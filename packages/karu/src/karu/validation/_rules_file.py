@@ -70,6 +70,8 @@ class FileRule:
             data, filename = await _read_upload(value)
         except TypeError:
             return [self._message or f"The {ctx.field_path} must be a valid file."]
+        if not isinstance(value, (bytes, bytearray)) and filename == "" and not data:
+            return []
         errors: list[str] = []
         if self._max_bytes is not None and len(data) > self._max_bytes:
             errors.append(

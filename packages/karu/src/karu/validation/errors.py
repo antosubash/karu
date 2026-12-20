@@ -22,6 +22,8 @@ __all__ = [
 
 DEFAULT_DONT_FLASH: frozenset[str] = frozenset(
     {
+        "_method",
+        "_token",
         "password",
         "password_confirmation",
         "current_password",

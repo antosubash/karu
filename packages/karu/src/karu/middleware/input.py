@@ -11,7 +11,13 @@ from karu.web.request import Request
 from karu.web.response import Response
 
 DEFAULT_TRIM_EXCEPT: frozenset[str] = frozenset(
-    {"password", "password_confirmation", "current_password"}
+    {
+        "password",
+        "password_confirmation",
+        "current_password",
+        "new_password",
+        "new_password_confirmation",
+    }
 )
 
 __all__ = ["DEFAULT_TRIM_EXCEPT", "ConvertEmptyStrings", "TrimStrings"]

@@ -110,12 +110,15 @@ class InfoCommand:
         if c.app is None:
             return 0
         cfg = c.app.config
+        entries = c.app.route_entries()
+        health = getattr(getattr(getattr(c.app, "options", None), "routes", None), "health", None)
+        routes_label = f"{len(entries)} (+1 {health})" if health else str(len(entries))
         rows = [
             ("App Name", str(cfg.app.name)),
             ("Environment", str(cfg.app.env)),
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
-            ("Routes", str(len(c.app.route_entries()))),
+            ("Routes", routes_label),
         ]
         c.table(("Setting", "Value"), rows, title="Application Info")
         return 0

@@ -63,6 +63,7 @@ class VendorPublishCommand:
 
     name = "vendor:publish"
     description = "Publish package views and vendor assets to the application."
+    usage = "vendor:publish [--namespace=<ns>] [--force]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

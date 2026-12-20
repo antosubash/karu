@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from karu._internal.json import decode_json
+from karu._internal.json import UNSET, Sometimes, decode_json
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
     call_hook,
@@ -42,6 +42,23 @@ def can_use_raw_json_fast_path(r: Any, raw_bytes: bytes) -> bool:
     if not transforms:
         return True
     return not any(token in raw_bytes for token in (b'""', b'" ', b' "', b"\\t", b"\\n", b"\\r"))
+
+
+def _merge_validated_defaults(raw: Mapping[str, Any], validated: Any) -> Mapping[str, Any]:
+    """Fill omitted top-level keys in raw from Phase 1 validated defaults (skipping UNSET)."""
+    defaults = to_plain_mapping(validated, None)
+    if not defaults:
+        return raw
+    merged = dict(raw)
+    changed = False
+    for key, val in defaults.items():
+        if key in merged:
+            continue
+        if val is UNSET or (isinstance(val, Sometimes) and not val.is_set):
+            continue
+        merged[key] = val
+        changed = True
+    return merged if changed else raw
 
 
 async def _run_phase_2(
@@ -114,9 +131,11 @@ async def validate[T](
     all_rules.extend(inline_rules)
 
     if all_rules:
+        rules_data = mapping_for_rules
         if not mapping_for_rules:
             if validated is not None:
-                mapping_for_rules = to_plain_mapping(validated, None)
+                rules_data = to_plain_mapping(validated, None)
+                mapping_for_rules = rules_data
             elif isinstance(data, (bytes, bytearray, str)):
                 try:
                     raw_payload: bytes | str = bytes(data) if isinstance(data, bytearray) else data
@@ -125,6 +144,9 @@ async def validate[T](
                     decoded = None
                 if isinstance(decoded, Mapping):
                     mapping_for_rules = decoded
+                    rules_data = decoded
+        elif validated is not None:
+            rules_data = _merge_validated_defaults(mapping_for_rules, validated)
         resolved_app = app if app is not None else getattr(request, "app", None)
         resolved_user = user
         if resolved_user is None and request is not None:
@@ -136,11 +158,11 @@ async def validate[T](
             db=db if db is not None else getattr(resolved_app, "db", None),
             hasher=hasher if hasher is not None else getattr(resolved_app, "hasher", None),
             user=resolved_user,
-            data=mapping_for_rules,
+            data=rules_data,
         )
         await _run_phase_2(
             all_rules,
-            mapping_for_rules,
+            rules_data,
             failed_paths,
             errors,
             ctx_base=ctx,

@@ -44,6 +44,12 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "# SESSION_DRIVER=file\n"
         "# SESSION_FILES_PATH=storage/sessions\n"
         "SESSION_SECURE_COOKIE=false\n"
+        "# MAIL_MAILER=log\n"
+        "# MAIL_HOST=127.0.0.1\n"
+        "# MAIL_PORT=587\n"
+        "# MAIL_START_TLS=false  # local Mailpit/SMTP catchers (default: true)\n"
+        "# MAIL_FROM_ADDRESS=noreply@example.com\n"
+        "# MAIL_FROM_NAME={{app_name}}\n"
     ),
     ".gitignore": (
         ".env\n"
@@ -171,7 +177,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "        home.assert_ok()\n"
         '        home.assert_see("Welcome to {{app_name}}")\n'
         "        home.assert_see('name=\"_token\"')\n"
-        "        home.assert_dont_see('value=\"\"')\n"
+        '        home.assert_dont_see(\'name="_token" value=""\')\n'
         '        css = await client.get("/static/css/app.css")\n'
         "        css.assert_ok()\n"
         '        assert "text/css" in css.headers.get("content-type", "")\n'

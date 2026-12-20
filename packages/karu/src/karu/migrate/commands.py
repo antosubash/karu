@@ -140,7 +140,7 @@ class MigrateStatusCommand:
             ("Migration", "Status", "Batch", "Ran At"),
             rows,
             title="Migration Status",
-            no_wrap_columns=("Migration", "Ran At"),
+            no_wrap_columns=("Status", "Batch"),
         )
         return 0
 
@@ -177,6 +177,7 @@ class MakeMigrationCommand:
             encoding="utf-8",
         )
         c.info(f"Created migration: {path}")
+        c.info("Register it by importing MIGRATION and adding it to Options(migrations=(...)).")
         return 0
 
 

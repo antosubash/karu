@@ -46,7 +46,8 @@ async def show(r: Request) -> Response:
 async def store(r: Request) -> Response:
     """Create a new note row via JSON API and return it."""
     payload = await r.json()
-    title = str(payload.get("title", "")).strip()
+    raw_title = payload.get("title")
+    title = str(raw_title).strip() if raw_title is not None else ""
     if not title:
         return json_response({"error": "title is required"}, status=422)
     note = await model.create(Note, {"title": title, "body": payload.get("body")})

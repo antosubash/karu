@@ -54,6 +54,7 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
         assert made.id is None and made.title == "Unsaved"
         await NoteSeeder.run(client.app.db)
 
+        (await client.post("/api/notes", json={"title": ""})).assert_status(422)
         created = await client.post("/api/notes", json={"title": "Hello", "body": "World"})
         created.assert_status(201)
         created_data = created.json()
@@ -117,6 +118,15 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
                 json={"name": "Ada", "email": "ada@example.com", "password": "secret-password-1"},
             )
         ).assert_status(403)
+
+        # Empty strings coerced to None must return 422 instead of registering "None".
+        (
+            await client.post(
+                "/api/auth/register",
+                headers={"X-CSRF-TOKEN": csrf_token},
+                json={"name": "", "email": "", "password": ""},
+            )
+        ).assert_status(422)
 
         # Register with CSRF token succeeds and logs in.
         reg = await client.post(

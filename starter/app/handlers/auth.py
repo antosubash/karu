@@ -84,12 +84,17 @@ async def csrf(r: Request) -> Response:
     return json_response({"csrf_token": r.session.token()})
 
 
+def _str_field(payload: dict[str, Any], key: str) -> str:
+    val = payload.get(key)
+    return str(val) if val is not None else ""
+
+
 async def register(r: Request) -> Response:
     """Create a new user account, hash its password, and start an authenticated session."""
     payload = await r.json()
-    name = str(payload.get("name", "")).strip()
-    email = str(payload.get("email", "")).strip().lower()
-    password = str(payload.get("password", ""))
+    name = _str_field(payload, "name").strip()
+    email = _str_field(payload, "email").strip().lower()
+    password = _str_field(payload, "password")
     if not name or not email or not password:
         return json_response({"error": "name, email, and password are required"}, status=422)
     users = user_provider(r.app.db)
@@ -105,8 +110,8 @@ async def register(r: Request) -> Response:
 async def login(r: Request) -> Response:
     """Authenticate an existing user with throttled constant-time password verification."""
     payload = await r.json()
-    email = str(payload.get("email", "")).strip().lower()
-    password = str(payload.get("password", ""))
+    email = _str_field(payload, "email").strip().lower()
+    password = _str_field(payload, "password")
     remember = bool(payload.get("remember", False))
     account = await guard(r).attempt_throttled(r, email, password, remember=remember)
     if account is None:

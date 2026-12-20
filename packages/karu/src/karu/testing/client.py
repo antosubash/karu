@@ -19,9 +19,11 @@ from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
 from karu.testing._cookies import (
+    CookieKey,
     build_request_with_cookies,
     clear_matching_expiries,
-    parse_cookie_expiry,
+    parse_cookie_expiry_updates,
+    prune_expired_cookie_jar,
 )
 from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
 from karu.testing.command import CommandTester
@@ -69,7 +71,7 @@ class TestClient:
         self._clock = self._app.clock if isinstance(self._app.clock, FrozenClock) else FrozenClock()
         self._app.set_clock(self._clock)
         self._cookies = httpx.Cookies()
-        self._cookie_expiries: dict[tuple[str, str, str], datetime] = {}
+        self._cookie_expiries: dict[CookieKey, datetime] = {}
         self._http: httpx.AsyncClient | None = None
         self._stack: AsyncExitStack | None = None
         self._session_sink_var: contextvars.ContextVar[dict[str, Any] | None] = (
@@ -204,23 +206,23 @@ class TestClient:
         return self._http
 
     def _prune_expired_cookies(self) -> None:
-        now = self._clock.now()
-        expired_keys = [k for k, exp in self._cookie_expiries.items() if exp <= now]
-        jar = self._require_http().cookies.jar
-        for name, domain, path in expired_keys:
-            self._cookie_expiries.pop((name, domain, path), None)
-            for cookie in list(jar):
-                c_dom = (cookie.domain or "").strip().lower()
-                c_path = cookie.path or "/"
-                dom_matches = not domain or c_dom == domain or c_dom.endswith(f".{domain}")
-                if cookie.name == name and dom_matches and c_path == path:
-                    jar.clear(cookie.domain, cookie.path, cookie.name)
+        prune_expired_cookie_jar(
+            self._cookie_expiries, self._require_http().cookies.jar, self._clock.now()
+        )
 
     def _record_cookie_expiries(self, response: httpx.Response) -> None:
         now = self._clock.now()
-        for header_val in response.headers.get_list("set-cookie"):
-            for key, expires_at in parse_cookie_expiry(header_val, now):
-                self._cookie_expiries[key] = expires_at
+        for resp in (*response.history, response):
+            try:
+                req_url = resp.request.url
+            except RuntimeError:
+                req_url = httpx.URL(self._base_url)
+            for header_val in resp.headers.get_list("set-cookie"):
+                for key, expires_at in parse_cookie_expiry_updates(header_val, now, req_url):
+                    if expires_at is None:
+                        self._cookie_expiries.pop(key, None)
+                    else:
+                        self._cookie_expiries[key] = expires_at
 
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         client = self._require_http()

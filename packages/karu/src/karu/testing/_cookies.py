@@ -16,61 +16,122 @@ from karu.web.input import parse_cookies
 __all__ = [
     "build_request_with_cookies",
     "clear_matching_expiries",
+    "default_cookie_path",
     "normalize_cookie_key",
-    "parse_cookie_expiry",
+    "parse_cookie_expiry_updates",
+    "prune_expired_cookie_jar",
 ]
 
+type CookieKey = tuple[str, str, str, bool]
 
-def parse_cookie_expiry(
-    raw_header: str, now: datetime
-) -> list[tuple[tuple[str, str, str], datetime]]:
-    """Extract normalized (name, domain, path) -> expiry timestamps from a Set-Cookie header."""
-    parsed: list[tuple[tuple[str, str, str], datetime]] = []
+
+def default_cookie_path(url_path: str) -> str:
+    """Compute RFC 6265 §5.1.4 default-path from a request URL path."""
+    if not url_path or not url_path.startswith("/"):
+        return "/"
+    last_slash = url_path.rfind("/")
+    return url_path[:last_slash] if last_slash > 0 else "/"
+
+
+def normalize_cookie_key(
+    name: str,
+    domain: str = "",
+    path: str = "/",
+    *,
+    host_only: bool = False,
+) -> CookieKey:
+    """Normalize cookie identity to (name, lowercased domain, path, host_only)."""
+    norm_dom = domain.strip().lower().lstrip(".") if not host_only else domain.strip().lower()
+    return (name, norm_dom, path.strip() or "/", host_only)
+
+
+def parse_cookie_expiry_updates(
+    raw_header: str,
+    now: datetime,
+    request_url: httpx.URL,
+) -> list[tuple[CookieKey, datetime | None]]:
+    """Parse Set-Cookie expiry updates; None clears prior expiry for session replacements."""
+    updates: list[tuple[CookieKey, datetime | None]] = []
     jar = SimpleCookie()
     jar.load(raw_header)
+    req_host = (request_url.host or "").strip().lower()
+    def_path = default_cookie_path(request_url.path)
     for name, morsel in jar.items():
-        key = normalize_cookie_key(name, morsel["domain"], morsel["path"])
+        raw_dom = morsel["domain"].strip().lower()
+        host_only = not raw_dom
+        eff_dom = req_host if host_only else raw_dom.lstrip(".")
+        eff_path = morsel["path"].strip() or def_path
+        key = normalize_cookie_key(name, eff_dom, eff_path, host_only=host_only)
         max_age = morsel["max-age"].strip()
         expires = morsel["expires"].strip()
         if max_age:
             try:
-                parsed.append((key, now + timedelta(seconds=int(max_age))))
+                updates.append((key, now + timedelta(seconds=int(max_age))))
                 continue
             except ValueError:
                 pass
         if expires:
             try:
-                parsed.append((key, ensure_utc(parsedate_to_datetime(expires))))
-            except (TypeError, ValueError):
+                updates.append((key, ensure_utc(parsedate_to_datetime(expires))))
                 continue
-    return parsed
+            except (TypeError, ValueError):
+                pass
+        updates.append((key, None))
+    return updates
 
 
-def normalize_cookie_key(name: str, domain: str = "", path: str = "/") -> tuple[str, str, str]:
-    """Normalize cookie identity to (name, lowercased domain, path defaulting to '/')."""
-    return (name, domain.strip().lower(), path.strip() or "/")
+def _jar_domain_matches(jar_domain: str, target_domain: str, *, host_only: bool) -> bool:
+    c_dom = jar_domain.strip().lower()
+    c_bare = c_dom.lstrip(".")
+    if not target_domain:
+        return not c_dom
+    if host_only:
+        return c_bare == target_domain or (
+            target_domain == "localhost" and c_bare == "localhost.local"
+        )
+    return c_bare == target_domain or c_bare.endswith(f".{target_domain}")
 
 
 def clear_matching_expiries(
-    expiries: dict[tuple[str, str, str], datetime],
+    expiries: dict[CookieKey, datetime],
     name: str,
     domain: str,
     path: str,
 ) -> None:
     """Drop stale expiry records superseded by a manual set_cookie() call."""
-    _, norm_dom, norm_path = normalize_cookie_key(name, domain, path)
+    norm_dom = domain.strip().lower().lstrip(".")
+    norm_path = path.strip() or "/"
     for key in list(expiries):
-        exp_name, exp_dom, exp_path = key
+        exp_name, exp_dom, exp_path, exp_host_only = key
         if exp_name != name or exp_path != norm_path:
             continue
-        if (
-            not norm_dom
-            or not exp_dom
-            or exp_dom == norm_dom
-            or norm_dom.endswith(f".{exp_dom}")
-            or exp_dom.endswith(f".{norm_dom}")
-        ):
+        if not norm_dom:
+            if exp_dom in ("", "localhost", "localhost.local"):
+                expiries.pop(key, None)
+        elif exp_host_only:
+            if exp_dom == norm_dom:
+                expiries.pop(key, None)
+        elif exp_dom == norm_dom or exp_dom.endswith(f".{norm_dom}"):
             expiries.pop(key, None)
+
+
+def prune_expired_cookie_jar(
+    expiries: dict[CookieKey, datetime],
+    jar: Any,
+    now: datetime,
+) -> None:
+    """Remove cookies whose tracked expiry timestamp has passed."""
+    expired_keys = [k for k, exp in expiries.items() if exp <= now]
+    for name, domain, path, host_only in expired_keys:
+        expiries.pop((name, domain, path, host_only), None)
+        for cookie in list(jar):
+            c_path = cookie.path or "/"
+            if (
+                cookie.name == name
+                and c_path == path
+                and _jar_domain_matches(cookie.domain or "", domain, host_only=host_only)
+            ):
+                jar.clear(cookie.domain, cookie.path, cookie.name)
 
 
 def _split_cookie_pairs(raw_headers: list[str]) -> list[tuple[str, str]]:

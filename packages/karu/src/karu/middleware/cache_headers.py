@@ -41,6 +41,6 @@ class CacheHeaders:
                 digest = hashlib.sha256(resp.body).hexdigest()[:32]
                 etag_val = f'"{digest}"'
                 resp = resp.with_header("ETag", etag_val)
-            if if_none_match_hits(r.headers.get("if-none-match", ""), etag_val):
+            if if_none_match_hits(r.headers.getlist("if-none-match"), etag_val):
                 return build_not_modified_response(resp.headers, resp.cookies)
         return resp

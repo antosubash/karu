@@ -65,13 +65,7 @@ async def send_buffered(
         body_len=body_len,
         include_content_length=include_cl,
     )
-    await send(
-        {
-            "type": "http.response.start",
-            "status": resp.status,
-            "headers": raw_headers,
-        }
-    )
+    await send({"type": "http.response.start", "status": resp.status, "headers": raw_headers})
     await send({"type": "http.response.body", "body": body, "more_body": False})
     return resp.status
 
@@ -116,8 +110,14 @@ async def send_file(
         opened = await asyncio.to_thread(open_regular_file, file_path)
         if opened is not None:
             fh, st = opened
+            raw_ver = str(scope.get("asgi", {}).get("spec_version", "2.0")).split(".")[:2]
+            spec_ver = (
+                int(raw_ver[0]) if raw_ver and raw_ver[0].isdigit() else 2,
+                int(raw_ver[1]) if len(raw_ver) > 1 and raw_ver[1].isdigit() else 0,
+            )
             return await send_opened_file(
                 send,
+                receive,
                 send_buffered,
                 fh,
                 st,
@@ -126,6 +126,9 @@ async def send_file(
                 method=method,
                 req_headers=req_headers,
                 cookies=cookies,
+                spec_version=spec_ver,
+                watch_fn=_watch_disconnect,
+                cancel_fn=_cancel_task,
             )
 
     init_headers = {
@@ -153,19 +156,23 @@ async def _produce_stream(
             await queue.put(chunk)
 
 
-async def _watch_disconnect(
-    raw_receive: ASGIReceive,
-    disconnect_event: asyncio.Event,
-) -> None:
+async def _watch_disconnect(raw_receive: ASGIReceive, disconnect_event: asyncio.Event) -> None:
+    seen_body_end = False
     while not disconnect_event.is_set():
         try:
             msg = await raw_receive()
         except Exception:
             disconnect_event.set()
             return
-        if msg.get("type") == "http.disconnect":
+        msg_type = msg.get("type")
+        if msg_type == "http.disconnect":
             disconnect_event.set()
             return
+        if msg_type == "http.request" and not msg.get("more_body", False):
+            if seen_body_end:
+                return
+            seen_body_end = True
+        await asyncio.sleep(0)
 
 
 async def _cancel_task(task: asyncio.Task[Any]) -> None:
@@ -196,13 +203,7 @@ async def send_stream(
         body_len=None,
         include_content_length=False,
     )
-    await send(
-        {
-            "type": "http.response.start",
-            "status": resp.status,
-            "headers": raw_headers,
-        }
-    )
+    await send({"type": "http.response.start", "status": resp.status, "headers": raw_headers})
     if head_request:
         await send({"type": "http.response.body", "body": b"", "more_body": False})
         return resp.status, disconnect_event.is_set()

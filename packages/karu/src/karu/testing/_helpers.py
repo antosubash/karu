@@ -22,11 +22,13 @@ __all__ = [
 ]
 
 
-def redirect_location_matches(expected: str, actual: str | None, request_url: httpx.URL) -> bool:
+def redirect_location_matches(
+    expected: str, actual: str | None, request_url: httpx.URL | None
+) -> bool:
     """Match exact Location or same-origin absolute URL (preserving path, query, and fragment)."""
     if actual == expected:
         return True
-    if not actual or not expected.startswith("/"):
+    if not actual or request_url is None or not expected.startswith("/"):
         return False
     try:
         parts = urlsplit(actual)

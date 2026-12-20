@@ -7,10 +7,9 @@ import contextlib
 import hashlib
 import os
 import stat
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from email.utils import formatdate
 from mimetypes import guess_type
-from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import quote
 
@@ -18,6 +17,11 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import FileResponse
 
 from karu.cookie import Cookie
+from karu.web._file_ranges import (
+    build_range_error_headers,
+    if_range_allows_range,
+    parse_byte_ranges,
+)
 from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.response import Response
 
@@ -28,20 +32,33 @@ __all__ = ["open_regular_file", "send_opened_file"]
 
 
 def open_regular_file(path: os.PathLike[str] | str) -> tuple[BinaryIO, os.stat_result] | None:
-    """Open path once and return (handle, fstat) if it is a regular file, else None."""
+    """Open path non-blockingly once and return (handle, fstat) for regular files, else None."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
-        fh = Path(path).open("rb")  # noqa: SIM115
+        fd = os.open(path, flags)
     except FileNotFoundError:
         return None
     try:
-        st = os.fstat(fh.fileno())
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb"), st
     except BaseException:
-        fh.close()
+        with contextlib.suppress(OSError):
+            os.close(fd)
         raise
-    if not stat.S_ISREG(st.st_mode):
-        fh.close()
-        return None
-    return fh, st
+
+
+def _default_media_type(resp: Response, file_path: os.PathLike[str] | str) -> str:
+    media = (
+        resp.media_type
+        or guess_type(resp.filename or str(file_path))[0]
+        or "application/octet-stream"
+    )
+    if media.startswith("text/") and "charset=" not in media.lower():
+        media = f"{media}; charset=utf-8"
+    return media
 
 
 def _build_effective_headers(
@@ -50,8 +67,7 @@ def _build_effective_headers(
     st: os.stat_result,
 ) -> MutableHeaders:
     merged = resp.headers.mutablecopy()
-    media_type = resp.media_type or guess_type(resp.filename or str(file_path))[0]
-    merged.setdefault("content-type", media_type or "application/octet-stream")
+    merged.setdefault("content-type", _default_media_type(resp, file_path))
     merged.setdefault("accept-ranges", "bytes")
     if resp.filename is not None:
         encoded = quote(resp.filename)
@@ -77,56 +93,20 @@ def _raw_with_cookies(
     return raw
 
 
-def _if_range_allows_range(if_range: str, headers: MutableHeaders) -> bool:
-    if if_range.startswith("W/"):
-        return False
-    return if_range == headers.get("etag") or if_range == headers.get("last-modified")
-
-
-def _parse_byte_ranges(http_range: str, file_size: int) -> tuple[list[tuple[int, int]] | None, int]:
-    """Return (ranges, error_status): error_status is 0 when valid, else 400 or 416."""
-    if "=" not in http_range:
-        return None, 400
-    units, spec = http_range.split("=", 1)
-    if units.strip().lower() != "bytes":
-        return None, 400
-    if spec.count(",") + 1 > FileResponse.max_ranges:
-        return [], 0
-    ranges: list[tuple[int, int]] = []
-    for raw_part in spec.split(","):
-        part = raw_part.strip()
-        if not part or part == "-" or "-" not in part:
-            continue
-        start_s, end_s = (s.strip() for s in part.split("-", 1))
-        try:
-            start = int(start_s) if start_s else max(file_size - int(end_s), 0)
-            end = int(end_s) + 1 if start_s and end_s and int(end_s) < file_size else file_size
-        except ValueError:
-            continue
-        ranges.append((start, end))
-    if not ranges:
-        return None, 400
-    if any(not (0 <= s < file_size) for s, _ in ranges):
-        return None, 416
-    if any(s >= e for s, e in ranges):
-        return None, 400
-    if len(ranges) == 1:
-        return ranges, 0
-    ranges.sort()
-    merged: list[tuple[int, int]] = [ranges[0]]
-    for start, end in ranges[1:]:
-        last_s, last_e = merged[-1]
-        if start <= last_e:
-            merged[-1] = (last_s, max(last_e, end))
-        else:
-            merged.append((start, end))
-    return merged, 0
-
-
-async def _stream_span(fh: BinaryIO, send: _ASGISend, start: int, end: int, *, final: bool) -> None:
+async def _stream_span(
+    fh: BinaryIO,
+    send: _ASGISend,
+    start: int,
+    end: int,
+    *,
+    final: bool,
+    disconnect_event: asyncio.Event | None = None,
+) -> bool:
     await asyncio.to_thread(fh.seek, start)
     pos = start
     while pos < end:
+        if disconnect_event is not None and disconnect_event.is_set():
+            return True
         chunk = await asyncio.to_thread(fh.read, min(_CHUNK_SIZE, end - pos))
         if not chunk:
             raise RuntimeError("File is shorter than expected.")
@@ -134,10 +114,30 @@ async def _stream_span(fh: BinaryIO, send: _ASGISend, start: int, end: int, *, f
         await send(
             {"type": "http.response.body", "body": chunk, "more_body": not (final and pos >= end)}
         )
+    return False
+
+
+async def _send_body_with_disconnect(
+    receive: Any,
+    spec_version: tuple[int, int],
+    watch_fn: Callable[[Any, asyncio.Event], Coroutine[Any, Any, None]],
+    cancel_fn: Callable[[asyncio.Task[Any]], Awaitable[None]],
+    coro_fn: Callable[[asyncio.Event | None], Awaitable[Any]],
+) -> None:
+    if spec_version >= (2, 4):
+        await coro_fn(None)
+        return
+    disconnect_event = asyncio.Event()
+    watch_task = asyncio.create_task(watch_fn(receive, disconnect_event))
+    try:
+        await coro_fn(disconnect_event)
+    finally:
+        await cancel_fn(watch_task)
 
 
 async def send_opened_file(
     send: _ASGISend,
+    receive: Any,
     send_buffered_fn: Callable[..., Awaitable[int]],
     fh: BinaryIO,
     st: os.stat_result,
@@ -147,30 +147,43 @@ async def send_opened_file(
     method: str,
     req_headers: Headers,
     cookies: Sequence[Cookie],
+    spec_version: tuple[int, int],
+    watch_fn: Callable[[Any, asyncio.Event], Coroutine[Any, Any, None]],
+    cancel_fn: Callable[[asyncio.Task[Any]], Awaitable[None]],
 ) -> int:
     """Serve GET/HEAD 200/206/304/400/416 strictly from one opened file handle and fstat."""
     try:
         headers = _build_effective_headers(resp, file_path, st)
         etag_val = headers.get("etag", "")
-        if etag_val and if_none_match_hits(req_headers.get("if-none-match", ""), etag_val):
+        if etag_val and if_none_match_hits(req_headers.getlist("if-none-match"), etag_val):
             not_mod = build_not_modified_response(headers, cookies)
             return await send_buffered_fn(send, not_mod, head_request=(method == "HEAD"))
 
-        http_range = req_headers.get("range")
+        http_range = req_headers.get("range") if method == "GET" else None
         if_range = req_headers.get("if-range")
         ranges: list[tuple[int, int]] = []
         if http_range is not None and (
-            if_range is None or _if_range_allows_range(if_range, headers)
+            if_range is None or if_range_allows_range(if_range, headers)
         ):
-            parsed, err_status = _parse_byte_ranges(http_range, st.st_size)
+            parsed, err_status = parse_byte_ranges(http_range, st.st_size)
             if err_status == 400:
-                bad = Response(status=400, body=b"Malformed Range header", media_type="text/plain")
-                return await send_buffered_fn(send, bad, head_request=(method == "HEAD"))
+                bad = Response(
+                    status=400,
+                    headers=build_range_error_headers(resp),
+                    body=b"Malformed Range header",
+                    media_type="text/plain; charset=utf-8",
+                )
+                bad.cookies = list(cookies)
+                return await send_buffered_fn(send, bad, head_request=False)
             if err_status == 416:
                 unsat = Response(
-                    status=416, headers=MutableHeaders({"Content-Range": f"bytes */{st.st_size}"})
+                    status=416,
+                    headers=build_range_error_headers(
+                        resp, {"Content-Range": f"bytes */{st.st_size}"}
+                    ),
                 )
-                return await send_buffered_fn(send, unsat, head_request=(method == "HEAD"))
+                unsat.cookies = list(cookies)
+                return await send_buffered_fn(send, unsat, head_request=False)
             ranges = parsed or []
 
         if not ranges:
@@ -184,7 +197,13 @@ async def send_opened_file(
             if method == "HEAD" or st.st_size == 0:
                 await send({"type": "http.response.body", "body": b"", "more_body": False})
                 return 200
-            await _stream_span(fh, send, 0, st.st_size, final=True)
+            await _send_body_with_disconnect(
+                receive,
+                spec_version,
+                watch_fn,
+                cancel_fn,
+                lambda ev: _stream_span(fh, send, 0, st.st_size, final=True, disconnect_event=ev),
+            )
             return 200
 
         if len(ranges) == 1:
@@ -198,10 +217,13 @@ async def send_opened_file(
                     "headers": _raw_with_cookies(headers, cookies),
                 }
             )
-            if method == "HEAD":
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
-                return 206
-            await _stream_span(fh, send, start, end, final=True)
+            await _send_body_with_disconnect(
+                receive,
+                spec_version,
+                watch_fn,
+                cancel_fn,
+                lambda ev: _stream_span(fh, send, start, end, final=True, disconnect_event=ev),
+            )
             return 206
 
         boundary = hashlib.sha256(f"{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()[:16]
@@ -217,22 +239,26 @@ async def send_opened_file(
                 "headers": _raw_with_cookies(headers, cookies),
             }
         )
-        if method == "HEAD":
-            await send({"type": "http.response.body", "body": b"", "more_body": False})
-            return 206
-        for start, end in ranges:
+
+        async def _send_multi(ev: asyncio.Event | None) -> None:
+            for start, end in ranges:
+                if ev is not None and ev.is_set():
+                    return
+                await send(
+                    {"type": "http.response.body", "body": hdr_gen(start, end), "more_body": True}
+                )
+                if await _stream_span(fh, send, start, end, final=False, disconnect_event=ev):
+                    return
+                await send({"type": "http.response.body", "body": b"\r\n", "more_body": True})
             await send(
-                {"type": "http.response.body", "body": hdr_gen(start, end), "more_body": True}
+                {
+                    "type": "http.response.body",
+                    "body": f"--{boundary}--".encode("latin-1"),
+                    "more_body": False,
+                }
             )
-            await _stream_span(fh, send, start, end, final=False)
-            await send({"type": "http.response.body", "body": b"\r\n", "more_body": True})
-        await send(
-            {
-                "type": "http.response.body",
-                "body": f"--{boundary}--".encode("latin-1"),
-                "more_body": False,
-            }
-        )
+
+        await _send_body_with_disconnect(receive, spec_version, watch_fn, cancel_fn, _send_multi)
         return 206
     finally:
         with contextlib.suppress(OSError):

@@ -138,9 +138,13 @@ async def test_failover_redis_locks_fail_closed_and_clock_shared(tmp_path: Path)
 
 
 async def test_queue_worker_drains_finishers_before_chain_retry_and_fail() -> None:
+    import contextvars
+
+    from karu.queue import JobFailed, JobProcessed
+
     events: list[str] = []
 
-    @job(queue="default", tries=1)
+    @job(queue="default", tries=2)
     class JobA:
         def __init__(self, mode: str = "ok") -> None:
             self.mode = mode
@@ -149,13 +153,12 @@ async def test_queue_worker_drains_finishers_before_chain_retry_and_fail() -> No
             unit = current_unit()
             assert unit is not None and unit.finisher is not None
             unit.finisher.register(
-                lambda: events.append(f"finish:{self.mode}"),
-                __import__("contextvars").copy_context(),
+                lambda: events.append(f"finish:{self.mode}"), contextvars.copy_context()
             )
             events.append(f"handle:{self.mode}")
             if self.mode == "release":
                 raise JobReleasedError(delay=1.0)
-            if self.mode == "fail":
+            if self.mode in ("retry", "fail"):
                 raise RuntimeError("boom")
 
     @job(queue="default", tries=1)
@@ -163,24 +166,62 @@ async def test_queue_worker_drains_finishers_before_chain_retry_and_fail() -> No
         async def handle(self) -> None:
             events.append("handle:B")
 
+    class SpyDriver(MemoryDriver):
+        async def release(self, receipt_id: str, envelope: Any, delay: float = 0.0) -> None:
+            events.append("driver:release")
+            await super().release(receipt_id, envelope, delay=delay)
+
+        async def fail(
+            self,
+            receipt_id: str,
+            envelope: Any,
+            exc: BaseException,
+            *,
+            connection: str = "memory",
+        ) -> str:
+            events.append("driver:fail")
+            return await super().fail(receipt_id, envelope, exc, connection=connection)
+
     app_sync = App(Options(jobs=[JobA, JobB], env=Env({"QUEUE_DRIVER": "sync"})))
     await app_sync.queue.chain([JobA("ok"), JobB()]).dispatch()
     assert events == ["handle:ok", "finish:ok", "handle:B"]
 
-    events.clear()
-    app_mem = App(Options(jobs=[JobA, JobB], env=Env({"QUEUE_DRIVER": "memory"})))
-    drv = app_mem.queue.use("memory")
-    assert isinstance(drv, MemoryDriver)
-    await app_mem.queue.dispatch(JobA("release"))
-    receipt_rel, env_rel = cast(tuple[str, Any], await drv.pop(("default",)))
-    await execute_envelope(app_mem.queue, env_rel, driver=drv, receipt_id=receipt_rel)
-    assert events == ["handle:release", "finish:release"]
+    spy = SpyDriver()
+    app_mem = App(
+        Options(
+            jobs=[JobA, JobB],
+            env=Env({"QUEUE_DRIVER": "memory"}),
+            queue_connections={"memory": spy},
+        )
+    )
+    app_mem.events.listen(JobFailed, lambda _e: events.append("event:failed"))
+    app_mem.events.listen(JobProcessed, lambda _e: events.append("event:processed"))
+
+    for mode, expected in (
+        ("release", ["handle:release", "finish:release", "driver:release", "event:processed"]),
+        ("retry", ["handle:retry", "finish:retry", "driver:release", "event:processed"]),
+    ):
+        events.clear()
+        await app_mem.queue.dispatch(JobA(mode))
+        receipt, env = cast(tuple[str, Any], await spy.pop(("default",)))
+        await execute_envelope(app_mem.queue, env, driver=spy, receipt_id=receipt)
+        assert events == expected
 
     events.clear()
     await app_mem.queue.dispatch(JobA("fail"))
-    receipt_fail, env_fail = cast(tuple[str, Any], await drv.pop(("default",)))
-    await execute_envelope(app_mem.queue, env_fail, driver=drv, receipt_id=receipt_fail)
-    assert events == ["handle:fail", "finish:fail"]
+    receipt_fail, env_fail = cast(tuple[str, Any], await spy.pop(("default",)))
+    from dataclasses import replace
+
+    await execute_envelope(
+        app_mem.queue, replace(env_fail, attempts=2), driver=spy, receipt_id=receipt_fail
+    )
+    assert events == [
+        "handle:fail",
+        "finish:fail",
+        "driver:fail",
+        "event:failed",
+        "event:processed",
+    ]
 
 
 async def test_factory_custom_pk_relationships_keyless_rejection_and_writer_reload() -> None:
@@ -216,8 +257,16 @@ async def test_factory_custom_pk_relationships_keyless_rejection_and_writer_relo
 
         with pytest.raises(ValueError, match="keyless factory"):
             await log_f.has(price_f, foreign_key="currency_code").create(db=db)
+        assert await db.table("logs").count() == 0
         with pytest.raises(ValueError, match="keyless factory"):
             await price_f.for_parent(log_f, foreign_key="currency_code").create(db=db)
+
+        from_existing = await price_f.for_parent(
+            parent, foreign_key="currency_code", parent_pk="code"
+        ).create(db=db)
+        assert from_existing["currency_code"] == "EUR"
+        with pytest.raises(ValueError, match="missing primary key"):
+            await price_f.for_parent({"wrong": "X"}, foreign_key="currency_code").create(db=db)
     finally:
         await db.close()
 
@@ -418,6 +467,12 @@ async def test_inertia_preserves_default_and_named_bags_including_collision() ->
 async def test_redirect_matching_fragments_ports_and_requestless_response() -> None:
     raw_resp = httpx.Response(302, headers={"Location": "/standalone"})
     TestResponse(raw_resp).assert_redirect("/standalone")
+    with pytest.raises(AssertionError):
+        TestResponse(raw_resp).assert_redirect("/other")
+    with pytest.raises(AssertionError):
+        TestResponse(httpx.Response(302)).assert_redirect("/x")
+    with pytest.raises(AssertionError):
+        TestResponse(httpx.Response(302, headers={"Location": "http://a/x"})).assert_redirect("/x")
 
     def routes(r: Router) -> None:
         async def go_frag(_req: Request) -> Response:
@@ -512,3 +567,133 @@ async def test_scaffold_cd_quotes_spaces_and_quotes(tmp_path: Path) -> None:
         line.strip() for line in buf.getvalue().splitlines() if line.strip().startswith("cd ")
     )
     assert shlex.split(cd_line) == ["cd", str(parent / "demo_q")]
+
+
+async def test_pass2_file_send_ranges_head_fifo_conditional_and_charset(tmp_path: Path) -> None:
+    import asyncio
+
+    from starlette.datastructures import Headers as StarHeaders
+
+    from karu.cookie import Cookie
+    from karu.web.conditional import build_not_modified_response, if_none_match_hits
+
+    assert if_none_match_hits(['"other"', 'W/"a,b"'], '"a,b"')
+    assert not if_none_match_hits(['"a"'], '"a,b"')
+
+    meta_hdrs = httpx.Headers(
+        [
+            ("ETag", '"e1"'),
+            ("Content-Location", "/real.txt"),
+            ("Date", "Sun, 20 Dec 2026 12:00:00 GMT"),
+            ("Vary", "Accept-Encoding"),
+            ("Vary", "Accept-Language"),
+            ("Set-Cookie", "raw1=1; Path=/"),
+            ("Set-Cookie", "raw2=2; Path=/"),
+        ]
+    )
+    not_mod = build_not_modified_response(StarHeaders(raw=meta_hdrs.raw), [Cookie("struct", "3")])
+    assert not_mod.headers["content-location"] == "/real.txt"
+    assert not_mod.headers["date"] == "Sun, 20 Dec 2026 12:00:00 GMT"
+    assert not_mod.headers.getlist("vary") == ["Accept-Encoding", "Accept-Language"]
+    assert not_mod.headers.getlist("set-cookie") == ["raw1=1; Path=/", "raw2=2; Path=/"]
+    assert [c.name for c in not_mod.cookies] == ["struct"]
+
+    asset = tmp_path / "ten.txt"
+    asset.write_text("0123456789", encoding="utf-8")
+
+    def routes(r: Router) -> None:
+        async def serve(_req: Request) -> Response:
+            resp = file(asset, media_type="text/plain")
+            resp.headers["X-Req"] = "1"
+            resp.headers.append("Vary", "Origin")
+            resp.headers.append("Vary", "Accept-Encoding")
+            return resp.with_cookie(Cookie("c", "v"))
+
+        r.get("/ten", serve)
+
+    async with TestClient(Options(routes=Routes(bare=routes))) as client:
+        full = await client.get("/ten")
+        assert full.headers["content-type"] == "text/plain; charset=utf-8"
+
+        mixed = await client.get("/ten", headers={"Range": "bytes=0-2,100-101"})
+        mixed.assert_status(206)
+        assert mixed.content == b"012"
+
+        unsat = await client.get("/ten", headers={"Range": "bytes=100-101"})
+        unsat.assert_status(416)
+        assert unsat.headers["x-req"] == "1"
+        assert unsat.headers.get_list("vary") == ["Origin", "Accept-Encoding"]
+        assert "c=v" in unsat.headers["set-cookie"]
+
+        bad = await client.get("/ten", headers={"Range": "bytes=5-2"})
+        bad.assert_status(400)
+        assert bad.headers["x-req"] == "1"
+        assert "c=v" in bad.headers["set-cookie"]
+
+        head_ranged = await client.head("/ten", headers={"Range": "bytes=100-101"})
+        head_ranged.assert_status(200)
+        assert head_ranged.headers["content-length"] == "10"
+
+    if hasattr(os, "mkfifo"):
+        from karu.web._file_send import open_regular_file
+
+        fifo = tmp_path / "pipe"
+        os.mkfifo(fifo)
+        res = await asyncio.wait_for(asyncio.to_thread(open_regular_file, fifo), timeout=1.0)
+        assert res is None
+
+    big = tmp_path / "big.bin"
+    big.write_bytes(b"x" * (64 * 1024 * 3))
+    sent_chunks = 0
+    recv_calls = 0
+
+    async def disc_recv() -> dict[str, Any]:
+        nonlocal recv_calls
+        recv_calls += 1
+        await asyncio.sleep(0)
+        return {"type": "http.disconnect"}
+
+    async def disc_send(msg: dict[str, Any]) -> None:
+        nonlocal sent_chunks
+        if msg["type"] == "http.response.body":
+            sent_chunks += 1
+            await asyncio.sleep(0)
+
+    await send_file(
+        {"type": "http", "method": "GET", "asgi": {"spec_version": "2.3"}, "headers": []},
+        disc_recv,
+        disc_send,
+        file(big, media_type="application/octet-stream"),
+    )
+    assert sent_chunks < 3 and recv_calls >= 1
+
+
+async def test_pass2_cookie_host_only_default_path_and_session_replacement() -> None:
+    def routes(r: Router) -> None:
+        async def issue_root(_req: Request) -> Response:
+            return text("ok").with_header("Set-Cookie", "sid=a; Max-Age=5; Path=/")
+
+        async def replace_session(_req: Request) -> Response:
+            return text("ok").with_header("Set-Cookie", "sid=session-new; Path=/")
+
+        async def issue_sub(_req: Request) -> Response:
+            return text("ok").with_header("Set-Cookie", "sub=1; Max-Age=5")
+
+        async def echo(req: Request) -> Response:
+            return text(req.headers.get("cookie", ""))
+
+        r.get("/issue", issue_root)
+        r.get("/replace", replace_session)
+        r.get("/app/issue", issue_sub)
+        r.get("/app/check", echo)
+        r.get("/check", echo)
+
+    async with TestClient(Options(routes=Routes(bare=routes)), base_url="http://app.example") as c:
+        await c.get("/issue")
+        await c.get("http://other.example/issue")
+        await c.get("/replace")
+        await c.get("/app/issue")
+        c.travel(timedelta(seconds=30))
+        assert "sid=session-new" in (await c.get("/check")).text
+        assert "sid=" not in (await c.get("http://other.example/check")).text
+        assert "sub=1" not in (await c.get("/app/check")).text

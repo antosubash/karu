@@ -120,19 +120,24 @@ class TestResponse:
 
     def assert_redirect(self, location: str | None = None, *, status: int | None = None) -> Self:
         actual_status = self._response.status_code
-        if status is not None:
-            if actual_status != status:
-                raise AssertionError(f"Expected redirect status {status}, got {actual_status}.")
-        elif actual_status not in (301, 302, 303, 307, 308):
+        if status is not None and actual_status != status:
+            raise AssertionError(f"Expected redirect status {status}, got {actual_status}.")
+        if status is None and actual_status not in (301, 302, 303, 307, 308):
             raise AssertionError(f"Expected a 3xx redirect status, got {actual_status}.")
-        if location is not None:
-            actual_loc = self._response.headers.get("location")
-            if actual_loc != location:
-                from karu.testing._helpers import redirect_location_matches as _match
+        if (
+            location is not None
+            and (actual_loc := self._response.headers.get("location")) != location
+        ):
+            from karu.testing._helpers import redirect_location_matches as _match
 
-                if not _match(location, actual_loc, self._response.request.url):
-                    msg = f"Expected redirect Location {location!r}, got {actual_loc!r}."
-                    raise AssertionError(msg)
+            try:
+                req_url: httpx.URL | None = self._response.request.url
+            except RuntimeError:
+                req_url = None
+            if not _match(location, actual_loc, req_url):
+                raise AssertionError(
+                    f"Expected redirect Location {location!r}, got {actual_loc!r}."
+                )
         return self
 
     def assert_header(self, name: str, value: str | None = None) -> Self:
@@ -249,8 +254,6 @@ class TestResponse:
             raise AssertionError(f"Expected validation errors in bag {bag!r}, found none.")
         if isinstance(fields, str):
             expected_keys: list[str] = [fields]
-        elif isinstance(fields, Mapping):
-            expected_keys = list(fields.keys())
         elif fields is not None:
             expected_keys = list(fields)
         else:

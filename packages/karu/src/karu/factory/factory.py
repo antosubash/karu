@@ -23,6 +23,7 @@ class _ParentSpec:
     target: Any
     relation: str | None = None
     foreign_key: str | None = None
+    parent_pk: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,8 +161,11 @@ class Factory[M]:
         *,
         relation: str | None = None,
         foreign_key: str | None = None,
+        parent_pk: str | None = None,
     ) -> Factory[M]:
-        spec = _ParentSpec(parent_or_factory, relation=relation, foreign_key=foreign_key)
+        spec = _ParentSpec(
+            parent_or_factory, relation=relation, foreign_key=foreign_key, parent_pk=parent_pk
+        )
         return self._clone(_parents=(*self._parents, spec))
 
     def has(
@@ -219,7 +223,9 @@ class Factory[M]:
         fake = make_fake(self._seed)
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {
-            (p.foreign_key or _infer_fk(p.target, p.relation)): _extract_pk(p.target)
+            (p.foreign_key or _infer_fk(p.target, p.relation)): _extract_pk(
+                p.target, p.parent_pk or "id"
+            )
             for p in self._parents
             if not isinstance(p.target, Factory)
         }
@@ -259,34 +265,36 @@ class Factory[M]:
             from karu.db import current as current_db
 
             db = current_db()
+        if self._children:
+            self._require_pk_name("attach children via has()")
+        for p in self._parents:
+            if isinstance(p.target, Factory):
+                p.target._require_pk_name("use parent in for_parent()")
+            elif _extract_pk(p.target, p.parent_pk or "id") is None:
+                pk_name = p.parent_pk or "id"
+                raise ValueError(f"Parent object is missing primary key {pk_name!r}.")
         fake = make_fake(self._seed)
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {}
         for p in self._parents:
-            if isinstance(p.target, Factory):
-                parent_pk_name = p.target._require_pk_name("use parent in for_parent()")
-                parent_obj = await p.target.create(db=db)
-            else:
-                parent_pk_name = "id"
-                parent_obj = p.target
+            parent_pk_name = p.parent_pk or (
+                p.target._pk if isinstance(p.target, Factory) else "id"
+            )
+            parent_obj = await p.target.create(db=db) if isinstance(p.target, Factory) else p.target
             if isinstance(parent_obj, list):
                 if not parent_obj:
                     raise ValueError("Parent factory created 0 records.")
                 parent_obj = parent_obj[0]
-            parent_fks[p.foreign_key or _infer_fk(p.target, p.relation)] = _extract_pk(
-                parent_obj, parent_pk_name
-            )
-
+            fk_name = p.foreign_key or _infer_fk(p.target, p.relation)
+            parent_fks[fk_name] = _extract_pk(parent_obj, parent_pk_name or "id")
         total = 1 if self._count is None else self._count
         created: list[Any] = []
         for i in range(total):
             attrs = self._build_attrs(i, fake, seen_unique, parent_fks, overrides)
             record = await self._persist_one(db, attrs)
             for child in self._children:
-                pk_name = self._require_pk_name("attach children via has()")
                 fk = child.foreign_key or _infer_fk(self, child.relation)
-                await child.factory.count(child.count).create(
-                    db=db, **{fk: _extract_pk(record, pk_name)}
-                )
+                pk_val = _extract_pk(record, self._pk or "id")
+                await child.factory.count(child.count).create(db=db, **{fk: pk_val})
             created.append(record)
         return created[0] if self._count is None else created

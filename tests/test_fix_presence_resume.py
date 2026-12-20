@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import secrets
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
@@ -32,9 +31,15 @@ from karu.testing.contracts import (
     contract_broadcast_history,
     contract_broadcast_presence,
 )
+from karu.testing.services import require_redis
 from karu.testing.two_apps import two_apps
 
-REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "redis://127.0.0.1:56379/0")
+
+def _redis_url() -> str:
+    """$KARU_TEST_REDIS_URL, or skip the test when it is unset or unreachable."""
+    return require_redis()
+
+
 ADDED, REMOVED = "karu_internal:member_added", "karu_internal:member_removed"
 
 
@@ -72,7 +77,7 @@ async def _until(hubs: list[ChannelHub], predicate: Callable[[], bool], timeout:
 @asynccontextmanager
 async def _cluster(**extra: str) -> AsyncGenerator[tuple[TestClient, TestClient, str]]:
     prefix = f"kpr_{secrets.token_hex(4)}"
-    async with two_apps(env=_redis_env(prefix, **extra), redis_url=REDIS_URL) as (a, b):
+    async with two_apps(env=_redis_env(prefix, **extra), redis_url=_redis_url()) as (a, b):
         await a.app.broadcaster.start()
         await b.app.broadcaster.start()
         try:
@@ -213,7 +218,7 @@ async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
         assert await _until([a.app.reverb], lambda: bool(on_a.events(REMOVED)))
         assert on_a.events(REMOVED) == [{"id": "2", "info": {}}]
         # A third node sweeping later finds nothing to reap: exactly one announcement.
-        third = _app({"REDIS_URL": REDIS_URL, **_redis_env(prefix)})
+        third = _app({"REDIS_URL": _redis_url(), **_redis_env(prefix)})
         async with third:
             third.set_clock(a.app.clock)
             third_driver: Any = third.broadcaster.driver
@@ -226,7 +231,7 @@ async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
 
 async def test_redis_presence_graceful_shutdown_announces_leave() -> None:
     prefix = f"kpr_{secrets.token_hex(4)}"
-    env = {"REDIS_URL": REDIS_URL, **_redis_env(prefix)}
+    env = {"REDIS_URL": _redis_url(), **_redis_env(prefix)}
     node_a, node_b = _app(env), _app(env)
     on_a = _Sock()
     async with node_a:
@@ -283,7 +288,7 @@ async def test_redis_history_contract_and_gap_free_order_across_nodes() -> None:
 
 
 async def test_redis_driver_without_history_publishes_plain_frames() -> None:
-    app = _app({"REDIS_URL": REDIS_URL})
+    app = _app({"REDIS_URL": _redis_url()})
     async with app:
         hub = ChannelHub()
         driver = RedisDriver(lambda: app.redis.from_(), hub, channel=f"kpr_{secrets.token_hex(4)}")
@@ -328,7 +333,7 @@ async def test_websocket_presence_roster_and_events_across_two_nodes() -> None:
         return await ws.receive_json()
 
     env = _redis_env(prefix)
-    async with two_apps(options, env=env, redis_url=REDIS_URL) as (a, b):
+    async with two_apps(options, env=env, redis_url=_redis_url()) as (a, b):
         async with a.websocket("/ws?u=ada") as ws_a, b.websocket("/ws?u=linus") as ws_b:
             first = await subscribe(ws_a)
             assert first["data"]["presence"]["ids"] == ["ada"]

@@ -88,8 +88,14 @@ class RateLimited:
     async def handle(self, job: Any, envelope: JobEnvelope, next: NextJobMiddleware) -> Any:
         cache = _resolve_cache(self._cache)
         key = f"karu:q:rate:{self._key_fn(job, envelope)}"
-        await cache.add(key, 0, ttl=self._decay_seconds)
-        count = int(await cache.increment(key, 1))
+        window = getattr(cache, "increment_window", None)
+        try:
+            if window is None:
+                raise NotImplementedError
+            count, _ = await window(key, ttl=self._decay_seconds)
+        except NotImplementedError:  # store without an atomic window counter
+            await cache.add(key, 0, ttl=self._decay_seconds)
+            count = int(await cache.increment(key, 1))
         if count > self._max_attempts:
             raise JobReleasedError(delay=self._release_delay, reason=f"Rate limit exceeded: {key}")
         return await next()

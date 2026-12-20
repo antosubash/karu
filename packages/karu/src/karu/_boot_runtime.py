@@ -110,7 +110,12 @@ def build_redis(app: Any) -> Any:
     from karu.redis.connections import Connections
 
     default_url = app.config.redis.url.get_secret_value().strip() or None
-    return Connections(app.options.redis_urls or None, default_url=default_url)
+    return Connections(
+        app.options.redis_urls or None,
+        default_url=default_url,
+        max_connections=app.config.redis.max_connections,
+        pool_timeout=app.config.redis.pool_timeout,
+    )
 
 
 def build_hasher(app: Any) -> Any:

@@ -17,7 +17,15 @@ class Connections:
         *,
         default_url: str | None = None,
         decode_responses: bool = False,
+        max_connections: int = 50,
+        pool_timeout: float = 5.0,
     ) -> None:
+        if int(max_connections) < 1:
+            raise ValueError("Redis max_connections must be >= 1.")
+        if float(pool_timeout) <= 0:
+            raise ValueError("Redis pool_timeout must be > 0 seconds.")
+        self._max_connections = int(max_connections)
+        self._pool_timeout = float(pool_timeout)
         self._urls: dict[str, tuple[str, bool]] = {}
         self._clients: dict[str, Any] = {}
         if default_url:
@@ -49,7 +57,15 @@ class Connections:
         url, decode_responses = entry
         import redis.asyncio as aioredis
 
-        client = aioredis.from_url(url, decode_responses=decode_responses)
+        from karu.redis.pool import KaruBlockingPool
+
+        pool = KaruBlockingPool.from_url(
+            url,
+            max_connections=self._max_connections,
+            timeout=self._pool_timeout,
+            decode_responses=decode_responses,
+        )
+        client = aioredis.Redis.from_pool(pool)
         self._clients[name] = client
         return client
 

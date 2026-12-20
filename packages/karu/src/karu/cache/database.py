@@ -6,6 +6,7 @@ from collections.abc import Awaitable
 from typing import Any
 
 from karu._internal.protocols import Clock
+from karu.cache._window_sql import bump_window
 from karu.cache.store import (
     BaseEnvelopeStore,
     Envelope,
@@ -241,6 +242,10 @@ class DatabaseStore(BaseEnvelopeStore):
                 )
                 return value
         raise RuntimeError(f"Failed to increment cache key {key!r} after 16 contention retries.")
+
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        """Atomically bump a window counter with one upsert (``ON CONFLICT .. RETURNING``)."""
+        return await self._hint(bump_window(self._db, self._table, key, ttl, self._now()))
 
     async def forget(self, key: str) -> bool:
         deleted = await self._hint(self._db.table(self._table).where("key", key).delete())

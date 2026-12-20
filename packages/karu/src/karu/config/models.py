@@ -12,6 +12,7 @@ from karu.config._models_phase6 import (
     filesystems_from_env,
     mail_from_env,
 )
+from karu.config._models_redis import RedisConfig, redis_from_env
 from karu.config.env import Env
 
 __all__ = [
@@ -129,11 +130,6 @@ class QueueConfig:
     default_queue: str = "default"
     retry_after: float = 90.0
     timeout: float = 60.0
-
-
-@dataclass(frozen=True, slots=True)
-class RedisConfig:
-    url: SecretStr = field(default_factory=lambda: SecretStr(""))
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,9 +262,7 @@ def from_env(env: Env) -> Config:
             retry_after=env.duration("QUEUE_RETRY_AFTER", base.queue.retry_after),
             timeout=env.duration("QUEUE_TIMEOUT", base.queue.timeout),
         ),
-        redis=RedisConfig(
-            url=env.secret("REDIS_URL", ""),
-        ),
+        redis=redis_from_env(env, base.redis),
         hashing=HashingConfig(
             driver=env.string("HASH_DRIVER", base.hashing.driver),
             max_concurrency=env.int_("HASH_MAX_CONCURRENCY", base.hashing.max_concurrency),

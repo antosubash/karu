@@ -114,6 +114,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
 | `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`) |
 | `redis` | `REDIS_URL` |
+| `redis` pool | `REDIS_MAX_CONNECTIONS` (default 50), `REDIS_POOL_TIMEOUT` seconds (default 5) |
 | `hashing` | `HASH_DRIVER` (`"argon2id"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |
 | `views` | `VIEWS_PATH` (`"resources/views"`), `PUBLIC_PATH` (`"public"`) |
 | `inertia` | `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, `INERTIA_ENCRYPT_HISTORY` (`False`) |
@@ -153,3 +154,7 @@ Available from top-level `karu`:
 - `once(fn)` / `once_for(fn)`: memoize async zero-arg or single-key calls within the active `UnitScope`.
 - `background(fn)`: register a background coroutine on the active app's `BackgroundGroup` (also exposed via `app.background(fn)`).
 - `on_finish(fn)` / `on_finish_for(key, fn)`: register cleanup callbacks executed when the active `UnitScope` exits (e.g. closing resources or running post-response hooks).
+
+## Redis connection pool
+
+`app.redis.from_(name)` returns a `redis.asyncio.Redis` client on a `BlockingConnectionPool` capped at `REDIS_MAX_CONNECTIONS` (default 50). When every connection is busy, commands *wait* up to `REDIS_POOL_TIMEOUT` seconds (default 5) instead of failing like redis-py's default pool, then raise `karu.redis.RedisPoolTimeoutError` (a `KaruError` and a `redis.exceptions.ConnectionError`) naming the settings to raise. Non-positive or non-numeric values are collected as startup errors. Construct manually with `Connections(url_map, max_connections=..., pool_timeout=...)`.

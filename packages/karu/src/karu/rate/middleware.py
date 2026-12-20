@@ -23,7 +23,7 @@ class Throttle:
 
     def __init__(
         self,
-        max_attempts: int = 60,
+        max_attempts: int | str = 60,
         decay_seconds: float = 60.0,
         *,
         name: str | None = None,
@@ -31,6 +31,10 @@ class Throttle:
         limiter: RateLimiter | None = None,
         prefix: str = "throttle",
     ) -> None:
+        if isinstance(max_attempts, str):  # Throttle("api") == Throttle(name="api")
+            if name is not None:
+                raise ValueError("Pass the limiter name either positionally or as name=, not both.")
+            name, max_attempts = max_attempts, 60
         if name is not None and not name.strip():
             raise ValueError("Throttle name must be a non-empty string.")
         self._max_attempts = max(0, int(max_attempts))

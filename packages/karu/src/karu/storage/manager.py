@@ -57,8 +57,11 @@ class StorageManager:
         from karu.testing.storage import StorageFake
 
         target = self._default_name if name is None else name
-        existing = self._disks.get(target)
-        fallback = existing if existing is not None else self._disks.get(self._default_name)
+        raw_existing = self._disks.get(target)
+        existing = raw_existing.disk if isinstance(raw_existing, StorageFake) else raw_existing
+        raw_default = self._disks.get(self._default_name)
+        default_disk = raw_default.disk if isinstance(raw_default, StorageFake) else raw_default
+        fallback = existing if existing is not None else default_disk
         memory = MemoryDisk(
             public=bool(getattr(existing, "public", False)) if existing is not None else False,
             url_prefix=getattr(existing, "_url_prefix", "/storage")

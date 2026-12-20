@@ -99,7 +99,7 @@ export default defineConfig({
 
 Configure defaults via `Options(head=HeadConfig(...))` or a lazy factory `Options(head=lambda cfg: HeadConfig(site_name=cfg.app.name, ...))`.
 
-> **Feeds are discovery tags only:** `karu.head.rss()` and `karu.head.atom()` return `Feed` descriptors that emit HTML `<link rel="alternate">` tags — they are **not** RSS/Atom XML serializers. Because `ViewEngine` only loads `.html`, `.jinja`, and `.jinja2` templates, build XML feed bodies with stdlib `xml.etree.ElementTree` (or string assembly) and return them with `application/rss+xml` / `application/atom+xml` content types.
+> **Feeds are discovery tags only:** `karu.head.rss()` and `karu.head.atom()` return `Feed` descriptors that emit HTML `<link rel="alternate">` tags — they are **not** RSS/Atom XML serializers. Because `ViewEngine` loads `.html`, `.jinja`, `.jinja2`, `.txt`, and compound `.html.jinja`/`.html.jinja2`/`.txt.jinja`/`.txt.jinja2` templates (with HTML autoescaping disabled for `.txt*`), build XML feed bodies with stdlib `xml.etree.ElementTree` (or string assembly) and return them with `application/rss+xml` / `application/atom+xml` content types.
 
 ## Inertia v3 (`karu.inertia`)
 

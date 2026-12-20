@@ -16,6 +16,7 @@ from rich.console import Console as RichConsole
 from starlette.datastructures import MutableHeaders
 
 from karu import App, Options, Routes, model, process
+from karu._internal.clock import FrozenClock
 from karu._internal.json import SecretStr
 from karu.auth.social import OAuthConfig, SocialUser
 from karu.auth.social.oauth import OAuthProvider
@@ -475,13 +476,29 @@ def test_cli004_command_tester_search_matches() -> None:
 
 def test_cli005_storage_manager_fake_inherits_default_encrypter_and_clock(tmp_path: Path) -> None:
     enc = Encrypter(generate_key())
+    clock = FrozenClock()
+    clock.freeze()
     mgr = StorageManager(
         default="local",
-        disks={"local": LocalDisk(tmp_path, encrypter=enc)},
+        disks={"local": LocalDisk(tmp_path, encrypter=enc, clock=clock)},
     )
     fake = mgr.fake("unregistered")
     signed = fake.temporary_url("doc.pdf", timedelta(minutes=5))
     assert "signature=" in signed.url
+    assert signed.expires_at == clock.now() + timedelta(minutes=5)
+
+    local_fake_1 = mgr.fake("local")
+    local_fake_2 = mgr.fake("local")
+    ephemeral_after_default_fake = mgr.fake("ephemeral")
+    assert local_fake_1.temporary_url("a.pdf", timedelta(minutes=5)).expires_at == (
+        clock.now() + timedelta(minutes=5)
+    )
+    assert local_fake_2.temporary_url("b.pdf", timedelta(minutes=5)).expires_at == (
+        clock.now() + timedelta(minutes=5)
+    )
+    ephemeral_signed = ephemeral_after_default_fake.temporary_url("c.pdf", timedelta(minutes=5))
+    assert "signature=" in ephemeral_signed.url
+    assert ephemeral_signed.expires_at == clock.now() + timedelta(minutes=5)
 
 
 async def test_batch002_process_quietly_suppresses_callbacks() -> None:

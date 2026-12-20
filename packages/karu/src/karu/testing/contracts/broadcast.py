@@ -33,6 +33,11 @@ async def _until(hub: ChannelHub, predicate: Callable[[], bool], timeout: float)
         await asyncio.sleep(0.01)
 
 
+def _plain(frame: dict[str, Any]) -> dict[str, Any]:
+    """A frame without its optional ``seq`` (drivers with history add one)."""
+    return {k: v for k, v in frame.items() if k != "seq"}
+
+
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(f"broadcast driver contract: {message}")
@@ -44,7 +49,8 @@ async def contract_broadcast_driver(
     """Exercise ``driver.publish`` against ``hub`` subscribers.
 
     With ``delivers=True`` (local, redis) every subscriber of each channel receives the
-    ``{channel, event, data}`` frame exactly once and in publish order, ``except_socket`` is
+    ``{channel, event, data}`` frame (plus ``seq`` with history) exactly once and in publish
+    order with strictly increasing ``seq`` values, ``except_socket`` is
     excluded, and other channels are untouched. With ``delivers=False`` (log, null) publishing
     must succeed and deliver nothing.
     """
@@ -67,7 +73,8 @@ async def contract_broadcast_driver(
             return
         frame = {"channel": "contract.room", "event": "Ping", "data": {"n": 1}}
         ok = await _until(hub, lambda: len(a.frames) >= 1 and len(b.frames) >= 1, timeout)
-        _check(ok and a.frames == [frame] and b.frames == [frame], f"fan-out: {a.frames}")
+        got = [_plain(f) for f in (*a.frames, *b.frames)]
+        _check(ok and got == [frame, frame], f"fan-out: {a.frames}")
         _check(c.frames == [], "message leaked to another channel")
 
         await driver.publish(
@@ -87,6 +94,8 @@ async def contract_broadcast_driver(
         ok = await _until(hub, lambda: len(a.frames) >= 7, timeout)
         seq = [f["data"]["n"] for f in a.frames if f["event"] == "Seq"]
         _check(ok and seq == [4, 5, 6, 7, 8], f"publish order not preserved: {seq}")
+        numbered = [f["seq"] for f in a.frames if "seq" in f]
+        _check(numbered == sorted(set(numbered)), f"seq not strictly increasing: {numbered}")
     finally:
         for ws in (a, b, c):
             hub.disconnect(ws)

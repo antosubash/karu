@@ -11,6 +11,7 @@ from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
 from karu.reverb.connection import ChannelMember, Connection
 from karu.reverb.handshake import authenticate_websocket
 from karu.reverb.hub import ChannelHub
+from karu.reverb.resume import parse_since_seq, subscribe_and_reply
 from karu.reverb.signing import ChannelAuthSigner, signer_for
 
 __all__ = [
@@ -76,29 +77,20 @@ async def _authorize(
     return member is not None, member
 
 
-def _presence_payload(hub: ChannelHub, channel: str) -> dict[str, Any]:
-    members = hub.members(channel)
-    return {
-        "presence": {
-            "ids": [m.id for m in members],
-            "hash": {m.id: dict(m.info) for m in members},
-            "count": len(members),
-        }
-    }
-
-
 async def _subscribe(hub: ChannelHub, conn: Connection, data: dict[str, Any], signer: Any) -> None:
     channel = data.get("channel")
     if not isinstance(channel, str) or not is_valid_channel_name(channel):
         hub.send(conn, "karu:error", {"message": "Invalid channel name."})
         return
+    valid_since, since_seq = parse_since_seq(data.get("since_seq"))
+    if not valid_since:
+        hub.send(conn, "karu:error", {"message": "Invalid since_seq."}, channel=channel)
+        return
     allowed, member = await _authorize(hub, conn, channel, data, signer)
     if not allowed:
         hub.send(conn, "karu:subscription_error", {"status": 403}, channel=channel)
         return
-    hub.subscribe(channel, conn, member=member)
-    payload = _presence_payload(hub, channel) if channel.startswith("presence-") else {}
-    hub.send(conn, "karu_internal:subscription_succeeded", payload, channel=channel)
+    await subscribe_and_reply(hub, conn, channel, member=member, since_seq=since_seq)
 
 
 async def _dispatch(
@@ -140,7 +132,8 @@ async def serve(
        (and channel authorizers) see the session user.
     2. The socket is accepted and receives ``{"event": "karu:connection_established",
        "data": {"socket_id": "..."}}``; clients send that id back as ``X-Socket-ID``.
-    3. Clients send ``karu:subscribe`` (``{"channel", "auth"?, "channel_data"?}``),
+    3. Clients send ``karu:subscribe`` (``{"channel", "auth"?, "channel_data"?,
+       "since_seq"?}``),
        ``karu:unsubscribe`` and ``karu:ping``; other events go to ``on_message``.
     """
     from starlette.websockets import WebSocketDisconnect

@@ -90,11 +90,13 @@ Reusable backend-agnostic contract suites verify driver and fake parity across S
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`.
 - Storage: `contract_disk_operations`.
 - Broadcasting: `contract_broadcast_driver(driver, hub, delivers=True)` — fan-out, `except_socket`, multi-channel and ordering for `local`/`redis` (and custom) drivers; `delivers=False` for `log`/`null`.
+- Presence: `contract_broadcast_presence([hub_a, hub_b])` — rosters agree on every node, `member_added`/`member_removed` cross nodes once, several sockets of one user are one member (pass `[hub]` for the per-process `local` driver; start redis listeners first with `await app.broadcaster.start()`).
+- History: `contract_broadcast_history(driver, hub, size=N)` — gap-free `seq`, `since_seq` replay without duplicates, `resume_failed` once history is trimmed (needs `BROADCAST_HISTORY=N` / `LocalDriver(hub, history=N)`).
 
 ## Live-service tests and multi-node harness
 
 - **Skip, don't fail:** `karu.testing.require_redis()` / `require_postgres()` return `$KARU_TEST_REDIS_URL` / `$KARU_TEST_POSTGRES_URL` (or `pytest.skip` with a reason naming the variable when it is unset or the port is unreachable); `service_reachable(url)` is the underlying TCP probe. The framework's own `tests/conftest.py` also converts "connection refused" failures to live services into skips, so a clone without Redis/Postgres runs green.
-- **`two_apps(options=None, *, env=None, redis_url=None, db_url=None)`** boots two independent `App`/`TestClient` nodes (`AppPair`, unpackable as `a, b`) that share Redis (`redis_url` also selects `CACHE_DRIVER=redis`) and/or a database. Use it for cross-process behaviour: queues, locks, rate limits, caches, broadcasting.
+- **`two_apps(options=None, *, env=None, redis_url=None, db_url=None)`** boots two independent `App`/`TestClient` nodes (`AppPair`, unpackable as `a, b`) that share Redis (`redis_url` also selects `CACHE_DRIVER=redis`) and/or a database. Use it for cross-process behaviour: queues, locks, rate limits, caches, broadcasting. For presence across nodes set `env={"BROADCAST_DRIVER": "redis", "BROADCAST_PREFIX": "<unique>"}`, call `await a.app.broadcaster.start()` on each node, and simulate a crashed node with `await b.app.broadcaster.driver.presence.abandon()` followed by `a.travel(ttl + 1)` and `await a.app.broadcaster.driver.presence.sweep()`.
 
 ```python
 from karu.testing import require_redis, two_apps

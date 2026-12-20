@@ -29,6 +29,15 @@ def validate_broadcast_config(opts: Any, cfg: Any, errors: list[Exception]) -> N
         )
     if int(bcfg.outbox_size) < 1:
         errors.append(ValueError(f"BROADCAST_OUTBOX_SIZE must be >= 1, got {bcfg.outbox_size}."))
+    if int(bcfg.history) < 0:
+        errors.append(ValueError(f"BROADCAST_HISTORY must be >= 0, got {bcfg.history}."))
+    if not 0 < float(bcfg.presence_heartbeat) < float(bcfg.presence_ttl):
+        errors.append(
+            ValueError(
+                "BROADCAST_PRESENCE_HEARTBEAT must be > 0 and below BROADCAST_PRESENCE_TTL "
+                f"(got {bcfg.presence_heartbeat}s / {bcfg.presence_ttl}s)."
+            )
+        )
     if driver == "local" and workers > 1:
         errors.append(
             ValueError(
@@ -61,12 +70,21 @@ def _build_driver(app: Any, hub: ChannelHub) -> Any:
     bcfg = app.config.broadcast
     if bcfg.driver == "redis":
         conn = bcfg.redis_connection or "default"
-        return RedisDriver(lambda: app.redis.from_(conn), hub, channel=bcfg.prefix)
+        return RedisDriver(
+            lambda: app.redis.from_(conn),
+            hub,
+            channel=bcfg.prefix,
+            history=bcfg.history,
+            history_ttl=bcfg.history_ttl,
+            presence_ttl=bcfg.presence_ttl,
+            presence_heartbeat=bcfg.presence_heartbeat,
+            clock=lambda: app.clock.now(),
+        )
     if bcfg.driver == "log":
         return LogDriver(app.logger)
     if bcfg.driver == "null":
         return NullDriver()
-    return LocalDriver(hub)
+    return LocalDriver(hub, history=bcfg.history)
 
 
 def init_broadcast_state(app: Any, registrar: Any) -> None:
@@ -90,8 +108,8 @@ def init_broadcast_state(app: Any, registrar: Any) -> None:
     app.events.broadcast_hook = _hook
 
     async def _stop_broadcasting() -> None:
+        await hub.close()  # graceful presence leave is announced before the driver stops
         await app._broadcaster.stop()
-        await hub.close()
 
     app._shutdown_hooks = (_stop_broadcasting, *tuple(getattr(app, "_shutdown_hooks", ())))
 

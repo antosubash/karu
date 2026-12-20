@@ -7,6 +7,13 @@
 from __future__ import annotations
 
 from karu.reverb._authorize import ChannelAuthFn, ChannelAuthResult, is_valid_channel_name
+from karu.reverb.backends import (
+    HistoryBackend,
+    HistoryWindow,
+    PresenceBackend,
+    is_internal_event,
+    window_from,
+)
 from karu.reverb.connection import (
     DEFAULT_OUTBOX_SIZE,
     SLOW_CONSUMER_CLOSE,
@@ -18,26 +25,35 @@ from karu.reverb.connection import (
 from karu.reverb.handshake import authenticate_websocket
 from karu.reverb.hub import ChannelHub
 from karu.reverb.protocol import CONNECTION_ESTABLISHED, MessageHandler, member_from_auth, serve
+from karu.reverb.resume import RESUME_FAILED, SUBSCRIPTION_SUCCEEDED, subscribe_and_reply
 from karu.reverb.signing import ChannelAuthSigner
 
 __all__ = [
     "CONNECTION_ESTABLISHED",
     "DEFAULT_OUTBOX_SIZE",
+    "RESUME_FAILED",
     "SLOW_CONSUMER_CLOSE",
+    "SUBSCRIPTION_SUCCEEDED",
     "ChannelAuthFn",
     "ChannelAuthResult",
     "ChannelAuthSigner",
     "ChannelHub",
     "ChannelMember",
     "Connection",
+    "HistoryBackend",
+    "HistoryWindow",
     "MessageHandler",
+    "PresenceBackend",
     "Reverb",
     "authenticate_websocket",
     "generate_socket_id",
+    "is_internal_event",
     "is_valid_channel_name",
     "is_valid_socket_id",
     "member_from_auth",
     "serve",
+    "subscribe_and_reply",
+    "window_from",
 ]
 
 

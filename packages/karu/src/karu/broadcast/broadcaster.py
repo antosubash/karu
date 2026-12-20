@@ -10,7 +10,7 @@ from karu._internal.json import decode_json, encode_json
 from karu.broadcast.channels import Channel, channel_name
 from karu.broadcast.contracts import BroadcastDriver, BroadcastMessage
 from karu.broadcast.job import BroadcastJob
-from karu.reverb import ChannelHub, is_valid_socket_id
+from karu.reverb import ChannelHub, ChannelMember, is_valid_socket_id
 
 __all__ = ["BroadcastRecorder", "Broadcaster"]
 
@@ -64,6 +64,10 @@ class Broadcaster:
             outcome = stop()
             if inspect.isawaitable(outcome):
                 await outcome
+
+    async def members(self, channel: str | Channel) -> list[ChannelMember]:
+        """Presence roster of ``channel`` across every node (redis driver) or this process."""
+        return await self.hub.roster(channel_name(channel))
 
     def swap_recorder(self, recorder: BroadcastRecorder | None) -> BroadcastRecorder | None:
         """Install (or clear) a recorder such as ``BroadcastFake``; returns the previous one."""

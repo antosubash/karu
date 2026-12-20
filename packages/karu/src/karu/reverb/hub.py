@@ -14,11 +14,13 @@ from karu.reverb._authorize import (
     compile_channel_pattern,
     invoke_authorizer,
 )
+from karu.reverb.backends import HistoryBackend, PresenceBackend
 from karu.reverb.connection import (
     DEFAULT_OUTBOX_SIZE,
     SLOW_CONSUMER_CLOSE,
     ChannelMember,
     Connection,
+    resolve_connections,
 )
 
 __all__ = ["ChannelHub"]
@@ -33,6 +35,10 @@ class ChannelHub:
     Every socket gets a :class:`Connection` with a string ``socket_id`` and a bounded outbox
     drained by its own writer task, so ``broadcast`` is O(subscribers) and never awaits socket
     I/O. A socket whose outbox overflows is dropped and closed with code 4008 (slow consumer).
+
+    ``presence`` (a :class:`PresenceBackend`) makes rosters and member events cluster-wide;
+    ``history`` (a :class:`HistoryBackend`) enables ``seq`` numbers and ``since_seq`` resume.
+    Both are attached by the broadcast driver; ``None`` keeps everything in this process.
     """
 
     def __init__(self, *, outbox_size: int = DEFAULT_OUTBOX_SIZE) -> None:
@@ -45,6 +51,8 @@ class ChannelHub:
         self._by_socket: dict[str, Connection] = {}
         self._closing: set[asyncio.Task[Any]] = set()
         self.on_connect: Callable[[Connection], None] | None = None
+        self.presence: PresenceBackend | None = None
+        self.history: HistoryBackend | None = None
 
     # -- authorization -------------------------------------------------------------------
     def authorize(self, channel_pattern: str, fn: ChannelAuthFn) -> None:
@@ -107,14 +115,39 @@ class ChannelHub:
     def subscribe(self, channel: str, ws: Any, *, member: ChannelMember | None = None) -> None:
         """Subscribe ``ws`` to ``channel``, optionally recording presence ``member`` metadata."""
         conn = self.connect(ws) if not isinstance(ws, Connection) else ws
+        previous = conn.channels.get(channel)
+        if previous is not None and member is not None and previous.id == member.id:
+            conn.channels[channel] = member  # re-subscribe: refresh info, no new presence entry
+            return
+        if previous is not None:
+            self._leave(conn, channel)
         already_member = member is not None and any(
             m.id == member.id for m in self.members(channel)
         )
         subs = self._channels.setdefault(channel, {})
         subs[conn.socket_id] = conn
         conn.channels[channel] = member
-        if member is not None and not already_member and conn.presence_events:
+        if member is None:
+            return
+        if self.presence is not None:
+            self.presence.enter(channel, conn.socket_id, member, announce=conn.presence_events)
+        elif not already_member and conn.presence_events:
             self._fanout(channel, _MEMBER_ADDED, member.to_dict(), except_socket=conn.socket_id)
+
+    async def join(self, channel: str, ws: Any, member: ChannelMember) -> list[ChannelMember]:
+        """Subscribe a presence ``member`` and return the (cluster-wide) roster after joining."""
+        conn = self.connect(ws) if not isinstance(ws, Connection) else ws
+        self.subscribe(channel, conn, member=member)
+        if self.presence is None:
+            return self.members(channel)
+        await self.presence.settle((channel, conn.socket_id))
+        return await self.presence.members(channel)
+
+    async def roster(self, channel: str) -> list[ChannelMember]:
+        """Presence members of ``channel`` across every node (this node without a backend)."""
+        if self.presence is None:
+            return self.members(channel)
+        return await self.presence.members(channel)
 
     def unsubscribe(self, channel: str, ws: Any) -> None:
         """Remove ``ws`` from ``channel`` and prune empty channel registries."""
@@ -142,7 +175,9 @@ class ChannelHub:
             del subs[conn.socket_id]
             if not subs:
                 del self._channels[channel]
-        if (
+        if member is not None and self.presence is not None:
+            self.presence.leave(channel, conn.socket_id, member, announce=conn.presence_events)
+        elif (
             member is not None
             and conn.presence_events
             and all(m.id != member.id for m in self.members(channel))
@@ -170,6 +205,7 @@ class ChannelHub:
         *,
         exclude: Iterable[Connection] = (),
         except_socket: str | None = None,
+        seq: int | None = None,
     ) -> int:
         subs = self._channels.get(channel)
         if not subs:
@@ -177,7 +213,9 @@ class ChannelHub:
         excluded = {c.socket_id for c in exclude}
         if except_socket:
             excluded.add(except_socket)
-        payload = {"channel": channel, "event": event, "data": data}
+        payload: dict[str, Any] = {"channel": channel, "event": event, "data": data}
+        if seq is not None:
+            payload["seq"] = seq
         queued = 0
         for socket_id, conn in list(subs.items()):
             if socket_id in excluded or self._channels.get(channel, {}).get(socket_id) is not conn:
@@ -194,8 +232,9 @@ class ChannelHub:
         *,
         exclude: Any = None,
         except_socket: str | None = None,
+        seq: int | None = None,
     ) -> int:
-        """Queue a ``{channel, event, data}`` frame on each subscriber's outbox.
+        """Queue a ``{channel, event, data}`` frame (plus ``seq`` when given) per subscriber.
 
         Returns how many sockets the frame was queued for. ``exclude`` takes socket objects
         (or an iterable of them); ``except_socket`` takes a socket id string (``to_others``).
@@ -205,23 +244,10 @@ class ChannelHub:
             channel,
             event,
             data,
-            exclude=self._resolve_excluded(exclude),
+            exclude=resolve_connections(self.connection, exclude),
             except_socket=except_socket,
+            seq=seq,
         )
-
-    def _resolve_excluded(self, exclude: Any) -> list[Connection]:
-        if exclude is None:
-            return []
-        if (
-            isinstance(exclude, Iterable)
-            and not isinstance(exclude, (str, bytes, bytearray, Mapping))
-            and not hasattr(exclude, "send_json")
-        ):
-            items = list(exclude)
-        else:
-            items = [exclude]
-        found = (self.connection(item) for item in items)
-        return [c for c in found if c is not None]
 
     def send(self, ws: Any, event: str, data: Any = None, *, channel: str | None = None) -> bool:
         """Queue a protocol frame for one socket through its outbox (keeps frame ordering)."""
@@ -234,7 +260,9 @@ class ChannelHub:
         return conn.offer(frame)
 
     async def flush(self) -> None:
-        """Wait until every connection's outbox has been written (tests, graceful drain)."""
+        """Wait until presence work settled and every outbox was written (tests, drain)."""
+        if self.presence is not None:
+            await self.presence.settle()
         for conn in list(self._by_socket.values()):
             await conn.flush()
         if self._closing:
@@ -244,20 +272,19 @@ class ChannelHub:
         """Disconnect every socket (without closing transports) and wait for pending closes."""
         for conn in list(self._by_socket.values()):
             self.disconnect(conn.ws)
+        if self.presence is not None:
+            await self.presence.settle()
         if self._closing:
             await asyncio.gather(*list(self._closing), return_exceptions=True)
 
     # -- introspection ---------------------------------------------------------------------
     def members(self, channel: str) -> list[ChannelMember]:
-        """Return unique presence members currently subscribed to ``channel``."""
-        subs = self._channels.get(channel)
-        if not subs:
-            return []
+        """Unique presence members subscribed to ``channel`` on *this node* (see ``roster``)."""
         seen: dict[str, ChannelMember] = {}
-        for conn in subs.values():
+        for conn in self._channels.get(channel, {}).values():
             member = conn.channels.get(channel)
-            if member is not None and member.id not in seen:
-                seen[member.id] = member
+            if member is not None:
+                seen.setdefault(member.id, member)
         return list(seen.values())
 
     def channels(self) -> list[str]:

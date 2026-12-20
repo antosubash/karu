@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +17,7 @@ __all__ = [
     "Connection",
     "generate_socket_id",
     "is_valid_socket_id",
+    "resolve_connections",
 ]
 
 SLOW_CONSUMER_CLOSE = 4008
@@ -45,6 +46,24 @@ def is_valid_socket_id(value: object) -> bool:
     return isinstance(value, str) and _SOCKET_ID_RE.fullmatch(value) is not None
 
 
+def resolve_connections(
+    lookup: Callable[[Any], Connection | None], exclude: Any
+) -> list[Connection]:
+    """Resolve a socket, Connection, socket id, or an iterable of them to live connections."""
+    if exclude is None:
+        return []
+    if (
+        isinstance(exclude, Iterable)
+        and not isinstance(exclude, (str, bytes, bytearray, Mapping))
+        and not hasattr(exclude, "send_json")
+    ):
+        items = list(exclude)
+    else:
+        items = [exclude]
+    found = (lookup(item) for item in items)
+    return [c for c in found if c is not None]
+
+
 class Connection:
     """A hub-registered socket with a bounded outbox drained by one writer task.
 
@@ -54,6 +73,7 @@ class Connection:
     """
 
     __slots__ = (
+        "_held",
         "_on_dead",
         "_on_overflow",
         "_outbox",
@@ -85,6 +105,7 @@ class Connection:
             maxsize=max(1, int(outbox_size))
         )
         self._writer: asyncio.Task[None] | None = None
+        self._held: dict[str, list[Any]] = {}
         self._on_overflow = on_overflow
         self._on_dead = on_dead
 
@@ -97,6 +118,14 @@ class Connection:
         """Queue payload for the writer; False when closed or the outbox overflowed."""
         if self.closed:
             return False
+        held = self._held.get(channel) if channel is not None else None
+        if held is not None:
+            if len(held) >= self._outbox.maxsize:
+                if self._on_overflow is not None:
+                    self._on_overflow(self)
+                return False
+            held.append(payload)
+            return True
         try:
             self._outbox.put_nowait((channel, payload))
         except asyncio.QueueFull:
@@ -105,6 +134,19 @@ class Connection:
             return False
         self._ensure_writer()
         return True
+
+    def hold(self, channel: str) -> None:
+        """Buffer ``channel`` frames (bounded by the outbox size) until :meth:`release`."""
+        self._held.setdefault(channel, [])
+
+    def release(self, channel: str, *, after_seq: int | None = None) -> None:
+        """Queue held frames, dropping sequenced ones at or below ``after_seq`` (replayed)."""
+        for payload in self._held.pop(channel, []):
+            seq = payload.get("seq") if isinstance(payload, dict) else None
+            if after_seq is not None and isinstance(seq, int) and seq <= after_seq:
+                continue
+            if not self.offer(payload, channel=channel):
+                return
 
     def _ensure_writer(self) -> None:
         if self._writer is not None or self.closed:
@@ -142,6 +184,7 @@ class Connection:
     def close(self) -> None:
         """Stop the writer and discard pending frames (idempotent)."""
         self.closed = True
+        self._held.clear()
         writer, self._writer = self._writer, None
         if writer is not None and writer is not _current_task():
             writer.cancel()

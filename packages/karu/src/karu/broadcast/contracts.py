@@ -31,13 +31,24 @@ class BroadcastsOn(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class BroadcastMessage:
-    """A prepared broadcast: wire channel names, event name, JSON payload, excluded socket."""
+    """A prepared broadcast: wire channel names, event name, JSON payload, excluded socket.
+
+    ``seqs`` is filled in by a driver with history enabled (never part of the wire payload).
+    """
 
     channels: tuple[str, ...]
     event: str
     data: Any = None
     except_socket: str | None = None
     source: Any = field(default=None, compare=False, repr=False)
+    seqs: tuple[int, ...] = field(default=(), compare=False)
+    """Per-channel sequence numbers (aligned with ``channels``) when history is enabled."""
+
+    def seq_for(self, channel: str) -> int | None:
+        """The sequence number assigned to ``channel``, or None when unsequenced."""
+        if len(self.seqs) != len(self.channels):
+            return None
+        return self.seqs[self.channels.index(channel)]
 
     def to_payload(self) -> dict[str, Any]:
         return {

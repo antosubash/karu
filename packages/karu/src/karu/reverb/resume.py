@@ -1,0 +1,79 @@
+"""Subscribe a socket, reply ``subscription_succeeded``, and replay history for ``since_seq``.
+
+With a history backend every subscribe holds live frames for the channel while it reads the
+channel's ``last_seq`` (and, for a resume, the stored frames after ``since_seq``) so the
+client sees: ``subscription_succeeded`` (with ``seq``), replayed frames in order, then live
+frames with ``seq > last_seq`` — no gaps and no duplicates. When history cannot cover
+``since_seq`` the client gets ``karu_internal:resume_failed`` and must re-sync its state.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from karu.reverb.backends import HistoryWindow
+from karu.reverb.connection import ChannelMember, Connection
+from karu.reverb.hub import ChannelHub
+
+__all__ = ["RESUME_FAILED", "SUBSCRIPTION_SUCCEEDED", "parse_since_seq", "subscribe_and_reply"]
+
+SUBSCRIPTION_SUCCEEDED = "karu_internal:subscription_succeeded"
+RESUME_FAILED = "karu_internal:resume_failed"
+_MAX_SEQ = 2**63 - 1
+
+
+def parse_since_seq(raw: object) -> tuple[bool, int | None]:
+    """Validate a client ``since_seq`` (absent/None, or an int in ``0..2**63-1``)."""
+    if raw is None:
+        return True, None
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= _MAX_SEQ:
+        return False, None
+    return True, raw
+
+
+def _presence_payload(members: list[ChannelMember]) -> dict[str, Any]:
+    return {
+        "presence": {
+            "ids": [m.id for m in members],
+            "hash": {m.id: dict(m.info) for m in members},
+            "count": len(members),
+        }
+    }
+
+
+async def subscribe_and_reply(
+    hub: ChannelHub,
+    conn: Connection,
+    channel: str,
+    *,
+    member: ChannelMember | None,
+    since_seq: int | None = None,
+) -> None:
+    """Subscribe ``conn`` to ``channel`` and send the protocol replies (see module doc)."""
+    history = hub.history
+    if history is not None:
+        conn.hold(channel)
+    window: HistoryWindow | None = None
+    try:
+        if channel.startswith("presence-") and member is not None:
+            payload = _presence_payload(await hub.join(channel, conn, member))
+        else:
+            hub.subscribe(channel, conn, member=member)
+            payload = {}
+        if history is not None:
+            window = await history.since(channel, since_seq)
+            payload["seq"] = window.last_seq
+    except BaseException:
+        conn.release(channel)
+        raise
+    hub.send(conn, SUBSCRIPTION_SUCCEEDED, payload, channel=channel)
+    if since_seq is not None and (window is None or not window.complete):
+        failed: dict[str, Any] = {"since_seq": since_seq}
+        failed["seq"] = window.last_seq if window is not None else None
+        failed["reason"] = "history_disabled" if window is None else "history_gap"
+        hub.send(conn, RESUME_FAILED, failed, channel=channel)
+    elif window is not None:
+        for seq, event, data in window.frames:
+            conn.offer({"channel": channel, "event": event, "data": data, "seq": seq})
+    if window is not None:
+        conn.release(channel, after_seq=window.last_seq)

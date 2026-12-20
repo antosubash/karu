@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from karu.broadcast.contracts import BroadcastMessage
-from karu.reverb import ChannelHub
+from karu.broadcast.history import LocalHistory
+from karu.reverb import ChannelHub, is_internal_event
 
 __all__ = ["LocalDriver", "LogDriver", "NullDriver", "deliver_locally"]
 
@@ -15,21 +17,36 @@ async def deliver_locally(hub: ChannelHub, message: BroadcastMessage) -> int:
     queued = 0
     for channel in message.channels:
         queued += await hub.broadcast(
-            channel, message.event, message.data, except_socket=message.except_socket
+            channel,
+            message.event,
+            message.data,
+            except_socket=message.except_socket,
+            seq=message.seq_for(channel),
         )
     return queued
 
 
 class LocalDriver:
-    """Delivers straight into this process's hub: only sockets on this node receive it."""
+    """Delivers straight into this process's hub: only sockets on this node receive it.
+
+    With ``history`` > 0 each channel keeps its last ``history`` frames in memory, frames
+    carry ``seq`` and sockets can resume with ``since_seq`` (per process).
+    """
 
     name = "local"
     in_process = True
 
-    def __init__(self, hub: ChannelHub) -> None:
+    def __init__(self, hub: ChannelHub, *, history: int = 0) -> None:
         self.hub = hub
+        self.history = LocalHistory(history) if int(history) > 0 else None
+        if self.history is not None:
+            hub.history = self.history
 
     async def publish(self, message: BroadcastMessage) -> None:
+        history = self.history
+        if history is not None and not is_internal_event(message.event):
+            seqs = tuple(history.append(c, message.event, message.data) for c in message.channels)
+            message = replace(message, seqs=seqs)
         await deliver_locally(self.hub, message)
 
 

@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu._internal.scope import enter_unit
 from karu.middleware.security import TrustHosts
+from karu.reverb.handshake import WS_MIDDLEWARE_SCOPE_KEY
 from karu.web.asgi import resolve_proxy_context, resolve_reporter
 from karu.web.body import ASGIReceive
 from karu.web.form import extract_hostname
@@ -118,6 +119,7 @@ async def handle_websocket(
 
     ws_scope = dict(scope)
     ws_scope["headers"] = headers.raw
+    ws_scope[WS_MIDDLEWARE_SCOPE_KEY] = kernel._stack_for(match.route)
     ws = KaruWebSocket(
         ws_scope,
         receive,

@@ -82,6 +82,7 @@ class Dispatcher:
         )
         self.queue_dispatch: QueueDispatchFn | None = None
         self.interceptor: InterceptorFn | None = None
+        self.broadcast_hook: Callable[[Any], Awaitable[None]] | None = None
 
     def set_queue_dispatch(self, fn: QueueDispatchFn | None) -> None:
         """Configure the JSON-safe enqueue callback used for queued listeners."""
@@ -192,6 +193,8 @@ class Dispatcher:
                 schedule_after_commit(_run)
             else:
                 await _invoke_handler(reg.handler, event)
+        if self.broadcast_hook is not None and callable(getattr(event, "broadcast_on", None)):
+            await self.broadcast_hook(event)
 
     async def _dispatch_queued(
         self,

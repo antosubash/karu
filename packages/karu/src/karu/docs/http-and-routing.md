@@ -57,11 +57,58 @@ def api_routes(r: Router) -> None:
 Key `Router` methods:
 
 - **HTTP verbs:** `match(methods, uri, handler)`, `get`, `post`, `put`, `patch`, `delete`, `options`, `any`.
-- **WebSockets:** `websocket(uri, handler)` registers an ASGI WebSocket route matched under the synthetic `"WEBSOCKET"` method (`WEBSOCKET_METHOD`, kept separate from `_ALL_METHODS`, so `any()` never matches WebSockets). Handlers receive a `KaruWebSocket` (`WebSocket`) with `app`, `path_params`, `path_value(name)`, `ip`, `is_secure`, and `host`, running inside a `UnitScope`. HTTP `Response`-returning middleware does not run on WebSocket handshakes; `TrustHosts` host validation (from global, stack, and route middleware, closing with `1008` on untrusted `Host`) and `route.timeout` (closing with `1001` on timeout) are enforced, and untrusted forwarded headers are stripped from `ws.headers`. Authenticate inside the WebSocket handler or via `ChannelHub.authorize()`. `karu.reverb` provides a standalone in-process `ChannelHub` / `Reverb` pub/sub hub (`authorize`, `can_subscribe`, `subscribe`, `unsubscribe`, `disconnect`, `broadcast`, `members`, `channels`, `connection_count`) and `ChannelMember` (bind via app services or `Options` when sharing across handlers). Distributed multi-node Reverb and `inertia.live()` remain deferred to `v0.2.0+`.
+- **WebSockets:** `websocket(uri, handler)` registers an ASGI WebSocket route matched under the synthetic `"WEBSOCKET"` method (`WEBSOCKET_METHOD`, kept separate from `_ALL_METHODS`, so `any()` never matches WebSockets). Handlers receive a `KaruWebSocket` (`WebSocket`) with `app`, `path_params`, `path_value(name)`, `ip`, `is_secure`, and `host`, running inside a `UnitScope`. HTTP `Response`-returning middleware does not run on WebSocket handshakes; `TrustHosts` host validation (from global, stack, and route middleware, closing with `1008` on untrusted `Host`) and `route.timeout` (closing with `1001` on timeout) are enforced, and untrusted forwarded headers are stripped from `ws.headers`. Run session/auth middleware for a socket with `await karu.reverb.authenticate_websocket(ws)` (or use `karu.reverb.serve(ws)`), see [Realtime](#realtime-reverb-hub-and-broadcasting-karureverb-karubroadcast). `inertia.live()` remains deferred to `v0.2.0+`.
 - **Shortcuts:** `redirect(uri, target, status=302)`, `permanent_redirect(uri, target)`, `view(uri, template, data=None)`, `inertia(uri, component, props=None)`, `fallback(handler)`.
 - **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)` (the returned `RouteGroup` supports both `.group(fn)` for nested blocks and direct verb/shortcut chaining: `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, `.options()`, `.any()`, `.match()`, `.websocket()`, `.view()`, `.inertia()`).
 - **Resources:** `resource(name, target, *, only=None, except_=None, middleware=None, parameter=None)` and `singleton(...)`.
 - **Inspection & validation:** `router.routes` (property returning `tuple[Route, ...]`), `compile(health_path="/up")`, plus helpers `register_resource`, `register_singleton`, `compile_router`, `validate_routes`, `singularize`.
+
+## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)
+
+Every `App` owns one in-process hub at `app.reverb` (`ChannelHub`) and one `app.broadcaster`. The hub delivers to sockets in *this* process; `BROADCAST_DRIVER` decides how a broadcast reaches every process.
+
+**Hub (`karu.reverb`).** `ChannelHub(outbox_size=1024)` (`BROADCAST_OUTBOX_SIZE`): `authorize(pattern, fn)`, `can_subscribe(channel, requester)`, `connect(ws) -> Connection`, `socket_id(ws)`, `connection(ws | socket_id)`, `subscribe(channel, ws, member=None)`, `unsubscribe`, `disconnect`, `broadcast(channel, event, data, *, exclude=None, except_socket=None) -> int`, `send(ws, event, data)`, `await flush()`, `members`, `channels`, `connection_count`. Each socket gets a `Connection` with a crypto-random Pusher-style `socket_id` (`"1234.5678"`, `generate_socket_id()` / `is_valid_socket_id()`) and a bounded outbox drained by its own writer task: `broadcast` only `put_nowait`s (returns how many sockets the frame was *queued* for, never awaits socket I/O), so one stalled client cannot delay others. A socket whose outbox is full is dropped and closed with **4008** (`SLOW_CONSUMER_CLOSE`); a socket whose send fails is pruned. Frames are `{"channel", "event", "data"}`. In tests call `await hub.flush()` before asserting on fake sockets. `Reverb` remains an alias of `ChannelHub`. Authorizers: `fn(requester, **params)` for patterns like `"private-orders.{id}"` (sync or async; return `bool` or, for presence, a mapping with `id`/`user_id` and `info`); `private-`/`presence-` channels fail closed without one. Use `karu.auth.user()` inside an authorizer — the requester is the WebSocket on the socket path and the `Request` on `POST /broadcasting/auth`. Register them per App with `r.channel(pattern, fn)` in a `Registrar` (or `app.reverb.authorize`).
+
+**Socket protocol (`karu.reverb.serve`).** `r.websocket("/ws", lambda ws: serve(ws))` — put the route inside the same middleware group as your pages (e.g. `EncryptCookies()`, `StartSession(...)`):
+
+1. With `authenticate=True` (default) `authenticate_websocket(ws)` runs the route's web/route middleware as a `GET` over the handshake headers, so cookies, the session and auth middleware apply; if no middleware bound a user but the session carries one, `Options.users` resolves it. `auth.user()` then works in the handler and in authorizers.
+2. The server sends `{"event": "karu:connection_established", "data": {"socket_id": "..."}}`. Clients send that id back as the `X-Socket-ID` header on HTTP requests.
+3. Client frames: `{"event": "karu:subscribe", "data": {"channel", "auth"?, "channel_data"?}}`, `karu:unsubscribe`, `karu:ping` (→ `karu:pong`); anything else goes to `serve(ws, on_message=fn)` or gets `karu:error`. Replies: `karu_internal:subscription_succeeded` (presence: `{"presence": {"ids", "hash", "count"}}`), `karu:subscription_error` (`403`), and for presence peers `karu_internal:member_added` / `karu_internal:member_removed`. Channel names allow 1-200 of ASCII letters, digits and `_ - = @ , . ;` (no `:`).
+
+**Channel auth route.** Call `karu.broadcast.routes(router)` inside your web middleware group to register `POST /broadcasting/auth` (name `broadcasting.auth`); session, auth and CSRF middleware apply as for any route. Input (form or JSON): `socket_id`, `channel_name`. It runs the hub authorizers and returns `{"auth": "<hmac>"}` (+ `channel_data` for presence) — an HMAC-SHA256 over `socket_id:channel[:channel_data]` keyed by an HKDF subkey of `APP_KEY` (rotation-aware). Send it as `auth` in `karu:subscribe`; the socket verifies it without needing the session. `400` for malformed input, `403` when unauthorized.
+
+**Broadcasting events (`karu.broadcast`).** An event opts in by defining `broadcast_on()` (protocol `BroadcastsOn`), returning channel names or `Channel("news")` / `PrivateChannel("orders.1")` / `PresenceChannel("room.1")`. Optional: `broadcast_as()` (event name, default class name), `broadcast_with()` (payload, default the event's JSON fields through the fail-closed encoder — `SecretStr` raises), `broadcast_when()`, class attributes `broadcast_queued = True` (publish from a `karu.broadcast.publish` queue job, like Laravel's `ShouldBroadcast`; otherwise it publishes synchronously, like `ShouldBroadcastNow`), `broadcast_queue`, `broadcast_connection`. Dispatching it with `karu.event.dispatch(event)` broadcasts after the dispatcher's listeners and, inside a transaction, after commit. Faked or muted events do not broadcast.
+
+```python
+@dataclass
+class CardMoved:
+    board_id: int
+    card_id: int
+
+    def broadcast_on(self) -> list[Channel]:
+        return [PrivateChannel(f"board.{self.board_id}")]
+
+
+async def move(r: Request) -> Response:
+    with broadcast.to_others():  # exclude the X-Socket-ID tab
+        await event.dispatch(CardMoved(1, int(r.path_value("card"))))
+    await broadcast.broadcast(CardMoved(1, 2), to_others=True)  # explicit form
+    await broadcast.send("private-board.1", "board.refresh", {})  # ad-hoc message, now
+    return json({"ok": True})
+```
+
+`socket_id()` returns the current socket id (the socket being served, or a valid `X-Socket-ID` header, stashed on the `UnitScope`; malformed values are ignored). `to_others()` / `to_others=True` capture it at dispatch time, so after-commit and queued broadcasts keep the exclusion. `app.broadcaster` offers `event(ev, except_socket=None)`, `publish(channels, event, data, except_socket=None)`, `publish_message(BroadcastMessage)`, `start()` / `stop()`.
+
+**Drivers (`BROADCAST_DRIVER`).**
+
+| Driver | Behaviour |
+| --- | --- |
+| `local` (default) | Delivers into this process's hub only. Boot fails with `StartupError` when `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1. Queued broadcasts on a shared queue (`redis`/`database`) are deferred in-process via `app.background` instead, since a worker cannot reach this process's sockets. |
+| `redis` | `PUBLISH`es each message on the `BROADCAST_PREFIX` pub/sub channel (Redis connection `BROADCAST_REDIS_CONNECTION`, default `default`); every node's listener (started on its first socket, `serve()`, or `await app.broadcaster.start()`; reconnects automatically; stopped at shutdown) delivers to its local hub, honouring `except_socket`. Queue workers and CLI processes only publish. |
+| `log` | Logs `broadcast.published` with channels and event name. |
+| `null` | Discards. |
+
+Custom drivers implement `BroadcastDriver` (`name`, `async publish(message)`) and should pass `karu.testing.contracts.contract_broadcast_driver`.
 
 ## URL Generation and Signed URLs (`karu.urls`)
 

@@ -18,6 +18,7 @@ from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
+from karu.testing._client_fakes import ClientFakesMixin
 from karu.testing._cookies import (
     CookieKey,
     ScopedCookieJar,
@@ -34,20 +35,14 @@ from karu.testing._helpers import (
     fake_image,
 )
 from karu.testing.command import CommandTester
-from karu.testing.event import EventFake
-from karu.testing.httpclient import HttpFake
-from karu.testing.mail import MailFake
-from karu.testing.process import ProcessFake
-from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase
 from karu.testing.refresh import seed_once as _seed_once
-from karu.testing.storage import StorageFake
 from karu.testing.web import TestResponse
 
 __all__ = ["TestClient", "fake_file", "fake_image"]
 
 
-class TestClient:
+class TestClient(ClientFakesMixin):
     """Async HTTP test client managing App lifespan, FrozenClock, and cookie expiration."""
 
     __test__ = False
@@ -138,24 +133,6 @@ class TestClient:
 
     def command(self) -> CommandTester:
         return CommandTester(self._app)
-
-    def fake_events(self, *, except_: Sequence[type[Any]] = ()) -> EventFake:
-        return EventFake(self._app.events, except_=except_)
-
-    def fake_queue(self) -> QueueFake:
-        return QueueFake(self._app.queue)
-
-    def fake_disk(self, name: str = "local") -> StorageFake:
-        return self._app.storage.fake(name)
-
-    def fake_http(self) -> HttpFake:
-        return HttpFake()
-
-    def fake_process(self) -> ProcessFake:
-        return ProcessFake()
-
-    def fake_mail(self) -> MailFake:
-        return MailFake(self._app.mail)
 
     def lottery(self, sequence: Sequence[bool]) -> AbstractContextManager[None]:
         from karu.lottery import fix

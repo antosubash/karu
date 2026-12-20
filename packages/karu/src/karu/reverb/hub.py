@@ -1,0 +1,272 @@
+"""Zero-global-state in-process channel hub with per-socket bounded outboxes."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import re
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from karu.reverb._authorize import (
+    RESTRICTED_PREFIXES,
+    ChannelAuthFn,
+    compile_channel_pattern,
+    invoke_authorizer,
+)
+from karu.reverb.connection import (
+    DEFAULT_OUTBOX_SIZE,
+    SLOW_CONSUMER_CLOSE,
+    ChannelMember,
+    Connection,
+)
+
+__all__ = ["ChannelHub"]
+
+_MEMBER_ADDED = "karu_internal:member_added"
+_MEMBER_REMOVED = "karu_internal:member_removed"
+
+
+class ChannelHub:
+    """In-process pub/sub hub for WebSocket channels and presence.
+
+    Every socket gets a :class:`Connection` with a string ``socket_id`` and a bounded outbox
+    drained by its own writer task, so ``broadcast`` is O(subscribers) and never awaits socket
+    I/O. A socket whose outbox overflows is dropped and closed with code 4008 (slow consumer).
+    """
+
+    def __init__(self, *, outbox_size: int = DEFAULT_OUTBOX_SIZE) -> None:
+        if int(outbox_size) < 1:
+            raise ValueError("ChannelHub outbox_size must be >= 1.")
+        self.outbox_size = int(outbox_size)
+        self._authorizers: list[tuple[str, re.Pattern[str], ChannelAuthFn]] = []
+        self._channels: dict[str, dict[str, Connection]] = {}
+        self._by_ws: dict[int, Connection] = {}
+        self._by_socket: dict[str, Connection] = {}
+        self._closing: set[asyncio.Task[Any]] = set()
+        self.on_connect: Callable[[Connection], None] | None = None
+
+    # -- authorization -------------------------------------------------------------------
+    def authorize(self, channel_pattern: str, fn: ChannelAuthFn) -> None:
+        """Register a sync or async authorization callback for channels matching pattern."""
+        if not channel_pattern or not channel_pattern.strip():
+            raise ValueError("Channel pattern must be a non-empty string.")
+        cleaned = channel_pattern.strip()
+        self._authorizers.append((cleaned, compile_channel_pattern(cleaned), fn))
+
+    async def can_subscribe(self, channel: str, ws: Any) -> bool | dict[str, Any]:
+        """Evaluate registered authorizers for ``channel``; private/presence fail closed.
+
+        ``ws`` is whatever identifies the requester: the WebSocket on the socket path or the
+        Request on ``POST /broadcasting/auth``. Use ``karu.auth.user()`` for the user.
+        """
+        for _raw, regex, fn in self._authorizers:
+            match = regex.fullmatch(channel)
+            if match is None:
+                continue
+            outcome = invoke_authorizer(fn, ws, match.groupdict())
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+            if isinstance(outcome, Mapping):
+                return dict(outcome)
+            return bool(outcome)
+        return not channel.startswith(RESTRICTED_PREFIXES)
+
+    # -- connections -----------------------------------------------------------------------
+    def connection(self, ws_or_socket_id: Any) -> Connection | None:
+        """Return the Connection for a socket object, Connection, or socket id string."""
+        if isinstance(ws_or_socket_id, Connection):
+            return ws_or_socket_id if not ws_or_socket_id.closed else None
+        if isinstance(ws_or_socket_id, str):
+            return self._by_socket.get(ws_or_socket_id)
+        conn = self._by_ws.get(id(ws_or_socket_id))
+        return conn if conn is not None and conn.ws is ws_or_socket_id else None
+
+    def connect(self, ws: Any) -> Connection:
+        """Register ``ws`` (idempotent) and return its Connection with a fresh socket id."""
+        existing = self.connection(ws)
+        if existing is not None:
+            return existing
+        conn = Connection(
+            ws,
+            outbox_size=self.outbox_size,
+            on_overflow=self._drop_slow,
+            on_dead=self._drop_dead,
+        )
+        self._by_ws[id(ws)] = conn
+        self._by_socket[conn.socket_id] = conn
+        if self.on_connect is not None:
+            self.on_connect(conn)
+        return conn
+
+    def socket_id(self, ws: Any) -> str | None:
+        """Return the socket id assigned to ``ws``, or None if it is not connected."""
+        conn = self.connection(ws)
+        return conn.socket_id if conn is not None else None
+
+    def subscribe(self, channel: str, ws: Any, *, member: ChannelMember | None = None) -> None:
+        """Subscribe ``ws`` to ``channel``, optionally recording presence ``member`` metadata."""
+        conn = self.connect(ws) if not isinstance(ws, Connection) else ws
+        already_member = member is not None and any(
+            m.id == member.id for m in self.members(channel)
+        )
+        subs = self._channels.setdefault(channel, {})
+        subs[conn.socket_id] = conn
+        conn.channels[channel] = member
+        if member is not None and not already_member and conn.presence_events:
+            self._fanout(channel, _MEMBER_ADDED, member.to_dict(), except_socket=conn.socket_id)
+
+    def unsubscribe(self, channel: str, ws: Any) -> None:
+        """Remove ``ws`` from ``channel`` and prune empty channel registries."""
+        conn = self.connection(ws)
+        if conn is not None and channel in conn.channels:
+            self._leave(conn, channel)
+
+    def disconnect(self, ws: Any) -> None:
+        """Remove ``ws`` from every channel, stop its writer, and forget its socket id."""
+        conn = self.connection(ws)
+        if conn is None:
+            return
+        for channel in list(conn.channels):
+            self._leave(conn, channel)
+        conn.close()
+        if self._by_ws.get(id(conn.ws)) is conn:
+            del self._by_ws[id(conn.ws)]
+        if self._by_socket.get(conn.socket_id) is conn:
+            del self._by_socket[conn.socket_id]
+
+    def _leave(self, conn: Connection, channel: str) -> None:
+        member = conn.channels.pop(channel, None)
+        subs = self._channels.get(channel)
+        if subs is not None and subs.get(conn.socket_id) is conn:
+            del subs[conn.socket_id]
+            if not subs:
+                del self._channels[channel]
+        if (
+            member is not None
+            and conn.presence_events
+            and all(m.id != member.id for m in self.members(channel))
+        ):
+            self._fanout(channel, _MEMBER_REMOVED, member.to_dict())
+
+    def _drop_slow(self, conn: Connection) -> None:
+        self.disconnect(conn.ws)
+        try:
+            task = asyncio.get_running_loop().create_task(conn.close_socket(SLOW_CONSUMER_CLOSE))
+        except RuntimeError:
+            return
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    def _drop_dead(self, conn: Connection) -> None:
+        self.disconnect(conn.ws)
+
+    # -- fan-out ---------------------------------------------------------------------------
+    def _fanout(
+        self,
+        channel: str,
+        event: str,
+        data: Any,
+        *,
+        exclude: Iterable[Connection] = (),
+        except_socket: str | None = None,
+    ) -> int:
+        subs = self._channels.get(channel)
+        if not subs:
+            return 0
+        excluded = {c.socket_id for c in exclude}
+        if except_socket:
+            excluded.add(except_socket)
+        payload = {"channel": channel, "event": event, "data": data}
+        queued = 0
+        for socket_id, conn in list(subs.items()):
+            if socket_id in excluded or self._channels.get(channel, {}).get(socket_id) is not conn:
+                continue
+            if conn.offer(payload, channel=channel):
+                queued += 1
+        return queued
+
+    async def broadcast(
+        self,
+        channel: str,
+        event: str,
+        data: Any = None,
+        *,
+        exclude: Any = None,
+        except_socket: str | None = None,
+    ) -> int:
+        """Queue a ``{channel, event, data}`` frame on each subscriber's outbox.
+
+        Returns how many sockets the frame was queued for. ``exclude`` takes socket objects
+        (or an iterable of them); ``except_socket`` takes a socket id string (``to_others``).
+        Never awaits socket I/O; use :meth:`flush` to wait for delivery in tests.
+        """
+        return self._fanout(
+            channel,
+            event,
+            data,
+            exclude=self._resolve_excluded(exclude),
+            except_socket=except_socket,
+        )
+
+    def _resolve_excluded(self, exclude: Any) -> list[Connection]:
+        if exclude is None:
+            return []
+        if (
+            isinstance(exclude, Iterable)
+            and not isinstance(exclude, (str, bytes, bytearray, Mapping))
+            and not hasattr(exclude, "send_json")
+        ):
+            items = list(exclude)
+        else:
+            items = [exclude]
+        found = (self.connection(item) for item in items)
+        return [c for c in found if c is not None]
+
+    def send(self, ws: Any, event: str, data: Any = None, *, channel: str | None = None) -> bool:
+        """Queue a protocol frame for one socket through its outbox (keeps frame ordering)."""
+        conn = self.connection(ws)
+        if conn is None:
+            return False
+        frame: dict[str, Any] = {"event": event, "data": data}
+        if channel is not None:
+            frame = {"channel": channel, **frame}
+        return conn.offer(frame)
+
+    async def flush(self) -> None:
+        """Wait until every connection's outbox has been written (tests, graceful drain)."""
+        for conn in list(self._by_socket.values()):
+            await conn.flush()
+        if self._closing:
+            await asyncio.gather(*list(self._closing), return_exceptions=True)
+
+    async def close(self) -> None:
+        """Disconnect every socket (without closing transports) and wait for pending closes."""
+        for conn in list(self._by_socket.values()):
+            self.disconnect(conn.ws)
+        if self._closing:
+            await asyncio.gather(*list(self._closing), return_exceptions=True)
+
+    # -- introspection ---------------------------------------------------------------------
+    def members(self, channel: str) -> list[ChannelMember]:
+        """Return unique presence members currently subscribed to ``channel``."""
+        subs = self._channels.get(channel)
+        if not subs:
+            return []
+        seen: dict[str, ChannelMember] = {}
+        for conn in subs.values():
+            member = conn.channels.get(channel)
+            if member is not None and member.id not in seen:
+                seen[member.id] = member
+        return list(seen.values())
+
+    def channels(self) -> list[str]:
+        """Return sorted names of channels with at least one active subscriber."""
+        return sorted(self._channels)
+
+    def connection_count(self, channel: str | None = None) -> int:
+        """Return active socket count for ``channel``, or total subscribed sockets if omitted."""
+        if channel is None:
+            return sum(1 for conn in self._by_socket.values() if conn.channels)
+        subs = self._channels.get(channel)
+        return len(subs) if subs is not None else 0

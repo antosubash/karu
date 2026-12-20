@@ -1,5 +1,6 @@
 """Reusable backend-agnostic contract test suites for Karu drivers."""
 
+from karu.testing.contracts.broadcast import contract_broadcast_driver
 from karu.testing.contracts.db_core import (
     contract_json_decimal_and_listeners,
     contract_replicas_and_sticky,
@@ -23,6 +24,7 @@ from karu.testing.contracts.storage import contract_disk_operations
 __all__ = [
     "contract_atomic_window_counter",
     "contract_batch_repository",
+    "contract_broadcast_driver",
     "contract_crud_and_query_builder",
     "contract_disk_operations",
     "contract_json_decimal_and_listeners",

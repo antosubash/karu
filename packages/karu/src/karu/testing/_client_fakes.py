@@ -1,0 +1,67 @@
+"""TestClient mixin: per-App fakes (events, queue, disks, HTTP, processes, mail, broadcasts)
+and the in-process WebSocket driver."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from karu.testing.broadcast import BroadcastFake
+from karu.testing.event import EventFake
+from karu.testing.httpclient import HttpFake
+from karu.testing.mail import MailFake
+from karu.testing.process import ProcessFake
+from karu.testing.queue import QueueFake
+from karu.testing.storage import StorageFake
+from karu.testing.websocket import WebSocketSession
+
+__all__ = ["ClientFakesMixin"]
+
+
+class ClientFakesMixin:
+    """Fake factories shared by TestClient; each binds to the client's own App."""
+
+    _app: Any
+    _base_url: str
+
+    def fake_events(self, *, except_: Sequence[type[Any]] = ()) -> EventFake:
+        return EventFake(self._app.events, except_=except_)
+
+    def fake_queue(self) -> QueueFake:
+        return QueueFake(self._app.queue)
+
+    def fake_disk(self, name: str = "local") -> StorageFake:
+        return self._app.storage.fake(name)
+
+    def fake_http(self) -> HttpFake:
+        return HttpFake()
+
+    def fake_process(self) -> ProcessFake:
+        return ProcessFake()
+
+    def fake_mail(self) -> MailFake:
+        return MailFake(self._app.mail)
+
+    def fake_broadcast(self) -> BroadcastFake:
+        """Record this App's broadcasts instead of publishing them (``with``/``async with``)."""
+        return BroadcastFake(self._app.broadcaster)
+
+    def websocket(
+        self,
+        path: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        cookies: Mapping[str, str] | None = None,
+        timeout: float = 5.0,
+    ) -> WebSocketSession:
+        """Open ``path`` as a WebSocket against the App (sends the client's cookie jar).
+
+        ``async with client.websocket("/ws") as ws: await ws.send_json(...)``;
+        ``await ws.receive_json()`` raises ``WebSocketClosed`` when the server closes.
+        """
+        jar: dict[str, str] = dict(getattr(self, "cookies", {}))
+        if cookies:
+            jar.update(cookies)
+        return WebSocketSession(
+            self._app, path, headers=headers, cookies=jar, base_url=self._base_url, timeout=timeout
+        )

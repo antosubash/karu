@@ -70,6 +70,7 @@ class BillingPackage:
         r.disk("invoices", invoices_disk)
         r.mailer("transactional", smtp_transport)
         r.rate_limiter("billing-api", lambda req: Limit.per_minute(60, key=req.ip))
+        r.channel("private-invoices.{id}", can_view_invoice)
         r.on_startup(warm_billing_caches)
         r.on_shutdown(close_billing_resources)
         r.services(builder(r, BillingService))
@@ -82,6 +83,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate morph alias/rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
 - `r.on_startup(fn)` — sync or async, run in registration order inside an app `UnitScope` during lifespan/`async with app` startup, before ticks start and before the server accepts traffic or `queue:work` begins. A raising hook aborts startup with a `StartupError` (the app is shut back down).
 - `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice).
+- `r.channel(pattern, fn)` — registers a broadcast channel authorizer on this App's hub (`app.reverb.authorize`); see Realtime in [HTTP and Routing](http-and-routing.md).
 - `r.rate_limiter(name, fn)` — registers a named limiter on `app.rate_limiter` for `Throttle.named(name)`; duplicate names fail startup.
 
 ## `App` Lifecycle & Runtime Accessors
@@ -93,7 +95,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
-- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`.
+- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
 ## Configuration (`karu.config`)
@@ -108,14 +110,14 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 - `default() -> Config`
 - `current() -> Config` (active `UnitScope`'s `Config`)
 
-`karu.config` re-exports `AppConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `HashingConfig`, `LogConfig`, `QueueConfig`, `ServerConfig`, `SessionConfig`, and `TracingConfig`. Additional config dataclasses (`FilesystemsConfig`, `InertiaConfig`, `MailConfig`, `RedisConfig`, `ViewsConfig`) live in `karu.config.models`.
+`karu.config` re-exports `AppConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `HashingConfig`, `LogConfig`, `QueueConfig`, `BroadcastConfig`, `ServerConfig`, `SessionConfig`, and `TracingConfig`. Additional config dataclasses (`FilesystemsConfig`, `InertiaConfig`, `MailConfig`, `RedisConfig`, `ViewsConfig`) live in `karu.config.models`.
 
 > Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
 
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
 | `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |
-| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`"*"`, warns in `production` — set explicit proxy IPs/CIDRs or `""`), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB) |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`"*"`, warns in `production` — set explicit proxy IPs/CIDRs or `""`), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`) |
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |
@@ -123,6 +125,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_PREFIX` (`"karu_sess:"`, Redis key prefix for `SESSION_DRIVER=redis`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
 | `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot) |
+| `broadcast` | `BROADCAST_DRIVER` (`"local"`; `local`, `redis`, `log`, `null`; `local` with `SERVER_WORKERS` > 1 fails boot), `BROADCAST_REDIS_CONNECTION` (`"default"`), `BROADCAST_PREFIX` (`"karu_broadcast"`, Redis pub/sub channel, validated for `redis`), `BROADCAST_OUTBOX_SIZE` (`1024` frames per socket before a 4008 slow-consumer close), `BROADCAST_QUEUE` / `BROADCAST_QUEUE_CONNECTION` (queue for `broadcast_queued` events; default queue settings) |
 | `redis` | `REDIS_URL` |
 | `redis` pool | `REDIS_MAX_CONNECTIONS` (default 50), `REDIS_POOL_TIMEOUT` seconds (default 5) |
 | `hashing` | `HASH_DRIVER` (`"argon2id"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |

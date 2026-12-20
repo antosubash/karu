@@ -45,6 +45,7 @@ class Registrar:
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
+        self.channel_items: list[tuple[str, Callable[..., Any]]] = []
         self.startup_hooks: list[Callable[[], Any]] = []
         self.shutdown_hooks: list[Callable[[], Any]] = []
         self.builders: dict[type[Any], Any] = {}
@@ -229,6 +230,15 @@ class Registrar:
             self.problems.append(ValueError(f"Duplicate rate limiter name {key!r}."))
             return
         self.rate_limiter_items[key] = fn
+
+    def channel(self, pattern: str, fn: Callable[..., Any]) -> None:
+        """Register a broadcast channel authorizer on the App hub (``app.reverb.authorize``)."""
+        if not isinstance(pattern, str) or not pattern.strip() or not callable(fn):
+            self.problems.append(
+                ValueError(f"channel() needs a non-empty pattern and a callable, got {pattern!r}.")
+            )
+            return
+        self.channel_items.append((pattern.strip(), fn))
 
     def on_startup(self, fn: Callable[[], Any]) -> None:
         """Register a sync or async hook run in registration order inside an app UnitScope.

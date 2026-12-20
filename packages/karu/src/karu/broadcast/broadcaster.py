@@ -1,0 +1,154 @@
+"""Per-App Broadcaster: prepares BroadcastsOn events and publishes now or via the queue."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Sequence
+from typing import Any, Protocol
+
+from karu._internal.json import decode_json, encode_json
+from karu.broadcast.channels import Channel, channel_name
+from karu.broadcast.contracts import BroadcastDriver, BroadcastMessage
+from karu.broadcast.job import BroadcastJob
+from karu.reverb import ChannelHub, is_valid_socket_id
+
+__all__ = ["BroadcastRecorder", "Broadcaster"]
+
+
+class BroadcastRecorder(Protocol):
+    """What a test fake implements to capture broadcasts instead of publishing them."""
+
+    def record(self, message: BroadcastMessage, *, queued: bool) -> None: ...
+
+
+def _payload_of(event: Any) -> Any:
+    from karu.event.queued import _serialize_event as serialize_event
+
+    shape = getattr(event, "broadcast_with", None)
+    raw = shape() if callable(shape) else serialize_event(event)
+    # Round-trip through the fail-closed encoder: SecretStr / Encrypted values are refused.
+    return decode_json(encode_json(dict(raw) if not isinstance(raw, dict) else raw))
+
+
+class Broadcaster:
+    """Publishes broadcasts through one driver; ``app.broadcaster`` holds the App's instance."""
+
+    def __init__(
+        self,
+        app: Any,
+        driver: BroadcastDriver,
+        *,
+        hub: ChannelHub,
+        queue: str | None = None,
+        queue_connection: str | None = None,
+    ) -> None:
+        self._app = app
+        self.driver = driver
+        self.hub = hub
+        self._queue = queue or None
+        self._queue_connection = queue_connection or None
+        self._fake: BroadcastRecorder | None = None
+
+    # -- lifecycle -------------------------------------------------------------------------
+    async def start(self) -> None:
+        """Start the driver's listener when it has one (redis); no-op otherwise."""
+        start = getattr(self.driver, "start", None)
+        if callable(start):
+            outcome = start()
+            if inspect.isawaitable(outcome):
+                await outcome
+
+    async def stop(self) -> None:
+        stop = getattr(self.driver, "stop", None)
+        if callable(stop):
+            outcome = stop()
+            if inspect.isawaitable(outcome):
+                await outcome
+
+    def swap_recorder(self, recorder: BroadcastRecorder | None) -> BroadcastRecorder | None:
+        """Install (or clear) a recorder such as ``BroadcastFake``; returns the previous one."""
+        previous, self._fake = self._fake, recorder
+        return previous
+
+    # -- preparing -------------------------------------------------------------------------
+    def prepare(self, event: Any, *, except_socket: str | None = None) -> BroadcastMessage | None:
+        """Build the message for a BroadcastsOn event, or None when it should not broadcast."""
+        when = getattr(event, "broadcast_when", None)
+        if callable(when) and not when():
+            return None
+        raw_channels = event.broadcast_on()
+        if isinstance(raw_channels, (str, Channel)):
+            raw_channels = (raw_channels,)
+        channels = tuple(dict.fromkeys(channel_name(c) for c in raw_channels))
+        if not channels:
+            return None
+        name_fn = getattr(event, "broadcast_as", None)
+        name = str(name_fn()) if callable(name_fn) else type(event).__name__
+        return BroadcastMessage(
+            channels=channels,
+            event=name,
+            data=_payload_of(event),
+            except_socket=except_socket if is_valid_socket_id(except_socket) else None,
+            source=event,
+        )
+
+    # -- publishing ------------------------------------------------------------------------
+    async def event(self, event: Any, *, except_socket: str | None = None) -> None:
+        """Broadcast a BroadcastsOn event: queued when ``broadcast_queued`` is true, else now."""
+        message = self.prepare(event, except_socket=except_socket)
+        if message is None:
+            return
+        queued = bool(getattr(event, "broadcast_queued", False))
+        if self._fake is not None:
+            self._fake.record(message, queued=queued)
+            return
+        if queued:
+            await self._enqueue(message, event)
+        else:
+            await self.driver.publish(message)
+
+    async def publish(
+        self,
+        channels: Sequence[str | Channel] | str | Channel,
+        event: str,
+        data: Any = None,
+        *,
+        except_socket: str | None = None,
+    ) -> None:
+        """Publish an ad-hoc message (not an event object) immediately."""
+        if isinstance(channels, (str, Channel)):
+            channels = (channels,)
+        message = BroadcastMessage(
+            channels=tuple(dict.fromkeys(channel_name(c) for c in channels)),
+            event=event,
+            data=decode_json(encode_json(data)),
+            except_socket=except_socket if is_valid_socket_id(except_socket) else None,
+        )
+        await self.publish_message(message)
+
+    async def publish_message(self, message: BroadcastMessage) -> None:
+        """Publish a prepared message through the driver (or the installed fake)."""
+        if self._fake is not None:
+            self._fake.record(message, queued=False)
+            return
+        await self.driver.publish(message)
+
+    async def _enqueue(self, message: BroadcastMessage, event: Any) -> None:
+        from karu.queue._manager_helpers import is_shared_driver
+
+        queue = getattr(event, "broadcast_queue", None) or self._queue
+        connection = getattr(event, "broadcast_connection", None) or self._queue_connection
+        manager = self._app.queue
+        if getattr(self.driver, "in_process", False) and is_shared_driver(manager.use(connection)):
+            # A worker process cannot reach this process's sockets: defer in-process instead.
+            async def _later() -> None:
+                await self.publish_message(message)
+
+            self._app.background(_later)
+            return
+        await manager.dispatch(
+            BroadcastJob.from_message(message),
+            queue=queue,
+            connection=connection,
+            after_commit=False,
+        )

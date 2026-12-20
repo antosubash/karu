@@ -1,3 +1,0 @@
-Hi {{ name }},
-
-Your auction "{{ title }}" has closed. {% if amount %}It sold for {{ amount }}.{% else %}It received no bids.{% endif %}

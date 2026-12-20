@@ -1,4 +1,0 @@
-.env
-storage/*
-!storage/.gitkeep
-__pycache__/

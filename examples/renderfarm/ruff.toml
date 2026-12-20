@@ -1,8 +1,0 @@
-extend = "../../pyproject.toml"
-src = ["."]
-
-[lint.isort]
-known-first-party = ["karu", "renderfarm"]
-
-[lint.per-file-ignores]
-"tests/**/*.py" = ["S101", "S105", "S106", "S107", "S603", "S607", "E501"]

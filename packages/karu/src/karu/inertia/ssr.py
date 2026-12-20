@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from karu._internal.fakes import active_http_fake
+from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import decode_json, encode_json
 
 __all__ = ["SSRClient", "SSRResponse"]
@@ -71,11 +71,7 @@ class SSRClient:
         """Render page_dict via SSR; return None on any network, status, or payload error."""
         try:
             body_bytes = encode_json(dict(page_dict))
-            transport = self._transport
-            if transport is None:
-                fake = active_http_fake()
-                if fake is not None:
-                    transport = fake.transport()
+            transport = resolve_http_transport(self._transport)
             async with httpx.AsyncClient(
                 timeout=self._timeout,
                 transport=transport,

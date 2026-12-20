@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from karu._boot_runtime import AppClockProxy
 from karu.session.stores import (
     CookieSessionStore,
     FileSessionStore,
@@ -13,35 +14,61 @@ from karu.session.stores import (
 )
 from karu.web.request import Request
 
-__all__ = ["resolve_session_store"]
+SESSION_STORE_SCOPE_KEY = "karu.session_store"
+
+__all__ = ["SESSION_STORE_SCOPE_KEY", "resolve_session_store"]
+
+
+def _cache_resolved(app: Any, key: tuple[Any, ...], factory: Any) -> SessionStore:
+    cache: dict[tuple[Any, ...], SessionStore] | None = getattr(
+        app, "_resolved_session_stores", None
+    )
+    if cache is None:
+        cache = {}
+        app._resolved_session_stores = cache
+    existing = cache.get(key)
+    if existing is not None:
+        return existing
+    store: SessionStore = factory()
+    cache[key] = store
+    return store
+
+
+def _record_scope_store(r: Request, store: SessionStore) -> SessionStore:
+    if isinstance(r.scope, dict):
+        r.scope[SESSION_STORE_SCOPE_KEY] = store
+    return store
 
 
 def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionStore:
-    """Resolve a SessionStore lazily from r.app._session_store or app.config.session.driver."""
+    """Resolve a SessionStore lazily from explicit app._session_store or scfg.driver."""
     app = r.app
     if app is None:
         raise RuntimeError("StartSession(store=None) requires an active App on the request.")
     existing = getattr(app, "_session_store", None)
     if existing is not None:
-        return existing
+        return _record_scope_store(r, existing)
 
     driver = str(getattr(scfg, "driver", "cookie")).strip().lower()
-    clock = getattr(app, "clock", None)
+    clock = AppClockProxy(app)
     if driver == "cookie":
         encrypter = getattr(app, "encrypter", None)
         if encrypter is None:
             raise RuntimeError(
                 "SESSION_DRIVER='cookie' requires an active Encrypter (set APP_KEY)."
             )
-        return CookieSessionStore(encrypter, cookie_name=cookie_name, clock=clock)
+        return _record_scope_store(
+            r, CookieSessionStore(encrypter, cookie_name=cookie_name, clock=clock)
+        )
     if driver == "database":
         from karu.session.database import DatabaseSessionStore
 
-        return DatabaseSessionStore(app.db, clock=clock)
+        return _record_scope_store(r, DatabaseSessionStore(app.db, clock=clock))
     if driver == "memory":
-        store = MemorySessionStore(clock=clock)
-        app._session_store = store
-        return store
+        return _record_scope_store(
+            r,
+            _cache_resolved(app, ("memory", cookie_name), lambda: MemorySessionStore(clock=clock)),
+        )
     if driver == "file":
         env = getattr(app, "env", None)
         root = getattr(env, "root", None)
@@ -52,9 +79,10 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
             sessions_dir = candidate if candidate.is_absolute() else base / candidate
         else:
             sessions_dir = base / "storage" / "sessions"
-        store = FileSessionStore(sessions_dir, clock=clock)
-        app._session_store = store
-        return store
+        key = ("file", str(sessions_dir.resolve()))
+        return _record_scope_store(
+            r, _cache_resolved(app, key, lambda: FileSessionStore(sessions_dir, clock=clock))
+        )
     if driver == "redis":
         from karu.redis.stores import RedisSessionStore
 
@@ -65,7 +93,11 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
                 "SESSION_DRIVER is 'redis' but no Redis connection is configured "
                 "(set REDIS_URL or pass options.redis_urls)."
             )
-        store = RedisSessionStore(app.redis.from_(conn_name), clock=clock)
-        app._session_store = store
-        return store
+        key = ("redis", conn_name)
+        return _record_scope_store(
+            r,
+            _cache_resolved(
+                app, key, lambda: RedisSessionStore(app.redis.from_(conn_name), clock=clock)
+            ),
+        )
     raise ValueError(f"Unsupported SESSION_DRIVER: {driver!r}.")

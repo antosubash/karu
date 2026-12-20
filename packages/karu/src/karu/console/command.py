@@ -56,7 +56,9 @@ class ConsoleContext:
         self.console.print(message, markup=False)
 
     def echo_raw(self, message: str) -> None:
-        self.console.print(message, markup=False, soft_wrap=True, crop=False, overflow="ignore")
+        self.console.print(
+            message, markup=False, highlight=False, soft_wrap=True, crop=False, overflow="ignore"
+        )
 
     def info(self, message: str) -> None:
         self.console.print(f"[green]INFO[/green] {message}")

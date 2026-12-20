@@ -230,6 +230,9 @@ class RedisDriver:
         records.sort(key=lambda r: float(r.get("failed_at", 0.0)))
         return records
 
+    async def failed_count(self) -> int:
+        return max(0, int(await self._client.hlen(self._failed_k())))
+
     async def find_failed(self, fail_uuid: str) -> dict[str, Any] | None:
         raw_val = await self._client.hget(self._failed_k(), fail_uuid)
         if raw_val is None:

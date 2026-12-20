@@ -189,6 +189,15 @@ class DatabaseDriver:
         count = await self._db.table(self._jobs_table).where("queue", queue).count()
         return max(0, int(count))
 
+    async def pending_count(self, queue: str = "default") -> int:
+        count = (
+            await self._db.table(self._jobs_table)
+            .where("queue", queue)
+            .where_null("reserved_at")
+            .count()
+        )
+        return max(0, int(count))
+
     async def clear(self, queue: str = "default") -> int:
         deleted = await self._db.table(self._jobs_table).where("queue", queue).delete()
         return max(0, int(deleted))
@@ -229,6 +238,9 @@ class DatabaseDriver:
             self._db.table(self._failed_table).order_by("id", "asc").get()
         )
         return rows
+
+    async def failed_count(self) -> int:
+        return max(0, int(await self._db.table(self._failed_table).count()))
 
     async def find_failed(self, fail_uuid: str) -> dict[str, Any] | None:
         row: dict[str, Any] | None = await (

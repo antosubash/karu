@@ -63,12 +63,12 @@ def _map_set[T](
 
 def get_db_tx(db_identity: str) -> Any | None:
     """Return the active TransactionScope for db_identity, honoring without_transaction()."""
-    if is_tx_suppressed():
-        return None
     if current_tx() is not None:
         found = _map_get(_db_tx_map.get(), db_identity)
         if found is not None:
             return found
+    if is_tx_suppressed():
+        return None
     return _map_get(_test_tx_map.get(), db_identity)
 
 

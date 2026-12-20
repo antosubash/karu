@@ -64,8 +64,6 @@ class Options:
     commands: Sequence[Any] = ()
     logger: Any = None
     log_handler: LogHandler | Sequence[LogHandler] | None = None
-    log_secret_keys: tuple[str, ...] = ()
-    log_extra_processors: tuple[Any, ...] = ()
     errors: Errors | None = None
     services: Sequence[Any] = ()
     register: RegisterHook | None = None
@@ -94,7 +92,9 @@ class Options:
     inertia_ssr: Any = None
     views_path: str | None = None
     public_path: str | None = None
-    configure_views: ViewsHook | None = None
     disks: Mapping[str, Any] = field(default_factory=dict)
     mailers: Mapping[str, Any] = field(default_factory=dict)
     http_client: Any = None
+    log_secret_keys: tuple[str, ...] = ()
+    log_extra_processors: tuple[Any, ...] = ()
+    configure_views: ViewsHook | None = None

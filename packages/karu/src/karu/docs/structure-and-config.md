@@ -109,7 +109,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |
 | `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
-| `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
+| `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
 | `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`) |
 | `redis` | `REDIS_URL` |

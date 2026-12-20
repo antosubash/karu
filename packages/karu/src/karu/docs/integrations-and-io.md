@@ -71,7 +71,7 @@ Exports:
 - Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
-> **Streaming & retries (`Client.stream()`):** Unlike `Client.send()`, `Client.stream()` does **not** retry transient `429`/`5xx` or `TransportError` failures. When proxying an upstream stream through `karu.web.stream()`, enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
+> **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
 
 ```python
 from collections.abc import AsyncIterator
@@ -80,12 +80,16 @@ from karu.web import Request, Response, stream
 
 
 async def proxy_events(r: Request) -> Response:
-    client = httpclient.base_url("https://upstream.example").timeout(30.0)
-
     async def chunks() -> AsyncIterator[bytes]:
-        async with client.stream("GET", "/events", headers={"X-Request-Id": r.request_id}) as resp:
-            async for chunk in resp.aiter_bytes():
-                yield chunk
+        client = httpclient.base_url("https://upstream.example").timeout(30.0)
+        try:
+            async with client.stream(
+                "GET", "/events", headers={"X-Request-Id": r.request_id}
+            ) as resp:
+                async for chunk in resp.aiter_bytes():
+                    yield chunk
+        finally:
+            await client.close()
 
     return stream(chunks(), media_type="text/event-stream")
 ```

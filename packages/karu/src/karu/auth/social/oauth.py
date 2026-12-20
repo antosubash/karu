@@ -14,7 +14,7 @@ import httpx
 
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import HttpError
-from karu._internal.fakes import active_http_fake
+from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
 from karu.auth.social._security import (
@@ -128,12 +128,9 @@ class OAuthProvider:
         return self._config
 
     def _client(self) -> httpx.AsyncClient:
-        transport = self._transport
-        if transport is None:
-            fake = active_http_fake()
-            if fake is not None:
-                transport = fake.transport()
-        return httpx.AsyncClient(follow_redirects=False, transport=transport, timeout=15.0)
+        return httpx.AsyncClient(
+            follow_redirects=False, transport=resolve_http_transport(self._transport), timeout=15.0
+        )
 
     def redirect(self, r: Request, *, scopes: Sequence[str] = ()) -> Response:
         """Initiate the OAuth2 redirect using this provider's default config."""

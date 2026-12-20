@@ -9,8 +9,8 @@ from typing import Any, Literal, Self
 
 import httpx
 
+from karu._internal.fakes import resolve_http_transport
 from karu.httpclient._helpers import (
-    active_http_fake,
     max_retries_for,
     prepare_request_kwargs,
     resolve_url,
@@ -142,10 +142,8 @@ class Client:
         )
 
     def _acquire_client(self) -> tuple[httpx.AsyncClient, bool]:
-        if self._transport is None:
-            fake = active_http_fake()
-            if fake is not None:
-                return self._build_client(fake.transport()), True
+        if self._transport is None and (transport := resolve_http_transport()) is not None:
+            return self._build_client(transport), True
         if self._client is not None and not self._client.is_closed:
             return self._client, False
         client = self._build_client(self._transport)

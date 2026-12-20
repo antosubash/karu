@@ -48,8 +48,9 @@ class Errors:
     """Application-level HTTP error reporting and rendering customization.
 
     Note: unmatched 404 responses and errors raised in global middleware (such as
-    400/403 from TrustHosts or CORS) invoke ``render`` outside ``stacks.web``, so
-    session and auth context are intentionally unavailable on those responses.
+    400/403 from TrustHosts) invoke ``render`` outside ``stacks.web``, so session
+    and auth context are unavailable on those responses. ``HandleCORS`` returns
+    preflight/rejection responses directly rather than raising through ``render``.
     """
 
     ignore: tuple[type[BaseException], ...] = ()

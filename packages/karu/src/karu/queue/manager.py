@@ -284,14 +284,13 @@ class QueueManager:
     async def pending_count(
         self, queue: str | None = None, *, connection: str | None = None
     ) -> int:
-        drv = self.use(connection)
-        target_queue = queue if queue is not None else "default"
-        if isinstance(drv, Sizer):
-            return max(0, int(await drv.size(target_queue)))
-        return 0
+        drv, target = self.use(connection), ("default" if queue is None else queue)
+        if callable(pending_fn := getattr(drv, "pending_count", None)):
+            return max(0, int(await pending_fn(target)))
+        return max(0, int(await drv.size(target))) if isinstance(drv, Sizer) else 0
 
     async def failed_count(self, *, connection: str | None = None) -> int:
         drv = self.use(connection)
-        if isinstance(drv, Failer):
-            return len(await drv.failed_jobs())
-        return 0
+        if callable(count_fn := getattr(drv, "failed_count", None)):
+            return max(0, int(await count_fn()))
+        return len(await drv.failed_jobs()) if isinstance(drv, Failer) else 0

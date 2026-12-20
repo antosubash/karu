@@ -205,7 +205,8 @@ def test_dx_scaffold_template_fixes(tmp_path: Path) -> None:
         "# QUEUE_DRIVER=",
         "# SESSION_DRIVER=",
         "# MAIL_MAILER=",
-        "# STORAGE_PATH=",
+        "# STORAGE_LOCAL_ROOT=",
+        "# STORAGE_PUBLIC_ROOT=",
     ):
         assert key in env_example
 

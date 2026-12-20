@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -26,9 +27,9 @@ def atomic_write(
     fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=suffix)
     tmp_path = Path(tmp_name)
     try:
-        if mode is not None:
-            os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as handle:
+            if mode is not None:
+                os.fchmod(handle.fileno(), mode)
             handle.write(data)
         tmp_path.replace(target)
     except BaseException:
@@ -44,6 +45,14 @@ def read_nofollow(path: Path) -> bytes | None:
         if exc.errno in (errno.ENOENT, errno.ELOOP, errno.EISDIR):
             return None
         raise
+    try:
+        st = os.fstat(fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        return None
     with os.fdopen(fd, "rb") as handle:
         return handle.read()
 

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from karu._internal.fs import resolve_app_dir
+
+_logger = logging.getLogger("karu.runtime")
 
 __all__ = ["build_cache", "validate_cache_config"]
 
@@ -41,9 +44,11 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
 
 def build_cache(app: Any) -> Any:
     """Create the per-App CacheManager honoring options.cache_stores and CACHE_DRIVER."""
+    from karu._boot_runtime import AppClockProxy
     from karu.cache.manager import CacheManager
     from karu.cache.stores_local import MemoryStore
 
+    clock_proxy = AppClockProxy(app)
     stores = dict(app.options.cache_stores) if app.options.cache_stores else None
     if stores is None:
         driver = str(app.config.cache.driver).strip().lower()
@@ -64,23 +69,34 @@ def build_cache(app: Any) -> Any:
         elif driver == "database":
             from karu.cache.database import DatabaseStore
 
-            stores = {"default": DatabaseStore(app.db, clock=app.clock)}
+            stores = {"default": DatabaseStore(app.db, clock=clock_proxy)}
         elif driver == "file":
             from karu.cache.file_store import FileStore
 
-            stores = {"default": FileStore(_resolve_cache_dir(app), clock=app.clock)}
+            stores = {"default": FileStore(_resolve_cache_dir(app), clock=clock_proxy)}
         elif driver == "failover":
             from karu.cache.file_store import FileStore
             from karu.cache.stores_extra import FailoverStore
 
-            primary = FileStore(_resolve_cache_dir(app), clock=app.clock)
-            stores = {"default": FailoverStore(primary, MemoryStore(clock=app.clock))}
+            secondary = MemoryStore(clock=clock_proxy)
+            cache_dir = _resolve_cache_dir(app)
+            try:
+                primary = FileStore(cache_dir, clock=clock_proxy)
+            except OSError as exc:
+                _logger.warning(
+                    "Failover cache primary initialization failed at %s; using memory store: %s",
+                    cache_dir,
+                    exc,
+                )
+                stores = {"default": secondary}
+            else:
+                stores = {"default": FailoverStore(primary, secondary)}
         elif driver == "discard":
             from karu.cache.stores_extra import DiscardStore
 
             stores = {"default": DiscardStore()}
         elif driver == "memory":
-            stores = {"default": MemoryStore(clock=app.clock)}
+            stores = {"default": MemoryStore(clock=clock_proxy)}
         else:
             raise ValueError(f"Unsupported CACHE_DRIVER: {driver!r}.")
-    return CacheManager(stores, clock=app.clock)
+    return CacheManager(stores, clock=clock_proxy)

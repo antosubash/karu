@@ -190,38 +190,39 @@ def drop_cow_attrs(existing: LogAttrs, keys: tuple[str, ...]) -> LogAttrs:
     return tuple((k, v) for k, v in existing if k not in drop)
 
 
-def _clear_db_tx_map() -> None:
-    """Clear karu.db.tx_context._db_tx_map if loaded, without importing sqlalchemy."""
+def _clear_tx_maps() -> None:
     tx_mod = sys.modules.get("karu.db.tx_context")
-    db_tx_var = getattr(tx_mod, "_db_tx_map", None) if tx_mod is not None else None
-    if db_tx_var is not None:
-        db_tx_var.set(())
+    if tx_mod is not None:
+        for name in ("_db_tx_map", "_test_tx_map"):
+            if (var := getattr(tx_mod, name, None)) is not None:
+                var.set(())
+
+
+def _lookup_test_tx(app: Any) -> TransactionScopeProtocol | None:
+    db, tx_mod = getattr(app, "_db", None), sys.modules.get("karu.db.tx_context")
+    var = getattr(tx_mod, "_test_tx_map", None) if tx_mod is not None else None
+    if db is None or var is None:
+        return None
+    identity = str(getattr(db, "identity", ""))
+    return next((v for k, v in var.get() if k == identity), None)
 
 
 def snapshot_for_finish() -> contextvars.Context:
-    """Copy the current ContextVar mapping with _tx_scope and _db_tx_map cleared."""
+    """Copy the current ContextVar mapping with active and test DB tx maps cleared."""
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
-    snap.run(_clear_db_tx_map)
+    snap.run(_clear_tx_maps)
     return snap
 
 
 def create_background_context(unit: UnitScope) -> contextvars.Context:
-    """Build an isolated ContextVar mapping for background work.
-
-    Drops live ASGI request and active DB transaction, preserves app/clock/log attrs,
-    and attaches a fresh Finisher and OnceStore.
-    """
+    """Build an isolated background ContextVar mapping without request or DB tx state."""
     bg_unit = UnitScope(
-        unit.app,
-        clock=unit.clock,
-        finisher=Finisher(),
-        once=OnceStore(),
-        request=None,
+        unit.app, clock=unit.clock, finisher=Finisher(), once=OnceStore(), request=None
     )
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
-    snap.run(_clear_db_tx_map)
+    snap.run(_clear_tx_maps)
     snap.run(_unit_scope.set, bg_unit)
     snap.run(reset_computing_chain)
     return snap
@@ -235,15 +236,18 @@ async def enter_unit(
     with_finish: bool = True,
     request: Any = None,
     reporter: ErrorReporterProtocol | None = None,
+    preserve_tx: bool = False,
 ) -> AsyncGenerator[UnitScope]:
     """Enter a new isolated UnitScope and drain/close its Finisher on exit."""
     resolved_clock = clock if clock is not None else getattr(app, "clock", None)
     finisher = Finisher() if with_finish else None
     unit = UnitScope(app, clock=resolved_clock, finisher=finisher, request=request)
     unit_token = _unit_scope.set(unit)
-    tx_token = _tx_scope.set(None)
-    log_token = _log_attrs.set(())
-    hidden_token = _hidden_log_attrs.set(())
+    next_tx = (
+        _tx_scope.get() if preserve_tx else (None if is_tx_suppressed() else _lookup_test_tx(app))
+    )
+    tx_token = _tx_scope.set(next_tx)
+    log_token, hidden_token = _log_attrs.set(()), _hidden_log_attrs.set(())
     try:
         yield unit
     finally:

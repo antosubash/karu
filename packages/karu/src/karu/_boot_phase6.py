@@ -30,16 +30,36 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
         session_driver = str(cfg.session.driver).strip().lower()
         if session_driver not in _BUILTIN_SESSION_DRIVERS:
             errors.append(ValueError(f"Unsupported SESSION_DRIVER: {session_driver!r}."))
+        elif session_driver == "redis":
+            has_redis_url = bool(cfg.redis.url.get_secret_value().strip())
+            redis_urls = opts.redis_urls or {}
+            if not (has_redis_url or "session" in redis_urls or "default" in redis_urls):
+                errors.append(
+                    ValueError(
+                        "SESSION_DRIVER is 'redis' but no Redis connection is configured "
+                        "(set REDIS_URL or pass options.redis_urls)."
+                    )
+                )
 
     custom_mailers = set(registrar.mailer_items) | set(opts.mailers or ())
     mailer = str(cfg.mail.mailer).strip()
     if mailer.lower() not in _BUILTIN_MAILERS and mailer not in custom_mailers:
         errors.append(ValueError(f"Unsupported MAIL_MAILER: {mailer!r}."))
+    elif (
+        mailer.lower() == "resend"
+        and "resend" not in custom_mailers
+        and not cfg.mail.resend_api_key.get_secret_value().strip()
+    ):
+        errors.append(ValueError("MAIL_MAILER is 'resend' but RESEND_API_KEY is not configured."))
 
     custom_disks = set(registrar.disk_items) | set(opts.disks or ())
     disk = str(cfg.filesystems.default).strip()
     if disk.lower() not in _BUILTIN_FILESYSTEM_DISKS and disk not in custom_disks:
         errors.append(ValueError(f"Unsupported FILESYSTEM_DISK: {disk!r}."))
+    elif (
+        disk.lower() == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip()
+    ):
+        errors.append(ValueError("FILESYSTEM_DISK is 's3' but S3_BUCKET is not configured."))
 
 
 def init_phase6_state(app: Any, registrar: Any) -> None:

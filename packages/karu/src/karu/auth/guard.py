@@ -110,7 +110,8 @@ class SessionGuard[U]:
     def _get_session_store(self, r: Request) -> Any:
         if self._session_store is not None:
             return self._session_store
-        return getattr(r.app, "_session_store", None) if r.app is not None else None
+        app_store = getattr(r.app, "_session_store", None) if r.app is not None else None
+        return r.scope.get("karu.session_store") or app_store
 
     def _read_remember_cookie(self, r: Request) -> tuple[str, str] | None:
         raw = r.cookies.get(self._cookie_name)

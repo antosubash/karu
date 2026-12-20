@@ -28,9 +28,9 @@ class FilesystemsConfig:
     s3_access_key: str = ""
     s3_secret_key: SecretStr = field(default_factory=lambda: SecretStr(""))
     s3_allow_http: bool = False
-    s3_force_path_style: bool | None = None
     s3_connect_timeout: float = 10.0
     s3_timeout: float = 30.0
+    s3_force_path_style: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

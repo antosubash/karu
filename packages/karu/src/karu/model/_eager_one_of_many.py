@@ -37,8 +37,8 @@ def _order_exprs(
         expr = col_ref(db.registry, table, col)
         return expr.desc() if dir_name == "desc" else expr.asc()
 
-    seen: set[str] = {order_col.split(".")[-1]}
-    exprs = [_to_sa(order_col, direction)]
+    seen: set[str] = set()
+    exprs: list[Any] = []
     for clause in extra_orders:
         if isinstance(clause.col, str):
             bare = clause.col.split(".")[-1]
@@ -46,6 +46,9 @@ def _order_exprs(
                 continue
             seen.add(bare)
         exprs.append(_to_sa(clause.col, clause.direction))
+    if order_col.split(".")[-1] not in seen:
+        seen.add(order_col.split(".")[-1])
+        exprs.append(_to_sa(order_col, direction))
     if pk_column not in seen:
         exprs.append(_to_sa(pk_column, direction))
     return exprs
@@ -63,6 +66,7 @@ async def load_has_one_of_many_rows(
     eff = mq._effective_query()
     if (
         eff._distinct
+        or eff._for_update
         or eff._limit is not None
         or eff._offset is not None
         or eff.unions

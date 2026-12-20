@@ -8,7 +8,7 @@ import sys
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
-from karu._internal.scope import current_unit
+from karu._internal.scope import current_tx, current_unit, enter_unit
 from karu.db.connection import DB
 
 __all__ = ["FunctionSeeder", "SeedRunner", "Seeder", "seeder"]
@@ -71,23 +71,26 @@ class SeedRunner:
 
         ran: list[str] = []
         async with contextlib.AsyncExitStack() as astack:
-            if (
-                self._app is not None
-                and current_unit() is None
-                and callable(getattr(self._app, "scope", None))
-            ):
-                await astack.enter_async_context(self._app.scope())
-            with contextlib.ExitStack() as stack:
-                if self._mute_events:
-                    if self._events is not None and callable(getattr(self._events, "muted", None)):
-                        stack.enter_context(self._events.muted())
-                    model_mod = sys.modules.get("karu.model")
-                    model_muted = (
-                        getattr(model_mod, "muted", None) if model_mod is not None else None
+            unit = current_unit()
+            if self._app is not None and (unit is None or unit.app is not self._app):
+                active_tx = current_tx()
+                preserve = active_tx is not None and getattr(active_tx, "db", None) is self._db
+                await astack.enter_async_context(
+                    enter_unit(
+                        self._app,
+                        clock=getattr(self._app, "clock", None),
+                        reporter=getattr(self._app, "error_reporter", None),
+                        preserve_tx=preserve,
                     )
-                    if callable(model_muted):
-                        stack.enter_context(model_muted())
-                for item in selected:
-                    await item.run(self._db)
-                    ran.append(item.name)
+                )
+            if self._mute_events:
+                if self._events is not None and callable(getattr(self._events, "muted", None)):
+                    astack.enter_context(self._events.muted())
+                model_mod = sys.modules.get("karu.model")
+                model_muted = getattr(model_mod, "muted", None) if model_mod is not None else None
+                if callable(model_muted):
+                    astack.enter_context(model_muted())
+            for item in selected:
+                await item.run(self._db)
+                ran.append(item.name)
         return ran

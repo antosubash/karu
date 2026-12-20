@@ -29,18 +29,22 @@ __all__ = [
 
 @contextlib.contextmanager
 def _clear_tx_state() -> Generator[None]:
-    """Clear both _tx_scope and karu.db.tx_context._db_tx_map without importing sqlalchemy."""
+    """Clear _tx_scope, _db_tx_map, and _test_tx_map without importing sqlalchemy."""
     with without_transaction():
         tx_mod = sys.modules.get("karu.db.tx_context")
-        db_tx_var = getattr(tx_mod, "_db_tx_map", None) if tx_mod is not None else None
-        if db_tx_var is None:
+        if tx_mod is None:
             yield
             return
-        token = db_tx_var.set(())
+        tokens: list[tuple[Any, Any]] = []
+        for name in ("_db_tx_map", "_test_tx_map"):
+            var = getattr(tx_mod, name, None)
+            if var is not None:
+                tokens.append((var, var.set(())))
         try:
             yield
         finally:
-            db_tx_var.reset(token)
+            for var, tok in reversed(tokens):
+                var.reset(tok)
 
 
 async def _invoke_isolated(fn: Callable[[], Awaitable[Any] | Any]) -> Any:

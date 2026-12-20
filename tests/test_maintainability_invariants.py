@@ -204,8 +204,20 @@ def _is_async_client_call(node: ast.Call, direct_names: set[str]) -> bool:
     return isinstance(func, ast.Name) and func.id in direct_names
 
 
-def _references_active_http_fake(node: ast.AST) -> bool:
-    return any(isinstance(sub, ast.Name) and sub.id == "active_http_fake" for sub in ast.walk(node))
+def _calls_http_fake_helper(node: ast.AST) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            fn = sub.func
+            name = (
+                fn.id
+                if isinstance(fn, ast.Name)
+                else fn.attr
+                if isinstance(fn, ast.Attribute)
+                else ""
+            )
+            if name in ("active_http_fake", "resolve_http_transport"):
+                return True
+    return False
 
 
 def test_outbound_async_clients_check_active_http_fake() -> None:
@@ -223,9 +235,9 @@ def test_outbound_async_clients_check_active_http_fake() -> None:
                 isinstance(sub, ast.Call) and _is_async_client_call(sub, direct_names)
                 for sub in ast.walk(node)
             )
-            if has_call and not _references_active_http_fake(node):
+            if has_call and not _calls_http_fake_helper(node):
                 violations.append(f"{rel}:{node.lineno}: {node.name}")
     assert not violations, (
-        "Functions constructing httpx.AsyncClient without checking active_http_fake:\n"
-        + "\n".join(violations)
+        "Functions constructing httpx.AsyncClient without calling active_http_fake/"
+        "resolve_http_transport:\n" + "\n".join(violations)
     )

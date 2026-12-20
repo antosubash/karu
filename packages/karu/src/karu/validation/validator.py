@@ -114,7 +114,10 @@ async def validate[T](
     errors: dict[str, list[str]] = {}
     failed_paths: set[str] = set()
     validated: T | None = None
-    mapping_for_rules: Mapping[str, Any] = data if isinstance(data, Mapping) else {}
+    submitted_mapping: Mapping[str, Any] | None = data if isinstance(data, Mapping) else None
+    mapping_for_rules: Mapping[str, Any] = (
+        submitted_mapping if submitted_mapping is not None else {}
+    )
 
     try:
         if _use_validate_json or isinstance(data, (bytes, bytearray, str)):
@@ -132,22 +135,26 @@ async def validate[T](
     all_rules.extend(inline_rules)
 
     if all_rules:
-        rules_data = mapping_for_rules
-        if not mapping_for_rules:
-            if validated is not None:
-                rules_data = to_plain_mapping(validated, None)
-                mapping_for_rules = rules_data
-            elif isinstance(data, (bytes, bytearray, str)):
-                try:
-                    raw_payload: bytes | str = bytes(data) if isinstance(data, bytearray) else data
-                    decoded = decode_json(raw_payload)
-                except ValueError:
-                    decoded = None
-                if isinstance(decoded, Mapping):
-                    mapping_for_rules = decoded
-                    rules_data = decoded
+        if submitted_mapping is None and isinstance(data, (bytes, bytearray, str)):
+            try:
+                raw_payload: bytes | str = bytes(data) if isinstance(data, bytearray) else data
+                decoded = decode_json(raw_payload)
+            except ValueError:
+                decoded = None
+            if isinstance(decoded, Mapping):
+                submitted_mapping = decoded
+                mapping_for_rules = decoded
+        if submitted_mapping is not None:
+            rules_data = (
+                _merge_validated_defaults(submitted_mapping, validated)
+                if validated is not None
+                else submitted_mapping
+            )
         elif validated is not None:
-            rules_data = _merge_validated_defaults(mapping_for_rules, validated)
+            rules_data = to_plain_mapping(validated, None)
+            mapping_for_rules = rules_data
+        else:
+            rules_data = mapping_for_rules
         resolved_app = app if app is not None else getattr(request, "app", None)
         resolved_user = user
         if resolved_user is None and request is not None:

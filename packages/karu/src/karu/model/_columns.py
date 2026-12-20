@@ -188,24 +188,30 @@ def merge_column_meta(items: tuple[Any, ...]) -> tuple[Column, Any | None]:
     return Column(**meta_kwargs), relation_meta
 
 
+_RELATION_HINT_NAMES = (
+    "HasOne", "HasMany", "BelongsTo", "BelongsToMany", "HasOneOfMany", "HasOneThrough",
+    "HasManyThrough", "MorphOne", "MorphMany", "MorphTo", "MorphToMany", "MorphedByMany",
+)  # fmt: skip
+
+
 def _eval_annotation_fallback(ann: str, globalns: dict[str, Any]) -> Any:
-    """Evaluate a string annotation substituting Any for unresolved forward references."""
+    """Evaluate a string annotation, substituting Any only for forward-ref relations."""
+    if not ("Annotated[" in ann and any(name in ann for name in _RELATION_HINT_NAMES)):
+        return eval(ann, globalns, {})  # noqa: S307
     localns: dict[str, Any] = {}
     for _ in range(16):
         try:
             return eval(ann, globalns, localns)  # noqa: S307
         except NameError as exc:
-            missing = exc.name
-            if not missing or missing in localns:
+            if not exc.name or exc.name in localns:
                 return Any
-            localns[missing] = Any
+            localns[exc.name] = Any
     return Any
 
 
 def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
     """Resolve class type hints with extras, tolerating forward-referenced relation types."""
     try:
-        # Pass localns so CPython does not swap base_globals/base_locals (breaks lambda targets).
         return get_type_hints(cls, localns={}, include_extras=True)
     except NameError:
         pass
@@ -213,12 +219,8 @@ def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
     for base in reversed(cls.__mro__):
         base_mod = sys.modules.get(getattr(base, "__module__", ""))
         globalns = vars(base_mod) if base_mod is not None else {}
-        anns = inspect.get_annotations(base)
-        for name, ann in anns.items():
-            if not isinstance(ann, str):
-                hints[name] = ann
-                continue
-            hints[name] = _eval_annotation_fallback(ann, globalns)
+        for name, ann in inspect.get_annotations(base).items():
+            hints[name] = _eval_annotation_fallback(ann, globalns) if isinstance(ann, str) else ann
     return hints
 
 
@@ -255,19 +257,15 @@ def check_misplaced_relations(
 
 
 def _extract_target_type(tp: Any) -> type[Any] | None:
-    if get_origin(tp) in (types.UnionType, typing.Union):
+    if (origin := get_origin(tp)) in (types.UnionType, typing.Union):
         non_none = [a for a in get_args(tp) if a is not type(None)]
         tp = non_none[0] if len(non_none) == 1 else tp
-    if get_origin(tp) in (list, tuple, set, typing.Sequence) or (
-        (origin := get_origin(tp)) is not None and origin.__name__ == "Sequence"
+        origin = get_origin(tp)
+    if origin in (list, tuple, set, typing.Sequence) or (
+        origin is not None and origin.__name__ == "Sequence"
     ):
-        args = get_args(tp)
-        if args:
-            return _extract_target_type(args[0])
-        return None
-    if isinstance(tp, type) and tp is not Any:
-        return tp
-    return None
+        return _extract_target_type(args[0]) if (args := get_args(tp)) else None
+    return tp if isinstance(tp, type) and tp is not Any else None
 
 
 def resolve_relation_target(owner_cls: type[Any], rel_name: str) -> type[Any] | None:
@@ -277,13 +275,13 @@ def resolve_relation_target(owner_cls: type[Any], rel_name: str) -> type[Any] | 
         hints = get_type_hints(owner_cls, localns=localns, include_extras=True)
     except NameError:
         hints = {}
-    if rel_name in hints:
-        base_type, _ = unwrap_annotated(hints[rel_name])
-        if (found := _extract_target_type(base_type)) is not None:
-            return found
+    if (
+        rel_name in hints
+        and (found := _extract_target_type(unwrap_annotated(hints[rel_name])[0])) is not None
+    ):
+        return found
     for base in owner_cls.__mro__:
-        anns = inspect.get_annotations(base)
-        if rel_name not in anns:
+        if rel_name not in (anns := inspect.get_annotations(base)):
             continue
         ann = anns[rel_name]
         if isinstance(ann, str):
@@ -294,6 +292,5 @@ def resolve_relation_target(owner_cls: type[Any], rel_name: str) -> type[Any] | 
                 ann = eval(ann, globalns, localns)  # noqa: S307
             except NameError:
                 return None
-        base_type, _ = unwrap_annotated(ann)
-        return _extract_target_type(base_type)
+        return _extract_target_type(unwrap_annotated(ann)[0])
     return None

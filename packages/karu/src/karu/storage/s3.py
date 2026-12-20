@@ -231,8 +231,15 @@ class S3Disk:
             return await self._list_raw(obstore, store, full)
         dir_full = f"{self._prefix}/{norm_prefix}/" if self._prefix else f"{norm_prefix}/"
         dir_keys = await self._list_raw(obstore, store, dir_full)
-        if prefix.endswith("/") or dir_keys:
+        if prefix.endswith("/"):
             return dir_keys
+        if dir_keys:
+            exact_full = f"{self._prefix}/{norm_prefix}" if self._prefix else norm_prefix
+            try:
+                await obstore.get_async(store, exact_full, options={"head": True})
+            except FileNotFoundError:
+                return dir_keys
+            return [norm_prefix, *dir_keys]
         parent_rel = norm_prefix.rsplit("/", 1)[0] if "/" in norm_prefix else ""
         if self._prefix:
             parent_full: str | None = (
@@ -270,28 +277,16 @@ class S3Disk:
         _, full = self._full_key(path)
         signed_url = obstore.sign(store, "GET", full, expires_in)
         return SignedRequest(
-            method="GET",
-            url=str(signed_url),
-            headers={},
-            expires_at=self._now() + expires_in,
+            method="GET", url=str(signed_url), headers={}, expires_at=self._now() + expires_in
         )
 
     def temporary_upload_url(
-        self,
-        path: str,
-        expires_in: timedelta,
-        *,
-        content_type: str | None = None,
+        self, path: str, expires_in: timedelta, *, content_type: str | None = None
     ) -> SignedRequest:
         obstore, store = self._ensure_store()
         _, full = self._full_key(path)
         signed_url = obstore.sign(store, "PUT", full, expires_in)
-        headers: dict[str, str] = {}
-        if content_type is not None:
-            headers["Content-Type"] = content_type.strip()
+        headers = {"Content-Type": content_type.strip()} if content_type is not None else {}
         return SignedRequest(
-            method="PUT",
-            url=str(signed_url),
-            headers=headers,
-            expires_at=self._now() + expires_in,
+            method="PUT", url=str(signed_url), headers=headers, expires_at=self._now() + expires_in
         )

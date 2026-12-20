@@ -143,7 +143,12 @@ def mount_storage_routes(
     prefix: str = "/storage",
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
 ) -> None:
-    """Mount hardened ``GET|HEAD`` and signed ``PUT`` routes for a storage disk or disk name."""
+    """Mount hardened ``GET|HEAD`` and signed ``PUT`` routes for a storage disk or disk name.
+
+    Note: non-multipart ``PUT`` bodies are also bounded by the kernel's
+    ``SERVER_MAX_BODY_BYTES`` (default 10 MiB); raise it if accepting larger uploads
+    up to ``max_upload_bytes``.
+    """
     route_prefix = "/" + prefix.strip().strip("/") if prefix.strip().strip("/") else ""
     route_uri = f"{route_prefix}/{{path...}}"
     if isinstance(disk, str):

@@ -101,11 +101,15 @@ def filter_listed_keys(keys: Iterable[str], prefix: str) -> list[str]:
     dir_prefix = f"{norm_prefix}/"
     if prefix.endswith("/"):
         return sorted(k for k in keys if k.startswith(dir_prefix))
-    exact_or_dir = [k for k in keys if k == norm_prefix or k.startswith(dir_prefix)]
-    if exact_or_dir:
-        return sorted(exact_or_dir)
     tail_offset = len(norm_prefix)
-    return sorted(k for k in keys if k.startswith(norm_prefix) and "/" not in k[tail_offset:])
+    exact_or_dir: list[str] = []
+    leaf: list[str] = []
+    for key in keys:
+        if key == norm_prefix or key.startswith(dir_prefix):
+            exact_or_dir.append(key)
+        elif key.startswith(norm_prefix) and "/" not in key[tail_offset:]:
+            leaf.append(key)
+    return sorted(exact_or_dir if exact_or_dir else leaf)
 
 
 def translate_oserror(exc: OSError, path: str) -> Exception:

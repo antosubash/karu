@@ -62,9 +62,9 @@ Access the per-app `CacheManager` via `app.cache`. Repositories support:
 
 Stores exported by `karu.cache`: `MemoryStore`, `FileStore`, `DatabaseStore`, `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, `MemoRepository`, `LockStore`, `PruningStore`, `Store`, `Envelope`, `create_cache_tables`.
 
-Select the default store via `CACHE_DRIVER`: `memory` (default), `database`, `file` (directory configured by `CACHE_PATH`, defaulting to `<env.root>/storage/cache`), `failover` (`FileStore` primary with `MemoryStore` fallback), or `redis` (`CACHE_URL` / `REDIS_URL` / `options.redis_urls`). For custom failover pairs, pass `Options(cache_stores={"default": FailoverStore(primary, fallback)})`.
+Select the default store via `CACHE_DRIVER`: `memory` (default), `database`, `file` (directory configured by `CACHE_PATH`, defaulting to `<env.root>/storage/cache`), `failover` (`FileStore` primary with `MemoryStore` fallback), `discard`, or `redis` (`CACHE_URL` / `REDIS_URL` / `options.redis_urls`). For custom failover pairs, pass `Options(cache_stores={"default": FailoverStore(primary, fallback)})`.
 
-Console commands (registered when the DB extra / `sqlalchemy` is installed): `cache:clear [store]` and `cache:prune [store]`.
+Console commands (always registered on `default_commands()`; database-backed stores require `karu[sqlite]`/`karu[postgres]`): `cache:clear [store]` and `cache:prune [store]`.
 
 `karu.redis` (requires `karu[redis]`) exports `Connections`, `RedisCacheStore`, and `RedisSessionStore`.
 

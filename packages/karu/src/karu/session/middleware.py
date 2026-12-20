@@ -15,7 +15,7 @@ from karu.cookie import decrypt as decrypt_cookie
 from karu.cookie import encrypt as encrypt_cookie
 from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
-from karu.session._resolve import resolve_session_store
+from karu.session._resolve import SESSION_STORE_SCOPE_KEY, resolve_session_store
 from karu.session.session import (
     SESSION_SCOPE_KEY,
     SESSION_SNAPSHOT_SCOPE_KEY,
@@ -25,6 +25,7 @@ from karu.session.session import (
 from karu.session.stores import CookieSessionStore, SessionStore
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.errors import handle_error
+from karu.web.input import format_full_url
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -136,6 +137,8 @@ class StartSession:
 
     def _resolve_store(self, r: Request, cookie_name: str) -> SessionStore:
         if self._store is not None:
+            if isinstance(r.scope, dict):
+                r.scope[SESSION_STORE_SCOPE_KEY] = self._store
             return self._store
         return resolve_session_store(r, _session_cfg(self._cfg, r), cookie_name)
 
@@ -143,10 +146,10 @@ class StartSession:
         self, r: Request
     ) -> tuple[str, float, bool, bool, Literal["lax", "strict", "none"], str | None, str]:
         scfg = _session_cfg(self._cfg, r)
-        raw_ss = str(getattr(scfg, "same_site", "lax")).lower()
-        ss: Literal["lax", "strict", "none"] = (
-            "strict" if raw_ss == "strict" else "none" if raw_ss == "none" else "lax"
-        )
+        if (raw_ss := str(getattr(scfg, "same_site", "lax")).lower()) == "strict":
+            ss: Literal["lax", "strict", "none"] = "strict"
+        else:
+            ss = "none" if raw_ss == "none" else "lax"
         return (
             str(getattr(scfg, "cookie", "karu_session")),
             float(getattr(scfg, "lifetime", 7200.0)),
@@ -256,24 +259,20 @@ class StartSession:
         except HttpError as exc:
             cfg = getattr(r.app, "config", None) if r.app is not None else None
             errors_cfg = getattr(r.app, "_errors", None) if r.app is not None else None
-            resp = await handle_error(
-                r,
-                exc,
-                debug=bool(getattr(getattr(cfg, "app", None), "debug", False)),
-                errors_cfg=errors_cfg,
-            )
+            debug = bool(getattr(getattr(cfg, "app", None), "debug", False))
+            resp = await handle_error(r, exc, debug=debug, errors_cfg=errors_cfg)
         is_inertia = r.headers.get("x-inertia", "").lower() == "true"
         is_inertia_partial = is_inertia and bool(
             r.headers.get("x-inertia-partial-component", "")
             or r.headers.get("x-inertia-partial-data", "")
         )
         if (
-            r.method == "GET"
-            and resp.status < 400
-            and not is_inertia_partial
+            r.method == "GET" and resp.status < 400 and not is_inertia_partial
             and (is_inertia or not r.expects_json())
-        ):
-            sess.set_previous_url(r.full_url)
+        ):  # fmt: skip
+            sess.set_previous_url(
+                format_full_url(r.root, r.raw_path.decode("latin-1"), r.query_string)
+            )
         xsrf_token = sess.token()
         cookie = await self._persist_session(
             r, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path

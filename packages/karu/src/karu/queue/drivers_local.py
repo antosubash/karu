@@ -146,6 +146,9 @@ class MemoryDriver:
     async def size(self, queue: str = "default") -> int:
         return len(self._queues.get(queue, ()))
 
+    async def failed_count(self) -> int:
+        return len(self._failed)
+
     async def clear(self, queue: str = "default") -> int:
         q = self._queues.pop(queue, None)
         removed = len(q) if q is not None else 0

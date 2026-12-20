@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import logging
 import os
 import sys
@@ -39,10 +38,8 @@ from karu.storage import (
     InvalidSignatureError,
     LocalDisk,
     MemoryDisk,
-    Metadata,
     S3Config,
     S3Disk,
-    SignedRequest,
     StorageError,
     StorageForbiddenError,
     mount_storage_routes,
@@ -377,25 +374,24 @@ async def test_vault004_via_or_session_warns_when_session_missing(
 # ---------------------------------------------------------------------------
 
 
-class _SpyDisk:
-    """MemoryDisk wrapper asserting streaming uploads use put_stream() instead of put()."""
+class _SpyDisk(MemoryDisk):
+    """MemoryDisk subclass recording streaming uploads without buffering chunks."""
 
-    def __init__(self, inner: MemoryDisk) -> None:
-        self._inner = inner
-        self.public = inner.public
+    def __init__(
+        self,
+        *,
+        public: bool = False,
+        encrypter: Any = None,
+        clock: Any = None,
+    ) -> None:
+        super().__init__(public=public, encrypter=encrypter, clock=clock)
         self.put_calls = 0
         self.put_stream_calls = 0
         self.received_chunks: list[bytes] = []
 
-    async def get(self, path: str) -> bytes:
-        return await self._inner.get(path)
-
-    def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
-        return self._inner.get_stream(path, chunk_size=chunk_size)
-
     async def put(self, path: str, data: bytes | str, *, content_type: str | None = None) -> None:
         self.put_calls += 1
-        await self._inner.put(path, data, content_type=content_type)
+        await super().put(path, data, content_type=content_type)
 
     async def put_stream(
         self,
@@ -405,57 +401,13 @@ class _SpyDisk:
         content_type: str | None = None,
     ) -> None:
         self.put_stream_calls += 1
-        collected: list[bytes] = []
-        async for chunk in chunks:
-            collected.append(chunk)
-        self.received_chunks.extend(collected)
 
-        async def _replay() -> AsyncIterator[bytes]:
-            for item in collected:
-                yield item
+        async def _tap() -> AsyncIterator[bytes]:
+            async for chunk in chunks:
+                self.received_chunks.append(chunk)
+                yield chunk
 
-        await self._inner.put_stream(path, _replay(), content_type=content_type)
-
-    async def exists(self, path: str) -> bool:
-        return await self._inner.exists(path)
-
-    async def delete(self, path: str) -> None:
-        await self._inner.delete(path)
-
-    async def copy(self, src: str, dst: str) -> None:
-        await self._inner.copy(src, dst)
-
-    async def move(self, src: str, dst: str) -> None:
-        await self._inner.move(src, dst)
-
-    async def stat(self, path: str) -> Metadata:
-        return await self._inner.stat(path)
-
-    async def list(self, prefix: str = "") -> builtins.list[str]:
-        return await self._inner.list(prefix)
-
-    def url(self, path: str) -> str:
-        return self._inner.url(path)
-
-    def temporary_url(
-        self, path: str, expires_in: timedelta, *, filename: str | None = None
-    ) -> SignedRequest:
-        return self._inner.temporary_url(path, expires_in, filename=filename)
-
-    def temporary_upload_url(
-        self, path: str, expires_in: timedelta, *, content_type: str | None = None
-    ) -> SignedRequest:
-        return self._inner.temporary_upload_url(path, expires_in, content_type=content_type)
-
-    def verify_signed_request(
-        self,
-        method: str,
-        path: str,
-        raw_query: str | bytes,
-        *,
-        content_type: str | None = None,
-    ) -> Any:
-        return self._inner.verify_signed_request(method, path, raw_query, content_type=content_type)
+        await super().put_stream(path, _tap(), content_type=content_type)
 
 
 def _storage_app(routes: Any) -> App:
@@ -506,7 +458,7 @@ async def test_vault005_mount_storage_routes_lazy_disk_name_and_fake() -> None:
 async def test_vault005_mount_storage_routes_streams_uploads() -> None:
     enc = _make_encrypter()
     clock = FrozenClock(datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC))
-    spy = _SpyDisk(MemoryDisk(public=False, encrypter=enc, clock=clock))
+    spy = _SpyDisk(public=False, encrypter=enc, clock=clock)
     assert isinstance(spy, Disk)
 
     def routes(router: Router) -> None:

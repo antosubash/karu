@@ -25,7 +25,7 @@ Structured concurrency helpers built on `asyncio.TaskGroup`:
 
 ## Cache (`karu.cache`)
 
-Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover`, and `redis` (requires `karu[redis]`). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — create the `cache` and `cache_locks` tables in a migration:
+Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover`, `discard`, and `redis` (requires `karu[redis]`). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — create the `cache` and `cache_locks` tables in a migration:
 
 ```python
 from karu.cache import create_cache_tables
@@ -36,7 +36,7 @@ async def up(s: Schema) -> None:
     await create_cache_tables(s)
 ```
 
-Console commands: `cache:clear` and `cache:prune` (registered when the DB extra / `sqlalchemy` is installed).
+Console commands: `cache:clear` and `cache:prune` (always registered on `default_commands()`; database stores require the DB extra / `sqlalchemy`).
 
 ## Queues (`karu.queue`)
 
@@ -117,4 +117,4 @@ Commands implement the `Command` protocol (`name: str`, `description: str`, `asy
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force]`.
 
-`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `route:list`, `serve`, `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `schema:dump`, `db:seed`, `cache:clear`, `cache:prune`.
+`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `route:list`, `serve`, `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, `cache:clear`, `cache:prune`, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `schema:dump`, `db:seed`.

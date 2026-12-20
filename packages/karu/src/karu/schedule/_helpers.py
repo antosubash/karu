@@ -12,6 +12,7 @@ from typing import Any
 
 __all__ = [
     "acquire_schedule_guards",
+    "between_window",
     "eval_predicate",
     "lock_key_for",
     "normalize_day",
@@ -62,6 +63,20 @@ def parse_hhmm(value: str) -> tuple[int, int]:
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         raise ValueError(f"Time out of range: {value!r}.")
     return hour, minute
+
+
+def between_window(start: str, end: str) -> Callable[[datetime], bool]:
+    """Build a predicate matching datetimes inside the HH:MM [start, end] window."""
+    sh, sm = parse_hhmm(start)
+    eh, em = parse_hhmm(end)
+    start_m = sh * 60 + sm
+    end_m = eh * 60 + em
+
+    def _in_window(dt: datetime) -> bool:
+        cur = dt.hour * 60 + dt.minute
+        return start_m <= cur <= end_m if start_m <= end_m else cur >= start_m or cur <= end_m
+
+    return _in_window
 
 
 def normalize_day(day: int | str) -> int:

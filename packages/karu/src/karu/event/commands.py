@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
 from karu.event.dispatcher import ListenerRegistration
 
@@ -23,13 +24,26 @@ class EventListCommand:
 
     name = "event:list"
     description = "List all registered event listeners."
-    usage = "event:list"
+    usage = "event:list [--json]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("event:list requires an application instance.")
             return 1
         registrations = c.app.events.registrations()
+        if c.options.get("json") or "--json" in c.args:
+            items = [
+                {
+                    "event": reg.event_type.__qualname__,
+                    "listener": _listener_label(reg),
+                    "after_commit": bool(reg.after_commit),
+                    "queued": bool(reg.queued),
+                    "queue": reg.queue or "-",
+                }
+                for reg in registrations
+            ]
+            c.echo_raw(encode_json_str(items))
+            return 0
         rows = [
             (
                 reg.event_type.__qualname__,
@@ -44,5 +58,6 @@ class EventListCommand:
             ("Event", "Listener", "After Commit", "Queued", "Queue"),
             rows,
             title="Registered Events",
+            no_wrap_columns=("Event", "Listener", "After Commit", "Queued", "Queue"),
         )
         return 0

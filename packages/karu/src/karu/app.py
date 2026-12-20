@@ -110,7 +110,9 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
                     after_commit=reg.after_commit,
                 )
             else:
-                self.events.listen(reg.event_type, reg.handler, after_commit=reg.after_commit)
+                self.events.listen(
+                    reg.event_type, reg.handler, after_commit=reg.after_commit, name=reg.name
+                )
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
         self._services: dict[type[Any], Any] = services_map

@@ -81,7 +81,7 @@ class ConsoleContext:
             grid.add_column(col, no_wrap=col in no_wrap_set)
         for row in rows:
             grid.add_row(*row)
-        if no_wrap_set and rows and not self.console.is_terminal:
+        if no_wrap_set and rows:
             needed = (
                 sum(
                     max(len(str(h)), *(len(str(r[i])) for r in rows)) for i, h in enumerate(headers)

@@ -204,6 +204,11 @@ async def validate_request[T](
     query_only: bool = False,
 ) -> T:
     """Validate an HTTP Request with Phase 0 authorize(), JSON fast path, and Precognition."""
+    if isinstance(r, type) and not hasattr(r, "headers"):
+        raise TypeError(
+            "validate_request expects (request, model_cls), not (model_cls, request). "
+            "Swap the arguments or call `await r.validate(ModelCls)`."
+        )
     await run_phase_0(cls, r)
 
     if bag == "default":

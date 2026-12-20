@@ -38,6 +38,8 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "APP_DEBUG=true\n"
         "APP_URL=http://localhost:8000\n"
         "APP_KEY=\n"
+        "# SERVER_HOST=127.0.0.1\n"
+        "# SERVER_PORT=8000\n"
         "# DB_URL=sqlite+aiosqlite:///storage/{{app_slug}}.db\n"
         "# TRUSTED_PROXIES=127.0.0.1,::1  # set explicit proxy IPs/CIDRs or empty in production\n"
         "# LOG_FORMAT=json\n"
@@ -45,6 +47,14 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "# CACHE_DRIVER=memory\n"
         "# QUEUE_DRIVER=sync\n"
         "# SESSION_DRIVER=cookie\n"
+        "# REDIS_URL=redis://127.0.0.1:6379/0  # requires karu[redis]\n"
+        "# MAIL_MAILER=log  # smtp requires karu[mail]\n"
+        "# MAIL_HOST=127.0.0.1\n"
+        "# MAIL_PORT=587\n"
+        "# MAIL_START_TLS=false  # local Mailpit/SMTP catchers (default: true)\n"
+        "# MAIL_FROM_ADDRESS=noreply@example.com\n"
+        "# MAIL_FROM_NAME={{app_name}}\n"
+        "# Optional extras: karu[sqlite,redis,mail,schedule,testing]\n"
     ),
     ".gitignore": (
         ".env\n"

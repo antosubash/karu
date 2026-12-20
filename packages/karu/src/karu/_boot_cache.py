@@ -24,7 +24,7 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     if opts.cache_stores:
         return
     driver = str(cfg.cache.driver).strip().lower()
-    if driver in ("memory", "database", "file", "failover"):
+    if driver in ("memory", "database", "file", "failover", "discard"):
         return
     if driver == "redis":
         has_cache_url = bool(cfg.cache.url.get_secret_value().strip())
@@ -78,6 +78,10 @@ def build_cache(app: Any) -> Any:
 
             primary = FileStore(_resolve_cache_dir(app), clock=app.clock)
             stores = {"default": FailoverStore(primary, MemoryStore(clock=app.clock))}
+        elif driver == "discard":
+            from karu.cache.stores_extra import DiscardStore
+
+            stores = {"default": DiscardStore()}
         elif driver == "memory":
             stores = {"default": MemoryStore(clock=app.clock)}
         else:

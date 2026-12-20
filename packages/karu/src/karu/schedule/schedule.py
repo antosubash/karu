@@ -14,6 +14,7 @@ from typing import Any, Literal, Self
 from karu.queue.job import job_name_of
 from karu.schedule._helpers import (
     acquire_schedule_guards,
+    between_window,
     eval_predicate,
     normalize_day,
     parse_hhmm,
@@ -73,7 +74,7 @@ class ScheduledTask:
         self.expr = "* * * * *"
         self._name: str | None = None
         self._description = ""
-        self._filters: list[Callable[[datetime], bool]] = []
+        self._filters: list[tuple[str, Callable[[datetime], bool]]] = []
         self._overlap = False
         self._overlap_ttl = 3600.0
         self._on_one_server = False
@@ -127,34 +128,23 @@ class ScheduledTask:
         return self.cron("0 0 1 * *")
 
     def weekdays(self) -> Self:
-        self._filters.append(lambda dt: dt.weekday() < 5)
+        self._filters.append(("weekdays", lambda dt: dt.weekday() < 5))
         return self
 
     def weekends(self) -> Self:
-        self._filters.append(lambda dt: dt.weekday() >= 5)
+        self._filters.append(("weekends", lambda dt: dt.weekday() >= 5))
         return self
 
     def between(self, start: str, end: str) -> Self:
-        sh, sm = parse_hhmm(start)
-        eh, em = parse_hhmm(end)
-        start_m = sh * 60 + sm
-        end_m = eh * 60 + em
-
-        def _in_window(dt: datetime) -> bool:
-            cur = dt.hour * 60 + dt.minute
-            if start_m <= end_m:
-                return start_m <= cur <= end_m
-            return cur >= start_m or cur <= end_m
-
-        self._filters.append(_in_window)
+        self._filters.append((f"between({start}-{end})", between_window(start, end)))
         return self
 
     def when(self, pred: Callable[..., Any]) -> Self:
-        self._filters.append(lambda dt: eval_predicate(pred, dt))
+        self._filters.append(("when", lambda dt: eval_predicate(pred, dt)))
         return self
 
     def skip(self, pred: Callable[..., Any]) -> Self:
-        self._filters.append(lambda dt: not eval_predicate(pred, dt))
+        self._filters.append(("skip", lambda dt: not eval_predicate(pred, dt)))
         return self
 
     def without_overlapping(self, expires_after: float = 3600.0) -> Self:
@@ -187,6 +177,10 @@ class ScheduledTask:
     def prevents_overlap(self) -> bool:
         return self._overlap or self._on_one_server
 
+    @property
+    def filter_labels(self) -> tuple[str, ...]:
+        return tuple(label for label, _ in self._filters)
+
     def display_name(self) -> str:
         if self._name:
             return self._name
@@ -205,7 +199,7 @@ class ScheduledTask:
         croniter = require_croniter()
         if not croniter.match(self.expr, now):
             return False
-        return all(check(now) for check in self._filters)
+        return all(check(now) for _, check in self._filters)
 
     def next_due(self, now: datetime) -> datetime:
         croniter = require_croniter()

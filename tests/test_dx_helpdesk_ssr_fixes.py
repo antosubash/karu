@@ -336,7 +336,7 @@ async def test_help009_make_migration_reminds_to_register(tmp_path: Path) -> Non
 
 async def test_help010_vendor_publish_and_event_list_usage() -> None:
     assert VendorPublishCommand.usage == "vendor:publish [--namespace=<ns>] [--force]"
-    assert EventListCommand.usage == "event:list"
+    assert EventListCommand.usage == "event:list [--json]"
 
     buf = io.StringIO()
     cli = Console(
@@ -351,7 +351,7 @@ async def test_help010_vendor_publish_and_event_list_usage() -> None:
     buf.seek(0)
     buf.truncate(0)
     assert await cli.arun(["help", "event:list"]) == 0
-    assert "Usage: event:list" in buf.getvalue()
+    assert "Usage: event:list [--json]" in buf.getvalue()
 
 
 # ---------------------------------------------------------------------------

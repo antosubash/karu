@@ -11,7 +11,7 @@ from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
 from karu.queue._make_job import scaffold_job_file
-from karu.queue.contracts import Failer, Sizer
+from karu.queue.contracts import Failer, QueueError, Sizer
 from karu.queue.worker import Worker
 
 __all__ = [
@@ -179,14 +179,21 @@ class QueueRetryCommand:
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
             return 1
-        if target == "all":
-            records = await drv.failed_jobs()
-            for rec in records:
-                await manager.retry_failed(str(rec["uuid"]), connection=connection)
-            c.info(f"Requeued {len(records)} failed job(s).")
-            return 0
-        await manager.retry_failed(target, connection=connection)
-        c.info(f"Requeued failed job {target}.")
+        targets = (
+            [str(rec["uuid"]) for rec in await drv.failed_jobs()] if target == "all" else [target]
+        )
+        for fail_uuid in targets:
+            try:
+                await manager.retry_failed(fail_uuid, connection=connection)
+            except QueueError as exc:
+                c.error(str(exc))
+                return 1
+        msg = (
+            f"Requeued {len(targets)} failed job(s)."
+            if target == "all"
+            else f"Requeued failed job {target}."
+        )
+        c.info(msg)
         return 0
 
 

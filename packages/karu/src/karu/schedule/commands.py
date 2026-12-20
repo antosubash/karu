@@ -119,13 +119,14 @@ class ScheduleListCommand:
         now = c.app.clock.now()
         tasks = c.app.schedule.events()
         try:
-            rows = [
+            records = [
                 (
                     task.expr,
                     task.display_name(),
                     task.next_due(now).isoformat(),
                     "no-overlap" if task.prevents_overlap else "-",
                     task.description_text or "-",
+                    task.filter_labels,
                 )
                 for task in tasks
             ]
@@ -133,13 +134,27 @@ class ScheduleListCommand:
             c.error(str(exc))
             return 1
         if c.options.get("json") or "--json" in c.args:
-            keys = ("cron", "name", "next_due", "overlap", "description")
-            c.echo_raw(encode_json_str([dict(zip(keys, row, strict=True)) for row in rows]))
+            items = [
+                {
+                    "cron": expr,
+                    "name": name,
+                    "next_due": next_due,
+                    "overlap": overlap,
+                    "description": desc,
+                    "filters": list(filters),
+                }
+                for expr, name, next_due, overlap, desc, filters in records
+            ]
+            c.echo_raw(encode_json_str(items))
             return 0
+        rows = [
+            (expr, name, next_due, overlap, ",".join(filters) if filters else "—", desc)
+            for expr, name, next_due, overlap, desc, filters in records
+        ]
         c.table(
-            ("Cron", "Name", "Next Due", "Overlap", "Description"),
+            ("Cron", "Name", "Next Due", "Overlap", "Filters", "Description"),
             rows,
             title="Scheduled Tasks",
-            no_wrap_columns=("Name", "Next Due"),
+            no_wrap_columns=("Cron", "Name", "Next Due", "Overlap", "Filters"),
         )
         return 0

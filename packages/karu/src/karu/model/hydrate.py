@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import dataclasses
-import types
-import typing
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, get_args, get_origin
+from typing import Any, get_origin
 
 from karu._internal.json import Sometimes, _UnsetType, decode_json
 from karu._internal.scope import current_unit
 from karu.crypt.types import Encrypted
 from karu.db.types import JSON
+from karu.model._helpers import strip_optional
 from karu.model.meta import ModelSpec, _supports_internal_slot, model_spec
 from karu.numeric.decimal import from_db as decimal_from_db
 from karu.str.ids import ulid as generate_ulid
@@ -37,16 +36,8 @@ def _resolve_encrypter(explicit: Any = None) -> Any:
     return getattr(unit.app, "encrypter", None)
 
 
-def _strip_optional(tp: Any) -> Any:
-    if get_origin(tp) in (types.UnionType, typing.Union):
-        non_none = [arg for arg in get_args(tp) if arg is not type(None)]
-        if len(non_none) == 1:
-            return non_none[0]
-    return tp
-
-
 def _is_encrypted_type(tp: Any) -> bool:
-    unwrapped = _strip_optional(tp)
+    unwrapped = strip_optional(tp)
     return unwrapped is Encrypted or get_origin(unwrapped) is Encrypted
 
 
@@ -78,7 +69,7 @@ def _hydrate_value(
     if value is None:
         return None
     raw_type = spec.field_types.get(field_name, Any)
-    target_type = _strip_optional(raw_type)
+    target_type = strip_optional(raw_type)
 
     if field_name in spec.encrypted_fields:
         if isinstance(value, Encrypted):

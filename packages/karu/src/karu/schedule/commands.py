@@ -7,6 +7,7 @@ import math
 
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
+from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 
 __all__ = [
@@ -14,16 +15,6 @@ __all__ = [
     "ScheduleRunCommand",
     "ScheduleWorkCommand",
 ]
-
-
-def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
-    prefix = f"{flag}="
-    for idx, arg in enumerate(args):
-        if arg == flag and idx + 1 < len(args):
-            return args[idx + 1]
-        if arg.startswith(prefix):
-            return arg[len(prefix) :]
-    return None
 
 
 def _seconds_until_next_minute(app_clock: Clock) -> float:
@@ -77,7 +68,7 @@ class ScheduleWorkCommand:
         if c.app is None:
             c.error("schedule:work requires an application instance.")
             return 1
-        interval_raw = _flag_value(c.args, "--interval") or c.options.get("interval")
+        interval_raw = flag_value(c.args, "--interval") or c.options.get("interval")
         interval: float | None = None
         if interval_raw is not None:
             try:
@@ -133,7 +124,7 @@ class ScheduleListCommand:
         except RuntimeError as exc:
             c.error(str(exc))
             return 1
-        if c.options.get("json") or "--json" in c.args:
+        if c.options.get("json") or has_flag(c.args, "--json"):
             items = [
                 {
                     "cron": expr,

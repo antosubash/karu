@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.strings import simple_singularize
+
 if TYPE_CHECKING:
     from karu.routing.router import Handler, Route, Router
 
@@ -32,16 +34,7 @@ _SINGLETON_VERBS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 
 def singularize(segment: str) -> str:
     """Convert a simple plural English resource segment into a parameter name."""
-    cleaned = segment.strip().replace("-", "_")
-    if len(cleaned) <= 2:
-        return cleaned
-    if cleaned.endswith("ies") and len(cleaned) > 3:
-        return cleaned[:-3] + "y"
-    if cleaned.endswith(("ses", "xes", "zes", "ches", "shes")):
-        return cleaned[:-2]
-    if cleaned.endswith("s") and not cleaned.endswith("ss"):
-        return cleaned[:-1]
-    return cleaned
+    return simple_singularize(segment, normalize_segment=True)
 
 
 def _resolve_handler(target: Any, action: str) -> Handler | None:

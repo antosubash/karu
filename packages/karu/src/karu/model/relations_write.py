@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from karu.db import DB
-from karu.db import current as current_db
+from karu.model._helpers import resolve_db
 from karu.model._rel_scoped import create_related, related
 from karu.model.relations import (
     BelongsToMany,
@@ -29,10 +29,6 @@ __all__ = [
     "toggle",
     "update_join_row",
 ]
-
-
-def _resolve_db(explicit: DB | None = None) -> DB:
-    return explicit if explicit is not None else current_db()
 
 
 def _extract_id(item: Any, related_key: str) -> Any:
@@ -118,7 +114,7 @@ async def attach(
     db: DB | None = None,
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> int:
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     items = _normalize_pivot_input(ids_or_models, res.related_key or "", pivot)
     for extra in items.values():
@@ -136,7 +132,7 @@ async def attach_missing(
     db: DB | None = None,
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> int:
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     items = _normalize_pivot_input(ids_or_models, res.related_key or "", pivot)
     for extra in items.values():
@@ -163,7 +159,7 @@ async def detach(
     db: DB | None = None,
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> int:
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     q = _base_pivot_query(resolved_db, parent, res, morphs).use_writer()
     if ids_or_models is not None:
@@ -185,7 +181,7 @@ async def update_join_row(
 ) -> int:
     if not pivot_data:
         return 0
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     _validate_pivot_data(pivot_data, res)
     rid = _extract_id(target_id_or_model, res.related_key or "")
@@ -206,7 +202,7 @@ async def sync(
     db: DB | None = None,
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> dict[str, list[Any]]:
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     desired = _normalize_pivot_input(ids_or_models, res.related_key or "")
     for extra in desired.values():
@@ -253,7 +249,7 @@ async def toggle(
     db: DB | None = None,
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> dict[str, list[Any]]:
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     res = _resolve_pivot_rel(parent, relation)
     desired = _normalize_pivot_input(ids_or_models, res.related_key or "")
     for extra in desired.values():

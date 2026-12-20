@@ -9,7 +9,6 @@ from typing import Any
 from karu._internal.errors import NotFoundError
 from karu.date import now as date_now
 from karu.db import DB
-from karu.db import current as current_db
 from karu.model._crud_bulk import (
     first_or_create,
     insert_many,
@@ -17,6 +16,7 @@ from karu.model._crud_bulk import (
     update_or_insert,
     upsert,
 )
+from karu.model._helpers import base_table_query, resolve_db
 from karu.model.events import (
     Created,
     Creating,
@@ -62,17 +62,6 @@ __all__ = [
 ]
 
 
-def _resolve_db(explicit: DB | None = None) -> DB:
-    return explicit if explicit is not None else current_db()
-
-
-def _base_table_query(spec: ModelSpec, db: DB) -> Any:
-    q = db.table(spec.table)
-    if spec.deleted_at_field is not None:
-        q = q.where_null(spec.field_to_column[spec.deleted_at_field])
-    return q
-
-
 def _require_pk_value(instance: Any, spec: ModelSpec) -> Any:
     pk_val = getattr(instance, spec.pk_field, None)
     if pk_val is None:
@@ -115,15 +104,15 @@ def _build_hook_instance(cls: type[Any], spec: ModelSpec, payload: Mapping[str, 
 
 
 async def _fetch_by_pk_writer[M](cls: type[M], spec: ModelSpec, pk_val: Any, db: DB) -> M | None:
-    row = await _base_table_query(spec, db).use_writer().where(spec.pk_column, pk_val).first()
+    row = await base_table_query(spec, db).use_writer().where(spec.pk_column, pk_val).first()
     return None if row is None else hydrate_row(cls, row, db=db)
 
 
 async def find[M](cls: type[M], pk: Any, *, db: DB | None = None) -> M | None:
     """Find a model by primary key (excluding soft-deleted rows)."""
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
-    row = await _base_table_query(spec, resolved_db).where(spec.pk_column, pk).first()
+    resolved_db = resolve_db(db)
+    row = await base_table_query(spec, resolved_db).where(spec.pk_column, pk).first()
     return None if row is None else hydrate_row(cls, row, db=resolved_db)
 
 
@@ -149,8 +138,8 @@ async def from_route[M](
         raise NotFoundError(f"{cls.__name__} not found.")
     route_key_col = getattr(cls, "__route_key__", None) or spec.pk_column
     lookup_val = _coerce_route_key(str(raw_value), spec, _find_route_key_field(spec))
-    resolved_db = _resolve_db(db)
-    row = await _base_table_query(spec, resolved_db).where(route_key_col, lookup_val).first()
+    resolved_db = resolve_db(db)
+    row = await base_table_query(spec, resolved_db).where(route_key_col, lookup_val).first()
     if row is None:
         raise NotFoundError(f"{cls.__name__} not found.")
     return hydrate_row(cls, row, db=resolved_db)
@@ -159,7 +148,7 @@ async def from_route[M](
 async def create[M](cls: type[M], data: Any, *, db: DB | None = None) -> M:
     """Insert a new row and return the hydrated model instance."""
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     payload = dehydrate_insert(data, spec, now=date_now())
     pending = _build_hook_instance(cls, spec, payload)
     await fire_hook(pending, "before_create", Creating(pending))
@@ -186,7 +175,7 @@ async def update[M](instance: M, data: Any, *, db: DB | None = None) -> M:
     """Update an existing model row and return the writer-refreshed instance."""
     cls = type(instance)
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     pk_val = _require_pk_value(instance, spec)
     await fire_hook(instance, "before_update", Updating(instance))
     await fire_hook(instance, "before_save", Saving(instance))
@@ -216,7 +205,7 @@ async def save[M](instance: M, *, db: DB | None = None) -> M:
 async def delete(instance: Any, *, force: bool = False, db: DB | None = None) -> bool:
     """Soft-delete (when configured and not force) or hard-delete a model instance."""
     spec = model_spec(type(instance))
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     pk_val = _require_pk_value(instance, spec)
     await fire_hook(instance, "before_delete", Deleting(instance))
 
@@ -239,7 +228,7 @@ async def restore[M](instance: M, *, db: DB | None = None) -> M:
     spec = model_spec(cls)
     if spec.deleted_at_field is None:
         raise ValueError(f"{cls.__name__} does not support soft deletes.")
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     pk_val = _require_pk_value(instance, spec)
     await fire_hook(instance, "before_restore", Restoring(instance))
 
@@ -259,7 +248,7 @@ async def fresh[M](instance: M, *, db: DB | None = None) -> M | None:
     """Reload a fresh copy of instance from the primary (writer) database, or None."""
     cls = type(instance)
     spec = model_spec(cls)
-    return await _fetch_by_pk_writer(cls, spec, _require_pk_value(instance, spec), _resolve_db(db))
+    return await _fetch_by_pk_writer(cls, spec, _require_pk_value(instance, spec), resolve_db(db))
 
 
 async def refresh[M](instance: M, *, db: DB | None = None) -> M:

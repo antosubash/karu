@@ -7,25 +7,14 @@ from collections.abc import Sequence
 from urllib.parse import unquote
 
 from karu._internal.errors import CSRFTokenMismatchError
-from karu._internal.hostpattern import matches_wildcard
 from karu.middleware.base import Next
+from karu.web.form import match_path_patterns
 from karu.web.request import Request
 from karu.web.response import Response
 
 __all__ = ["ValidateCSRFToken"]
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-
-
-def _matches_path(path: str, patterns: Sequence[str]) -> bool:
-    normalized = path.lstrip("/")
-    for pattern in patterns:
-        pat = pattern.strip().lstrip("/")
-        if len(pat) > 1:
-            pat = pat.rstrip("/")
-        if (pat == "" and normalized == "") or (pat != "" and matches_wildcard(normalized, pat)):
-            return True
-    return False
 
 
 class ValidateCSRFToken:
@@ -57,7 +46,7 @@ class ValidateCSRFToken:
         return None
 
     async def handle(self, r: Request, next: Next) -> Response:
-        if r.method in _SAFE_METHODS or _matches_path(r.path, self._except):
+        if r.method in _SAFE_METHODS or match_path_patterns(r.path, self._except):
             return await next(r)
         sess = r.session
         if sess is None:

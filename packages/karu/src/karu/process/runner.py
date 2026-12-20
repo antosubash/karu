@@ -6,13 +6,13 @@ import asyncio
 import codecs
 import os
 import shlex
-import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self
 
+from karu._internal.fakes import active_process_fake
 from karu.process.errors import ProcessTimeoutError
 from karu.process.handle import (
     RunningProcess,
@@ -25,13 +25,6 @@ from karu.process.result import Result
 __all__ = ["OutputCallback", "PendingProcess", "RunningProcess"]
 
 type OutputCallback = Callable[[str], Any]
-
-
-def _active_process_fake() -> Any:
-    mod = sys.modules.get("karu.testing.process")
-    if mod is None:
-        return None
-    return mod.current_process_fake()
 
 
 def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
@@ -134,7 +127,7 @@ class PendingProcess:
         args: Sequence[str] | None = None,
         cmd: str | None = None,
     ) -> Result:
-        fake = _active_process_fake()
+        fake = active_process_fake()
         if fake is not None:
             return fake.handle(cmd_text, cmd_repr=cmd_repr)
 
@@ -261,7 +254,7 @@ class PendingProcess:
                 "start() / start_shell() do not support input(); "
                 "use run() or shell() to pipe stdin."
             )
-        fake = _active_process_fake()
+        fake = active_process_fake()
         if fake is not None:
             return RunningProcess(None, fake_result=fake.handle(cmd_text, cmd_repr=cmd_repr))
         proc = await self._spawn(args=args, cmd=cmd, capture=False)

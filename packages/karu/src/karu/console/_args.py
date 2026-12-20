@@ -1,0 +1,41 @@
+"""Shared CLI flag and positional argument parsing helpers for console commands."""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+
+__all__ = ["flag_value", "has_flag", "positional_args"]
+
+
+def flag_value(args: Sequence[str], name: str, default: str | None = None) -> str | None:
+    """Return the value for ``--name=val`` or ``--name val``, else ``default``."""
+    prefix = f"{name}="
+    for idx, arg in enumerate(args):
+        if arg == name and idx + 1 < len(args):
+            return args[idx + 1]
+        if arg.startswith(prefix):
+            return arg[len(prefix) :]
+    return default
+
+
+def has_flag(args: Sequence[str], name: str) -> bool:
+    """Return True when the exact flag token ``name`` appears in ``args``."""
+    return name in args
+
+
+def positional_args(args: Sequence[str], *, value_flags: Collection[str] = ()) -> list[str]:
+    """Return non-flag positional arguments, skipping values following ``value_flags``."""
+    result: list[str] = []
+    skip_next = False
+    value_flag_set = frozenset(value_flags)
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in value_flag_set:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        result.append(arg)
+    return result

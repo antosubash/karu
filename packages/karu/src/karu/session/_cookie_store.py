@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any, Literal
 
+from karu._internal.clock import clock_timestamp
 from karu._internal.json import decode_json, encode_json, encode_json_str
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.cookie import Cookie
@@ -12,17 +12,13 @@ from karu.cookie import decrypt as decrypt_cookie
 from karu.cookie import encrypt as encrypt_cookie
 from karu.session.session import SessionTooLargeError, is_valid_session_id
 
-__all__ = ["MAX_COOKIE_HEADER_BYTES", "CookieSessionStore"]
+__all__ = ["MAX_COOKIE_HEADER_BYTES", "CookieSessionStore", "json_roundtrip"]
 
 MAX_COOKIE_HEADER_BYTES = 4096
 type SameSite = Literal["lax", "strict", "none"]
 
 
-def _now_ts(clock: Clock | None) -> float:
-    return clock.now().timestamp() if clock is not None else time.time()
-
-
-def _json_roundtrip(data: dict[str, Any]) -> dict[str, Any]:
+def json_roundtrip(data: dict[str, Any]) -> dict[str, Any]:
     decoded = decode_json(encode_json(data))
     if not isinstance(decoded, dict):
         raise TypeError("Session data must serialize to a JSON object.")
@@ -64,8 +60,8 @@ class CookieSessionStore:
         """Build an AES-256-GCM encrypted Set-Cookie and reject final headers over 4096 bytes."""
         envelope = {
             "id": session_id,
-            "d": _json_roundtrip(data),
-            "e": _now_ts(self._clock) + max(0.0, float(lifetime)),
+            "d": json_roundtrip(data),
+            "e": clock_timestamp(self._clock) + max(0.0, float(lifetime)),
             "u": user_id,
         }
         plain = Cookie(
@@ -107,7 +103,9 @@ class CookieSessionStore:
         if not isinstance(payload, dict) or not isinstance(payload.get("d"), dict):
             return None
         expires_at = payload.get("e")
-        if isinstance(expires_at, (int, float)) and float(expires_at) <= _now_ts(self._clock):
+        if isinstance(expires_at, (int, float)) and float(expires_at) <= clock_timestamp(
+            self._clock
+        ):
             return None
         sid = payload.get("id")
         if not isinstance(sid, str) or not is_valid_session_id(sid):

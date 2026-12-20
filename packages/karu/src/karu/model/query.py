@@ -10,7 +10,7 @@ from typing import Any
 
 from karu._internal.errors import NotFoundError
 from karu.db import DB, MultipleRowsError, Query, RawExpr
-from karu.db import current as current_db
+from karu.model._helpers import resolve_db
 from karu.model._query_relations import QueryRelationsMixin, record_exists, unique_exists
 from karu.model._rel_agg import run_aggregates
 from karu.model.hydrate import hydrate_row
@@ -29,10 +29,6 @@ from karu.pagination import (
 __all__ = ["ModelQuery", "query", "record_exists", "unique_exists"]
 
 _SENTINEL: Any = object()
-
-
-def _resolve_db(explicit: DB | None = None) -> DB:
-    return explicit if explicit is not None else current_db()
 
 
 def _call_where(fn: Callable[..., Query], col: str | RawExpr, op_or_val: Any, val: Any) -> Query:
@@ -285,5 +281,5 @@ class ModelQuery[M](QueryRelationsMixin):
 def query[M](cls: type[M], *, db: DB | None = None) -> ModelQuery[M]:
     """Create an immutable ModelQuery scoped to cls and db (or active UnitScope DB)."""
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     return ModelQuery(model_cls=cls, spec=spec, db=resolved_db, base=resolved_db.table(spec.table))

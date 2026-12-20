@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from karu.db import DB
 from karu.db.query_clauses import _combine_wheres
 from karu.db.query_reads import query_has_raw_expr
+from karu.model._helpers import dedupe_preserve_order
 from karu.model.meta import _supports_internal_slot, model_spec
 from karu.model.relations import (
     BelongsTo,
@@ -67,16 +68,6 @@ def _build_agg_expr(kind: str, col_expr: Any) -> Any:
     if kind == "max":
         return sa.func.max(col_expr)
     raise ValueError(f"Unsupported aggregate kind: {kind!r}")
-
-
-def _dedupe(values: Sequence[Any]) -> list[Any]:
-    out: list[Any] = []
-    seen: set[Any] = set()
-    for v in values:
-        if v is not None and v not in seen:
-            seen.add(v)
-            out.append(v)
-    return out
 
 
 def _apply_agg_value(instance: Any, alias: str, value: Any, dc_field_names: set[str]) -> None:
@@ -163,7 +154,7 @@ async def _fetch_agg_map(
     else:
         raise TypeError(f"Aggregate unsupported for {type(d).__name__}.")
 
-    keys = _dedupe([get_key_value(p, parent_key_col) for p in parents])
+    keys = dedupe_preserve_order([get_key_value(p, parent_key_col) for p in parents])
     if not keys:
         return parent_key_col, {}
     preds.append(db.dialect.build_in_predicate(group_expr, tuple(keys)))

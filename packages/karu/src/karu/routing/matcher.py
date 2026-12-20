@@ -11,6 +11,7 @@ from karu._internal.hostpattern import match_host
 from karu._internal.routepattern import (
     CompiledPattern,
     Segment,
+    expand_optional_segments,
     match_segments,
     normalize_uri,
     parse_pattern,
@@ -33,20 +34,6 @@ __all__ = [
     "compile_router",
     "validate_routes",
 ]
-
-
-def _expand_variants(pattern: CompiledPattern) -> tuple[tuple[Segment, ...], ...]:
-    if not pattern.has_optional:
-        return (pattern.segments,)
-    first_opt = next(i for i, s in enumerate(pattern.segments) if s.kind == "optional_param")
-    variants: list[tuple[Segment, ...]] = []
-    for end in range(first_opt, len(pattern.segments) + 1):
-        segs = tuple(
-            Segment(kind="param", value=s.value) if s.kind == "optional_param" else s
-            for s in pattern.segments[:end]
-        )
-        variants.append(segs)
-    return tuple(variants)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +94,7 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         timeout=route.route_timeout,
         constraints=dict(route.route_constraints),
         json_only=route.is_json_only,
-        variants=_expand_variants(pattern),
+        variants=expand_optional_segments(pattern),
         specificity=specificity_key(pattern),
         precognitive=route.is_precognitive,
     )

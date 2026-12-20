@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import errno
-import os
-import tempfile
-import time
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from karu._internal.clock import clock_timestamp
+from karu._internal.fs import atomic_write, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
-from karu.session._cookie_store import MAX_COOKIE_HEADER_BYTES, CookieSessionStore
+from karu.session._cookie_store import MAX_COOKIE_HEADER_BYTES, CookieSessionStore, json_roundtrip
 from karu.session.session import is_valid_session_id
 
 __all__ = [
@@ -21,43 +19,6 @@ __all__ = [
     "MemorySessionStore",
     "SessionStore",
 ]
-
-_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-
-
-def _now_ts(clock: Clock | None) -> float:
-    return clock.now().timestamp() if clock is not None else time.time()
-
-
-def _json_roundtrip(data: dict[str, Any]) -> dict[str, Any]:
-    decoded = decode_json(encode_json(data))
-    if not isinstance(decoded, dict):
-        raise TypeError("Session data must serialize to a JSON object.")
-    return decoded
-
-
-def _atomic_write(directory: Path, target: Path, data: bytes) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=".sess_", suffix=".tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        tmp_path.replace(target)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def _read_nofollow(path: Path) -> bytes | None:
-    try:
-        fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
-    except OSError as exc:
-        if exc.errno in (errno.ENOENT, errno.ELOOP, errno.EISDIR):
-            return None
-        raise
-    with os.fdopen(fd, "rb") as handle:
-        return handle.read()
 
 
 @runtime_checkable
@@ -94,7 +55,7 @@ class MemorySessionStore:
         if entry is None:
             return None
         raw, expires_at, _user_id = entry
-        if expires_at <= _now_ts(self._clock):
+        if expires_at <= clock_timestamp(self._clock):
             self._entries.pop(session_id, None)
             return None
         decoded = decode_json(raw)
@@ -114,14 +75,14 @@ class MemorySessionStore:
         if not is_valid_session_id(session_id):
             raise ValueError(f"Invalid session ID: {session_id!r}")
         raw = encode_json(data)
-        expires_at = _now_ts(self._clock) + max(0.0, float(lifetime))
+        expires_at = clock_timestamp(self._clock) + max(0.0, float(lifetime))
         self._entries[session_id] = (raw, expires_at, user_id)
 
     async def destroy(self, session_id: str) -> bool:
         return self._entries.pop(session_id, None) is not None
 
     async def gc(self) -> int:
-        now = _now_ts(self._clock)
+        now = clock_timestamp(self._clock)
         expired = [sid for sid, (_raw, exp, _uid) in self._entries.items() if exp <= now]
         for sid in expired:
             self._entries.pop(sid, None)
@@ -151,7 +112,7 @@ class FileSessionStore:
         if not is_valid_session_id(session_id):
             return None
         path = self._path(session_id)
-        raw = _read_nofollow(path)
+        raw = read_nofollow(path)
         if raw is None:
             return None
         try:
@@ -163,7 +124,9 @@ class FileSessionStore:
             path.unlink(missing_ok=True)
             return None
         expires_at = payload.get("e")
-        if isinstance(expires_at, (int, float)) and float(expires_at) <= _now_ts(self._clock):
+        if isinstance(expires_at, (int, float)) and float(expires_at) <= clock_timestamp(
+            self._clock
+        ):
             path.unlink(missing_ok=True)
             return None
         return dict(payload["d"])
@@ -180,13 +143,13 @@ class FileSessionStore:
     ) -> None:
         path = self._path(session_id)
         envelope = {
-            "d": _json_roundtrip(data),
-            "e": _now_ts(self._clock) + max(0.0, float(lifetime)),
+            "d": json_roundtrip(data),
+            "e": clock_timestamp(self._clock) + max(0.0, float(lifetime)),
             "u": user_id,
             "ip": ip_address,
             "ua": user_agent,
         }
-        _atomic_write(self._root, path, encode_json(envelope))
+        atomic_write(self._root, path, encode_json(envelope), prefix=".sess_", suffix=".tmp")
 
     async def destroy(self, session_id: str) -> bool:
         if not is_valid_session_id(session_id):
@@ -198,10 +161,10 @@ class FileSessionStore:
         return True
 
     async def gc(self) -> int:
-        now = _now_ts(self._clock)
+        now = clock_timestamp(self._clock)
         removed = 0
         for path in list(self._root.glob("*.json")):
-            raw = _read_nofollow(path)
+            raw = read_nofollow(path)
             if raw is None:
                 continue
             try:
@@ -219,7 +182,7 @@ class FileSessionStore:
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
         removed = 0
         for path in list(self._root.glob("*.json")):
-            raw = _read_nofollow(path)
+            raw = read_nofollow(path)
             if raw is None:
                 continue
             try:

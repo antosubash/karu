@@ -6,6 +6,7 @@ import calendar
 from datetime import UTC, datetime, timedelta
 from datetime import date as dt_date
 
+from karu._internal.clock import ensure_utc
 from karu._internal.scope import current_unit
 
 __all__ = [
@@ -26,17 +27,11 @@ __all__ = [
 ]
 
 
-def _ensure_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
 def now() -> datetime:
     """Return current UTC datetime from the active UnitScope clock, or wall clock."""
     unit = current_unit()
     if unit is not None:
-        return _ensure_utc(unit.clock.now())
+        return ensure_utc(unit.clock.now())
     return datetime.now(UTC)
 
 
@@ -48,14 +43,14 @@ def today() -> dt_date:
 def parse(value: str | datetime | dt_date) -> datetime:
     """Parse an ISO-8601 string, date, or datetime into a timezone-aware UTC datetime."""
     if isinstance(value, datetime):
-        return _ensure_utc(value)
+        return ensure_utc(value)
     if isinstance(value, dt_date):
         return datetime(value.year, value.month, value.day, tzinfo=UTC)
     cleaned = value.strip()
     if not cleaned:
         raise ValueError("Cannot parse empty date string.")
     parsed = datetime.fromisoformat(cleaned)
-    return _ensure_utc(parsed)
+    return ensure_utc(parsed)
 
 
 def is_past(value: str | datetime | dt_date) -> bool:

@@ -5,18 +5,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from karu._internal.fs import resolve_app_dir
+
 __all__ = ["build_cache", "validate_cache_config"]
 
 
 def _resolve_cache_dir(app: Any) -> Path:
     env = getattr(app, "env", None)
-    root = getattr(env, "root", None)
-    base = Path(root) if root is not None else Path.cwd()
     raw_dir = env.string("CACHE_PATH", "").strip() if env is not None else ""
-    if not raw_dir:
-        return base / "storage" / "cache"
-    candidate = Path(raw_dir)
-    return candidate if candidate.is_absolute() else base / candidate
+    return resolve_app_dir(app, raw_dir or "storage/cache", fallback_cwd=True)
 
 
 def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:

@@ -10,6 +10,7 @@ from email.utils import format_datetime
 from http.cookies import SimpleCookie
 from typing import Literal
 
+from karu._internal.clock import ensure_utc
 from karu._internal.protocols import EncrypterProtocol
 
 type SameSite = Literal["lax", "strict", "none"]
@@ -34,12 +35,6 @@ __all__ = [
 def _reject_control(value: str, field_name: str) -> None:
     if "\r" in value or "\n" in value or "\x00" in value:
         raise ValueError(f"Cookie {field_name} must not contain CR, LF, or NUL characters.")
-
-
-def _ensure_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _cookie_aad(name: str) -> bytes:
@@ -87,7 +82,7 @@ class Cookie:
         if self.max_age is not None:
             morsel["max-age"] = str(self.max_age)
         if self.expires is not None:
-            morsel["expires"] = format_datetime(_ensure_utc(self.expires), usegmt=True)
+            morsel["expires"] = format_datetime(ensure_utc(self.expires), usegmt=True)
         if self.secure:
             morsel["secure"] = True
         if self.httponly:

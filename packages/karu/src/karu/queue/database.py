@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import traceback
 import uuid
 from collections.abc import Sequence
 from dataclasses import replace
@@ -15,7 +14,13 @@ from karu.db.dialect import validate_identifier
 from karu.db.types import raw
 from karu.queue._db_schema import create_queue_tables
 from karu.queue._manager_helpers import envelope_to_row
-from karu.queue.contracts import JobEnvelope, now_ts
+from karu.queue.contracts import (
+    JobEnvelope,
+    format_job_exception,
+    make_receipt,
+    now_ts,
+    split_receipt,
+)
 
 __all__ = ["DatabaseDriver", "create_queue_tables"]
 
@@ -23,10 +28,6 @@ __all__ = ["DatabaseDriver", "create_queue_tables"]
 def _row_to_envelope(row: dict[str, Any]) -> JobEnvelope:
     env = JobEnvelope.from_json(str(row["payload"]))
     return replace(env, attempts=int(row["attempts"]))
-
-
-def _format_exc(exc: BaseException) -> str:
-    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
 
 
 class DatabaseDriver:
@@ -75,14 +76,8 @@ class DatabaseDriver:
         return ", ".join(placeholders), params
 
     @staticmethod
-    def _make_receipt(job_id: int, attempts: int) -> str:
-        return f"{job_id}:{attempts}"
-
-    @staticmethod
     def _split_receipt(receipt_id: str) -> tuple[int, int]:
-        id_part, sep, gen_part = receipt_id.partition(":")
-        if not sep:
-            raise ValueError(f"Invalid Database receipt_id: {receipt_id!r}.")
+        id_part, gen_part = split_receipt(receipt_id, 2, label="Database receipt_id")
         return int(id_part), int(gen_part)
 
     async def _pop_postgres(
@@ -115,7 +110,7 @@ class DatabaseDriver:
             if updated is None:
                 return None
             env = _row_to_envelope(updated)
-            return self._make_receipt(int(updated["id"]), env.attempts), env
+            return make_receipt(int(updated["id"]), env.attempts), env
 
     async def _pop_sqlite(
         self, queues: Sequence[str], now: float, stale: float
@@ -148,7 +143,7 @@ class DatabaseDriver:
                 return None
             updated = res.rows[0]
             env = _row_to_envelope(updated)
-            return self._make_receipt(int(updated["id"]), env.attempts), env
+            return make_receipt(int(updated["id"]), env.attempts), env
         return None
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
@@ -223,7 +218,7 @@ class DatabaseDriver:
                     "connection": connection,
                     "queue": envelope.queue,
                     "payload": envelope.to_json(),
-                    "exception": _format_exc(exc),
+                    "exception": format_job_exception(exc),
                     "failed_at": now,
                 }
             )

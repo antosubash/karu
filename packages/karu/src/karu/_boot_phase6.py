@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Any
+
+from karu._internal.fs import resolve_app_dir
 
 _logger = logging.getLogger("karu.runtime")
 
@@ -17,12 +18,6 @@ __all__ = [
     "init_phase6_state",
     "shutdown_phase6",
 ]
-
-
-def _resolve_app_dir(app: Any, raw_path: str) -> Path:
-    path = Path(raw_path)
-    root = getattr(getattr(app, "env", None), "root", None)
-    return Path(root) / path if not path.is_absolute() and root is not None else path
 
 
 def init_phase6_state(app: Any, registrar: Any) -> None:
@@ -61,14 +56,14 @@ def build_storage(app: Any) -> Any:
 
     if "local" not in app._disks:
         disks["local"] = LocalDisk(
-            _resolve_app_dir(app, cfg.local_root),
+            resolve_app_dir(app, cfg.local_root),
             public=False,
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
     if "public" not in app._disks:
         disks["public"] = LocalDisk(
-            _resolve_app_dir(app, cfg.public_root),
+            resolve_app_dir(app, cfg.public_root),
             public=True,
             encrypter=app.encrypter,
             clock=clock_proxy,

@@ -4,24 +4,19 @@ from __future__ import annotations
 
 import logging
 import re
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
+from karu._internal.fakes import active_http_fake
 from karu._internal.json import decode_json, encode_json
 
 __all__ = ["SSRClient", "SSRResponse"]
 
 _logger = logging.getLogger("karu.inertia.ssr")
 _APP_ROOT_RE = re.compile(r'<div\b[^>]*\bid=(["\'])app\1', re.IGNORECASE)
-
-
-def _active_http_fake() -> Any:
-    mod = sys.modules.get("karu.testing.httpclient")
-    return mod.current_http_fake() if mod is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +73,7 @@ class SSRClient:
             body_bytes = encode_json(dict(page_dict))
             transport = self._transport
             if transport is None:
-                fake = _active_http_fake()
+                fake = active_http_fake()
                 if fake is not None:
                     transport = fake.transport()
             async with httpx.AsyncClient(

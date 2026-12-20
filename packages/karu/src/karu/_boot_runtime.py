@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from pathlib import Path
 from typing import Any
 
 from karu._boot_cache import build_cache
 from karu._boot_cache import validate_cache_config as _validate_cache_config
+from karu._internal.fs import resolve_app_dir
 
 _logger = logging.getLogger("karu.runtime")
 
@@ -133,12 +133,6 @@ def build_social(app: Any) -> Any:
     return SocialManager(app.options.social_providers or None)
 
 
-def _resolve_app_dir(app: Any, raw_path: str) -> Path:
-    path = Path(raw_path)
-    root = getattr(getattr(app, "env", None), "root", None)
-    return Path(root) / path if not path.is_absolute() and root is not None else path
-
-
 def init_phase4_state(app: Any, registrar: Any) -> None:
     app._view_namespaces = dict(registrar.view_namespaces)
     app._vendor_asset_dirs = dict(registrar.vendor_asset_dirs)
@@ -164,14 +158,14 @@ def _build_phase4(app: Any, attr: str) -> Any:
         from karu.vite.vite import Vite
 
         raw = app.options.public_path or app.config.views.public_path
-        return Vite(_resolve_app_dir(app, raw), app_env=app.config.app.env)
+        return Vite(resolve_app_dir(app, raw), app_env=app.config.app.env)
     if attr == "views":
         from karu.head.head import Head
         from karu.view.engine import ViewEngine
 
         raw = app.options.views_path or app.config.views.path
         engine = ViewEngine(
-            _resolve_app_dir(app, raw), app_env=app.config.app.env, debug=app.config.app.debug
+            resolve_app_dir(app, raw), app_env=app.config.app.env, debug=app.config.app.debug
         )
         for ns, path in app._view_namespaces.items():
             engine.register_namespace(ns, path)

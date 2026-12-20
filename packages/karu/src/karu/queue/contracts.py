@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import math
+import traceback
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from karu._internal.clock import clock_timestamp
 from karu._internal.errors import KaruError
 from karu._internal.json import decode_json, encode_json_str
-from karu._internal.protocols import Clock
-from karu.date import now as date_now
+from karu._internal.strings import escape_redis_glob
 
 DEFAULT_UNIQUE_FOR_SECONDS: float = 3600.0
 
@@ -32,7 +33,10 @@ __all__ = [
     "Sizer",
     "UnknownJobError",
     "escape_redis_glob",
+    "format_job_exception",
+    "make_receipt",
     "now_ts",
+    "split_receipt",
     "validate_unique_for",
 ]
 
@@ -68,22 +72,25 @@ def validate_unique_for(seconds: float) -> float:
     return value
 
 
-def now_ts(clock: Clock | None = None) -> float:
-    """Return current UTC epoch seconds from an injected Clock or karu.date.now()."""
-    if clock is not None:
-        return clock.now().timestamp()
-    return date_now().timestamp()
+now_ts = clock_timestamp
 
 
-def escape_redis_glob(pattern: str) -> str:
-    """Escape Redis glob metacharacters so SCAN/KEYS matches a literal prefix."""
-    return (
-        pattern.replace("\\", "\\\\")
-        .replace("*", "\\*")
-        .replace("?", "\\?")
-        .replace("[", "\\[")
-        .replace("]", "\\]")
-    )
+def format_job_exception(exc: BaseException) -> str:
+    """Format a failed job exception with traceback as text."""
+    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+
+
+def make_receipt(*parts: object) -> str:
+    """Join receipt components with ':' separators."""
+    return ":".join(str(part) for part in parts)
+
+
+def split_receipt(receipt_id: str, count: int, *, label: str = "receipt_id") -> tuple[str, ...]:
+    """Split a colon-delimited receipt from the right into ``count`` non-empty parts."""
+    parts = receipt_id.rsplit(":", count - 1) if count > 1 else [receipt_id]
+    if len(parts) != count or any(not part for part in parts):
+        raise ValueError(f"Invalid {label}: {receipt_id!r}.")
+    return tuple(parts)
 
 
 @runtime_checkable

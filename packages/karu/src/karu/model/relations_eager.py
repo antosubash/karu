@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from karu.db import DB
-from karu.db import current as current_db
 from karu.model._eager_loaders import (
     load_belongs_to,
     load_has_one_or_many,
@@ -17,6 +16,7 @@ from karu.model._eager_loaders import (
     load_through,
     set_rel,
 )
+from karu.model._helpers import resolve_db
 from karu.model.meta import model_spec
 from karu.model.relations import (
     BelongsTo,
@@ -48,10 +48,6 @@ class EagerSpec:
     path: str
     constraint: Callable[[Any], Any] | None = None
     required: bool = False
-
-
-def _resolve_db(explicit: DB | None = None) -> DB:
-    return explicit if explicit is not None else current_db()
 
 
 def _collect_children(parents: Sequence[Any], rel_name: str) -> list[Any]:
@@ -212,7 +208,7 @@ async def load_many(
 ) -> list[Any]:
     items = list(instances)
     specs = tuple(EagerSpec(r) for r in rels)
-    return await run_eager_loads(items, specs, db=_resolve_db(db), morphs=morphs)
+    return await run_eager_loads(items, specs, db=resolve_db(db), morphs=morphs)
 
 
 async def load_many_where(
@@ -225,7 +221,7 @@ async def load_many_where(
 ) -> list[Any]:
     items = list(instances)
     return await run_eager_loads(
-        items, (EagerSpec(rel, constraint=fn),), db=_resolve_db(db), morphs=morphs
+        items, (EagerSpec(rel, constraint=fn),), db=resolve_db(db), morphs=morphs
     )
 
 
@@ -286,7 +282,7 @@ async def load_missing[M](
     instance: M, *rels: str, db: DB | None = None, morphs: Mapping[str, type[Any]] | None = None
 ) -> M:
     """Eager-load relations not already in _karu_loaded_relations (even if loaded value is None)."""
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     for rel in rels:
         await _load_missing_many([instance], rel, resolved_db, morphs)
     return instance

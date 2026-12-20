@@ -7,6 +7,7 @@ from typing import Any
 
 from karu.date import now as date_now
 from karu.db import DB, UniqueViolationError
+from karu.model._helpers import base_table_query, resolve_db
 from karu.model.hydrate import dehydrate_insert, dehydrate_update, hydrate_row
 from karu.model.meta import ModelSpec, model_spec
 
@@ -31,13 +32,6 @@ def _require_lookup(lookup: Mapping[str, Any], fn_name: str) -> None:
         raise ValueError(f"{fn_name}() requires non-empty lookup criteria.")
 
 
-def _base_query(spec: ModelSpec, db: DB) -> Any:
-    q = db.table(spec.table)
-    if spec.deleted_at_field is not None:
-        q = q.where_null(spec.field_to_column[spec.deleted_at_field])
-    return q
-
-
 async def _run_guarded_insert[T](db: DB, fn: Callable[[], Awaitable[T]]) -> T:
     """Wrap speculative INSERT in a savepoint so UniqueViolationError leaves outer tx healthy."""
     tx = db.active_tx()
@@ -56,10 +50,8 @@ async def insert_many(
     """Bulk-insert multiple rows sharing a single timestamp and return row count."""
     if not rows:
         return 0
-    from karu.model.crud import _resolve_db
-
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     now = date_now()
     payloads = [dehydrate_insert(row, spec, now=now) for row in rows]
     res = await resolved_db.table(spec.table).insert_many(payloads)
@@ -75,11 +67,11 @@ async def first_or_create[M](
 ) -> tuple[M, bool]:
     """Return (existing, False) matching lookup, or create with lookup|defaults."""
     _require_lookup(lookup, "first_or_create")
-    from karu.model.crud import _resolve_db, create
+    from karu.model.crud import create
 
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
-    existing = await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).first()
+    resolved_db = resolve_db(db)
+    existing = await _apply_lookup(base_table_query(spec, resolved_db), spec, lookup).first()
     if existing is not None:
         return hydrate_row(cls, existing, db=resolved_db), False
     try:
@@ -89,7 +81,7 @@ async def first_or_create[M](
         return created, True
     except UniqueViolationError:
         raced = await _apply_lookup(
-            _base_query(spec, resolved_db).use_writer(), spec, lookup
+            base_table_query(spec, resolved_db).use_writer(), spec, lookup
         ).first()
         if raced is not None:
             return hydrate_row(cls, raced, db=resolved_db), False
@@ -105,12 +97,12 @@ async def update_or_create[M](
 ) -> tuple[M, bool]:
     """Find by lookup and update with values, or create with lookup|values."""
     _require_lookup(lookup, "update_or_create")
-    from karu.model.crud import _resolve_db, create, update
+    from karu.model.crud import create, update
 
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     vals = dict(values or {})
-    existing = await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).first()
+    existing = await _apply_lookup(base_table_query(spec, resolved_db), spec, lookup).first()
     if existing is not None:
         updated = await update(hydrate_row(cls, existing, db=resolved_db), vals, db=resolved_db)
         return updated, False
@@ -121,7 +113,7 @@ async def update_or_create[M](
         return created, True
     except UniqueViolationError:
         raced = await _apply_lookup(
-            _base_query(spec, resolved_db).use_writer(), spec, lookup
+            base_table_query(spec, resolved_db).use_writer(), spec, lookup
         ).first()
         if raced is not None:
             updated = await update(hydrate_row(cls, raced, db=resolved_db), vals, db=resolved_db)
@@ -138,17 +130,15 @@ async def update_or_insert(
 ) -> bool:
     """Update matching row or insert new row. Returns True if inserted, False if updated."""
     _require_lookup(lookup, "update_or_insert")
-    from karu.model.crud import _resolve_db
-
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     vals = dict(values or {})
-    existing = await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).first()
+    existing = await _apply_lookup(base_table_query(spec, resolved_db), spec, lookup).first()
     now = date_now()
     if existing is not None:
         payload = dehydrate_update(vals, spec, now=now)
         if payload:
-            await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).update(payload)
+            await _apply_lookup(base_table_query(spec, resolved_db), spec, lookup).update(payload)
         return False
     payload = dehydrate_insert({**lookup, **vals}, spec, now=now)
     try:
@@ -158,13 +148,15 @@ async def update_or_insert(
         return True
     except UniqueViolationError:
         raced = await _apply_lookup(
-            _base_query(spec, resolved_db).use_writer(), spec, lookup
+            base_table_query(spec, resolved_db).use_writer(), spec, lookup
         ).first()
         if raced is None:
             raise
         upd_payload = dehydrate_update(vals, spec, now=now)
         if upd_payload:
-            await _apply_lookup(_base_query(spec, resolved_db), spec, lookup).update(upd_payload)
+            await _apply_lookup(base_table_query(spec, resolved_db), spec, lookup).update(
+                upd_payload
+            )
         return False
 
 
@@ -179,10 +171,8 @@ async def upsert(
     """Upsert rows on conflict_cols and return affected row count."""
     if not rows:
         return 0
-    from karu.model.crud import _resolve_db
-
     spec = model_spec(cls)
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     now = date_now()
     payloads = [dehydrate_insert(row, spec, now=now) for row in rows]
     c_cols = tuple(spec.field_to_column.get(c, c) for c in conflict_cols)

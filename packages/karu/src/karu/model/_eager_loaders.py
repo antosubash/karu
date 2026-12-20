@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from karu.db import DB
 from karu.model._eager_one_of_many import load_has_one_of_many_rows
-from karu.model.hydrate import _strip_optional, hydrate_row
+from karu.model._helpers import dedupe_preserve_order, strip_optional
+from karu.model.hydrate import hydrate_row
 from karu.model.meta import _supports_internal_slot, model_spec
 from karu.model.relations import (
     BelongsToMany,
@@ -30,16 +31,6 @@ __all__ = [
     "load_through",
     "set_rel",
 ]
-
-
-def _dedupe(values: Sequence[Any]) -> list[Any]:
-    out: list[Any] = []
-    seen: set[Any] = set()
-    for v in values:
-        if v is not None and v not in seen:
-            seen.add(v)
-            out.append(v)
-    return out
 
 
 def _apply_soft_delete(q: Any, spec: Any) -> Any:
@@ -92,7 +83,7 @@ async def load_belongs_to(
 ) -> None:
     fk, ok = res.foreign_key or "", res.local_key or ""
     target_cls = _req_cls(res.target_cls, "target")
-    keys = _dedupe([get_key_value(p, fk) for p in parents])
+    keys = dedupe_preserve_order([get_key_value(p, fk) for p in parents])
     by_key: dict[Any, Any] = {}
     if keys:
         mq = _child_model_query(target_cls, db, force_writer, fn).where_in(ok, keys)
@@ -107,7 +98,7 @@ async def load_has_one_or_many(
 ) -> None:
     fk, lk = res.foreign_key or "", res.local_key or ""
     target_cls = _req_cls(res.target_cls, "target")
-    keys = _dedupe([get_key_value(p, lk) for p in parents])
+    keys = dedupe_preserve_order([get_key_value(p, lk) for p in parents])
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if keys:
         mq = _child_model_query(target_cls, db, force_writer, fn).where_in(fk, keys)
@@ -133,7 +124,7 @@ async def load_pivot_relation(
     target_cls = _req_cls(res.target_cls, "target")
     fpk, rpk = res.foreign_key or "", res.related_pivot_key or ""
     pkey, rkey = res.local_key or "", res.related_key or ""
-    p_keys = _dedupe([get_key_value(p, pkey) for p in parents])
+    p_keys = dedupe_preserve_order([get_key_value(p, pkey) for p in parents])
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if p_keys:
         pq = db.table(res.pivot_table or "").where_in(fpk, p_keys)
@@ -142,7 +133,7 @@ async def load_pivot_relation(
         if force_writer:
             pq = pq.use_writer()
         pivot_rows = await pq.get()
-        r_ids = _dedupe([pr[rpk] for pr in pivot_rows])
+        r_ids = dedupe_preserve_order([pr[rpk] for pr in pivot_rows])
         if r_ids:
             tq = _child_model_query(target_cls, db, force_writer, fn).where_in(rkey, r_ids)
             raw_rows = await tq._effective_query().get()
@@ -175,7 +166,7 @@ async def load_through(
     target_cls = _req_cls(res.target_cls, "target")
     lk, fk1 = res.local_key or "", res.first_key or ""
     slk, fk2 = res.second_local_key or "", res.second_key or ""
-    p_keys = _dedupe([get_key_value(p, lk) for p in parents])
+    p_keys = dedupe_preserve_order([get_key_value(p, lk) for p in parents])
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if p_keys:
         th_spec = model_spec(through_cls)
@@ -186,7 +177,7 @@ async def load_through(
         mid_to_parents: dict[Any, list[Any]] = defaultdict(list)
         for tr in th_rows:
             mid_to_parents[tr[slk]].append(tr[fk1])
-        mid_keys = _dedupe(list(mid_to_parents.keys()))
+        mid_keys = dedupe_preserve_order(list(mid_to_parents.keys()))
         if mid_keys:
             tq = _child_model_query(target_cls, db, force_writer, fn).where_in(fk2, mid_keys)
             for item in await tq.get():
@@ -200,7 +191,7 @@ async def load_through(
 def _coerce_pk(raw: Any, target_spec: Any) -> Any:
     if raw is None:
         return None
-    pk_type = _strip_optional(target_spec.field_types.get(target_spec.pk_field))
+    pk_type = strip_optional(target_spec.field_types.get(target_spec.pk_field))
     if pk_type is int and not isinstance(raw, bool):
         if isinstance(raw, int):
             return raw
@@ -234,7 +225,7 @@ async def load_morph_to(
         t_spec = model_spec(target_cls)
         target_specs[alias] = t_spec
         pk_col = t_spec.pk_column
-        coerced_ids = _dedupe([_coerce_pk(raw_id, t_spec) for raw_id in raw_ids])
+        coerced_ids = dedupe_preserve_order([_coerce_pk(raw_id, t_spec) for raw_id in raw_ids])
         mq = _child_model_query(target_cls, db, force_writer, fn).where_in(pk_col, coerced_ids)
         for item in await mq.get():
             resolved[(alias, _coerce_pk(get_key_value(item, pk_col), t_spec))] = item
@@ -258,7 +249,7 @@ async def load_morph_many(
 ) -> None:
     target_cls = _req_cls(res.target_cls, "target")
     fk, lk, type_col = res.foreign_key or "", res.local_key or "", res.type_column or ""
-    keys = _dedupe([get_key_value(p, lk) for p in parents])
+    keys = dedupe_preserve_order([get_key_value(p, lk) for p in parents])
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if keys:
         alias = class_to_morph_alias(res.owner_cls, morphs)

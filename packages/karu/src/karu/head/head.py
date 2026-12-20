@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from http import HTTPStatus
 from typing import Any
 
 from markupsafe import Markup
@@ -24,6 +23,7 @@ from karu.head.models import (
     rss,
 )
 from karu.head.render import opt_text, render_head_tags
+from karu.web.response import status_phrase
 
 __all__ = [
     "Feed",
@@ -40,13 +40,6 @@ __all__ = [
     "error_page",
     "rss",
 ]
-
-
-def _status_phrase(status: int) -> str:
-    try:
-        return HTTPStatus(status).phrase
-    except ValueError:
-        return "Error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +201,7 @@ class Head:
         return self._with(json_ld=(*self._state.json_ld, dict(schema)))
 
     def error(self, status: int, title: str | None = None) -> Head:
-        label = guard_text(title) if title is not None else f"{status} {_status_phrase(status)}"
+        label = guard_text(title) if title is not None else f"{status} {status_phrase(status)}"
         return self.title(label).robots("noindex, nofollow")
 
     def _resolved_title(self) -> str | None:

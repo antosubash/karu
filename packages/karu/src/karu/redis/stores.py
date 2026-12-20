@@ -7,6 +7,7 @@ from typing import Any
 
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
+from karu._internal.strings import decode_redis_text, escape_redis_glob
 from karu.cache.store import (
     BaseEnvelopeStore,
     Envelope,
@@ -28,28 +29,14 @@ from karu.redis._scripts import (
 __all__ = ["RedisCacheStore", "RedisSessionStore"]
 
 
-def _escape_redis_glob(pattern: str) -> str:
-    return (
-        pattern.replace("\\", "\\\\")
-        .replace("*", "\\*")
-        .replace("?", "\\?")
-        .replace("[", "\\[")
-        .replace("]", "\\]")
-    )
-
-
 def _ttl_ms(ttl: float | None) -> int:
     if ttl is None:
         return 0
     return max(1, math.ceil(float(ttl) * 1000.0))
 
 
-def _decode_text(raw: bytes | str) -> str:
-    return raw.decode("utf-8") if isinstance(raw, bytes) else raw
-
-
 def _parse_number(raw: bytes | str) -> int | float:
-    text = _decode_text(raw)
+    text = decode_redis_text(raw)
     try:
         return int(text)
     except ValueError:
@@ -154,7 +141,7 @@ class RedisCacheStore(BaseEnvelopeStore):
     async def flush(self) -> int:
         deleted = 0
         batch: list[Any] = []
-        pattern = f"{_escape_redis_glob(self._prefix)}v:*"
+        pattern = f"{escape_redis_glob(self._prefix)}v:*"
         async for key in self._client.scan_iter(match=pattern, count=200):
             batch.append(key)
             if len(batch) >= 200:

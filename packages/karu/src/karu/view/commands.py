@@ -5,22 +5,13 @@ from __future__ import annotations
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
+from karu._internal.fs import resolve_app_root
+from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 from karu.view.engine import validate_namespace
 
 __all__ = ["VendorPublishCommand"]
-
-
-def _parse_flag_value(args: tuple[str, ...], flag: str) -> str | None:
-    prefix = f"{flag}="
-    for idx, arg in enumerate(args):
-        if arg == flag and idx + 1 < len(args):
-            return args[idx + 1]
-        if arg.startswith(prefix):
-            return arg[len(prefix) :]
-    return None
 
 
 def _copy_tree(src_root: Path, dst_root: Path, *, force: bool) -> tuple[int, int]:
@@ -47,17 +38,6 @@ def _copy_tree(src_root: Path, dst_root: Path, *, force: bool) -> tuple[int, int
     return copied, skipped
 
 
-def _resolve_app_root(app: Any) -> Path:
-    root = (
-        getattr(app, "root_path", None)
-        or getattr(app, "app_root", None)
-        or getattr(getattr(app, "env", None), "root", None)
-    )
-    if root is not None:
-        return Path(root)
-    return Path.cwd()
-
-
 class VendorPublishCommand:
     """Copy registered package views and vendor assets into the application tree."""
 
@@ -70,7 +50,7 @@ class VendorPublishCommand:
             c.error("vendor:publish requires an application instance.")
             return 1
 
-        raw_ns = _parse_flag_value(c.args, "--namespace") or c.options.get("namespace")
+        raw_ns = flag_value(c.args, "--namespace") or c.options.get("namespace")
         filter_ns: str | None = None
         if raw_ns is not None:
             try:
@@ -79,8 +59,8 @@ class VendorPublishCommand:
                 c.error(str(exc))
                 return 1
 
-        force = bool(c.force or c.options.get("force") or "--force" in c.args)
-        app_root = _resolve_app_root(c.app)
+        force = bool(c.force or c.options.get("force") or has_flag(c.args, "--force"))
+        app_root = resolve_app_root(c.app)
 
         total_copied = 0
         total_skipped = 0

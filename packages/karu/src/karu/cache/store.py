@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from karu._internal.clock import clock_timestamp
 from karu._internal.errors import KaruError
 from karu._internal.json import decode_json, encode_json, encode_json_str
 from karu._internal.protocols import Clock
-from karu.date import now as date_now
 
 __all__ = [
     "BaseEnvelopeStore",
@@ -64,11 +64,7 @@ class Envelope:
         return self.stale_at if self.stale_at is not None else self.expires_at
 
 
-def now_ts(clock: Clock | None = None) -> float:
-    """Return current UTC epoch seconds from an injected Clock or karu.date.now()."""
-    if clock is not None:
-        return clock.now().timestamp()
-    return date_now().timestamp()
+now_ts = clock_timestamp
 
 
 def resolve_ttl_expiry(ttl: float | None, now: float) -> float | None:

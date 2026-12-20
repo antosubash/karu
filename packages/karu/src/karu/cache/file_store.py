@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
+from karu._internal.fs import atomic_write, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu.cache.store import (
@@ -31,29 +30,6 @@ def _sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _atomic_write(directory: Path, target: Path, data: bytes) -> None:
-    fd, tmp_name = tempfile.mkstemp(dir=directory, prefix=".tmp_", suffix=".karu")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        tmp_path.replace(target)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def _read_nofollow(path: Path) -> bytes | None:
-    try:
-        fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
-    except OSError as exc:
-        if exc.errno in (errno.ENOENT, errno.ELOOP, errno.EISDIR):
-            return None
-        raise
-    with os.fdopen(fd, "rb") as handle:
-        return handle.read()
-
-
 class FileStore(BaseEnvelopeStore):
     """Filesystem cache store using SHA-256 filenames, atomic replaces, and O_NOFOLLOW."""
 
@@ -70,7 +46,7 @@ class FileStore(BaseEnvelopeStore):
 
     async def get_envelope(self, key: str) -> Envelope | None:
         path = self._path(key)
-        raw = _read_nofollow(path)
+        raw = read_nofollow(path)
         if raw is None:
             return None
         try:
@@ -88,7 +64,7 @@ class FileStore(BaseEnvelopeStore):
             envelope = Envelope(
                 value=envelope.value, expires_at=resolve_ttl_expiry(ttl, self._now())
             )
-        _atomic_write(self._root, self._path(key), encode_envelope(envelope))
+        atomic_write(self._root, self._path(key), encode_envelope(envelope))
         return True
 
     async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
@@ -123,7 +99,7 @@ class FileStore(BaseEnvelopeStore):
             None if env is None else env.expires_at,
             None if env is None else env.stale_at,
         )
-        _atomic_write(self._root, self._path(key), encode_envelope(new_env))
+        atomic_write(self._root, self._path(key), encode_envelope(new_env))
         return val
 
     async def forget(self, key: str) -> bool:
@@ -143,7 +119,7 @@ class FileStore(BaseEnvelopeStore):
     async def prune(self) -> int:
         now, removed = self._now(), 0
         for path in self._root.glob("*.json"):
-            raw = _read_nofollow(path)
+            raw = read_nofollow(path)
             if raw is None:
                 continue
             try:
@@ -154,7 +130,7 @@ class FileStore(BaseEnvelopeStore):
                 path.unlink(missing_ok=True)
                 removed += 1
         for path in self._root.glob("lock_*.lock"):
-            raw = _read_nofollow(path)
+            raw = read_nofollow(path)
             if raw is not None and self._lock_expired(raw, now):
                 path.unlink(missing_ok=True)
                 removed += 1
@@ -175,7 +151,7 @@ class FileStore(BaseEnvelopeStore):
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _O_NOFOLLOW, 0o600)
             except FileExistsError:
-                raw = _read_nofollow(path)
+                raw = read_nofollow(path)
                 if raw is None or self._lock_expired(raw, now):
                     path.unlink(missing_ok=True)
                     continue
@@ -187,7 +163,7 @@ class FileStore(BaseEnvelopeStore):
 
     async def release_lock(self, name: str, owner: str) -> bool:
         path = self._lock_path(name)
-        raw = _read_nofollow(path)
+        raw = read_nofollow(path)
         if raw is None:
             return False
         try:

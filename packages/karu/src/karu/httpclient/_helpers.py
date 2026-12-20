@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import sys
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -12,6 +11,7 @@ from urllib.parse import quote
 
 import httpx
 
+from karu._internal.fakes import active_http_fake
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS
 from karu.httpclient.errors import HttpConnectionError
 from karu.httpclient.response import HttpResponse
@@ -28,13 +28,6 @@ __all__ = [
 ]
 
 _URL_PARAM_RE = re.compile(r"\{([^{}]+)\}")
-
-
-def active_http_fake() -> Any:
-    mod = sys.modules.get("karu.testing.httpclient")
-    if mod is None:
-        return None
-    return mod.current_http_fake()
 
 
 def max_retries_for(method: str, retry_times: int, allow_non_idempotent: bool) -> int:

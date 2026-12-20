@@ -115,10 +115,10 @@ def parse_pattern(uri: str) -> CompiledPattern:
     )
 
 
-def _expand_optional(pattern: CompiledPattern) -> list[tuple[Segment, ...]]:
+def expand_optional_segments(pattern: CompiledPattern) -> tuple[tuple[Segment, ...], ...]:
     """Expand trailing optional parameters into concrete segment tuples."""
     if not pattern.has_optional:
-        return [pattern.segments]
+        return (pattern.segments,)
     first_opt = next(i for i, s in enumerate(pattern.segments) if s.kind == "optional_param")
     variants: list[tuple[Segment, ...]] = []
     for end in range(first_opt, len(pattern.segments) + 1):
@@ -127,7 +127,7 @@ def _expand_optional(pattern: CompiledPattern) -> list[tuple[Segment, ...]]:
             for s in pattern.segments[:end]
         )
         variants.append(segs)
-    return variants
+    return tuple(variants)
 
 
 def _variants_conflict(a: tuple[Segment, ...], b: tuple[Segment, ...]) -> bool:
@@ -167,8 +167,8 @@ def _variants_conflict(a: tuple[Segment, ...], b: tuple[Segment, ...]) -> bool:
 
 def patterns_conflict(a: CompiledPattern, b: CompiledPattern) -> bool:
     """Boot-time conflict check between two route patterns."""
-    for va in _expand_optional(a):
-        for vb in _expand_optional(b):
+    for va in expand_optional_segments(a):
+        for vb in expand_optional_segments(b):
             if _variants_conflict(va, vb):
                 return True
     return False

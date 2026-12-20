@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from karu.db import DB
-from karu.db import current as current_db
+from karu.model._helpers import resolve_db
 from karu.model.meta import model_spec
 from karu.model.relations import (
     BelongsTo,
@@ -28,10 +28,6 @@ from karu.model.relations import (
 )
 
 __all__ = ["create_related", "related"]
-
-
-def _resolve_db(explicit: DB | None = None) -> DB:
-    return explicit if explicit is not None else current_db()
 
 
 def _scoped_pivot_query(mq: Any, parent: Any, res: ResolvedRelation, morphs: Any) -> Any:
@@ -82,7 +78,7 @@ def related(
     """Return a ModelQuery scoped to parent's related records."""
     from karu.model.query import query as model_query
 
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     owner_cls = type(parent)
     rel_name, desc = resolve_relation(owner_cls, target_cls, relation=relation)
     res = resolve_keys(owner_cls, rel_name, desc)
@@ -119,7 +115,7 @@ async def create_related[M](
     """Create a child model linked to parent via HasOne/HasMany/MorphMany."""
     from karu.model.crud import create
 
-    resolved_db = _resolve_db(db)
+    resolved_db = resolve_db(db)
     owner_cls = type(parent)
     rel_name, desc = resolve_relation(owner_cls, target_cls, relation=relation)
     res = resolve_keys(owner_cls, rel_name, desc)

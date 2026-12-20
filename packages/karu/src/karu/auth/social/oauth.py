@@ -5,8 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
-import sys
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,7 +12,9 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from karu._internal.clock import clock_timestamp
 from karu._internal.errors import HttpError
+from karu._internal.fakes import active_http_fake
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
 from karu.auth.social._security import (
@@ -90,15 +90,6 @@ def _pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def _now_ts(clock: Clock | None) -> float:
-    return clock.now().timestamp() if clock is not None else time.time()
-
-
-def _active_http_fake() -> Any:
-    mod = sys.modules.get("karu.testing.httpclient")
-    return mod.current_http_fake() if mod is not None else None
-
-
 class OAuthProvider:
     """Base OAuth2 authorization-code provider enforcing state/nonce/PKCE/TTL/HTTPS."""
 
@@ -139,7 +130,7 @@ class OAuthProvider:
     def _client(self) -> httpx.AsyncClient:
         transport = self._transport
         if transport is None:
-            fake = _active_http_fake()
+            fake = active_http_fake()
             if fake is not None:
                 transport = fake.transport()
         return httpx.AsyncClient(follow_redirects=False, transport=transport, timeout=15.0)
@@ -165,7 +156,7 @@ class OAuthProvider:
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(24)
         pkce_verifier = secrets.token_urlsafe(48)
-        now = _now_ts(self._clock)
+        now = clock_timestamp(self._clock)
         pending = {
             "provider": self.name,
             "client_id": cfg.client_id,
@@ -197,7 +188,7 @@ class OAuthProvider:
             PENDING_LOGIN_SESSION_KEY,
             self.name,
             cfg.client_id,
-            _now_ts(self._clock),
+            clock_timestamp(self._clock),
             OAuthError,
         )
 
@@ -247,7 +238,7 @@ class OAuthProvider:
                     token_data["id_token"],
                     cfg,
                     str(pending.get("nonce", "")),
-                    _now_ts(self._clock),
+                    clock_timestamp(self._clock),
                     OAuthError,
                     verifier=self._id_token_verifier,
                     allow_unverified=self._allow_unverified_id_token,

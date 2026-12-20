@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import sys
-import types
-import typing
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, get_args, get_origin
 
 from karu._internal.scope import current_unit
+from karu._internal.strings import simple_singularize
 from karu.model._columns import resolve_relation_target
+from karu.model._helpers import strip_optional
 from karu.model.meta import model_spec
 from karu.str.case import snake
 
@@ -50,25 +50,11 @@ class ResolvedRelation:
 
 def singularize(word: str) -> str:
     """Convert a simple plural table/word name to its singular form."""
-    if word.endswith("ies") and len(word) > 3:
-        return word[:-3] + "y"
-    if word.endswith(("ses", "xes", "zes", "ches", "shes")) and len(word) > 4:
-        return word[:-2]
-    if word.endswith("s") and not word.endswith("ss") and len(word) > 1:
-        return word[:-1]
-    return word
+    return simple_singularize(word)
 
 
 def _singular_model(cls: type[Any]) -> str:
     return snake(cls.__name__)
-
-
-def _strip_optional(tp: Any) -> Any:
-    if get_origin(tp) in (types.UnionType, typing.Union):
-        non_none = [a for a in get_args(tp) if a is not type(None)]
-        if len(non_none) == 1:
-            return non_none[0]
-    return tp
 
 
 def _resolve_explicit_target(owner_cls: type[Any], explicit: Any) -> type[Any]:
@@ -94,9 +80,9 @@ def _infer_target_class(owner_cls: type[Any], rel_name: str, desc: Any) -> type[
     if explicit is not None:
         return _resolve_explicit_target(owner_cls, explicit)
     spec = model_spec(owner_cls)
-    raw = _strip_optional(spec.field_types.get(rel_name))
+    raw = strip_optional(spec.field_types.get(rel_name))
     seq_args = get_args(raw) if get_origin(raw) in (list, tuple, set, Sequence) else ()
-    candidate = _strip_optional(seq_args[0]) if seq_args else raw
+    candidate = strip_optional(seq_args[0]) if seq_args else raw
     if isinstance(candidate, type) and candidate is not Any:
         return candidate
     if (lazy := resolve_relation_target(owner_cls, rel_name)) is not None:

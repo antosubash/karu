@@ -9,7 +9,9 @@ from pathlib import Path
 import uvicorn
 
 from karu import __version__
+from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.console._args import flag_value, has_flag
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 
@@ -26,16 +28,6 @@ __all__ = [
 ]
 
 _APP_KEY_LINE_RE = re.compile(r"^APP_KEY=.*$", re.MULTILINE)
-
-
-def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
-    prefix = f"{flag}="
-    for idx, arg in enumerate(args):
-        if arg == flag and idx + 1 < len(args):
-            return args[idx + 1]
-        if arg.startswith(prefix):
-            return arg[len(prefix) :]
-    return None
 
 
 def write_env_key(env_path: Path, key: str) -> None:
@@ -133,16 +125,11 @@ class KeyGenerateCommand:
 
     async def handle(self, c: ConsoleContext) -> int:
         key = generate_key()
-        if c.options.get("show") or "--show" in c.args:
+        if c.options.get("show") or has_flag(c.args, "--show"):
             c.echo(key)
             return 0
-        env_file_arg = _flag_value(c.args, "--env-file") or c.options.get("env_file")
-        if env_file_arg:
-            env_path = Path(str(env_file_arg))
-        else:
-            root = getattr(getattr(c.app, "env", None), "root", None)
-            base_dir = Path(root) if root is not None else Path.cwd()
-            env_path = base_dir / ".env"
+        env_file_arg = flag_value(c.args, "--env-file") or c.options.get("env_file")
+        env_path = Path(str(env_file_arg)) if env_file_arg else resolve_app_root(c.app) / ".env"
         write_env_key(env_path, key)
         c.info(f"Application key set in {env_path}")
         return 0
@@ -164,7 +151,7 @@ class RouteListCommand:
         routes_opts = getattr(getattr(c.app, "options", None), "routes", None)
         health = routes_opts.health if routes_opts is not None else None
         items = format_route_list_items(c.app.route_entries(), health)
-        if c.options.get("json") or "--json" in c.args:
+        if c.options.get("json") or has_flag(c.args, "--json"):
             c.echo_raw(
                 encode_json_str([dict(zip(ROUTE_LIST_KEYS, row, strict=True)) for row in items])
             )
@@ -190,8 +177,8 @@ class ServeCommand:
             c.error("serve requires an application instance.")
             return 1
         cfg = c.app.config
-        host = _flag_value(c.args, "--host") or cfg.server.host
-        port_raw = _flag_value(c.args, "--port")
+        host = flag_value(c.args, "--host") or cfg.server.host
+        port_raw = flag_value(c.args, "--port")
         if port_raw is not None:
             try:
                 port = int(port_raw)

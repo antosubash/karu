@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from karu._internal.protocols import Clock
+
+__all__ = ["FrozenClock", "SystemClock", "clock_timestamp", "ensure_utc"]
 
 
 class SystemClock:
@@ -20,7 +27,7 @@ class FrozenClock:
     __slots__ = ("_base", "_offset")
 
     def __init__(self, initial: datetime | None = None) -> None:
-        self._base: datetime | None = _ensure_utc(initial) if initial is not None else None
+        self._base: datetime | None = ensure_utc(initial) if initial is not None else None
         self._offset: timedelta = timedelta(0)
 
     def now(self) -> datetime:
@@ -29,7 +36,7 @@ class FrozenClock:
         return datetime.now(UTC) + self._offset
 
     def freeze(self, moment: datetime | None = None) -> datetime:
-        target = _ensure_utc(moment) if moment is not None else self.now()
+        target = ensure_utc(moment) if moment is not None else self.now()
         self._base = target
         self._offset = timedelta(0)
         return target
@@ -38,7 +45,7 @@ class FrozenClock:
         if isinstance(target, timedelta):
             self._offset += target
             return self.now()
-        moment = _ensure_utc(target)
+        moment = ensure_utc(target)
         if self._base is not None:
             self._offset = moment - self._base
         else:
@@ -51,7 +58,20 @@ class FrozenClock:
         self._offset = timedelta(0)
 
 
-def _ensure_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC)
+def ensure_utc(value: datetime) -> datetime:
+    """Return ``value`` as a timezone-aware UTC datetime (naive inputs assumed UTC)."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def clock_timestamp(clock: Clock | None = None) -> float:
+    """Return current UTC epoch seconds from ``clock``, active UnitScope clock, or wall clock."""
+    if clock is not None:
+        return ensure_utc(clock.now()).timestamp()
+    from karu._internal.scope import current_unit
+
+    unit = current_unit()
+    if unit is not None:
+        return ensure_utc(unit.clock.now()).timestamp()
+    return time.time()

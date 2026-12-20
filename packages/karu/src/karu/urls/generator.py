@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
+from karu._internal.clock import ensure_utc
 from karu._internal.errors import InvalidSignatureError
 from karu._internal.protocols import Clock, EncrypterProtocol, RouteKeyable
 from karu._internal.routepattern import CompiledPattern, format_pattern, parse_pattern
@@ -30,12 +31,6 @@ type RouteResolver = Callable[[str], ResolvedRoute | CompiledPattern | str | Non
 _RESERVED_QUERY = frozenset({SIGNATURE_PARAM, EXPIRES_PARAM})
 
 __all__ = ["Generator", "ResolvedRoute", "RouteResolver"]
-
-
-def _ensure_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _normalize_path(path: str) -> str:
@@ -125,7 +120,7 @@ class Generator:
 
     def _now(self) -> datetime:
         if self._clock is not None:
-            return _ensure_utc(self._clock.now())
+            return ensure_utc(self._clock.now())
         return date_now()
 
     def _require_encrypter(self) -> EncrypterProtocol:
@@ -168,7 +163,7 @@ class Generator:
         raw_path = _normalize_path(path)
         params: dict[str, Any] = dict(query) if query else {}
         if expires_at is not None:
-            params[EXPIRES_PARAM] = str(int(_ensure_utc(expires_at).timestamp()))
+            params[EXPIRES_PARAM] = str(int(ensure_utc(expires_at).timestamp()))
         raw_query = _encode_query(params)
         signature = sign_bytes(
             raw_path.encode("utf-8"),

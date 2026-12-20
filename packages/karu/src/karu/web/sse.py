@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import AsyncGenerator, AsyncIterable, Mapping
+from collections.abc import AsyncIterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -13,16 +12,6 @@ if TYPE_CHECKING:
     from karu.web.response import Response
 
 __all__ = ["SSEEvent", "event_stream", "format_sse_item", "json_stream", "stream"]
-
-
-@contextlib.asynccontextmanager
-async def _aclosing_if_supported(iterable: Any) -> AsyncGenerator[Any]:
-    iterator = iterable.__aiter__()
-    if hasattr(iterator, "aclose"):
-        async with contextlib.aclosing(iterator) as managed:
-            yield managed
-    else:
-        yield iterator
 
 
 def _strip_crlf(value: str, field_name: str) -> str:
@@ -82,9 +71,10 @@ def stream(
 ) -> Response:
     """Stream raw bytes or UTF-8 string chunks lazily."""
     from karu.web.response import Response, _make_headers
+    from karu.web.send import aclosing_if_supported
 
     async def _factory() -> AsyncIterable[bytes]:
-        async with _aclosing_if_supported(gen) as managed:
+        async with aclosing_if_supported(gen) as managed:
             async for chunk in managed:
                 yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
 
@@ -104,9 +94,10 @@ def json_stream(
 ) -> Response:
     """Stream newline-delimited JSON (NDJSON) items."""
     from karu.web.response import Response, _make_headers
+    from karu.web.send import aclosing_if_supported
 
     async def _factory() -> AsyncIterable[bytes]:
-        async with _aclosing_if_supported(gen) as managed:
+        async with aclosing_if_supported(gen) as managed:
             async for item in managed:
                 yield encode_json(item) + b"\n"
 
@@ -126,13 +117,14 @@ def event_stream(
 ) -> Response:
     """Stream Server-Sent Events with anti-buffering headers."""
     from karu.web.response import Response, _make_headers
+    from karu.web.send import aclosing_if_supported
 
     hdrs = _make_headers(headers)
     hdrs.setdefault("Cache-Control", "no-cache")
     hdrs.setdefault("X-Accel-Buffering", "no")
 
     async def _factory() -> AsyncIterable[bytes]:
-        async with _aclosing_if_supported(gen) as managed:
+        async with aclosing_if_supported(gen) as managed:
             async for item in managed:
                 yield format_sse_item(item)
 

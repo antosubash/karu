@@ -18,6 +18,7 @@ type ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
 
 __all__ = [
     "ASGISend",
+    "aclosing_if_supported",
     "build_raw_headers",
     "send_buffered",
     "send_file",
@@ -124,7 +125,7 @@ async def _produce_stream(
     queue: asyncio.Queue[bytes],
 ) -> None:
     stream_iter = factory()
-    async with _maybe_aclosing(stream_iter) as it:
+    async with aclosing_if_supported(stream_iter) as it:
         async for chunk in it:
             await queue.put(chunk)
 
@@ -254,7 +255,8 @@ async def send_stream(
 
 
 @contextlib.asynccontextmanager
-async def _maybe_aclosing(iterable: Any) -> AsyncGenerator[Any]:
+async def aclosing_if_supported(iterable: Any) -> AsyncGenerator[Any]:
+    """Iterate ``iterable`` and call ``aclose()`` on exit when supported."""
     iterator = iterable.__aiter__()
     if hasattr(iterator, "aclose"):
         async with contextlib.aclosing(iterator) as managed:

@@ -6,14 +6,14 @@ import contextvars
 import dataclasses
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.cookies import SimpleCookie
 from typing import Any, Self
 
 import httpx
 
-from karu._internal.clock import FrozenClock
+from karu._internal.clock import FrozenClock, ensure_utc
 from karu._internal.scope import UnitScope
 from karu.app import App
 from karu.config.env import Env, read_testing_env
@@ -33,12 +33,6 @@ from karu.testing.storage import StorageFake
 from karu.testing.web import TestResponse
 
 __all__ = ["TestClient", "fake_file", "fake_image"]
-
-
-def _ensure_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _parse_cookie_expiry(
@@ -61,7 +55,7 @@ def _parse_cookie_expiry(
                 pass
         if expires:
             try:
-                parsed.append((key, _ensure_utc(parsedate_to_datetime(expires))))
+                parsed.append((key, ensure_utc(parsedate_to_datetime(expires))))
             except (TypeError, ValueError):
                 continue
     return parsed

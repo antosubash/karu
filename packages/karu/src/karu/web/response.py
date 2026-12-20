@@ -38,6 +38,7 @@ __all__ = [
     "no_content",
     "redirect",
     "redirect_route",
+    "status_phrase",
     "stream",
     "text",
 ]
@@ -49,7 +50,8 @@ def _make_headers(headers: Mapping[str, str] | MutableHeaders | None = None) -> 
     return MutableHeaders() if headers is None else MutableHeaders(headers=dict(headers))
 
 
-def _status_phrase(status: int) -> str:
+def status_phrase(status: int) -> str:
+    """Return the standard HTTP reason phrase for ``status``, defaulting to 'Error'."""
     try:
         return HTTPStatus(status).phrase
     except ValueError:
@@ -243,7 +245,7 @@ def fail(exc: BaseException) -> Response:
 
 
 def abort(status: int, detail: str | None = None) -> Response:
-    message = _status_phrase(status) if detail is None else detail
+    message = status_phrase(status) if detail is None else detail
     return (
         json({"message": message}, status=status)
         if _wants_json_from_scope()

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
+from karu._internal.clock import clock_timestamp
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu.db.connection import DB
@@ -15,10 +15,6 @@ from karu.schema.runner import Schema
 from karu.session.session import is_valid_session_id
 
 __all__ = ["DatabaseSessionStore", "create_sessions_table"]
-
-
-def _now_ts(clock: Clock | None) -> float:
-    return clock.now().timestamp() if clock is not None else time.time()
 
 
 async def create_sessions_table(
@@ -69,7 +65,7 @@ class DatabaseSessionStore:
         )
         if row is None:
             return None
-        now = _now_ts(self._clock)
+        now = clock_timestamp(self._clock)
         expires_at = row.get("expires_at")
         if isinstance(expires_at, (int, float)) and float(expires_at) <= now:
             await self.destroy(session_id)
@@ -95,7 +91,7 @@ class DatabaseSessionStore:
             raise ValueError(f"Invalid session ID: {session_id!r}")
         ttl = max(0.0, float(lifetime))
         encoded = encode_json_str(data)
-        now = _now_ts(self._clock)
+        now = clock_timestamp(self._clock)
         uid_val: int | None = None
         if isinstance(user_id, int) and not isinstance(user_id, bool):
             uid_val = user_id
@@ -125,7 +121,7 @@ class DatabaseSessionStore:
         return deleted > 0
 
     async def gc(self, *, lifetime: float | None = None) -> int:
-        now = _now_ts(self._clock)
+        now = clock_timestamp(self._clock)
         if lifetime is None:
             deleted: int = (
                 await self._db.table(self._table)

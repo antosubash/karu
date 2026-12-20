@@ -7,7 +7,9 @@ import signal
 from pathlib import Path
 from typing import Any
 
+from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
 from karu.queue._make_job import scaffold_job_file
@@ -25,31 +27,7 @@ __all__ = [
 ]
 
 
-def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
-    prefix = f"{flag}="
-    for idx, arg in enumerate(args):
-        if arg == flag and idx + 1 < len(args):
-            return args[idx + 1]
-        if arg.startswith(prefix):
-            return arg[len(prefix) :]
-    return None
-
-
-def _positional_args(args: tuple[str, ...]) -> list[str]:
-    result: list[str] = []
-    skip_next = False
-    flags_with_value = {"--queue", "--connection", "--max-jobs", "--concurrency", "--dir"}
-    for arg in args:
-        if skip_next:
-            skip_next = False
-            continue
-        if arg in flags_with_value:
-            skip_next = True
-            continue
-        if arg.startswith("-"):
-            continue
-        result.append(arg)
-    return result
+_VALUE_FLAGS = ("--queue", "--connection", "--max-jobs", "--concurrency", "--dir")
 
 
 def _get_queue(c: ConsoleContext) -> Any | None:
@@ -74,13 +52,15 @@ class QueueWorkCommand:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        once = bool(c.options.get("once") or "--once" in c.args)
-        stop_when_empty = bool(c.options.get("stop_when_empty") or "--stop-when-empty" in c.args)
-        queue_arg = _flag_value(c.args, "--queue") or c.options.get("queue") or "default"
+        once = bool(c.options.get("once") or has_flag(c.args, "--once"))
+        stop_when_empty = bool(
+            c.options.get("stop_when_empty") or has_flag(c.args, "--stop-when-empty")
+        )
+        queue_arg = flag_value(c.args, "--queue") or c.options.get("queue") or "default"
         queues = tuple(q.strip() for q in str(queue_arg).split(",") if q.strip()) or ("default",)
-        connection = _flag_value(c.args, "--connection") or c.options.get("connection")
-        max_jobs_raw = _flag_value(c.args, "--max-jobs") or c.options.get("max_jobs")
-        conc_raw = _flag_value(c.args, "--concurrency") or c.options.get("concurrency") or 1
+        connection = flag_value(c.args, "--connection") or c.options.get("connection")
+        max_jobs_raw = flag_value(c.args, "--max-jobs") or c.options.get("max_jobs")
+        conc_raw = flag_value(c.args, "--concurrency") or c.options.get("concurrency") or 1
         try:
             max_jobs = int(max_jobs_raw) if max_jobs_raw is not None else None
             concurrency = int(conc_raw)
@@ -133,8 +113,8 @@ class QueueFailedCommand:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        connection = _flag_value(c.args, "--connection") or c.options.get("connection")
-        as_json = bool(c.options.get("json") or "--json" in c.args)
+        connection = flag_value(c.args, "--connection") or c.options.get("connection")
+        as_json = bool(c.options.get("json") or has_flag(c.args, "--json"))
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             if as_json:
@@ -169,12 +149,12 @@ class QueueRetryCommand:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        pos = _positional_args(c.args)
+        pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
         if not pos:
             c.error("Usage: queue:retry <uuid|all>")
             return 1
         target = pos[0]
-        connection = _flag_value(c.args, "--connection") or c.options.get("connection")
+        connection = flag_value(c.args, "--connection") or c.options.get("connection")
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
@@ -208,11 +188,11 @@ class QueueForgetCommand:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        pos = _positional_args(c.args)
+        pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
         if not pos:
             c.error("Usage: queue:forget <uuid>")
             return 1
-        connection = _flag_value(c.args, "--connection") or c.options.get("connection")
+        connection = flag_value(c.args, "--connection") or c.options.get("connection")
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
@@ -236,7 +216,7 @@ class QueueFlushCommand:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        connection = _flag_value(c.args, "--connection") or c.options.get("connection")
+        connection = flag_value(c.args, "--connection") or c.options.get("connection")
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
@@ -261,8 +241,8 @@ class QueueClearCommand:
             "Application is in production. Really clear all jobs from the queue?"
         ):
             return 1
-        queue_name = _flag_value(c.args, "--queue") or c.options.get("queue") or "default"
-        connection = _flag_value(c.args, "--connection") or c.options.get("connection")
+        queue_name = flag_value(c.args, "--queue") or c.options.get("queue") or "default"
+        connection = flag_value(c.args, "--connection") or c.options.get("connection")
         drv = manager.use(connection)
         if not isinstance(drv, Sizer):
             c.error("Selected queue connection does not support clearing.")
@@ -280,17 +260,12 @@ class MakeJobCommand:
     usage = "make:job <Name> [--dir=<path>]"
 
     async def handle(self, c: ConsoleContext) -> int:
-        pos = _positional_args(c.args)
+        pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
         if not pos:
             c.error("Usage: make:job <Name>")
             return 1
-        dir_arg = _flag_value(c.args, "--dir") or c.options.get("dir")
-        if dir_arg:
-            target_dir = Path(str(dir_arg))
-        else:
-            root = getattr(getattr(c.app, "env", None), "root", None)
-            base = Path(root) if root is not None else Path.cwd()
-            target_dir = base / "app" / "jobs"
+        dir_arg = flag_value(c.args, "--dir") or c.options.get("dir")
+        target_dir = Path(str(dir_arg)) if dir_arg else resolve_app_root(c.app) / "app" / "jobs"
         try:
             path = scaffold_job_file(pos[0], target_dir)
         except (ValueError, FileExistsError) as exc:

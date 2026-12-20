@@ -7,13 +7,9 @@ from typing import Any
 
 from karu.db import DB, JSON, UniqueViolationError, raw
 from karu.schema import Schema
+from karu.testing.contracts._helpers import require_capability
 
 __all__ = ["contract_crud_and_query_builder"]
-
-
-def _require(cond: bool, message: str) -> None:
-    if not cond:
-        raise AssertionError(message)
 
 
 async def contract_crud_and_query_builder(db: DB) -> None:
@@ -86,39 +82,57 @@ async def contract_crud_and_query_builder(db: DB) -> None:
     # Immutable cloning
     base_q = db.table("contract_items")
     q_filtered = base_q.where("code", "k1")
-    _require(len(await base_q.get()) == 3, "base Query must remain unmodified after chaining")
-    _require(len(await q_filtered.get()) == 1, "filtered Query must match k1")
+    require_capability(
+        len(await base_q.get()) == 3, "base Query must remain unmodified after chaining"
+    )
+    require_capability(len(await q_filtered.get()) == 1, "filtered Query must match k1")
 
     # Single-row helpers & where variants
     sole = await q_filtered.sole()
-    _require(sole["title"] == "Alpha 100% real_deal", "sole() mismatch")
-    _require(await q_filtered.value("score") == 10, "value() mismatch")
-    _require(await base_q.order_by("code").pluck("code") == ["k1", "k2", "k3"], "pluck() mismatch")
-    _require(await base_q.where("code", "missing").exists() is False, "exists() should be False")
-    _require(
+    require_capability(sole["title"] == "Alpha 100% real_deal", "sole() mismatch")
+    require_capability(await q_filtered.value("score") == 10, "value() mismatch")
+    require_capability(
+        await base_q.order_by("code").pluck("code") == ["k1", "k2", "k3"], "pluck() mismatch"
+    )
+    require_capability(
+        await base_q.where("code", "missing").exists() is False, "exists() should be False"
+    )
+    require_capability(
         len(await base_q.where("code", "k1").or_where("code", "k3").get()) == 2,
         "or_where() mismatch",
     )
-    _require(len(await base_q.where_eq_if("code", None).get()) == 3, "where_eq_if(None) failed")
-    _require(len(await base_q.when(True, lambda q: q.where("score", ">", 15)).get()) == 2, "when()")
+    require_capability(
+        len(await base_q.where_eq_if("code", None).get()) == 3, "where_eq_if(None) failed"
+    )
+    require_capability(
+        len(await base_q.when(True, lambda q: q.where("score", ">", 15)).get()) == 2, "when()"
+    )
 
     # LIKE wildcard escaping in where_contains
     pct_rows = await base_q.where_contains("title", "100% real_deal").get()
-    _require([r["code"] for r in pct_rows] == ["k1"], "where_contains() wildcard escape failed")
+    require_capability(
+        [r["code"] for r in pct_rows] == ["k1"], "where_contains() wildcard escape failed"
+    )
     underscore_miss = await base_q.where_contains("title", "realXdeal").get()
-    _require(underscore_miss == [], "underscore must be escaped literally in where_contains()")
+    require_capability(
+        underscore_miss == [], "underscore must be escaped literally in where_contains()"
+    )
 
     # where_in with 650 items (exercises SQLite 500-chunking and Postgres = ANY)
     big_codes = [f"miss_{i}" for i in range(648)] + ["k1", "k3"]
     big_rows = await base_q.where_in("code", big_codes).order_by("code").get()
-    _require([r["code"] for r in big_rows] == ["k1", "k3"], "650-item where_in() failed")
+    require_capability([r["code"] for r in big_rows] == ["k1", "k3"], "650-item where_in() failed")
     not_in_rows = await base_q.where_not_in("code", ["k1", "k3"]).get()
-    _require([r["code"] for r in not_in_rows] == ["k2"], "where_not_in() failed")
+    require_capability([r["code"] for r in not_in_rows] == ["k2"], "where_not_in() failed")
 
     # null / between / exists / json / date
-    _require(len(await base_q.where_null("note").get()) == 1, "where_null() failed")
-    _require(len(await base_q.where_not_null("note").get()) == 2, "where_not_null() failed")
-    _require(len(await base_q.where_between("score", 10, 20).get()) == 2, "where_between() failed")
+    require_capability(len(await base_q.where_null("note").get()) == 1, "where_null() failed")
+    require_capability(
+        len(await base_q.where_not_null("note").get()) == 2, "where_not_null() failed"
+    )
+    require_capability(
+        len(await base_q.where_between("score", 10, 20).get()) == 2, "where_between() failed"
+    )
     sub_match = (
         db.table("contract_orgs")
         .select("id")
@@ -127,14 +141,14 @@ async def contract_crud_and_query_builder(db: DB) -> None:
             {"slug": "beta"},
         )
     )
-    _require(
+    require_capability(
         [r["code"] for r in await base_q.where_exists(sub_match).get()] == ["k3"],
         "where_exists() failed",
     )
     json_rows = await base_q.where_json("meta", "tier", "pro").order_by("code").get()
-    _require([r["code"] for r in json_rows] == ["k1", "k3"], "where_json() failed")
+    require_capability([r["code"] for r in json_rows] == ["k1", "k3"], "where_json() failed")
     date_rows = await base_q.where_date("created_at", "2026-03-01").get()
-    _require([r["code"] for r in date_rows] == ["k1"], "where_date() failed")
+    require_capability([r["code"] for r in date_rows] == ["k1"], "where_date() failed")
 
     # joins, unions, ordering, limit/without_limit, group_by/having
     joined = (
@@ -144,7 +158,7 @@ async def contract_crud_and_query_builder(db: DB) -> None:
         .order_by("contract_items.code")
         .get()
     )
-    _require(joined[0] == {"code": "k1", "slug": "acme"}, f"join() mismatch: {joined[0]}")
+    require_capability(joined[0] == {"code": "k1", "slug": "acme"}, f"join() mismatch: {joined[0]}")
     left_joined = (
         await db.table("contract_orgs")
         .select("contract_orgs.slug")
@@ -153,7 +167,7 @@ async def contract_crud_and_query_builder(db: DB) -> None:
         .order_by("contract_orgs.slug")
         .get()
     )
-    _require(len(left_joined) == 2, "left_join() mismatch")
+    require_capability(len(left_joined) == 2, "left_join() mismatch")
 
     u_rows = (
         await db.table("contract_items")
@@ -162,11 +176,13 @@ async def contract_crud_and_query_builder(db: DB) -> None:
         .union(db.table("contract_items").select("code").where("code", "k3"))
         .get()
     )
-    _require(sorted(r["code"] for r in u_rows) == ["k1", "k3"], "union() mismatch")
-    _require((await base_q.latest().first()) is not None, "latest() failed")
-    _require((await base_q.oldest().first()) is not None, "oldest() failed")
-    _require(len(await base_q.limit(1).offset(1).get()) == 1, "limit/offset failed")
-    _require(len(await base_q.limit(1).without_limit().get()) == 3, "without_limit() failed")
+    require_capability(sorted(r["code"] for r in u_rows) == ["k1", "k3"], "union() mismatch")
+    require_capability((await base_q.latest().first()) is not None, "latest() failed")
+    require_capability((await base_q.oldest().first()) is not None, "oldest() failed")
+    require_capability(len(await base_q.limit(1).offset(1).get()) == 1, "limit/offset failed")
+    require_capability(
+        len(await base_q.limit(1).without_limit().get()) == 3, "without_limit() failed"
+    )
 
     grouped = (
         await db.table("contract_items")
@@ -175,25 +191,27 @@ async def contract_crud_and_query_builder(db: DB) -> None:
         .having("org_id", "=", org_a_id)
         .get()
     )
-    _require(len(grouped) == 1 and int(grouped[0]["total_score"]) == 30, "group_by/having failed")
+    require_capability(
+        len(grouped) == 1 and int(grouped[0]["total_score"]) == 30, "group_by/having failed"
+    )
 
     # Aggregates
-    _require(await base_q.count() == 3, "count() failed")
-    _require(int(await base_q.sum("score")) == 60, "sum() failed")
-    _require(float(await base_q.avg("score")) == 20.0, "avg() failed")
-    _require(await base_q.min("score") == 10, "min() failed")
-    _require(await base_q.max("score") == 30, "max() failed")
+    require_capability(await base_q.count() == 3, "count() failed")
+    require_capability(int(await base_q.sum("score")) == 60, "sum() failed")
+    require_capability(float(await base_q.avg("score")) == 20.0, "avg() failed")
+    require_capability(await base_q.min("score") == 10, "min() failed")
+    require_capability(await base_q.max("score") == 30, "max() failed")
 
     # Chunk & streaming cursor
     chunked: list[str] = []
     await base_q.order_by("code").chunk(2, lambda batch: chunked.extend(r["code"] for r in batch))
-    _require(chunked == ["k1", "k2", "k3"], f"chunk() mismatch: {chunked}")
+    require_capability(chunked == ["k1", "k2", "k3"], f"chunk() mismatch: {chunked}")
 
     streamed: list[str] = []
     async with base_q.order_by("code").cursor() as rows_it:
         async for row in rows_it:
             streamed.append(row["code"])
-    _require(streamed == ["k1", "k2", "k3"], f"cursor() mismatch: {streamed}")
+    require_capability(streamed == ["k1", "k2", "k3"], f"cursor() mismatch: {streamed}")
 
     # Upsert, increment, decrement, update, delete, UniqueViolationError
     await base_q.upsert(
@@ -204,26 +222,30 @@ async def contract_crud_and_query_builder(db: DB) -> None:
         conflict_cols=("code",),
         update_cols=("title", "score"),
     )
-    _require(await base_q.where("code", "k1").value("score") == 99, "upsert update failed")
-    _require(await base_q.count() == 4, "upsert insert failed")
+    require_capability(
+        await base_q.where("code", "k1").value("score") == 99, "upsert update failed"
+    )
+    require_capability(await base_q.count() == 4, "upsert insert failed")
     await base_q.where("code", "k4").increment("score", 5)
-    _require(await base_q.where("code", "k4").value("score") == 45, "increment failed")
+    require_capability(await base_q.where("code", "k4").value("score") == 45, "increment failed")
     await base_q.where("code", "k4").decrement("score", 15)
-    _require(await base_q.where("code", "k4").value("score") == 30, "decrement failed")
+    require_capability(await base_q.where("code", "k4").value("score") == 30, "decrement failed")
     await base_q.where("code", "k4").update({"title": "Delta 2"})
-    _require(await base_q.where("code", "k4").value("title") == "Delta 2", "update failed")
+    require_capability(
+        await base_q.where("code", "k4").value("title") == "Delta 2", "update failed"
+    )
     deleted = await base_q.where("code", "k4").delete()
-    _require(deleted == 1, "delete failed")
+    require_capability(deleted == 1, "delete failed")
 
     raised_unique = False
     try:
         await base_q.insert({"org_id": org_a_id, "code": "k1", "title": "dup", "score": 0})
     except UniqueViolationError:
         raised_unique = True
-    _require(raised_unique, "expected UniqueViolationError on duplicate unique code")
+    require_capability(raised_unique, "expected UniqueViolationError on duplicate unique code")
 
     # Ensure mypy/ty sees Any cleanly
     _verify: Any = await db.select_one(
         "SELECT code FROM contract_items WHERE code = :c", {"c": "k1"}
     )
-    _require(_verify["code"] == "k1", "select_one failed")
+    require_capability(_verify["code"] == "k1", "select_one failed")

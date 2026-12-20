@@ -6,13 +6,9 @@ from collections.abc import AsyncIterator
 from contextlib import suppress
 
 from karu.storage.contracts import Disk, FileNotFoundOnDiskError
+from karu.testing.contracts._helpers import require_capability
 
 __all__ = ["contract_disk_operations"]
-
-
-def _require(cond: bool, message: str) -> None:
-    if not cond:
-        raise AssertionError(message)
 
 
 async def _chunk_gen(parts: list[bytes]) -> AsyncIterator[bytes]:
@@ -37,7 +33,7 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
     created = [k_txt, k_str, k_stream, k_copy, k_moved]
     try:
         # Missing object checks
-        _require(not await disk.exists(k_missing), "missing file reported as existing")
+        require_capability(not await disk.exists(k_missing), "missing file reported as existing")
         try:
             await disk.get(k_missing)
             raise AssertionError("get() on missing file must raise FileNotFoundOnDiskError")
@@ -68,16 +64,18 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
         # Put/get bytes & str
         await disk.put(k_txt, b"hello storage", content_type="text/plain")
         await disk.put(k_str, "markdown body", content_type="text/markdown")
-        _require(await disk.exists(k_txt), "put() file not reported by exists()")
-        _require(await disk.get(k_txt) == b"hello storage", "get() bytes mismatch")
-        _require(await disk.get(k_str) == b"markdown body", "get() str mismatch")
+        require_capability(await disk.exists(k_txt), "put() file not reported by exists()")
+        require_capability(await disk.get(k_txt) == b"hello storage", "get() bytes mismatch")
+        require_capability(await disk.get(k_str) == b"markdown body", "get() str mismatch")
 
         # Stat metadata
         meta = await disk.stat(k_txt)
-        _require(meta.path == k_txt, f"stat().path mismatch: {meta.path!r} != {k_txt!r}")
-        _require(meta.size == len(b"hello storage"), f"stat().size mismatch: {meta.size}")
-        _require(meta.last_modified.tzinfo is not None, "stat().last_modified must be tz-aware")
-        _require(bool(meta.content_type), "stat().content_type must be non-empty")
+        require_capability(meta.path == k_txt, f"stat().path mismatch: {meta.path!r} != {k_txt!r}")
+        require_capability(meta.size == len(b"hello storage"), f"stat().size mismatch: {meta.size}")
+        require_capability(
+            meta.last_modified.tzinfo is not None, "stat().last_modified must be tz-aware"
+        )
+        require_capability(bool(meta.content_type), "stat().content_type must be non-empty")
 
         # Streaming write & read
         payload_parts = [b"chunk-1-", b"chunk-2-", b"chunk-3"]
@@ -89,29 +87,31 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
         streamed = bytearray()
         async for piece in disk.get_stream(k_stream, chunk_size=5):
             streamed.extend(piece)
-        _require(bytes(streamed) == b"".join(payload_parts), "stream round-trip mismatch")
+        require_capability(bytes(streamed) == b"".join(payload_parts), "stream round-trip mismatch")
 
         # List with prefix
         docs_prefix = _key("docs/")
         listed = await disk.list(docs_prefix)
-        _require(
+        require_capability(
             k_txt in listed and k_str in listed,
             f"list({docs_prefix!r}) missing keys: {listed}",
         )
-        _require(k_stream not in listed, f"list({docs_prefix!r}) leaked unrelated key: {listed}")
+        require_capability(
+            k_stream not in listed, f"list({docs_prefix!r}) leaked unrelated key: {listed}"
+        )
 
         # Copy & move
         await disk.copy(k_txt, k_copy)
-        _require(await disk.get(k_copy) == b"hello storage", "copy() content mismatch")
-        _require(await disk.exists(k_txt), "copy() removed source file")
+        require_capability(await disk.get(k_copy) == b"hello storage", "copy() content mismatch")
+        require_capability(await disk.exists(k_txt), "copy() removed source file")
 
         await disk.move(k_copy, k_moved)
-        _require(await disk.get(k_moved) == b"hello storage", "move() content mismatch")
-        _require(not await disk.exists(k_copy), "move() left source file behind")
+        require_capability(await disk.get(k_moved) == b"hello storage", "move() content mismatch")
+        require_capability(not await disk.exists(k_copy), "move() left source file behind")
 
         # Delete & idempotent missing delete
         await disk.delete(k_moved)
-        _require(not await disk.exists(k_moved), "delete() did not remove file")
+        require_capability(not await disk.exists(k_moved), "delete() did not remove file")
         await disk.delete(k_moved)
         await disk.delete(k_missing)
     finally:

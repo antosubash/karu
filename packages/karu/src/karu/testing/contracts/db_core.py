@@ -20,17 +20,13 @@ from karu.db import (
     writer,
 )
 from karu.schema import Schema
+from karu.testing.contracts._helpers import require_capability
 
 __all__ = [
     "contract_json_decimal_and_listeners",
     "contract_replicas_and_sticky",
     "contract_transactions_and_savepoints",
 ]
-
-
-def _require(cond: bool, message: str) -> None:
-    if not cond:
-        raise AssertionError(message)
 
 
 class _RecordingObserver(BaseTransactionObserver):
@@ -77,8 +73,8 @@ async def contract_transactions_and_savepoints(db: DB) -> None:
         db.active_tx() and tx.add_observer(obs)
         await db.table("contract_tx").insert({"label": "outer_commit"})
         tx.after_commit(lambda: seen.append(("outer", db.in_transaction())))
-    _require(seen == [("outer", False)], f"after_commit ran inside tx or missed: {seen}")
-    _require(obs.events == ["commit"], f"unexpected observer events: {obs.events}")
+    require_capability(seen == [("outer", False)], f"after_commit ran inside tx or missed: {seen}")
+    require_capability(obs.events == ["commit"], f"unexpected observer events: {obs.events}")
 
     # Outer rollback discards row and after_commit
     rolled_cb: list[str] = []
@@ -89,8 +85,10 @@ async def contract_transactions_and_savepoints(db: DB) -> None:
             await db.table("contract_tx").insert({"label": "outer_rb"})
             tx.after_commit(lambda: rolled_cb.append("bad"))
             raise RuntimeError("abort outer")
-    _require(rolled_cb == [], "rolled-back after_commit must not run")
-    _require(obs_rb.events == ["rollback"], f"unexpected rollback observer events: {obs_rb.events}")
+    require_capability(rolled_cb == [], "rolled-back after_commit must not run")
+    require_capability(
+        obs_rb.events == ["rollback"], f"unexpected rollback observer events: {obs_rb.events}"
+    )
 
     # Nested savepoint rollback discards inner callback, keeps outer
     sp_events: list[str] = []
@@ -107,15 +105,17 @@ async def contract_transactions_and_savepoints(db: DB) -> None:
         async with db.transaction() as inner_ok:
             await db.table("contract_tx").insert({"label": "sp_inner_ok"})
             inner_ok.after_commit(lambda: sp_events.append("inner_ok"))
-        _require(sp_events == [], "after_commit must not fire before outer commit")
-    _require(sp_events == ["outer", "inner_ok"], f"unexpected savepoint callbacks: {sp_events}")
-    _require(
+        require_capability(sp_events == [], "after_commit must not fire before outer commit")
+    require_capability(
+        sp_events == ["outer", "inner_ok"], f"unexpected savepoint callbacks: {sp_events}"
+    )
+    require_capability(
         obs_sp.events == ["savepoint", "rollback", "savepoint", "release", "commit"],
         f"unexpected savepoint observer sequence: {obs_sp.events}",
     )
 
     labels = await db.table("contract_tx").order_by("label").pluck("label")
-    _require(
+    require_capability(
         labels == ["outer_commit", "sp_inner_ok", "sp_outer"],
         f"unexpected persisted labels: {labels}",
     )
@@ -128,7 +128,9 @@ async def contract_transactions_and_savepoints(db: DB) -> None:
                 pass
         except TransactionConcurrencyError:
             hit_guard = True
-        _require(hit_guard, "expected TransactionConcurrencyError on re-entrant acquire_guard")
+        require_capability(
+            hit_guard, "expected TransactionConcurrencyError on re-entrant acquire_guard"
+        )
 
         async def _op() -> list[dict[str, Any]]:
             return await db.table("contract_tx").get()
@@ -137,7 +139,7 @@ async def contract_transactions_and_savepoints(db: DB) -> None:
         # Either completes sequentially or raises TransactionConcurrencyError; never corrupts state.
         for item in results:
             if isinstance(item, BaseException):
-                _require(
+                require_capability(
                     isinstance(item, TransactionConcurrencyError),
                     f"unexpected concurrent tx error: {item!r}",
                 )
@@ -160,14 +162,16 @@ async def contract_json_decimal_and_listeners(db: DB) -> None:
     )
 
     extracted = values(_PayloadRow(name="alpha", optional_field=Sometimes(UNSET)))
-    _require(extracted == {"name": "alpha"}, f"UNSET/_karu_* omission failed: {extracted}")
+    require_capability(
+        extracted == {"name": "alpha"}, f"UNSET/_karu_* omission failed: {extracted}"
+    )
 
     refused = False
     try:
         JSON({"token": SecretStr("top-secret")}).to_db_value()
     except TypeError:
         refused = True
-    _require(refused, "JSON must fail closed when serializing SecretStr")
+    require_capability(refused, "JSON must fail closed when serializing SecretStr")
 
     amount = Decimal("12345.67")
     amount_param: Any = str(amount) if db.dialect.name == "sqlite" else amount
@@ -175,16 +179,20 @@ async def contract_json_decimal_and_listeners(db: DB) -> None:
         {"amount": amount_param, "payload": JSON({"ok": True, "nested": {"n": 7}})}
     )
     row = await db.table("contract_types").first()
-    _require(row is not None, "expected inserted contract_types row")
-    _require(Decimal(str(row["amount"])) == amount, f"Decimal round-trip failed: {row['amount']!r}")
+    require_capability(row is not None, "expected inserted contract_types row")
+    require_capability(
+        Decimal(str(row["amount"])) == amount, f"Decimal round-trip failed: {row['amount']!r}"
+    )
     decoded = JSON.from_db_value(row["payload"]).value
-    _require(decoded == {"ok": True, "nested": {"n": 7}}, f"JSON round-trip failed: {decoded!r}")
-    _require(len(events) >= 2, "expected QueryListener to record executed statements")
+    require_capability(
+        decoded == {"ok": True, "nested": {"n": 7}}, f"JSON round-trip failed: {decoded!r}"
+    )
+    require_capability(len(events) >= 2, "expected QueryListener to record executed statements")
 
 
 async def contract_replicas_and_sticky(db: DB) -> None:
     """Verify replica routing before write, sticky primary after write, and writer() override."""
-    _require(
+    require_capability(
         bool(db.read_engines), "contract_replicas_and_sticky requires at least one read replica"
     )
     schema = Schema(db)
@@ -199,20 +207,20 @@ async def contract_replicas_and_sticky(db: DB) -> None:
     async with enter_unit(app):
         events.clear()
         await db.table("contract_sticky").get()
-        _require(events[-1].is_replica is True, "read before write must route to replica")
+        require_capability(events[-1].is_replica is True, "read before write must route to replica")
 
         events.clear()
         with writer(db):
             await db.table("contract_sticky").get()
-        _require(events[-1].is_replica is False, "writer() read must route to primary")
+        require_capability(events[-1].is_replica is False, "writer() read must route to primary")
 
         events.clear()
         await db.table("contract_sticky").insert({"name": "fresh"})
-        _require(events[-1].is_replica is False, "write must route to primary")
+        require_capability(events[-1].is_replica is False, "write must route to primary")
 
         events.clear()
         await db.table("contract_sticky").get()
-        _require(
+        require_capability(
             events[-1].is_replica is False,
             "read after write in same UnitScope must stick to primary",
         )
@@ -220,7 +228,7 @@ async def contract_replicas_and_sticky(db: DB) -> None:
     async with enter_unit(app):
         events.clear()
         await db.table("contract_sticky").get()
-        _require(
+        require_capability(
             events[-1].is_replica is True,
             "read in a fresh UnitScope must return to replica routing",
         )

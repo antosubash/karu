@@ -5,21 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.date import now as date_now
 from karu.schema.dump import dump_schema
-
-
-def _flag_value(args: tuple[str, ...], flag: str) -> str | None:
-    prefix = f"{flag}="
-    for idx, arg in enumerate(args):
-        if arg == flag and idx + 1 < len(args):
-            return args[idx + 1]
-        if arg.startswith(prefix):
-            return arg[len(prefix) :]
-    return None
-
 
 __all__ = [
     "MakeMigrationCommand",
@@ -46,11 +37,6 @@ async def up(schema: Schema) -> None:
 
 MIGRATION = Migration(name="{full_name}", up=up)
 """
-
-
-def _app_root(c: ConsoleContext) -> Path:
-    root = getattr(getattr(c.app, "env", None), "root", None)
-    return Path(root) if root is not None else Path.cwd()
 
 
 def _to_snake(raw: str) -> str:
@@ -89,7 +75,7 @@ class MigrateFreshCommand:
         if c.app is None:
             c.error("migrate:fresh requires an application instance.")
             return 1
-        if "--force" in c.args:
+        if has_flag(c.args, "--force"):
             c.force = True
         if not c.confirm_to_proceed("Drop all tables and re-run all migrations?"):
             return 1
@@ -114,7 +100,7 @@ class MigrateStatusCommand:
             c.error("migrate:status requires an application instance.")
             return 1
         statuses = await c.app.migrator().status()
-        if c.options.get("json") or "--json" in c.args:
+        if c.options.get("json") or has_flag(c.args, "--json"):
             records = [
                 {
                     "migration": item.name,
@@ -153,7 +139,7 @@ class MakeMigrationCommand:
     usage = "make:migration <name> [--dir=<path>]"
 
     async def handle(self, c: ConsoleContext) -> int:
-        positional = [a for a in c.args if not a.startswith("-")]
+        positional = positional_args(c.args, value_flags=("--dir",))
         if not positional:
             c.error("Usage: make:migration <name> [--dir=<path>]")
             return 1
@@ -165,8 +151,8 @@ class MakeMigrationCommand:
         if not snake:
             c.error(f"Invalid migration name {raw_name!r}.")
             return 1
-        dir_arg = _flag_value(c.args, "--dir")
-        target_dir = Path(dir_arg) if dir_arg else _app_root(c) / "app" / "migrations"
+        dir_arg = flag_value(c.args, "--dir")
+        target_dir = Path(dir_arg) if dir_arg else resolve_app_root(c.app) / "app" / "migrations"
         target_dir.mkdir(parents=True, exist_ok=True)
         clock = getattr(c.app, "clock", None)
         ts = (clock.now() if clock is not None else date_now()).strftime("%Y%m%d%H%M%S")
@@ -193,11 +179,11 @@ class SchemaDumpCommand:
             c.error("schema:dump requires an application instance.")
             return 1
         sql = await dump_schema(c.app.db)
-        if "--stdout" in c.args:
+        if has_flag(c.args, "--stdout"):
             c.echo_raw(sql)
             return 0
-        out_arg = _flag_value(c.args, "--output")
-        out_path = Path(out_arg) if out_arg else _app_root(c) / "database" / "schema.sql"
+        out_arg = flag_value(c.args, "--output")
+        out_path = Path(out_arg) if out_arg else resolve_app_root(c.app) / "database" / "schema.sql"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(sql, encoding="utf-8")
         c.info(f"Schema dumped to {out_path}")

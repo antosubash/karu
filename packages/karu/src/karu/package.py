@@ -82,7 +82,8 @@ class Registrar:
         children: list[Any] = []
         self._pending_stack.append(children)
         try:
-            register_fn(self)
+            with self._env.attributed(f"Package {pkg_type.__qualname__}"):
+                register_fn(self)
         except Exception as exc:
             self.problems.append(exc)
         finally:

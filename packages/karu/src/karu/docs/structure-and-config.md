@@ -76,7 +76,15 @@ class BillingPackage:
         r.services(builder(r, BillingService))
 ```
 
-All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`.
+All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`. Env errors are deduplicated (the same bad variable read twice is listed once) and prefixed with the declaring package (`[Package LedgerPackage] Invalid integer for LEDGER_PSP_RATE: 'abc'`).
+
+`StartupError` accepts a message, a single exception or a sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
+
+### Env access
+
+`Env` getters: `string(key, default="")`, `get(key, default=None) -> str | None` (raw, unset → `None`), `require(key) -> str` (records a startup error when unset/blank), `int_`, `float_`, `bool_`, `duration`, `list_`, `secret`, `has`, `as_dict`. Inside `register`, `r.env` is the same `Env`; `r.env.report("message")` records your own attributed, deduplicated startup error.
+
+`SecretStr` is public as `karu.SecretStr` (also `karu.config.SecretStr`).
 
 ### Registrar problems and hooks
 

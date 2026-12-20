@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from karu.app import App
 
 __all__ = ["RequestExtMixin"]
 
@@ -14,6 +17,7 @@ class RequestExtMixin:
     __slots__ = ()
 
     if TYPE_CHECKING:
+        _app: Any
         _session: Any
         _precognitive: bool
         _request_id: str
@@ -21,6 +25,11 @@ class RequestExtMixin:
         _form_data: Any
         _after_response: list[Any]
         _background_tasks: list[Any]
+
+    @property
+    def app(self) -> App:
+        """The owning :class:`karu.App` (``None`` only for bare unit-built requests)."""
+        return cast("App", self._app)
 
     @property
     def request_id(self) -> str:

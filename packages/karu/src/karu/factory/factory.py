@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import importlib
-import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
 from karu.factory._faker import make_fake
+from karu.factory._helpers import (
+    StateItem,
+    _apply_state,
+    _extract_pk,
+    _hashable_key,
+    _resolve_pk_name,
+)
 from karu.str.case import snake
 
 __all__ = ["Factory"]
 
-type StateItem = Mapping[str, Any] | Callable[..., Mapping[str, Any]]
 type SequenceItem = Mapping[str, Any] | Callable[[int], Mapping[str, Any]]
 _UNIQUE_MAX_ATTEMPTS = 100
 
@@ -40,16 +45,6 @@ _CLONE_ATTRS = (
 )  # fmt: skip
 
 
-def _apply_state(state: StateItem, idx: int, fake: Any) -> Mapping[str, Any]:
-    if isinstance(state, Mapping):
-        return state
-    try:
-        param_count = len(inspect.signature(state).parameters)
-    except (TypeError, ValueError):
-        return state(idx, fake)
-    return state(idx) if param_count == 1 else state(idx, fake)
-
-
 def _infer_fk(target: Any, relation: str | None = None) -> str:
     if relation:
         return f"{snake(relation)}_id"
@@ -60,27 +55,6 @@ def _infer_fk(target: Any, relation: str | None = None) -> str:
             base = target._table.removesuffix("s") if target._table.endswith("s") else target._table
             return f"{snake(base)}_id"
     return f"{snake(type(target).__name__)}_id"
-
-
-def _resolve_pk_name(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> str:
-    default_pk = pk_name or "id"
-    if isinstance(obj, Mapping) or (explicit and pk_name is not None):
-        return default_pk
-    spec = getattr(type(obj), "__karu_model_spec__", None)
-    return getattr(spec, "primary_key", default_pk) if spec is not None else default_pk
-
-
-def _extract_pk(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> Any:
-    key = _resolve_pk_name(obj, pk_name, explicit=explicit)
-    return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key)
-
-
-def _hashable_key(val: Any) -> Any:
-    try:
-        hash(val)
-    except TypeError:
-        return repr(val)
-    return val
 
 
 class Factory[M]:
@@ -212,14 +186,23 @@ class Factory[M]:
                 return attrs
         raise RuntimeError(f"Could not generate unique value after {_UNIQUE_MAX_ATTEMPTS} tries.")
 
-    def _instantiate(self, attrs: dict[str, Any]) -> Any:
+    def _instantiate(self, attrs: dict[str, Any]) -> M:
         if self._model is not None:
-            return self._model(**attrs)
+            return cast(M, self._model(**attrs))
         if self._table is not None:
-            return dict(attrs)
+            return cast(M, dict(attrs))
         raise TypeError("Factory must specify a model or table.")
 
-    def make(self, **overrides: Any) -> Any:
+    def make(self, **overrides: Any) -> M:
+        """Build one ``M`` (a list when ``count(n)`` was set; prefer :meth:`make_many`)."""
+        built = self._make_all(overrides)
+        return cast(M, built[0] if self._count is None else built)
+
+    def make_many(self, **overrides: Any) -> list[M]:
+        """Build ``count(n)`` instances (one when no count was set) as a typed list."""
+        return self._make_all(overrides)
+
+    def _make_all(self, overrides: Mapping[str, Any]) -> list[M]:
         fake = make_fake(self._seed)
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {
@@ -230,11 +213,10 @@ class Factory[M]:
             if not isinstance(p.target, Factory)
         }
         total = 1 if self._count is None else self._count
-        built = [
+        return [
             self._instantiate(self._build_attrs(i, fake, seen_unique, parent_fks, overrides))
             for i in range(total)
         ]
-        return built[0] if self._count is None else built
 
     async def _persist_one(self, db: Any, attrs: dict[str, Any]) -> Any:
         if self._model is not None and hasattr(self._model, "__karu_model_spec__"):
@@ -260,11 +242,20 @@ class Factory[M]:
             raise ValueError(f"Cannot {context} for keyless factory (pk=None).")
         return self._pk
 
-    async def create(self, db: Any = None, **overrides: Any) -> Any:
+    async def create(self, db: Any = None, **overrides: Any) -> M:
+        """Persist one ``M`` (a list when ``count(n)`` was set; prefer :meth:`create_many`)."""
+        created = await self._create_all(db, overrides)
+        return cast(M, created[0] if self._count is None else created)
+
+    async def create_many(self, db: Any = None, **overrides: Any) -> list[M]:
+        """Persist ``count(n)`` instances (one when no count was set) as a typed list."""
+        return await self._create_all(db, overrides)
+
+    async def _create_all(self, db: Any, overrides: Mapping[str, Any]) -> list[M]:
         if db is None:
             from karu.db import current as current_db
 
-            db = current_db()
+            db = current_db("Factory.create()", hint="pass `db=` to `create()`")
         if self._children:
             self._require_pk_name("attach children via has()")
         for p in self._parents:
@@ -286,7 +277,7 @@ class Factory[M]:
             fk_name = p.foreign_key or _infer_fk(p.target, p.relation)
             parent_fks[fk_name] = _extract_pk(parent_obj, pk_name, explicit=p.parent_pk is not None)
         total = 1 if self._count is None else self._count
-        created: list[Any] = []
+        created: list[M] = []
         for i in range(total):
             attrs = self._build_attrs(i, fake, seen_unique, parent_fks, overrides)
             record = await self._persist_one(db, attrs)
@@ -295,4 +286,4 @@ class Factory[M]:
                 pk_val = _extract_pk(record, self._pk or "id")
                 await child.factory.count(child.count).create(db=db, **{fk: pk_val})
             created.append(record)
-        return created[0] if self._count is None else created
+        return created

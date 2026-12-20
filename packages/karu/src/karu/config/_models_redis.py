@@ -22,11 +22,11 @@ def redis_from_env(env: Env, base: RedisConfig | None = None) -> RedisConfig:
     base = base or RedisConfig()
     max_connections = env.int_("REDIS_MAX_CONNECTIONS", base.max_connections)
     if max_connections < 1:
-        env.errors.append(ValueError(f"REDIS_MAX_CONNECTIONS must be >= 1, got {max_connections}"))
+        env.report(f"REDIS_MAX_CONNECTIONS must be >= 1, got {max_connections}")
         max_connections = base.max_connections
     pool_timeout = env.duration("REDIS_POOL_TIMEOUT", base.pool_timeout)
     if pool_timeout <= 0:
-        env.errors.append(ValueError(f"REDIS_POOL_TIMEOUT must be > 0 seconds, got {pool_timeout}"))
+        env.report(f"REDIS_POOL_TIMEOUT must be > 0 seconds, got {pool_timeout}")
         pool_timeout = base.pool_timeout
     return RedisConfig(
         url=env.secret("REDIS_URL", ""), max_connections=max_connections, pool_timeout=pool_timeout

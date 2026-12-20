@@ -146,9 +146,13 @@ def open_db(
     )
 
 
-def current() -> DB:
-    """Return the DB instance attached to the active UnitScope's App."""
-    app = require_app("karu.db.current")
+def current(caller: str = "karu.db.current", *, hint: str | None = None) -> DB:
+    """Return the DB instance attached to the active UnitScope's App.
+
+    ``caller`` names the helper in the error message; ``hint`` is the call-site alternative to a
+    scope (default: use ``app.db`` directly).
+    """
+    app = require_app(caller, hint=hint or "use `app.db` directly")
     db: DB | None = get_attr_without_masking(app, "db")
     if db is None:
         raise ScopeError(

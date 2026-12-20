@@ -28,7 +28,7 @@ def test_require_app_outside_scope_names_helpers() -> None:
         require_app("thing")
     msg = str(ei.value)
     assert "async with app.scope()" in msg
-    assert "db=" in msg
+    assert "db=" not in msg  # no generic `db=` advice; call sites add their own hint
     assert "client.scope()" in msg
     # Every helper named actually exists.
     assert callable(App.scope)

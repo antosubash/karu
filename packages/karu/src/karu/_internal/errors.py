@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import overload
 
 
 class KaruError(Exception):
@@ -25,8 +26,21 @@ class ClientDisconnectedError(KaruError):
 class StartupError(KaruError):
     """Aggregates all configuration and registration errors discovered at boot."""
 
-    def __init__(self, errors: Sequence[Exception]) -> None:
-        self.errors: tuple[Exception, ...] = tuple(errors)
+    @overload
+    def __init__(self, errors: str, /) -> None: ...
+    @overload
+    def __init__(self, errors: BaseException, /) -> None: ...
+    @overload
+    def __init__(self, errors: Iterable[BaseException], /) -> None: ...
+    def __init__(self, errors: str | BaseException | Iterable[BaseException], /) -> None:
+        """Accept a message, a single exception, or a sequence of exceptions."""
+        if isinstance(errors, str):
+            items: tuple[BaseException, ...] = (ValueError(errors),)
+        elif isinstance(errors, BaseException):
+            items = (errors,)
+        else:
+            items = tuple(errors)
+        self.errors: tuple[BaseException, ...] = items
         super().__init__(self._format_message())
 
     def _format_message(self) -> str:

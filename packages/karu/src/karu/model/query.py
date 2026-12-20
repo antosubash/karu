@@ -280,7 +280,7 @@ class ModelQuery[M](QueryRelationsMixin):
 def query[M](cls: type[M], *, db: DB | None = None, encrypter: Any = None) -> ModelQuery[M]:
     """Create an immutable ModelQuery scoped to cls and db (or active UnitScope DB)."""
     spec = model_spec(cls)
-    resolved_db = resolve_db(db)
+    resolved_db = resolve_db(db, "model.query()")
     return ModelQuery(
         model_cls=cls,
         spec=spec,

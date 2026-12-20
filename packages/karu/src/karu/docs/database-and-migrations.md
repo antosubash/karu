@@ -78,6 +78,8 @@ async def up(s: Schema) -> None:
     await s.create("posts", define)
 ```
 
+`Blueprint.primary`, `unique` and `index` all accept either one column, several varargs (`t.primary("club_id", "user_id")`) or a list (`t.primary(["club_id", "user_id"])`).
+
 `Blueprint` column and constraint helpers:
 
 - Keys & integers: `id`, `uuid`, `ulid`, `integer`, `big_integer`, `small_integer`, `foreign_id`.

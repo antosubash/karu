@@ -1,5 +1,6 @@
 """Karu console command protocol, built-in commands, and runner."""
 
+from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.builtin import (
     HelpCommand,
     InfoCommand,
@@ -27,5 +28,8 @@ __all__ = [
     "SearchFn",
     "ServeCommand",
     "default_commands",
+    "flag_value",
+    "has_flag",
+    "positional_args",
     "write_env_key",
 ]

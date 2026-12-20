@@ -97,10 +97,6 @@ class Request(RequestExtMixin):
         return self._scope
 
     @property
-    def app(self) -> Any:
-        return self._app
-
-    @property
     def method(self) -> str:
         return self._method
 

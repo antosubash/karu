@@ -151,7 +151,7 @@ Scheduler commands:
 
 ## Console (`karu.console`)
 
-Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`). `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
+Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`). Public flag helpers for your own commands: `from karu.console import flag_value, has_flag, positional_args` — `flag_value(c.args, "--name", default=None)` reads `--name=val` or `--name val`, `has_flag(c.args, "--force")` tests for a bare flag, and `positional_args(c.args, value_flags=("--name",))` returns the non-flag arguments. `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force] [--api | --ssr]`.
 

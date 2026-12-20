@@ -6,9 +6,9 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
-from karu import _boot, _boot_lifecycle, _boot_phase5, _boot_phase6, _boot_runtime
+from karu import _boot, _boot_lifecycle, _boot_phase5, _boot_phase6, _boot_runtime, _boot_tools
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
 from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
@@ -29,6 +29,14 @@ from karu.web.errors import Errors
 from karu.web.kernel import Kernel
 from karu.web.send import ASGISend
 
+if TYPE_CHECKING:
+    from karu.auth.social.providers import SocialManager
+    from karu.cache.manager import CacheManager
+    from karu.db import DB
+    from karu.hash.hasher import Hasher
+    from karu.rate.limiter import RateLimiter
+    from karu.redis.connections import Connections
+
 __all__ = ["App", "services_of"]
 
 
@@ -37,6 +45,7 @@ class App(
     _boot_runtime.Phase4AppMixin,
     _boot_phase5.Phase5AppMixin,
     _boot_broadcast.BroadcastAppMixin,
+    _boot_tools.ToolsAppMixin,
 ):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
 
@@ -149,7 +158,7 @@ class App(
         return self._urls
 
     @property
-    def db(self) -> Any:
+    def db(self) -> DB:
         if self._db is None:
             from karu.db import open_db
 
@@ -159,50 +168,37 @@ class App(
                 query_listeners=self._query_listeners,
             )
             self._owns_db = True
-        return _boot_runtime.attach_morphs(self._db, self.morphs)
+        return cast("DB", _boot_runtime.attach_morphs(self._db, self.morphs))
 
     @property
-    def redis(self) -> Any:
+    def redis(self) -> Connections:
         if self._redis is None:
             self._redis = _boot_runtime.build_redis(self)
         return self._redis
 
     @property
-    def cache(self) -> Any:
+    def cache(self) -> CacheManager:
         if self._cache is None:
             self._cache = _boot_runtime.build_cache(self)
         return self._cache
 
     @property
-    def hasher(self) -> Any:
+    def hasher(self) -> Hasher:
         if self._hasher is None:
             self._hasher = _boot_runtime.build_hasher(self)
         return self._hasher
 
     @property
-    def rate_limiter(self) -> Any:
+    def rate_limiter(self) -> RateLimiter:
         if self._rate_limiter is None:
             self._rate_limiter = _boot_runtime.build_rate_limiter(self)
         return self._rate_limiter
 
     @property
-    def social(self) -> Any:
+    def social(self) -> SocialManager:
         if self._social is None:
             self._social = _boot_runtime.build_social(self)
         return self._social
-
-    def migrator(self) -> Any:
-        from karu.migrate.migration import Migrator
-
-        clock = _boot_runtime.AppClockProxy(self)
-        return Migrator(self.db, self.migrations, schema_dump=self.options.schema_dump, clock=clock)
-
-    def seeder(self, *, mute_events: bool = False) -> Any:
-        from karu.seed.seeder import SeedRunner
-
-        return SeedRunner(
-            self.db, self.seeders, mute_events=mute_events, events=self.events, app=self
-        )
 
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""

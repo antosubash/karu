@@ -107,13 +107,14 @@ def current_unit() -> UnitScope | None:
     return _unit_scope.get()
 
 
-def require_unit(fn_name: str) -> UnitScope:
+def require_unit(fn_name: str, *, hint: str | None = None) -> UnitScope:
     unit = _unit_scope.get()
     if unit is None:
+        extra = f" or {hint}" if hint else ""
         raise ScopeError(
             f"{fn_name} requires an active Karu UnitScope, but none is bound to this task. "
             "Requests, commands and jobs have one; in scripts, ticks or hooks use "
-            "`async with app.scope(): ...` (`client.scope()` in tests) or pass `db=`."
+            f"`async with app.scope(): ...` (`client.scope()` in tests){extra}."
         )
     return unit
 
@@ -124,9 +125,9 @@ def current_app() -> App | None:
     return unit.app if unit is not None else None
 
 
-def require_app(fn_name: str = "require_app()") -> App:
+def require_app(fn_name: str = "require_app()", *, hint: str | None = None) -> App:
     """Return the active ``App`` (handler-facing); ``ScopeError`` if no UnitScope is active."""
-    return require_unit(fn_name).app
+    return require_unit(fn_name, hint=hint).app
 
 
 def current_tx() -> TransactionScopeProtocol | None:

@@ -45,6 +45,7 @@ Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 - Filters & scopes: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_date`, `where_json`, `when`, `scope`, `with_trashed`, `only_trashed`.
 - Ordering & locking: `order_by`, `latest`, `oldest`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
 - Execution: `get`, `first`, `first_or_fail`, `sole`, `find`, `find_or_fail`, `count`, `exists`, `pluck`, `value`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`.
+- Relations (all return the same typed `ModelQuery[M]`): `with_(*rels)`, `with_where`, `with_required`, `has`, `has_where`, `doesnt_have`, `has_count_where(rel, op, n)`, `where_belongs_to`, and aggregates `with_count(rel, as_=None)`, `with_sum/avg/min/max(rel, col)`, `with_exists`. Aggregate values are read per row with `model.aggregate(row, "comments_count")` (default alias `<rel>_count`, or the `as_=` name); they are not attributes on the model.
 - Pagination: `paginate(page=1, per_page=15)`, `simple_paginate(page=1, per_page=15)`, `cursor_paginate(order_column=None, direction="asc", cursor=None, per_page=15)`.
 
 ## Model Lifecycle Events
@@ -109,7 +110,10 @@ class Page(model.Model):
 Eager loading and relation helpers:
 
 - Load: `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, `resolve_relation`.
-- Many-to-many / write helpers: `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, `update_join_row`.
+- Many-to-many / write helpers (all `async`, keyword-only `relation=` / `db=`; `relation` is optional when the parent has a single matching relation):
+  - `attach(parent, ids_or_models, *, pivot=None, relation=None, db=None) -> int` — e.g. `await model.attach(user, [club.id], pivot={"role": "admin"}, relation="clubs")`; `attach_missing` skips already-attached ids.
+  - `detach(parent, ids_or_models=None, *, relation=None)` (all when `None`), `sync(parent, ids, *, detaching=True, relation=None)`, `toggle(parent, ids, *, relation=None)`, `update_join_row(parent, target_id_or_model, pivot_data, *, relation=None)`.
+  - `create_related(parent, TargetCls, data, *, relation=None, db=None)` takes the target **class** (not the relation name) and a mapping, e.g. `await model.create_related(book, Review, {"body": "ok"})`; for `MorphMany` it writes the morph alias.
 
 ## Pagination (`karu.pagination`)
 
@@ -133,6 +137,8 @@ user_factory = Factory.for_model(User, lambda f: {"name": f.name(), "email": f.e
 )
 user = await user_factory.create()
 ```
+
+`Factory[M].make()` / `create()` are typed to return `M`; after `count(n)` they return a list at runtime, so use `make_many()` / `create_many()` (always `list[M]`) for counted factories. Subclass as `class UserFactory(Factory[User])`.
 
 Chaining methods (`count`, `state`, `sequence`, `with_seed`, `unique`, `for_parent`, `has`) return `Self`, so helper methods on a `Factory` subclass stay typed across chains (`UserFactory().admin().count(3)`).
 

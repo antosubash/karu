@@ -308,8 +308,8 @@ class _DraftNoteFactory(Factory[_DraftNote]):
 
 def test_factory_make_determinism_state_sequence_unique() -> None:
     base = _DraftNoteFactory().with_seed(12345)
-    run_a = base.count(3).make()
-    run_b = base.count(3).make()
+    run_a = base.count(3).make_many()
+    run_b = base.count(3).make_many()
     assert run_a == run_b
     assert isinstance(base.make(), _DraftNote)
     assert len(run_a) == 3

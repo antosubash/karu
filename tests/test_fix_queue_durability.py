@@ -41,9 +41,12 @@ from karu.queue import (
 from karu.redis import Connections
 from karu.schema import Schema
 from karu.testing.contracts import contract_batch_repository
+from karu.testing.services import require_postgres, require_redis
 
-PG_URL = os.environ.get("KARU_TEST_POSTGRES_URL", "postgresql://karu:karu@127.0.0.1:5432/karu")
-REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "redis://127.0.0.1:6379/0")
+# Live services come only from KARU_TEST_* (no default DB 0 / guessed URL); the fixtures
+# below skip the dependent tests when they are unset or unreachable.
+PG_URL = os.environ.get("KARU_TEST_POSTGRES_URL", "")
+REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "")
 
 # Each callback records (stage, batch id, id(App that ran it)) so tests can prove which
 # App instance ran it. Keyed per test token to stay isolated under xdist/randomly.
@@ -203,6 +206,7 @@ async def _pg_schema_db(schema: str) -> Any:
 
 @pytest.fixture
 async def pg_schema() -> AsyncIterator[str]:
+    require_postgres()
     schema = f"karu_qd_{uuid.uuid4().hex[:12]}"
     admin = open_db(DatabaseConfig(url=SecretStr(PG_URL)))
     await admin.exec(f'CREATE SCHEMA "{schema}"')
@@ -225,6 +229,7 @@ async def test_batch_repository_contract_postgres(pg_schema: str) -> None:
 
 @pytest.fixture
 async def redis_prefix() -> AsyncIterator[str]:
+    require_redis()
     prefix = f"kqd_{uuid.uuid4().hex[:10]}:"
     yield prefix
     conns = Connections({"default": REDIS_URL})

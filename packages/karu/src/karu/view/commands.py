@@ -43,6 +43,7 @@ class VendorPublishCommand:
     """Copy registered package views and vendor assets into the application tree."""
 
     name = "vendor:publish"
+    with_startup_hooks = False
     description = "Publish package views and vendor assets to the application."
     usage = "vendor:publish [--namespace=<ns>] [--force]"
 

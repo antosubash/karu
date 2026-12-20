@@ -41,7 +41,6 @@ class ScheduleRunCommand:
     name = "schedule:run"
     description = "Run all due scheduled tasks once."
     usage = "schedule:run"
-    with_startup_hooks = True
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -107,6 +106,7 @@ class ScheduleListCommand:
     """Print registered scheduled tasks and their next due timestamp."""
 
     name = "schedule:list"
+    with_startup_hooks = False
     description = "List all registered scheduled tasks."
     usage = "schedule:list [--json]"
 

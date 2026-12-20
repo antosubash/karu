@@ -37,7 +37,7 @@ class _Cmd:
         return 0
 
 
-async def test_startup_hooks_run_only_where_ticks_run_or_when_opted_in() -> None:
+async def test_startup_hooks_skip_schema_builtins_and_honour_opt_out() -> None:
     log: list[str] = []
 
     def reg(r: Any) -> None:
@@ -48,25 +48,27 @@ async def test_startup_hooks_run_only_where_ticks_run_or_when_opted_in() -> None
     con = Console(
         app,
         [
-            _Cmd("oneoff"),
-            _Cmd("long", with_ticks=True),
-            _Cmd("optin", with_startup_hooks=True),
-            _Cmd("optout", with_ticks=True, with_startup_hooks=False),
+            _Cmd("custom"),
+            _Cmd("optout", with_startup_hooks=False),
+            _Cmd("dynamic", with_startup_hooks=lambda c: False),
         ],
     )
-    assert await con.arun(["oneoff"]) == 0
-    assert log == []  # one-off commands (migrate, route:list, ...) skip startup AND shutdown hooks
-    assert await con.arun(["long"]) == 0
-    assert log == ["start", "stop"]
+    assert await con.arun(["custom"]) == 0
+    assert log == ["start", "stop"]  # default: hooks run (they may register queue callbacks)
     log.clear()
-    assert await con.arun(["optin"]) == 0
-    assert log == ["start", "stop"]
-    log.clear()
-    assert await con.arun(["optout"]) == 0
-    assert log == []
+    for name in (
+        "optout",
+        "dynamic",
+        "route:list",
+        "migrate:status",
+        "schedule:list",
+        "event:list",
+    ):
+        await con.arun([name])
+    assert log == []  # schema/introspection commands skip startup AND shutdown hooks
 
 
-async def test_queue_work_once_still_runs_startup_hooks() -> None:
+async def test_queue_work_runs_startup_hooks_but_route_list_does_not() -> None:
     log: list[str] = []
     app = App(_opts(register=lambda r: r.on_startup(lambda: log.append("start"))))
     await Console(app).arun(["queue:work", "--stop-when-empty"])

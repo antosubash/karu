@@ -49,8 +49,6 @@ class QueueWorkCommand:
     )
 
     tick_process = "queue"
-    # Workers need hooks that register callbacks/listeners even for --once/--stop-when-empty.
-    with_startup_hooks = True
 
     def with_ticks(self, c: ConsoleContext) -> bool:
         """Long-running workers run ticks; one-shot (--once/--stop-when-empty) runs do not."""
@@ -257,6 +255,7 @@ class MakeJobCommand:
     """Scaffold a new JSON-serializable queue job class under app/jobs/."""
 
     name = "make:job"
+    with_startup_hooks = False
     description = "Create a new queue job class."
     usage = "make:job <Name> [--dir=<path>]"
 

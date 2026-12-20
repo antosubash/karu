@@ -71,12 +71,11 @@ def _tick_process(command: Command) -> str:
     return str(declared) if declared else str(command.name)
 
 
-def _wants_startup_hooks(command: Command, ctx: ConsoleContext, wants_ticks: bool) -> bool:
+def _wants_startup_hooks(command: Command, ctx: ConsoleContext) -> bool:
     """Whether ``Registrar.on_startup`` hooks run: ``with_startup_hooks`` (bool or
-    ``(ctx) -> bool``) if the command declares it, else wherever ticks run."""
-    flag = getattr(command, "with_startup_hooks", None)
-    if flag is None:
-        return wants_ticks
+    ``(ctx) -> bool``) if the command declares it, else yes. Schema/introspection built-ins
+    (``migrate*``, ``route:list``, ...) opt out so hooks may rely on migrated tables."""
+    flag = getattr(command, "with_startup_hooks", True)
     return bool(flag(ctx)) if callable(flag) else bool(flag)
 
 
@@ -205,7 +204,7 @@ class Console:
                 return await _run_command(command, ctx, isolated_code)
 
         wants_ticks = _wants_ticks(command, ctx)
-        await self._app._startup(hooks=_wants_startup_hooks(command, ctx, wants_ticks))
+        await self._app._startup(hooks=_wants_startup_hooks(command, ctx))
         try:
             async with enter_unit(self._app):
                 if wants_ticks:

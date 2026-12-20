@@ -23,6 +23,7 @@ class EventListCommand:
     """Print the registered event listeners table for the current application."""
 
     name = "event:list"
+    with_startup_hooks = False
     description = "List all registered event listeners."
     usage = "event:list [--json]"
 

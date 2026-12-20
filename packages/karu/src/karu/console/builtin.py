@@ -140,6 +140,7 @@ class RouteListCommand:
     """Print the compiled route table for the current application."""
 
     name = "route:list"
+    with_startup_hooks = False
     description = "List all registered HTTP routes."
     usage = "route:list [--json]"
 

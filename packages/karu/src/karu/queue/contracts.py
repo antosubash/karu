@@ -120,6 +120,7 @@ class JobEnvelope:
     chain_id: str | None = None
     batch_id: str | None = None
     hidden_log_attrs: tuple[tuple[str, Any], ...] = ()
+    chain_catch: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Convert envelope into a strictly JSON-serializable dictionary."""
@@ -140,6 +141,7 @@ class JobEnvelope:
             "chain_id": self.chain_id,
             "batch_id": self.batch_id,
             "hidden_log_attrs": [[k, v] for k, v in self.hidden_log_attrs],
+            "chain_catch": list(self.chain_catch),
         }
 
     def to_json(self) -> str:
@@ -159,6 +161,12 @@ class JobEnvelope:
             for entry in raw_hidden:
                 if isinstance(entry, Sequence) and len(entry) == 2:
                     hidden.append((str(entry[0]), entry[1]))
+        raw_catch = data.get("chain_catch", ())
+        chain_catch = (
+            tuple(dict(item) for item in raw_catch if isinstance(item, Mapping))
+            if isinstance(raw_catch, Sequence) and not isinstance(raw_catch, str)
+            else ()
+        )
         payload = data.get("payload")
         if not isinstance(payload, Mapping):
             raise ValueError("JobEnvelope payload must be a mapping.")
@@ -179,6 +187,7 @@ class JobEnvelope:
             chain_id=None if data.get("chain_id") is None else str(data["chain_id"]),
             batch_id=None if data.get("batch_id") is None else str(data["batch_id"]),
             hidden_log_attrs=tuple(hidden),
+            chain_catch=chain_catch,
         )
 
     @classmethod

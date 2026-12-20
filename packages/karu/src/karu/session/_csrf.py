@@ -12,9 +12,10 @@ from karu.web.form import match_path_patterns
 from karu.web.request import Request
 from karu.web.response import Response
 
-__all__ = ["ValidateCSRFToken"]
+__all__ = ["CSRF_SKIP_SCOPE_KEY", "ValidateCSRFToken"]
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+CSRF_SKIP_SCOPE_KEY = "karu.testing.skip_csrf"
 
 
 class ValidateCSRFToken:
@@ -48,6 +49,8 @@ class ValidateCSRFToken:
     async def handle(self, r: Request, next: Next) -> Response:
         if r.method in _SAFE_METHODS or match_path_patterns(r.path, self._except):
             return await next(r)
+        if isinstance(r.scope, dict) and r.scope.get(CSRF_SKIP_SCOPE_KEY) is True:
+            return await next(r)  # set only by TestClient.without_csrf(); servers never do
         sess = r.session
         if sess is None:
             raise CSRFTokenMismatchError("CSRF token mismatch: no active session.")

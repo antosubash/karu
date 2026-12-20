@@ -8,6 +8,8 @@ from karu import (
     cookie,
     crypt,
     date,
+    errors,
+    json,
     log,
     middleware,
     routing,
@@ -17,6 +19,7 @@ from karu import (
     web,
 )
 from karu._internal.errors import ScopeError, ShutdownError, StartupError
+from karu._internal.json import SecretStr
 from karu._internal.scope import current_app, current_unit, require_app
 from karu.app import App, services_of
 from karu.background import background
@@ -33,6 +36,7 @@ __all__ = [
     "Registrar",
     "Routes",
     "ScopeError",
+    "SecretStr",
     "ShutdownError",
     "StartupError",
     "__version__",
@@ -45,6 +49,8 @@ __all__ = [
     "current_app",
     "current_unit",
     "date",
+    "errors",
+    "json",
     "log",
     "middleware",
     "on_finish",

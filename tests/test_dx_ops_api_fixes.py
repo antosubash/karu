@@ -142,10 +142,13 @@ async def test_api003_chain_and_batch_after_commit_override(tmp_path: Path) -> N
     app = App(opts)
     try:
         async with TestClient(app) as client, RefreshDatabase(client):
-            # Default after_commit=True inside RefreshDatabase defers (returns None).
-            deferred = await client.app.queue.chain([DeferredStep("deferred")]).dispatch()
-            assert deferred is None
-            assert await drv.size("default") == 0
+            # Default after_commit=True while only the RefreshDatabase test transaction is
+            # open dispatches immediately (as production does with no open transaction).
+            immediate = await client.app.queue.chain([DeferredStep("deferred")]).dispatch()
+            assert immediate is not None
+            assert await drv.size("default") == 1
+            assert await Worker(client.app.queue, stop_when_empty=True).run() == 1
+            ran.clear()
 
             # Explicit after_commit=False dispatches immediately.
             env = await client.app.queue.chain([DeferredStep("a"), DeferredStep("b")]).dispatch(

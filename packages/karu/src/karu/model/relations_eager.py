@@ -29,6 +29,7 @@ from karu.model.relations import (
     MorphMany,
     MorphTo,
     MorphToMany,
+    db_morphs,
     resolve_keys,
 )
 
@@ -201,6 +202,7 @@ async def run_eager_loads[M](
     """Execute merged batched eager loads (preserving head constraints for nested paths)."""
     if not items or not eager_specs:
         return items
+    morphs = db_morphs(db, morphs)
     tree = _build_eager_tree(eager_specs)
     return await _run_tree(
         items, tree, db=db, force_writer=force_writer, morphs=morphs, encrypter=encrypter

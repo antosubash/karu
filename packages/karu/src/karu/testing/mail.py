@@ -11,6 +11,36 @@ from karu.mail.message import Message
 __all__ = ["MailFake"]
 
 
+class _MailView:
+    """What predicates receive: the built ``Message`` fields plus the original mailable's own.
+
+    ``view.subject`` / ``view.to`` read the resolved ``Message`` (so they work for a plain
+    ``Email()`` builder, where ``subject`` is otherwise a method); attributes the message lacks
+    fall through to the mailable (``view.order`` on a ``Mailable`` subclass).
+    ``isinstance(view, MyMailable)`` still works. ``view.message`` / ``view.mailable`` expose both.
+    """
+
+    __slots__ = ("mailable", "message")
+
+    def __init__(self, mailable: Any, message: Message) -> None:
+        object.__setattr__(self, "mailable", mailable)
+        object.__setattr__(self, "message", message)
+
+    @property
+    def __class__(self) -> type:  # type: ignore[override]
+        return type(self.mailable)
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        if hasattr(self.message, name):
+            return getattr(self.message, name)
+        return getattr(self.mailable, name)
+
+    def __repr__(self) -> str:
+        return f"<mail {self.message.subject!r} to={[a.email for a in self.message.to]}>"
+
+
 class MailFake:
     """Record mail sent or queued on a single Mailer without invoking transports."""
 
@@ -70,13 +100,18 @@ class MailFake:
         if mailable_cls_or_pred is None:
             if not self._sent:
                 raise AssertionError("Expected at least one email to be sent, but none were.")
-            if predicate is not None and not any(predicate(obj) for obj, _, _ in self._sent):
+            if predicate is not None and not any(
+                predicate(_MailView(obj, msg)) for obj, msg, _ in self._sent
+            ):
                 raise AssertionError("Expected a sent email matching predicate.")
             return
         if isinstance(mailable_cls_or_pred, type):
-            matches = self.sent(mailable_cls_or_pred)
-            if predicate is not None:
-                matches = [obj for obj in matches if predicate(obj)]
+            matches = [
+                (obj, msg)
+                for obj, msg, _ in self._sent
+                if isinstance(obj, mailable_cls_or_pred)
+                and (predicate is None or predicate(_MailView(obj, msg)))
+            ]
             if not matches:
                 detail = " matching predicate" if predicate is not None else ""
                 raise AssertionError(
@@ -84,7 +119,7 @@ class MailFake:
                 )
             return
         if callable(mailable_cls_or_pred):
-            if not any(mailable_cls_or_pred(obj) for obj, _, _ in self._sent):
+            if not any(mailable_cls_or_pred(_MailView(obj, msg)) for obj, msg, _ in self._sent):
                 raise AssertionError("Expected a sent email matching predicate.")
             return
         raise TypeError("assert_sent() expects a class, callable predicate, or None.")
@@ -108,27 +143,78 @@ class MailFake:
             )
 
     def assert_nothing_sent(self) -> None:
-        """Assert no emails were sent or queued."""
+        """Assert no emails were sent (queued mail is ignored; see assert_nothing_outgoing)."""
+        if self._sent:
+            raise AssertionError(f"Expected nothing to be sent, but saw {len(self._sent)}.")
+
+    def assert_nothing_outgoing(self) -> None:
+        """Assert no emails were sent *or* queued."""
         if self._sent or self._queued:
             raise AssertionError(
-                f"Expected nothing to be sent, but saw {len(self._sent)} sent "
+                f"Expected nothing outgoing, but saw {len(self._sent)} sent "
                 f"and {len(self._queued)} queued."
             )
 
     def assert_queued(
         self,
-        mailable_cls: type[Any],
+        mailable_cls_or_pred: type[Any] | Callable[[Any], bool] | None = None,
         predicate: Callable[[Any], bool] | None = None,
     ) -> None:
-        """Assert at least one matching mail was queued."""
-        matches = self.queued(mailable_cls)
+        """Assert at least one matching mail was queued (class, predicate, or neither)."""
+        entries = [(obj, _MailView(obj, msg)) for obj, msg, _, _ in self._queued]
+        if mailable_cls_or_pred is None:
+            matches = entries
+        elif isinstance(mailable_cls_or_pred, type):
+            matches = [e for e in entries if isinstance(e[0], mailable_cls_or_pred)]
+        elif callable(mailable_cls_or_pred):
+            matches = [e for e in entries if mailable_cls_or_pred(e[1])]
+        else:
+            raise TypeError("assert_queued() expects a class, callable predicate, or None.")
         if predicate is not None:
-            matches = [obj for obj in matches if predicate(obj)]
+            matches = [e for e in matches if predicate(e[1])]
         if not matches:
-            detail = " matching predicate" if predicate is not None else ""
-            raise AssertionError(
-                f"Expected mailable {mailable_cls.__qualname__}{detail} to be queued."
+            name = (
+                mailable_cls_or_pred.__qualname__
+                if isinstance(mailable_cls_or_pred, type)
+                else "mail"
             )
+            filtered = predicate is not None or not (
+                mailable_cls_or_pred is None or isinstance(mailable_cls_or_pred, type)
+            )
+            detail = " matching predicate" if filtered else ""
+            raise AssertionError(f"Expected {name}{detail} to be queued, but none were.")
+
+    def assert_queued_times(
+        self, mailable_cls_or_count: type[Any] | int, count: int | None = None
+    ) -> None:
+        """Assert exactly N mails were queued: ``(cls, n)`` for a class, or ``(n)`` for any."""
+        if isinstance(mailable_cls_or_count, int):
+            actual, label = len(self.queued()), "mail"
+            expected = mailable_cls_or_count
+        else:
+            if count is None:
+                raise TypeError("assert_queued_times(cls, count) requires a count.")
+            actual, label = (
+                len(self.queued(mailable_cls_or_count)),
+                mailable_cls_or_count.__qualname__,
+            )
+            expected = count
+        if actual != expected:
+            raise AssertionError(f"Expected {label} to be queued {expected} time(s), got {actual}.")
+
+    def assert_not_queued(self, mailable_cls: type[Any]) -> None:
+        """Assert no instance of ``mailable_cls`` was queued."""
+        matches = self.queued(mailable_cls)
+        if matches:
+            raise AssertionError(
+                f"Expected mailable {mailable_cls.__qualname__} not to be queued, "
+                f"but saw {len(matches)}."
+            )
+
+    def assert_nothing_queued(self) -> None:
+        """Assert no emails were queued."""
+        if self._queued:
+            raise AssertionError(f"Expected nothing to be queued, but saw {len(self._queued)}.")
 
     def assert_sent_to(self, email: str) -> None:
         """Assert at least one sent Message targeted ``email`` (to, cc, or bcc)."""
@@ -138,3 +224,12 @@ class MailFake:
             if target in recipients:
                 return
         raise AssertionError(f"Expected an email to be sent to {email!r}.")
+
+    def assert_queued_to(self, email: str) -> None:
+        """Assert at least one queued Message targeted ``email`` (to, cc, or bcc)."""
+        target = email.strip().lower()
+        for _, message, _, _ in self._queued:
+            recipients = {addr.email.lower() for addr in (*message.to, *message.cc, *message.bcc)}
+            if target in recipients:
+                return
+        raise AssertionError(f"Expected an email to be queued to {email!r}.")

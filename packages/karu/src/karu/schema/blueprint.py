@@ -121,8 +121,12 @@ class Blueprint:
     def foreign_id(self, name: str) -> ColumnDef:
         return self._add(ColumnDef(name=name, kind="big_integer", is_unsigned=True))
 
-    def primary(self, *cols: str, name: str | None = None) -> Blueprint:
-        validated = _normalize_cols(cols)
+    def primary(self, *cols: str | Sequence[str], name: str | None = None) -> Blueprint:
+        """Declare a primary key: ``primary("a", "b")`` or ``primary(["a", "b"])``."""
+        flat: list[str] = []
+        for item in cols:
+            flat.extend([item] if isinstance(item, str) else list(item))
+        validated = _normalize_cols(flat)
         if name is not None:
             validate_identifier(name)
         self.primary_keys = validated

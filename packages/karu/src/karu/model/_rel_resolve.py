@@ -9,14 +9,15 @@ from typing import Any, get_args, get_origin
 
 from karu._internal.scope import current_unit
 from karu._internal.strings import simple_singularize
-from karu.model._columns import resolve_relation_target
 from karu.model._helpers import strip_optional
+from karu.model._target_resolve import resolve_relation_target
 from karu.model.meta import model_spec
 from karu.str.case import snake
 
 __all__ = [
     "ResolvedRelation",
     "class_to_morph_alias",
+    "db_morphs",
     "get_key_value",
     "mark_loaded",
     "morph_alias_to_class",
@@ -89,7 +90,8 @@ def _infer_target_class(owner_cls: type[Any], rel_name: str, desc: Any) -> type[
         return lazy
     raise ValueError(
         f"Cannot infer target model for {owner_cls.__name__}.{rel_name}; "
-        "pass target= explicitly or annotate the field with the model type."
+        "pass target= explicitly, or make sure the related model class is imported somewhere "
+        "before first use (names imported only under TYPE_CHECKING are looked up by class name)."
     )
 
 
@@ -238,6 +240,16 @@ def resolve_keys(owner_cls: type[Any], rel_name: str, desc: Any) -> ResolvedRela
     raise TypeError(f"Unsupported relationship descriptor: {type(desc).__name__}")
 
 
+def db_morphs(
+    db: Any, morphs: Mapping[str, type[Any]] | None = None
+) -> Mapping[str, type[Any]] | None:
+    """Prefer explicit ``morphs``, else the morph map attached to ``db`` by its ``App``.
+
+    Lets ``db=app.db`` calls resolve morph aliases outside an active UnitScope.
+    """
+    return morphs if morphs is not None else getattr(db, "morphs", None)
+
+
 def resolve_morph_map(morphs: Mapping[str, type[Any]] | None = None) -> Mapping[str, type[Any]]:
     if morphs is not None:
         return morphs
@@ -258,7 +270,11 @@ def morph_alias_to_class(alias: str, morphs: Mapping[str, type[Any]] | None = No
     mapping = resolve_morph_map(morphs)
     if alias in mapping:
         return mapping[alias]
-    raise ValueError(f"Unknown morph alias {alias!r}; register it via Options.morphs.")
+    raise ValueError(
+        f"Unknown morph alias {alias!r}; register it via Options.morphs (or "
+        "Registrar.morphs in a Package). Outside a request the morph map is only visible "
+        "inside `async with app.scope(): ...`, or pass `morphs=` explicitly."
+    )
 
 
 def pivot(instance: Any) -> Any:

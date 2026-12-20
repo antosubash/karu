@@ -7,12 +7,15 @@ import contextvars
 import inspect
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Generator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu._internal.clock import FrozenClock, SystemClock
 from karu._internal.errors import ScopeError
 from karu._internal.lifecycle import FinishCallback, Finisher, OnceStore, reset_computing_chain
 from karu._internal.protocols import Clock, ErrorReporterProtocol, TransactionScopeProtocol
+
+if TYPE_CHECKING:
+    from karu.app import App
 
 type LogAttrs = tuple[tuple[str, Any], ...]
 
@@ -104,23 +107,27 @@ def current_unit() -> UnitScope | None:
     return _unit_scope.get()
 
 
-def require_unit(fn_name: str) -> UnitScope:
+def require_unit(fn_name: str, *, hint: str | None = None) -> UnitScope:
     unit = _unit_scope.get()
     if unit is None:
+        extra = f" or {hint}" if hint else ""
         raise ScopeError(
-            f"{fn_name} requires an active Karu UnitScope. Run inside a request, command, "
-            "job, background task, or `async with app.scope():` / `async with client.scope():`."
+            f"{fn_name} requires an active Karu UnitScope, but none is bound to this task. "
+            "Requests, commands and jobs have one; in scripts, ticks or hooks use "
+            f"`async with app.scope(): ...` (`client.scope()` in tests){extra}."
         )
     return unit
 
 
-def current_app() -> Any | None:
+def current_app() -> App | None:
+    """Return the active ``App`` or ``None`` outside a UnitScope (handlers: ``require_app``)."""
     unit = _unit_scope.get()
     return unit.app if unit is not None else None
 
 
-def require_app(fn_name: str) -> Any:
-    return require_unit(fn_name).app
+def require_app(fn_name: str = "require_app()", *, hint: str | None = None) -> App:
+    """Return the active ``App`` (handler-facing); ``ScopeError`` if no UnitScope is active."""
+    return require_unit(fn_name, hint=hint).app
 
 
 def current_tx() -> TransactionScopeProtocol | None:
@@ -154,11 +161,10 @@ def without_transaction() -> Generator[None]:
 
 
 def after_commit(fn: FinishCallback) -> Awaitable[Any] | Any | None:
-    """Defer fn until the outermost transaction commits, or run immediately if none."""
+    """Defer fn until the outermost tx commits, else run now and return its (awaitable) result."""
     tx = _tx_scope.get()
     if tx is not None:
-        tx.after_commit(fn)
-        return None
+        return tx.after_commit(fn)
     return fn()
 
 

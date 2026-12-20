@@ -39,6 +39,7 @@ class ListenerRegistration:
     queued: bool = False
     queue: str | None = None
     name: str = ""
+    connection: str | None = None
 
 
 def queued_listener_name(reg: ListenerRegistration) -> str:
@@ -65,6 +66,11 @@ async def _invoke_handler(handler: Listener, event: Any) -> None:
         await result
 
 
+async def _await_if(result: Any) -> None:
+    if inspect.isawaitable(result):
+        await result
+
+
 class Dispatcher:
     """Per-app event dispatcher backed by an instance-scoped ContextVar mute stack.
 
@@ -81,6 +87,7 @@ class Dispatcher:
         )
         self.queue_dispatch: QueueDispatchFn | None = None
         self.interceptor: InterceptorFn | None = None
+        self.broadcast_hook: Callable[[Any], Awaitable[None]] | None = None
 
     def set_queue_dispatch(self, fn: QueueDispatchFn | None) -> None:
         """Configure the JSON-safe enqueue callback used for queued listeners."""
@@ -99,6 +106,7 @@ class Dispatcher:
         queued: bool = False,
         queue: str | None = None,
         name: str = "",
+        connection: str | None = None,
     ) -> None:
         """Register a listener for event_type and its subclasses."""
         self._registrations.append(
@@ -109,8 +117,13 @@ class Dispatcher:
                 queued=queued,
                 queue=queue,
                 name=name,
+                connection=connection,
             )
         )
+
+    def add(self, registration: ListenerRegistration) -> None:
+        """Register a prebuilt ListenerRegistration unchanged (all options preserved)."""
+        self._registrations.append(registration)
 
     def listen_after_commit(self, event_type: type[Any], handler: Listener) -> None:
         """Register a listener that defers until the active transaction commits."""
@@ -128,6 +141,7 @@ class Dispatcher:
         queue: str | None = None,
         name: str = "",
         after_commit: bool = True,
+        connection: str | None = None,
     ) -> None:
         """Register a listener dispatched through ``queue_dispatch`` when configured."""
         self.listen(
@@ -137,6 +151,7 @@ class Dispatcher:
             queued=True,
             queue=queue,
             name=name,
+            connection=connection,
         )
 
     def registrations(self) -> tuple[ListenerRegistration, ...]:
@@ -180,9 +195,11 @@ class Dispatcher:
                 def _run(_h: Listener = reg.handler, _e: Any = event) -> Awaitable[Any] | Any:
                     return _h(_e)
 
-                schedule_after_commit(_run)
+                await _await_if(schedule_after_commit(_run))
             else:
                 await _invoke_handler(reg.handler, event)
+        if self.broadcast_hook is not None and callable(getattr(event, "broadcast_on", None)):
+            await self.broadcast_hook(event)
 
     async def _dispatch_queued(
         self,
@@ -201,7 +218,7 @@ class Dispatcher:
             ) -> Awaitable[Any] | Any:
                 return _q(_r, _e)
 
-            schedule_after_commit(_enqueue)
+            await _await_if(schedule_after_commit(_enqueue))
             return
         result = q_dispatch(reg, event)
         if inspect.isawaitable(result):

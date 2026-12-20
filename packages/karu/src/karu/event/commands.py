@@ -23,6 +23,7 @@ class EventListCommand:
     """Print the registered event listeners table for the current application."""
 
     name = "event:list"
+    with_startup_hooks = False
     description = "List all registered event listeners."
     usage = "event:list [--json]"
 
@@ -39,6 +40,7 @@ class EventListCommand:
                     "after_commit": bool(reg.after_commit),
                     "queued": bool(reg.queued),
                     "queue": reg.queue or "-",
+                    "connection": reg.connection or "-",
                 }
                 for reg in registrations
             ]

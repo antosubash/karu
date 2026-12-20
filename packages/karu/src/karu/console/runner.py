@@ -12,6 +12,7 @@ from rich.console import Console as RichConsole
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
+from karu.console._args import parse_options
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -57,6 +58,26 @@ def _split_common_flags(
         else:
             remaining.append(arg)
     return tuple(remaining), force, show, isolated_code
+
+
+def _wants_ticks(command: Command, ctx: ConsoleContext) -> bool:
+    """Whether the command opted into ticks (`with_ticks` bool or `(ctx) -> bool`)."""
+    flag = getattr(command, "with_ticks", False)
+    return bool(flag(ctx)) if callable(flag) else bool(flag)
+
+
+def _tick_process(command: Command) -> str:
+    """Process kind used for ``Tick.processes`` placement (``tick_process`` or command name)."""
+    declared = getattr(command, "tick_process", None)
+    return str(declared) if declared else str(command.name)
+
+
+def _wants_startup_hooks(command: Command, ctx: ConsoleContext) -> bool:
+    """Whether ``Registrar.on_startup`` hooks run: ``with_startup_hooks`` (bool or
+    ``(ctx) -> bool``) if the command declares it, else yes. Schema/introspection built-ins
+    (``migrate*``, ``route:list``, ...) opt out so hooks may rely on migrated tables."""
+    flag = getattr(command, "with_startup_hooks", True)
+    return bool(flag(ctx)) if callable(flag) else bool(flag)
 
 
 async def _run_command(
@@ -168,7 +189,11 @@ class Console:
             app=self._app,
             console=self._console,
             args=args[1:],
-            options={"show": show, "isolated": isolated_code is not None},
+            options={
+                **parse_options(args[1:]),
+                "show": show,
+                "isolated": isolated_code is not None,
+            },
             commands=self.commands,
             input_fn=self._input_fn,
             search_fn=self._search_fn,
@@ -183,8 +208,15 @@ class Console:
             async with enter_unit(self._app):
                 return await _run_command(command, ctx, isolated_code)
 
-        async with self._app, enter_unit(self._app):
-            return await _run_command(command, ctx, isolated_code)
+        wants_ticks = _wants_ticks(command, ctx)
+        await self._app._startup(hooks=_wants_startup_hooks(command, ctx))
+        try:
+            async with enter_unit(self._app):
+                if wants_ticks:
+                    self._app.start_ticks(_tick_process(command))
+                return await _run_command(command, ctx, isolated_code)
+        finally:
+            await self._app._shutdown()
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         try:

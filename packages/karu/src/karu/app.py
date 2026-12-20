@@ -6,14 +6,15 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
-from karu import _boot, _boot_phase5, _boot_phase6, _boot_runtime
+from karu import _boot, _boot_lifecycle, _boot_phase5, _boot_phase6, _boot_runtime, _boot_tools
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
 from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
 from karu._internal.scope import UnitScope, enter_unit, require_app
 from karu.background import BackgroundFn, BackgroundGroup
+from karu.broadcast import _boot as _boot_broadcast
 from karu.config.env import Env, read_env
 from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
@@ -28,10 +29,24 @@ from karu.web.errors import Errors
 from karu.web.kernel import Kernel
 from karu.web.send import ASGISend
 
+if TYPE_CHECKING:
+    from karu.auth.social.providers import SocialManager
+    from karu.cache.manager import CacheManager
+    from karu.db import DB
+    from karu.hash.hasher import Hasher
+    from karu.rate.limiter import RateLimiter
+    from karu.redis.connections import Connections
+
 __all__ = ["App", "services_of"]
 
 
-class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase5.Phase5AppMixin):
+class App(
+    _boot_phase6.Phase6AppMixin,
+    _boot_runtime.Phase4AppMixin,
+    _boot_phase5.Phase5AppMixin,
+    _boot_broadcast.BroadcastAppMixin,
+    _boot_tools.ToolsAppMixin,
+):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
 
     def __init__(self, options: Options | None = None) -> None:
@@ -48,7 +63,6 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
                     cfg = updated
             except Exception as exc:
                 errors.append(exc)
-        errors.extend(self.env.errors)
         self.config: Config = cfg
 
         registrar = Registrar(self.env, self.config)
@@ -60,6 +74,9 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             except Exception as exc:
                 errors.append(exc)
         errors.extend(registrar.problems)
+        # Drain env parse errors only after config, packages and register() have all read the env.
+        drained = len(self.env.errors)
+        errors.extend(self.env.errors)
 
         stacks = _boot.build_middleware_stacks(opts, self.config, registrar, errors)
         compiled_router = _boot.register_and_validate_routes(opts, self.config, registrar, errors)
@@ -73,9 +90,12 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         app_logger, encrypter, proxies = _boot_runtime.init_core_services(
             opts, self.config, self.env, registrar, errors
         )
-        _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors)
+        _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors, jobs)
+        _boot_phase5.validate_queued_listeners(listeners, queue_conns, errors)
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
+        _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
 
+        errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
 
@@ -102,20 +122,10 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         self.password_rule: Any = opts.password_rule
         self.events: Dispatcher = Dispatcher()
         for reg in listeners:
-            if reg.queued:
-                self.events.listen_queued(
-                    reg.event_type,
-                    reg.handler,
-                    queue=reg.queue,
-                    name=reg.name,
-                    after_commit=reg.after_commit,
-                )
-            else:
-                self.events.listen(
-                    reg.event_type, reg.handler, after_commit=reg.after_commit, name=reg.name
-                )
+            self.events.add(reg)
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
+        _boot_broadcast.init_broadcast_state(self, registrar)
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks
@@ -125,6 +135,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             encrypter=encrypter,
             clock=_boot_runtime.AppClockProxy(self),
         )
+        self._proxies: Any = proxies
         self.stop_event: asyncio.Event = asyncio.Event()
         self._background: BackgroundGroup = BackgroundGroup(self)
         self._errors: Errors | None = _boot.merge_errors(registrar.error_configs, opts.errors)
@@ -138,7 +149,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             errors=self._errors,
             health_path=opts.routes.health,
             api_prefix=opts.routes.api_prefix,
-            lifespan_startup=self._startup,
+            lifespan_startup=self._serve_startup,
             lifespan_shutdown=self._shutdown,
         )
 
@@ -147,7 +158,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         return self._urls
 
     @property
-    def db(self) -> Any:
+    def db(self) -> DB:
         if self._db is None:
             from karu.db import open_db
 
@@ -157,68 +168,53 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
                 query_listeners=self._query_listeners,
             )
             self._owns_db = True
-        return self._db
+        return cast("DB", _boot_runtime.attach_morphs(self._db, self.morphs))
 
     @property
-    def redis(self) -> Any:
+    def redis(self) -> Connections:
         if self._redis is None:
             self._redis = _boot_runtime.build_redis(self)
         return self._redis
 
     @property
-    def cache(self) -> Any:
+    def cache(self) -> CacheManager:
         if self._cache is None:
             self._cache = _boot_runtime.build_cache(self)
         return self._cache
 
     @property
-    def hasher(self) -> Any:
+    def hasher(self) -> Hasher:
         if self._hasher is None:
             self._hasher = _boot_runtime.build_hasher(self)
         return self._hasher
 
     @property
-    def rate_limiter(self) -> Any:
+    def rate_limiter(self) -> RateLimiter:
         if self._rate_limiter is None:
             self._rate_limiter = _boot_runtime.build_rate_limiter(self)
         return self._rate_limiter
 
     @property
-    def social(self) -> Any:
+    def social(self) -> SocialManager:
         if self._social is None:
             self._social = _boot_runtime.build_social(self)
         return self._social
-
-    def migrator(self) -> Any:
-        from karu.migrate.migration import Migrator
-
-        return Migrator(
-            self.db,
-            self.migrations,
-            schema_dump=self.options.schema_dump,
-            clock=_boot_runtime.AppClockProxy(self),
-        )
-
-    def seeder(self, *, mute_events: bool = False) -> Any:
-        from karu.seed.seeder import SeedRunner
-
-        return SeedRunner(
-            self.db, self.seeders, mute_events=mute_events, events=self.events, app=self
-        )
 
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""
         self.clock = clock
 
-    async def _startup(self) -> None:
+    async def _startup(self, *, hooks: bool = True) -> None:
+        """Bring the app up; never starts ticks. ``hooks=False`` skips on_startup/on_shutdown."""
         if self._started:
             return
-        self.stop_event.clear()
-        self._background.reopen()
-        self._exit_stack = AsyncExitStack()
-        await self._exit_stack.__aenter__()
-        _boot_phase5.start_phase5(self)
-        self._started = True
+        await _boot_lifecycle.start_app(self, hooks=hooks)
+
+    async def _serve_startup(self) -> None:
+        """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
+        await self._startup()
+        _boot_lifecycle.warn_wildcard_proxies(self)
+        self.start_ticks("serve")
 
     async def _shutdown(self) -> None:
         self.stop_event.set()
@@ -255,9 +251,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
     ) -> None:
         await self._kernel(
-            cast(dict[str, Any], scope),
-            cast(ASGIReceive, receive),
-            cast(ASGISend, send),
+            cast(dict[str, Any], scope), cast(ASGIReceive, receive), cast(ASGISend, send)
         )
 
     def services_of[T](self, cls: type[T]) -> T:
@@ -278,8 +272,8 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         self._background.spawn(fn)
 
     async def wait_background(self, timeout: float | None = None) -> bool:
-        """Await pending background tasks registered on this App."""
-        return await self._background.wait(timeout=timeout)
+        """Await pending background tasks and ``cache.flexible()`` refreshes on this App."""
+        return await self._background.wait_all(self._cache, timeout=timeout)
 
     async def close(self) -> None:
         """Drain background tasks and release application resources."""

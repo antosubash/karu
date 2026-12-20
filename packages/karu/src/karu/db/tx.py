@@ -63,7 +63,9 @@ class TransactionScope:
 
     __slots__ = (
         "_after_commit_stack",
+        "_holder",
         "_in_use",
+        "_lock",
         "_observers",
         "_owner_task",
         "as_committed",
@@ -83,6 +85,8 @@ class TransactionScope:
         self.conn = conn
         self.depth: int = 1
         self._in_use: bool = False
+        self._lock: asyncio.Lock | None = None
+        self._holder: asyncio.Task[Any] | None = None
         self._owner_task: asyncio.Task[Any] | None = None
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
@@ -110,6 +114,34 @@ class TransactionScope:
         finally:
             self._in_use = False
 
+    @contextlib.asynccontextmanager
+    async def operation_guard(self) -> AsyncGenerator[None]:
+        """Guard one statement; serialize concurrent units when sharing the test transaction.
+
+        Under ``RefreshDatabase`` every request in a test shares one wrapping transaction, so
+        interleaved units wait their turn on a lock. Outside it, concurrent use is app misuse
+        and still raises ``TransactionConcurrencyError``.
+        """
+        if not self.as_committed:
+            with self.acquire_guard():
+                yield
+            return
+        self.check_owner()
+        holder = self._holder
+        if holder is not None and holder is _current_task():
+            raise TransactionConcurrencyError(
+                "Concurrent database operations on the same active transaction are not allowed."
+            )
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            self._holder = _current_task()
+            try:
+                with self.acquire_guard():
+                    yield
+            finally:
+                self._holder = None
+
     def push_level(self) -> None:
         self.check_owner()
         self.depth += 1
@@ -135,12 +167,20 @@ class TransactionScope:
             self._after_commit_stack.pop()
             self.depth = max(0, self.depth - 1)
 
-    def after_commit(self, fn: AfterCommitFn) -> None:
-        """Defer fn until the outermost transaction commits."""
+    def after_commit(self, fn: AfterCommitFn) -> Awaitable[Any] | Any | None:
+        """Defer fn until the outermost application transaction commits.
+
+        When the only open transaction is the test-wrapping ``RefreshDatabase`` transaction
+        (``as_committed`` and depth 1) the callback runs immediately, as it would in production
+        with no open transaction; its result is returned so async callers can await it.
+        """
         self.check_owner()
         if not self._after_commit_stack:
             raise RuntimeError("Cannot register after_commit callback on a closed transaction.")
+        if self.as_committed and self.depth == 1:
+            return fn()
         self._after_commit_stack[-1].append(fn)
+        return None
 
     def add_observer(self, observer: TransactionObserver) -> None:
         self.check_owner()

@@ -7,6 +7,7 @@ import math
 
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
+from karu._internal.signals import stop_on_signals
 from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 
@@ -63,6 +64,8 @@ class ScheduleWorkCommand:
     name = "schedule:work"
     description = "Run the scheduler loop until stopped."
     usage = "schedule:work [--interval=<sec>]"
+    with_ticks = True
+    tick_process = "schedule"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -82,16 +85,19 @@ class ScheduleWorkCommand:
             interval = parsed
 
         stop_event: asyncio.Event = c.app.stop_event
-        c.info("Running scheduled tasks. Press Ctrl+C to stop.")
-        while not stop_event.is_set():
-            delay = interval if interval is not None else _seconds_until_next_minute(c.app.clock)
-            if await _wait_or_stop(stop_event, delay):
-                break
-            try:
-                await c.app.schedule.run_due(c.app)
-            except RuntimeError as exc:
-                c.error(str(exc))
-                return 1
+        c.info("Running scheduled tasks. Press Ctrl+C (or send SIGTERM) to stop.")
+        with stop_on_signals(stop_event):
+            while not stop_event.is_set():
+                delay = (
+                    interval if interval is not None else _seconds_until_next_minute(c.app.clock)
+                )
+                if await _wait_or_stop(stop_event, delay):
+                    break
+                try:
+                    await c.app.schedule.run_due(c.app)
+                except RuntimeError as exc:
+                    c.error(str(exc))
+                    return 1
         c.info("Scheduler stopped.")
         return 0
 
@@ -100,6 +106,7 @@ class ScheduleListCommand:
     """Print registered scheduled tasks and their next due timestamp."""
 
     name = "schedule:list"
+    with_startup_hooks = False
     description = "List all registered scheduled tasks."
     usage = "schedule:list [--json]"
 

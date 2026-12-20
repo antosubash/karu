@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from karu.app import App
 
 __all__ = ["RequestExtMixin"]
 
@@ -14,6 +17,7 @@ class RequestExtMixin:
     __slots__ = ()
 
     if TYPE_CHECKING:
+        _app: Any
         _session: Any
         _precognitive: bool
         _request_id: str
@@ -23,12 +27,27 @@ class RequestExtMixin:
         _background_tasks: list[Any]
 
     @property
+    def app(self) -> App:
+        """The owning :class:`karu.App` (``None`` only for bare unit-built requests)."""
+        return cast("App", self._app)
+
+    @property
     def request_id(self) -> str:
         return str(getattr(self, "_request_id", ""))
 
     @property
     def session(self) -> Any:
         return getattr(self, "_session", None)
+
+    @property
+    def reason(self) -> str | None:
+        """Machine-readable cause of a framework-guard response (see ``X-Karu-Reason``)."""
+        return getattr(self, "_reason", None)
+
+    def set_reason(self, code: str) -> None:
+        """Record why a guard short-circuited; the first reason wins."""
+        if getattr(self, "_reason", None) is None:
+            object.__setattr__(self, "_reason", code)
 
     @property
     def precognitive(self) -> bool:

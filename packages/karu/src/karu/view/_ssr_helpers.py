@@ -66,7 +66,10 @@ def _route(name: str, *params: Any, **named: Any) -> str:
     unit = current_unit()
     app = unit.app if unit is not None else None
     if app is None:
-        raise ScopeError("route() template helper requires an active App/UnitScope.")
+        raise ScopeError(
+            "route() template helper requires an active App/UnitScope; render views "
+            "inside a request or `async with app.scope(): ...`."
+        )
     return str(app.url_for(name, *params, **named))
 
 

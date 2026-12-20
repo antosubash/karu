@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -32,6 +33,8 @@ _DEFAULT_TESTING_ENV: dict[str, str] = {
     "SESSION_DRIVER": "memory",
     "QUEUE_DRIVER": "sync",
     "LOG_CHANNEL": "discard",
+    # Deterministic, non-secret key so EncryptCookies/cookie sessions work in tests.
+    "APP_KEY": "base64:a2FydS10ZXN0aW5nLWtleS1kby1ub3QtdXNlLWluLXA=",
 }
 
 __all__ = [
@@ -60,7 +63,7 @@ def parse_duration(raw: str) -> float:
 class Env:
     """Immutable snapshot of environment values with error-collecting typed getters."""
 
-    __slots__ = ("_values", "errors", "root")
+    __slots__ = ("_source", "_values", "errors", "root")
 
     def __init__(
         self,
@@ -71,9 +74,41 @@ class Env:
         self._values: dict[str, str] = {k: v for k, v in values.items() if v is not None}
         self.root: Path | None = root
         self.errors: list[ValueError] = []
+        self._source: str | None = None
+
+    @contextmanager
+    def attributed(self, source: str) -> Generator[None]:
+        """Prefix env errors raised inside the block with ``source`` (e.g. a Package name)."""
+        previous, self._source = self._source, source
+        try:
+            yield
+        finally:
+            self._source = previous
+
+    def _report(self, message: str) -> None:
+        if self._source is not None:
+            message = f"[{self._source}] {message}"
+        if not any(str(e) == message for e in self.errors):
+            self.errors.append(ValueError(message))
+
+    def report(self, message: str) -> None:
+        """Record a configuration problem (deduplicated, attributed to the active Package)."""
+        self._report(message)
 
     def has(self, key: str) -> bool:
         return key in self._values
+
+    def get(self, key: str, default: str | None = None) -> str | None:
+        """Return the raw value for ``key`` or ``default`` (None) when unset."""
+        return self._values.get(key, default)
+
+    def require(self, key: str) -> str:
+        """Return the value for ``key``; record a startup error if unset or blank."""
+        raw = self._values.get(key)
+        if raw is None or not raw.strip():
+            self._report(f"{key} is required but not set")
+            return ""
+        return raw
 
     def string(self, key: str, default: str = "") -> str:
         return self._values.get(key, default)
@@ -85,7 +120,7 @@ class Env:
         try:
             return int(raw.strip())
         except ValueError:
-            self.errors.append(ValueError(f"Invalid integer for {key}: {raw!r}"))
+            self._report(f"Invalid integer for {key}: {raw!r}")
             return default
 
     def float_(self, key: str, default: float = 0.0) -> float:
@@ -95,10 +130,10 @@ class Env:
         try:
             value = float(raw.strip())
         except ValueError:
-            self.errors.append(ValueError(f"Invalid float for {key}: {raw!r}"))
+            self._report(f"Invalid float for {key}: {raw!r}")
             return default
         if not math.isfinite(value):
-            self.errors.append(ValueError(f"Non-finite float for {key}: {raw!r}"))
+            self._report(f"Non-finite float for {key}: {raw!r}")
             return default
         return value
 
@@ -111,7 +146,7 @@ class Env:
             return True
         if normalized in _FALSE_VALUES:
             return False
-        self.errors.append(ValueError(f"Invalid boolean for {key}: {raw!r}"))
+        self._report(f"Invalid boolean for {key}: {raw!r}")
         return default
 
     def duration(self, key: str, default: float = 0.0) -> float:
@@ -121,7 +156,7 @@ class Env:
         try:
             return parse_duration(raw)
         except ValueError:
-            self.errors.append(ValueError(f"Invalid duration for {key}: {raw!r}"))
+            self._report(f"Invalid duration for {key}: {raw!r}")
             return default
 
     def list_(
@@ -174,4 +209,15 @@ def read_testing_env(
     values = dict(_DEFAULT_TESTING_ENV)
     if overrides:
         values.update(overrides)
+        # An explicit APP_ENV wins over the testing APP_DEBUG default (production => not debug).
+        if "APP_ENV" in overrides and "APP_DEBUG" not in overrides:
+            values["APP_DEBUG"] = (
+                "false"
+                if overrides["APP_ENV"].strip().lower()
+                in (
+                    "production",
+                    "prod",
+                )
+                else values["APP_DEBUG"]
+            )
     return Env(values, root=root)

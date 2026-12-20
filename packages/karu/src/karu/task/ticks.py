@@ -15,11 +15,24 @@ __all__ = ["Tick", "TickRunner"]
 
 @dataclass(frozen=True, slots=True)
 class Tick:
-    """Definition of a periodic task executed inside an isolated app.scope()."""
+    """Definition of a periodic task executed inside an isolated app.scope().
+
+    With ``run_on_start=True`` the first run happens as soon as the tick loop starts (without
+    delaying the host process) instead of after one ``interval``.
+
+    ``processes`` places the tick: ``None`` (default) runs it in every process that runs ticks
+    (``serve``, ``queue:work``, ``schedule:work`` and ``with_ticks`` commands); a tuple such as
+    ``("schedule",)`` or ``("serve", "queue")`` runs it only in those process kinds. Kinds are
+    ``"serve"``, ``"queue"``, ``"schedule"`` or a custom command's ``tick_process``/name.
+    For cross-process exclusivity (one run per interval over the whole fleet) use the scheduler's
+    ``on_one_server()`` instead.
+    """
 
     name: str
     interval: float
     fn: Callable[[], Awaitable[Any] | Any]
+    run_on_start: bool = False
+    processes: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
@@ -30,6 +43,15 @@ class Tick:
             or self.interval <= 0
         ):
             raise ValueError("Tick.interval must be a finite number > 0.")
+        if self.processes is not None:
+            procs = (self.processes,) if isinstance(self.processes, str) else tuple(self.processes)
+            if not procs or not all(isinstance(p, str) and p.strip() for p in procs):
+                raise ValueError("Tick.processes must be None or a non-empty tuple of names.")
+            object.__setattr__(self, "processes", procs)
+
+    def runs_in(self, process: str | None) -> bool:
+        """Whether this tick belongs in ``process`` (``None`` = unspecified, runs everything)."""
+        return process is None or self.processes is None or process in self.processes
 
 
 class TickRunner:
@@ -97,17 +119,22 @@ class TickRunner:
             await asyncio.gather(*waiters, return_exceptions=True)
             raise
 
+    async def _run_once(self, tick: Tick) -> None:
+        try:
+            async with self._app.scope():
+                result = tick.fn()
+                if inspect.isawaitable(result):
+                    await result
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await self._report(tick, exc)
+
     async def _run_tick(self, tick: Tick) -> None:
+        if tick.run_on_start and not self._local_stop.is_set():
+            await self._run_once(tick)
         while not await self._wait_for_stop(tick.interval):
-            try:
-                async with self._app.scope():
-                    result = tick.fn()
-                    if inspect.isawaitable(result):
-                        await result
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                await self._report(tick, exc)
+            await self._run_once(tick)
 
     async def _report(self, tick: Tick, exc: BaseException) -> None:
         reporter = getattr(self._app, "error_reporter", None)

@@ -23,7 +23,17 @@ _FALSE_ANSWERS = frozenset({"n", "no", "false", "0"})
 
 @runtime_checkable
 class Command(Protocol):
-    """Contract implemented by all Karu console commands."""
+    """Contract implemented by all Karu console commands.
+
+    Optional: set ``with_ticks = True`` (or define ``with_ticks(ctx) -> bool``) on a long-running
+    command to run the app's registered ticks while it executes. One-off commands do not run ticks.
+    ``Registrar.on_startup`` hooks run for every command except those that set
+    ``with_startup_hooks = False`` (or a ``(ctx) -> bool``): the schema/introspection built-ins
+    (``migrate*``, ``schema:dump``, ``make:*``, ``route:list``, ``event:list``,
+    ``schedule:list``, ``vendor:publish``) do, so hooks may use tables ``migrate`` creates.
+    ``tick_process = "name"`` sets the process kind used by ``Tick.processes`` (default: the
+    command name; ``queue:work`` is ``"queue"``, ``schedule:work`` is ``"schedule"``).
+    """
 
     name: str
     description: str

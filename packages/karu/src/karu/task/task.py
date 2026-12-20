@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import inspect
 from collections.abc import Awaitable, Callable, Generator, Iterable
-from typing import Any, Self
+from typing import Any, Self, overload
 
 from karu._internal.scope import iter_loaded_tx_map_vars, require_app, without_transaction
 
@@ -64,11 +64,26 @@ async def run(*fns: TaskFn) -> list[Any]:
     return [task.result() for task in tasks]
 
 
+@overload
 async def both[T1, T2](
-    fn1: Callable[[], Awaitable[T1] | T1],
-    fn2: Callable[[], Awaitable[T2] | T2],
-) -> tuple[T1, T2]:
-    """Run two callables concurrently and return their results as a 2-tuple."""
+    fn1: Callable[[], Awaitable[T1]], fn2: Callable[[], Awaitable[T2]]
+) -> tuple[T1, T2]: ...
+@overload
+async def both[T1, T2](
+    fn1: Callable[[], Awaitable[T1]], fn2: Callable[[], T2]
+) -> tuple[T1, T2]: ...
+@overload
+async def both[T1, T2](
+    fn1: Callable[[], T1], fn2: Callable[[], Awaitable[T2]]
+) -> tuple[T1, T2]: ...
+@overload
+async def both[T1, T2](fn1: Callable[[], T1], fn2: Callable[[], T2]) -> tuple[T1, T2]: ...
+async def both(fn1: TaskFn, fn2: TaskFn) -> tuple[Any, Any]:
+    """Run two callables concurrently and return their results as a typed 2-tuple.
+
+    Each callable may be sync or async; ``total, items = await task.both(count, fetch)`` infers
+    the awaited result type of each (overloads keep type checkers from inferring a coroutine).
+    """
     r1, r2 = await run(fn1, fn2)
     return r1, r2
 
@@ -102,12 +117,20 @@ class Group:
             await self.wait()
 
 
+@overload
 async def map[T, R](
+    items: Iterable[T], fn: Callable[[T], Awaitable[R]], *, concurrency: int = 10
+) -> list[R]: ...
+@overload
+async def map[T, R](
+    items: Iterable[T], fn: Callable[[T], R], *, concurrency: int = 10
+) -> list[R]: ...
+async def map[T](
     items: Iterable[T],
-    fn: Callable[[T], Awaitable[R] | R],
+    fn: Callable[[T], Any],
     *,
     concurrency: int = 10,
-) -> list[R]:
+) -> list[Any]:
     """Map fn over items with bounded concurrency, preserving input order."""
     limit = _validate_concurrency(concurrency)
     item_list = list(items)
@@ -115,11 +138,11 @@ async def map[T, R](
         return []
     semaphore = asyncio.Semaphore(limit)
 
-    async def _worker(item: T) -> R:
+    async def _worker(item: T) -> Any:
         async with semaphore:
             return await _invoke_isolated(lambda: fn(item))
 
-    tasks: list[asyncio.Task[R]] = []
+    tasks: list[asyncio.Task[Any]] = []
     async with asyncio.TaskGroup() as tg:
         for item in item_list:
             tasks.append(tg.create_task(_worker(item)))
@@ -136,6 +159,10 @@ async def each[T](
     await map(items, fn, concurrency=concurrency)
 
 
+@overload
+async def first[T](*fns: Callable[[], Awaitable[T]]) -> T: ...
+@overload
+async def first[T](*fns: Callable[[], T]) -> T: ...
 async def first(*fns: TaskFn) -> Any:
     """Race callables concurrently, returning the first success and cancelling the rest."""
     if not fns:
@@ -173,7 +200,11 @@ async def first(*fns: TaskFn) -> Any:
             await asyncio.gather(*unfinished, return_exceptions=True)
 
 
-async def timeout[T](seconds: float, fn: Callable[[], Awaitable[T] | T]) -> T:
+@overload
+async def timeout[T](seconds: float, fn: Callable[[], Awaitable[T]]) -> T: ...
+@overload
+async def timeout[T](seconds: float, fn: Callable[[], T]) -> T: ...
+async def timeout(seconds: float, fn: TaskFn) -> Any:
     """Run fn inside an asyncio.timeout context with isolated transaction state."""
     async with asyncio.timeout(seconds):
         return await _invoke_isolated(fn)

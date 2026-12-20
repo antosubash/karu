@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from karu.cache.store import Envelope
+from karu.cache.store import Envelope, now_ts
 
 __all__ = ["DiscardStore", "FailoverStore"]
 
@@ -93,6 +93,10 @@ class FailoverStore:
         result: int | float = await self._call("decrement", key, amount)
         return result
 
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        result: tuple[int, float] = await self._call("increment_window", key, ttl=ttl)
+        return result
+
     async def forget(self, key: str) -> bool:
         return bool(await self._call("forget", key))
 
@@ -149,6 +153,9 @@ class DiscardStore:
 
     async def decrement(self, key: str, amount: int | float = 1) -> int | float:
         return -amount
+
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        return 1, now_ts(None) + max(0.001, float(ttl))
 
     async def forget(self, key: str) -> bool:
         return True

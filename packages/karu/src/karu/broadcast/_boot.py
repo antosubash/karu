@@ -1,0 +1,131 @@
+"""Boot-time validation and per-App wiring for broadcasting (hub, driver, event hook)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from karu.broadcast.broadcaster import Broadcaster
+from karu.broadcast.context import broadcast_on_app, excluded_socket
+from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver
+from karu.broadcast.redis_driver import RedisDriver
+from karu.config._models_broadcast import BROADCAST_DRIVERS
+from karu.reverb import ChannelHub
+
+__all__ = ["BroadcastAppMixin", "init_broadcast_state", "validate_broadcast_config"]
+
+_PREFIX_RE = re.compile(r"[A-Za-z0-9_.:{}\-]{1,64}")
+
+
+def validate_broadcast_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
+    """Fail fast on unknown drivers, bad sizes, missing Redis, and local + workers > 1."""
+    bcfg, workers = cfg.broadcast, int(cfg.server.workers)
+    driver = bcfg.driver
+    if workers < 1:
+        errors.append(ValueError(f"SERVER_WORKERS must be >= 1, got {workers}."))
+    if driver not in BROADCAST_DRIVERS:
+        errors.append(
+            ValueError(f"Unsupported BROADCAST_DRIVER {driver!r}; use one of {BROADCAST_DRIVERS}.")
+        )
+    if int(bcfg.outbox_size) < 1:
+        errors.append(ValueError(f"BROADCAST_OUTBOX_SIZE must be >= 1, got {bcfg.outbox_size}."))
+    if int(bcfg.history) < 0:
+        errors.append(ValueError(f"BROADCAST_HISTORY must be >= 0, got {bcfg.history}."))
+    if not 0 < float(bcfg.presence_heartbeat) < float(bcfg.presence_ttl):
+        errors.append(
+            ValueError(
+                "BROADCAST_PRESENCE_HEARTBEAT must be > 0 and below BROADCAST_PRESENCE_TTL "
+                f"(got {bcfg.presence_heartbeat}s / {bcfg.presence_ttl}s)."
+            )
+        )
+    if driver == "local" and workers > 1:
+        errors.append(
+            ValueError(
+                f"BROADCAST_DRIVER='local' only reaches sockets in its own process, but the server "
+                f"runs {workers} workers (SERVER_WORKERS/WEB_CONCURRENCY); set "
+                "BROADCAST_DRIVER=redis so every worker receives every broadcast."
+            )
+        )
+    if driver == "redis":
+        if not _PREFIX_RE.fullmatch(bcfg.prefix):
+            errors.append(
+                ValueError(
+                    f"BROADCAST_PREFIX {bcfg.prefix!r} is invalid: use 1-64 characters from "
+                    "letters, digits and _ - . : { }."
+                )
+            )
+        named = set((opts.redis_urls or {}).keys())
+        has_default = bool(cfg.redis.url.get_secret_value().strip())
+        conn = bcfg.redis_connection or "default"
+        if conn not in named and not (conn == "default" and has_default):
+            errors.append(
+                ValueError(
+                    f"BROADCAST_DRIVER is 'redis' but Redis connection {conn!r} is not configured "
+                    "(set REDIS_URL or options.redis_urls)."
+                )
+            )
+
+
+def _build_driver(app: Any, hub: ChannelHub) -> Any:
+    bcfg = app.config.broadcast
+    if bcfg.driver == "redis":
+        conn = bcfg.redis_connection or "default"
+        return RedisDriver(
+            lambda: app.redis.from_(conn),
+            hub,
+            channel=bcfg.prefix,
+            history=bcfg.history,
+            history_ttl=bcfg.history_ttl,
+            presence_ttl=bcfg.presence_ttl,
+            presence_heartbeat=bcfg.presence_heartbeat,
+            clock=lambda: app.clock.now(),
+        )
+    if bcfg.driver == "log":
+        return LogDriver(app.logger)
+    if bcfg.driver == "null":
+        return NullDriver()
+    return LocalDriver(hub, history=bcfg.history)
+
+
+def init_broadcast_state(app: Any, registrar: Any) -> None:
+    """Create the App hub and Broadcaster, hook event dispatch, and stop the driver on exit."""
+    bcfg = app.config.broadcast
+    hub = ChannelHub(outbox_size=bcfg.outbox_size)
+    for pattern, fn in getattr(registrar, "channel_items", ()):
+        hub.authorize(pattern, fn)
+    driver = _build_driver(app, hub)
+    start_soon = getattr(driver, "start_soon", None)
+    if callable(start_soon):
+        hub.on_connect = lambda _conn: start_soon()
+    app._reverb = hub
+    app._broadcaster = Broadcaster(
+        app, driver, hub=hub, queue=bcfg.queue, queue_connection=bcfg.queue_connection
+    )
+
+    async def _hook(event: Any) -> None:
+        await broadcast_on_app(app, event, excluded_socket())
+
+    app.events.broadcast_hook = _hook
+
+    async def _stop_broadcasting() -> None:
+        await hub.close()  # graceful presence leave is announced before the driver stops
+        await app._broadcaster.stop()
+
+    app._shutdown_hooks = (_stop_broadcasting, *tuple(getattr(app, "_shutdown_hooks", ())))
+
+
+class BroadcastAppMixin:
+    """App accessors for the per-App channel hub and broadcaster."""
+
+    _reverb: ChannelHub
+    _broadcaster: Broadcaster
+
+    @property
+    def reverb(self) -> ChannelHub:
+        """This App's in-process channel hub (local delivery engine for every driver)."""
+        return self._reverb
+
+    @property
+    def broadcaster(self) -> Broadcaster:
+        """This App's Broadcaster (driver from BROADCAST_DRIVER)."""
+        return self._broadcaster

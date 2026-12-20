@@ -409,7 +409,7 @@ async def test_console_commands_and_click_cli(
         async def serve(self) -> None:
             captured["served"] = True
 
-    monkeypatch.setattr(uvicorn, "Server", _FakeServer)
+    monkeypatch.setattr("karu.console.builtin.GracefulServer", _FakeServer)
     runner = Console(app=prod_app, commands=(ServeCommand(),))
     assert await runner.arun(("serve", "--host", "127.0.0.1", "--port", "9123")) == 0
     assert captured == {"proxy_headers": False, "host": "127.0.0.1", "port": 9123, "served": True}

@@ -6,7 +6,7 @@ import contextvars
 import dataclasses
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Self
 
 import httpx
@@ -18,6 +18,7 @@ from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
+from karu.testing._client_fakes import ClientFakesMixin
 from karu.testing._cookies import (
     CookieKey,
     ScopedCookieJar,
@@ -33,21 +34,16 @@ from karu.testing._helpers import (
     fake_file,
     fake_image,
 )
+from karu.testing._modes import ClientModes
 from karu.testing.command import CommandTester
-from karu.testing.event import EventFake
-from karu.testing.httpclient import HttpFake
-from karu.testing.mail import MailFake
-from karu.testing.process import ProcessFake
-from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase
 from karu.testing.refresh import seed_once as _seed_once
-from karu.testing.storage import StorageFake
 from karu.testing.web import TestResponse
 
 __all__ = ["TestClient", "fake_file", "fake_image"]
 
 
-class TestClient:
+class TestClient(ClientModes, ClientFakesMixin):
     """Async HTTP test client managing App lifespan, FrozenClock, and cookie expiration."""
 
     __test__ = False
@@ -111,6 +107,10 @@ class TestClient:
             self._http.cookies.clear()
         self._cookie_expiries.clear()
 
+    async def tick(self, name: str) -> None:
+        """Run the named registered Tick once inside an app scope (ticks never autostart here)."""
+        await self._app.run_tick(name)
+
     def config(self) -> Config:
         return self._app.config
 
@@ -120,12 +120,6 @@ class TestClient:
     def get_route(self, name: str, *params: Any, **named: Any) -> str:
         return self._app.url_for(name, *params, **named)
 
-    def travel(self, delta_or_dt: timedelta | datetime) -> datetime:
-        return self._clock.travel(delta_or_dt)
-
-    def freeze_time(self, dt: datetime | None = None) -> datetime:
-        return self._clock.freeze(dt)
-
     async def wait_background(self, timeout: float | None = None) -> bool:
         return await self._app.wait_background(timeout=timeout)
 
@@ -134,24 +128,6 @@ class TestClient:
 
     def command(self) -> CommandTester:
         return CommandTester(self._app)
-
-    def fake_events(self, *, except_: Sequence[type[Any]] = ()) -> EventFake:
-        return EventFake(self._app.events, except_=except_)
-
-    def fake_queue(self) -> QueueFake:
-        return QueueFake(self._app.queue)
-
-    def fake_disk(self, name: str = "local") -> StorageFake:
-        return self._app.storage.fake(name)
-
-    def fake_http(self) -> HttpFake:
-        return HttpFake()
-
-    def fake_process(self) -> ProcessFake:
-        return ProcessFake()
-
-    def fake_mail(self) -> MailFake:
-        return MailFake(self._app.mail)
 
     def lottery(self, sequence: Sequence[bool]) -> AbstractContextManager[None]:
         from karu.lottery import fix
@@ -184,8 +160,10 @@ class TestClient:
 
         async def _capture_asgi(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
             sink = self._session_sink_var.get()
-            if sink is not None and scope.get("type") == "http":
-                scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
+            if scope.get("type") == "http":
+                self._apply_request_modes(scope)
+                if sink is not None:
+                    scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
             await self._app(scope, receive, send)
 
         transport = httpx.ASGITransport(app=_capture_asgi)

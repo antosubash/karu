@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Self
 
+from karu.process.errors import tag_pool_step
 from karu.process.result import Result
 from karu.process.runner import SCALAR_SEQ_TYPES, PendingProcess, _coerce_argv
 
@@ -260,7 +261,16 @@ async def pool(
         seen.add(key)
         keys.append(key)
 
-    tasks = [asyncio.create_task(_run_step(step)) for step in entries]
+    async def _keyed(key: str | int, step: PipeStep) -> Result:
+        try:
+            return await _run_step(step)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            tag_pool_step(exc, key)
+            raise
+
+    tasks = [asyncio.create_task(_keyed(k, step)) for k, step in zip(keys, entries, strict=True)]
     try:
         results = await asyncio.gather(*tasks)
     except BaseException:

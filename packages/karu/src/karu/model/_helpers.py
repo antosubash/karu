@@ -26,9 +26,11 @@ __all__ = [
 ]
 
 
-def resolve_db(db: DB | None = None) -> DB:
+def resolve_db(db: DB | None = None, caller: str = "karu.model helpers") -> DB:
     """Return ``db`` if explicitly provided, else the active scoped DB connection."""
-    return db if db is not None else current_db()
+    if db is not None:
+        return db
+    return current_db(caller, hint=f"pass `db=` to {caller}")
 
 
 def is_union_type(tp: Any) -> bool:

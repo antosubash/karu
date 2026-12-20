@@ -22,7 +22,6 @@ def create_options(env: Env | None = None) -> Options:
         migrations=MIGRATIONS,
         seeders=(NoteSeeder,),
         users=auth.user_provider(),
-        session_store=auth.session_store(),
         views_path=str(STARTER_ROOT / "resources" / "views"),
         public_path=str(STARTER_ROOT / "public"),
     )

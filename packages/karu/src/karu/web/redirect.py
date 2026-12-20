@@ -94,7 +94,10 @@ def redirect_route(
     """Redirect to a named route resolved from the active UnitScope's App."""
     unit = current_unit()
     if unit is None:
-        raise RuntimeError("redirect_route() requires an active UnitScope.")
+        raise RuntimeError(
+            "redirect_route() requires an active UnitScope; wrap the call in "
+            "`async with app.scope(): ...` or call it from a request handler."
+        )
     app = unit.app
     urls_gen = get_attr_without_masking(app, "urls")
     if urls_gen is not None and callable(getattr(urls_gen, "route", None)):

@@ -148,6 +148,10 @@ class PrecognitionClient:
     async def post(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("POST", url, **kwargs)
 
+    async def post_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """POST JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
+        return await self.post(url, **build_post_json_kwargs(data, kwargs))
+
     async def put(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PUT", url, **kwargs)
 

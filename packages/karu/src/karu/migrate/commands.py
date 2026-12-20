@@ -48,6 +48,7 @@ class MigrateCommand:
     """Run all pending database migrations."""
 
     name = "migrate"
+    with_startup_hooks = False
     description = "Run pending database migrations."
     usage = "migrate"
 
@@ -68,6 +69,7 @@ class MigrateFreshCommand:
     """Drop all tables and re-run all registered migrations."""
 
     name = "migrate:fresh"
+    with_startup_hooks = False
     description = "Drop all tables and re-run all migrations."
     usage = "migrate:fresh [--force]"
 
@@ -92,6 +94,7 @@ class MigrateStatusCommand:
     """Display status of all registered database migrations."""
 
     name = "migrate:status"
+    with_startup_hooks = False
     description = "Show the status of each migration."
     usage = "migrate:status [--json]"
 
@@ -135,6 +138,7 @@ class MakeMigrationCommand:
     """Generate a new timestamped migration module file."""
 
     name = "make:migration"
+    with_startup_hooks = False
     description = "Create a new timestamped migration file."
     usage = "make:migration <name> [--dir=<path>]"
 
@@ -171,6 +175,7 @@ class SchemaDumpCommand:
     """Dump the active database schema DDL to stdout or a SQL file."""
 
     name = "schema:dump"
+    with_startup_hooks = False
     description = "Dump database schema DDL to a file."
     usage = "schema:dump [--stdout] [--output=<path>]"
 

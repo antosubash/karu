@@ -6,6 +6,7 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Self
 
+from karu._internal.asyncfn import guard_lambda, require_async_callable
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu.routing.group import Constraint, GroupScope, Handler, Route, RouteGroup, join_prefix
 from karu.routing.matcher import CompiledRouter, compile_router
@@ -78,6 +79,10 @@ class Router:
             if scope.precognitive is not None:
                 precognitive = scope.precognitive
 
+        where = f"{'/'.join(methods)} {uri}"
+        kind = "WebSocket handler" if WEBSOCKET_METHOD in methods else "route handler"
+        require_async_callable(handler, kind=kind, where=where)
+        handler = guard_lambda(handler, kind=kind)
         route = Route(
             methods=tuple(m.upper() for m in methods),
             uri=normalize_uri(join_prefix(prefix, uri)),
@@ -158,6 +163,7 @@ class Router:
 
     def fallback(self, handler: Handler) -> Self:
         """Register a GET/HEAD-only fallback handler invoked when no route matches."""
+        require_async_callable(handler, kind="fallback handler", where="fallback")
         self._fallback = handler
         return self
 

@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import os
 import signal
+from collections.abc import Coroutine
+from typing import Any
 
 from karu.process.result import Result
 
@@ -88,6 +90,43 @@ async def _terminate_and_reap(proc: asyncio.subprocess.Process) -> None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
         await proc.wait()
+
+
+def _close_transport(proc: asyncio.subprocess.Process) -> None:
+    """Close the subprocess transport and its stdin/stdout/stderr pipes.
+
+    asyncio only closes the transport once the child has exited AND every pipe reached EOF.
+    After a timeout or cancellation the readers may be cancelled before EOF (a grandchild can
+    still hold the pipe), so the pipe file descriptors would stay open until garbage
+    collection. ``asyncio.subprocess.Process`` exposes no public close, hence ``_transport``.
+    Closing is idempotent.
+    """
+    transport = getattr(proc, "_transport", None)
+    if transport is not None and not transport.is_closing():
+        transport.close()
+
+
+async def _spawn_atomically(
+    spawn_coro: Coroutine[Any, Any, asyncio.subprocess.Process],
+) -> asyncio.subprocess.Process:
+    """Spawn a subprocess so that a cancellation never lands inside ``create_subprocess_*``.
+
+    When CPython's spawn is cancelled while the child's pipes are still being
+    connected, it closes the transport, and a pipe connected after that close is
+    never closed (an ``unclosed transport`` ResourceWarning at GC). Shielding the
+    spawn lets it finish. On cancellation the child is then killed, reaped and
+    closed here before the ``CancelledError`` propagates.
+    """
+    spawn = asyncio.ensure_future(spawn_coro)
+    try:
+        return await asyncio.shield(spawn)
+    except asyncio.CancelledError:
+        await asyncio.wait([spawn])
+        if not spawn.cancelled() and spawn.exception() is None:
+            proc = spawn.result()
+            await _terminate_and_reap(proc)
+            _close_transport(proc)
+        raise
 
 
 def _kill_process_group(proc: asyncio.subprocess.Process) -> None:

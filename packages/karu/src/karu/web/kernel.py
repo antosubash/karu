@@ -42,6 +42,7 @@ from karu.web.asgi import (
 from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.errors import Errors, handle_error
 from karu.web.proxy import Proxies, parse_proxies
+from karu.web.reasons import apply_reason
 from karu.web.request import Request
 from karu.web.response import Response, no_content, text
 from karu.web.send import ASGISend, send_buffered, send_file, send_stream
@@ -270,6 +271,7 @@ class Kernel:
                             await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
                         )
                     if resp is not None:
+                        resp = apply_reason(resp, req, debug=debug, env=env)
                         if "x-request-id" not in resp.headers:
                             resp = resp.with_header("X-Request-Id", request_id)
                         status = await self._emit(

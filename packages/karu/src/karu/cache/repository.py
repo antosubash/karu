@@ -93,6 +93,16 @@ class Repository:
         result: int | float = await self._store.decrement(key, amount)
         return result
 
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        """Atomically bump a fixed-window counter (see ``WindowStore``)."""
+        fn = getattr(self._store, "increment_window", None)
+        if fn is None:
+            raise NotImplementedError(
+                f"{type(self._store).__name__} does not support increment_window."
+            )
+        result: tuple[int, float] = await fn(key, ttl=ttl)
+        return result
+
     async def forget(self, key: str) -> bool:
         return bool(await self._store.forget(key))
 
@@ -213,6 +223,18 @@ class Repository:
 
     async def force_release_lock(self, name: str) -> None:
         await self._store.force_release_lock(name)
+
+    @property
+    def refresh_pending(self) -> int:
+        """Number of in-flight ``flexible()`` background refreshes."""
+        return len(self._refresh_tasks)
+
+    async def wait_refresh(self, timeout: float | None = None) -> bool:
+        """Await in-flight ``flexible()`` background refreshes (True if all finished)."""
+        if not self._refresh_tasks:
+            return True
+        _done, pending = await asyncio.wait(set(self._refresh_tasks), timeout=timeout)
+        return not pending
 
     async def close(self, timeout: float = 5.0) -> None:
         if not self._refresh_tasks:

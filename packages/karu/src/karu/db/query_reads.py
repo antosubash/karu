@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from karu.db._declared_types import normalize_sqlite_rows
 from karu.db.types import RawExpr
 
 __all__ = ["exec_aggregate", "exec_exists", "exec_get", "query_has_raw_expr"]
@@ -28,7 +29,10 @@ async def exec_get(query: Any) -> list[dict[str, Any]]:
 
     async def _run(conn: Any) -> list[dict[str, Any]]:
         res = await conn.execute(stmt)
-        return [dict(r) for r in res.mappings().all()]
+        rows = [dict(r) for r in res.mappings().all()]
+        if query.db.dialect.name == "sqlite":
+            rows = await normalize_sqlite_rows(conn, query, rows)
+        return rows
 
     return await query.db._run_read(
         _run,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
+from pathlib import Path
 
 import click
 from rich.console import Console as RichConsole
@@ -23,7 +25,43 @@ def _run_console(argv: list[str]) -> int:
     return asyncio.run(runner.arun(argv))
 
 
-@click.group(help="Karu full-stack Python web framework CLI.")
+APP_ENTRY_ENV = "KARU_APP"
+DEFAULT_APP_ENTRY = "main.py"
+
+
+def app_entry(cwd: Path | None = None) -> Path | None:
+    """Return the app's CLI entry file: ``$KARU_APP`` or ``./main.py`` (None when absent)."""
+    base = Path.cwd() if cwd is None else cwd
+    named = os.environ.get(APP_ENTRY_ENV)
+    candidate = base / (named if named else DEFAULT_APP_ENTRY)
+    return candidate if candidate.is_file() else None
+
+
+def _is_karu_script() -> bool:
+    """Only the real ``karu`` console script delegates (never in-process CLI test runners)."""
+    return Path(sys.argv[0]).stem == "karu"
+
+
+class _KaruGroup(click.Group):
+    """Standalone commands run here; anything else is handed to the app's own entry file.
+
+    ``karu queue:work`` inside a project ``exec``s ``python main.py queue:work`` (like
+    ``php artisan``), replacing this process so supervisors' signals reach the worker.
+    """
+
+    def resolve_command(
+        self, ctx: click.Context, args: list[str]
+    ) -> tuple[str | None, click.Command | None, list[str]]:
+        name = args[0] if args else None
+        if name is not None and _is_karu_script() and self.get_command(ctx, name) is None:
+            entry = app_entry()
+            if entry is not None:
+                # The user ran `karu` in their own project: run its entry file, like artisan.
+                os.execv(sys.executable, [sys.executable, str(entry), *args])  # noqa: S606
+        return super().resolve_command(ctx, args)
+
+
+@click.group(cls=_KaruGroup, help="Karu full-stack Python web framework CLI.")
 @click.version_option(version=__version__, prog_name="karu")
 def main() -> None:
     """Root CLI group for Karu commands."""

@@ -20,6 +20,7 @@ from karu.redis._scripts import (
     ADD_SCRIPT,
     CAS_SCRIPT,
     INCR_SCRIPT,
+    INCR_WINDOW_SCRIPT,
     RELEASE_LOCK_SCRIPT,
     SESSION_INVALIDATE_SCRIPT,
     SESSION_WRITE_SCRIPT,
@@ -134,6 +135,13 @@ class RedisCacheStore(BaseEnvelopeStore):
                 raise TypeError(str(exc)) from exc
             raise
         return _parse_number(raw)
+
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        """Atomically bump a fixed-window counter in a single Lua round-trip."""
+        res = await self._client.eval(
+            INCR_WINDOW_SCRIPT, 1, self._k(key), str(self._now()), str(max(0.001, float(ttl)))
+        )
+        return int(res[0]), float(decode_redis_text(res[1]))
 
     async def forget(self, key: str) -> bool:
         return bool(int(await self._client.delete(self._k(key))))

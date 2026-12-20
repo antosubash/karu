@@ -1,0 +1,68 @@
+"""``POST /broadcasting/auth``: authorize private/presence channels through web middleware."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from karu._internal.errors import BadRequestError, ForbiddenError
+from karu._internal.json import encode_json_str
+from karu.reverb import is_valid_channel_name, is_valid_socket_id, member_from_auth
+from karu.reverb.handshake import resolve_session_user
+from karu.reverb.signing import signer_for
+
+__all__ = ["AUTH_PATH", "authorize_channel", "routes"]
+
+AUTH_PATH = "/broadcasting/auth"
+
+
+def _auth_id() -> object:
+    from karu.auth.via import id as auth_id
+
+    return auth_id()
+
+
+async def authorize_channel(r: Any) -> Any:
+    """Check ``channel_name`` with the App hub's authorizers and sign it for ``socket_id``.
+
+    Accepts form or JSON input. Responds ``{"auth": token}`` (plus ``channel_data`` for
+    presence channels); the client sends both in its ``karu:subscribe`` frame. 400 on malformed
+    input, 403 when no authorizer allows the subscription, 500 (reported with the channel name)
+    when an authorizer raises.
+    """
+    from karu.web.response import json
+
+    app = r.app
+    data = await r.all_input()
+    socket = data.get("socket_id")
+    channel = data.get("channel_name")
+    if not is_valid_socket_id(socket) or not is_valid_channel_name(channel):
+        raise BadRequestError("socket_id and channel_name are required and must be well-formed.")
+    signer = signer_for(app)
+    if signer is None:
+        raise RuntimeError("Broadcast channel auth requires APP_KEY (an active Encrypter).")
+    await resolve_session_user(r)
+    try:
+        outcome = await app.reverb.can_subscribe(channel, r)
+    except Exception as exc:
+        # An authorizer bug is a server error (500, like Laravel); the normal error reporter logs
+        # it once, and this note puts the channel in that report.
+        exc.add_note(f"raised by the authorizer for broadcast channel {channel!r}")
+        raise
+    if not outcome:
+        raise ForbiddenError("This channel subscription is not authorized.")
+    if not channel.startswith("presence-"):
+        return json({"auth": signer.sign(socket, channel)})
+    member = member_from_auth(outcome, _auth_id())
+    if member is None:
+        raise ForbiddenError("Presence channels need an authenticated member id.")
+    channel_data = encode_json_str({"user_id": member.id, "user_info": dict(member.info)})
+    return json({"auth": signer.sign(socket, channel, channel_data), "channel_data": channel_data})
+
+
+def routes(router: Any, *, path: str = AUTH_PATH, name: str = "broadcasting.auth") -> None:
+    """Register ``POST /broadcasting/auth`` on router (call it inside your web middleware group).
+
+    Registering it where your session/auth/CSRF middleware applies is what makes
+    ``karu.auth.user()`` available to channel authorizers.
+    """
+    router.post(path, authorize_channel).name(name)

@@ -12,7 +12,7 @@ from karu._internal.protocols import Clock
 from karu._internal.scope import get_hidden_log_attrs
 from karu.cache.stores_local import MemoryStore
 from karu.queue.chains import MemoryBatchStore
-from karu.queue.contracts import JobEnvelope, QueueError, now_ts
+from karu.queue.contracts import Failer, JobEnvelope, QueueError, now_ts
 from karu.queue.job import JobRegistry, job_options_of
 
 __all__ = [
@@ -25,6 +25,7 @@ __all__ = [
     "push_many",
     "release_unique",
     "release_unique_many",
+    "retry_failed_impl",
     "unique_key_for",
 ]
 
@@ -168,3 +169,37 @@ async def push_many(driver: Any, envelopes: list[JobEnvelope]) -> None:
     else:
         for env in envelopes:
             await driver.push(env)
+
+
+async def retry_failed_impl(
+    manager: Any, fail_uuid: str, *, connection: str | None = None
+) -> JobEnvelope:
+    drv = manager.use(connection)
+    if not isinstance(drv, Failer):
+        raise QueueError(
+            f"Connection {connection or manager.default_connection!r} does not store failures."
+        )
+    record = await drv.find_failed(fail_uuid)
+    if record is None:
+        raise QueueError(f"Failed job {fail_uuid!r} not found.")
+    env = JobEnvelope.from_json(str(record["payload"]))
+    requeued = replace(env, attempts=0, available_at=now_ts(manager.clock), unique_owner=None)
+    target_conn = str(record.get("connection") or connection or manager.default_connection)
+    target_drv = manager.use(target_conn)
+    acquired_env: JobEnvelope | None = None
+    if requeued.unique_key is not None:
+        acquired = await manager._acquire_unique(
+            requeued, manager.unique_for_envelope(requeued), driver=target_drv
+        )
+        if acquired is None:
+            raise QueueError(f"Unique job {requeued.job_name!r} is already queued.")
+        requeued = acquired
+        acquired_env = acquired
+    try:
+        await target_drv.push(requeued)
+    except BaseException:
+        if acquired_env is not None:
+            await manager.release_unique_lock(acquired_env)
+        raise
+    await drv.forget_failed(fail_uuid)
+    return requeued

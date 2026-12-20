@@ -310,6 +310,7 @@ async def test_reverb_channel_hub_guards_and_authorizer_signatures() -> None:
     hub.subscribe("room.1", ws3)
     sent = await hub.broadcast("room.1", "msg", {"ok": 1}, exclude=(w for w in [ws1]))
     assert sent == 2
+    await hub.flush()
     assert ws1.sent == []
     assert len(ws2.sent) == 1 and len(ws3.sent) == 1
 
@@ -318,8 +319,10 @@ async def test_reverb_channel_hub_guards_and_authorizer_signatures() -> None:
     first = _FakeWS(on_send=lambda: hub2.unsubscribe("room.1", late))
     hub2.subscribe("room.1", first)
     hub2.subscribe("room.1", late)
-    assert await hub2.broadcast("room.1", "evt", 1) == 1
-    assert late.sent == []
+    assert await hub2.broadcast("room.1", "evt", 1) == 2  # queued for both
+    await hub2.flush()
+    assert len(first.sent) == 1
+    assert late.sent == []  # unsubscribed before its writer ran: frame is skipped
 
 
 async def test_rate_limiter_zero_limit_and_boundaries() -> None:

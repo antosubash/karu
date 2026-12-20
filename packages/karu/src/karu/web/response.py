@@ -244,8 +244,31 @@ def fail(exc: BaseException) -> Response:
     return text("Internal Server Error", status=500)
 
 
-def abort(status: int, detail: str | None = None) -> Response:
+_ABORT_REASONS: dict[int, str] = {
+    400: "bad-request",
+    401: "unauthenticated",
+    403: "forbidden",
+    404: "not-found",
+    405: "method-not-allowed",
+    408: "request-timeout",
+    413: "payload-too-large",
+    422: "validation-failed",
+    429: "throttled",
+}
+
+
+def abort(status: int, detail: str | None = None, *, reason: str | None = None) -> Response:
+    """Build an error response; records an ``X-Karu-Reason`` code (explicit or status-derived).
+
+    Statuses without a built-in code (e.g. 410) get no reason unless ``reason=`` is passed.
+    """
     message = status_phrase(status) if detail is None else detail
+    code = reason if reason is not None else _ABORT_REASONS.get(status)
+    unit = current_unit()
+    if code is not None and unit is not None and unit.request is not None:
+        setter = getattr(unit.request, "set_reason", None)
+        if callable(setter):
+            setter(code)
     return (
         json({"message": message}, status=status)
         if _wants_json_from_scope()
@@ -253,8 +276,8 @@ def abort(status: int, detail: str | None = None) -> Response:
     )
 
 
-def abortf(status: int, fmt: str, *args: Any) -> Response:
-    return abort(status, fmt % args if args else fmt)
+def abortf(status: int, fmt: str, *args: Any, reason: str | None = None) -> Response:
+    return abort(status, fmt % args if args else fmt, reason=reason)
 
 
 def ensure_response_cookies(resp: Response, cookies: Sequence[Cookie]) -> Response:

@@ -44,6 +44,9 @@ class Registrar:
         self.vendor_asset_dirs: dict[str, Path] = {}
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
+        self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
+        self.channel_items: list[tuple[str, Callable[..., Any]]] = []
+        self.startup_hooks: list[Callable[[], Any]] = []
         self.shutdown_hooks: list[Callable[[], Any]] = []
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
@@ -79,7 +82,8 @@ class Registrar:
         children: list[Any] = []
         self._pending_stack.append(children)
         try:
-            register_fn(self)
+            with self._env.attributed(f"Package {pkg_type.__qualname__}"):
+                register_fn(self)
         except Exception as exc:
             self.problems.append(exc)
         finally:
@@ -126,17 +130,35 @@ class Registrar:
         event_type: type[Any],
         handler: Any,
         *,
-        after_commit: bool = False,
+        after_commit: bool | None = None,
         name: str | None = None,
+        queued: bool = False,
+        queue: str | None = None,
+        connection: str | None = None,
     ) -> None:
+        """Register an event listener; ``queued=True`` runs it on a queue worker.
+
+        ``after_commit`` defaults to True for queued listeners and False otherwise.
+        ``queue`` / ``connection`` pick where queued listener jobs are pushed.
+        """
         from karu.event.dispatcher import ListenerRegistration
 
+        if not queued and (queue is not None or connection is not None):
+            self.problems.append(
+                ValueError(
+                    f"Listener for {getattr(event_type, '__qualname__', event_type)!r} sets "
+                    "queue/connection but not queued=True."
+                )
+            )
         self.listener_items.append(
             ListenerRegistration(
                 event_type=event_type,
                 handler=handler,
-                after_commit=after_commit,
+                after_commit=queued if after_commit is None else after_commit,
+                queued=queued,
+                queue=queue,
                 name=name or "",
+                connection=connection,
             )
         )
 
@@ -149,7 +171,28 @@ class Registrar:
     def schedule(self, fn: Callable[..., Any]) -> None:
         self.schedule_hooks.append(fn)
 
-    def queue_connection(self, name: str, driver: Any) -> None:
+    def queue_connection(
+        self,
+        name: str,
+        driver: Any = "redis",
+        *,
+        redis: str = "default",
+        prefix: str | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        """Register an extra named queue connection.
+
+        Pass a ready ``Driver`` instance, or declare a Redis one by connection name:
+        ``r.queue_connection("audit", driver="redis", redis="default", prefix="aud:")``. The
+        declarative form uses the App's pooled ``app.redis`` (closed on shutdown); ``prefix``
+        defaults to ``QUEUE_PREFIX``.
+        """
+        if isinstance(driver, str):
+            from karu.queue.connections import declare_redis
+
+            driver = declare_redis(self.problems, name, driver, redis, prefix, retry_after)
+            if driver is None:
+                return
         self.queue_connection_items[name] = driver
 
     def query_listeners(self, *listeners: Any) -> None:
@@ -193,8 +236,47 @@ class Registrar:
             return
         self.mailer_items[name] = transport
 
+    def rate_limiter(self, name: str, fn: Callable[..., Any]) -> None:
+        """Register a named rate limiter resolved by ``Throttle.named(name)`` on this App.
+
+        ``fn(request)`` returns a ``karu.rate.Limit`` (or an awaitable of one). Names must be
+        unique across the app and its packages."""
+        if not name or not name.strip():
+            self.problems.append(ValueError("Rate limiter name must be a non-empty string."))
+            return
+        if not callable(fn):
+            self.problems.append(TypeError(f"Rate limiter {name!r} must be callable, got {fn!r}."))
+            return
+        key = name.strip()
+        if key in self.rate_limiter_items:
+            self.problems.append(ValueError(f"Duplicate rate limiter name {key!r}."))
+            return
+        self.rate_limiter_items[key] = fn
+
+    def channel(self, pattern: str, fn: Callable[..., Any]) -> None:
+        """Register a broadcast channel authorizer on the App hub (``app.reverb.authorize``)."""
+        if not isinstance(pattern, str) or not pattern.strip() or not callable(fn):
+            self.problems.append(
+                ValueError(f"channel() needs a non-empty pattern and a callable, got {pattern!r}.")
+            )
+            return
+        self.channel_items.append((pattern.strip(), fn))
+
+    def on_startup(self, fn: Callable[[], Any]) -> None:
+        """Register a sync or async hook run in registration order inside an app UnitScope.
+
+        Hooks run during lifespan/``async with app`` startup, before ticks start and before the
+        app serves traffic or workers start. A raising hook fails startup with a StartupError.
+        """
+        if not callable(fn):
+            self.problems.append(TypeError(f"on_startup hook must be callable, got {fn!r}."))
+            return
+        self.startup_hooks.append(fn)
+
     def on_shutdown(self, fn: Callable[[], Any]) -> None:
-        """Register a sync or async hook executed in LIFO order during App shutdown."""
+        """Register a hook run in LIFO order inside an app UnitScope when the App stops.
+
+        Hooks stay registered, so a start -> stop -> start -> stop cycle runs them each stop."""
         if not callable(fn):
             self.problems.append(TypeError(f"on_shutdown hook must be callable, got {fn!r}."))
             return

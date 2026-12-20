@@ -571,7 +571,7 @@ async def test_factory_and_model_query_features() -> None:
         built = user_factory.make(name="Local")
         assert isinstance(built, User) and built.id is None and built.name == "Local"
 
-        created_list = await user_factory.count(10).create(db=db)
+        created_list = await user_factory.count(10).create_many(db=db)
         assert len(created_list) == 10
         assert all(isinstance(u, User) and u.id is not None for u in created_list)
 

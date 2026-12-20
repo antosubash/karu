@@ -12,6 +12,7 @@ from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.console._args import flag_value, has_flag
+from karu.console._serve import GracefulServer
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 
@@ -139,6 +140,7 @@ class RouteListCommand:
     """Print the compiled route table for the current application."""
 
     name = "route:list"
+    with_startup_hooks = False
     description = "List all registered HTTP routes."
     usage = "route:list [--json]"
 
@@ -195,7 +197,7 @@ class ServeCommand:
             lifespan="on",
             log_config=None,
         )
-        server = uvicorn.Server(uv_config)
+        server = GracefulServer(uv_config)
         display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         c.info(f"Listening on http://{display_host}:{port}")
         await server.serve()

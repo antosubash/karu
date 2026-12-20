@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-import signal
 from pathlib import Path
 from typing import Any
 
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
+from karu._internal.signals import stop_on_signals
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
@@ -49,6 +48,17 @@ class QueueWorkCommand:
         "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty]"
     )
 
+    tick_process = "queue"
+
+    def with_ticks(self, c: ConsoleContext) -> bool:
+        """Long-running workers run ticks; one-shot (--once/--stop-when-empty) runs do not."""
+        return not (
+            c.options.get("once")
+            or c.options.get("stop_when_empty")
+            or has_flag(c.args, "--once")
+            or has_flag(c.args, "--stop-when-empty")
+        )
+
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:
@@ -73,20 +83,8 @@ class QueueWorkCommand:
             manager, queues=queues, connection=connection, concurrency=concurrency,
             max_jobs=max_jobs, once=once, stop_when_empty=stop_when_empty, stop_event=stop_event,
         )  # fmt: skip
-        installed: list[signal.Signals] = []
-        loop = asyncio.get_running_loop()
-        if stop_event is not None:
-            for sig in (signal.SIGTERM, signal.SIGINT):
-                try:
-                    loop.add_signal_handler(sig, stop_event.set)
-                    installed.append(sig)
-                except (NotImplementedError, RuntimeError, ValueError):
-                    continue
-        try:
+        with stop_on_signals(stop_event):
             processed = await worker.run()
-        finally:
-            for sig in installed:
-                loop.remove_signal_handler(sig)
         if worker.failed_count or worker.released_count:
             parts = [f"Processed {worker.succeeded_count} job(s)"]
             if worker.released_count:
@@ -257,6 +255,7 @@ class MakeJobCommand:
     """Scaffold a new JSON-serializable queue job class under app/jobs/."""
 
     name = "make:job"
+    with_startup_hooks = False
     description = "Create a new queue job class."
     usage = "make:job <Name> [--dir=<path>]"
 

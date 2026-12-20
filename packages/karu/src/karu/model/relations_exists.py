@@ -22,6 +22,7 @@ from karu.model.relations import (
     MorphToMany,
     ResolvedRelation,
     class_to_morph_alias,
+    db_morphs,
     get_key_value,
     resolve_keys,
     resolve_relation,
@@ -189,6 +190,7 @@ def apply_has_filter(
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> Any:
     """Apply an EXISTS / NOT EXISTS (optionally count-constrained) filter on ModelQuery."""
+    morphs = db_morphs(mq.db, morphs)
     parts = rel.split(".")
     head, remaining = parts[0], tuple(parts[1:])
     if head not in mq.spec.relation_fields:

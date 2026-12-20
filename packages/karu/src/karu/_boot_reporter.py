@@ -1,0 +1,36 @@
+"""Default per-App error reporter that logs through the App's own logger."""
+
+from __future__ import annotations
+
+import contextlib
+import sys
+from typing import Any
+
+__all__ = ["AppErrorReporter"]
+
+_RESERVED_CONTEXT_KEYS = frozenset({"event", "error", "error_type", "exc_info", "stack_info"})
+
+
+class AppErrorReporter:
+    """Default ErrorReporterProtocol implementation logging to the App's own logger."""
+
+    __slots__ = ("_app",)
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+
+    async def report(self, exc: BaseException, **context: Any) -> None:
+        app_logger = self._app.logger
+        if app_logger is None:
+            return
+        # Keys the log call sets itself (or structlog reserves) must never collide with caller
+        # context: a TypeError here used to drop the report silently.
+        safe = {(f"ctx_{k}" if k in _RESERVED_CONTEXT_KEYS else k): v for k, v in context.items()}
+        try:
+            app_logger.error("app.error", error_type=type(exc).__name__, error=str(exc), **safe)
+        except Exception as log_exc:
+            # Never suppress silently: fall back to a minimal line on stderr.
+            with contextlib.suppress(Exception):
+                sys.stderr.write(
+                    f"app.error {type(exc).__name__}: {exc} (reporter failed: {log_exc!r})\n"
+                )

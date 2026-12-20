@@ -16,7 +16,9 @@ from karu._internal.fakes import active_process_fake
 from karu.process.errors import ProcessTimeoutError
 from karu.process.handle import (
     RunningProcess,
+    _close_transport,
     _kill_process_group,
+    _spawn_atomically,
     _terminate_and_reap,
     _write_stdin,
 )
@@ -37,6 +39,11 @@ def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
             "str/bytes/bytearray/memoryview; pass [cmd] or use shell()."
         )
     return tuple(args)
+
+
+def _short_command(cmd_repr: str | tuple[str, ...], limit: int = 200) -> str:
+    text = cmd_repr if isinstance(cmd_repr, str) else shlex.join(cmd_repr)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +95,15 @@ class PendingProcess:
         return merged
 
     async def _spawn(
+        self,
+        *,
+        args: Sequence[str] | None = None,
+        cmd: str | None = None,
+        capture: bool,
+    ) -> asyncio.subprocess.Process:
+        return await _spawn_atomically(self._spawn_raw(args=args, cmd=cmd, capture=capture))
+
+    async def _spawn_raw(
         self,
         *,
         args: Sequence[str] | None = None,
@@ -221,6 +237,7 @@ class PendingProcess:
             if watchdog_task is not None:
                 watchdog_task.cancel()
                 await asyncio.gather(watchdog_task, return_exceptions=True)
+            _close_transport(proc)
 
         duration_ms = (time.monotonic_ns() - start_ns) / 1_000_000.0
         result = Result(
@@ -231,7 +248,9 @@ class PendingProcess:
             duration_ms=duration_ms,
         )
         if timeout_reason is not None:
-            raise ProcessTimeoutError(result, timeout_reason)
+            raise ProcessTimeoutError(
+                result, f"{timeout_reason} Command: {_short_command(cmd_repr)}"
+            )
         return result
 
     async def run(self, args: Sequence[str]) -> Result:

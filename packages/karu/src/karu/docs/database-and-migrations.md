@@ -24,6 +24,8 @@ Key top-level helpers in `karu.db`:
 
 ## Query Builder (`db.Query`)
 
+**Raw rows and types.** On SQLite, plain single-table builder reads (`db.table("t")...get()/first()`) return columns declared `DATETIME` / `TIMESTAMP` / `DATE` as `datetime` / `date` (declared types are read once per table via `PRAGMA table_info` and cached on the `DB`), matching Postgres. Joins, `RawExpr` selects and raw SQL (`db.select(...)`, `db.exec(...)`) are *not* converted — they return whatever the driver gives. Model hydration is unaffected. Builder writes do not JSON-encode `dict` values (as in Laravel's `DB::table()`): passing a `dict` raises `TypeError`; wrap it as `db.JSON({...})` or write through a model with `json_col()`. `ExecResult.rowcount` is the affected-row count; for multi-row `insert_many` / `upsert` on Postgres it is computed from `RETURNING` (so `ON CONFLICT DO NOTHING` counts only inserted rows and `DO UPDATE` counts inserted + updated rows), and the helper rows are not exposed unless you pass `returning=`.
+
 `Query` is immutable — every chained method returns a new query:
 
 ```python
@@ -75,6 +77,8 @@ async def up(s: Schema) -> None:
 
     await s.create("posts", define)
 ```
+
+`Blueprint.primary`, `unique` and `index` all accept either one column, several varargs (`t.primary("club_id", "user_id")`) or a list (`t.primary(["club_id", "user_id"])`).
 
 `Blueprint` column and constraint helpers:
 

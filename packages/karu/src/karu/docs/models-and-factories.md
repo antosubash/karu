@@ -37,7 +37,7 @@ Column & primary-key helpers in `karu.model`:
 Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 
 - Read: `query(Post, db=db)`, `find`, `find_or_fail`, `fresh`, `refresh`, `record_exists`, `unique_exists`, `aggregate`, `from_route`, `is_same`.
-- Write: `create(Post, {"title": "..."}, db=db)` (dict payload), `save(post_instance, db=db)` (dataclass instance), `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `dehydrate_insert`, `dehydrate_update`, `hydrate_row`.
+- Write: `create(Post, {"title": "..."}, db=db)` (dict payload; fields you omit take their dataclass `default` / `default_factory`, exactly like constructing the instance — primary keys and managed timestamps are filled by Karu), `save(post_instance, db=db)` (dataclass instance), `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `dehydrate_insert`, `dehydrate_update`, `hydrate_row`.
 - Soft deletes & removal: `delete(instance, force=False, db=db)`, `restore` (soft-deleted models are excluded automatically unless `.with_trashed()` or `.only_trashed()` is called on `ModelQuery`; pass `force=True` to `delete()` to permanently remove a soft-delete record).
 
 `ModelQuery` methods include:
@@ -45,6 +45,7 @@ Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 - Filters & scopes: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_date`, `where_json`, `when`, `scope`, `with_trashed`, `only_trashed`.
 - Ordering & locking: `order_by`, `latest`, `oldest`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
 - Execution: `get`, `first`, `first_or_fail`, `sole`, `find`, `find_or_fail`, `count`, `exists`, `pluck`, `value`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`.
+- Relations (all return the same typed `ModelQuery[M]`): `with_(*rels)`, `with_where`, `with_required`, `has`, `has_where`, `doesnt_have`, `has_count_where(rel, op, n)`, `where_belongs_to`, and aggregates `with_count(rel, as_=None)`, `with_sum/avg/min/max(rel, col)`, `with_exists`. Aggregate values are read per row with `model.aggregate(row, "comments_count")` (default alias `<rel>_count`, or the `as_=` name); they are not attributes on the model.
 - Pagination: `paginate(page=1, per_page=15)`, `simple_paginate(page=1, per_page=15)`, `cursor_paginate(order_column=None, direction="asc", cursor=None, per_page=15)`.
 
 ## Model Lifecycle Events
@@ -74,9 +75,9 @@ Karu exports all 10 relationship descriptors in `karu.model`:
 9. `MorphMany`
 10. `MorphToMany`
 
-Register polymorphic type aliases on `Options(morphs={"post": Post, "video": Video})` or via `registrar.morphs(...)`.
+Register polymorphic type aliases on `Options(morphs={"post": Post, "video": Video})` or via `registrar.morphs(...)`. The `App` attaches its morph map to `app.db`, so `model.query(Comment, db=app.db).with_("commentable")` resolves aliases even outside an active `UnitScope`; pass `morphs=` explicitly to override.
 
-Declare relationships as `Annotated[...]` dataclass fields (never `ClassVar[Rel]` or bare class attributes, which raise `TypeError` at decoration time). Forward references and self-referential models work with `from __future__ import annotations`; you may also pass `target="Page"` or `target=lambda: Page` explicitly:
+Declare relationships as `Annotated[...]` dataclass fields (never `ClassVar[Rel]` or bare class attributes, which raise `TypeError` at decoration time). Forward references and self-referential models work with `from __future__ import annotations`; you may also pass `target="Page"` or `target=lambda: Page` explicitly. Relation targets imported only under `if TYPE_CHECKING:` (to avoid import cycles) are resolved lazily at first use by class name among the loaded Karu models (the owner's package wins); the related module must be imported somewhere before the relation is used, otherwise a clear `ValueError` names the field. Ambiguous names raise and ask for `target=`:
 
 ```python
 from __future__ import annotations
@@ -109,7 +110,10 @@ class Page(model.Model):
 Eager loading and relation helpers:
 
 - Load: `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, `resolve_relation`.
-- Many-to-many / write helpers: `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, `update_join_row`.
+- Many-to-many / write helpers (all `async`, keyword-only `relation=` / `db=`; `relation` is optional when the parent has a single matching relation):
+  - `attach(parent, ids_or_models, *, pivot=None, relation=None, db=None) -> int` — e.g. `await model.attach(user, [club.id], pivot={"role": "admin"}, relation="clubs")`; `attach_missing` skips already-attached ids.
+  - `detach(parent, ids_or_models=None, *, relation=None)` (all when `None`), `sync(parent, ids, *, detaching=True, relation=None)`, `toggle(parent, ids, *, relation=None)`, `update_join_row(parent, target_id_or_model, pivot_data, *, relation=None)`.
+  - `create_related(parent, TargetCls, data, *, relation=None, db=None)` takes the target **class** (not the relation name) and a mapping, e.g. `await model.create_related(book, Review, {"body": "ok"})`; for `MorphMany` it writes the morph alias.
 
 ## Pagination (`karu.pagination`)
 
@@ -133,6 +137,10 @@ user_factory = Factory.for_model(User, lambda f: {"name": f.name(), "email": f.e
 )
 user = await user_factory.create()
 ```
+
+`Factory[M].make()` / `create()` are typed to return `M`; for counted factories use `make_many()` / `create_many()` (always `list[M]`); calling `make()` / `create()` after `count(n)` still returns a list but emits a `DeprecationWarning` and will be removed. Subclass as `class UserFactory(Factory[User])`.
+
+Chaining methods (`count`, `state`, `sequence`, `with_seed`, `unique`, `for_parent`, `has`) return `Self`, so helper methods on a `Factory` subclass stay typed across chains (`UserFactory().admin().count(3)`).
 
 ## Seeders (`karu.seed`)
 

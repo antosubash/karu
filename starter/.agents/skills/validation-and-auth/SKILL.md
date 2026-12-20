@@ -47,6 +47,7 @@ Wire `StartSession()` on your `web` stack middleware. When `store=None` (the def
 - Session helpers: `Session` (`session.get(key)`, `session.token()`), `current_session`, `generate_session_id`, `is_valid_session_id`.
 - Stores: `CookieSessionStore(encrypter)` (default convention), `DatabaseSessionStore` (`create_sessions_table`), `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore`.
 - CSRF mismatches fail closed with HTTP `403` and `X-CSRF-Error: token-mismatch` (`CSRFTokenMismatchError`).
+- In debug/testing mode every guard response also carries `X-Karu-Reason: <code>` (e.g. `csrf-token-mismatch`, `inertia-version-mismatch`, `unauthenticated`, `forbidden`, `throttled`); see `http-and-routing.md`. Send `Accept: application/json` to get status codes instead of redirects.
 - Respect `MAX_COOKIE_HEADER_BYTES` (4096B) and `SESSION_SECURE_COOKIE` (defaults to `True`).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)

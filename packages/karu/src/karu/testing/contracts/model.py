@@ -41,7 +41,7 @@ async def contract_model_crud_and_refresh(db: DB) -> None:
         require_capability(tx.as_committed is True, "expected tx.as_committed=True")
         require_capability(tx.statement_savepoints is True, "expected tx.statement_savepoints=True")
         ran = await SeedRunner(
-            db, (seeder("authors", lambda d: author_factory().count(2).create(db=d)),)
+            db, (seeder("authors", lambda d: author_factory().count(2).create_many(db=d)),)
         ).run()
         require_capability(ran == ["authors"], f"unexpected seeders ran: {ran}")
         created = await model.create(Author, {"name": "Ada"}, db=db)

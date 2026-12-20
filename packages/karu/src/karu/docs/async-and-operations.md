@@ -2,7 +2,19 @@
 
 ## Events (`karu.event`)
 
-Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=False)`.
+Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=None, name=None, queued=False, queue=None, connection=None)`.
+
+Queued listeners run on a queue worker instead of inline:
+
+```python
+def register(r: Registrar) -> None:
+    r.listen(OrderShipped, send_receipt, queued=True, connection="redis", queue="mail")
+```
+
+- `queued=True` pushes an allowlisted JSON job (`karu.event.queued_listener`) carrying the event payload; the listener runs on whichever worker pops it. `connection=` / `queue=` choose where it is pushed (default: the default connection and the job's default queue), so workers on a non-default connection pick it up.
+- `after_commit` defaults to `True` for queued listeners and `False` otherwise (`registrar.listen` only; a raw `ListenerRegistration` keeps its own `after_commit=False` default).
+- In `Options(listeners=[...])` use 2/3-tuples `(Event, handler[, after_commit])` for inline listeners or `ListenerRegistration(Event, handler, queued=True, queue=..., connection=..., name=...)` for queued ones; `Dispatcher.listen_queued(..., connection=...)` is the runtime equivalent.
+- Boot fails fast (`StartupError`) when a queued listener names an unknown queue connection, or when `queue=`/`connection=` is passed without `queued=True`.
 
 Exports in `karu.event`:
 
@@ -15,8 +27,8 @@ Inspect registered listeners with the `event:list` console command.
 
 Structured concurrency helpers built on `asyncio.TaskGroup`:
 
-- Helpers: `Group`, `TaskFn`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`.
-- Periodic background loops: `Tick` and `TickRunner` (register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed via `app.start_ticks()` / `await app.stop_ticks()`).
+- Helpers: `Group`, `TaskFn`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`. `both`, `map`, `first` and `timeout` are overloaded for sync and async callables, so `total, items = await task.both(count, fetch)` types each element as the awaited result (no `cast` needed).
+- Periodic background loops: `Tick` and `TickRunner` (register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed via `app.start_ticks()` / `await app.stop_ticks()`). `Tick(name, interval, fn, run_on_start=False, processes=None)`: set `run_on_start=True` to run immediately when the loop starts instead of after one interval. Ticks start in `serve`, `queue:work`, `schedule:work` and commands with `with_ticks = True` — not in one-off commands or tests (use `await client.tick(name)`). Ticks are per-process heartbeats (cache warmers, gauges): by default every such process runs every tick, so 3 workers + 2 web processes run it 5 times. Place a tick with `processes=("schedule",)` / `("serve", "queue")` (kinds: `serve`, `queue`, `schedule`, or a custom command's `tick_process`/name); `app.start_ticks("queue")` starts only the ticks placed there (`None` starts all). For work that must run once per interval across the whole fleet, use the scheduler with `on_one_server()` (Laravel runs the scheduler only in `schedule:run`/`schedule:work` too).
 
 ## Lottery & Inspiring (`karu.lottery`, `karu.inspiring`)
 
@@ -56,21 +68,32 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
-Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`).
+Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`). In handlers, jobs and commands use `require_app()` — it returns a non-optional `App` (and raises `ScopeError` outside a `UnitScope`), so no narrowing is needed; `current_app()` returns `App | None` for code that may run outside a scope.
 
 Drivers exported by `karu.queue`:
 
 - `SyncDriver` (default; `QUEUE_DRIVER=sync`)
 - `MemoryDriver`
 - `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` registers `DatabaseDriver` when no custom `"database"` driver is pre-registered in `options.queue_connections` (preserving any supplied driver) and always attaches `DatabaseBatchStore`.
-- `RedisDriver` (requires `karu[redis]`)
+- `RedisDriver` (requires `karu[redis]`). Keys are prefixed with `QUEUE_PREFIX` (default `karu_q:`, validated at boot: 1-64 chars of letters, digits and `_ - . : { }`) so several apps can share one Redis. `QUEUE_DRIVER=redis` also attaches `RedisBatchStore` (same client and prefix), so batches work on Redis. Extra Redis connections are declared by Redis connection *name*: `r.queue_connection("audit", driver="redis", redis="default", prefix="audit_q:")` (also `retry_after=`; or `Options(queue_connections={"audit": RedisQueueConnection(redis="default", prefix=...)})`). They use the app's bounded pool (`REDIS_MAX_CONNECTIONS`), are validated at boot, and close with the App; `prefix` defaults to `QUEUE_PREFIX`. Passing a ready `Driver` instance still works.
 - `DiscardDriver`
 
 `QueueManager` (`app.queue`) supports:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
-- Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`).
-- Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`). **Process-local callbacks:** `DatabaseBatchStore` keeps `then`, `catch`, and `finally` callbacks in an in-memory map (JSON-only; never pickled), so they only fire inside the process that dispatched the batch. In multi-process deployments (web process + separate `queue:work` process), poll batch status or dispatch a chained follow-up job instead.
+- Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
+- Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `BatchOutcome`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`, `RedisBatchStore`). `PendingBatch.then/catch/finally_(*callbacks)` append.
+
+Batch and chain callbacks work across processes (the web process can dispatch, any `queue:work` process settles). They are stored as JSON with the batch record (in `job_batches.options` / the Redis batch hash) or in the chain's job envelope, and resolved only through the startup job allowlist — never pickled, never imported dynamically. A callback must be either:
+
+- a **registered function**, listed in `Options(jobs=[...])` / `registrar.jobs(...)` (a function decorated with `@job(name=...)` works too) or registered with `app.queue.register_callback(fn, name=...)`. It runs inline on the worker that settles the batch/chain: `then(batch)`, `finally_(batch)`, `catch(batch)` or `catch(batch, err)` (the real exception), chain `catch(envelope, err)`. Errors are reported through the app's error reporter and not retried (matching Laravel); or
+- an **instance of a registered job class**, which is dispatched as a normal queued job (with retries) on the batch's/chain's connection and queue when the stage fires.
+
+Passing an unregistered lambda, closure, bound method, or unregistered job raises `QueueError("... callback ... is not registered ...")` at dispatch time, before anything is pushed. Each stage is *claimed* by exactly one worker: repositories claim transitions atomically (`UPDATE ... WHERE finished_at IS NULL` in SQL, `HSETNX` in a Lua script on Redis) and return them as `BatchOutcome(batch, first_failure, finished_now)`. `catch` fires on the first failure; `then` fires once all jobs finished with no failures and the batch was not cancelled; `finally` fires once all jobs finished. Custom repositories implement `create(name=, total_jobs=, options=, batch_id=)`, `find`, `record_success`/`record_failure` (returning `BatchOutcome | None`), `cancel`, `delete`; verify them with `karu.testing.contracts.contract_batch_repository(store_a, store_b)`. `RedisBatchStore` expires finished batches after `finished_ttl` (7 days).
+
+**Delivery guarantees.** Jobs are at-least-once (a job whose worker dies is re-run after `retry_after`). Batch/chain callbacks are *at-most-once* (same as Laravel, which runs them inline in the worker): the transition is claimed atomically so no two workers run a callback, but the claim is recorded before the callback runs, so if the claiming worker is killed (`kill -9`, OOM) mid-callback the surviving workers do not re-run `then`/`catch`/`finally`. Make callbacks idempotent and keep them short; for must-run follow-up work have the callback dispatch a job (jobs are retried) rather than doing the work inline. Callback errors are logged through the app error reporter (an error log line with `phase=queue.callback.failed`) and never kill the worker.
+
+Worker resilience: once a job is acknowledged (or failed), post-processing — unique-lock release, chain advance, batch counters and callbacks, lifecycle events — is contained. Transient errors (for example SQLite `database is locked`) are retried up to three times, then reported as `queue.job.bookkeeping_failed`; the worker keeps running. If processing crashes before the job is settled (for example a `JobProcessing` listener raises), the error is reported as `queue.worker.job_crashed` and the job is released for retry, or failed once its tries are used up.
 - Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.
 - Lifecycle events & errors: `JobProcessing`, `JobProcessed`, `JobFailed`, `JobReleasedError`, `JobTimeoutError`, `QueueError`, `UnknownJobError`.
 - Worker: `Worker` (`run()`, `stop()`, `stop_event`).
@@ -105,6 +128,23 @@ def define_schedule(s: Schedule) -> None:
 
 Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`.
 
+### Running workers and process signals
+
+`queue:work`, `schedule:work` and `serve` stop gracefully on `SIGTERM` or `SIGINT` (Ctrl+C): the in-flight job/task/request finishes, ticks stop, `on_shutdown` hooks run and the process exits **0** — the same for all three, so a supervisor can treat any non-zero status as a failure (`serve` used to exit `-15` because uvicorn re-raised the signal). Exit codes: `0` success or graceful stop; `1` command error, bad usage or failed boot; `130` Ctrl+C before the app finished starting.
+
+**App commands run through your app's entrypoint.** `queue:work`, `schedule:work`, `serve` and `migrate` need your `App`, so they run through the file that calls `karu.run(options)` (the starter's `main.py`). The `karu` console script has only standalone commands (`list`, `info`, `key:generate`, `new`, ...); run inside a project, it hands any other command to that entry file, `./main.py` or the file named by `$KARU_APP`, by `exec`ing `python main.py <args>` (like `php artisan`). So `exec .venv/bin/karu queue:work` also works, and the signal still reaches the worker because the `karu` process is replaced. Outside a project it reports `No such command`.
+
+```bash
+# supervisor / shell script: `exec` replaces the shell so the PID is the worker's
+exec .venv/bin/python main.py queue:work --queue=default
+
+# from a test or script that must signal it later
+.venv/bin/python main.py queue:work & WORKER=$!   # NOT `uv run python main.py ...`
+kill -TERM "$WORKER"; wait "$WORKER"              # exit status 0 after a graceful drain
+```
+
+Make sure the signal reaches the Python process itself, not a wrapper: `uv run python main.py queue:work` leaves `uv` as the parent and `kill $!` signals `uv`, which is what made workers look like they ignore SIGTERM. In Python test helpers use `subprocess.Popen([<venv>/bin/python, "main.py", "queue:work", ...])` and `proc.terminate()`; with `uv run` use `uv run --no-sync` plus `exec`, or signal the process group.
+
 Scheduler commands:
 
 - `schedule:list` — list all registered tasks.
@@ -113,7 +153,7 @@ Scheduler commands:
 
 ## Console (`karu.console`)
 
-Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`). `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
+Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`). Public flag helpers for your own commands: `from karu.console import flag_value, has_flag, positional_args` — `flag_value(c.args, "--name", default=None)` reads `--name=val` or `--name val`, `has_flag(c.args, "--force")` tests for a bare flag, and `positional_args(c.args, value_flags=("--name",))` returns the non-flag arguments. `c.options` also holds your command's own flags, parsed by `parse_options(c.args)`: `--sync` → `True` and `--limit=5` → `"5"` (a space-separated value such as `--limit 5` is left for `flag_value`). The framework keys `show` and `isolated` are always present; `c.args` is unchanged. `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force] [--api | --ssr]`.
 

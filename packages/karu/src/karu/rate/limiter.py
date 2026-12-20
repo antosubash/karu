@@ -2,19 +2,40 @@
 
 from __future__ import annotations
 
+import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Self
 
-from karu._internal.errors import TooManyAttemptsError
+from karu._internal.errors import KaruError, TooManyAttemptsError
 from karu._internal.protocols import Clock
-from karu.cache.store import now_ts
+from karu.cache.store import advance_window, now_ts, window_value
 
-__all__ = ["Limit", "Quota", "RateLimiter", "RateLimiterFn", "TooManyAttemptsError"]
+__all__ = [
+    "Limit",
+    "Quota",
+    "RateLimitContentionError",
+    "RateLimiter",
+    "RateLimiterFn",
+    "TooManyAttemptsError",
+]
 
 type RateLimiterFn = Callable[[Any], Limit | Awaitable[Limit | None] | None]
 
 _CAS_RETRIES = 16
+_BACKOFF_BASE = 0.001
+_BACKOFF_CAP = 0.05
+
+
+class RateLimitContentionError(KaruError):
+    """Raised when a non-atomic store cannot record a hit after repeated CAS conflicts."""
+
+
+async def _backoff(attempt: int) -> None:
+    """Sleep a full-jitter exponential delay so contending writers de-synchronise."""
+    ceiling = min(_BACKOFF_CAP, _BACKOFF_BASE * (2**attempt))
+    await asyncio.sleep(random.uniform(0.0, ceiling))  # noqa: S311 - jitter, not security
 
 
 def clamp_decay(decay_seconds: float) -> float:
@@ -67,23 +88,43 @@ class Quota:
 
 
 class RateLimiter:
-    """Fixed-window JSON rate limiter backed by any Karu cache store or Repository."""
+    """Fixed-window rate limiter backed by any Karu cache store or Repository.
+
+    Stores exposing ``increment_window`` (all built-in stores) count atomically in one operation.
+    Other stores fall back to compare-and-swap with jittered back-off. The window is persisted as
+    ``{"count": int, "reset_at": float}`` in both modes, so ``check``/``remaining`` work on either.
+    """
 
     def __init__(self, cache_store: Any, *, clock: Clock | None = None) -> None:
         self._store = cache_store
         self._clock = clock
         self._named: dict[str, RateLimiterFn] = {}
 
-    def for_(self, name: str, fn: RateLimiterFn) -> Self:
-        """Register a named per-App rate limiter rule evaluated for each request."""
+    def define(self, name: str, fn: RateLimiterFn) -> Self:
+        """Register a named per-App limiter: ``fn(request) -> Limit | None`` (sync or async).
+
+        Resolve it in routes with ``Throttle("api")`` / ``Throttle.named("api")``.
+        """
         if not name or not name.strip():
             raise ValueError("Rate limiter name must be a non-empty string.")
         self._named[name.strip()] = fn
         return self
 
+    def for_(self, name: str, fn: RateLimiterFn) -> Self:
+        """Alias of :meth:`define` (Laravel's ``RateLimiter::for``)."""
+        return self.define(name, fn)
+
     def limiter(self, name: str) -> RateLimiterFn | None:
         """Return the named rate limiter callback if registered, else None."""
         return self._named.get(name.strip())
+
+    def has(self, name: str) -> bool:
+        """Return True when a limiter named ``name`` is registered."""
+        return name.strip() in self._named
+
+    def names(self) -> tuple[str, ...]:
+        """Return the registered limiter names."""
+        return tuple(self._named)
 
     def _now(self) -> float:
         return now_ts(self._clock)
@@ -101,37 +142,43 @@ class RateLimiter:
             return None
         return int(count), reset_ts
 
-    async def hit(self, key: str, decay_seconds: float) -> int:
-        """Increment the counter for key and return the new attempt count."""
-        decay = clamp_decay(decay_seconds)
+    async def _bump(self, key: str, decay: float, ceiling: int | None = None) -> tuple[int, float]:
+        """Record one hit and return ``(count, reset_at)``.
+
+        With ``ceiling`` set, the CAS fallback refuses to bump a window already at the ceiling
+        (returning its current state) so denied attempts do not burn the counter.
+        """
+        atomic = getattr(self._store, "increment_window", None)
+        if callable(atomic):
+            result: tuple[int, float] = await atomic(key, ttl=decay)
+            return result
         cas = getattr(self._store, "compare_and_swap", None)
-        for _ in range(_CAS_RETRIES):
+        if not callable(cas):  # no atomic primitive at all: best-effort read-modify-write
+            now = self._now()
+            count, reset_at = advance_window(await self._store.get(key), now, decay)
+            await self._store.put(
+                key, window_value(count, reset_at), ttl=clamp_decay(reset_at - now)
+            )
+            return count, reset_at
+        for attempt in range(_CAS_RETRIES):
             now = self._now()
             raw = await self._store.get(key)
             window = self._parse_window(raw, now)
-            if window is None:
-                count = 1
-                reset_at = now + decay
-                ttl = decay
-            else:
-                count = window[0] + 1
-                reset_at = window[1]
-                ttl = clamp_decay(reset_at - now)
-            new_state = {"count": count, "reset_at": reset_at}
-            if not callable(cas):
-                await self._store.put(key, new_state, ttl=ttl)
-                return count
+            if window is not None and ceiling is not None and window[0] >= ceiling:
+                return window[0] + 1, window[1]
+            count, reset_at = advance_window(raw, now, decay)
+            new_state = window_value(count, reset_at)
             expected = raw if window is not None else None
-            if await cas(key, expected, new_state, ttl=ttl):
-                return count
-        # Fallback best-effort increment if heavy CAS contention exhausts retries
-        now = self._now()
-        window = self._parse_window(await self._store.get(key), now)
-        count = 1 if window is None else window[0] + 1
-        reset_at = now + decay if window is None else window[1]
-        await self._store.put(
-            key, {"count": count, "reset_at": reset_at}, ttl=clamp_decay(reset_at - now)
+            if await cas(key, expected, new_state, ttl=clamp_decay(reset_at - now)):
+                return count, reset_at
+            await _backoff(attempt)
+        raise RateLimitContentionError(
+            f"Could not record rate-limit hit for {key!r} after {_CAS_RETRIES} CAS attempts."
         )
+
+    async def hit(self, key: str, decay_seconds: float) -> int:
+        """Increment the counter for key and return the new attempt count."""
+        count, _ = await self._bump(key, clamp_decay(decay_seconds))
         return count
 
     async def check(self, key: str, max_attempts: int, decay_seconds: float) -> Quota:
@@ -154,45 +201,24 @@ class RateLimiter:
         decay = clamp_decay(decay_seconds)
         if max_attempts <= 0:
             return Quota(allowed=False, remaining=0, retry_after=decay, limit=0)
-        cas = getattr(self._store, "compare_and_swap", None)
-        for _ in range(_CAS_RETRIES):
-            now = self._now()
-            raw = await self._store.get(key)
-            window = self._parse_window(raw, now)
-            if window is not None and window[0] >= max_attempts:
-                return Quota(
-                    allowed=False,
-                    remaining=0,
-                    retry_after=max(0.0, window[1] - now),
-                    limit=max_attempts,
-                )
-            if window is None:
-                count = 1
-                reset_at = now + decay
-                ttl = decay
-            else:
-                count = window[0] + 1
-                reset_at = window[1]
-                ttl = clamp_decay(reset_at - now)
-            new_state = {"count": count, "reset_at": reset_at}
-            if not callable(cas):
-                await self._store.put(key, new_state, ttl=ttl)
-                return Quota(
-                    allowed=True,
-                    remaining=max(0, max_attempts - count),
-                    retry_after=0.0,
-                    limit=max_attempts,
-                )
-            expected = raw if window is not None else None
-            if await cas(key, expected, new_state, ttl=ttl):
-                return Quota(
-                    allowed=True,
-                    remaining=max(0, max_attempts - count),
-                    retry_after=0.0,
-                    limit=max_attempts,
-                )
-        # Fail closed when CAS retries are exhausted under heavy contention.
-        return Quota(allowed=False, remaining=0, retry_after=decay, limit=max_attempts)
+        try:
+            count, reset_at = await self._bump(key, decay, ceiling=max_attempts)
+        except RateLimitContentionError:
+            # Fail closed: never admit a request whose hit could not be recorded.
+            return Quota(allowed=False, remaining=0, retry_after=decay, limit=max_attempts)
+        if count > max_attempts:
+            return Quota(
+                allowed=False,
+                remaining=0,
+                retry_after=max(0.0, reset_at - self._now()),
+                limit=max_attempts,
+            )
+        return Quota(
+            allowed=True,
+            remaining=max(0, max_attempts - count),
+            retry_after=0.0,
+            limit=max_attempts,
+        )
 
     async def clear(self, key: str) -> None:
         """Reset all attempts for key."""

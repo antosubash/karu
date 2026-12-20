@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import contextlib
-import dataclasses
-import inspect
 import logging
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any, get_type_hints
+from typing import Any
 
 from karu._boot import invoke_hook
-from karu._internal.json import decode_json, encode_json
-from karu._internal.scope import require_app
-from karu.event.dispatcher import queued_listener_name as _queued_listener_name
-from karu.queue.contracts import UnknownJobError
+from karu._boot_queue_checks import validate_redis_queue_connections, validate_unique_jobs
+from karu.event.queued import (
+    BUILTIN_QUEUE_CONNECTIONS,
+    QueuedEventJob,
+    validate_queued_listeners,
+    wire_queued_events,
+)
 
 _logger = logging.getLogger("karu.runtime")
-_BUILTIN_QUEUE_DRIVERS = frozenset({"sync", "database", "redis", "discard", "memory"})
+_BUILTIN_QUEUE_DRIVERS = BUILTIN_QUEUE_CONNECTIONS
+_QUEUE_PREFIX_RE = re.compile(r"[A-Za-z0-9_.:{}\-]{1,64}")
 
 __all__ = [
     "Phase5AppMixin",
@@ -27,6 +29,7 @@ __all__ = [
     "shutdown_phase5",
     "start_phase5",
     "validate_queue_config",
+    "validate_queued_listeners",
     "wire_queued_events",
 ]
 
@@ -36,8 +39,19 @@ def validate_queue_config(
     cfg: Any,
     queue_connections: Mapping[str, Any],
     errors: list[Exception],
+    jobs: tuple[Any, ...] = (),
 ) -> None:
     """Validate QUEUE_DRIVER and required Redis configuration loudly at boot."""
+    prefix = str(cfg.queue.prefix)
+    if not _QUEUE_PREFIX_RE.fullmatch(prefix):
+        errors.append(
+            ValueError(
+                f"QUEUE_PREFIX {prefix!r} is invalid: use 1-64 characters from "
+                "letters, digits and _ - . : { } (e.g. 'myapp_q:')."
+            )
+        )
+    validate_redis_queue_connections(opts, cfg, queue_connections, errors)
+    validate_unique_jobs(opts, cfg, jobs, queue_connections, errors)
     driver = str(cfg.queue.driver).strip().lower()
     if driver not in _BUILTIN_QUEUE_DRIVERS and driver not in queue_connections:
         errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))
@@ -53,93 +67,6 @@ def validate_queue_config(
                     "(set REDIS_URL or pass options.redis_urls or options.queue_connections)."
                 )
             )
-
-
-def _serialize_event(event: Any) -> dict[str, Any]:
-    if hasattr(event, "to_payload") and callable(event.to_payload):
-        raw: Any = event.to_payload()
-    elif dataclasses.is_dataclass(event) and not isinstance(event, type):
-        raw = {f.name: getattr(event, f.name) for f in dataclasses.fields(event)}
-    elif hasattr(event, "model_dump") and callable(event.model_dump):
-        raw = event.model_dump(mode="json")
-    elif isinstance(event, Mapping):
-        raw = dict(event)
-    elif hasattr(event, "__dict__"):
-        raw = {k: v for k, v in vars(event).items() if not k.startswith("_") and not callable(v)}
-    else:
-        raise TypeError(f"Cannot JSON-serialize queued event of type {type(event).__qualname__}.")
-    decoded = decode_json(encode_json(dict(raw)))
-    if not isinstance(decoded, dict):
-        raise ValueError("Queued event payload must serialize to a JSON object.")
-    return decoded
-
-
-def _deserialize_event(event_type: type[Any], data: Mapping[str, Any]) -> Any:
-    from karu.queue._job_serde import coerce_value as _coerce_value
-
-    if hasattr(event_type, "from_payload") and callable(event_type.from_payload):
-        return event_type.from_payload(dict(data))
-    if hasattr(event_type, "model_validate") and callable(event_type.model_validate):
-        return event_type.model_validate(dict(data))
-    if event_type is dict:
-        return dict(data)
-    if dataclasses.is_dataclass(event_type):
-        try:
-            hints = get_type_hints(event_type)
-        except Exception:
-            hints = {}
-        kwargs: dict[str, Any] = {}
-        for field in dataclasses.fields(event_type):
-            if field.name in data:
-                kwargs[field.name] = _coerce_value(data[field.name], hints.get(field.name))
-        return event_type(**kwargs)
-    return event_type(**dict(data))
-
-
-@dataclass(slots=True)
-class _QueuedEventJob:
-    """Allowlisted JSON-only job wrapper dispatching registered queued event listeners."""
-
-    __karu_job_name__ = "karu.event.queued_listener"
-    queue = "default"
-    tries = 3
-    backoff = (1.0, 5.0, 30.0)
-    timeout = 60.0
-    after_commit = True
-
-    listener_name: str
-    event_data: dict[str, Any]
-
-    async def handle(self) -> None:
-        app = require_app("karu.event.queued_listener")
-        matched = next(
-            (
-                reg
-                for reg in app.events.registrations()
-                if reg.queued and _queued_listener_name(reg) == self.listener_name
-            ),
-            None,
-        )
-        if matched is None:
-            raise UnknownJobError(
-                f"Unknown queued event listener {self.listener_name!r}; refusing to execute."
-            )
-        event_obj = _deserialize_event(matched.event_type, self.event_data)
-        result = matched.handler(event_obj)
-        if inspect.isawaitable(result):
-            await result
-
-
-def wire_queued_events(app: Any) -> None:
-    """Bind app.events.queue_dispatch to enqueue allowlisted JSON event listener jobs."""
-
-    async def _dispatch_queued(reg: Any, event: Any) -> Any:
-        listener_name = _queued_listener_name(reg)
-        payload = _serialize_event(event)
-        job_obj = _QueuedEventJob(listener_name=listener_name, event_data=payload)
-        return await app.queue.dispatch(job_obj, queue=reg.queue, after_commit=False)
-
-    app.events.set_queue_dispatch(_dispatch_queued)
 
 
 def init_phase5_state(
@@ -166,6 +93,7 @@ def init_phase5_state(
 def build_queue_manager(app: Any) -> Any:
     """Build the per-App QueueManager with allowlisted jobs and configured drivers."""
     from karu._boot_runtime import AppClockProxy
+    from karu.broadcast.job import BroadcastJob
     from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
     from karu.queue.job import JobRegistry
     from karu.queue.manager import QueueManager
@@ -177,9 +105,12 @@ def build_queue_manager(app: Any) -> Any:
     registry = JobRegistry()
     for item in app._jobs:
         registry.register(item)
-    registry.register(_QueuedEventJob)
+    registry.register(QueuedEventJob)
+    registry.register(BroadcastJob)
 
-    drivers: dict[str, Any] = dict(app._queue_connections)
+    from karu.queue.connections import resolve_queue_connections
+
+    drivers: dict[str, Any] = resolve_queue_connections(app, app._queue_connections, clock_proxy)
     drivers.setdefault("discard", DiscardDriver())
     drivers.setdefault("memory", MemoryDriver(retry_after=retry_after, clock=clock_proxy))
 
@@ -218,12 +149,30 @@ def build_queue_manager(app: Any) -> Any:
             )
         manager.register_driver(
             "redis",
-            RedisDriver(app.redis.from_(conn_name), retry_after=retry_after, clock=clock_proxy),
+            RedisDriver(
+                app.redis.from_(conn_name),
+                prefix=str(app.config.queue.prefix),
+                retry_after=retry_after,
+                clock=clock_proxy,
+            ),
         )
     elif driver_name not in _BUILTIN_QUEUE_DRIVERS and driver_name not in drivers:
         raise ValueError(f"Unsupported QUEUE_DRIVER: {driver_name!r}.")
+    if driver_name == "redis":
+        _attach_redis_batches(manager, clock_proxy)
 
     return manager
+
+
+def _attach_redis_batches(manager: Any, clock: Any) -> None:
+    """Use a shared RedisBatchStore (same client/prefix as the queue) for QUEUE_DRIVER=redis."""
+    from karu.queue.batch_redis import RedisBatchStore
+
+    drv = manager.use("redis")
+    client = getattr(drv, "client", None)
+    if client is not None:
+        prefix = str(getattr(drv, "prefix", "karu_q:"))
+        manager.batches = RedisBatchStore(client, prefix=prefix, clock=clock)
 
 
 def build_schedule(app: Any) -> Any:
@@ -236,14 +185,15 @@ def build_schedule(app: Any) -> Any:
     return sched
 
 
-def start_phase5(app: Any) -> None:
-    """Start the per-App TickRunner only when periodic ticks are registered."""
-    if not app._ticks:
+def start_phase5(app: Any, process: str | None = None) -> None:
+    """Start the per-App TickRunner for the ticks placed in ``process`` (all when ``None``)."""
+    ticks = tuple(t for t in app._ticks if t.runs_in(process))
+    if not ticks:
         return
     from karu.task.ticks import TickRunner
 
     if app._tick_runner is None:
-        app._tick_runner = TickRunner(app, app._ticks)
+        app._tick_runner = TickRunner(app, ticks)
     app._tick_runner.start()
 
 
@@ -279,8 +229,25 @@ class Phase5AppMixin:
             self._schedule = build_schedule(self)
         return self._schedule
 
-    def start_ticks(self) -> None:
-        start_phase5(self)
+    @property
+    def ticks(self) -> tuple[Any, ...]:
+        """Registered :class:`~karu.task.ticks.Tick` definitions (options + packages), read-only."""
+        return tuple(getattr(self, "_ticks", ()))
+
+    def start_ticks(self, process: str | None = None) -> None:
+        """Start the in-process tick loops (idempotent). Called by serve/lifespan and by
+        long-running commands that declare ``with_ticks = True``; never by one-off commands.
+
+        ``process`` is the kind of process starting them (``"serve"``, ``"queue"``,
+        ``"schedule"``, ...); only ticks placed there (``Tick.processes``) start. ``None`` starts
+        every tick."""
+        start_phase5(self, process)
+
+    async def run_tick(self, name: str) -> None:
+        """Run the named tick once inside an app scope, propagating its exceptions (tests)."""
+        from karu._boot_lifecycle import run_tick
+
+        await run_tick(self, name)
 
     async def stop_ticks(self) -> None:
         await shutdown_phase5(self)

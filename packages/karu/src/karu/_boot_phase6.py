@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu._internal.fs import resolve_app_dir
+
+if TYPE_CHECKING:
+    from karu.httpclient.client import Client
+    from karu.mail.manager import Mailer
+    from karu.storage.manager import StorageManager
 
 _logger = logging.getLogger("karu.runtime")
 _BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "redis"})
@@ -220,19 +225,19 @@ class Phase6AppMixin:
     _queue: Any
 
     @property
-    def storage(self) -> Any:
+    def storage(self) -> StorageManager:
         if self._storage is None:
             self._storage = build_storage(self)
         return self._storage
 
     @property
-    def http(self) -> Any:
+    def http(self) -> Client:
         if self._http is None:
             self._http = build_http_client(self)
         return self._http
 
     @property
-    def mail(self) -> Any:
+    def mail(self) -> Mailer:
         if self._mail is None:
             self._mail = build_mail(self)
         return self._mail

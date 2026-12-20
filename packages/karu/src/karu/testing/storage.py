@@ -9,7 +9,7 @@ from datetime import timedelta
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.storage.contracts import Metadata, SignedRequest
 from karu.storage.memory import MemoryDisk
-from karu.storage.path_safety import normalize_prefix, normalize_storage_path
+from karu.storage.path_safety import filter_listed_keys, normalize_prefix, normalize_storage_path
 from karu.storage.signing import VerifiedStorageSignature
 
 __all__ = ["StorageFake"]
@@ -83,14 +83,9 @@ class StorageFake:
             raise AssertionError(f"Size mismatch for {norm!r}: expected {expected}, got {actual}.")
 
     def assert_count(self, expected: int, prefix: str = "") -> None:
-        norm_prefix = normalize_prefix(prefix)
-        if not norm_prefix:
-            actual = len(self._disk._files)
-        else:
-            actual = sum(
-                1 for k in self._disk._files if k == norm_prefix or k.startswith(norm_prefix)
-            )
+        actual = len(filter_listed_keys(self._disk._files, prefix))
         if actual != expected:
+            norm_prefix = normalize_prefix(prefix)
             raise AssertionError(
                 f"Count mismatch for prefix {norm_prefix!r}: expected {expected}, got {actual}."
             )

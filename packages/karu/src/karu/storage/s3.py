@@ -19,7 +19,11 @@ from karu.storage.contracts import (
     SignedRequest,
     guess_content_type,
 )
-from karu.storage.path_safety import normalize_prefix, normalize_storage_path
+from karu.storage.path_safety import (
+    filter_listed_keys,
+    normalize_prefix,
+    normalize_storage_path,
+)
 
 __all__ = ["S3Config", "S3Disk"]
 
@@ -49,6 +53,7 @@ class S3Config:
     timeout: float = 30.0
     public: bool = False
     public_url: str = ""
+    force_path_style: bool | None = None
 
 
 class S3Disk:
@@ -77,6 +82,8 @@ class S3Disk:
             secret = cfg.secret_access_key.get_secret_value()
             if secret:
                 s3_cfg["aws_secret_access_key"] = secret
+            if cfg.force_path_style is not None:
+                s3_cfg["virtual_hosted_style_request"] = not cfg.force_path_style
             client_opts: dict[str, Any] = {
                 "allow_http": cfg.allow_http,
                 "connect_timeout": timedelta(seconds=cfg.connect_timeout),
@@ -207,24 +214,33 @@ class S3Disk:
             etag=meta.get("e_tag"),
         )
 
+    async def _list_raw(self, obstore: Any, store: Any, prefix: str | None) -> builtins.list[str]:
+        keys = [
+            self._strip_prefix(meta["path"])
+            async for batch in obstore.list(store, prefix=prefix)
+            for meta in batch
+        ]
+        keys.sort()
+        return keys
+
     async def list(self, prefix: str = "") -> builtins.list[str]:
         obstore, store = self._ensure_store()
         norm_prefix = normalize_prefix(prefix)
-        if self._prefix and norm_prefix:
-            full_prefix: str | None = f"{self._prefix}/{norm_prefix}"
-        elif self._prefix:
-            full_prefix = f"{self._prefix}/"
-        elif norm_prefix:
-            full_prefix = norm_prefix
+        if not norm_prefix:
+            full = f"{self._prefix}/" if self._prefix else None
+            return await self._list_raw(obstore, store, full)
+        dir_full = f"{self._prefix}/{norm_prefix}/" if self._prefix else f"{norm_prefix}/"
+        dir_keys = await self._list_raw(obstore, store, dir_full)
+        if prefix.endswith("/") or dir_keys:
+            return dir_keys
+        parent_rel = norm_prefix.rsplit("/", 1)[0] if "/" in norm_prefix else ""
+        if self._prefix:
+            parent_full: str | None = (
+                f"{self._prefix}/{parent_rel}/" if parent_rel else f"{self._prefix}/"
+            )
         else:
-            full_prefix = None
-
-        keys: list[str] = []
-        async for batch in obstore.list(store, prefix=full_prefix):
-            for meta in batch:
-                keys.append(self._strip_prefix(meta["path"]))
-        keys.sort()
-        return keys
+            parent_full = f"{parent_rel}/" if parent_rel else None
+        return filter_listed_keys(await self._list_raw(obstore, store, parent_full), prefix)
 
     def url(self, path: str) -> str:
         _, full = self._full_key(path)

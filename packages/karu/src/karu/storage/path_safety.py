@@ -6,7 +6,7 @@ import errno
 import os
 import secrets
 import stat
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from karu.storage.contracts import FileNotFoundOnDiskError, PathTraversalError
 __all__ = [
     "copy_file_safe",
     "delete_file_safe",
+    "filter_listed_keys",
     "list_files_safe",
     "move_file_safe",
     "normalize_prefix",
@@ -90,6 +91,21 @@ def normalize_prefix(prefix: str) -> str:
     for part in parts:
         _validate_segment(part, prefix)
     return "/".join(parts)
+
+
+def filter_listed_keys(keys: Iterable[str], prefix: str) -> list[str]:
+    """Filter object keys with harmonized directory-boundary and leaf-prefix semantics."""
+    norm_prefix = normalize_prefix(prefix)
+    if not norm_prefix:
+        return sorted(keys)
+    dir_prefix = f"{norm_prefix}/"
+    if prefix.endswith("/"):
+        return sorted(k for k in keys if k.startswith(dir_prefix))
+    exact_or_dir = [k for k in keys if k == norm_prefix or k.startswith(dir_prefix)]
+    if exact_or_dir:
+        return sorted(exact_or_dir)
+    tail_offset = len(norm_prefix)
+    return sorted(k for k in keys if k.startswith(norm_prefix) and "/" not in k[tail_offset:])
 
 
 def translate_oserror(exc: OSError, path: str) -> Exception:

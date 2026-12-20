@@ -12,7 +12,7 @@ from urllib.parse import quote, unquote_to_bytes, urlencode
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.crypt.types import MissingKeyError
 from karu.date import now as date_now
-from karu.storage.contracts import InvalidSignatureError, SignedRequest
+from karu.storage.contracts import ExpiredSignatureError, InvalidSignatureError, SignedRequest
 from karu.storage.path_safety import normalize_storage_path
 
 STORAGE_URL_DOMAIN = "storage-url"
@@ -207,7 +207,7 @@ def verify_storage_request(
 
     now_dt = clock.now() if clock is not None else date_now()
     if int(now_dt.timestamp()) >= expires_ts:
-        raise InvalidSignatureError("Storage URL signature has expired.")
+        raise ExpiredSignatureError("Storage URL signature has expired.")
 
     if signed_ct is not None:
         actual_ct = (content_type or "").strip().lower()

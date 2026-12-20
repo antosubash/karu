@@ -202,6 +202,7 @@ def _walk_dir_files(dir_fd: int, rel_base: str, out: list[str]) -> None:
 def list_files_safe(root: Path, prefix: str = "") -> list[str]:
     """List regular files matching prefix without following symlinks."""
     from karu.storage.path_safety import (
+        filter_listed_keys,
         normalize_prefix,
         open_root_fd,
         step_dir_fd,
@@ -234,12 +235,15 @@ def list_files_safe(root: Path, prefix: str = "") -> list[str]:
                     _walk_dir_files(sub_fd, norm_prefix, out)
                 finally:
                     os.close(sub_fd)
-            else:
-                parent_rel = "/".join(parts[:-1])
-                _walk_dir_files(parent_fd, parent_rel, out)
-                out = [k for k in out if k.startswith(norm_prefix)]
-            out.sort()
-            return out
+                out.sort()
+                return out
+            if prefix.endswith("/"):
+                return []
+            if st is not None and stat.S_ISREG(st.st_mode):
+                return [norm_prefix]
+            parent_rel = "/".join(parts[:-1])
+            _walk_dir_files(parent_fd, parent_rel, out)
+            return filter_listed_keys(out, prefix)
         finally:
             os.close(parent_fd)
     except FileNotFoundOnDiskError:

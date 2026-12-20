@@ -9,10 +9,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol, runtime_checkable
 
+from karu._internal.errors import (
+    ExpiredSignatureError as CoreExpiredSignatureError,
+)
+from karu._internal.errors import (
+    InvalidSignatureError as CoreInvalidSignatureError,
+)
 from karu._internal.errors import KaruError
 
 __all__ = [
     "Disk",
+    "ExpiredSignatureError",
     "FileNotFoundOnDiskError",
     "InvalidSignatureError",
     "Metadata",
@@ -48,8 +55,14 @@ class StorageForbiddenError(StorageError):
     status_code: int = 403
 
 
-class InvalidSignatureError(StorageForbiddenError):
-    """Raised when a signed storage URL is missing, expired, malformed, or tampered."""
+class InvalidSignatureError(StorageForbiddenError, CoreInvalidSignatureError):
+    """Raised when a signed storage URL is missing, malformed, or tampered."""
+
+    status_code: int = 403
+
+
+class ExpiredSignatureError(StorageForbiddenError, CoreExpiredSignatureError):
+    """Raised when a signed storage URL signature has expired."""
 
     status_code: int = 403
 

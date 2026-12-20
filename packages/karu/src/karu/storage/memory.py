@@ -15,7 +15,7 @@ from karu.storage.contracts import (
     SignedRequest,
     guess_content_type,
 )
-from karu.storage.path_safety import normalize_prefix, normalize_storage_path
+from karu.storage.path_safety import filter_listed_keys, normalize_storage_path
 from karu.storage.signing import (
     VerifiedStorageSignature,
     build_storage_url,
@@ -136,10 +136,7 @@ class MemoryDisk:
         )
 
     async def list(self, prefix: str = "") -> builtins.list[str]:
-        norm_prefix = normalize_prefix(prefix)
-        if not norm_prefix:
-            return sorted(self._files)
-        return sorted(k for k in self._files if k == norm_prefix or k.startswith(norm_prefix))
+        return filter_listed_keys(self._files, prefix)
 
     def url(self, path: str) -> str:
         return build_storage_url(self._base_url, self._url_prefix, path)

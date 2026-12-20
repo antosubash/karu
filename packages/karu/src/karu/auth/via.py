@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+import logging
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from typing import Any, overload
 
@@ -19,6 +20,7 @@ type AuthResolver = Callable[[Request], Awaitable[Any] | Any]
 AUTH_USER_SCOPE_KEY = "karu_auth_user"
 AUTH_VIA_REMEMBER_SCOPE_KEY = "karu_auth_via_remember"
 AUTH_PENDING_COOKIES_KEY = "karu_auth_pending_cookies"
+_logger = logging.getLogger("karu.auth")
 
 __all__ = [
     "AUTH_PENDING_COOKIES_KEY",
@@ -170,7 +172,17 @@ class ViaGuard:
 
     def or_session(self, guard: Any) -> ViaGuard:
         """Return a new ViaGuard that falls back to a SessionGuard's authenticate_request."""
-        return self.or_(guard.authenticate_request)
+
+        async def _session_fallback(r: Request) -> Any:
+            if r.session is None:
+                _logger.warning(
+                    "ViaGuard.or_session() fell back to session auth, but r.session is None; "
+                    "add EncryptCookies() and StartSession() to this route or stack."
+                )
+            result = guard.authenticate_request(r)
+            return await result if inspect.isawaitable(result) else result
+
+        return self.or_(_session_fallback)
 
     def optional(self) -> ViaGuard:
         """Return a new ViaGuard that allows unauthenticated requests to proceed."""

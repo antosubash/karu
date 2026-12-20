@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
@@ -252,6 +252,9 @@ class Request(RequestExtMixin):
 
     async def body(self) -> bytes:
         return await self._receive.read_all()
+
+    def stream(self) -> AsyncIterator[bytes]:
+        return self._receive.iter_chunks()
 
     async def json(self) -> Any:
         if not self._json_loaded:

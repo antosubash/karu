@@ -2,6 +2,7 @@
 
 from karu.storage.contracts import (
     Disk,
+    ExpiredSignatureError,
     FileNotFoundOnDiskError,
     InvalidSignatureError,
     Metadata,
@@ -36,6 +37,7 @@ __all__ = [
     "SANDBOX_CSP",
     "STORAGE_URL_DOMAIN",
     "Disk",
+    "ExpiredSignatureError",
     "FileNotFoundOnDiskError",
     "InvalidSignatureError",
     "LocalDisk",

@@ -235,6 +235,9 @@ class ViewEngine:
     def register_function(self, name: str, fn: Callable[..., Any]) -> None:
         cast("dict[str, Any]", self.env.globals)[name] = fn
 
+    def register_filter(self, name: str, fn: Callable[..., Any]) -> None:
+        cast("dict[str, Any]", self.env.filters)[name] = fn
+
     def share(self, key: str, value: Any) -> None:
         self._shared[key] = value
 

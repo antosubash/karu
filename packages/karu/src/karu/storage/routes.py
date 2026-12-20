@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import PurePosixPath
 from typing import Any
 
 from karu._internal.errors import (
     ExpiredSignatureError,
+    InvalidSignatureError,
     PayloadTooLargeError,
-)
-from karu._internal.errors import (
-    InvalidSignatureError as CoreInvalidSignatureError,
 )
 from karu.routing.router import Router
 from karu.storage.contracts import (
     Disk,
     FileNotFoundOnDiskError,
     PathTraversalError,
+    StorageError,
     StorageForbiddenError,
 )
 from karu.storage.path_safety import normalize_storage_path
@@ -109,23 +109,14 @@ def _error_response(exc: Exception) -> Response:
         return text("Invalid storage path.", status=400)
     if isinstance(exc, FileNotFoundOnDiskError):
         return text("File not found.", status=404)
-    if isinstance(exc, (StorageForbiddenError, ExpiredSignatureError, CoreInvalidSignatureError)):
+    if isinstance(exc, (StorageForbiddenError, ExpiredSignatureError, InvalidSignatureError)):
         return text(str(exc) or "Forbidden.", status=403)
     if isinstance(exc, PayloadTooLargeError):
         return text("Payload too large.", status=413)
     raise exc
 
 
-def mount_storage_routes(
-    router: Router,
-    disk: Disk,
-    *,
-    prefix: str = "/storage",
-    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
-) -> None:
-    """Mount hardened ``GET|HEAD`` and signed ``PUT`` routes for a storage disk."""
-    route_prefix = "/" + prefix.strip().strip("/") if prefix.strip().strip("/") else ""
-    route_uri = f"{route_prefix}/{{path...}}"
+def _check_verifier_if_private(disk: Disk) -> None:
     is_public = bool(getattr(disk, "public", False))
     if not is_public and not callable(getattr(disk, "verify_signed_request", None)):
         raise TypeError(
@@ -134,17 +125,61 @@ def mount_storage_routes(
             "disk.temporary_url() instead of mount_storage_routes()."
         )
 
+
+async def _bounded_chunks(request: Request, max_bytes: int) -> AsyncIterator[bytes]:
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise PayloadTooLargeError("Payload too large.")
+        if chunk:
+            yield chunk
+
+
+def mount_storage_routes(
+    router: Router,
+    disk: Disk | str,
+    *,
+    prefix: str = "/storage",
+    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
+) -> None:
+    """Mount hardened ``GET|HEAD`` and signed ``PUT`` routes for a storage disk or disk name."""
+    route_prefix = "/" + prefix.strip().strip("/") if prefix.strip().strip("/") else ""
+    route_uri = f"{route_prefix}/{{path...}}"
+    if isinstance(disk, str):
+        if not disk.strip():
+            raise StorageError("Disk name must be a non-empty string.")
+        fixed_disk: Disk | None = None
+        disk_name: str | None = disk
+    else:
+        _check_verifier_if_private(disk)
+        fixed_disk = disk
+        disk_name = None
+
+    def _resolve_disk(request: Request) -> Disk:
+        if fixed_disk is not None:
+            return fixed_disk
+        if disk_name is None:
+            raise StorageError("Storage disk name is missing.")
+        if request.app is None:
+            raise StorageError(f"Cannot resolve storage disk {disk_name!r} without an active App.")
+        resolved: Disk = request.app.storage.disk(disk_name)
+        _check_verifier_if_private(resolved)
+        return resolved
+
     async def _serve(request: Request) -> Response:
         try:
+            active_disk = _resolve_disk(request)
+            is_public = bool(getattr(active_disk, "public", False))
             norm = normalize_storage_path(request.path_value("path"))
             signed_filename: str | None = None
             has_query_sig = b"signature" in request.raw_query.lower()
             if not is_public or has_query_sig:
                 sig_method = "GET" if request.method == "HEAD" else request.method
-                verified = _verify_request(disk, sig_method, norm, request.raw_query)
+                verified = _verify_request(active_disk, sig_method, norm, request.raw_query)
                 signed_filename = verified.filename
             return await disk_file(
-                disk,
+                active_disk,
                 norm,
                 filename=signed_filename,
                 disposition="attachment" if signed_filename is not None else "inline",
@@ -154,9 +189,10 @@ def mount_storage_routes(
 
     async def _upload(request: Request) -> Response:
         try:
+            active_disk = _resolve_disk(request)
             norm = normalize_storage_path(request.path_value("path"))
             req_ct = request.headers.get("content-type")
-            _verify_request(disk, "PUT", norm, request.raw_query, content_type=req_ct)
+            _verify_request(active_disk, "PUT", norm, request.raw_query, content_type=req_ct)
             cl_header = request.headers.get("content-length")
             if cl_header is not None:
                 try:
@@ -164,10 +200,11 @@ def mount_storage_routes(
                         return text("Payload too large.", status=413)
                 except ValueError:
                     return text("Invalid Content-Length header.", status=400)
-            body = await request.body()
-            if len(body) > max_upload_bytes:
-                return text("Payload too large.", status=413)
-            await disk.put(norm, body, content_type=req_ct)
+            await active_disk.put_stream(
+                norm,
+                _bounded_chunks(request, max_upload_bytes),
+                content_type=req_ct,
+            )
             return no_content()
         except Exception as exc:
             return _error_response(exc)

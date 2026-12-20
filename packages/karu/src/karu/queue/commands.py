@@ -49,6 +49,15 @@ class QueueWorkCommand:
         "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty]"
     )
 
+    def with_ticks(self, c: ConsoleContext) -> bool:
+        """Long-running workers run ticks; one-shot (--once/--stop-when-empty) runs do not."""
+        return not (
+            c.options.get("once")
+            or c.options.get("stop_when_empty")
+            or has_flag(c.args, "--once")
+            or has_flag(c.args, "--stop-when-empty")
+        )
+
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:

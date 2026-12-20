@@ -101,11 +101,14 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
                 "SESSION_DRIVER is 'redis' but no Redis connection is configured "
                 "(set REDIS_URL or pass options.redis_urls)."
             )
-        key = ("redis", conn_name)
+        prefix = str(getattr(scfg, "prefix", "") or "karu_sess:")
+        key = ("redis", conn_name, prefix)
         return _record_scope_store(
             r,
             _cache_resolved(
-                app, key, lambda: RedisSessionStore(app.redis.from_(conn_name), clock=clock)
+                app,
+                key,
+                lambda: RedisSessionStore(app.redis.from_(conn_name), prefix=prefix, clock=clock),
             ),
         )
     raise ValueError(f"Unsupported SESSION_DRIVER: {driver!r}.")

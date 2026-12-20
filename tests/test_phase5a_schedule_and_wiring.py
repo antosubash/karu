@@ -31,7 +31,7 @@ from karu.schedule import (
     ScheduledTaskStarting,
 )
 from karu.task import Tick
-from karu.testing import CommandTester, TestClient
+from karu.testing import CommandTester, TestClient, run_lifespan
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,7 +286,7 @@ async def test_tick_runner_autostarts_and_stops_cleanly() -> None:
             ticks=(Tick("pulse", 0.02, pulse),),
         )
     )
-    async with app:
+    async with run_lifespan(app):
         await asyncio.wait_for(ticked.wait(), timeout=2.0)
         assert hits and all(hits)
     assert app._tick_runner is None

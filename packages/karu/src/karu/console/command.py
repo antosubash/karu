@@ -23,7 +23,11 @@ _FALSE_ANSWERS = frozenset({"n", "no", "false", "0"})
 
 @runtime_checkable
 class Command(Protocol):
-    """Contract implemented by all Karu console commands."""
+    """Contract implemented by all Karu console commands.
+
+    Optional: set ``with_ticks = True`` (or define ``with_ticks(ctx) -> bool``) on a long-running
+    command to run the app's registered ticks while it executes. One-off commands do not run ticks.
+    """
 
     name: str
     description: str

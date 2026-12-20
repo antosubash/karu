@@ -1,0 +1,71 @@
+"""App lifecycle helpers: startup hooks, HTTP-startup warnings, and explicit tick runs."""
+
+from __future__ import annotations
+
+import inspect
+import logging
+from typing import Any
+
+from karu._internal.errors import StartupError
+
+_logger = logging.getLogger("karu.runtime")
+
+__all__ = ["run_startup_hooks", "run_tick", "start_app", "warn_wildcard_proxies"]
+
+
+async def run_startup_hooks(app: Any) -> None:
+    """Run on_startup hooks in registration order inside one app UnitScope."""
+    hooks = tuple(getattr(app, "_startup_hooks", ()))
+    if not hooks:
+        return
+    async with app.scope():
+        for hook in hooks:
+            outcome = hook()
+            if inspect.isawaitable(outcome):
+                await outcome
+
+
+def warn_wildcard_proxies(app: Any) -> None:
+    """Warn once per HTTP startup (never per CLI command) about a production '*' proxy trust."""
+    proxies = getattr(app, "_proxies", None)
+    if (
+        proxies is not None
+        and proxies.trust_all
+        and str(app.config.app.env).strip().lower() == "production"
+    ):
+        _logger.warning(
+            "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
+            "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
+            "X-Forwarded-For spoofing."
+        )
+
+
+async def start_app(app: Any) -> None:
+    """Bring the app up: re-arm hooks, open the exit stack, run on_startup hooks in a scope."""
+    from contextlib import AsyncExitStack
+
+    app.stop_event.clear()
+    app._background.reopen()
+    app._shutdown_hooks_armed = True
+    app._exit_stack = AsyncExitStack()
+    await app._exit_stack.__aenter__()
+    app._started = True
+    try:
+        await run_startup_hooks(app)
+    except Exception as exc:
+        await app._shutdown()
+        if isinstance(exc, StartupError):
+            raise
+        raise StartupError([exc]) from exc
+
+
+async def run_tick(app: Any, name: str) -> None:
+    """Run the named tick once inside an app scope, propagating its exceptions (tests)."""
+    tick = next((t for t in app._ticks if t.name == name), None)
+    if tick is None:
+        known = ", ".join(sorted(t.name for t in app._ticks)) or "none"
+        raise KeyError(f"Unknown tick {name!r} (registered: {known}).")
+    async with app.scope():
+        result = tick.fn()
+        if inspect.isawaitable(result):
+            await result

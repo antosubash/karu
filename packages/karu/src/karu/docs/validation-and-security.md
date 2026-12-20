@@ -78,7 +78,7 @@ from karu.rate import Throttle
 r.post("/login", login).middleware(Throttle(max_attempts=5, decay_seconds=60.0))
 ```
 
-Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `available_in`, `for_`, `limiter`), `Limit` (`per`, `per_second`, `per_minute`, `per_hour`, `per_day`, `none`), `Quota`, `RateLimiterFn`, and `TooManyAttemptsError`. Use `app.rate_limiter.for_("api", lambda r: Limit.per_minute(60, key=r.ip))` together with `Throttle.named("api")` (or `Throttle(name="api")`) for per-`App` named rate limits; return `Limit.none()` (or `None`) to bypass throttling for a request.
+Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `available_in`, `for_`, `limiter`), `Limit` (`per`, `per_second`, `per_minute`, `per_hour`, `per_day`, `none`), `Quota`, `RateLimiterFn`, and `TooManyAttemptsError`. Use `app.rate_limiter.for_("api", lambda r: Limit.per_minute(60, key=r.ip))` together with `Throttle.named("api")` (or `Throttle(name="api")`; raises `KeyError` if unregistered) for per-`App` named rate limits; return `Limit.none()` (or `None`) to bypass throttling, or `max_attempts <= 0` (in either `Throttle(0)` or `Limit.per_*(0)`) to deny all requests with `429`.
 
 ## Password Hashing (`karu.hash`)
 

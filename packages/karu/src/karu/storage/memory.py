@@ -14,6 +14,7 @@ from karu.storage.contracts import (
     Metadata,
     SignedRequest,
     guess_content_type,
+    validate_byte_range,
 )
 from karu.storage.path_safety import filter_listed_keys, normalize_storage_path
 from karu.storage.signing import (
@@ -61,8 +62,6 @@ class MemoryDisk:
         return entry[0]
 
     async def get_range(self, path: str, start: int, end: int) -> bytes:
-        from karu.storage.contracts import validate_byte_range
-
         validate_byte_range(start, end)
         data = await self.get(path)
         return data[start:end]

@@ -103,10 +103,8 @@ async def test_storage_upload_reuses_bounded_receive_for_chunked_and_kernel_cap(
         is_secure=False,
         host="localhost",
     )
-    from karu.storage.routes import _bounded_chunks
-
     with pytest.raises(PayloadTooLargeError):
-        await anext(_bounded_chunks(req, 100).__aiter__())
+        await anext(req.stream_limited(100).__aiter__())
     assert bounded.max_bytes == 4
 
 

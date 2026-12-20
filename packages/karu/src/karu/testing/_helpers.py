@@ -36,8 +36,8 @@ def build_post_json_kwargs(data: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
             )
         if data is None:
             raw_headers = out.get("headers")
-            hdrs = dict(raw_headers) if raw_headers is not None else {}
-            if not any(k.lower() == "content-type" for k in hdrs):
+            hdrs = httpx.Headers(raw_headers) if raw_headers is not None else httpx.Headers()
+            if "content-type" not in hdrs:
                 hdrs["Content-Type"] = "application/json"
             out["content"] = b"null"
             out["headers"] = hdrs

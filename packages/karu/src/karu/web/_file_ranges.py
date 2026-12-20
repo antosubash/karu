@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import os
+import secrets
+from collections.abc import Callable, Mapping, Sequence
 
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import FileResponse
 
 from karu.web.response import Response
 
@@ -27,7 +30,31 @@ __all__ = [
     "build_range_error_headers",
     "if_range_allows_range",
     "parse_byte_ranges",
+    "prepare_multipart_byteranges",
+    "validate_media_type",
 ]
+
+
+def validate_media_type(media_type: str) -> str:
+    """Reject CR/LF/NUL and non-latin-1 characters in Content-Type values."""
+    if "\r" in media_type or "\n" in media_type or "\x00" in media_type:
+        raise ValueError("Invalid media_type header value.")
+    media_type.encode("latin-1")
+    return media_type
+
+
+def prepare_multipart_byteranges(
+    ranges: Sequence[tuple[int, int]],
+    total_size: int,
+    media_type: str,
+    file_path: os.PathLike[str] | str,
+) -> tuple[str, int, Callable[[int, int], bytes]]:
+    """Build random boundary, Content-Length, and part-header generator for 206 multipart."""
+    safe_ct = validate_media_type(media_type)
+    boundary = secrets.token_hex(12)
+    helper = FileResponse(path=file_path, media_type=safe_ct)
+    content_length, hdr_gen = helper.generate_multipart(ranges, boundary, total_size, safe_ct)
+    return boundary, content_length, hdr_gen
 
 
 def build_range_error_headers(

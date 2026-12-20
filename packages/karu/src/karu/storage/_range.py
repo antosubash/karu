@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import secrets
 from collections.abc import AsyncIterator, Mapping
 
 from starlette.datastructures import Headers
-from starlette.responses import FileResponse
 
 from karu.storage.contracts import Disk, Metadata
 from karu.web._file_ranges import (
@@ -14,12 +12,14 @@ from karu.web._file_ranges import (
     build_range_error_headers,
     if_range_allows_range,
     parse_byte_ranges,
+    prepare_multipart_byteranges,
+    validate_media_type,
 )
 from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.request import Request
 from karu.web.response import Response, stream, text
 
-__all__ = ["format_etag", "maybe_conditional_or_range"]
+__all__ = ["format_etag", "maybe_conditional_or_range", "validate_media_type"]
 
 
 def format_etag(raw: str | None) -> str | None:
@@ -32,13 +32,6 @@ def format_etag(raw: str | None) -> str | None:
     if cleaned.startswith(('"', 'W/"')):
         return cleaned
     return f'"{cleaned}"'
-
-
-def _validate_media_type(media_type: str) -> str:
-    if "\r" in media_type or "\n" in media_type or "\x00" in media_type:
-        raise ValueError("Invalid media_type header value.")
-    media_type.encode("latin-1")
-    return media_type
 
 
 async def _iter_range(
@@ -67,12 +60,11 @@ def _stream_single_range(
     start: int,
     end: int,
 ) -> Response:
+    safe_ct = validate_media_type(media_type)
     hdrs = dict(base_headers)
     hdrs["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
     hdrs["Content-Length"] = str(end - start)
-    return stream(
-        _iter_range(disk, norm, start, end), status=206, media_type=media_type, headers=hdrs
-    )
+    return stream(_iter_range(disk, norm, start, end), status=206, media_type=safe_ct, headers=hdrs)
 
 
 def _stream_multipart_ranges(
@@ -83,10 +75,7 @@ def _stream_multipart_ranges(
     base_headers: Mapping[str, str],
     ranges: list[tuple[int, int]],
 ) -> Response:
-    safe_ct = _validate_media_type(media_type)
-    boundary = secrets.token_hex(12)
-    helper = FileResponse(path=norm, media_type=safe_ct)
-    total_len, hdr_gen = helper.generate_multipart(ranges, boundary, meta.size, safe_ct)
+    boundary, total_len, hdr_gen = prepare_multipart_byteranges(ranges, meta.size, media_type, norm)
     closing = f"--{boundary}--".encode("latin-1")
     hdrs = dict(base_headers)
     hdrs["Content-Type"] = f"multipart/byteranges; boundary={boundary}"

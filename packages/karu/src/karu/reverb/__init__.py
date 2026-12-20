@@ -1,4 +1,4 @@
-"""In-process per-App WebSocket channel hub (Karu Reverb v0.1.0)."""
+"""Standalone in-process WebSocket channel hub (Karu Reverb v0.1.0)."""
 
 from __future__ import annotations
 
@@ -56,29 +56,35 @@ def _invoke_authorizer(
     sig_params = list(sig.parameters.values())
     if not sig_params:
         return fn()
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig_params):
-        has_pos = any(
-            p.kind
-            in (
-                inspect.Parameter.POSITIONAL_ONLY,
-                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                inspect.Parameter.VAR_POSITIONAL,
-            )
-            for p in sig_params
-        )
-        return fn(ws, **params) if has_pos else fn(**params)
-    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in sig_params):
-        return fn(ws, *params.values())
-    if len(sig_params) == 1:
+    pos_params = [
+        p
+        for p in sig_params
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    has_var_pos = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in sig_params)
+    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig_params)
+    kw_only_names = {p.name for p in sig_params if p.kind is inspect.Parameter.KEYWORD_ONLY}
+    if not pos_params and not has_var_pos:
+        kw_args = params if has_var_kw else {k: v for k, v in params.items() if k in kw_only_names}
+        return fn(**kw_args)
+    kw_args = {k: v for k, v in params.items() if k in kw_only_names}
+    if has_var_kw:
+        first_pos = pos_params[0].name if pos_params and not has_var_pos else None
+        extra_kw = {k: v for k, v in params.items() if k != first_pos}
+        if first_pos is not None and first_pos in params:
+            return fn(**params)
+        return fn(ws, **extra_kw)
+    if has_var_pos:
+        return fn(ws, *params.values(), **kw_args)
+    if len(pos_params) == 1 and not kw_only_names:
         return fn(ws)
-    kw_names = {
-        p.name
-        for p in sig_params[1:]
-        if p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    named_pos = {
+        p.name for p in pos_params[1:] if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     }
-    if params and set(params).issubset(kw_names):
+    accepted_kw = named_pos | kw_only_names
+    if params and set(params).issubset(accepted_kw):
         return fn(ws, **params)
-    return fn(ws, *params.values())
+    return fn(ws, *params.values(), **kw_args)
 
 
 def _normalize_excluded_ids(exclude: Any) -> set[int]:
@@ -122,16 +128,21 @@ class ChannelHub:
             return bool(outcome)
         return not channel.startswith(_RESTRICTED_PREFIXES)
 
-    def _remove_from_channel(self, channel: str, ws_id: int, expected_ws: Any = None) -> None:
+    def _is_current_subscriber(self, channel: str, ws_id: int, ws: Any) -> bool:
+        current = self._channels.get(channel)
+        return current is not None and current.get(ws_id, (None,))[0] is ws
+
+    def _remove_from_channel(self, channel: str, ws_id: int, expected_ws: Any = None) -> bool:
         subs = self._channels.get(channel)
         if subs is None:
-            return
+            return False
         entry = subs.get(ws_id)
         if entry is None or (expected_ws is not None and entry[0] is not expected_ws):
-            return
+            return False
         del subs[ws_id]
         if not subs:
             del self._channels[channel]
+        return True
 
     def subscribe(
         self,
@@ -149,7 +160,8 @@ class ChannelHub:
     def unsubscribe(self, channel: str, ws: Any) -> None:
         """Remove ``ws`` from ``channel`` and prune empty channel registries."""
         ws_id = id(ws)
-        self._remove_from_channel(channel, ws_id, expected_ws=ws)
+        if not self._remove_from_channel(channel, ws_id, expected_ws=ws):
+            return
         joined = self._ws_channels.get(ws_id)
         if joined is not None:
             joined.discard(channel)
@@ -159,11 +171,20 @@ class ChannelHub:
     def disconnect(self, ws: Any) -> None:
         """Remove ``ws`` from every channel it is currently subscribed to."""
         ws_id = id(ws)
-        joined = self._ws_channels.pop(ws_id, None)
+        joined = self._ws_channels.get(ws_id)
         if not joined:
             return
-        for channel in joined:
-            self._remove_from_channel(channel, ws_id, expected_ws=ws)
+        remaining: set[str] = set()
+        for channel in list(joined):
+            if (
+                not self._remove_from_channel(channel, ws_id, expected_ws=ws)
+                and self._channels.get(channel, {}).get(ws_id) is not None
+            ):
+                remaining.add(channel)
+        if remaining:
+            self._ws_channels[ws_id] = remaining
+        else:
+            self._ws_channels.pop(ws_id, None)
 
     async def broadcast(
         self,
@@ -179,13 +200,10 @@ class ChannelHub:
             return 0
         excluded_ids = _normalize_excluded_ids(exclude)
         payload = {"channel": channel, "event": event, "data": data}
-        dead: list[Any] = []
+        dead: list[tuple[int, Any]] = []
         sent = 0
         for ws_id, (ws, _member) in list(subs.items()):
-            if ws_id in excluded_ids:
-                continue
-            current = self._channels.get(channel)
-            if current is None or current.get(ws_id, (None,))[0] is not ws:
+            if ws_id in excluded_ids or not self._is_current_subscriber(channel, ws_id, ws):
                 continue
             try:
                 await ws.send_json(payload)
@@ -193,8 +211,7 @@ class ChannelHub:
             except Exception:
                 dead.append((ws_id, ws))
         for ws_id, ws in dead:
-            current = self._channels.get(channel)
-            if current is not None and current.get(ws_id, (None,))[0] is ws:
+            if self._is_current_subscriber(channel, ws_id, ws):
                 self.disconnect(ws)
         return sent
 

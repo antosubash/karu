@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from datetime import datetime
 from email.utils import formatdate
 from pathlib import PurePosixPath
@@ -14,7 +13,7 @@ from karu._internal.errors import (
     PayloadTooLargeError,
 )
 from karu.routing.router import Router
-from karu.storage._range import format_etag, maybe_conditional_or_range
+from karu.storage._range import format_etag, maybe_conditional_or_range, validate_media_type
 from karu.storage.contracts import (
     Disk,
     FileNotFoundOnDiskError,
@@ -78,7 +77,7 @@ async def disk_file(
     """Stream a file from ``disk`` with sandbox CSP, ``nosniff``, ETag, and range support."""
     norm = normalize_storage_path(path)
     meta = await disk.stat(norm)
-    media_type = content_type or meta.content_type
+    media_type = validate_media_type(content_type or meta.content_type)
     headers = _security_headers(
         size=meta.size,
         filename=filename,
@@ -148,10 +147,6 @@ def _check_verifier_if_private(disk: Disk) -> None:
             "(verify_signed_request). Use disk_file()/disk_download() or "
             "disk.temporary_url() instead of mount_storage_routes()."
         )
-
-
-def _bounded_chunks(request: Request, max_bytes: int) -> AsyncIterator[bytes]:
-    return request.stream_limited(max_bytes)
 
 
 def mount_storage_routes(
@@ -226,7 +221,7 @@ def mount_storage_routes(
                     return text("Invalid Content-Length header.", status=400)
             await active_disk.put_stream(
                 norm,
-                _bounded_chunks(request, max_upload_bytes),
+                request.stream_limited(max_upload_bytes),
                 content_type=req_ct,
             )
             return no_content()

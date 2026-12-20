@@ -15,19 +15,19 @@ from typing import Any, BinaryIO
 from urllib.parse import quote
 
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.responses import FileResponse
 
 from karu.cookie import Cookie
 from karu.web._file_ranges import (
+    DEFAULT_FILE_CHUNK_SIZE,
     build_range_error_headers,
     if_range_allows_range,
     parse_byte_ranges,
+    prepare_multipart_byteranges,
 )
 from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.response import Response
 
 type _ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
-_CHUNK_SIZE = 64 * 1024
 
 __all__ = ["FileSendContext", "open_regular_file", "send_opened_file"]
 
@@ -124,7 +124,7 @@ async def _stream_span(
     while pos < end:
         if disconnect_event is not None and disconnect_event.is_set():
             return True
-        chunk = await asyncio.to_thread(fh.read, min(_CHUNK_SIZE, end - pos))
+        chunk = await asyncio.to_thread(fh.read, min(DEFAULT_FILE_CHUNK_SIZE, end - pos))
         if not chunk:
             raise RuntimeError("File is shorter than expected.")
         pos += len(chunk)
@@ -227,10 +227,8 @@ async def send_opened_file(
             )
             return 206
 
-        boundary = hashlib.sha256(f"{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()[:16]
         base_ct = headers.get("content-type", "application/octet-stream")
-        helper = FileResponse(path=file_path, media_type=base_ct)
-        cl, hdr_gen = helper.generate_multipart(ranges, boundary, st.st_size, base_ct)
+        boundary, cl, hdr_gen = prepare_multipart_byteranges(ranges, st.st_size, base_ct, file_path)
         headers["content-type"] = f"multipart/byteranges; boundary={boundary}"
         headers["content-length"] = str(cl)
         await ctx.send(

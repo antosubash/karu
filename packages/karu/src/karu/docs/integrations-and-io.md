@@ -18,8 +18,8 @@ Use `mount_storage_routes()` or `disk_file(..., request=request)` / `disk_downlo
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
-- `Accept-Ranges: bytes` (when size is known) and quoted `ETag` (when metadata provides one).
-- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified`, and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_range(path, start, end)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
+- `Accept-Ranges: bytes` (when size is known), quoted `ETag` (when metadata provides one), and `Last-Modified` (when metadata provides one).
+- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_range(path, start, end)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
 - Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
 
 ### S3 Disk (`S3Disk`)

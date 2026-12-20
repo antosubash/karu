@@ -9,7 +9,7 @@ from collections.abc import Callable
 from karu._internal.errors import TooManyAttemptsError
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.base import Next
-from karu.rate.limiter import RateLimiter, _clamp_decay
+from karu.rate.limiter import RateLimiter, clamp_decay
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -33,8 +33,8 @@ class Throttle:
     ) -> None:
         if name is not None and not name.strip():
             raise ValueError("Throttle name must be a non-empty string.")
-        self._max_attempts = max(1, int(max_attempts))
-        self._decay_seconds = _clamp_decay(decay_seconds)
+        self._max_attempts = max(0, int(max_attempts))
+        self._decay_seconds = clamp_decay(decay_seconds)
         self._name = name.strip() if name is not None else None
         self._key_fn = key_fn
         self._limiter = limiter
@@ -78,7 +78,7 @@ class Throttle:
             if resolved is None or resolved.unlimited:
                 return await next(r)
             max_attempts = max(0, int(resolved.max_attempts))
-            decay_seconds = _clamp_decay(resolved.decay_seconds)
+            decay_seconds = clamp_decay(resolved.decay_seconds)
             identity = resolved.key if resolved.key else self._identity(r)
             key = f"{self._prefix}:{self._name}:{identity}"
         else:

@@ -17,6 +17,7 @@ from karu.date import now as date_now
 from karu.storage._s3_helpers import (
     build_s3_store,
     extract_s3_content_type,
+    is_range_out_of_bounds,
     s3_errors,
     s3_not_found,
 )
@@ -25,6 +26,7 @@ from karu.storage.contracts import (
     Metadata,
     SignedRequest,
     guess_content_type,
+    validate_byte_range,
 )
 from karu.storage.path_safety import (
     filter_listed_keys,
@@ -105,23 +107,26 @@ class S3Disk:
             return bytes(await result.bytes_async())
 
     async def get_range(self, path: str, start: int, end: int) -> bytes:
-        from karu.storage.contracts import validate_byte_range
-
         validate_byte_range(start, end)
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
         if end == start:
             await self.stat(norm)
             return b""
+        range_exc_cls = getattr(obstore.exceptions, "GenericError", obstore.exceptions.BaseError)
         with s3_not_found(obstore, "get_range", norm):
             try:
                 return bytes(await obstore.get_range_async(store, full, start=start, end=end))
-            except Exception as exc:
-                msg = str(exc)
-                if ("StartTooLarge" in msg or "InvalidRange" in msg or "416" in msg) and start >= (
-                    await self.stat(norm)
-                ).size:
-                    return b""
+            except range_exc_cls as exc:
+                if is_range_out_of_bounds(exc):
+                    try:
+                        size = (await self.stat(norm)).size
+                    except FileNotFoundOnDiskError:
+                        raise
+                    except Exception:
+                        raise exc from None
+                    if start >= size:
+                        return b""
                 raise
 
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:

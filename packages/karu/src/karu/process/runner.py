@@ -27,11 +27,14 @@ __all__ = ["OutputCallback", "PendingProcess", "RunningProcess"]
 type OutputCallback = Callable[[str], Any]
 
 
+SCALAR_SEQ_TYPES = (str, bytes, bytearray, memoryview)
+
+
 def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
-    if isinstance(args, (str, bytes, bytearray, memoryview)):
+    if isinstance(args, SCALAR_SEQ_TYPES):
         raise TypeError(
-            f"{method}() expects a sequence of argv strings, not a bare str/bytes; "
-            "pass [cmd] or use shell()."
+            f"{method}() expects a sequence of argv strings, not a bare "
+            "str/bytes/bytearray/memoryview; pass [cmd] or use shell()."
         )
     return tuple(args)
 

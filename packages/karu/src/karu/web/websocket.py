@@ -78,10 +78,8 @@ async def _close_quietly(
         await send({"type": "websocket.close", "code": code})
 
 
-async def _hosts_allowed(kernel: Kernel, route: Any, host: str) -> bool:
-    hostname = extract_hostname(host.strip()) if host else ""
-    mw_items = (*kernel._middleware.global_.items(), *kernel._stack_for(route))
-    return all(not (isinstance(mw, TrustHosts) and not mw.allows_host(hostname)) for mw in mw_items)
+def _check_hosts(items: Any, hostname: str) -> bool:
+    return all(not (isinstance(mw, TrustHosts) and not mw.allows_host(hostname)) for mw in items)
 
 
 async def handle_websocket(
@@ -94,12 +92,16 @@ async def handle_websocket(
     raw_scheme = str(scope.get("scheme", "ws")).lower()
     http_scheme = "https" if raw_scheme == "wss" else "http"
     headers, ip, is_secure, host = resolve_proxy_context(kernel._proxies, scope, scheme=http_scheme)
+    hostname = extract_hostname(host.strip()) if host else ""
+    if not _check_hosts(kernel._middleware.global_.items(), hostname):
+        await send({"type": "websocket.close", "code": 1008})
+        return
     path = normalize_uri(str(scope.get("path", "/")))
     match = kernel._router.match(WEBSOCKET_METHOD, path, host=host)
     if match.kind != "match" or match.route is None:
         await send({"type": "websocket.close", "code": 1000})
         return
-    if not await _hosts_allowed(kernel, match.route, host):
+    if not _check_hosts(kernel._stack_for(match.route), hostname):
         await send({"type": "websocket.close", "code": 1008})
         return
 
@@ -111,9 +113,11 @@ async def handle_websocket(
             closed = True
         await send(message)
 
+    def _is_closed() -> bool:
+        return closed or ws.application_state == WebSocketState.DISCONNECTED
+
     ws_scope = dict(scope)
     ws_scope["headers"] = headers.raw
-    ws_scope["path_params"] = dict(match.params)
     ws = KaruWebSocket(
         ws_scope,
         receive,
@@ -130,30 +134,23 @@ async def handle_websocket(
         async with enter_unit(kernel._app, reporter=reporter):
             ws_handler: Any = match.route.handler
             if timeout is not None and timeout > 0:
-                await asyncio.wait_for(ws_handler(ws), timeout=timeout)
+                cm = asyncio.timeout(timeout)
+                try:
+                    async with cm:
+                        await ws_handler(ws)
+                except TimeoutError:
+                    if not cm.expired():
+                        raise
+                    await _close_quietly(_tracked_send, _is_closed(), code=1001)
+                    return
             else:
                 await ws_handler(ws)
     except WebSocketDisconnect:
-        return
-    except TimeoutError:
-        await _close_quietly(
-            _tracked_send,
-            closed or ws.application_state == WebSocketState.DISCONNECTED,
-            code=1001,
-        )
         return
     except Exception as exc:
         if reporter is not None:
             with contextlib.suppress(Exception):
                 await reporter.report(exc, phase="websocket", path=path)
-        await _close_quietly(
-            _tracked_send,
-            closed or ws.application_state == WebSocketState.DISCONNECTED,
-            code=1011,
-        )
+        await _close_quietly(_tracked_send, _is_closed(), code=1011)
         return
-    await _close_quietly(
-        _tracked_send,
-        closed or ws.application_state == WebSocketState.DISCONNECTED,
-        code=1000,
-    )
+    await _close_quietly(_tracked_send, _is_closed(), code=1000)

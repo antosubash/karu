@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Generator
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -15,9 +16,17 @@ if TYPE_CHECKING:
 __all__ = [
     "build_s3_store",
     "extract_s3_content_type",
+    "is_range_out_of_bounds",
     "s3_errors",
     "s3_not_found",
 ]
+
+_RANGE_416_RE = re.compile(r"StartTooLarge|InvalidRange|\bstatus[:\s]+416\b|\b416\s+Range")
+
+
+def is_range_out_of_bounds(exc: BaseException) -> bool:
+    """Return True when an obstore error indicates a 416 / StartTooLarge range fault."""
+    return _RANGE_416_RE.search(str(exc)) is not None
 
 
 @contextlib.contextmanager

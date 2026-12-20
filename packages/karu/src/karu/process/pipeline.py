@@ -8,12 +8,11 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 from karu.process.result import Result
-from karu.process.runner import PendingProcess, _coerce_argv
+from karu.process.runner import SCALAR_SEQ_TYPES, PendingProcess, _coerce_argv
 
 __all__ = ["Pipe", "PipeStep", "Pool", "PoolResults", "pipe", "pool"]
 
 type CommandSpec = Sequence[str] | str
-_SCALAR_SEQ_TYPES = (str, bytes, bytearray, memoryview)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +34,7 @@ def _coerce_step(
         return spec if name is None else PipeStep(spec.command, spec.is_shell, spec.proc, name=name)
     if isinstance(spec, str):
         return PipeStep(command=spec, is_shell=True, name=name)
-    if isinstance(spec, Sequence) and not isinstance(spec, _SCALAR_SEQ_TYPES):
+    if isinstance(spec, Sequence) and not isinstance(spec, SCALAR_SEQ_TYPES):
         return PipeStep(command=tuple(spec), is_shell=False, name=name)
     raise TypeError(
         f"Expected command argv sequence, shell str, or PipeStep; got {type(spec).__name__}."
@@ -208,7 +207,7 @@ async def pipe(
         steps = list(builder.steps)
         halt_on_error = builder.stop_on_error
     elif isinstance(steps_or_builder, Sequence) and not isinstance(
-        steps_or_builder, _SCALAR_SEQ_TYPES
+        steps_or_builder, SCALAR_SEQ_TYPES
     ):
         steps = [_coerce_step(item) for item in steps_or_builder]
         halt_on_error = stop_on_error
@@ -238,9 +237,15 @@ async def pool(
     elif isinstance(tasks_or_builder, Mapping):
         entries = [_coerce_step(spec, name=key) for key, spec in tasks_or_builder.items()]
     elif isinstance(tasks_or_builder, Sequence) and not isinstance(
-        tasks_or_builder, _SCALAR_SEQ_TYPES
+        tasks_or_builder, SCALAR_SEQ_TYPES
     ):
-        entries = [_coerce_step(spec, name=idx) for idx, spec in enumerate(tasks_or_builder)]
+        entries = [
+            _coerce_step(
+                spec,
+                name=spec.name if isinstance(spec, PipeStep) and spec.name is not None else idx,
+            )
+            for idx, spec in enumerate(tasks_or_builder)
+        ]
     else:
         raise TypeError("pool() expects a mapping, sequence of steps, or builder callable.")
     if not entries:

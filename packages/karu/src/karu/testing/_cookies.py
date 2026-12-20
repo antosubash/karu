@@ -132,6 +132,21 @@ class ScopedCookieJar(CookieJar):
         super().extract_cookies(cast(Any, _FilteredCookieResponse(filtered)), request)
 
 
+_SIMPLE_COOKIE_UNSUPPORTED_FLAGS = frozenset({"partitioned"})
+
+
+def _strip_unsupported_cookie_flags(raw_header: str) -> str:
+    parts = _split_outside_quotes(raw_header, ";")
+    if len(parts) <= 1:
+        return raw_header
+    kept = [parts[0]]
+    for part in parts[1:]:
+        if "=" not in part and part.strip().lower() in _SIMPLE_COOKIE_UNSUPPORTED_FLAGS:
+            continue
+        kept.append(part)
+    return ";".join(kept)
+
+
 def parse_cookie_expiry_updates(
     raw_header: str,
     now: datetime,
@@ -143,7 +158,7 @@ def parse_cookie_expiry_updates(
     if not _set_cookie_domains_allowed(raw_header, req_host):
         return updates
     jar = SimpleCookie()
-    jar.load(raw_header)
+    jar.load(_strip_unsupported_cookie_flags(raw_header))
     def_path = default_cookie_path(request_url.path)
     for name, morsel in jar.items():
         raw_dom = morsel["domain"].strip().lower()

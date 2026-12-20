@@ -8,7 +8,7 @@ import shutil
 import stat
 from pathlib import Path
 
-from karu.storage.contracts import FileNotFoundOnDiskError, PathTraversalError
+from karu.storage.contracts import FileNotFoundOnDiskError, PathTraversalError, validate_byte_range
 
 __all__ = [
     "copy_file_safe",
@@ -33,7 +33,6 @@ def read_bytes_safe(root: Path, rel_path: str) -> bytes:
 
 def read_range_safe(root: Path, rel_path: str, start: int, end: int) -> bytes:
     """Read half-open byte range ``[start, end)`` without following any symlink hop."""
-    from karu.storage.contracts import validate_byte_range
     from karu.storage.path_safety import open_read_fd_safe
 
     validate_byte_range(start, end)

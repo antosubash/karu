@@ -93,7 +93,7 @@ karu info
 | Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `crypt`, utilities | — |
 | Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate`, `@model.dataclass`, 10 relations, `pagination`, `factory`, `seed` | `mysql` (`aiomysql`) dialect support |
 | Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | — |
-| Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR), `karu new` | Embedded `reverb` WebSockets + `inertia.live()` |
+| Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR), ASGI WebSockets + standalone `karu.reverb`, `karu new` | Multi-node distributed `reverb` + `inertia.live()` |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `schedule` | `sqs` queue driver, durable `workflow` engine |
 | Integrations | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`, `resend`) | `notification`, `sms`, `slack`, external `search`, `feature` flags, full `tracing` |
 | Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 6 fakes, `karu.testing.contracts` | — |

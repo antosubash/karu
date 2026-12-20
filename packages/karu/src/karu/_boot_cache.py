@@ -21,19 +21,20 @@ def _resolve_cache_dir(app: Any) -> Path:
     return resolve_app_dir(app, raw_dir or "storage/cache", fallback_cwd=True)
 
 
+def _cache_stores_type_error(raw: Any) -> TypeError:
+    return TypeError(
+        f"Options.cache_stores must be a Mapping, callable, or None, got {type(raw).__name__}."
+    )
+
+
 def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
-    """Validate CACHE_DRIVER against supported drivers when cache_stores is unset."""
+    """Validate Options.cache_stores type and CACHE_DRIVER against supported drivers."""
     raw_stores = opts.cache_stores
     if raw_stores is not None:
         if callable(raw_stores):
             return
         if not isinstance(raw_stores, Mapping):
-            errors.append(
-                TypeError(
-                    "Options.cache_stores must be a Mapping, callable, or None, "
-                    f"got {type(raw_stores).__name__}."
-                )
-            )
+            errors.append(_cache_stores_type_error(raw_stores))
             return
         if raw_stores:
             return
@@ -108,6 +109,9 @@ def _call_store_factory(factory: Any, app: Any) -> Any:
         return factory(app)
     if not params:
         return factory()
+    kw_only_names = {p.name for p in params if p.kind is inspect.Parameter.KEYWORD_ONLY}
+    if "app" in kw_only_names:
+        return factory(app=app)
     positional = [
         p
         for p in params
@@ -120,12 +124,7 @@ def _call_store_factory(factory: Any, app: Any) -> Any:
     ]
     if positional:
         return factory(app)
-    kw_only = [p for p in params if p.kind is inspect.Parameter.KEYWORD_ONLY]
-    if any(p.name == "app" for p in kw_only):
-        return factory(app=app)
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
-        return factory()
-    return factory(app)
+    return factory()
 
 
 def _resolve_cache_stores(app: Any) -> dict[str, Any] | None:
@@ -141,9 +140,7 @@ def _resolve_cache_stores(app: Any) -> dict[str, Any] | None:
             )
         return dict(resolved) if resolved else None
     if not isinstance(raw, Mapping):
-        raise TypeError(
-            f"Options.cache_stores must be a Mapping, callable, or None, got {type(raw).__name__}."
-        )
+        raise _cache_stores_type_error(raw)
     return dict(raw) if raw else None
 
 

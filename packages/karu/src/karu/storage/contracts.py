@@ -125,7 +125,9 @@ class Disk(Protocol):
         expires_in: timedelta,
         *,
         filename: str | None = None,
-    ) -> SignedRequest: ...
+    ) -> SignedRequest:
+        """Return a signed GET request. ``S3Disk`` ignores ``filename`` via ``obstore.sign``."""
+        ...
 
     def temporary_upload_url(
         self,

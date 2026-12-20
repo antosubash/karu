@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -36,6 +36,7 @@ async def execute_envelope(
     connection: str = "default",
     rethrow: bool = False,
     executor: ThreadPoolExecutor | None = None,
+    on_outcome: Callable[[str], None] | None = None,
 ) -> Any:
     """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
     try:
@@ -50,6 +51,8 @@ async def execute_envelope(
             connection=connection,
             rethrow=rethrow,
         )
+        if on_outcome is not None:
+            on_outcome("failed")
         return None
 
     if envelope.batch_id is not None:
@@ -59,6 +62,8 @@ async def execute_envelope(
                 await driver.ack(receipt_id)
             await manager.release_unique_lock(envelope)
             await manager.batches.record_success(envelope.batch_id)
+            if on_outcome is not None:
+                on_outcome("succeeded")
             return None
 
     await manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
@@ -82,6 +87,8 @@ async def execute_envelope(
         else:
             await manager.release_unique_lock(envelope)
         await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=rel))
+        if on_outcome is not None:
+            on_outcome("released")
         return None
     except BaseException as exc:
         if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
@@ -93,11 +100,15 @@ async def execute_envelope(
         )
         if can_retry and envelope.attempts < envelope.max_tries:
             await driver.release(receipt_id, envelope, delay=backoff_delay(envelope))
+            outcome = "released"
         else:
             await fail_job(
                 manager, envelope, err, driver=driver, receipt_id=receipt_id, connection=connection
             )
+            outcome = "failed"
         await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
+        if on_outcome is not None:
+            on_outcome(outcome)
         if rethrow:
             raise err from exc
         return None
@@ -109,6 +120,8 @@ async def execute_envelope(
     if envelope.batch_id is not None:
         await manager.batches.record_success(envelope.batch_id)
     await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=None))
+    if on_outcome is not None:
+        on_outcome("succeeded")
     return result
 
 
@@ -141,6 +154,17 @@ class Worker:
         self._min_sleep = max(0.001, float(min_sleep))
         self._max_sleep = max(self._min_sleep, float(max_sleep))
         self._stop_event = stop_event if stop_event is not None else asyncio.Event()
+        self.succeeded_count: int = 0
+        self.failed_count: int = 0
+        self.released_count: int = 0
+
+    def _record_outcome(self, outcome: str) -> None:
+        if outcome == "failed":
+            self.failed_count += 1
+        elif outcome == "released":
+            self.released_count += 1
+        else:
+            self.succeeded_count += 1
 
     @property
     def stop_event(self) -> asyncio.Event:
@@ -170,10 +194,12 @@ class Worker:
             connection=self._connection,
             rethrow=False,
             executor=executor,
+            on_outcome=self._record_outcome,
         )
 
     async def run(self) -> int:
         driver = self._manager.use(self._connection)
+        self.succeeded_count, self.failed_count, self.released_count = 0, 0, 0
         processed, claimed = 0, 0
         sleep_delay = self._min_sleep
         in_flight: set[asyncio.Task[None]] = set()

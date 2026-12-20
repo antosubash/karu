@@ -38,13 +38,13 @@ data = await validate_request(r, CreateUser, field("email", Unique("users", "ema
 
 ## Sessions, CSRF & Encrypted Cookies (`karu.session`)
 
-Wire `StartSession(store)` explicitly on your `web` stack middleware (for example constructing `CookieSessionStore(encrypter)` or passing `options.session_store`). `SESSION_DRIVER` is parsed into config, not auto-wired. Typical order:
+Wire `StartSession()` on your `web` stack middleware. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Typical order:
 
 ```python
-(EncryptCookies(), StartSession(store), InertiaMiddleware(render_errors=True), ValidateCSRFToken())
+(EncryptCookies(), StartSession(), InertiaMiddleware(render_errors=True), ValidateCSRFToken())
 ```
 
-- Session helpers: `Session`, `current_session`, `generate_session_id`, `is_valid_session_id`.
+- Session helpers: `Session` (`session.get(key)`, `session.token()`), `current_session`, `generate_session_id`, `is_valid_session_id`.
 - Stores: `CookieSessionStore(encrypter)` (default convention), `DatabaseSessionStore` (`create_sessions_table`), `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore`.
 - CSRF mismatches fail closed with HTTP `403` and `X-CSRF-Error: token-mismatch` (`CSRFTokenMismatchError`).
 - Respect `MAX_COOKIE_HEADER_BYTES` (4096B) and `SESSION_SECURE_COOKIE` (defaults to `True`).
@@ -68,6 +68,8 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 ## Auth, Policies & OAuth2 (`karu.auth`, `karu.auth.social`)
 
 - Guards & middleware: `SessionGuard`, `ViaGuard`, `via(...)`, `Users`, `ModelUsers`, `Authenticatable`, `MustVerifyEmail`, `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
+- **`Authenticatable.remember_token()` collision:** Because `remember_token` is a method on `Authenticatable`, name the dataclass field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None` and expose `def remember_token(self) -> str | None: return self.remember_token_hash`.
+- **`Authenticate` JSON vs HTML:** `TestClient` sends `Accept: */*` by default (returning `401` JSON); pass `headers={"Accept": "text/html"}` when asserting redirects to `/login`.
 - Current actor helpers: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `check_ability()`, `authorize()`, `allows()`, `denies()`.
 - Password reset & verification: `PasswordBroker`, `create_password_reset_tokens_table`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.

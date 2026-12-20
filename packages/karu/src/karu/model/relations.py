@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -17,6 +18,8 @@ from karu.model._rel_resolve import (
     resolve_relation,
     singularize,
 )
+
+type RelationTarget = type[Any] | str | Callable[[], type[Any]]
 
 __all__ = [
     "BelongsTo",
@@ -44,7 +47,7 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class BelongsTo:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     foreign_key: str | None = None
     owner_key: str | None = None
     __karu_relation__: ClassVar[bool] = True
@@ -52,7 +55,7 @@ class BelongsTo:
 
 @dataclass(frozen=True, slots=True)
 class HasOne:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     foreign_key: str | None = None
     local_key: str | None = None
     __karu_relation__: ClassVar[bool] = True
@@ -60,7 +63,7 @@ class HasOne:
 
 @dataclass(frozen=True, slots=True)
 class HasMany:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     foreign_key: str | None = None
     local_key: str | None = None
     __karu_relation__: ClassVar[bool] = True
@@ -68,7 +71,7 @@ class HasMany:
 
 @dataclass(frozen=True, slots=True)
 class BelongsToMany:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     table: str | None = None
     foreign_pivot_key: str | None = None
     related_pivot_key: str | None = None
@@ -81,7 +84,7 @@ class BelongsToMany:
 
 @dataclass(frozen=True, slots=True)
 class HasOneOfMany:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     foreign_key: str | None = None
     local_key: str | None = None
     order_by: str = "id"
@@ -121,7 +124,7 @@ class MorphTo:
 
 @dataclass(frozen=True, slots=True)
 class MorphMany:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     morph_name: str = ""
     type_column: str | None = None
     id_column: str | None = None
@@ -131,7 +134,7 @@ class MorphMany:
 
 @dataclass(frozen=True, slots=True)
 class MorphToMany:
-    target: type[Any] | None = None
+    target: RelationTarget | None = None
     morph_name: str = ""
     table: str = ""
     foreign_pivot_key: str | None = None

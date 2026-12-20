@@ -17,7 +17,7 @@ Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir
 
 - Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
 - Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`).
-- Transactions: `async with db.transaction() as tx:` (nested calls use savepoints). Sticky replica routing pins subsequent reads after writes to the primary; call `.use_writer()` or `db.writer()` to force primary explicitly.
+- Transactions: `async with db.transaction() as tx:` (nested calls use savepoints). Sticky replica routing pins subsequent reads after writes to the primary; call `.use_writer()` or `karu.db.writer()` to force primary explicitly.
 - Raw SQL must pass bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions.
 
 ## `karu.schema` and Forward-Only `karu.migrate`
@@ -68,7 +68,21 @@ Models are plain dataclasses decorated with `@model.dataclass(table="...")` (opt
 9. `MorphMany`
 10. `MorphToMany`
 
-Register polymorphic aliases via `Options(morphs={"post": Post, "video": Video})` or `registrar.morphs(...)`. Load relations explicitly with `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, and `resolve_relation`. Manage M2M links with `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, and `update_join_row`.
+Register polymorphic aliases via `Options(morphs={"post": Post, "video": Video})` or `registrar.morphs(...)`. Declare relations as `Annotated[...]` dataclass fields (never `ClassVar[Rel]`), with `from __future__ import annotations` for forward/self references (or `target="Page"` / `target=lambda: Page`):
+
+```python
+parent: Annotated[Page | None, model.BelongsTo(foreign_key="parent_id")] = field(
+    default=None, init=False, repr=False
+)
+children: Annotated[list[Page], model.HasMany(foreign_key="parent_id")] = field(
+    default_factory=list, init=False, repr=False
+)
+tags: Annotated[list[Tag], model.BelongsToMany(table="page_tag")] = field(
+    default_factory=list, init=False, repr=False
+)
+```
+
+Load relations explicitly with `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, and `resolve_relation`. Manage M2M links with `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, and `update_join_row`.
 
 ## Pagination, Factories, Seeders & `RefreshDatabase`
 

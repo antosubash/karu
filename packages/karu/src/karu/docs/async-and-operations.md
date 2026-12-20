@@ -41,6 +41,8 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
+Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`).
+
 Drivers exported by `karu.queue`:
 
 - `SyncDriver` (default; `QUEUE_DRIVER=sync`)
@@ -84,7 +86,7 @@ def define_schedule(s: Schedule) -> None:
     s.call(cleanup).every_five_minutes().weekdays().between("09:00", "17:00")
 ```
 
-`ScheduledTask` timing & guard methods: `cron(expr)`, `every_minute`, `every_five_minutes`, `every_ten_minutes`, `every_fifteen_minutes`, `every_thirty_minutes`, `hourly`, `hourly_at(minute)`, `daily`, `daily_at(time_str)`, `weekly`, `weekly_on(day, time_str="00:00")`, `monthly`, `weekdays`, `weekends`, `between(start, end)`, `when(pred)`, `skip(pred)`, `without_overlapping(expires_after=3600.0)`, `on_one_server()`, `name(label)`, `description(text)` (read via `task.description_text`). Inspect registered entries via `schedule.tasks`.
+`ScheduledTask` timing & guard methods: `cron(expr)`, `every_minute`, `every_five_minutes`, `every_ten_minutes`, `every_fifteen_minutes`, `every_thirty_minutes`, `hourly`, `hourly_at(minute)`, `daily`, `daily_at(time_str)`, `weekly`, `weekly_on(day, time_str="00:00")`, `monthly`, `weekdays`, `weekends`, `between(start, end)`, `when(pred)`, `skip(pred)`, `without_overlapping(expires_after=3600.0)`, `on_one_server()`, `name(label)`, `description(text)`. Inspect registered entries via `schedule.tasks`; each `ScheduledTask` exposes `target`, `expr`, and `description_text` (not `label` or `expression`).
 
 Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`.
 

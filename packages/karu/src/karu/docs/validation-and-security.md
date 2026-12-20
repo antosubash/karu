@@ -44,7 +44,9 @@ Exports:
 - Stores: `SessionStore`, `CookieSessionStore`, `DatabaseSessionStore`, `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore` (also in `karu.redis`).
 - Schema & errors: `create_sessions_table`, `CSRFTokenMismatchError`, `SessionTooLargeError`, `MAX_COOKIE_HEADER_BYTES`.
 
-Wire `StartSession(store)` explicitly on your `web` middleware stack (for example constructing `CookieSessionStore(encrypter)` or passing `options.session_store`). `SESSION_DRIVER` is parsed into `Config.session`, not auto-wired by `App`. Additional cookie/session settings are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH`.
+Wire `StartSession()` on your `web` middleware stack. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Additional cookie/session settings are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH`.
+
+On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
 
@@ -91,6 +93,10 @@ Guards and helpers:
 - Password reset: `PasswordBroker`, `create_password_reset_tokens_table`, `hash_reset_token`.
 - Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
 - Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
+
+> **`Authenticatable.remember_token()` vs dataclass column name:** Because `Authenticatable` defines a method named `remember_token(self) -> str | None`, a `@model.dataclass` `User` cannot also declare a field named `remember_token`. Name the field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None`, pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
+>
+> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `r.expects_json()` is true (including requests with `Accept: */*`, the `httpx` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
 
 ## Social OAuth2 (`karu.auth.social`)
 

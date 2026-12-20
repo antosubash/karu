@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.scope import current_app, require_app
 from karu.queue.chains import (
     Batch,
     BatchRepository,
@@ -112,10 +113,12 @@ __all__ = [
     "WithoutOverlapping",
     "Worker",
     "create_queue_tables",
+    "current_app",
     "escape_redis_glob",
     "execute_envelope",
     "job",
     "job_name_of",
     "job_options_of",
+    "require_app",
     "validate_unique_for",
 ]

@@ -109,7 +109,10 @@ class QueueWorkCommand:
         finally:
             for sig in installed:
                 loop.remove_signal_handler(sig)
-        c.info(f"Processed {processed} job(s).")
+        if worker.failed_count:
+            c.warning(f"Processed {worker.succeeded_count} job(s), {worker.failed_count} failed.")
+        else:
+            c.info(f"Processed {processed} job(s).")
         return 0
 
 

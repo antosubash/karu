@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from app.handlers import welcome
 from karu.config import Config
 from karu.inertia import InertiaMiddleware
 from karu.routing import Router
+
+from app.handlers import welcome
 
 
 def web(router: Router, cfg: Config) -> None:

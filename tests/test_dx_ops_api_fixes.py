@@ -289,7 +289,8 @@ async def test_api006_and_api011_queue_failed_and_stop_when_empty() -> None:
     )
     assert await QueueWorkCommand().handle(work_ctx) == 0
     assert seen == [1, 2]
-    assert "Processed 3 job(s)." in work_buf.getvalue()
+    assert "WARN" in work_buf.getvalue()
+    assert "Processed 2 job(s), 1 failed." in work_buf.getvalue()
     assert await drv.size("default") == 0
 
     # Table output includes UUID, Job name, exception summary, and timestamp.

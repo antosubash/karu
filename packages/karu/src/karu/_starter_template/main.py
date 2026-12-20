@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import karu
+
 from app.bootstrap import create_options
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ Use `mount_storage_routes()` or `disk_file()` / `disk_download()` to serve files
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
-- Sanitized `Content-Disposition` via `safe_content_disposition()` (when a `filename` is supplied).
+- Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
 
 ### S3 Disk (`S3Disk`)
 
@@ -40,6 +40,8 @@ s3 = S3Disk(
 ```
 
 `S3Disk` imports `obstore` lazily so bare installs never require it.
+
+> **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
 
 ### Signed Requests & Helpers
 

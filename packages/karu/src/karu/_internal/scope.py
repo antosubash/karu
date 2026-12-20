@@ -26,6 +26,7 @@ __all__ = [
     "after_commit",
     "bind_tx",
     "create_background_context",
+    "current_app",
     "current_tx",
     "current_unit",
     "drop_cow_attrs",
@@ -108,6 +109,11 @@ def require_unit(fn_name: str) -> UnitScope:
             "job, background task, or `async with app.scope():` / `async with client.scope():`."
         )
     return unit
+
+
+def current_app() -> Any | None:
+    unit = _unit_scope.get()
+    return unit.app if unit is not None else None
 
 
 def require_app(fn_name: str) -> Any:

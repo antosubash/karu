@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import warnings
 from collections.abc import AsyncIterable, AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -187,14 +188,22 @@ class S3Disk:
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
         try:
-            meta = await obstore.head_async(store, full)
+            res = await obstore.get_async(store, full, options={"head": True})
         except FileNotFoundError as exc:
             raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+        meta = res.meta
+        ct: str | None = None
+        attrs = getattr(res, "attributes", None)
+        if isinstance(attrs, dict):
+            for key, val in attrs.items():
+                if str(key).lower() == "content-type" and val:
+                    ct = str(val).strip()
+                    break
         return Metadata(
             path=norm,
             size=int(meta["size"]),
             last_modified=meta["last_modified"],
-            content_type=guess_content_type(norm),
+            content_type=ct or guess_content_type(norm),
             etag=meta.get("e_tag"),
         )
 
@@ -233,7 +242,14 @@ class S3Disk:
         *,
         filename: str | None = None,
     ) -> SignedRequest:
-        del filename  # S3 presigned URLs do not inject response headers via obstore.sign.
+        """Sign a GET URL; warns on ``filename`` (unsupported by ``obstore.sign``)."""
+        if filename is not None:
+            warnings.warn(
+                "S3Disk.temporary_url() ignores filename= because obstore.sign() does not support "
+                "response-content-disposition overrides; use karu.storage.disk_download() instead.",
+                UserWarning,
+                stacklevel=2,
+            )
         obstore, store = self._ensure_store()
         _, full = self._full_key(path)
         signed_url = obstore.sign(store, "GET", full, expires_in)

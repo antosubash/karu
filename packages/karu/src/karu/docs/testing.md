@@ -27,7 +27,7 @@ async def test_health() -> None:
 
 - HTTP: `request`, `get`, `post`, `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)`.
 - Lifecycle & time: `travel(delta_or_dt)`, `freeze_time(dt=None)`, `wait_background(timeout=None)`, `scope(with_finish=True)`, `get_route(name, *params, **named)`.
-- DB & CLI: `refresh_database(seed=False, statement_savepoints=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester` producing `CommandResult`).
+- DB & CLI: `refresh_database(seed=False, statement_savepoints=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `lottery(sequence)`.
 
 `TestResponse` assertions:
@@ -36,7 +36,9 @@ async def test_health() -> None:
 - Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json`, `assert_json_path`, `assert_json_count`.
 - Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors`, `assert_session_has`, **`assert_inertia(component=None)`**.
 
-> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`.
+> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`).
+>
+> **HTML redirects with `TestClient`:** `httpx` sends `Accept: */*` by default, so `Authenticate` returns `401` JSON unless you pass `headers={"Accept": "text/html"}` when asserting browser redirects to `/login`.
 
 ## `RefreshDatabase`
 
@@ -55,7 +57,7 @@ Use `async with client.refresh_database(seed=False, statement_savepoints=True):`
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, and `fake_mail()` are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` and `fake_image`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, and `fake_mail()` are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

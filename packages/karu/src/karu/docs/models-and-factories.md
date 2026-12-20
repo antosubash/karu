@@ -76,6 +76,36 @@ Karu exports all 10 relationship descriptors in `karu.model`:
 
 Register polymorphic type aliases on `Options(morphs={"post": Post, "video": Video})` or via `registrar.morphs(...)`.
 
+Declare relationships as `Annotated[...]` dataclass fields (never `ClassVar[Rel]` or bare class attributes, which raise `TypeError` at decoration time). Forward references and self-referential models work with `from __future__ import annotations`; you may also pass `target="Page"` or `target=lambda: Page` explicitly:
+
+```python
+from __future__ import annotations
+
+from dataclasses import field
+from typing import Annotated
+
+from karu import model
+
+
+@model.dataclass(table="pages")
+class Page(model.Model):
+    id: Annotated[int | None, model.pk()] = None
+    workspace_id: int
+    parent_id: int | None = None
+    workspace: Annotated[Workspace | None, model.BelongsTo(foreign_key="workspace_id")] = field(
+        default=None, init=False, repr=False
+    )
+    parent: Annotated[Page | None, model.BelongsTo(foreign_key="parent_id")] = field(
+        default=None, init=False, repr=False
+    )
+    children: Annotated[list[Page], model.HasMany(foreign_key="parent_id")] = field(
+        default_factory=list, init=False, repr=False
+    )
+    tags: Annotated[list[Tag], model.BelongsToMany(table="page_tag")] = field(
+        default_factory=list, init=False, repr=False
+    )
+```
+
 Eager loading and relation helpers:
 
 - Load: `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, `resolve_relation`.

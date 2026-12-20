@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app import routes
 from karu import Options, Routes
 from karu.config import Env
+
+from app import routes
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 

@@ -17,6 +17,7 @@ from karu import (
     web,
 )
 from karu._internal.errors import ScopeError, ShutdownError, StartupError
+from karu._internal.scope import current_app, require_app
 from karu.app import App, services_of
 from karu.background import background
 from karu.finish import on_finish, on_finish_for
@@ -41,6 +42,7 @@ __all__ = [
     "console",
     "cookie",
     "crypt",
+    "current_app",
     "date",
     "log",
     "middleware",
@@ -48,6 +50,7 @@ __all__ = [
     "on_finish_for",
     "once",
     "once_for",
+    "require_app",
     "routing",
     "run",
     "services_of",

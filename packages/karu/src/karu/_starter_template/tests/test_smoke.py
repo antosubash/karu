@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from app.bootstrap import create_options
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient
+
+from app.bootstrap import create_options
 
 
 def _testing_options():

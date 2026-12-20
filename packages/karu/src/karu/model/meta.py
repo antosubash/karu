@@ -14,6 +14,7 @@ from karu.model._columns import (
 )
 from karu.model._columns import (
     Column,
+    check_misplaced_relations,
     contains_wrapper,
     created_at_col,
     encrypted,
@@ -222,6 +223,7 @@ def _build_spec(cls: type[Any], table: str | None) -> ModelSpec:
         if col_meta.deleted_at or (deleted_f is None and name == "deleted_at"):
             deleted_f = name
 
+    check_misplaced_relations(cls, hints, rels)
     if pk_f is None:
         if "id" in f2c:
             pk_f = "id"

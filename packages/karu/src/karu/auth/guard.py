@@ -167,10 +167,12 @@ class SessionGuard[U]:
         self, r: Request | None, email: str, password: str, hasher: Hasher
     ) -> U | None:
         candidate = await self._users.find_by_email(email)
-        if candidate is None or not isinstance(candidate, Authenticatable):
+        if candidate is None:
             await hasher.dummy_check()
             await self._dispatch(r, LoginFailed(email=email, user=None))
             return None
+        if not isinstance(candidate, Authenticatable):
+            raise TypeError(f"User {type(candidate).__name__} must implement Authenticatable.")
         if not await hasher.check(password, candidate.auth_password()):
             await self._dispatch(r, LoginFailed(email=email, user=candidate))
             return None

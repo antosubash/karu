@@ -20,7 +20,7 @@ Response builders exported by `karu.web`:
 
 Error helpers:
 
-- `abort(status, detail=None)` / `abortf(status, fmt, *args)` / `fail(exc)`
+- `abort(status, detail=None)` / `abortf(status, fmt, *args)` / `fail(exc)` — **`abort()` returns a `Response` rather than raising**, so always write `return abort(422, "...")` (calling `abort(...)` without `return` silently continues handler execution).
 - `Errors` and `render_error` customize error rendering.
 
 Per-route body/upload limits use `Limits`:

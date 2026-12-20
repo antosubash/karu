@@ -61,6 +61,8 @@ async def dashboard(r: Request) -> Response:
     return await render("Dashboard", {"stats": defer(lambda: load_stats())}, r=r)
 ```
 
+`render(component, props, *, r=None)` takes `r` as a keyword argument (not the first positional argument).
+
 Key exports in `karu.inertia`:
 
 - Core: `InertiaManager`, `InertiaMiddleware`, `Page`, `render`, `render_page`, `resolve_page_dict`, `location`, `validate_inertia_location`.

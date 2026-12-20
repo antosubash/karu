@@ -13,17 +13,24 @@ API_TEMPLATE_FILES: dict[str, str] = {
         'requires-python = ">=3.12"\n'
         'dependencies = ["karu[sqlite]"]\n'
         "\n"
+        "[dependency-groups]\n"
+        'dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]\n'
+        "\n"
         "[tool.uv]\n"
         "package = false\n"
         "\n"
         "[tool.pytest.ini_options]\n"
         'asyncio_mode = "auto"\n'
+        'asyncio_default_fixture_loop_scope = "function"\n'
         'testpaths = ["tests"]\n'
         'pythonpath = ["."]\n'
         "\n"
         "[tool.ruff]\n"
         "line-length = 100\n"
         'target-version = "py312"\n'
+        "\n"
+        "[tool.ruff.lint.isort]\n"
+        'known-first-party = ["app"]\n'
     ),
     ".env.example": (
         "APP_NAME={{app_name}}\n"
@@ -62,7 +69,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "main.py": (
         '"""CLI entrypoint for the {{app_name}} headless Karu API."""\n\n'
         "from __future__ import annotations\n\n"
-        "import karu\n"
+        "import karu\n\n"
         "from app.bootstrap import create_options\n\n"
         'if __name__ == "__main__":\n'
         "    raise SystemExit(karu.run(create_options()))\n"
@@ -71,7 +78,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} headless JSON API."""\n\n'
         "from __future__ import annotations\n\n"
-        "from karu import Options, Routes\n"
+        "from karu import Options, Routes\n\n"
         "from app.routes import register_api\n\n"
         "__all__ = ['create_options']\n\n\n"
         "def create_options() -> Options:\n"

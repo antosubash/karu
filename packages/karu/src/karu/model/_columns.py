@@ -9,13 +9,14 @@ import sys
 import types
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, cast, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, ClassVar, cast, get_args, get_origin, get_type_hints
 
 from karu.str.case import snake
 
 __all__ = [
     "MODEL_INTERNAL_SLOTS",
     "Column",
+    "check_misplaced_relations",
     "contains_wrapper",
     "created_at_col",
     "encrypted",
@@ -25,6 +26,7 @@ __all__ = [
     "json_col",
     "merge_column_meta",
     "pk",
+    "resolve_relation_target",
     "resolve_type_hints",
     "soft_delete_col",
     "supports_internal_slot",
@@ -203,13 +205,14 @@ def _eval_annotation_fallback(ann: str, globalns: dict[str, Any]) -> Any:
 def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
     """Resolve class type hints with extras, tolerating forward-referenced relation types."""
     try:
-        return get_type_hints(cls, include_extras=True)
+        # Pass localns so CPython does not swap base_globals/base_locals (breaks lambda targets).
+        return get_type_hints(cls, localns={}, include_extras=True)
     except NameError:
         pass
     hints: dict[str, Any] = {}
     for base in reversed(cls.__mro__):
         base_mod = sys.modules.get(getattr(base, "__module__", ""))
-        globalns = dict(vars(base_mod)) if base_mod is not None else {}
+        globalns = vars(base_mod) if base_mod is not None else {}
         anns = inspect.get_annotations(base)
         for name, ann in anns.items():
             if not isinstance(ann, str):
@@ -217,3 +220,80 @@ def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
                 continue
             hints[name] = _eval_annotation_fallback(ann, globalns)
     return hints
+
+
+def check_misplaced_relations(
+    cls: type[Any], hints: dict[str, Any], rel_names: set[str] | dict[str, Any]
+) -> None:
+    """Raise a clear TypeError when a relation descriptor is declared outside a dataclass field."""
+    hint_msg = (
+        "is ignored. Declare it as a dataclass field instead: "
+        "`{name}: Annotated[Target, {rt}(...)] = field(default=..., init=False, repr=False)`."
+    )
+    for name, val in cls.__dict__.items():
+        if name.startswith(("__", "_karu_")) or name in rel_names:
+            continue
+        if getattr(val, "__karu_relation__", False):
+            rt = type(val).__name__
+            raise TypeError(
+                f"Model {cls.__qualname__}.{name} declares {rt} as a class attribute, which "
+                + hint_msg.format(name=name, rt=rt)
+            )
+    for name, hint in hints.items():
+        if name.startswith("_karu_") or name in rel_names:
+            continue
+        if get_origin(hint) is ClassVar:
+            inner = get_args(hint)[0] if get_args(hint) else Any
+            _, extra = unwrap_annotated(inner)
+            _, rel_meta = merge_column_meta(extra)
+            if rel_meta is not None:
+                rt = type(rel_meta).__name__
+                raise TypeError(
+                    f"Model {cls.__qualname__}.{name} wraps {rt} in ClassVar[...], which "
+                    + hint_msg.format(name=name, rt=rt)
+                )
+
+
+def _extract_target_type(tp: Any) -> type[Any] | None:
+    if get_origin(tp) in (types.UnionType, typing.Union):
+        non_none = [a for a in get_args(tp) if a is not type(None)]
+        tp = non_none[0] if len(non_none) == 1 else tp
+    if get_origin(tp) in (list, tuple, set, typing.Sequence) or (
+        (origin := get_origin(tp)) is not None and origin.__name__ == "Sequence"
+    ):
+        args = get_args(tp)
+        if args:
+            return _extract_target_type(args[0])
+        return None
+    if isinstance(tp, type) and tp is not Any:
+        return tp
+    return None
+
+
+def resolve_relation_target(owner_cls: type[Any], rel_name: str) -> type[Any] | None:
+    """Lazily re-evaluate a model's relation annotation to resolve forward/self references."""
+    localns: dict[str, Any] = {owner_cls.__name__: owner_cls}
+    try:
+        hints = get_type_hints(owner_cls, localns=localns, include_extras=True)
+    except NameError:
+        hints = {}
+    if rel_name in hints:
+        base_type, _ = unwrap_annotated(hints[rel_name])
+        if (found := _extract_target_type(base_type)) is not None:
+            return found
+    for base in owner_cls.__mro__:
+        anns = inspect.get_annotations(base)
+        if rel_name not in anns:
+            continue
+        ann = anns[rel_name]
+        if isinstance(ann, str):
+            base_mod = sys.modules.get(getattr(base, "__module__", ""))
+            globalns = dict(vars(base_mod)) if base_mod is not None else {}
+            globalns.setdefault(owner_cls.__name__, owner_cls)
+            try:
+                ann = eval(ann, globalns, localns)  # noqa: S307
+            except NameError:
+                return None
+        base_type, _ = unwrap_annotated(ann)
+        return _extract_target_type(base_type)
+    return None

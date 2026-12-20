@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import types
 import typing
 from collections.abc import Mapping, Sequence
@@ -9,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, get_args, get_origin
 
 from karu._internal.scope import current_unit
+from karu.model._columns import resolve_relation_target
 from karu.model.meta import model_spec
 from karu.str.case import snake
 
@@ -69,18 +71,36 @@ def _strip_optional(tp: Any) -> Any:
     return tp
 
 
+def _resolve_explicit_target(owner_cls: type[Any], explicit: Any) -> type[Any]:
+    if isinstance(explicit, type):
+        return explicit
+    if isinstance(explicit, str):
+        if explicit == owner_cls.__name__:
+            return owner_cls
+        mod = sys.modules.get(getattr(owner_cls, "__module__", ""))
+        found = getattr(mod, explicit, None) if mod is not None else None
+        if isinstance(found, type):
+            return found
+        raise ValueError(f"Cannot resolve target {explicit!r} for {owner_cls.__name__}.")
+    if callable(explicit):
+        resolved = explicit()
+        if isinstance(resolved, type):
+            return resolved
+    raise TypeError(f"Invalid target {explicit!r} on {owner_cls.__name__}.")
+
+
 def _infer_target_class(owner_cls: type[Any], rel_name: str, desc: Any) -> type[Any]:
     explicit = getattr(desc, "target", None)
     if explicit is not None:
-        return explicit
+        return _resolve_explicit_target(owner_cls, explicit)
     spec = model_spec(owner_cls)
     raw = _strip_optional(spec.field_types.get(rel_name))
-    if get_origin(raw) in (list, tuple, set, Sequence):
-        args = get_args(raw)
-        if args and isinstance(candidate := _strip_optional(args[0]), type):
-            return candidate
-    if isinstance(raw, type):
-        return raw
+    seq_args = get_args(raw) if get_origin(raw) in (list, tuple, set, Sequence) else ()
+    candidate = _strip_optional(seq_args[0]) if seq_args else raw
+    if isinstance(candidate, type) and candidate is not Any:
+        return candidate
+    if (lazy := resolve_relation_target(owner_cls, rel_name)) is not None:
+        return lazy
     raise ValueError(
         f"Cannot infer target model for {owner_cls.__name__}.{rel_name}; "
         "pass target= explicitly or annotate the field with the model type."

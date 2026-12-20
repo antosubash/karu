@@ -69,6 +69,10 @@ class DB:
         self._listeners: list[QueryListener] = list(listeners)
         self._observers: list[TransactionObserver] = list(observers)
         self._karu_migrated: bool = False
+        #: Morph alias map attached by the owning ``App`` so ``db=`` calls resolve aliases
+        #: without an active UnitScope.
+        self.morphs: Mapping[str, type[Any]] | None = None
+        self._declared_kinds: dict[str, dict[str, str]] = {}
 
     def strip_replicas(self) -> DB:
         """Drop read replicas so all reads route to the primary connection."""

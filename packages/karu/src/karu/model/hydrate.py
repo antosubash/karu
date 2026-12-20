@@ -12,6 +12,7 @@ from karu._internal.json import Sometimes, _UnsetType, decode_json
 from karu._internal.scope import current_unit
 from karu.crypt.types import Encrypted
 from karu.db.types import JSON
+from karu.model._defaults import fill_dataclass_defaults
 from karu.model._helpers import strip_optional
 from karu.model.meta import ModelSpec, _supports_internal_slot, model_spec
 from karu.numeric.decimal import from_db as decimal_from_db
@@ -211,6 +212,8 @@ def dehydrate_insert(
 ) -> dict[str, Any]:
     """Convert an instance, dataclass, or Mapping into DB columns for INSERT."""
     raw = _extract_input_mapping(data, spec)
+    if isinstance(data, Mapping):
+        fill_dataclass_defaults(raw, spec, _resolve_field_key)
     resolved_encrypter = _resolve_encrypter(encrypter)
     payload: dict[str, Any] = {}
 

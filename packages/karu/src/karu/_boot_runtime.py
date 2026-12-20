@@ -165,6 +165,7 @@ def _build_phase4(app: Any, attr: str) -> Any:
         return Vite(resolve_app_dir(app, raw), app_env=app.config.app.env)
     if attr == "views":
         from karu.head.head import Head
+        from karu.view._head_global import HeadGlobal
         from karu.view.engine import ViewEngine
 
         raw = app.options.views_path or app.config.views.path
@@ -173,7 +174,7 @@ def _build_phase4(app: Any, attr: str) -> Any:
         )
         for ns, path in app._view_namespaces.items():
             engine.register_namespace(ns, path)
-        engine.register_function("head", lambda: Head(app.head_config))
+        engine.register_function("head", HeadGlobal(lambda: Head(app.head_config)))
         engine.register_function("vite", app.vite.tags)
         engine.register_function("vite_react_refresh", app.vite.react_refresh)
         engine.register_function("vendor_asset", app.vendor_assets.asset_url)
@@ -266,3 +267,10 @@ async def shutdown_runtime(app: Any) -> None:
             errors.append((name, exc))
     if errors:
         _logger.warning("Runtime shutdown encountered %d error(s).", len(errors))
+
+
+def attach_morphs(db: Any, morphs: Any) -> Any:
+    """Give ``db`` the app's morph map so ``db=`` calls resolve aliases without a UnitScope."""
+    if getattr(db, "morphs", None) is None:
+        db.morphs = morphs
+    return db

@@ -157,7 +157,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
                 query_listeners=self._query_listeners,
             )
             self._owns_db = True
-        return self._db
+        return _boot_runtime.attach_morphs(self._db, self.morphs)
 
     @property
     def redis(self) -> Any:

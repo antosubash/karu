@@ -14,6 +14,7 @@ from karu.model.relations import (
     MorphToMany,
     ResolvedRelation,
     class_to_morph_alias,
+    db_morphs,
     get_key_value,
     resolve_keys,
     resolve_relation,
@@ -115,6 +116,7 @@ async def attach(
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> int:
     resolved_db = resolve_db(db)
+    morphs = db_morphs(resolved_db, morphs)
     res = _resolve_pivot_rel(parent, relation)
     items = _normalize_pivot_input(ids_or_models, res.related_key or "", pivot)
     for extra in items.values():
@@ -133,6 +135,7 @@ async def attach_missing(
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> int:
     resolved_db = resolve_db(db)
+    morphs = db_morphs(resolved_db, morphs)
     res = _resolve_pivot_rel(parent, relation)
     items = _normalize_pivot_input(ids_or_models, res.related_key or "", pivot)
     for extra in items.values():
@@ -160,6 +163,7 @@ async def detach(
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> int:
     resolved_db = resolve_db(db)
+    morphs = db_morphs(resolved_db, morphs)
     res = _resolve_pivot_rel(parent, relation)
     q = _base_pivot_query(resolved_db, parent, res, morphs).use_writer()
     if ids_or_models is not None:
@@ -182,6 +186,7 @@ async def update_join_row(
     if not pivot_data:
         return 0
     resolved_db = resolve_db(db)
+    morphs = db_morphs(resolved_db, morphs)
     res = _resolve_pivot_rel(parent, relation)
     _validate_pivot_data(pivot_data, res)
     rid = _extract_id(target_id_or_model, res.related_key or "")
@@ -203,6 +208,7 @@ async def sync(
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> dict[str, list[Any]]:
     resolved_db = resolve_db(db)
+    morphs = db_morphs(resolved_db, morphs)
     res = _resolve_pivot_rel(parent, relation)
     desired = _normalize_pivot_input(ids_or_models, res.related_key or "")
     for extra in desired.values():
@@ -250,6 +256,7 @@ async def toggle(
     morphs: Mapping[str, type[Any]] | None = None,
 ) -> dict[str, list[Any]]:
     resolved_db = resolve_db(db)
+    morphs = db_morphs(resolved_db, morphs)
     res = _resolve_pivot_rel(parent, relation)
     desired = _normalize_pivot_input(ids_or_models, res.related_key or "")
     for extra in desired.values():

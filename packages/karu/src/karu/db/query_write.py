@@ -8,6 +8,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from karu.db._write_result import exec_and_collect, measure_returning
 from karu.db.dialect import validate_identifier
 from karu.db.query_clauses import WhereClause, _combine_wheres, coerce_dialect_value
 from karu.db.types import ExecResult, values
@@ -110,6 +111,11 @@ def _normalize_row(data: Any, dialect_name: str = "sqlite") -> dict[str, Any]:
     out: dict[str, Any] = {}
     for col, val in extracted.items():
         validate_identifier(col)
+        if isinstance(val, dict):
+            raise TypeError(
+                f"Column {col!r} was given a dict; the query builder does not JSON-encode. "
+                f"Wrap it as karu.db.JSON({{...}}) or write via a model with a json_col() field."
+            )
         out[col] = coerce_dialect_value(val, dialect_name)
     return out
 
@@ -120,15 +126,6 @@ def _table_with_cols(table_name: str, col_names: Sequence[str]) -> Any:
     for c in unique_cols:
         validate_identifier(c)
     return sa.table(table_name, *(sa.column(c) for c in unique_cols))
-
-
-async def _exec_and_collect(conn: Any, stmt: Any) -> ExecResult:
-    res = await conn.execute(stmt)
-    rows: tuple[dict[str, Any], ...] = ()
-    if res.returns_rows:
-        rows = tuple(dict(r) for r in res.mappings().all())
-    lastrowid = getattr(res, "lastrowid", None)
-    return ExecResult(rowcount=int(res.rowcount or 0), lastrowid=lastrowid, rows=rows)
 
 
 async def exec_insert(
@@ -146,7 +143,7 @@ async def exec_insert(
     if ret:
         stmt = stmt.returning(*(tbl.c[c] for c in ret))
     return await db._run_write(
-        lambda c: _exec_and_collect(c, stmt),
+        lambda c: exec_and_collect(c, stmt),
         sql_hint=f"INSERT INTO {table_name}",
         params_hint=row,
         idempotent=idempotent,
@@ -166,12 +163,13 @@ async def exec_insert_many(
         return ExecResult(rowcount=0)
     all_cols = _validate_uniform_rows(normalized, "insert_many")
     ret = tuple(validate_identifier(c) for c in returning) if returning else ()
-    tbl = _table_with_cols(table_name, (*all_cols, *ret))
+    measured = measure_returning(db, ret, all_cols)
+    tbl = _table_with_cols(table_name, (*all_cols, *measured))
     stmt: Any = sa.insert(tbl).values(normalized)
-    if ret:
-        stmt = stmt.returning(*(tbl.c[c] for c in ret))
+    if measured:
+        stmt = stmt.returning(*(tbl.c[c] for c in measured))
     return await db._run_write(
-        lambda c: _exec_and_collect(c, stmt),
+        lambda c: exec_and_collect(c, stmt, hide_rows=not ret),
         sql_hint=f"INSERT MANY INTO {table_name}",
         params_hint=f"{len(normalized)} rows",
         idempotent=idempotent,
@@ -195,10 +193,11 @@ async def exec_upsert(
     c_cols = tuple(validate_identifier(c) for c in conflict_cols)
     u_cols = tuple(validate_identifier(c) for c in update_cols)
     ret = tuple(validate_identifier(c) for c in returning) if returning else ()
-    tbl = _table_with_cols(table_name, (*all_cols, *c_cols, *u_cols, *ret))
-    stmt = db.dialect.build_upsert(tbl, normalized, c_cols, u_cols, ret)
+    measured = measure_returning(db, ret, c_cols or all_cols)
+    tbl = _table_with_cols(table_name, (*all_cols, *c_cols, *u_cols, *measured))
+    stmt = db.dialect.build_upsert(tbl, normalized, c_cols, u_cols, measured)
     return await db._run_write(
-        lambda c: _exec_and_collect(c, stmt),
+        lambda c: exec_and_collect(c, stmt, hide_rows=not ret),
         sql_hint=f"UPSERT INTO {table_name}",
         params_hint=f"{len(normalized)} rows",
         idempotent=idempotent,
@@ -222,7 +221,7 @@ async def exec_update(
     if where_pred is not None:
         stmt = stmt.where(where_pred)
     res: ExecResult = await db._run_write(
-        lambda c: _exec_and_collect(c, stmt),
+        lambda c: exec_and_collect(c, stmt),
         sql_hint=f"UPDATE {table_name}",
         params_hint=payload,
         idempotent=idempotent,
@@ -247,7 +246,7 @@ async def exec_inc_dec(
     if where_pred is not None:
         stmt = stmt.where(where_pred)
     res: ExecResult = await db._run_write(
-        lambda c: _exec_and_collect(c, stmt),
+        lambda c: exec_and_collect(c, stmt),
         sql_hint=f"UPDATE {table_name} ({col} += {delta})",
         params_hint={"delta": delta},
         idempotent=False,
@@ -268,7 +267,7 @@ async def exec_delete(
     if where_pred is not None:
         stmt = stmt.where(where_pred)
     res: ExecResult = await db._run_write(
-        lambda c: _exec_and_collect(c, stmt),
+        lambda c: exec_and_collect(c, stmt),
         sql_hint=f"DELETE {table_name}",
         params_hint=None,
         idempotent=idempotent,

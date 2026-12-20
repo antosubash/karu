@@ -1,0 +1,9 @@
+# Inherit the workspace config; the root per-file-ignores glob ("tests/**") does not
+# match examples/relay/tests, and `relay` must be first-party for isort.
+extend = "../../pyproject.toml"
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "S105", "S106", "S107"]
+
+[lint.isort]
+known-first-party = ["karu", "relay"]

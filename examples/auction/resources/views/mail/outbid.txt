@@ -1,0 +1,5 @@
+Hi {{ name }},
+
+You have been outbid on "{{ title }}".
+The new highest bid is {{ new_amount }}. Place a higher bid to get back in the game:
+{{ url }}

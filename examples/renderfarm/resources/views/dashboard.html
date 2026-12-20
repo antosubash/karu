@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }}</title>
+  <style>
+    body { font: 14px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; }
+    progress { width: 100%; height: 1.2rem; }
+    pre { background: #111; color: #9f9; padding: .75rem; overflow: auto; max-height: 14rem; }
+  </style>
+</head>
+<body>
+  <h1>{{ title }}</h1>
+  <p>Open a render's live stream: <input id="rid" size="6" placeholder="render id">
+     <button id="go">Watch</button></p>
+  <progress id="bar" max="100" value="0"></progress>
+  <p id="status">idle</p>
+  <pre id="log"></pre>
+  <script>
+    document.getElementById("go").onclick = () => {
+      const id = document.getElementById("rid").value;
+      const es = new EventSource(`/api/renders/${id}/events`);
+      const show = (e) => {
+        const s = JSON.parse(e.data);
+        document.getElementById("bar").value = s.percent;
+        document.getElementById("status").textContent =
+          `${s.status}: ${s.percent}% on workers [${s.workers.join(", ")}]`;
+        document.getElementById("log").textContent += e.type + " " + e.data + "\n";
+      };
+      es.addEventListener("progress", show);
+      es.addEventListener("done", (e) => { show(e); es.close(); });
+    };
+  </script>
+</body>
+</html>

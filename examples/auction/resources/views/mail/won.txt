@@ -1,0 +1,3 @@
+Congratulations {{ name }}!
+
+You won "{{ title }}" with a final bid of {{ amount }}.

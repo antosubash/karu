@@ -1,0 +1,8 @@
+# Inherit the workspace rules; add test relaxations + first-party packages for this app.
+extend = "../../pyproject.toml"
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "S105", "S106", "S107", "S603", "S607", "E501", "E402"]
+
+[lint.isort]
+known-first-party = ["karu", "auction", "auction_testkit", "auction_procs"]

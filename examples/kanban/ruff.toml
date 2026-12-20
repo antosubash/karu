@@ -1,0 +1,8 @@
+# Inherit the workspace ruff config; tests here live outside the root `tests/**` glob.
+extend = "../../pyproject.toml"
+
+[lint]
+extend-per-file-ignores = { "tests/**/*.py" = ["S101", "S105", "S106", "S107", "S311"] }
+
+[lint.isort]
+known-first-party = ["karu", "kanban"]

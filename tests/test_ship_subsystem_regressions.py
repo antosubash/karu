@@ -224,6 +224,25 @@ def test_echo_raw_disables_ansi_highlighting() -> None:
     assert json.loads(raw) == [{"ok": True, "n": 42}]
 
 
+def test_wide_table_disables_repr_highlighting_on_truecolor_tty() -> None:
+    buf = io.StringIO()
+    ctx = ConsoleContext(
+        console=RichConsole(
+            file=buf, width=40, height=25, force_terminal=True, color_system="truecolor"
+        )
+    )
+    ctx.table(
+        ("Name", "Batch", "Filters"),
+        [("long_migration_name_that_exceeds_40_cols", "1", "when,between(09:00-17:00)")],
+        title="Wide Table",
+        no_wrap_columns=("Batch", "Filters"),
+    )
+    out = buf.getvalue()
+    assert "\x1b[" not in out
+    assert " 1 " in out
+    assert "when,between(09:00-17:00)" in out
+
+
 def test_filter_listed_keys_single_pass_generator() -> None:
     assert filter_listed_keys(iter(["root.txt", "other/x"]), "roo") == ["root.txt"]
     assert filter_listed_keys(iter(["alpha", "alpha/file.txt"]), "alpha") == [

@@ -95,7 +95,9 @@ class ConsoleContext:
                 opts = self.console.options.update_width(needed)
                 for line in self.console.render_lines(grid, opts, pad=False):
                     text = "".join(seg.text for seg in line)
-                    self.console.print(text, markup=False, crop=False, soft_wrap=True)
+                    self.console.print(
+                        text, markup=False, highlight=False, crop=False, soft_wrap=True
+                    )
                 return
         self.console.print(grid)
 

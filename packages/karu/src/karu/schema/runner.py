@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 import sqlalchemy as sa
+import sqlalchemy.exc as sa_exc
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
@@ -175,8 +176,12 @@ class Schema:
         def _drop_sqlite_sync(sc: Any) -> None:
             sc.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
             metadata = sa.MetaData()
-            metadata.reflect(bind=sc)
-            ordered = [t.name for t in reversed(metadata.sorted_tables)]
+            try:
+                metadata.reflect(bind=sc)
+            except sa_exc.NoSuchTableError:
+                ordered: list[str] = []
+            else:
+                ordered = [t.name for t in reversed(metadata.sorted_tables)]
             remaining = [n for n in names if n not in ordered]
             for name in (*ordered, *remaining):
                 tbl = validate_identifier(name)

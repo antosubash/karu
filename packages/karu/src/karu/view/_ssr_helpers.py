@@ -77,7 +77,12 @@ def _auth_user(cls: type[Any] | None = None) -> Any | None:
 
 
 def register_ssr_helpers(engine: ViewEngine) -> None:
-    """Register request-scoped classic SSR globals backed by active UnitScope ContextVars."""
+    """Register request-scoped classic SSR globals backed by active UnitScope ContextVars.
+
+    When ``StartSession`` or an auth guard has not run (for example when ``stacks.web``
+    is empty or while rendering unmatched 404/global-middleware error responses outside
+    ``stacks.web``), CSRF, flash, old-input, and auth helpers return empty values / ``None``.
+    """
     engine.register_function("csrf_token", _csrf_token)
     engine.register_function("csrf_field", _csrf_field)
     engine.register_function("method_field", _method_field)

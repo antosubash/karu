@@ -11,6 +11,7 @@ from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
 from karu.scaffold._api_template import API_TEMPLATE_FILES
+from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
 
 __all__ = ["APP_NAME_RE", "scaffold_app"]
 
@@ -72,8 +73,10 @@ def _copy_tree(
         target_path.write_text(text, encoding="utf-8")
 
 
-def _write_api_template(dst: Path, replacements: dict[str, str]) -> None:
-    for rel_path, content in API_TEMPLATE_FILES.items():
+def _write_template_files(
+    dst: Path, template_files: dict[str, str], replacements: dict[str, str]
+) -> None:
+    for rel_path, content in template_files.items():
         text = content
         for token, value in replacements.items():
             text = text.replace(token, value)
@@ -88,8 +91,11 @@ def scaffold_app(
     dest_dir: Path | None = None,
     force: bool = False,
     api: bool = False,
+    ssr: bool = False,
 ) -> Path:
     """Scaffold a new Karu application from the wheel-bundled starter template."""
+    if api and ssr:
+        raise ValueError("Cannot combine --api and --ssr.")
     valid_name = _validate_name(name)
     parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
     target = (parent / valid_name).resolve()
@@ -112,7 +118,9 @@ def scaffold_app(
         "{{app_name_kebab}}": kebab,
     }
     if api:
-        _write_api_template(target, replacements)
+        _write_template_files(target, API_TEMPLATE_FILES, replacements)
+    elif ssr:
+        _write_template_files(target, SSR_TEMPLATE_FILES, replacements)
     else:
         template_root = files("karu").joinpath("_starter_template")
         if not template_root.is_dir():

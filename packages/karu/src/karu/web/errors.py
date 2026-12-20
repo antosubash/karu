@@ -44,7 +44,12 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class Errors:
-    """Application-level HTTP error reporting and rendering customization."""
+    """Application-level HTTP error reporting and rendering customization.
+
+    Note: unmatched 404 responses and errors raised in global middleware (such as
+    400/403 from TrustHosts or CORS) invoke ``render`` outside ``stacks.web``, so
+    session and auth context are intentionally unavailable on those responses.
+    """
 
     ignore: tuple[type[BaseException], ...] = ()
     report: ErrorReportHook | None = None

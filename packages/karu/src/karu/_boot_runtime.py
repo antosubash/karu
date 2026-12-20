@@ -7,6 +7,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from karu._boot_cache import build_cache
+from karu._boot_cache import validate_cache_config as _validate_cache_config
+
 _logger = logging.getLogger("karu.runtime")
 
 __all__ = [
@@ -22,28 +25,6 @@ __all__ = [
     "init_phase4_state",
     "shutdown_runtime",
 ]
-
-
-def _validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
-    if opts.cache_stores:
-        return
-    driver = str(cfg.cache.driver).strip().lower()
-    if driver in ("memory", "database"):
-        return
-    if driver == "redis":
-        has_cache_url = bool(cfg.cache.url.get_secret_value().strip())
-        has_redis_url = bool(cfg.redis.url.get_secret_value().strip())
-        redis_urls = opts.redis_urls or {}
-        has_named = "cache" in redis_urls or "default" in redis_urls
-        if not (has_cache_url or has_redis_url or has_named):
-            errors.append(
-                ValueError(
-                    "CACHE_DRIVER is 'redis' but no Redis connection is configured "
-                    "(set CACHE_URL or REDIS_URL, or pass options.redis_urls)."
-                )
-            )
-        return
-    errors.append(ValueError(f"Unsupported CACHE_DRIVER: {driver!r}."))
 
 
 def init_core_services(
@@ -114,39 +95,6 @@ def build_redis(app: Any) -> Any:
     return Connections(app.options.redis_urls or None, default_url=default_url)
 
 
-def build_cache(app: Any) -> Any:
-    """Create the per-App CacheManager honoring options.cache_stores and CACHE_DRIVER."""
-    from karu.cache.manager import CacheManager
-    from karu.cache.stores_local import MemoryStore
-
-    stores = dict(app.options.cache_stores) if app.options.cache_stores else None
-    if stores is None:
-        driver = str(app.config.cache.driver).strip().lower()
-        if driver == "redis":
-            from karu.redis.stores import RedisCacheStore
-
-            url = app.config.cache.url.get_secret_value().strip()
-            if url and "cache" not in app.redis.names():
-                app.redis.add("cache", url)
-            conn_name = "cache" if "cache" in app.redis.names() else "default"
-            if conn_name not in app.redis.names():
-                raise ValueError(
-                    "CACHE_DRIVER is 'redis' but no Redis connection is configured "
-                    "(set CACHE_URL or REDIS_URL, or pass options.redis_urls)."
-                )
-            prefix = app.config.cache.prefix.rstrip(":") + ":"
-            stores = {"default": RedisCacheStore(app.redis.from_(conn_name), prefix=prefix)}
-        elif driver == "database":
-            from karu.cache.database import DatabaseStore
-
-            stores = {"default": DatabaseStore(app.db, clock=app.clock)}
-        elif driver == "memory":
-            stores = {"default": MemoryStore(clock=app.clock)}
-        else:
-            raise ValueError(f"Unsupported CACHE_DRIVER: {driver!r}.")
-    return CacheManager(stores, clock=app.clock)
-
-
 def build_hasher(app: Any) -> Any:
     """Create the per-App bounded async password Hasher."""
     from karu.hash.hasher import Hasher
@@ -185,6 +133,8 @@ def _build_phase4(app: Any, attr: str) -> Any:
         from karu.head.models import HeadConfig
 
         opt = app.options.head
+        if callable(opt):
+            return opt(app.config)
         return opt if isinstance(opt, HeadConfig) else HeadConfig(site_name=app.config.app.name)
     if attr == "vendor_assets":
         from karu.view.assets import VendorAssets

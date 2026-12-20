@@ -33,7 +33,7 @@ upload_limits = Limits(body=1024 * 1024, uploads=20 * 1024 * 1024, max_files=10,
 
 `karu.web` also exports `ASGIReceive`, `ASGISend`, `BoundedReceive`, `InputTransform`, `Kernel`, `LifecycleHook`, `Proxies`, `Request`, `Response`, `StreamFactory`, `FORWARDED_HEADERS`, `SECRET_HEADERS`, `ip_network`, `parse_proxies`, `public_asset_handler`, and `scrub_headers`.
 
-> **Note:** HTTP errors (`HttpError`, `NotFoundError`, etc.) live in `karu._internal.errors`; prefer `abort()` / `abortf()` in handlers. `r.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer.
+> **Note:** HTTP errors (`HttpError`, `NotFoundError`, etc.) live in `karu._internal.errors`; prefer `abort()` / `abortf()` in handlers. `r.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer. Unmatched `404` responses and errors raised in global middleware (`400`/`403` from `TrustHosts` or `HandleCORS`) invoke `Errors.render` outside `stacks.web`, so `auth_user()` is `None` and CSRF/session template helpers return empty strings on those responses.
 
 ## Routing (`karu.routing`)
 
@@ -107,6 +107,8 @@ Other exports in `karu.middleware`:
 - `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `Next`, `compose`, `middleware_func`, `PEEK_LIMIT`
 
 > **Headless JSON API note:** The default `global_` stack applies `TrimStrings()`, `ConvertEmptyStrings()`, `SpoofMethods()`, and `SecurityHeaders()` (including `X-Frame-Options: SAMEORIGIN`) to all routes. If a headless JSON API must preserve raw whitespace or empty strings instead of converting `""` to `None`, remove `TrimStrings` / `ConvertEmptyStrings` inside your `Options(middleware=...)` hook.
+>
+> **`TrustHosts` environment behavior:** `TrustHosts` skips `Host` header checks when `APP_ENV` is `local` or `testing`. To verify `400 Bad Request` enforcement for untrusted hosts locally or in tests, test with `APP_ENV=production` or register `TrustHosts(hosts=..., env="production")` explicitly.
 >
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 

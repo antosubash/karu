@@ -40,7 +40,24 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 
 `public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default.
 
+> **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` (plus optional `ViaGuard(..., is_optional=True)`) on `stacks.web` in `Options(middleware=...)`. Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
+>
+> **Error responses bypass `stacks.web`:** Unmatched `404` responses and global-middleware errors (`400`/`403`) run outside `stacks.web` so invalid hosts or 404 scans never create sessions or run auth lookups. On shared error layouts, expect `auth_user()` to be `None` and `csrf_field()` to emit `value=""` (omit CSRF forms inside error views).
+>
 > **SSR tests with `TestClient` / `httpx`:** Wildcard `Accept: */*` (the `httpx` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
+
+```python
+from karu import Options
+from karu.middleware import MiddlewareStacks
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+
+
+def configure_middleware(stacks: MiddlewareStacks) -> None:
+    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())
+
+
+options = Options(middleware=configure_middleware)
+```
 
 ## Vite Integration (`karu.vite`)
 
@@ -80,6 +97,10 @@ export default defineConfig({
 - Security guards: `guard_head`, `guard_text`, `guard_url`.
 - `jsonld` module with Schema.org builders: `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
 
+Configure defaults via `Options(head=HeadConfig(...))` or a lazy factory `Options(head=lambda cfg: HeadConfig(site_name=cfg.app.name, ...))`.
+
+> **Feeds are discovery tags only:** `karu.head.rss()` and `karu.head.atom()` return `Feed` descriptors that emit HTML `<link rel="alternate">` tags — they are **not** RSS/Atom XML serializers. Because `ViewEngine` only loads `.html`, `.jinja`, and `.jinja2` templates, build XML feed bodies with stdlib `xml.etree.ElementTree` (or string assembly) and return them with `application/rss+xml` / `application/atom+xml` content types.
+
 ## Inertia v3 (`karu.inertia`)
 
 Register `InertiaMiddleware` on your `web` stack and return pages with `render()`:
@@ -110,11 +131,13 @@ Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `I
 
 ## Scaffolding New Apps (`karu new`)
 
-Generate a full-stack Karu + Inertia + React + Vite + Tailwind project:
+Generate a full-stack Karu + Inertia + React + Vite + Tailwind project, a headless JSON API (`--api`), or a pure-Python Jinja2 SSR app (`--ssr`):
 
 ```bash
 karu new my-app
+karu new my-app --ssr
+karu new my-app --api
 karu new my-app --dir=/path/to/parent --force
 ```
 
-`karu.scaffold` exports `APP_NAME_RE`, `NewCommand`, and `scaffold_app`. The generated app includes `main.py`, `app/bootstrap.py`, `app/routes.py`, `app/handlers/welcome.py`, `resources/views/app.html`, `resources/js/app.tsx`, `resources/js/pages/Welcome.tsx`, `resources/css/app.css`, `vite.config.ts`, `tsconfig.json`, `package.json`, `pyproject.toml`, `.env.example`, `README.md`, and `tests/test_smoke.py`.
+`karu.scaffold` exports `APP_NAME_RE`, `NewCommand`, and `scaffold_app` (accepting `api=True` or `ssr=True`, mutually exclusive). The default template includes `main.py`, `app/bootstrap.py`, `app/routes.py`, `app/handlers/welcome.py`, `resources/views/app.html`, `resources/js/app.tsx`, `resources/js/pages/Welcome.tsx`, `resources/css/app.css`, `vite.config.ts`, `tsconfig.json`, `package.json`, `pyproject.toml`, `.env.example`, `README.md`, and `tests/test_smoke.py`; `--ssr` emits a pure-Python layout with `EncryptCookies`, `StartSession`, `ValidateCSRFToken`, `HeadConfig`, `public_asset_handler()`, and Jinja2 templates in `resources/views/`.

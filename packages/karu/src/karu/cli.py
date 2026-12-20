@@ -78,7 +78,8 @@ def key_generate_cmd(show: bool, env_file: str | None) -> None:
 )
 @click.option("--force", is_flag=True, help="Overwrite files in a non-empty directory.")
 @click.option("--api", is_flag=True, help="Scaffold a pure-Python JSON API (no Node/Vite).")
-def new_cmd(name: str, dest_dir: str | None, force: bool, api: bool) -> None:
+@click.option("--ssr", is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite).")
+def new_cmd(name: str, dest_dir: str | None, force: bool, api: bool, ssr: bool) -> None:
     """Scaffold a new Karu application."""
     argv = ["new", name]
     if dest_dir is not None:
@@ -87,4 +88,6 @@ def new_cmd(name: str, dest_dir: str | None, force: bool, api: bool) -> None:
         argv.append("--force")
     if api:
         argv.append("--api")
+    if ssr:
+        argv.append("--ssr")
     raise SystemExit(_run_console(argv))

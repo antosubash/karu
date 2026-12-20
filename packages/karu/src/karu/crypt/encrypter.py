@@ -59,7 +59,10 @@ def _parse_key(raw: str | bytes | SecretStr) -> bytes:
     else:
         decoded = cleaned.encode("utf-8")
     if len(decoded) != _KEY_BYTES:
-        raise ValueError(f"Encryption key must be {_KEY_BYTES} bytes, got {len(decoded)}.")
+        hint = (
+            "" if cleaned.startswith("base64:") else " (prefix base64-encoded keys with 'base64:')"
+        )
+        raise ValueError(f"Encryption key must be {_KEY_BYTES} bytes, got {len(decoded)}.{hint}")
     return decoded
 
 

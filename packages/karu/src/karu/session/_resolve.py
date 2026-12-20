@@ -43,9 +43,16 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
         app._session_store = store
         return store
     if driver == "file":
-        root = getattr(getattr(app, "env", None), "root", None)
+        env = getattr(app, "env", None)
+        root = getattr(env, "root", None)
         base = Path(root) if root is not None else Path.cwd()
-        store = FileSessionStore(base / "storage" / "sessions", clock=clock)
+        raw_dir = env.string("SESSION_FILES_PATH", "").strip() if env is not None else ""
+        if raw_dir:
+            candidate = Path(raw_dir)
+            sessions_dir = candidate if candidate.is_absolute() else base / candidate
+        else:
+            sessions_dir = base / "storage" / "sessions"
+        store = FileSessionStore(sessions_dir, clock=clock)
         app._session_store = store
         return store
     if driver == "redis":

@@ -34,6 +34,10 @@ Key exports in `karu.validation`:
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
 > **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` are re-exported from `karu.validation` (canonical definition in `karu._internal.json`) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`.
+>
+> **`pydantic.EmailStr`:** Karu installs `pydantic` without the `[email]` extra. Using `EmailStr` requires adding `email-validator` (`uv add email-validator` or `pydantic[email]`), or validating email format with `Custom(...)`.
+>
+> **`Password` rule usage:** `Password` wraps a `karu.hash.PasswordRule` instance (not `min=` keyword arguments), e.g. `field("password", Password(PasswordRule().min(8)))`.
 
 ## Sessions & CSRF (`karu.session`)
 
@@ -44,7 +48,7 @@ Exports:
 - Stores: `SessionStore`, `CookieSessionStore`, `DatabaseSessionStore`, `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore` (also in `karu.redis`).
 - Schema & errors: `create_sessions_table`, `CSRFTokenMismatchError`, `SessionTooLargeError`, `MAX_COOKIE_HEADER_BYTES`.
 
-Wire `StartSession()` on your `web` middleware stack. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Additional cookie/session settings are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH`.
+`stacks.web` starts empty — explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` inside `Options(middleware=...)`. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Cookie attributes are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH` (the HTTP cookie `Path`, default `"/"`). For `SESSION_DRIVER=file`, override the session directory with `SESSION_FILES_PATH` (defaults to `<env.root>/storage/sessions`; relative paths resolve against `env.root`).
 
 On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `403 Forbidden` with header `X-CSRF-Error: token-mismatch` (not `419`).
 
@@ -57,6 +61,8 @@ Access the per-app `CacheManager` via `app.cache`. Repositories support:
 - Locks: `lock(name, seconds=10.0, owner=None)`, `restore_lock(name, owner, seconds=10.0)`, `force_release_lock(name)` (`AtomicLock`, `LockTimeoutError`).
 
 Stores exported by `karu.cache`: `MemoryStore`, `FileStore`, `DatabaseStore`, `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, `MemoRepository`, `LockStore`, `PruningStore`, `Store`, `Envelope`, `create_cache_tables`.
+
+Select the default store via `CACHE_DRIVER`: `memory` (default), `database`, `file` (directory configured by `CACHE_PATH`, defaulting to `<env.root>/storage/cache`), `failover` (`FileStore` primary with `MemoryStore` fallback), or `redis` (`CACHE_URL` / `REDIS_URL` / `options.redis_urls`). For custom failover pairs, pass `Options(cache_stores={"default": FailoverStore(primary, fallback)})`.
 
 Console commands (registered when the DB extra / `sqlalchemy` is installed): `cache:clear [store]` and `cache:prune [store]`.
 

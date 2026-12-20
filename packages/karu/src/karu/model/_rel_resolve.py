@@ -258,7 +258,11 @@ def morph_alias_to_class(alias: str, morphs: Mapping[str, type[Any]] | None = No
     mapping = resolve_morph_map(morphs)
     if alias in mapping:
         return mapping[alias]
-    raise ValueError(f"Unknown morph alias {alias!r}; register it via Options.morphs.")
+    raise ValueError(
+        f"Unknown morph alias {alias!r}; register it via Options.morphs (or "
+        "Registrar.morphs in a Package). Outside a request the morph map is only visible "
+        "inside `async with app.scope(): ...`, or pass `morphs=` explicitly."
+    )
 
 
 def pivot(instance: Any) -> Any:

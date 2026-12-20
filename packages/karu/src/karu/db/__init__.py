@@ -151,7 +151,10 @@ def current() -> DB:
     app = require_app("karu.db.current")
     db: DB | None = get_attr_without_masking(app, "db")
     if db is None:
-        raise ScopeError("No database is attached to the active App.")
+        raise ScopeError(
+            "No database is attached to the active App. Configure one (DB_URL / "
+            "Options.db) or pass an explicit `db=` argument to the model/query helper."
+        )
     return db
 
 

@@ -279,6 +279,11 @@ class Phase5AppMixin:
             self._schedule = build_schedule(self)
         return self._schedule
 
+    @property
+    def ticks(self) -> tuple[Any, ...]:
+        """Registered :class:`~karu.task.ticks.Tick` definitions (options + packages), read-only."""
+        return tuple(getattr(self, "_ticks", ()))
+
     def start_ticks(self) -> None:
         start_phase5(self)
 

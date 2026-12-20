@@ -52,7 +52,8 @@ def _resolve_db(ctx: ValidationContext) -> Any:
     app = ctx.app if ctx.app is not None else _current_app()
     db = get_attr_without_masking(app, "db") if app is not None else None
     if db is None:
-        raise RuntimeError("Database validation rule requires an active DB connection.")
+        raise RuntimeError("Database validation rule requires a DB: validate inside a request or "
+            "`async with app.scope(): ...`, or pass `db=` in the ValidationContext.")
     return db
 
 

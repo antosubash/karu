@@ -175,20 +175,43 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
         # After session invalidation, refresh CSRF token and log back in.
         csrf_res2 = await client.get("/api/auth/csrf")
         csrf_token2 = csrf_res2.json()["csrf_token"]
-        # Non-object and null login payloads fail cleanly without matching literal "None".
+        # Verify JSON null password does not match a literal "None" password.
+        literal_none = await client.post(
+            "/api/auth/register",
+            headers={"X-CSRF-TOKEN": csrf_token2},
+            json={"name": "Null Test", "email": "null@example.com", "password": "None"},
+        )
+        literal_none.assert_status(201)
         (
-            await client.post("/api/auth/login", headers={"X-CSRF-TOKEN": csrf_token2}, json=[])
-        ).assert_status(422)
+            await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token2})
+        ).assert_status(204)
+        csrf_token3 = (await client.get("/api/auth/csrf")).json()["csrf_token"]
         (
             await client.post(
                 "/api/auth/login",
-                headers={"X-CSRF-TOKEN": csrf_token2},
-                json={"email": "ada@example.com", "password": None},
+                headers={"X-CSRF-TOKEN": csrf_token3},
+                json={"email": "null@example.com", "password": None},
             )
         ).assert_status(401)
+        (
+            await client.post(
+                "/api/auth/login",
+                headers={"X-CSRF-TOKEN": csrf_token3},
+                json={"email": "null@example.com", "password": "None"},
+            )
+        ).assert_ok()
+        (
+            await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token3})
+        ).assert_status(204)
+        csrf_token4 = (await client.get("/api/auth/csrf")).json()["csrf_token"]
+
+        # Non-object login body fails cleanly with 422.
+        (
+            await client.post("/api/auth/login", headers={"X-CSRF-TOKEN": csrf_token4}, json=[])
+        ).assert_status(422)
         login = await client.post(
             "/api/auth/login",
-            headers={"X-CSRF-TOKEN": csrf_token2},
+            headers={"X-CSRF-TOKEN": csrf_token4},
             json={"email": "ada@example.com", "password": "secret-password-1"},
         )
         login.assert_ok()

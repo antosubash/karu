@@ -194,7 +194,7 @@ class SchemaDumpCommand:
             return 1
         sql = await dump_schema(c.app.db)
         if "--stdout" in c.args:
-            c.echo(sql)
+            c.echo_raw(sql)
             return 0
         out_arg = _flag_value(c.args, "--output")
         out_path = Path(out_arg) if out_arg else _app_root(c) / "database" / "schema.sql"

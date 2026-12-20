@@ -72,6 +72,11 @@ def normalize_db_url(raw_url: str) -> tuple[str, str]:
     if url.startswith("sqlite://"):
         return "sqlite+aiosqlite://" + url.removeprefix("sqlite://"), "sqlite"
     scheme = url.split("://", 1)[0] if "://" in url else url
+    if scheme in {"postgresql+asyncpg", "postgres+asyncpg"}:
+        raise DialectCapabilityError(
+            f"Unsupported database URL scheme: {scheme!r}. "
+            "Karu's postgres extra uses psycopg: use 'postgresql://' or 'postgresql+psycopg://'."
+        )
     raise DialectCapabilityError(f"Unsupported database URL scheme: {scheme!r}")
 
 

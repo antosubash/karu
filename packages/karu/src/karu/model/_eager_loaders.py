@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from karu.db import DB
+from karu.model._eager_one_of_many import load_has_one_of_many_rows
 from karu.model.hydrate import _strip_optional, hydrate_row
 from karu.model.meta import _supports_internal_slot, model_spec
 from karu.model.relations import (
@@ -111,8 +112,10 @@ async def load_has_one_or_many(
     if keys:
         mq = _child_model_query(target_cls, db, force_writer, fn).where_in(fk, keys)
         if isinstance(res.desc, HasOneOfMany):
-            mq = mq.order_by(res.desc.order_by, res.desc.direction)
-        for item in await mq.get():
+            items = await load_has_one_of_many_rows(target_cls, mq, fk, res.desc, db, force_writer)
+        else:
+            items = await mq.get()
+        for item in items:
             grouped[get_key_value(item, fk)].append(item)
     for p in parents:
         bucket = grouped.get(get_key_value(p, lk), [])

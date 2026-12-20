@@ -6,10 +6,14 @@ import base64
 import binascii
 from collections.abc import Callable
 from dataclasses import dataclass, is_dataclass, replace
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
 
 from karu._internal.json import decode_json, encode_json
 from karu.db.dialect import validate_identifier
+from karu.db.query_clauses import coerce_dialect_value
 
 __all__ = [
     "Cursor",
@@ -17,6 +21,43 @@ __all__ = [
     "ScrollMetadata",
     "cursor_paginate_query",
 ]
+
+
+def _encode_cursor_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return {"__t": "dt", "v": value.isoformat()}
+    if isinstance(value, date):
+        return {"__t": "d", "v": value.isoformat()}
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"Cannot encode non-finite Decimal cursor value: {value!r}.")
+        return {"__t": "dec", "v": format(value, "f")}
+    if isinstance(value, UUID):
+        return {"__t": "uuid", "v": str(value)}
+    return value
+
+
+def _decode_cursor_value(raw: Any) -> Any:
+    if isinstance(raw, dict):
+        if set(raw.keys()) != {"__t", "v"} or not isinstance(raw["v"], str):
+            raise ValueError("Malformed cursor value.")
+        tag, text = raw["__t"], raw["v"]
+        try:
+            if tag == "dt":
+                return datetime.fromisoformat(text)
+            if tag == "d":
+                return date.fromisoformat(text)
+            if tag == "dec":
+                val = Decimal(text)
+                if not val.is_finite():
+                    raise ValueError("Malformed cursor value.")
+                return val
+            if tag == "uuid":
+                return UUID(text)
+        except (ValueError, InvalidOperation) as exc:
+            raise ValueError("Malformed cursor value.") from exc
+        raise ValueError("Malformed cursor value.")
+    return raw
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +68,8 @@ class Cursor:
     points_to_next: bool = True
 
     def encode(self) -> str:
-        payload = encode_json({"v": list(self.values), "n": self.points_to_next})
+        encoded_vals = [_encode_cursor_value(v) for v in self.values]
+        payload = encode_json({"v": encoded_vals, "n": self.points_to_next})
         return base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
 
     @classmethod
@@ -50,7 +92,10 @@ class Cursor:
         points_to_next = payload["n"]
         if not isinstance(vals, list) or not vals or not isinstance(points_to_next, bool):
             raise ValueError("Malformed cursor payload.")
-        return cls(values=tuple(vals), points_to_next=points_to_next)
+        return cls(
+            values=tuple(_decode_cursor_value(v) for v in vals),
+            points_to_next=points_to_next,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,10 +206,13 @@ async def cursor_paginate_query[T](
         if use_tie and tie_breaker is not None:
             o_sql = _quote_ident(order_column)
             t_sql = _quote_ident(tie_breaker)
+            dialect_name = getattr(getattr(getattr(query, "db", None), "dialect", None), "name", "")
+            v0 = coerce_dialect_value(parsed.values[0], dialect_name)
+            v1 = coerce_dialect_value(parsed.values[1], dialect_name)
             q = q.where_raw(
                 f"({o_sql} {op} :_karu_cur_0 OR "
                 f"({o_sql} = :_karu_cur_0 AND {t_sql} {op} :_karu_cur_1))",
-                {"_karu_cur_0": parsed.values[0], "_karu_cur_1": parsed.values[1]},
+                {"_karu_cur_0": v0, "_karu_cur_1": v1},
             )
         else:
             q = q.where(order_column, op, parsed.values[0])

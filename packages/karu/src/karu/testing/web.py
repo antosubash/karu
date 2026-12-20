@@ -282,6 +282,12 @@ class TestResponse:
             )
         return self
 
+    def inertia_page(self) -> dict[str, Any]:
+        """Decode and return the Inertia page payload from a JSON or HTML response."""
+        from karu.testing._inertia import extract_inertia_page
+
+        return extract_inertia_page(self._response)
+
     def assert_inertia(self, component: str | None = None) -> Any:
         """Decode an Inertia JSON or HTML response and return an AssertableInertia builder."""
         from karu.testing._inertia import AssertableInertia, extract_inertia_page

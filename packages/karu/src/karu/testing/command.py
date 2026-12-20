@@ -22,6 +22,14 @@ class CommandResult:
     exit_code: int
     output: str
 
+    def assert_success(self) -> Self:
+        """Assert the command exited with code 0 and return self."""
+        if self.exit_code != 0:
+            raise AssertionError(
+                f"Expected command exit code 0, got {self.exit_code}. Output:\n{self.output}"
+            )
+        return self
+
 
 class CommandTester:
     """Executes Karu console commands with deterministic prompt and search answers."""

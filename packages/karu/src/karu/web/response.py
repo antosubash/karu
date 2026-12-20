@@ -111,7 +111,19 @@ class Response:
 
     def with_vary(self, value: str) -> Response:
         updated = self.headers.mutablecopy()
-        updated.add_vary_header(value)
+        seen: set[str] = set()
+        tokens: list[str] = []
+        for raw in (*updated.getlist("vary"), value):
+            for part in raw.split(","):
+                token = part.strip()
+                if not token:
+                    continue
+                low = token.lower()
+                if low not in seen:
+                    seen.add(low)
+                    tokens.append(token)
+        if tokens:
+            updated["vary"] = ", ".join(tokens)
         return self._clone(headers=updated)
 
     def with_cookie(self, cookie: Cookie) -> Response:

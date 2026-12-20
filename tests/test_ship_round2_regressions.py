@@ -229,7 +229,12 @@ async def test_reverb_authorizer_signatures_and_id_collision_ownership() -> None
     assert await hub.can_subscribe("varpos_varkw.tok", expected_ws) is True
     assert await hub.can_subscribe("posonly_and_kwonly.aval.bval", expected_ws) is True
     assert await hub.can_subscribe("varpos_kwonly.core.u1", expected_ws) is True
+    hub.authorize(
+        "varpos_posonly_order.{x}.{a}.{b}",
+        lambda ws, x, /, a, *args, b: x == "X" and a == "A" and args == () and b == "B",
+    )
     assert await hub.can_subscribe("varpos_mixed.bval.aval", expected_ws) is True
+    assert await hub.can_subscribe("varpos_posonly_order.X.A.B", expected_ws) is True
 
     ws_old = object()
     ws_new = object()

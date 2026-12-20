@@ -78,13 +78,20 @@ def _invoke_authorizer(
             return fn(**params)
         return fn(ws, **params)
     if has_var_pos:
+        named_pos_after = {
+            p.name
+            for p in pos_params[1:]
+            if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD and p.name in params
+        }
+        used = set(kw_only_names) | named_pos_after
+        remaining = iter(v for k, v in params.items() if k not in used)
         pos_values: list[str] = []
-        used: set[str] = set(kw_only_names)
         for p in pos_params[1:]:
-            if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD and p.name in params:
+            if p.name in named_pos_after:
                 pos_values.append(params[p.name])
-                used.add(p.name)
-        pos_values.extend(v for k, v in params.items() if k not in used)
+            elif (nxt := next(remaining, None)) is not None:
+                pos_values.append(nxt)
+        pos_values.extend(remaining)
         return fn(ws, *pos_values, **kw_args)
     if len(pos_params) == 1 and not kw_only_names:
         return fn(ws)

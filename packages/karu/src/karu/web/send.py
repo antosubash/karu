@@ -11,7 +11,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import FileResponse
 
 from karu.cookie import Cookie
-from karu.web._file_send import open_regular_file, send_opened_file
+from karu.web._file_send import FileSendContext, open_regular_file, send_opened_file
 from karu.web.body import ASGIReceive
 from karu.web.response import Response
 
@@ -117,14 +117,10 @@ async def send_file(
                 int(raw_ver[0]) if raw_ver and raw_ver[0].isdigit() else 2,
                 int(raw_ver[1]) if len(raw_ver) > 1 and raw_ver[1].isdigit() else 0,
             )
-            return await send_opened_file(
-                send,
-                receive,
-                send_buffered,
-                fh,
-                st,
-                resp,
-                file_path=file_path,
+            ctx = FileSendContext(
+                send=send,
+                receive=receive,
+                send_buffered=send_buffered,
                 method=method,
                 req_headers=req_headers,
                 cookies=cookies,
@@ -133,6 +129,7 @@ async def send_file(
                 cancel_fn=_cancel_task,
                 disconnect_event=disconnect_event,
             )
+            return await send_opened_file(ctx, fh, st, resp, file_path)
 
     init_headers = {
         k: resp.headers[k] for k in ("etag", "last-modified") if k in resp.headers

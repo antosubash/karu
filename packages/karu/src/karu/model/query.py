@@ -10,7 +10,7 @@ from typing import Any
 
 from karu._internal.errors import NotFoundError
 from karu.db import DB, MultipleRowsError, Query, RawExpr
-from karu.model._helpers import resolve_db
+from karu.model._helpers import apply_soft_delete, resolve_db
 from karu.model._query_relations import QueryRelationsMixin, record_exists, unique_exists
 from karu.model._rel_agg import run_aggregates
 from karu.model.hydrate import hydrate_row
@@ -58,13 +58,7 @@ class ModelQuery[M](QueryRelationsMixin):
         return replace(self, base=new_base)
 
     def _effective_query(self) -> Query:
-        q = self.base
-        if self.spec.deleted_at_field is not None:
-            del_col = self.spec.field_to_column[self.spec.deleted_at_field]
-            if self._trashed == "without":
-                q = q.where_null(del_col)
-            elif self._trashed == "only":
-                q = q.where_not_null(del_col)
+        q = apply_soft_delete(self.base, self.spec, mode=self._trashed)
         return q.use_writer() if self._force_writer else q
 
     def _hydrate(self, row: dict[str, Any]) -> M:

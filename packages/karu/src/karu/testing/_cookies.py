@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import email.message
 import ipaddress
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
+from http.cookiejar import CookieJar
 from http.cookies import SimpleCookie
-from typing import Any
+from typing import Any, cast
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -15,6 +18,7 @@ from karu._internal.clock import ensure_utc
 from karu.web.input import parse_cookies
 
 __all__ = [
+    "ScopedCookieJar",
     "build_request_with_cookies",
     "clear_matching_expiries",
     "default_cookie_path",
@@ -58,6 +62,45 @@ def _request_host_matches_domain(req_host: str, domain: str) -> bool:
         return req_host.endswith(f".{domain}")
 
 
+def _set_cookie_domains_allowed(raw_header: str, req_host: str) -> bool:
+    """Reject Set-Cookie headers carrying any Domain attribute invalid for ``req_host``."""
+    for part in raw_header.split(";")[1:]:
+        key, sep, val = part.partition("=")
+        if not sep or key.strip().lower() != "domain":
+            continue
+        dom = val.strip().strip('"').strip().lower().lstrip(".")
+        if dom and not _request_host_matches_domain(req_host, dom):
+            return False
+    return True
+
+
+class _FilteredCookieResponse:
+    def __init__(self, headers: email.message.Message) -> None:
+        self._headers = headers
+
+    def info(self) -> email.message.Message:
+        return self._headers
+
+
+class ScopedCookieJar(CookieJar):
+    """CookieJar that drops cross-domain Set-Cookie headers before stdlib parsing.
+
+    Python's ``http.cookiejar`` deletes cookies on ``Max-Age=0`` or past ``Expires``
+    inside ``make_cookies()`` before ``CookiePolicy.set_ok()`` runs.
+    """
+
+    def extract_cookies(self, response: Any, request: Any) -> None:
+        req_host = (urlsplit(request.get_full_url()).hostname or "").strip().lower()
+        filtered = email.message.Message()
+        for key, value in response.info().items():
+            if key.lower() in ("set-cookie", "set-cookie2") and not _set_cookie_domains_allowed(
+                value, req_host
+            ):
+                continue
+            filtered[key] = value
+        super().extract_cookies(cast(Any, _FilteredCookieResponse(filtered)), request)
+
+
 def parse_cookie_expiry_updates(
     raw_header: str,
     now: datetime,
@@ -65,9 +108,11 @@ def parse_cookie_expiry_updates(
 ) -> list[tuple[CookieKey, datetime | None]]:
     """Parse Set-Cookie expiry updates; None clears prior expiry for session replacements."""
     updates: list[tuple[CookieKey, datetime | None]] = []
+    req_host = (request_url.host or "").strip().lower()
+    if not _set_cookie_domains_allowed(raw_header, req_host):
+        return updates
     jar = SimpleCookie()
     jar.load(raw_header)
-    req_host = (request_url.host or "").strip().lower()
     def_path = default_cookie_path(request_url.path)
     for name, morsel in jar.items():
         raw_dom = morsel["domain"].strip().lower()

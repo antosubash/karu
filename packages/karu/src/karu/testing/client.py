@@ -20,6 +20,7 @@ from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
 from karu.testing._cookies import (
     CookieKey,
+    ScopedCookieJar,
     build_request_with_cookies,
     clear_matching_expiries,
     parse_cookie_expiry_updates,
@@ -70,7 +71,7 @@ class TestClient:
         self._original_clock = self._app.clock
         self._clock = self._app.clock if isinstance(self._app.clock, FrozenClock) else FrozenClock()
         self._app.set_clock(self._clock)
-        self._cookies = httpx.Cookies()
+        self._cookies = httpx.Cookies(ScopedCookieJar())
         self._cookie_expiries: dict[CookieKey, datetime] = {}
         self._http: httpx.AsyncClient | None = None
         self._stack: AsyncExitStack | None = None
@@ -185,7 +186,7 @@ class TestClient:
         http_client = httpx.AsyncClient(
             transport=transport,
             base_url=self._base_url,
-            cookies=self._cookies,
+            cookies=self._cookies.jar,
             follow_redirects=False,
         )
         await stack.enter_async_context(http_client)

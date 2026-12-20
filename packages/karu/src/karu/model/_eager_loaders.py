@@ -9,7 +9,7 @@ from typing import Any
 
 from karu.db import DB
 from karu.model._eager_one_of_many import load_has_one_of_many_rows
-from karu.model._helpers import dedupe_preserve_order, strip_optional
+from karu.model._helpers import apply_soft_delete, dedupe_preserve_order, strip_optional
 from karu.model.hydrate import hydrate_row
 from karu.model.meta import _supports_internal_slot, model_spec
 from karu.model.relations import (
@@ -31,12 +31,6 @@ __all__ = [
     "load_through",
     "set_rel",
 ]
-
-
-def _apply_soft_delete(q: Any, spec: Any) -> Any:
-    if spec.deleted_at_field is not None:
-        return q.where_null(spec.field_to_column[spec.deleted_at_field])
-    return q
 
 
 def _child_model_query(
@@ -194,7 +188,7 @@ async def load_through(
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if p_keys:
         th_spec = model_spec(through_cls)
-        th_q = _apply_soft_delete(db.table(th_spec.table).where_in(fk1, p_keys), th_spec)
+        th_q = apply_soft_delete(db.table(th_spec.table).where_in(fk1, p_keys), th_spec)
         if force_writer:
             th_q = th_q.use_writer()
         th_rows = await th_q.get()

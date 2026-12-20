@@ -8,6 +8,7 @@ from typing import Any, cast
 import sqlalchemy as sa
 
 from karu.db.query_clauses import _apply_binary_op, _combine_wheres
+from karu.model._helpers import soft_delete_column
 from karu.model.meta import model_spec
 from karu.model.relations import (
     BelongsTo,
@@ -146,8 +147,7 @@ def _build_correlated_subquery(
         from_clause = th_alias.join(target_alias, on_expr)
         m_col = sa.column(fk1, _selectable=th_alias)
         preds.append(m_col == sa.literal_column(f'"{owner_table}"."{lk}"'))
-        if th_spec.deleted_at_field is not None:
-            del_col = th_spec.field_to_column[th_spec.deleted_at_field]
+        if (del_col := soft_delete_column(th_spec)) is not None:
             preds.append(sa.column(del_col, _selectable=th_alias).is_(None))
         group_col = m_col
     else:

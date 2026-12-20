@@ -22,6 +22,7 @@ from karu.storage.contracts import (
 )
 from karu.storage.path_safety import normalize_storage_path
 from karu.storage.signing import safe_content_disposition
+from karu.web.body import BoundedReceive
 from karu.web.request import Request
 from karu.web.response import Response, no_content, stream, text
 
@@ -141,14 +142,10 @@ def _check_verifier_if_private(disk: Disk) -> None:
         )
 
 
-async def _bounded_chunks(request: Request, max_bytes: int) -> AsyncIterator[bytes]:
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > max_bytes:
-            raise PayloadTooLargeError("Payload too large.")
-        if chunk:
-            yield chunk
+def _bounded_chunks(request: Request, max_bytes: int) -> AsyncIterator[bytes]:
+    bounded: BoundedReceive = request._receive
+    bounded.set_limit(min(bounded.max_bytes, max_bytes))
+    return bounded.iter_chunks()
 
 
 def mount_storage_routes(

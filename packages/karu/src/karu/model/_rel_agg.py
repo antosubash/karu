@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from karu.db import DB
 from karu.db.query_clauses import _combine_wheres
 from karu.db.query_reads import query_has_raw_expr
-from karu.model._helpers import dedupe_preserve_order
+from karu.model._helpers import dedupe_preserve_order, soft_delete_column
 from karu.model.meta import _supports_internal_slot, model_spec
 from karu.model.relations import (
     BelongsTo,
@@ -148,8 +148,7 @@ async def _fetch_agg_map(
         on_expr = sa.column(slk, _selectable=th_tbl) == sa.column(fk2, _selectable=t_tbl)
         from_clause = th_tbl.join(t_tbl, on_expr)
         group_expr = sa.column(fk1, _selectable=th_tbl)
-        if th_spec.deleted_at_field is not None:
-            del_col = th_spec.field_to_column[th_spec.deleted_at_field]
+        if (del_col := soft_delete_column(th_spec)) is not None:
             preds.append(sa.column(del_col, _selectable=th_tbl).is_(None))
     else:
         raise TypeError(f"Aggregate unsupported for {type(d).__name__}.")

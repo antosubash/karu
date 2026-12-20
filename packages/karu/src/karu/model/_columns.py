@@ -6,11 +6,11 @@ import dataclasses
 import inspect
 import re
 import sys
-import types
 import typing
 from dataclasses import dataclass
-from typing import Annotated, Any, ClassVar, cast, get_args, get_origin, get_type_hints
+from typing import Any, ClassVar, cast, get_args, get_origin, get_type_hints
 
+from karu.model._helpers import contains_wrapper, strip_optional, unwrap_annotated
 from karu.str.case import snake
 
 __all__ = [
@@ -153,23 +153,6 @@ def infer_table_name(cls: type[Any]) -> str:
     return _pluralize(snake(cls.__name__))
 
 
-def unwrap_annotated(hint: Any) -> tuple[Any, tuple[Any, ...]]:
-    """Split Annotated[T, meta...] into (T, (meta...))."""
-    if get_origin(hint) is Annotated:
-        args = get_args(hint)
-        return args[0], args[1:]
-    return hint, ()
-
-
-def contains_wrapper(tp: Any, target: type[Any]) -> bool:
-    """Return True if tp is target or a Union/Optional containing target."""
-    if tp is target or get_origin(tp) is target:
-        return True
-    if get_origin(tp) in (types.UnionType, typing.Union):
-        return any(arg is not type(None) and contains_wrapper(arg, target) for arg in get_args(tp))
-    return False
-
-
 def merge_column_meta(items: tuple[Any, ...]) -> tuple[Column, Any | None]:
     """Merge multiple Column markers in an Annotated[...] type and detect relation metadata."""
     meta_kwargs: dict[str, Any] = {}
@@ -254,10 +237,8 @@ def check_misplaced_relations(
 
 
 def _extract_target_type(tp: Any) -> type[Any] | None:
-    if (origin := get_origin(tp)) in (types.UnionType, typing.Union):
-        non_none = [a for a in get_args(tp) if a is not type(None)]
-        tp = non_none[0] if len(non_none) == 1 else tp
-        origin = get_origin(tp)
+    tp = strip_optional(tp)
+    origin = get_origin(tp)
     if origin in (list, tuple, set, typing.Sequence) or (
         origin is not None and origin.__name__ == "Sequence"
     ):

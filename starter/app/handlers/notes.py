@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models import Note
 from karu import inertia, model
@@ -16,6 +16,13 @@ class NoteForm(BaseModel):
 
     title: str = Field(min_length=1, max_length=120)
     body: str | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _require_non_blank_title(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ValueError("Title is required.")
+        return value
 
 
 def _parse_int(raw: str | None, default: int) -> int:

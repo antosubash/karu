@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from karu.db import DB
-from karu.model._helpers import resolve_db
+from karu.model._helpers import resolve_db, soft_delete_column
 from karu.model.meta import model_spec
 from karu.model.relations import (
     BelongsTo,
@@ -60,8 +60,7 @@ def _scoped_through_query(mq: Any, parent: Any, res: ResolvedRelation) -> Any:
         sa.column(fk1, _selectable=th_tbl) == get_key_value(parent, res.local_key or ""),
         sa.column(slk, _selectable=th_tbl) == sa.literal_column(f'"{t_tbl}"."{fk2}"'),
     ]
-    if th_spec.deleted_at_field is not None:
-        del_col = th_spec.field_to_column[th_spec.deleted_at_field]
+    if (del_col := soft_delete_column(th_spec)) is not None:
         preds.append(sa.column(del_col, _selectable=th_tbl).is_(None))
     stmt = sa.select(sa.literal(1)).select_from(th_tbl).where(sa.and_(*preds))
     return mq._with_base(mq.base.where_exists(_ExistsSubquery(stmt)))

@@ -89,6 +89,9 @@ class CacheManager:
     async def decrement(self, key: str, amount: int | float = 1) -> int | float:
         return await self.use().decrement(key, amount)
 
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        return await self.use().increment_window(key, ttl=ttl)
+
     async def forget(self, key: str) -> bool:
         return await self.use().forget(key)
 

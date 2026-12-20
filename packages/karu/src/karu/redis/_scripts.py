@@ -6,6 +6,7 @@ __all__ = [
     "ADD_SCRIPT",
     "CAS_SCRIPT",
     "INCR_SCRIPT",
+    "INCR_WINDOW_SCRIPT",
     "RELEASE_LOCK_SCRIPT",
     "SESSION_INVALIDATE_SCRIPT",
     "SESSION_WRITE_SCRIPT",
@@ -74,6 +75,36 @@ else
   redis.call('SET', KEYS[1], ARGV[2])
 end
 return 1
+"""
+
+INCR_WINDOW_SCRIPT = """
+local raw = redis.call('GET', KEYS[1])
+local now = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+local count = 0
+local reset_at = 0
+if raw then
+  local ok, env = pcall(cjson.decode, raw)
+  if ok and type(env) == 'table' and type(env['v']) == 'table' then
+    local c = env['v']['count']
+    local r = env['v']['reset_at']
+    if type(c) == 'number' and type(r) == 'number' and r > now then
+      count = c
+      reset_at = r
+    end
+  end
+end
+if reset_at == 0 then
+  reset_at = now + ttl
+end
+count = count + 1
+local ts = string.format('%.17g', reset_at)
+local payload = '{"v":{"count":' .. string.format('%d', count) .. ',"reset_at":' .. ts
+  .. '},"e":' .. ts .. ',"s":null}'
+local px = math.ceil((reset_at - now) * 1000)
+if px < 1 then px = 1 end
+redis.call('SET', KEYS[1], payload, 'PX', px)
+return { count, string.format('%.6f', reset_at) }
 """
 
 INCR_SCRIPT = """

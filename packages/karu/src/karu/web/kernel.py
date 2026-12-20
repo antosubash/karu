@@ -27,6 +27,7 @@ from karu._internal.scope import (
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.validation.precognition import PrecognitionShortCircuit
+from karu.web.reasons import apply_reason
 from karu.web.asgi import (
     ensure_security_headers,
     handle_lifespan,
@@ -270,6 +271,7 @@ class Kernel:
                             await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
                         )
                     if resp is not None:
+                        resp = apply_reason(resp, req, debug=debug, env=env)
                         if "x-request-id" not in resp.headers:
                             resp = resp.with_header("X-Request-Id", request_id)
                         status = await self._emit(

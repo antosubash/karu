@@ -152,6 +152,7 @@ class InertiaManager:
             unit = current_unit()
             req = unit.request if unit is not None else None
         if req is not None and req.headers.get("x-inertia", "").lower() == "true":
+            req.set_reason("inertia-location")
             return (
                 Response(status=409, body=b"")
                 .with_header("X-Inertia-Location", safe_url)

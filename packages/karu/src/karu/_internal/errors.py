@@ -49,6 +49,8 @@ class HttpError(KaruError):
 
     status_code: int = 500
     default_detail: str = "Internal Server Error"
+    #: Machine-readable code surfaced as ``X-Karu-Reason`` in debug/testing mode only.
+    reason: str | None = None
 
     def __init__(
         self,
@@ -64,26 +66,31 @@ class HttpError(KaruError):
 
 
 class BadRequestError(HttpError):
+    reason = "bad-request"
     status_code = 400
     default_detail = "Bad Request"
 
 
 class UnauthorizedError(HttpError):
+    reason = "unauthenticated"
     status_code = 401
     default_detail = "Unauthorized"
 
 
 class ForbiddenError(HttpError):
+    reason = "forbidden"
     status_code = 403
     default_detail = "Forbidden"
 
 
 class NotFoundError(HttpError):
+    reason = "not-found"
     status_code = 404
     default_detail = "Not Found"
 
 
 class MethodNotAllowedError(HttpError):
+    reason = "method-not-allowed"
     status_code = 405
     default_detail = "Method Not Allowed"
 
@@ -98,16 +105,19 @@ class MethodNotAllowedError(HttpError):
 
 
 class RequestTimeoutError(HttpError):
+    reason = "request-timeout"
     status_code = 408
     default_detail = "Request Timeout"
 
 
 class PayloadTooLargeError(HttpError):
+    reason = "payload-too-large"
     status_code = 413
     default_detail = "Payload Too Large"
 
 
 class ValidationError(HttpError):
+    reason = "validation-failed"
     status_code = 422
     default_detail = "The given data was invalid."
 
@@ -124,6 +134,7 @@ class ValidationError(HttpError):
 
 
 class TooManyAttemptsError(HttpError):
+    reason = "throttled"
     status_code = 429
     default_detail = "Too Many Requests"
 
@@ -149,6 +160,7 @@ class TooManyAttemptsError(HttpError):
 
 
 class CSRFTokenMismatchError(HttpError):
+    reason = "csrf-token-mismatch"
     status_code = 403
     default_detail = "CSRF token mismatch."
 
@@ -157,10 +169,12 @@ class CSRFTokenMismatchError(HttpError):
 
 
 class InvalidSignatureError(HttpError):
+    reason = "invalid-signature"
     status_code = 403
     default_detail = "Invalid signature."
 
 
 class ExpiredSignatureError(HttpError):
+    reason = "expired-signature"
     status_code = 403
     default_detail = "Signature has expired."

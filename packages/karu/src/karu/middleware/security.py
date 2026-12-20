@@ -107,5 +107,6 @@ class TrustHosts:
 
     async def handle(self, r: Request, next: Next) -> Response:
         if not self.allows_host(r.hostname):
+            r.set_reason("untrusted-host")
             raise BadRequestError("Untrusted host header.")
         return await next(r)

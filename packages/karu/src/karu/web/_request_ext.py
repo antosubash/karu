@@ -31,6 +31,16 @@ class RequestExtMixin:
         return getattr(self, "_session", None)
 
     @property
+    def reason(self) -> str | None:
+        """Machine-readable cause of a framework-guard response (see ``X-Karu-Reason``)."""
+        return getattr(self, "_reason", None)
+
+    def set_reason(self, code: str) -> None:
+        """Record why a guard short-circuited; the first reason wins."""
+        if getattr(self, "_reason", None) is None:
+            object.__setattr__(self, "_reason", code)
+
+    @property
     def precognitive(self) -> bool:
         return bool(getattr(self, "_precognitive", False))
 

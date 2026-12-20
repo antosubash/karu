@@ -48,6 +48,7 @@ class InertiaMiddleware:
                 sess = getattr(r, "session", None)
                 if sess is not None and callable(getattr(sess, "reflash", None)):
                     sess.reflash()
+                r.set_reason("inertia-version-mismatch")
                 target = validate_inertia_location(r.full_url)
                 return _ensure_vary_inertia(
                     Response(status=409, body=b"").with_header("X-Inertia-Location", target)

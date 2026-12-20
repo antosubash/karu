@@ -194,6 +194,8 @@ async def handle_error(
     errors_cfg: Errors | None = None,
 ) -> Response:
     """Invoke optional ignore/report/render hooks before falling back to render_error."""
+    if isinstance(exc, HttpError) and exc.reason:
+        r.set_reason(exc.reason)
     should_ignore = errors_cfg is not None and isinstance(exc, errors_cfg.ignore)
     should_report = not should_ignore and (not isinstance(exc, HttpError) or exc.status_code >= 500)
 

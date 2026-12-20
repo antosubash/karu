@@ -29,6 +29,7 @@ class Authenticate:
         if current is None:
             if r.expects_json():
                 raise UnauthorizedError()
+            r.set_reason("unauthenticated")
             if r.method in ("GET", "HEAD") and r.session is not None:
                 r.session.put("url.intended", r.full_url)
             return redirect(self._redirect_to)
@@ -66,5 +67,6 @@ class RequireVerifiedEmail:
         if not isinstance(current, MustVerifyEmail) or not current.has_verified_email():
             if r.expects_json():
                 raise ForbiddenError("Email address is not verified.")
+            r.set_reason("email-unverified")
             return redirect(self._redirect_to)
         return await next(r)

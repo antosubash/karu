@@ -64,6 +64,8 @@ class Options:
     commands: Sequence[Any] = ()
     logger: Any = None
     log_handler: LogHandler | Sequence[LogHandler] | None = None
+    log_secret_keys: tuple[str, ...] = ()
+    log_extra_processors: tuple[Any, ...] = ()
     errors: Errors | None = None
     services: Sequence[Any] = ()
     register: RegisterHook | None = None

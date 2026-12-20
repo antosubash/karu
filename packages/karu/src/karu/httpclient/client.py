@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-import asyncio
-import re
-import sys
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Self
-from urllib.parse import quote
 
 import httpx
 
+from karu.httpclient._helpers import (
+    active_http_fake,
+    max_retries_for,
+    prepare_request_kwargs,
+    resolve_url,
+    send_with_retry,
+    stream_with_retry,
+)
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
-from karu.httpclient.errors import HttpConnectionError
 from karu.httpclient.response import HttpResponse
 
 __all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client"]
@@ -22,15 +25,7 @@ __all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client"]
 type BodyFormat = Literal["json", "form", "multipart"]
 type Attachment = tuple[str, tuple[str | None, bytes | str] | tuple[str | None, bytes | str, str]]
 
-_URL_PARAM_RE = re.compile(r"\{([^{}]+)\}")
 DEFAULT_RETRY_STATUSES: tuple[int, ...] = (429, 500, 502, 503, 504)
-
-
-def _active_http_fake() -> Any:
-    mod = sys.modules.get("karu.testing.httpclient")
-    if mod is None:
-        return None
-    return mod.current_http_fake()
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,17 +134,7 @@ class Client:
         return self._clone(_transport=transport)
 
     def _resolve_url(self, url: str) -> str:
-        params = dict(self._url_params)
-        if params:
-            url = _URL_PARAM_RE.sub(
-                lambda m: (
-                    quote(params[m.group(1)], safe="") if m.group(1) in params else m.group(0)
-                ),
-                url,
-            )
-        if url.startswith(("http://", "https://")) or not self._base_url:
-            return url
-        return f"{self._base_url.rstrip('/')}/{url.lstrip('/')}"
+        return resolve_url(url, self._base_url, self._url_params)
 
     def _build_client(self, transport: httpx.AsyncBaseTransport | None) -> httpx.AsyncClient:
         timeout_cfg = httpx.Timeout(self._timeout, connect=self._connect_timeout)
@@ -161,7 +146,7 @@ class Client:
 
     def _acquire_client(self) -> tuple[httpx.AsyncClient, bool]:
         if self._transport is None:
-            fake = _active_http_fake()
+            fake = active_http_fake()
             if fake is not None:
                 return self._build_client(fake.transport()), True
         if self._client is not None and not self._client.is_closed:
@@ -171,71 +156,35 @@ class Client:
         object.__setattr__(self, "_client", client)
         return client, False
 
-    def _prepare_request_kwargs(
-        self,
-        *,
-        params: Mapping[str, Any] | None = None,
-        headers: Mapping[str, str] | None = None,
-        json: Any = None,
-        data: Any = None,
-        content: bytes | str | None = None,
-        files: Any = None,
-    ) -> dict[str, Any]:
-        req_headers = dict(self._headers)
-        if headers:
-            req_headers.update(headers)
-        kwargs: dict[str, Any] = {}
-        if req_headers:
-            kwargs["headers"] = req_headers
-        if params is not None:
-            kwargs["params"] = params
-        if self._auth is not None:
-            kwargs["auth"] = httpx.BasicAuth(*self._auth)
-        if content is not None:
-            kwargs["content"] = content
-        if json is not None:
-            kwargs["json"] = json
-        elif data is not None:
-            if self._body_format == "json" and isinstance(data, Mapping):
-                kwargs["json"] = data
-            else:
-                kwargs["data"] = data
-        if files is not None:
-            kwargs["files"] = files
-        elif self._attachments:
-            kwargs["files"] = list(self._attachments)
-        return kwargs
-
     def _prepare(self, url: str, kwargs: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         target = self._resolve_url(url)
-        return target, self._prepare_request_kwargs(**kwargs)
+        prepared = prepare_request_kwargs(
+            default_headers=self._headers,
+            auth=self._auth,
+            body_format=self._body_format,
+            attachments=self._attachments,
+            **kwargs,
+        )
+        return target, prepared
 
     async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
         target, kwargs = self._prepare(url, req_kwargs)
         upper = method.upper()
-        max_retries = (
-            self._retry_times
-            if self._retry_non_idempotent or upper in IDEMPOTENT_HTTP_METHODS
-            else 0
-        )
+        max_retries = max_retries_for(upper, self._retry_times, self._retry_non_idempotent)
         client, ephemeral = self._acquire_client()
         try:
-            for attempt in range(max_retries + 1):
-                try:
-                    raw = await client.request(upper, target, **kwargs)
-                except httpx.TransportError as exc:
-                    if attempt < max_retries:
-                        await asyncio.sleep(self._retry_backoff * (2**attempt))
-                        continue
-                    raise HttpConnectionError(str(exc)) from exc
-                if raw.status_code in self._retry_on and attempt < max_retries:
-                    await asyncio.sleep(self._retry_backoff * (2**attempt))
-                    continue
-                return HttpResponse(raw)
+            return await send_with_retry(
+                client,
+                upper,
+                target,
+                kwargs,
+                max_retries=max_retries,
+                retry_backoff=self._retry_backoff,
+                retry_on=self._retry_on,
+            )
         finally:
             if ephemeral:
                 await client.aclose()
-        raise HttpConnectionError("HTTP request failed without a response.")
 
     @asynccontextmanager
     async def stream(
@@ -245,13 +194,20 @@ class Client:
         **req_kwargs: Any,
     ) -> AsyncGenerator[HttpResponse]:
         target, kwargs = self._prepare(url, req_kwargs)
+        upper = method.upper()
+        max_retries = max_retries_for(upper, self._retry_times, self._retry_non_idempotent)
         client, ephemeral = self._acquire_client()
         try:
-            try:
-                async with client.stream(method.upper(), target, **kwargs) as raw:
-                    yield HttpResponse(raw)
-            except httpx.TransportError as exc:
-                raise HttpConnectionError(str(exc)) from exc
+            async with stream_with_retry(
+                client,
+                upper,
+                target,
+                kwargs,
+                max_retries=max_retries,
+                retry_backoff=self._retry_backoff,
+                retry_on=self._retry_on,
+            ) as resp:
+                yield resp
         finally:
             if ephemeral:
                 await client.aclose()
@@ -290,7 +246,16 @@ class Client:
         return (await self.patch(url, **kwargs)).ensure_successful().json()
 
     async def delete_json(self, url: str, **kwargs: Any) -> Any:
-        return (await self.delete(url, **kwargs)).ensure_successful().json()
+        resp = (await self.delete(url, **kwargs)).ensure_successful()
+        if resp.status == 204 or not resp.body.strip():
+            return None
+        return resp.json()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        await self.close()
 
     async def close(self) -> None:
         object.__setattr__(self, "_client", None)

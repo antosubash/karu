@@ -178,7 +178,8 @@ async def patch_json(url: str, **kwargs: Any) -> Any:
 
 
 async def delete_json(url: str, **kwargs: Any) -> Any:
-    return (await delete(url, **kwargs)).ensure_successful().json()
+    async with Client() as client:
+        return await client.delete_json(url, **kwargs)
 
 
 @asynccontextmanager

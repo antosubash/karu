@@ -126,8 +126,18 @@ class Registrar:
         handler: Any,
         *,
         after_commit: bool = False,
+        name: str | None = None,
     ) -> None:
-        self.listener_items.append((event_type, handler, after_commit))
+        from karu.event.dispatcher import ListenerRegistration
+
+        self.listener_items.append(
+            ListenerRegistration(
+                event_type=event_type,
+                handler=handler,
+                after_commit=after_commit,
+                name=name or "",
+            )
+        )
 
     def jobs(self, *items: Any) -> None:
         self.job_items.extend(items)

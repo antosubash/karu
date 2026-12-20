@@ -17,6 +17,7 @@ from karu._internal.routepattern import (
     patterns_conflict,
     specificity_key,
 )
+from karu.routing._table import RouteTableEntry, build_route_table
 from karu.urls.generator import Generator, ResolvedRoute
 from karu.web.body import Limits
 from karu.web.form import extract_hostname
@@ -67,18 +68,6 @@ class CompiledRoute:
     variants: tuple[tuple[Segment, ...], ...]
     specificity: tuple[int, int, tuple[int, ...], int]
     precognitive: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class RouteTableEntry:
-    """Serializable route summary for CLI `route:list` output."""
-
-    methods: tuple[str, ...]
-    uri: str
-    name: str
-    domain: str
-    stack: str
-    middleware_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,19 +221,9 @@ class CompiledRouter:
     def fallback_handler(self) -> Handler | None:
         return self._fallback
 
-    def table(self) -> list[RouteTableEntry]:
+    def table(self, *, middleware: Any = None) -> list[RouteTableEntry]:
         """Return structured route table entries suitable for `route:list`."""
-        return [
-            RouteTableEntry(
-                methods=r.methods,
-                uri=r.pattern.raw,
-                name=r.name,
-                domain=r.domain,
-                stack=r.stack,
-                middleware_count=len(r.middleware),
-            )
-            for r in self._routes
-        ]
+        return build_route_table(self._routes, middleware=middleware)
 
     def resolve(self, name: str) -> CompiledPattern | None:
         route = self._named.get(name)

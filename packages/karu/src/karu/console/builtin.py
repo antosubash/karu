@@ -156,25 +156,20 @@ class RouteListCommand:
     usage = "route:list [--json]"
 
     async def handle(self, c: ConsoleContext) -> int:
+        from karu.routing._table import ROUTE_LIST_KEYS, format_route_list_items
+
         if c.app is None:
             c.error("route:list requires an application instance.")
             return 1
-        entries = c.app.route_entries()
-        items = [
-            (
-                "|".join(e.methods), e.uri, e.name or "-",
-                e.domain or "-", e.stack, int(e.middleware_count),
-            )
-            for e in entries
-        ]  # fmt: skip
-        health_path = getattr(getattr(c.app, "options", None), "routes", None)
-        if health_path is not None and health_path.health:
-            items.append(("GET|HEAD", health_path.health, "health", "-", "bare", 0))
+        routes_opts = getattr(getattr(c.app, "options", None), "routes", None)
+        health = routes_opts.health if routes_opts is not None else None
+        items = format_route_list_items(c.app.route_entries(), health)
         if c.options.get("json") or "--json" in c.args:
-            keys = ("methods", "uri", "name", "domain", "stack", "middleware_count")
-            c.echo_raw(encode_json_str([dict(zip(keys, row, strict=True)) for row in items]))
+            c.echo_raw(
+                encode_json_str([dict(zip(ROUTE_LIST_KEYS, row, strict=True)) for row in items])
+            )
             return 0
-        rows = [(*row[:-1], str(row[-1])) for row in items]
+        rows = [(*row[:5], str(row[5])) for row in items]
         c.table(
             ("Methods", "URI", "Name", "Domain", "Stack", "MW"), rows,
             title="Registered Routes",

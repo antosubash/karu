@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import sys
-from collections.abc import Callable, MutableMapping, Sequence
+from collections.abc import Callable, Collection, MutableMapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -21,7 +21,7 @@ from karu._internal.scope import (
     set_log_attrs,
 )
 from karu.config.models import LogConfig
-from karu.log.scrubber import scrub_processor
+from karu.log.scrubber import make_scrub_processor
 
 type LogHandler = Callable[[Any], Any]
 
@@ -129,6 +129,7 @@ def create_logger(
     handlers: Sequence[LogHandler] = (),
     root: Path | None = None,
     extra_processors: Sequence[structlog.typing.Processor] = (),
+    extra_secret_keys: Collection[str] = (),
 ) -> Any:
     """Create an isolated per-App logger via structlog.wrap_logger (no global config)."""
     cfg = LogConfig() if config is None else config
@@ -150,7 +151,7 @@ def create_logger(
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
-        scrub_processor,
+        make_scrub_processor(extra_secret_keys),
         *extra_processors,
         renderer,
     ]

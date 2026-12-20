@@ -29,6 +29,7 @@ SECRET_HEADERS: frozenset[str] = frozenset(
         "set-cookie",
         "proxy-authorization",
         "x-api-key",
+        "x-auth-token",
         "x-csrf-token",
     }
 )

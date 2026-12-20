@@ -286,7 +286,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
 
     def route_entries(self) -> list[RouteTableEntry]:
         """Return compiled route entries suitable for CLI `route:list`."""
-        return self._router.table()
+        return self._router.table(middleware=self._middleware)
 
     def url_for(self, name: str, *params: Any, **named: Any) -> str:
         """Build an absolute URL for a named route."""

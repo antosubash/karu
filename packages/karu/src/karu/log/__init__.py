@@ -23,6 +23,7 @@ from karu.log.scrubber import (
     SECRET_KEYS,
     is_refused_secret,
     is_secret_key,
+    make_scrub_processor,
     scrub_processor,
     scrub_value,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "is_refused_secret",
     "is_secret_key",
     "logger",
+    "make_scrub_processor",
     "scrub_processor",
     "scrub_value",
     "value",

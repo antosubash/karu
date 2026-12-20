@@ -43,7 +43,14 @@ def init_core_services(
         for handler in log_handlers:
             app_logger = wrap(app_logger, handler)
     else:
-        app_logger = create_logger(cfg.log, env=cfg.app.env, handlers=log_handlers, root=env.root)
+        app_logger = create_logger(
+            cfg.log,
+            env=cfg.app.env,
+            handlers=log_handlers,
+            root=env.root,
+            extra_processors=opts.log_extra_processors,
+            extra_secret_keys=opts.log_secret_keys,
+        )
     encrypter: Any = None
     if cfg.app.key.get_secret_value().strip():
         try:

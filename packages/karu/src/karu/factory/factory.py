@@ -14,6 +14,7 @@ from karu.factory._helpers import (
     _extract_pk,
     _hashable_key,
     _resolve_pk_name,
+    _warn_counted,
 )
 from karu.str.case import snake
 
@@ -194,9 +195,12 @@ class Factory[M]:
         raise TypeError("Factory must specify a model or table.")
 
     def make(self, **overrides: Any) -> M:
-        """Build one ``M`` (a list when ``count(n)`` was set; prefer :meth:`make_many`)."""
+        """Build one ``M``; after ``count(n)`` use :meth:`make_many` (list form deprecated)."""
         built = self._make_all(overrides)
-        return cast(M, built[0] if self._count is None else built)
+        if self._count is None:
+            return built[0]
+        _warn_counted("make")
+        return cast(M, built)
 
     def make_many(self, **overrides: Any) -> list[M]:
         """Build ``count(n)`` instances (one when no count was set) as a typed list."""
@@ -243,9 +247,12 @@ class Factory[M]:
         return self._pk
 
     async def create(self, db: Any = None, **overrides: Any) -> M:
-        """Persist one ``M`` (a list when ``count(n)`` was set; prefer :meth:`create_many`)."""
+        """Persist one ``M``; after ``count(n)`` use :meth:`create_many` (list deprecated)."""
         created = await self._create_all(db, overrides)
-        return cast(M, created[0] if self._count is None else created)
+        if self._count is None:
+            return created[0]
+        _warn_counted("create")
+        return cast(M, created)
 
     async def create_many(self, db: Any = None, **overrides: Any) -> list[M]:
         """Persist ``count(n)`` instances (one when no count was set) as a typed list."""
@@ -284,6 +291,6 @@ class Factory[M]:
             for child in self._children:
                 fk = child.foreign_key or _infer_fk(self, child.relation)
                 pk_val = _extract_pk(record, self._pk or "id")
-                await child.factory.count(child.count).create(db=db, **{fk: pk_val})
+                await child.factory.count(child.count).create_many(db=db, **{fk: pk_val})
             created.append(record)
         return created

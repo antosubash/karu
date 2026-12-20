@@ -138,7 +138,7 @@ user_factory = Factory.for_model(User, lambda f: {"name": f.name(), "email": f.e
 user = await user_factory.create()
 ```
 
-`Factory[M].make()` / `create()` are typed to return `M`; after `count(n)` they return a list at runtime, so use `make_many()` / `create_many()` (always `list[M]`) for counted factories. Subclass as `class UserFactory(Factory[User])`.
+`Factory[M].make()` / `create()` are typed to return `M`; for counted factories use `make_many()` / `create_many()` (always `list[M]`); calling `make()` / `create()` after `count(n)` still returns a list but emits a `DeprecationWarning` and will be removed. Subclass as `class UserFactory(Factory[User])`.
 
 Chaining methods (`count`, `state`, `sequence`, `with_seed`, `unique`, `for_parent`, `has`) return `Self`, so helper methods on a `Factory` subclass stay typed across chains (`UserFactory().admin().count(3)`).
 

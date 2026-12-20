@@ -179,3 +179,19 @@ def _typing_probe(req: Request, app: App, q: ModelQuery[Typed], f: Factory[Typed
 async def _typing_probe_async(f: Factory[Typed]) -> None:
     assert_type(await f.create(), Typed)
     assert_type(await f.create_many(), list[Typed])
+
+
+def test_counted_make_is_deprecated_in_favour_of_make_many() -> None:
+    from dataclasses import dataclass as _dc
+
+    from karu.factory import Factory
+
+    @_dc
+    class _Row:
+        title: str
+
+    factory = Factory.for_model(_Row, lambda _f: {"title": "t"}).count(2)
+    assert [r.title for r in factory.make_many()] == ["t", "t"]
+    with pytest.warns(DeprecationWarning, match="make_many"):
+        rows: object = factory.make()
+    assert isinstance(rows, list) and len(rows) == 2

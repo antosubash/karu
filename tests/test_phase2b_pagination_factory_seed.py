@@ -325,7 +325,7 @@ def test_factory_make_determinism_state_sequence_unique() -> None:
         Factory.for_model(_DraftNote, lambda f: {"title": f.word(), "email": f.email()})
         .sequence({"tag": "first"}, lambda i: {"tag": f"dyn-{i}"})
         .count(4)
-        .make()
+        .make_many()
     )
     assert [n.tag for n in seq_items] == ["first", "dyn-1", "first", "dyn-3"]
 
@@ -336,7 +336,7 @@ def test_factory_make_determinism_state_sequence_unique() -> None:
         counter["n"] += 1
         return {"title": f"title-{counter['n'] % 3}", "email": fake.email()}
 
-    uniq_notes = Factory.for_model(_DraftNote, _cyclic).unique("title").count(3).make()
+    uniq_notes = Factory.for_model(_DraftNote, _cyclic).unique("title").count(3).make_many()
     assert len({n.title for n in uniq_notes}) == 3
 
 

@@ -38,3 +38,15 @@ def _hashable_key(val: Any) -> Any:
     except TypeError:
         return repr(val)
     return val
+
+
+def _warn_counted(method: str) -> None:
+    """Deprecation path: ``count(n).make()/create()`` returned a list despite being typed ``M``."""
+    import warnings
+
+    warnings.warn(
+        f"Factory.{method}() after count(n) returns a list; use {method}_many() instead "
+        f"(typed list[M]). The list form of {method}() will be removed.",
+        DeprecationWarning,
+        stacklevel=3,
+    )

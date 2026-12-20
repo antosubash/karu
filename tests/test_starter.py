@@ -54,7 +54,8 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
         assert made.id is None and made.title == "Unsaved"
         await NoteSeeder.run(client.app.db)
 
-        (await client.post("/api/notes", json={"title": ""})).assert_status(422)
+        for bad_note in ([], {"title": ""}, {"title": None}, {"title": False}, {"title": 0}):
+            (await client.post("/api/notes", json=bad_note)).assert_status(422)
         created = await client.post("/api/notes", json={"title": "Hello", "body": "World"})
         created.assert_status(201)
         created_data = created.json()
@@ -119,14 +120,23 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
             )
         ).assert_status(403)
 
-        # Empty strings coerced to None must return 422 instead of registering "None".
-        (
-            await client.post(
-                "/api/auth/register",
-                headers={"X-CSRF-TOKEN": csrf_token},
-                json={"name": "", "email": "", "password": ""},
-            )
-        ).assert_status(422)
+        # Non-object, empty, null, and non-string required fields must return 422 independently.
+        valid_reg = {"name": "Ada", "email": "ada@example.com", "password": "secret-password-1"}
+        for bad_reg in (
+            [],
+            {**valid_reg, "name": ""},
+            {**valid_reg, "email": None},
+            {**valid_reg, "password": False},
+            {**valid_reg, "password": ""},
+            {**valid_reg, "name": ["Ada"]},
+        ):
+            (
+                await client.post(
+                    "/api/auth/register",
+                    headers={"X-CSRF-TOKEN": csrf_token},
+                    json=bad_reg,
+                )
+            ).assert_status(422)
 
         # Register with CSRF token succeeds and logs in.
         reg = await client.post(
@@ -165,6 +175,17 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
         # After session invalidation, refresh CSRF token and log back in.
         csrf_res2 = await client.get("/api/auth/csrf")
         csrf_token2 = csrf_res2.json()["csrf_token"]
+        # Non-object and null login payloads fail cleanly without matching literal "None".
+        (
+            await client.post("/api/auth/login", headers={"X-CSRF-TOKEN": csrf_token2}, json=[])
+        ).assert_status(422)
+        (
+            await client.post(
+                "/api/auth/login",
+                headers={"X-CSRF-TOKEN": csrf_token2},
+                json={"email": "ada@example.com", "password": None},
+            )
+        ).assert_status(401)
         login = await client.post(
             "/api/auth/login",
             headers={"X-CSRF-TOKEN": csrf_token2},

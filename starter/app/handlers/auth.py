@@ -86,12 +86,14 @@ async def csrf(r: Request) -> Response:
 
 def _str_field(payload: dict[str, Any], key: str) -> str:
     val = payload.get(key)
-    return str(val) if val is not None else ""
+    return val if isinstance(val, str) else ""
 
 
 async def register(r: Request) -> Response:
     """Create a new user account, hash its password, and start an authenticated session."""
     payload = await r.json()
+    if not isinstance(payload, dict):
+        return json_response({"error": "JSON object body is required"}, status=422)
     name = _str_field(payload, "name").strip()
     email = _str_field(payload, "email").strip().lower()
     password = _str_field(payload, "password")
@@ -110,6 +112,8 @@ async def register(r: Request) -> Response:
 async def login(r: Request) -> Response:
     """Authenticate an existing user with throttled constant-time password verification."""
     payload = await r.json()
+    if not isinstance(payload, dict):
+        return json_response({"error": "JSON object body is required"}, status=422)
     email = _str_field(payload, "email").strip().lower()
     password = _str_field(payload, "password")
     remember = bool(payload.get("remember", False))

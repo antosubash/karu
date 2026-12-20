@@ -1,5 +1,8 @@
 # Karu (கரு)
 
+> [!WARNING]
+> **Experimental project:** Karu is an active experiment exploring a Laravel-for-Go-inspired full-stack web framework architecture in Python. APIs and internals may change without notice, and it is **not** intended for production use.
+
 **Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first Python web framework inspired by [Laravel for Go](https://github.com/laravel/go-framework).
 
 Karu pairs a cohesive, zero-global-state application spine with best-in-class Python engines so you get a unified full-stack developer experience without reinventing battle-tested infrastructure.
@@ -64,7 +67,7 @@ uv run pytest
 
 ## Status
 
-**`v0.1.0` core complete** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3, `httpclient`, `process`, `mail` log/discard/memory/smtp/resend), and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
+**Experimental — `v0.1.0` core prototype complete** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3, `httpclient`, `process`, `mail` log/discard/memory/smtp/resend), and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
 
 ### Deferred to `v0.2.0+` Packages
 

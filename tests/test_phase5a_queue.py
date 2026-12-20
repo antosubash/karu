@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import math
+import os
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -60,8 +61,10 @@ from karu.redis import Connections
 from karu.schema import Schema
 from karu.testing import QueueFake
 
-PG_URL = "postgresql://karu:karu@127.0.0.1:55432/karu_test"
-REDIS_URL = "redis://127.0.0.1:56379/0"
+PG_URL = os.environ.get(
+    "KARU_TEST_POSTGRES_URL", "postgresql://karu:karu@127.0.0.1:55432/karu_test"
+)
+REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "redis://127.0.0.1:56379/0")
 
 
 @dataclass(slots=True)

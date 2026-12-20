@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -91,8 +92,10 @@ from karu.testing import TestClient
 from karu.web import Request, Response, no_content
 from karu.web import json as json_response
 
-PG_TEST_URL = "postgresql://karu:karu@127.0.0.1:55432/karu_test"
-REDIS_TEST_URL = "redis://127.0.0.1:56379/0"
+PG_TEST_URL = os.environ.get(
+    "KARU_TEST_POSTGRES_URL", "postgresql://karu:karu@127.0.0.1:55432/karu_test"
+)
+REDIS_TEST_URL = os.environ.get("KARU_TEST_REDIS_URL", "redis://127.0.0.1:56379/0")
 
 
 @model.dataclass(kw_only=True, slots=True, table="auth_users")

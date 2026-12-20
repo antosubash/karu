@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from karu.session.database import DatabaseSessionStore, create_sessions_table
 from karu.session.middleware import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.session.session import (
     SESSION_SCOPE_KEY,
@@ -25,6 +24,7 @@ from karu.session.stores import (
 
 if TYPE_CHECKING:
     from karu.redis.stores import RedisSessionStore
+    from karu.session.database import DatabaseSessionStore, create_sessions_table
 
 
 def __getattr__(name: str) -> Any:
@@ -32,6 +32,10 @@ def __getattr__(name: str) -> Any:
         from karu.redis.stores import RedisSessionStore
 
         return RedisSessionStore
+    if name in ("DatabaseSessionStore", "create_sessions_table"):
+        from karu.session import database as _database
+
+        return getattr(_database, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

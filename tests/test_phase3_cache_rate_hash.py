@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,8 +44,10 @@ from karu.web.body import BoundedReceive
 from karu.web.request import Request
 from karu.web.response import text
 
-PG_URL = "postgresql://karu:karu@127.0.0.1:55432/karu_test"
-REDIS_URL = "redis://127.0.0.1:56379/0"
+PG_URL = os.environ.get(
+    "KARU_TEST_POSTGRES_URL", "postgresql://karu:karu@127.0.0.1:55432/karu_test"
+)
+REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "redis://127.0.0.1:56379/0")
 
 
 def _make_request(ip: str, *, app: Any = None, path: str = "/test") -> Request:

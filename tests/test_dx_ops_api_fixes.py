@@ -325,6 +325,36 @@ async def test_api006_and_api011_queue_failed_and_stop_when_empty() -> None:
     assert payload[0]["failed_at"].endswith("Z")
 
 
+async def test_dx030_queue_failed_json_on_non_failer_driver() -> None:
+    """queue:failed --json emits [] on sync / non-Failer drivers instead of plain text."""
+    from karu.queue import SyncDriver
+
+    mgr = QueueManager({}, default="sync")
+    mgr.register_driver("sync", SyncDriver(mgr))
+
+    class _AppStub:
+        queue = mgr
+
+    app = _AppStub()
+    json_buf = io.StringIO()
+    json_ctx = ConsoleContext(
+        app=app,
+        args=("--json",),
+        console=RichConsole(file=json_buf, force_terminal=False, no_color=True),
+    )
+    assert await QueueFailedCommand().handle(json_ctx) == 0
+    assert json.loads(json_buf.getvalue()) == []
+
+    plain_buf = io.StringIO()
+    plain_ctx = ConsoleContext(
+        app=app,
+        args=(),
+        console=RichConsole(file=plain_buf, force_terminal=False, no_color=True),
+    )
+    assert await QueueFailedCommand().handle(plain_ctx) == 0
+    assert "does not store failed jobs" in plain_buf.getvalue()
+
+
 # ---------------------------------------------------------------------------
 # API-008: HttpResponse.status_code alias & HttpFake.response(text=...)
 # ---------------------------------------------------------------------------

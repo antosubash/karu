@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 import time
 import uuid
@@ -50,8 +51,10 @@ from karu.schedule import Schedule
 from karu.schedule import _helpers as sched_helpers
 from karu.task import go as task_go
 
-PG_URL = "postgresql://karu:karu@127.0.0.1:55432/karu_test"
-REDIS_URL = "redis://127.0.0.1:56379/0"
+PG_URL = os.environ.get(
+    "KARU_TEST_POSTGRES_URL", "postgresql://karu:karu@127.0.0.1:55432/karu_test"
+)
+REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "redis://127.0.0.1:56379/0")
 
 
 @dataclass(frozen=True, slots=True)

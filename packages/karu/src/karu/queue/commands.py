@@ -127,12 +127,15 @@ class QueueFailedCommand:
         if manager is None:
             return 1
         connection = _flag_value(c.args, "--connection") or c.options.get("connection")
+        as_json = bool(c.options.get("json") or "--json" in c.args)
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
+            if as_json:
+                c.echo_raw(encode_json_str([]))
+                return 0
             c.info("Selected queue connection does not store failed jobs.")
             return 0
         rows = await drv.failed_jobs()
-        as_json = bool(c.options.get("json") or "--json" in c.args)
         if as_json:
             c.echo_raw(encode_json_str(format_failed_records(rows)))
             return 0

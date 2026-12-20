@@ -15,7 +15,7 @@ Inspect registered listeners with the `event:list` console command.
 
 Structured concurrency helpers built on `asyncio.TaskGroup`:
 
-- Helpers: `Group`, `TaskFn`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`.
+- Helpers: `Group`, `TaskFn`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`. `both`, `map`, `first` and `timeout` are overloaded for sync and async callables, so `total, items = await task.both(count, fetch)` types each element as the awaited result (no `cast` needed).
 - Periodic background loops: `Tick` and `TickRunner` (register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed via `app.start_ticks()` / `await app.stop_ticks()`). `Tick(name, interval, fn, run_on_start=False)`: set `run_on_start=True` to run immediately when the loop starts instead of after one interval. Ticks start in `serve`, `queue:work`, `schedule:work` and commands with `with_ticks = True` — not in one-off commands or tests (use `await client.tick(name)`). Because every such process runs every tick, use the scheduler for once-per-fleet work.
 
 ## Lottery & Inspiring (`karu.lottery`, `karu.inspiring`)
@@ -56,7 +56,7 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
-Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`).
+Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`). In handlers, jobs and commands use `require_app()` — it returns a non-optional `App` (and raises `ScopeError` outside a `UnitScope`), so no narrowing is needed; `current_app()` returns `App | None` for code that may run outside a scope.
 
 Drivers exported by `karu.queue`:
 

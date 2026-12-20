@@ -28,7 +28,14 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class ExecResult:
-    """Result returned by write statements (INSERT, UPDATE, DELETE, raw exec)."""
+    """Result returned by write statements (INSERT, UPDATE, DELETE, raw exec).
+
+    ``rowcount`` is the number of rows the statement affected. For multi-row ``insert_many`` /
+    ``upsert`` it is derived from RETURNING when the driver reports ``-1`` (Postgres), so
+    ``ON CONFLICT DO NOTHING`` counts only rows actually inserted and ``DO UPDATE`` counts
+    inserted plus updated rows. Rows fetched only to measure the count are not exposed in ``rows``
+    unless ``returning=`` was requested.
+    """
 
     rowcount: int
     lastrowid: Any = None

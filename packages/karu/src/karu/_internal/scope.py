@@ -7,12 +7,15 @@ import contextvars
 import inspect
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Generator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu._internal.clock import FrozenClock, SystemClock
 from karu._internal.errors import ScopeError
 from karu._internal.lifecycle import FinishCallback, Finisher, OnceStore, reset_computing_chain
 from karu._internal.protocols import Clock, ErrorReporterProtocol, TransactionScopeProtocol
+
+if TYPE_CHECKING:
+    from karu.app import App
 
 type LogAttrs = tuple[tuple[str, Any], ...]
 
@@ -114,12 +117,14 @@ def require_unit(fn_name: str) -> UnitScope:
     return unit
 
 
-def current_app() -> Any | None:
+def current_app() -> App | None:
+    """Return the active ``App`` or ``None`` outside a UnitScope (handlers: ``require_app``)."""
     unit = _unit_scope.get()
     return unit.app if unit is not None else None
 
 
-def require_app(fn_name: str) -> Any:
+def require_app(fn_name: str = "require_app()") -> App:
+    """Return the active ``App`` (handler-facing); ``ScopeError`` if no UnitScope is active."""
     return require_unit(fn_name).app
 
 

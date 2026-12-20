@@ -6,7 +6,7 @@ import importlib
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Self, cast
 
 from karu.factory._faker import make_fake
 from karu.str.case import snake
@@ -134,29 +134,29 @@ class Factory[M]:
             f"{type(self).__qualname__} must override definition(fake) or pass definition_fn."
         )
 
-    def _clone(self, **updates: Any) -> Factory[M]:
+    def _clone(self, **updates: Any) -> Self:
         clone = object.__new__(type(self))
         for attr in _CLONE_ATTRS:
             setattr(clone, attr, updates.get(attr, getattr(self, attr)))
         return clone
 
-    def count(self, n: int) -> Factory[M]:
+    def count(self, n: int) -> Self:
         if isinstance(n, bool) or n < 0:
             raise ValueError(f"Factory count must be >= 0, got {n!r}.")
         return self._clone(_count=n)
 
-    def state(self, overrides_or_fn: StateItem) -> Factory[M]:
+    def state(self, overrides_or_fn: StateItem) -> Self:
         return self._clone(_states=(*self._states, overrides_or_fn))
 
-    def sequence(self, *items: SequenceItem) -> Factory[M]:
+    def sequence(self, *items: SequenceItem) -> Self:
         if not items:
             raise ValueError("sequence() requires at least one item.")
         return self._clone(_sequence=tuple(items))
 
-    def with_seed(self, seed: int) -> Factory[M]:
+    def with_seed(self, seed: int) -> Self:
         return self._clone(_seed=seed)
 
-    def unique(self, field_name: str) -> Factory[M]:
+    def unique(self, field_name: str) -> Self:
         if field_name in self._unique_fields:
             return self._clone()
         return self._clone(_unique_fields=(*self._unique_fields, field_name))
@@ -168,7 +168,7 @@ class Factory[M]:
         relation: str | None = None,
         foreign_key: str | None = None,
         parent_pk: str | None = None,
-    ) -> Factory[M]:
+    ) -> Self:
         spec = _ParentSpec(parent_or_factory, relation, foreign_key, parent_pk)
         return self._clone(_parents=(*self._parents, spec))
 
@@ -179,7 +179,7 @@ class Factory[M]:
         *,
         relation: str | None = None,
         foreign_key: str | None = None,
-    ) -> Factory[M]:
+    ) -> Self:
         if isinstance(count, bool) or count < 0:
             raise ValueError(f"has() count must be >= 0, got {count!r}.")
         spec = _HasSpec(child_factory, count=count, relation=relation, foreign_key=foreign_key)

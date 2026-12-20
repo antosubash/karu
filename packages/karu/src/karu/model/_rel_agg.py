@@ -26,6 +26,7 @@ from karu.model.relations import (
     MorphToMany,
     ResolvedRelation,
     class_to_morph_alias,
+    db_morphs,
     get_key_value,
     resolve_keys,
 )
@@ -199,6 +200,7 @@ async def run_aggregates[M](
     """Execute batched GROUP BY aggregate queries and attach results to items."""
     if not items or not agg_specs:
         return items
+    morphs = db_morphs(db, morphs)
     owner_cls: Any = type(items[0])
     owner_spec = model_spec(owner_cls)
     dc_field_names = {f.name for f in dataclasses.fields(owner_cls)}

@@ -27,6 +27,7 @@ async def store(r: Request):
 Key exports in `karu.validation`:
 
 - Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(r, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
+- On requests: `await r.validate(cls, *inline_rules, bag="default")` (body) and `await r.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`.

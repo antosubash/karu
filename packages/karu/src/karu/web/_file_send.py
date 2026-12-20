@@ -127,7 +127,7 @@ async def _send_body_with_disconnect(
     disconnect_event: asyncio.Event | None = None,
 ) -> None:
     if spec_version >= (2, 4):
-        await coro_fn(None)
+        await coro_fn(disconnect_event)
         return
     event = disconnect_event if disconnect_event is not None else asyncio.Event()
     watch_task = asyncio.create_task(watch_fn(receive, event))

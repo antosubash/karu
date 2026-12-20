@@ -70,8 +70,6 @@ def parse_byte_ranges(http_range: str, file_size: int) -> tuple[list[tuple[int, 
     ranges = [(s, e) for s, e in raw_ranges if 0 <= s < file_size]
     if not ranges:
         return None, 416
-    if any(s >= e for s, e in ranges):
-        return None, 400
     if len(ranges) == 1:
         return ranges, 0
     ranges.sort()

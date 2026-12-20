@@ -62,15 +62,17 @@ def _infer_fk(target: Any, relation: str | None = None) -> str:
     return f"{snake(type(target).__name__)}_id"
 
 
-def _extract_pk(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> Any:
-    if isinstance(obj, Mapping):
-        return obj.get(pk_name or "id")
-    if explicit and pk_name is not None:
-        return getattr(obj, pk_name)
-    spec = getattr(type(obj), "__karu_model_spec__", None)
+def _resolve_pk_name(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> str:
     default_pk = pk_name or "id"
-    pk_attr = getattr(spec, "primary_key", default_pk) if spec is not None else default_pk
-    return getattr(obj, pk_attr)
+    if isinstance(obj, Mapping) or (explicit and pk_name is not None):
+        return default_pk
+    spec = getattr(type(obj), "__karu_model_spec__", None)
+    return getattr(spec, "primary_key", default_pk) if spec is not None else default_pk
+
+
+def _extract_pk(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> Any:
+    key = _resolve_pk_name(obj, pk_name, explicit=explicit)
+    return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key)
 
 
 def _hashable_key(val: Any) -> Any:
@@ -184,13 +186,9 @@ class Factory[M]:
         return self._clone(_children=(*self._children, spec))
 
     def _build_attrs(
-        self,
-        idx: int,
-        fake: Any,
-        seen_unique: dict[str, set[Any]],
-        parent_fks: dict[str, Any],
-        overrides: Mapping[str, Any],
-    ) -> dict[str, Any]:
+        self, idx: int, fake: Any, seen_unique: dict[str, set[Any]],
+        parent_fks: dict[str, Any], overrides: Mapping[str, Any],
+    ) -> dict[str, Any]:  # fmt: skip
         for _ in range(_UNIQUE_MAX_ATTEMPTS):
             attrs = dict(self.definition(fake))
             for st in self._states:
@@ -273,7 +271,8 @@ class Factory[M]:
             if isinstance(p.target, Factory):
                 p.target._require_pk_name("use parent in for_parent()")
             elif _extract_pk(p.target, p.parent_pk, explicit=p.parent_pk is not None) is None:
-                raise ValueError(f"Parent object is missing primary key {p.parent_pk or 'id'!r}.")
+                pk = _resolve_pk_name(p.target, p.parent_pk, explicit=p.parent_pk is not None)
+                raise ValueError(f"Parent object is missing primary key {pk!r}.")
         fake = make_fake(self._seed)
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {}

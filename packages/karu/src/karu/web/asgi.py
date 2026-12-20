@@ -12,6 +12,7 @@ from typing import Any
 from starlette.datastructures import Headers
 
 from karu._internal.protocols import ErrorReporterProtocol, NoOpTracer, TelemetryTracer
+from karu._internal.routepattern import normalize_uri
 from karu.web.body import ASGIReceive
 from karu.web.request import LifecycleHook, Request
 from karu.web.response import Response
@@ -22,6 +23,7 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 __all__ = [
     "ensure_security_headers",
     "handle_lifespan",
+    "is_api_path",
     "log_access",
     "parse_content_length",
     "resolve_reporter",
@@ -29,6 +31,16 @@ __all__ = [
     "resolve_tracer",
     "run_hook",
 ]
+
+
+def is_api_path(path: str, api_prefix: str | None) -> bool:
+    """Return True when path matches or lies under a configured non-root api_prefix."""
+    if not api_prefix:
+        return False
+    norm = normalize_uri(api_prefix)
+    if norm == "/":
+        return False
+    return path == norm or path.startswith(f"{norm}/")
 
 
 def ensure_security_headers(resp: Response) -> Response:
@@ -40,12 +52,29 @@ def ensure_security_headers(resp: Response) -> Response:
     return resp
 
 
-def log_access(app: Any, env: str, req: Request, status: int, ms: float, rid: str) -> None:
+def log_access(
+    app: Any,
+    env: str,
+    req: Request,
+    status: int,
+    ms: float,
+    rid: str,
+    *,
+    access_level: str = "",
+) -> None:
     """Emit a structured HTTP access log line to the App's logger."""
     app_logger = getattr(app, "logger", None)
     if app_logger is None:
         return
-    log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
+    level = access_level.strip().lower()
+    if level in ("off", "none", "false", "0"):
+        return
+    if level == "info":
+        log_fn = app_logger.info
+    elif level == "debug":
+        log_fn = app_logger.debug
+    else:
+        log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
     with contextlib.suppress(Exception):
         log_fn(
             "http.request",

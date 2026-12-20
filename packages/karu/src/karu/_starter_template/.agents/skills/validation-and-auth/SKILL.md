@@ -32,7 +32,7 @@ data = await validate_request(r, CreateUser, field("email", Unique("users", "ema
 
 - Core: `validate`, `validate_request`, `ValidationError`, `field`, `Rule`, `FieldRule`, `ValidationContext`, `Custom`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`, `FileRule`, `ImageRule`, `sniff_mime`.
-- **Omitted vs explicit `null`:** Import `Sometimes` and `UNSET` from `karu._internal.json` (not from `karu.validation`).
+- **Omitted vs explicit `null`:** Import `Sometimes` and `UNSET` from `karu.validation` (canonical definition in `karu._internal.json`).
 - **Precognition:** Both `HandlePrecognition` middleware **and** `.precognitive()` on the route are required (`is_precognition_request()` checks both route opt-in and the `Precognition: true` request header). `HandlePrecognition` alone does not enable Precognition (`parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`).
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 

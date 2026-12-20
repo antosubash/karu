@@ -124,6 +124,7 @@ class Worker:
         concurrency: int = 1,
         max_jobs: int | None = None,
         once: bool = False,
+        stop_when_empty: bool = False,
         min_sleep: float = 0.02,
         max_sleep: float = 0.5,
         stop_event: asyncio.Event | None = None,
@@ -136,6 +137,7 @@ class Worker:
         self._concurrency = int(concurrency)
         self._max_jobs = max_jobs
         self._once = bool(once)
+        self._stop_when_empty = bool(stop_when_empty)
         self._min_sleep = max(0.001, float(min_sleep))
         self._max_sleep = max(self._min_sleep, float(max_sleep))
         self._stop_event = stop_event if stop_event is not None else asyncio.Event()
@@ -197,7 +199,7 @@ class Worker:
                     )
                     in_flight.add(task)
                 if not in_flight:
-                    if self._once:
+                    if self._once or self._stop_when_empty:
                         break
                     await self._sleep_or_stop(sleep_delay)
                     sleep_delay = min(self._max_sleep, sleep_delay * 2.0)

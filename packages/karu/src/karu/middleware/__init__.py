@@ -5,6 +5,7 @@ from karu.middleware.base import (
     MiddlewareFn,
     MiddlewareStack,
     MiddlewareStacks,
+    Next,
     compose,
     middleware_func,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "MiddlewareFn",
     "MiddlewareStack",
     "MiddlewareStacks",
+    "Next",
     "SecurityHeaders",
     "SpoofMethods",
     "TrimStrings",

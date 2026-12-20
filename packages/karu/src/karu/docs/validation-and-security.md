@@ -74,7 +74,7 @@ Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `
 
 ## Password Hashing (`karu.hash`)
 
-`Hasher` defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`HASH_DRIVER`, `HASH_MAX_CONCURRENCY`, `HASH_TIME_COST`, `HASH_MEMORY_COST`, `HASH_PARALLELISM`). Install `karu[bcrypt]` for bcrypt support.
+`Hasher` defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`HASH_DRIVER`, `HASH_MAX_CONCURRENCY`, `HASH_TIME_COST`, `HASH_MEMORY_COST`, `HASH_PARALLELISM`). Install `karu[bcrypt]` for bcrypt support. Instantiate `Hasher()` directly or use `app.hasher` (there are no module-level `make()`/`check()` functions in `karu.hash`).
 
 - Methods: `await make(password)`, `await check(password, hashed)`, `needs_rehash(hashed)`, `await dummy_check()`, `close()`.
 - Policy & constants: `PasswordRule`, `MAX_PASSWORD_BYTES`, `MAX_BCRYPT_BYTES`.

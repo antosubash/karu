@@ -1,0 +1,117 @@
+"""Pure-Python headless JSON API template files for `karu new --api`."""
+
+from __future__ import annotations
+
+__all__ = ["API_TEMPLATE_FILES"]
+
+API_TEMPLATE_FILES: dict[str, str] = {
+    "pyproject.toml": (
+        "[project]\n"
+        'name = "{{app_slug}}"\n'
+        'version = "0.1.0"\n'
+        'description = "{{app_name}} JSON API built with Karu"\n'
+        'requires-python = ">=3.12"\n'
+        'dependencies = ["karu[sqlite]"]\n'
+        "\n"
+        "[tool.uv]\n"
+        "package = false\n"
+        "\n"
+        "[tool.pytest.ini_options]\n"
+        'asyncio_mode = "auto"\n'
+        'testpaths = ["tests"]\n'
+        'pythonpath = ["."]\n'
+        "\n"
+        "[tool.ruff]\n"
+        "line-length = 100\n"
+        'target-version = "py312"\n'
+    ),
+    ".env.example": (
+        "APP_NAME={{app_name}}\n"
+        "APP_ENV=local\n"
+        "APP_DEBUG=true\n"
+        "APP_URL=http://localhost:8000\n"
+        "APP_KEY=\n"
+        "# DB_URL=sqlite+aiosqlite:///storage/{{app_slug}}.db\n"
+        "# LOG_FORMAT=json\n"
+        "# LOG_ACCESS_LEVEL=info\n"
+        "# CACHE_DRIVER=memory\n"
+        "# QUEUE_DRIVER=sync\n"
+        "# SESSION_DRIVER=cookie\n"
+    ),
+    ".gitignore": (
+        ".env\n"
+        "__pycache__/\n"
+        "*.pyc\n"
+        ".pytest_cache/\n"
+        ".ruff_cache/\n"
+        ".venv/\n"
+        "storage/*.db*\n"
+        "storage/logs/\n"
+    ),
+    "README.md": (
+        "# {{app_name}}\n\n"
+        "Headless JSON API built with Karu (pure Python, no Node/Vite).\n\n"
+        "## Quickstart\n\n"
+        "```bash\n"
+        "uv sync\n"
+        "uv run python main.py serve\n"
+        "uv run python main.py migrate\n"
+        "uv run pytest\n"
+        "```\n"
+    ),
+    "main.py": (
+        '"""CLI entrypoint for the {{app_name}} headless Karu API."""\n\n'
+        "from __future__ import annotations\n\n"
+        "import karu\n"
+        "from app.bootstrap import create_options\n\n"
+        'if __name__ == "__main__":\n'
+        "    raise SystemExit(karu.run(create_options()))\n"
+    ),
+    "app/__init__.py": '"""{{app_name}} headless JSON API package."""\n',
+    "app/bootstrap.py": (
+        '"""Application wiring for the {{app_name}} headless JSON API."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu import Options, Routes\n"
+        "from app.routes import register_api\n\n"
+        "__all__ = ['create_options']\n\n\n"
+        "def create_options() -> Options:\n"
+        '    """Build Karu Options for this headless API service."""\n'
+        "    return Options(\n"
+        "        routes=Routes(web=None, api=register_api),\n"
+        "    )\n"
+    ),
+    "app/routes.py": (
+        '"""JSON API route definitions for {{app_name}}."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.config import Config\n"
+        "from karu.routing import Router\n"
+        "from karu.web import Request, Response\n"
+        "from karu.web.response import json as json_response\n\n"
+        "__all__ = ['register_api']\n\n\n"
+        "async def ping(r: Request) -> Response:\n"
+        '    """Return a basic JSON health payload."""\n'
+        "    del r\n"
+        '    return json_response({"status": "ok", "app": "{{app_name}}"})\n\n\n'
+        "def register_api(router: Router, cfg: Config) -> None:\n"
+        '    """Register routes mounted under /api."""\n'
+        "    del cfg\n"
+        '    router.get("/ping", ping).name("api.ping")\n'
+    ),
+    "tests/test_smoke.py": (
+        '"""Smoke tests for the {{app_name}} headless JSON API."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.testing import TestClient\n\n"
+        "from app.bootstrap import create_options\n\n\n"
+        "async def test_api_smoke() -> None:\n"
+        "    async with TestClient(create_options()) as client:\n"
+        '        (await client.get("/up")).assert_ok()\n'
+        '        ping = await client.get("/api/ping")\n'
+        "        ping.assert_ok()\n"
+        '        assert ping.json()["status"] == "ok"\n'
+        "        missing = await client.get(\n"
+        '            "/api/does-not-exist", headers={"Accept": "text/html"}\n'
+        "        )\n"
+        "        missing.assert_status(404)\n"
+        '        assert "application/json" in missing.headers.get("content-type", "")\n'
+    ),
+}

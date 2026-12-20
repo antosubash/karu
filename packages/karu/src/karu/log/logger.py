@@ -133,11 +133,17 @@ def create_logger(
     """Create an isolated per-App logger via structlog.wrap_logger (no global config)."""
     cfg = LogConfig() if config is None else config
     min_level = _LEVEL_MAP.get(cfg.level.strip().upper(), logging.INFO)
-    renderer: structlog.typing.Processor = (
-        structlog.dev.ConsoleRenderer(colors=False)
-        if env.strip().lower() == "local"
-        else structlog.processors.JSONRenderer()
-    )
+    fmt = cfg.format.strip().lower()
+    if fmt == "json":
+        renderer: structlog.typing.Processor = structlog.processors.JSONRenderer()
+    elif fmt == "console":
+        renderer = structlog.dev.ConsoleRenderer(colors=False)
+    else:
+        renderer = (
+            structlog.dev.ConsoleRenderer(colors=False)
+            if env.strip().lower() == "local"
+            else structlog.processors.JSONRenderer()
+        )
     processors: list[structlog.typing.Processor] = [
         _inject_scope_attrs,
         structlog.processors.add_log_level,

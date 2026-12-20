@@ -8,7 +8,9 @@ import signal
 from pathlib import Path
 from typing import Any
 
+from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
+from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
 from karu.queue.contracts import Failer, Sizer
 from karu.queue.worker import Worker
 
@@ -76,6 +78,7 @@ class QueueWorkCommand:
         if manager is None:
             return 1
         once = bool(c.options.get("once") or "--once" in c.args)
+        stop_when_empty = bool(c.options.get("stop_when_empty") or "--stop-when-empty" in c.args)
         queue_arg = _flag_value(c.args, "--queue") or c.options.get("queue") or "default"
         queues = tuple(q.strip() for q in str(queue_arg).split(",") if q.strip()) or ("default",)
         connection = _flag_value(c.args, "--connection") or c.options.get("connection")
@@ -89,14 +92,9 @@ class QueueWorkCommand:
             return 1
         stop_event = getattr(c.app, "stop_event", None)
         worker = Worker(
-            manager,
-            queues=queues,
-            connection=connection,
-            concurrency=concurrency,
-            max_jobs=max_jobs,
-            once=once,
-            stop_event=stop_event,
-        )
+            manager, queues=queues, connection=connection, concurrency=concurrency,
+            max_jobs=max_jobs, once=once, stop_when_empty=stop_when_empty, stop_event=stop_event,
+        )  # fmt: skip
         installed: list[signal.Signals] = []
         loop = asyncio.get_running_loop()
         if stop_event is not None:
@@ -131,14 +129,19 @@ class QueueFailedCommand:
             c.info("Selected queue connection does not store failed jobs.")
             return 0
         rows = await drv.failed_jobs()
+        as_json = bool(c.options.get("json") or "--json" in c.args)
+        if as_json:
+            c.echo_raw(encode_json_str(format_failed_records(rows)))
+            return 0
         if not rows:
             c.info("No failed jobs.")
             return 0
-        table_rows = [
-            (str(r.get("uuid", "")), str(r.get("connection", "")), str(r.get("queue", "")))
-            for r in rows
-        ]
-        c.table(("UUID", "Connection", "Queue"), table_rows, title="Failed Jobs")
+        c.table(
+            ("UUID", "Job", "Connection", "Queue", "Exception", "Failed At"),
+            format_failed_table_rows(rows),
+            title="Failed Jobs",
+            no_wrap_columns=("UUID", "Job", "Failed At"),
+        )
         return 0
 
 

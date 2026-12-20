@@ -64,10 +64,15 @@ class HttpFake:
         status: int = 200,
         headers: Mapping[str, str] | None = None,
         json: Any = None,
+        text: str | None = None,
     ) -> httpx.Response:
         """Build an ``httpx.Response`` convenience object."""
         if json is not None:
             return httpx.Response(status_code=status, headers=headers, json=json)
+        if text is not None:
+            if body:
+                raise ValueError("Pass either 'body' or 'text' to HttpFake.response(), not both.")
+            return httpx.Response(status_code=status, headers=headers, text=text)
         if isinstance(body, bytes):
             return httpx.Response(status_code=status, headers=headers, content=body)
         return httpx.Response(status_code=status, headers=headers, text=body)

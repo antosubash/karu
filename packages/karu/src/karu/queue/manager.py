@@ -234,9 +234,15 @@ class QueueManager:
         queue: str | None = None,
         connection: str | None = None,
         catch_fn: ChainCatchCallback | None = None,
+        after_commit: bool | None = None,
     ) -> JobEnvelope | None:
         return await dispatch_chain_impl(
-            self, jobs, queue=queue, connection=connection, catch_fn=catch_fn
+            self,
+            jobs,
+            queue=queue,
+            connection=connection,
+            catch_fn=catch_fn,
+            after_commit=after_commit,
         )
 
     def batch(
@@ -263,18 +269,13 @@ class QueueManager:
         then_fn: BatchCallback | None = None,
         catch_fn: BatchCallback | None = None,
         finally_fn: BatchCallback | None = None,
+        after_commit: bool | None = None,
     ) -> Batch:
         batch: Batch = await dispatch_batch_impl(
-            self,
-            jobs,
-            name=name,
-            allow_failures=allow_failures,
-            queue=queue,
-            connection=connection,
-            then_fn=then_fn,
-            catch_fn=catch_fn,
-            finally_fn=finally_fn,
-        )
+            self, jobs, name=name, allow_failures=allow_failures, queue=queue,
+            connection=connection, then_fn=then_fn, catch_fn=catch_fn,
+            finally_fn=finally_fn, after_commit=after_commit,
+        )  # fmt: skip
         return batch
 
     async def retry_failed(self, fail_uuid: str, *, connection: str | None = None) -> JobEnvelope:

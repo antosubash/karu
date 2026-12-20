@@ -31,6 +31,11 @@ class HttpResponse:
         return self._raw.status_code
 
     @property
+    def status_code(self) -> int:
+        """Alias for ``status`` (HTTP numeric status code)."""
+        return self._raw.status_code
+
+    @property
     def ok(self) -> bool:
         """True when the status code is 2xx."""
         return 200 <= self._raw.status_code < 300

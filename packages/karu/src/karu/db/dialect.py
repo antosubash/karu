@@ -6,6 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -19,10 +20,20 @@ __all__ = [
     "Dialect",
     "PostgresDialect",
     "SQLiteDialect",
+    "ensure_sqlite_parent_dir",
     "get_dialect",
     "normalize_db_url",
     "validate_identifier",
 ]
+
+
+def ensure_sqlite_parent_dir(sa_url: str) -> None:
+    """Create the parent directory for a file-based SQLite URL if missing."""
+    db_path = sa.make_url(sa_url).database
+    if not db_path or db_path == ":memory:" or db_path.startswith("file:"):
+        return
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+
 
 _IDENT_SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _JSON_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")

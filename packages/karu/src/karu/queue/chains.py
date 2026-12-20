@@ -225,13 +225,11 @@ class Chain:
         self._connection = connection
         return self
 
-    async def dispatch(self) -> JobEnvelope | None:
+    async def dispatch(self, *, after_commit: bool | None = None) -> JobEnvelope | None:
         return await self._manager.dispatch_chain(
-            self._jobs,
-            queue=self._queue,
-            connection=self._connection,
-            catch_fn=self._catch_fn,
-        )
+            self._jobs, queue=self._queue, connection=self._connection,
+            catch_fn=self._catch_fn, after_commit=after_commit,
+        )  # fmt: skip
 
 
 class PendingBatch:
@@ -285,14 +283,10 @@ class PendingBatch:
         self._finally_fn = fn
         return self
 
-    async def dispatch(self) -> Batch:
+    async def dispatch(self, *, after_commit: bool | None = None) -> Batch:
         return await self._manager.dispatch_batch(
-            self._jobs,
-            name=self._name,
-            allow_failures=self._allow_failures,
-            queue=self._queue,
-            connection=self._connection,
-            then_fn=self._then_fn,
-            catch_fn=self._catch_fn,
-            finally_fn=self._finally_fn,
-        )
+            self._jobs, name=self._name, allow_failures=self._allow_failures,
+            queue=self._queue, connection=self._connection,
+            then_fn=self._then_fn, catch_fn=self._catch_fn,
+            finally_fn=self._finally_fn, after_commit=after_commit,
+        )  # fmt: skip

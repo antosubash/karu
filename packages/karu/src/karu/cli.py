@@ -77,11 +77,14 @@ def key_generate_cmd(show: bool, env_file: str | None) -> None:
     help="Parent directory in which to create the application.",
 )
 @click.option("--force", is_flag=True, help="Overwrite files in a non-empty directory.")
-def new_cmd(name: str, dest_dir: str | None, force: bool) -> None:
+@click.option("--api", is_flag=True, help="Scaffold a pure-Python JSON API (no Node/Vite).")
+def new_cmd(name: str, dest_dir: str | None, force: bool, api: bool) -> None:
     """Scaffold a new Karu application."""
     argv = ["new", name]
     if dest_dir is not None:
         argv.append(f"--dir={dest_dir}")
     if force:
         argv.append("--force")
+    if api:
+        argv.append("--api")
     raise SystemExit(_run_console(argv))

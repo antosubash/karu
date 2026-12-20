@@ -146,6 +146,7 @@ async def dispatch_chain_impl(
     queue: str | None = None,
     connection: str | None = None,
     catch_fn: Any = None,
+    after_commit: bool | None = None,
 ) -> JobEnvelope | None:
     if not jobs:
         return None
@@ -156,9 +157,10 @@ async def dispatch_chain_impl(
         data = env.to_dict()
         data["_chain_id"] = chain_id
         serialized_rest.append(data)
-    first_env, unique, unique_for, should_defer = manager._build_envelope(
+    first_env, unique, unique_for, default_defer = manager._build_envelope(
         jobs[0], queue=queue, chain=tuple(serialized_rest), chain_id=chain_id
     )
+    should_defer = default_defer if after_commit is None else bool(after_commit)
     if catch_fn is not None:
         manager.register_chain_catch(chain_id, catch_fn)
     target_conn = manager.default_connection if connection is None else connection

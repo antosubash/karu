@@ -53,7 +53,7 @@ Drivers exported by `karu.queue`:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`).
-- Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=...)` (`Batch`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`).
+- Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`). **Process-local callbacks:** `DatabaseBatchStore` keeps `then`, `catch`, and `finally` callbacks in an in-memory map (JSON-only; never pickled), so they only fire inside the process that dispatched the batch. In multi-process deployments (web process + separate `queue:work` process), poll batch status or dispatch a chained follow-up job instead.
 - Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.
 - Lifecycle events & errors: `JobProcessing`, `JobProcessed`, `JobFailed`, `JobReleasedError`, `JobTimeoutError`, `QueueError`, `UnknownJobError`.
 - Worker: `Worker` (`run()`, `stop()`, `stop_event`).
@@ -62,8 +62,8 @@ Queue console commands:
 
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
-| `queue:work` | `[--once] [--queue=<name>] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>]` | Process jobs from the queue |
-| `queue:failed` | `[--connection=<name>]` | List failed queue jobs |
+| `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>]` | Process jobs from the queue |
+| `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |
 | `queue:flush` | `[--connection=<name>]` | Flush all failed queue jobs |

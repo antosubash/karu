@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -55,6 +55,9 @@ class ConsoleContext:
     def echo(self, message: str = "") -> None:
         self.console.print(message, markup=False)
 
+    def echo_raw(self, message: str) -> None:
+        self.console.print(message, markup=False, soft_wrap=True, crop=False, overflow="ignore")
+
     def info(self, message: str) -> None:
         self.console.print(f"[green]INFO[/green] {message}")
 
@@ -70,12 +73,28 @@ class ConsoleContext:
         rows: Sequence[Sequence[str]],
         *,
         title: str | None = None,
+        no_wrap_columns: Collection[str] = (),
     ) -> None:
         grid = Table(title=title, show_header=True, header_style="bold")
+        no_wrap_set = set(no_wrap_columns)
         for col in headers:
-            grid.add_column(col)
+            grid.add_column(col, no_wrap=col in no_wrap_set)
         for row in rows:
             grid.add_row(*row)
+        if no_wrap_set and rows and not self.console.is_terminal:
+            needed = (
+                sum(
+                    max(len(str(h)), *(len(str(r[i])) for r in rows)) for i, h in enumerate(headers)
+                )
+                + 3 * len(headers)
+                + 1
+            )
+            if needed > self.console.width:
+                opts = self.console.options.update_width(needed)
+                for line in self.console.render_lines(grid, opts, pad=False):
+                    text = "".join(seg.text for seg in line)
+                    self.console.print(text, markup=False, crop=False, soft_wrap=True)
+                return
         self.console.print(grid)
 
     def _read_input(self, prompt: str) -> str:

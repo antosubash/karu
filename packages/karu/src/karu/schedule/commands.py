@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 
+from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
 from karu.console.command import ConsoleContext
 
@@ -128,9 +129,14 @@ class ScheduleListCommand:
         except RuntimeError as exc:
             c.error(str(exc))
             return 1
+        if c.options.get("json") or "--json" in c.args:
+            keys = ("cron", "name", "next_due", "overlap", "description")
+            c.echo_raw(encode_json_str([dict(zip(keys, row, strict=True)) for row in rows]))
+            return 0
         c.table(
             ("Cron", "Name", "Next Due", "Overlap", "Description"),
             rows,
             title="Scheduled Tasks",
+            no_wrap_columns=("Name", "Next Due"),
         )
         return 0

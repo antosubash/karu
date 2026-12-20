@@ -134,6 +134,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             proxies=proxies,
             errors=self._errors,
             health_path=opts.routes.health,
+            api_prefix=opts.routes.api_prefix,
             lifespan_startup=self._startup,
             lifespan_shutdown=self._shutdown,
         )

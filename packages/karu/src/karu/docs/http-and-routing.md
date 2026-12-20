@@ -104,6 +104,8 @@ Other exports in `karu.middleware`:
 
 - `CacheHeaders`
 - `ValidateSignature`
-- `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `compose`, `middleware_func`, `PEEK_LIMIT`
+- `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `Next`, `compose`, `middleware_func`, `PEEK_LIMIT`
+
+> **Headless JSON API note:** The default `global_` stack applies `TrimStrings()`, `ConvertEmptyStrings()`, `SpoofMethods()`, and `SecurityHeaders()` (including `X-Frame-Options: SAMEORIGIN`) to all routes. If a headless JSON API must preserve raw whitespace or empty strings instead of converting `""` to `None`, remove `TrimStrings` / `ConvertEmptyStrings` inside your `Options(middleware=...)` hook.
 
 Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).

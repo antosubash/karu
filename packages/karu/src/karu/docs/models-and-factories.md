@@ -34,10 +34,10 @@ Column & primary-key helpers in `karu.model`:
 
 ## CRUD and `ModelQuery`
 
-Top-level CRUD helpers in `karu.model`:
+Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 
-- Read: `query(Post)`, `find`, `find_or_fail`, `fresh`, `refresh`, `record_exists`, `unique_exists`, `aggregate`, `from_route`, `is_same`.
-- Write: `create`, `save`, `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `dehydrate_insert`, `dehydrate_update`, `hydrate_row`.
+- Read: `query(Post, db=db)`, `find`, `find_or_fail`, `fresh`, `refresh`, `record_exists`, `unique_exists`, `aggregate`, `from_route`, `is_same`.
+- Write: `create(Post, {"title": "..."}, db=db)` (dict payload), `save(post_instance, db=db)` (dataclass instance), `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `dehydrate_insert`, `dehydrate_update`, `hydrate_row`.
 - Soft deletes & removal: `delete`, `restore` (soft-deleted models are excluded automatically unless `.with_trashed()` or `.only_trashed()` is called on `ModelQuery`).
 
 `ModelQuery` methods include:

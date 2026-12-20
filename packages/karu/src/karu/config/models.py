@@ -82,6 +82,8 @@ class LogConfig:
     level: str = "INFO"
     path: str = "storage/logs/karu.log"
     days: int = 14
+    format: str = ""
+    access_level: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +225,8 @@ def from_env(env: Env) -> Config:
             level=env.string("LOG_LEVEL", base.log.level),
             path=env.string("LOG_PATH", base.log.path),
             days=env.int_("LOG_DAYS", base.log.days),
+            format=env.string("LOG_FORMAT", base.log.format),
+            access_level=env.string("LOG_ACCESS_LEVEL", base.log.access_level),
         ),
         tracing=TracingConfig(
             enabled=env.bool_("TRACING_ENABLED", base.tracing.enabled),

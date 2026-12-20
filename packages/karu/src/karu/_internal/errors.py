@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Mapping, Sequence
 
 
@@ -33,7 +34,13 @@ class StartupError(KaruError):
         noun = "error" if count == 1 else "errors"
         lines = [f"Karu failed to start ({count} {noun}):"]
         for idx, err in enumerate(self.errors, start=1):
-            lines.append(f"  {idx}. {type(err).__name__}: {err}")
+            loc = ""
+            if err.__traceback__ is not None:
+                frames = traceback.extract_tb(err.__traceback__)
+                if frames:
+                    top = frames[-1]
+                    loc = f" ({top.filename}:{top.lineno} in {top.name})"
+            lines.append(f"  {idx}. {type(err).__name__}: {err}{loc}")
         return "\n".join(lines)
 
 

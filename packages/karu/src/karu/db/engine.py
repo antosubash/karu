@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from karu.db.dialect import normalize_db_url
+from karu.db.dialect import ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import ConnectionLostError, is_connection_lost, translate_db_error
 from karu.db.types import ExecResult, RawExpr
 
@@ -136,6 +136,7 @@ def create_async_db_engine(
                 connect_args={"check_same_thread": False},
             )
         else:
+            ensure_sqlite_parent_dir(sa_url)
             engine = create_async_engine(
                 sa_url,
                 pool_pre_ping=False,

@@ -9,6 +9,7 @@ from pathlib import Path
 import uvicorn
 
 from karu import __version__
+from karu._internal.json import encode_json_str
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 
@@ -158,23 +159,22 @@ class RouteListCommand:
         entries = c.app.route_entries()
         rows = [
             (
-                "|".join(entry.methods),
-                entry.uri,
-                entry.name or "-",
-                entry.domain or "-",
-                entry.stack,
-                str(entry.middleware_count),
+                "|".join(e.methods), e.uri, e.name or "-",
+                e.domain or "-", e.stack, str(e.middleware_count),
             )
-            for entry in entries
-        ]
+            for e in entries
+        ]  # fmt: skip
         health_path = getattr(getattr(c.app, "options", None), "routes", None)
         if health_path is not None and health_path.health:
             rows.append(("GET|HEAD", health_path.health, "health", "-", "bare", "0"))
+        if c.options.get("json") or "--json" in c.args:
+            keys = ("methods", "uri", "name", "domain", "stack", "middleware_count")
+            c.echo_raw(encode_json_str([dict(zip(keys, row, strict=True)) for row in rows]))
+            return 0
         c.table(
-            ("Methods", "URI", "Name", "Domain", "Stack", "MW"),
-            rows,
-            title="Registered Routes",
-        )
+            ("Methods", "URI", "Name", "Domain", "Stack", "MW"), rows,
+            title="Registered Routes", no_wrap_columns=("URI", "Name"),
+        )  # fmt: skip
         return 0
 
 

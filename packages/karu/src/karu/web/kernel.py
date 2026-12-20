@@ -32,6 +32,7 @@ from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.asgi import (
     ensure_security_headers,
     handle_lifespan,
+    is_api_path,
     log_access,
     parse_content_length,
     resolve_reporter,
@@ -61,12 +62,11 @@ class Kernel:
         proxies: Proxies | None = None,
         errors: Errors | None = None,
         health_path: str | None = "/up",
+        api_prefix: str | None = "/api",
         lifespan_startup: Callable[[], Awaitable[None]] | None = None,
         lifespan_shutdown: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        self._app = app
-        self._router = router
-        self._middleware = middleware
+        self._app, self._router, self._middleware = app, router, middleware
         cfg = getattr(app, "config", None)
         if proxies is not None:
             self._proxies = proxies
@@ -76,19 +76,22 @@ class Kernel:
             self._proxies = parse_proxies("*")
         self._errors = errors
         self._health_path = normalize_uri(health_path) if health_path else None
-        self._lifespan_startup = lifespan_startup
-        self._lifespan_shutdown = lifespan_shutdown
+        self._api_prefix = api_prefix
+        self._lifespan_startup, self._lifespan_shutdown = lifespan_startup, lifespan_shutdown
 
-    def _limits_and_env(self) -> tuple[int, int, float, bool, str]:
+    def _limits_and_env(self) -> tuple[int, int, float, bool, str, str]:
         cfg = getattr(self._app, "config", None)
         if cfg is None:
-            return (10 * 1024 * 1024, 50 * 1024 * 1024, 60.0, False, "production")
+            return (10 * 1024 * 1024, 50 * 1024 * 1024, 60.0, False, "production", "")
+        srv, app_cfg = cfg.server, cfg.app
+        access_level = str(getattr(getattr(cfg, "log", None), "access_level", ""))
         return (
-            cfg.server.max_body_bytes,
-            cfg.server.max_upload_bytes,
-            cfg.server.body_timeout,
-            bool(cfg.app.debug),
-            str(cfg.app.env),
+            srv.max_body_bytes,
+            srv.max_upload_bytes,
+            srv.body_timeout,
+            bool(app_cfg.debug),
+            str(app_cfg.env),
+            access_level,
         )
 
     def _stack_for(self, route: CompiledRoute) -> tuple[Any, ...]:
@@ -211,7 +214,7 @@ class Kernel:
         headers = Headers(raw=mutable_headers.raw)
         request_id = resolve_request_id(headers)
 
-        max_body, max_upload, body_timeout, debug, env = self._limits_and_env()
+        max_body, max_upload, body_timeout, debug, env, access_level = self._limits_and_env()
         ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
         bounded = BoundedReceive(
             receive,
@@ -220,15 +223,11 @@ class Kernel:
             content_length=parse_content_length(headers),
         )
         req = Request(
-            scope,
-            bounded,
-            headers=headers,
-            ip=ip,
-            is_secure=is_secure,
-            host=host,
-            app=self._app,
-            path=path,
-        )
+            scope, bounded, headers=headers, ip=ip, is_secure=is_secure,
+            host=host, app=self._app, path=path,
+        )  # fmt: skip
+        if is_api_path(path, self._api_prefix):
+            req.set_route_info(name="", pattern="", path_params={}, json_only=True)
         reporter = resolve_reporter(self._app)
         tracer = resolve_tracer(self._app)
         status = 500
@@ -293,4 +292,4 @@ class Kernel:
         finally:
             await req.close()
 
-        log_access(self._app, env, req, status, duration_ms, request_id)
+        log_access(self._app, env, req, status, duration_ms, request_id, access_level=access_level)

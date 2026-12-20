@@ -42,6 +42,8 @@ async def test_health() -> None:
 
 Use `async with client.refresh_database(seed=False, statement_savepoints=True):` or `RefreshDatabase(app_or_db, ...)`. On first entry it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit.
 
+> **Queues with `after_commit=True`:** Jobs decorated with `@job(after_commit=True)` (the default) defer enqueueing until the enclosing transaction commits. Inside `RefreshDatabase`, the outer transaction rolls back rather than committing, so `dispatch()`, `chain().dispatch()`, and `batch().dispatch()` return `None` (or a placeholder batch) unless you pass `after_commit=False`.
+
 ## All 6 Built-In Fakes
 
 | Fake | `TestClient` Helper | Key Assertion Methods |

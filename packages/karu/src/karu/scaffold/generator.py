@@ -10,6 +10,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
+from karu.scaffold._api_template import API_TEMPLATE_FILES
 
 __all__ = ["APP_NAME_RE", "scaffold_app"]
 
@@ -71,11 +72,22 @@ def _copy_tree(
         target_path.write_text(text, encoding="utf-8")
 
 
+def _write_api_template(dst: Path, replacements: dict[str, str]) -> None:
+    for rel_path, content in API_TEMPLATE_FILES.items():
+        text = content
+        for token, value in replacements.items():
+            text = text.replace(token, value)
+        out = dst / rel_path
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+
+
 def scaffold_app(
     name: str,
     *,
     dest_dir: Path | None = None,
     force: bool = False,
+    api: bool = False,
 ) -> Path:
     """Scaffold a new Karu application from the wheel-bundled starter template."""
     valid_name = _validate_name(name)
@@ -92,10 +104,6 @@ def scaffold_app(
                 f"Target directory is not empty: {target}. Pass --force to overwrite."
             )
 
-    template_root = files("karu").joinpath("_starter_template")
-    if not template_root.is_dir():
-        raise FileNotFoundError("Bundled Karu starter template not found in package data.")
-
     slug = valid_name.lower().replace("-", "_")
     kebab = valid_name.lower().replace("_", "-")
     replacements = {
@@ -103,6 +111,12 @@ def scaffold_app(
         "{{app_slug}}": slug,
         "{{app_name_kebab}}": kebab,
     }
-    _copy_tree(template_root, target, replacements)
+    if api:
+        _write_api_template(target, replacements)
+    else:
+        template_root = files("karu").joinpath("_starter_template")
+        if not template_root.is_dir():
+            raise FileNotFoundError("Bundled Karu starter template not found in package data.")
+        _copy_tree(template_root, target, replacements)
     _write_env_file(target / ".env", valid_name, force=force)
     return target

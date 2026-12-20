@@ -26,6 +26,7 @@ from karu.testing._cookies import (
     parse_cookie_expiry_updates,
     prune_expired_cookie_jar,
 )
+from karu.testing._modes import ClientModes, coerce_travel
 from karu.testing._helpers import (
     JSON_UNSET,
     PrecognitionClient,
@@ -47,7 +48,7 @@ from karu.testing.web import TestResponse
 __all__ = ["TestClient", "fake_file", "fake_image"]
 
 
-class TestClient:
+class TestClient(ClientModes):
     """Async HTTP test client managing App lifespan, FrozenClock, and cookie expiration."""
 
     __test__ = False
@@ -120,8 +121,9 @@ class TestClient:
     def get_route(self, name: str, *params: Any, **named: Any) -> str:
         return self._app.url_for(name, *params, **named)
 
-    def travel(self, delta_or_dt: timedelta | datetime) -> datetime:
-        return self._clock.travel(delta_or_dt)
+    def travel(self, delta_or_dt: timedelta | datetime | float) -> datetime:
+        """Advance the frozen clock by a timedelta, to a datetime, or by N seconds."""
+        return self._clock.travel(coerce_travel(delta_or_dt))
 
     def freeze_time(self, dt: datetime | None = None) -> datetime:
         return self._clock.freeze(dt)
@@ -184,8 +186,10 @@ class TestClient:
 
         async def _capture_asgi(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
             sink = self._session_sink_var.get()
-            if sink is not None and scope.get("type") == "http":
-                scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
+            if scope.get("type") == "http":
+                self._apply_request_modes(scope)
+                if sink is not None:
+                    scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
             await self._app(scope, receive, send)
 
         transport = httpx.ASGITransport(app=_capture_asgi)

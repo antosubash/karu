@@ -42,6 +42,10 @@ class FrozenClock:
         return target
 
     def travel(self, target: timedelta | datetime) -> datetime:
+        if not isinstance(target, (timedelta, datetime)):
+            raise TypeError(
+                f"travel() expects a timedelta or datetime, got {type(target).__name__}."
+            )
         if isinstance(target, timedelta):
             self._offset += target
             return self.now()

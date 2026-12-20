@@ -17,6 +17,7 @@ from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
 from karu.session._resolve import SESSION_STORE_SCOPE_KEY, resolve_session_store
 from karu.session.session import (
+    SESSION_ACT_AS_SCOPE_KEY,
     SESSION_SCOPE_KEY,
     SESSION_SNAPSHOT_SCOPE_KEY,
     Session,
@@ -251,6 +252,11 @@ class StartSession:
         sess = await self._load_session(r, store, cookie_name)
         if (unit := current_unit()) is not None:
             unit.set_extra(SESSION_SCOPE_KEY, sess)
+        acting_as = r.scope.get(SESSION_ACT_AS_SCOPE_KEY) if isinstance(r.scope, dict) else None
+        original_uid = sess.user_id
+        seeded = isinstance(acting_as, (str, int)) and not isinstance(acting_as, bool)
+        if seeded:
+            sess.user_id = acting_as  # set only by TestClient.acting_as(); servers never do
         r.attach_session(sess)
         try:
             resp = await next(r)
@@ -261,6 +267,8 @@ class StartSession:
             errors_cfg = getattr(r.app, "_errors", None) if r.app is not None else None
             debug = bool(getattr(getattr(cfg, "app", None), "debug", False))
             resp = await handle_error(r, exc, debug=debug, errors_cfg=errors_cfg)
+        if seeded and sess.user_id == acting_as:
+            sess.user_id = original_uid  # acting_as() identity is never persisted to the store
         is_inertia = r.headers.get("x-inertia", "").lower() == "true"
         is_inertia_partial = is_inertia and bool(
             r.headers.get("x-inertia-partial-component", "")

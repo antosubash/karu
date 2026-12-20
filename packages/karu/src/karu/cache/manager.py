@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -117,6 +118,17 @@ class CacheManager:
 
     async def force_release_lock(self, name: str) -> None:
         await self.use().force_release_lock(name)
+
+    def refresh_pending(self) -> int:
+        """Total in-flight ``flexible()`` background refreshes across all stores."""
+        return sum(repo.refresh_pending for repo in self._repos.values())
+
+    async def wait_refresh(self, timeout: float | None = None) -> bool:
+        """Await in-flight ``flexible()`` background refreshes on every store."""
+        results = await asyncio.gather(
+            *(repo.wait_refresh(timeout=timeout) for repo in self._repos.values())
+        )
+        return all(results)
 
     async def close(self, timeout: float = 5.0) -> None:
         for name, repo in self._repos.items():

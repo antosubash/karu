@@ -12,8 +12,13 @@ import sqlalchemy as sa
 from sqlalchemy import event
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import AsyncAdaptedQueuePool
 
+from karu.db._sqlite import (
+    MEMORY_POOL_TIMEOUT,
+    configure_sqlite_events,
+    is_sqlite_memory,
+)
 from karu.db.dialect import ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import ConnectionLostError, is_connection_lost, translate_db_error
 from karu.db.types import ExecResult, RawExpr
@@ -38,35 +43,6 @@ type PasswordProvider = Callable[[], Awaitable[str] | str]
 
 _LAST_CHECKIN_KEY = "karu_last_checkin"
 _NEEDS_PING_KEY = "karu_needs_ping"
-
-
-def is_sqlite_memory(url: str) -> bool:
-    """Return True if a SQLite URL targets an in-memory database."""
-    lowered = url.lower()
-    return ":memory:" in lowered or "mode=memory" in lowered
-
-
-def _configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
-    @event.listens_for(engine.sync_engine, "connect")
-    def _on_connect(dbapi_conn: Any, _connection_record: Any) -> None:
-        # Disable Python sqlite3 implicit transactions so SQLAlchemy controls BEGIN/COMMIT.
-        dbapi_conn.isolation_level = None
-        cursor = dbapi_conn.cursor()
-        try:
-            cursor.execute("PRAGMA foreign_keys = ON")
-            if not memory:
-                cursor.execute("PRAGMA journal_mode = WAL")
-                cursor.execute("PRAGMA synchronous = NORMAL")
-                cursor.execute("PRAGMA busy_timeout = 5000")
-        finally:
-            cursor.close()
-
-    @event.listens_for(engine.sync_engine, "begin")
-    def _on_begin(conn: Any) -> None:
-        if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
-            return
-        # Explicit BEGIN enables transactional DDL in SQLite.
-        conn.exec_driver_sql("BEGIN")
 
 
 def _configure_idle_ping_events(engine: AsyncEngine, *, idle_ping_seconds: float) -> None:
@@ -129,9 +105,18 @@ def create_async_db_engine(
     if dialect_name == "sqlite":
         memory = is_sqlite_memory(sa_url)
         if memory:
+            # One shared in-memory connection (each new connection would be a *different* empty
+            # database), handed out to one checkout at a time: concurrent requests queue for the
+            # connection instead of interleaving BEGINs on it ("cannot start a transaction
+            # within a transaction"). Re-entrant checkouts from the task that already holds it
+            # fail with a pool timeout after ``MEMORY_POOL_TIMEOUT`` seconds.
             engine = create_async_engine(
                 sa_url,
-                poolclass=StaticPool,
+                poolclass=AsyncAdaptedQueuePool,
+                pool_size=1,
+                max_overflow=0,
+                pool_timeout=MEMORY_POOL_TIMEOUT,
+                pool_recycle=-1,
                 pool_pre_ping=False,
                 connect_args={"check_same_thread": False},
             )
@@ -142,7 +127,7 @@ def create_async_db_engine(
                 pool_pre_ping=False,
                 connect_args={"check_same_thread": False, "timeout": 5.0},
             )
-        _configure_sqlite_events(engine, memory=memory)
+        configure_sqlite_events(engine, memory=memory)
     else:
         kwargs: dict[str, Any] = {
             "pool_pre_ping": False,

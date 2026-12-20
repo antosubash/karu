@@ -114,6 +114,23 @@ class BackgroundGroup:
                 return False
         return True
 
+    async def wait_all(self, cache: Any = None, timeout: float | None = None) -> bool:
+        """Wait for background tasks and in-flight ``cache.flexible()`` refreshes to drain."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def _remaining() -> float | None:
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+        while True:
+            if not await self.wait(timeout=_remaining()):
+                return False
+            if cache is None:
+                return True
+            if not await cache.wait_refresh(timeout=_remaining()):
+                return False
+            if not self._tasks and cache.refresh_pending() == 0:
+                return True
+
     async def shutdown(self, timeout: float = 30.0) -> None:
         """Signal shutdown, wait up to timeout for tasks, then cancel stragglers."""
         self._closed = True

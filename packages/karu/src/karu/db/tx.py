@@ -135,12 +135,20 @@ class TransactionScope:
             self._after_commit_stack.pop()
             self.depth = max(0, self.depth - 1)
 
-    def after_commit(self, fn: AfterCommitFn) -> None:
-        """Defer fn until the outermost transaction commits."""
+    def after_commit(self, fn: AfterCommitFn) -> Awaitable[Any] | Any | None:
+        """Defer fn until the outermost application transaction commits.
+
+        When the only open transaction is the test-wrapping ``RefreshDatabase`` transaction
+        (``as_committed`` and depth 1) the callback runs immediately, as it would in production
+        with no open transaction; its result is returned so async callers can await it.
+        """
         self.check_owner()
         if not self._after_commit_stack:
             raise RuntimeError("Cannot register after_commit callback on a closed transaction.")
+        if self.as_committed and self.depth == 1:
+            return fn()
         self._after_commit_stack[-1].append(fn)
+        return None
 
     def add_observer(self, observer: TransactionObserver) -> None:
         self.check_owner()

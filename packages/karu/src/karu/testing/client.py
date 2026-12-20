@@ -6,7 +6,7 @@ import contextvars
 import dataclasses
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Self
 
 import httpx
@@ -33,7 +33,7 @@ from karu.testing._helpers import (
     fake_file,
     fake_image,
 )
-from karu.testing._modes import ClientModes, coerce_travel
+from karu.testing._modes import ClientModes
 from karu.testing.command import CommandTester
 from karu.testing.event import EventFake
 from karu.testing.httpclient import HttpFake
@@ -124,13 +124,6 @@ class TestClient(ClientModes):
 
     def get_route(self, name: str, *params: Any, **named: Any) -> str:
         return self._app.url_for(name, *params, **named)
-
-    def travel(self, delta_or_dt: timedelta | datetime | float) -> datetime:
-        """Advance the frozen clock by a timedelta, to a datetime, or by N seconds."""
-        return self._clock.travel(coerce_travel(delta_or_dt))
-
-    def freeze_time(self, dt: datetime | None = None) -> datetime:
-        return self._clock.freeze(dt)
 
     async def wait_background(self, timeout: float | None = None) -> bool:
         return await self._app.wait_background(timeout=timeout)

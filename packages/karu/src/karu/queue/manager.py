@@ -173,12 +173,8 @@ class QueueManager:
     async def _run_maybe_after_commit(
         self, fn: Callable[[], Awaitable[Any] | Any], *, use_after_commit: bool
     ) -> Any:
-        if use_after_commit and current_tx() is not None:
-            res = schedule_after_commit(fn)
-            if inspect.isawaitable(res):
-                return await res
-            return res
-        res = fn()
+        deferred = use_after_commit and current_tx() is not None
+        res = schedule_after_commit(fn) if deferred else fn()
         if inspect.isawaitable(res):
             return await res
         return res

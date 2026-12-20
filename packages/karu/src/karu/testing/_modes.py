@@ -6,6 +6,7 @@ from collections.abc import Callable, MutableMapping
 from datetime import datetime, timedelta
 from typing import Any, Self
 
+from karu._internal.clock import FrozenClock
 from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
 from karu.session.session import SESSION_ACT_AS_SCOPE_KEY
 
@@ -56,6 +57,14 @@ class ClientModes:
 
     _acting_as_id: int | str | None = None
     _csrf_disabled: bool = False
+    _clock: FrozenClock
+
+    def travel(self, delta_or_dt: timedelta | datetime | float) -> datetime:
+        """Advance the frozen clock by a timedelta, to a datetime, or by N seconds."""
+        return self._clock.travel(coerce_travel(delta_or_dt))
+
+    def freeze_time(self, dt: datetime | None = None) -> datetime:
+        return self._clock.freeze(dt)
 
     def acting_as(self, user: Any | None) -> Restore:
         """Authenticate following requests as ``user`` through the app's session/guard.

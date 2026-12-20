@@ -160,10 +160,7 @@ def without_transaction() -> Generator[None]:
 
 
 def after_commit(fn: FinishCallback) -> Awaitable[Any] | Any | None:
-    """Defer fn until the outermost transaction commits, or run immediately if none.
-
-    Returns fn's result when it ran immediately (callers must await an awaitable result).
-    """
+    """Defer fn until the outermost tx commits, else run now and return its (awaitable) result."""
     tx = _tx_scope.get()
     if tx is not None:
         return tx.after_commit(fn)

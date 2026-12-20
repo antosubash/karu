@@ -61,6 +61,7 @@ async def load_has_one_of_many_rows(
     desc: HasOneOfMany,
     db: DB,
     force_writer: bool,
+    encrypter: Any = None,
 ) -> list[Any]:
     """Fetch at most one child row per parent using ROW_NUMBER() windowing."""
     eff = mq._effective_query()
@@ -119,5 +120,5 @@ async def load_has_one_of_many_rows(
         force_writer=force_writer or eff._force_writer,
         retry_safe=not query_has_raw_expr(eff),
     )
-    items = [hydrate_row(target_cls, row, db=db) for row in raw_rows]
+    items = [hydrate_row(target_cls, row, db=db, encrypter=encrypter) for row in raw_rows]
     return await mq._post_hydrate(items)

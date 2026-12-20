@@ -75,7 +75,11 @@ class ModelQuery[M](QueryRelationsMixin):
             items = await self._eager_loader(items, self)
         if items and self._eager:
             items = await run_eager_loads(
-                items, self._eager, db=self.db, force_writer=self._force_writer
+                items,
+                self._eager,
+                db=self.db,
+                force_writer=self._force_writer,
+                encrypter=self._encrypter,
             )
         if items and self._aggregates:
             items = await run_aggregates(

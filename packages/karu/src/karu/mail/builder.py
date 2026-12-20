@@ -109,6 +109,22 @@ class Email:
         self._headers[clean_name] = guard_header(value, f"header value ({clean_name})")
         return self
 
+    def _render_body(
+        self,
+        template: str | None,
+        data: Mapping[str, Any],
+        fallback: str | None,
+        label: str,
+        views: Any,
+    ) -> str | None:
+        if template is None:
+            return fallback
+        if views is None:
+            raise MailError(
+                f"Email {label} {template!r} requested, but no ViewEngine is configured."
+            )
+        return str(views.render(template, data))
+
     def to_message(
         self,
         *,
@@ -119,22 +135,12 @@ class Email:
         extra_bcc: Sequence[Address] = (),
     ) -> Message:
         """Finalize this Email builder into an immutable Message."""
-        html_body = self._html
-        if self._view_template is not None:
-            if views is None:
-                raise MailError(
-                    f"Email view {self._view_template!r} requested, "
-                    "but no ViewEngine is configured."
-                )
-            html_body = str(views.render(self._view_template, self._view_data))
-        text_body = self._text
-        if self._text_view_template is not None:
-            if views is None:
-                raise MailError(
-                    f"Email text view {self._text_view_template!r} requested, "
-                    "but no ViewEngine is configured."
-                )
-            text_body = str(views.render(self._text_view_template, self._text_view_data))
+        html_body = self._render_body(
+            self._view_template, self._view_data, self._html, "view", views
+        )
+        text_body = self._render_body(
+            self._text_view_template, self._text_view_data, self._text, "text view", views
+        )
         return Message(
             from_address=self._from if self._from is not None else default_from,
             to=(*self._to, *extra_to),

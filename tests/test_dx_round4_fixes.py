@@ -246,9 +246,28 @@ async def test_live002_send_file_etag_and_304(tmp_path: Path) -> None:
             "/static/css/app.css",
             headers={"If-None-Match": etag, "Range": "bytes=0-3"},
         )
-        ranged.assert_status(206)
+        ranged.assert_status(304)
 
-        custom = await client.get("/custom.css", headers={"If-None-Match": '"custom-v1"'})
+        ranged_miss = await client.get(
+            "/static/css/app.css",
+            headers={"If-None-Match": '"stale"', "Range": "bytes=0-3"},
+        )
+        ranged_miss.assert_status(206)
+        assert ranged_miss.content == b"body"
+
+        if_range_miss = await client.get(
+            "/static/css/app.css",
+            headers={"If-Range": '"stale"', "Range": "bytes=0-3"},
+        )
+        if_range_miss.assert_status(200)
+        assert if_range_miss.content == b"body { color: black; }"
+
+        custom_first = await client.get("/custom.css")
+        custom_first.assert_ok()
+        assert custom_first.headers["etag"] == '"custom-v1"'
+        custom = await client.get(
+            "/custom.css", headers={"If-None-Match": custom_first.headers["etag"]}
+        )
         custom.assert_status(304)
         assert custom.headers["etag"] == '"custom-v1"'
         assert custom.headers["vary"] == "Accept-Encoding"
@@ -311,25 +330,48 @@ def test_cli001_text_templates_and_email_text_view(tmp_path: Path) -> None:
 
 def test_cli002_cli003_console_table_escapes_markup_and_cell_len() -> None:
     buf = io.StringIO()
-    rich_con = RichConsole(file=buf, width=40, force_terminal=False, no_color=True)
+    rich_con = RichConsole(file=buf, width=30, force_terminal=False, no_color=True, markup=True)
     ctx = ConsoleContext(console=rich_con)
     ctx.table(
         ["Col[A]", "Params"],
-        [["漢字テスト", "[signature,expires]"]],
+        [["漢字テスト日本語", "[signature,expires]"]],
+        title="[bold]Title[/bold]",
         no_wrap_columns=("Params",),
     )
     out = buf.getvalue()
+    assert "[bold]Title[/bold]" in out
     assert "Col[A]" in out
     assert "[signature,expires]" in out
-    assert "漢字テスト" in out
+    assert "漢字テスト日本語" in out
 
-    buf2 = io.StringIO()
-    ctx2 = ConsoleContext(
-        console=RichConsole(file=buf2, width=120, force_terminal=False, no_color=True)
-    )
-    ctx2.table(["Header[x]"], [["[bold]literal[/bold]"]])
-    assert "Header[x]" in buf2.getvalue()
-    assert "[bold]literal[/bold]" in buf2.getvalue()
+    for markup_enabled in (True, False):
+        buf2 = io.StringIO()
+        ctx2 = ConsoleContext(
+            console=RichConsole(
+                file=buf2, width=120, force_terminal=False, no_color=True, markup=markup_enabled
+            )
+        )
+        ctx2.table(
+            ["Header[x]"],
+            [
+                [
+                    "[bold]literal[/bold]",
+                ]
+            ],
+        )
+        rendered = buf2.getvalue()
+        assert "Header[x]" in rendered
+        assert "[bold]literal[/bold]" in rendered
+        buf3 = io.StringIO()
+        ctx3 = ConsoleContext(
+            console=RichConsole(
+                file=buf3, width=120, force_terminal=False, no_color=True, markup=markup_enabled
+            )
+        )
+        ctx3.table(["Path"], [["C:\\tmp\\"]])
+        # Exactly one trailing backslash before the closing cell padding/border.
+        assert "C:\\tmp\\ " in buf3.getvalue()
+        assert "C:\\tmp\\\\" not in buf3.getvalue()
 
 
 def test_cli008_inline_related_attachment_disposition() -> None:
@@ -376,45 +418,49 @@ async def test_live003_throttle_429_includes_ratelimit_headers() -> None:
         assert blocked.headers["x-ratelimit-remaining"] == "0"
 
 
-async def test_live005_ledger005_ssr_template_bare_static_and_post_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_live005_ledger005_ssr_template_bare_static_and_post_home(tmp_path: Path) -> None:
+    import subprocess
+
     target = scaffold_app("demo_ssr", dest_dir=tmp_path, ssr=True)
-    monkeypatch.syspath_prepend(str(target))
-    monkeypatch.chdir(target)
-    try:
-        sys.modules.pop("app.bootstrap", None)
-        sys.modules.pop("app.routes", None)
-        sys.modules.pop("app", None)
-        import app.bootstrap as boot  # type: ignore[import-not-found]
-
-        async with TestClient(
-            boot.create_options(),
-            env={"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"},
-        ) as client:
-            css = await client.get("/static/css/app.css")
-            css.assert_ok()
-            assert "set-cookie" not in css.headers
-
-            home = await client.get("/", headers={"Accept": "text/html"})
-            home.assert_ok()
-            assert "set-cookie" in home.headers
-            marker = 'name="_token" value="'
-            token = home.text.split(marker, 1)[1].split('"', 1)[0]
-
-            forbidden = await client.post("/", headers={"Accept": "text/html"})
-            forbidden.assert_status(403)
-
-            posted = await client.post(
-                "/",
-                data={"_token": token},
-                headers={"Accept": "text/html"},
-            )
-            posted.assert_redirect("/", status=303)
-    finally:
-        sys.modules.pop("app.bootstrap", None)
-        sys.modules.pop("app.routes", None)
-        sys.modules.pop("app", None)
+    prior_app = sys.modules.get("app")
+    smoke_code = (
+        "import asyncio, sys\n"
+        "from pathlib import Path\n"
+        f"root = Path({str(target)!r})\n"
+        "sys.path.insert(0, str(root))\n"
+        "from karu.crypt import generate_key\n"
+        "from karu.testing import TestClient\n"
+        "import app.bootstrap as boot\n"
+        "async def run():\n"
+        "    async with TestClient(\n"
+        "        boot.create_options(),\n"
+        "        env={'APP_KEY': generate_key(), 'SESSION_SECURE_COOKIE': 'false'},\n"
+        "    ) as client:\n"
+        "        css = await client.get('/static/css/app.css')\n"
+        "        css.assert_ok()\n"
+        "        assert 'set-cookie' not in css.headers\n"
+        "        home = await client.get('/', headers={'Accept': 'text/html'})\n"
+        "        home.assert_ok()\n"
+        "        assert 'set-cookie' in home.headers\n"
+        '        marker = \'name="_token" value="\'\n'
+        "        token = home.text.split(marker, 1)[1].split('\"', 1)[0]\n"
+        "        forbidden = await client.post('/', headers={'Accept': 'text/html'})\n"
+        "        forbidden.assert_status(403)\n"
+        "        posted = await client.post(\n"
+        "            '/', data={'_token': token}, headers={'Accept': 'text/html'}\n"
+        "        )\n"
+        "        posted.assert_redirect('/', status=303)\n"
+        "asyncio.run(run())\n"
+    )
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", smoke_code],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+    assert sys.modules.get("app") is prior_app
 
 
 async def test_live007_s3_wraps_obstore_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -572,13 +618,15 @@ def test_batch004_failover_cache_with_and_without_redis(
 
 
 def test_batch006_queue_database_batches_autowired_even_when_preregistered() -> None:
+    custom = MemoryDriver()
     app = App(
         Options(
             env=Env({"QUEUE_DRIVER": "database", "DB_URL": "sqlite+aiosqlite:///:memory:"}),
-            queue_connections={"database": MemoryDriver()},
+            queue_connections={"database": custom},
         )
     )
     assert isinstance(app.queue.batches, DatabaseBatchStore)
+    assert app.queue.use("database") is custom
 
 
 async def test_sso002_test_client_cookies_and_no_deprecation() -> None:
@@ -589,7 +637,7 @@ async def test_sso002_test_client_cookies_and_no_deprecation() -> None:
         r.get("/cookies", echo_cookies)
 
     async with TestClient(Options(routes=Routes(bare=routes))) as client:
-        client.set_cookie("session", "jar-val", domain="localhost", path="/")
+        client.set_cookie("session", "jar-val", path="/")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             res = await client.get("/cookies", cookies={"pref": "dark"})
@@ -750,3 +798,10 @@ def test_round4_docs_updated() -> None:
     assert "ViaGuard" in sec_doc
     assert "HASH_BCRYPT_ROUNDS" in sec_doc
     assert '"argon2"' in sec_doc
+    assert "RedisCacheStore" in sec_doc
+    assert "fail-closed" in sec_doc
+
+    cfg_doc = read_doc("structure-and-config.md")
+    assert "HASH_BCRYPT_ROUNDS" in cfg_doc
+    assert "preserving any supplied driver" in ops_doc
+    assert "requiring `karu[redis]`" in ops_doc

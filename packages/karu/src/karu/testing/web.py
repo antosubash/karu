@@ -94,9 +94,9 @@ class TestResponse:
 
     def assert_status(self, code: int) -> Self:
         if self._response.status_code != code:
+            body = self._response.text[:300]
             raise AssertionError(
-                f"Expected HTTP status {code}, got {self._response.status_code}. "
-                f"Body: {self._response.text[:300]!r}"
+                f"Expected HTTP status {code}, got {self._response.status_code}. Body: {body!r}"
             )
         return self
 
@@ -126,24 +126,20 @@ class TestResponse:
         elif actual_status not in (301, 302, 303, 307, 308):
             raise AssertionError(f"Expected a 3xx redirect status, got {actual_status}.")
         if location is not None:
-            from karu.testing._helpers import redirect_location_matches
-
             actual_loc = self._response.headers.get("location")
-            if not redirect_location_matches(location, actual_loc, self._response.request.url):
-                raise AssertionError(
-                    f"Expected redirect Location {location!r}, got {actual_loc!r}."
-                )
+            if actual_loc != location:
+                from karu.testing._helpers import redirect_location_matches as _match
+
+                if not _match(location, actual_loc, self._response.request.url):
+                    msg = f"Expected redirect Location {location!r}, got {actual_loc!r}."
+                    raise AssertionError(msg)
         return self
 
     def assert_header(self, name: str, value: str | None = None) -> Self:
         if name not in self._response.headers:
             raise AssertionError(f"Expected response header {name!r} to be present.")
-        if value is not None:
-            actual = self._response.headers.get(name)
-            if actual != value:
-                raise AssertionError(
-                    f"Expected header {name!r} to equal {value!r}, got {actual!r}."
-                )
+        if value is not None and (actual := self._response.headers.get(name)) != value:
+            raise AssertionError(f"Expected header {name!r} to equal {value!r}, got {actual!r}.")
         return self
 
     def assert_cookie(self, name: str, value: str | None = None) -> Self:

@@ -70,6 +70,7 @@ async def _load_head(
     db: DB,
     force_writer: bool,
     morphs: Mapping[str, type[Any]] | None,
+    encrypter: Any = None,
 ) -> None:
     if not parents:
         return
@@ -80,17 +81,17 @@ async def _load_head(
     res = resolve_keys(owner_cls, head, spec.relation_fields[head])
     d = res.desc
     if isinstance(d, BelongsTo):
-        await load_belongs_to(parents, res, db, force_writer, constraint)
+        await load_belongs_to(parents, res, db, force_writer, constraint, encrypter)
     elif isinstance(d, (HasOne, HasMany, HasOneOfMany)):
-        await load_has_one_or_many(parents, res, db, force_writer, constraint)
+        await load_has_one_or_many(parents, res, db, force_writer, constraint, encrypter)
     elif isinstance(d, (BelongsToMany, MorphToMany)):
-        await load_pivot_relation(parents, res, db, force_writer, constraint, morphs)
+        await load_pivot_relation(parents, res, db, force_writer, constraint, morphs, encrypter)
     elif isinstance(d, (HasOneThrough, HasManyThrough)):
-        await load_through(parents, res, db, force_writer, constraint)
+        await load_through(parents, res, db, force_writer, constraint, encrypter)
     elif isinstance(d, MorphTo):
-        await load_morph_to(parents, res, db, force_writer, constraint, morphs)
+        await load_morph_to(parents, res, db, force_writer, constraint, morphs, encrypter)
     elif isinstance(d, MorphMany):
-        await load_morph_many(parents, res, db, force_writer, constraint, morphs)
+        await load_morph_many(parents, res, db, force_writer, constraint, morphs, encrypter)
     else:
         raise TypeError(f"Unsupported relationship descriptor: {type(d).__name__}")
 
@@ -150,21 +151,24 @@ async def _run_tree[M](
     db: DB,
     force_writer: bool,
     morphs: Mapping[str, type[Any]] | None,
+    encrypter: Any = None,
 ) -> list[M]:
     current = list(items)
     for head, node in tree.items():
         if not current:
             break
         await _load_head(
-            current, head, _combine_constraints(node.constraints), db, force_writer, morphs
-        )
+            current, head, _combine_constraints(node.constraints), db, force_writer, morphs,
+            encrypter,
+        )  # fmt: skip
         child_req = any(_has_required(c) for c in node.children.values())
         if node.children:
             children = _collect_children(current, head)
             if children:
                 kept = await _run_tree(
-                    children, node.children, db=db, force_writer=force_writer, morphs=morphs
-                )
+                    children, node.children, db=db, force_writer=force_writer, morphs=morphs,
+                    encrypter=encrypter,
+                )  # fmt: skip
                 if child_req:
                     kept_ids = {id(c) for c in kept}
                     new_current: list[M] = []
@@ -192,12 +196,15 @@ async def run_eager_loads[M](
     db: DB,
     force_writer: bool = False,
     morphs: Mapping[str, type[Any]] | None = None,
+    encrypter: Any = None,
 ) -> list[M]:
     """Execute merged batched eager loads (preserving head constraints for nested paths)."""
     if not items or not eager_specs:
         return items
     tree = _build_eager_tree(eager_specs)
-    return await _run_tree(items, tree, db=db, force_writer=force_writer, morphs=morphs)
+    return await _run_tree(
+        items, tree, db=db, force_writer=force_writer, morphs=morphs, encrypter=encrypter
+    )
 
 
 async def load_many(

@@ -25,7 +25,7 @@ Structured concurrency helpers built on `asyncio.TaskGroup`:
 
 ## Cache (`karu.cache`)
 
-Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover`, `discard`, and `redis` (requires `karu[redis]`). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — create the `cache` and `cache_locks` tables in a migration:
+Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover` (uses Redis as primary when configured, requiring `karu[redis]`, else `FileStore`), `discard`, and `redis` (requires `karu[redis]`). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — create the `cache` and `cache_locks` tables in a migration:
 
 ```python
 from karu.cache import create_cache_tables
@@ -62,7 +62,7 @@ Drivers exported by `karu.queue`:
 
 - `SyncDriver` (default; `QUEUE_DRIVER=sync`)
 - `MemoryDriver`
-- `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` automatically wires both `DatabaseDriver` and `DatabaseBatchStore` (even when a custom `"database"` entry is pre-registered in `options.queue_connections`).
+- `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` registers `DatabaseDriver` when no custom `"database"` driver is pre-registered in `options.queue_connections` (preserving any supplied driver) and always attaches `DatabaseBatchStore`.
 - `RedisDriver` (requires `karu[redis]`)
 - `DiscardDriver`
 

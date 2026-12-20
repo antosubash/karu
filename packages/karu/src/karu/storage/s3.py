@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import contextlib
 import warnings
 from collections.abc import AsyncIterable, AsyncIterator
 from dataclasses import dataclass, field
@@ -13,7 +14,12 @@ from urllib.parse import quote
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
 from karu.date import now as date_now
-from karu.storage._s3_errors import build_s3_store, extract_s3_content_type, s3_errors
+from karu.storage._s3_helpers import (
+    build_s3_store,
+    extract_s3_content_type,
+    s3_errors,
+    s3_not_found,
+)
 from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,
@@ -94,11 +100,8 @@ class S3Disk:
     async def get(self, path: str) -> bytes:
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        with s3_errors(obstore, "get", norm):
-            try:
-                result = await obstore.get_async(store, full)
-            except FileNotFoundError as exc:
-                raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+        with s3_not_found(obstore, "get", norm):
+            result = await obstore.get_async(store, full)
             return bytes(await result.bytes_async())
 
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
@@ -106,11 +109,8 @@ class S3Disk:
             raise ValueError("chunk_size must be positive.")
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        with s3_errors(obstore, "get_stream", norm):
-            try:
-                result = await obstore.get_async(store, full)
-            except FileNotFoundError as exc:
-                raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+        with s3_not_found(obstore, "get_stream", norm):
+            result = await obstore.get_async(store, full)
             async for chunk in result.stream(min_chunk_size=chunk_size):
                 yield bytes(chunk)
 
@@ -161,32 +161,24 @@ class S3Disk:
         obstore, store = self._ensure_store()
         src_norm, src_full = self._full_key(src)
         _, dst_full = self._full_key(dst)
-        with s3_errors(obstore, "copy", src_norm):
-            try:
-                await obstore.copy_async(store, src_full, dst_full, overwrite=True)
-            except FileNotFoundError as exc:
-                raise FileNotFoundOnDiskError(f"File not found: {src_norm!r}.") from exc
+        with s3_not_found(obstore, "copy", src_norm):
+            await obstore.copy_async(store, src_full, dst_full, overwrite=True)
 
     async def move(self, src: str, dst: str) -> None:
         obstore, store = self._ensure_store()
         src_norm, src_full = self._full_key(src)
         dst_norm, dst_full = self._full_key(dst)
-        with s3_errors(obstore, "move", src_norm):
-            try:
-                await obstore.copy_async(store, src_full, dst_full, overwrite=True)
-            except FileNotFoundError as exc:
-                raise FileNotFoundOnDiskError(f"File not found: {src_norm!r}.") from exc
-            if dst_norm != src_norm:
+        with s3_not_found(obstore, "move", src_norm):
+            await obstore.copy_async(store, src_full, dst_full, overwrite=True)
+        if dst_norm != src_norm:
+            with s3_errors(obstore, "move", src_norm), contextlib.suppress(FileNotFoundError):
                 await obstore.delete_async(store, src_full)
 
     async def stat(self, path: str) -> Metadata:
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        with s3_errors(obstore, "stat", norm):
-            try:
-                res = await obstore.get_async(store, full, options={"head": True})
-            except FileNotFoundError as exc:
-                raise FileNotFoundOnDiskError(f"File not found: {norm!r}.") from exc
+        with s3_not_found(obstore, "stat", norm):
+            res = await obstore.get_async(store, full, options={"head": True})
         meta = res.meta
         return Metadata(
             path=norm,

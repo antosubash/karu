@@ -39,20 +39,24 @@ def _apply_soft_delete(q: Any, spec: Any) -> Any:
     return q
 
 
-def _child_model_query(target_cls: type[Any], db: DB, force_writer: bool, fn: Any) -> Any:
+def _child_model_query(
+    target_cls: type[Any], db: DB, force_writer: bool, fn: Any, encrypter: Any = None
+) -> Any:
     from karu.model.query import query as model_query
 
-    mq = model_query(target_cls, db=db)
+    mq = model_query(target_cls, db=db, encrypter=encrypter)
     if force_writer:
         mq = mq.use_writer()
     return fn(mq) if fn is not None else mq
 
 
-def _hydrate_pivot(pivot_row: Mapping[str, Any], desc: BelongsToMany, db: DB) -> Any:
+def _hydrate_pivot(
+    pivot_row: Mapping[str, Any], desc: BelongsToMany, db: DB, encrypter: Any = None
+) -> Any:
     if desc.pivot_model is not None:
         pm = desc.pivot_model
         if hasattr(pm, "__karu_model_spec__"):
-            return hydrate_row(pm, pivot_row, db=db)
+            return hydrate_row(pm, pivot_row, db=db, encrypter=encrypter)
         if dataclasses.is_dataclass(pm):
             names = {f.name for f in dataclasses.fields(pm)}
             return pm(**{k: v for k, v in pivot_row.items() if k in names})
@@ -79,14 +83,19 @@ def _req_cls(cls: type[Any] | None, role: str) -> type[Any]:
 
 
 async def load_belongs_to(
-    parents: list[Any], res: ResolvedRelation, db: DB, force_writer: bool, fn: Any
+    parents: list[Any],
+    res: ResolvedRelation,
+    db: DB,
+    force_writer: bool,
+    fn: Any,
+    encrypter: Any = None,
 ) -> None:
     fk, ok = res.foreign_key or "", res.local_key or ""
     target_cls = _req_cls(res.target_cls, "target")
     keys = dedupe_preserve_order([get_key_value(p, fk) for p in parents])
     by_key: dict[Any, Any] = {}
     if keys:
-        mq = _child_model_query(target_cls, db, force_writer, fn).where_in(ok, keys)
+        mq = _child_model_query(target_cls, db, force_writer, fn, encrypter).where_in(ok, keys)
         for item in await mq.get():
             by_key[get_key_value(item, ok)] = item
     for p in parents:
@@ -94,16 +103,23 @@ async def load_belongs_to(
 
 
 async def load_has_one_or_many(
-    parents: list[Any], res: ResolvedRelation, db: DB, force_writer: bool, fn: Any
+    parents: list[Any],
+    res: ResolvedRelation,
+    db: DB,
+    force_writer: bool,
+    fn: Any,
+    encrypter: Any = None,
 ) -> None:
     fk, lk = res.foreign_key or "", res.local_key or ""
     target_cls = _req_cls(res.target_cls, "target")
     keys = dedupe_preserve_order([get_key_value(p, lk) for p in parents])
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if keys:
-        mq = _child_model_query(target_cls, db, force_writer, fn).where_in(fk, keys)
+        mq = _child_model_query(target_cls, db, force_writer, fn, encrypter).where_in(fk, keys)
         if isinstance(res.desc, HasOneOfMany):
-            items = await load_has_one_of_many_rows(target_cls, mq, fk, res.desc, db, force_writer)
+            items = await load_has_one_of_many_rows(
+                target_cls, mq, fk, res.desc, db, force_writer, encrypter
+            )
         else:
             items = await mq.get()
         for item in items:
@@ -120,6 +136,7 @@ async def load_pivot_relation(
     force_writer: bool,
     fn: Any,
     morphs: Mapping[str, type[Any]] | None,
+    encrypter: Any = None,
 ) -> None:
     target_cls = _req_cls(res.target_cls, "target")
     fpk, rpk = res.foreign_key or "", res.related_pivot_key or ""
@@ -135,7 +152,9 @@ async def load_pivot_relation(
         pivot_rows = await pq.get()
         r_ids = dedupe_preserve_order([pr[rpk] for pr in pivot_rows])
         if r_ids:
-            tq = _child_model_query(target_cls, db, force_writer, fn).where_in(rkey, r_ids)
+            tq = _child_model_query(target_cls, db, force_writer, fn, encrypter).where_in(
+                rkey, r_ids
+            )
             raw_rows = await tq._effective_query().get()
             rows_by_key = {row[rkey]: row for row in raw_rows}
             need_pivot = isinstance(res.desc, BelongsToMany) and (
@@ -148,11 +167,11 @@ async def load_pivot_relation(
                 if raw is None:
                     continue
                 if need_pivot:
-                    item = hydrate_row(target_cls, raw, db=db)
-                    _attach_pivot(item, _hydrate_pivot(pr, res.desc, db))
+                    item = hydrate_row(target_cls, raw, db=db, encrypter=encrypter)
+                    _attach_pivot(item, _hydrate_pivot(pr, res.desc, db, encrypter))
                 else:
                     if rid not in cached:
-                        cached[rid] = hydrate_row(target_cls, raw, db=db)
+                        cached[rid] = hydrate_row(target_cls, raw, db=db, encrypter=encrypter)
                     item = cached[rid]
                 grouped[pr[fpk]].append(item)
     for p in parents:
@@ -160,7 +179,12 @@ async def load_pivot_relation(
 
 
 async def load_through(
-    parents: list[Any], res: ResolvedRelation, db: DB, force_writer: bool, fn: Any
+    parents: list[Any],
+    res: ResolvedRelation,
+    db: DB,
+    force_writer: bool,
+    fn: Any,
+    encrypter: Any = None,
 ) -> None:
     through_cls = _req_cls(res.through_cls, "through")
     target_cls = _req_cls(res.target_cls, "target")
@@ -179,7 +203,9 @@ async def load_through(
             mid_to_parents[tr[slk]].append(tr[fk1])
         mid_keys = dedupe_preserve_order(list(mid_to_parents.keys()))
         if mid_keys:
-            tq = _child_model_query(target_cls, db, force_writer, fn).where_in(fk2, mid_keys)
+            tq = _child_model_query(target_cls, db, force_writer, fn, encrypter).where_in(
+                fk2, mid_keys
+            )
             for item in await tq.get():
                 for p_id in mid_to_parents.get(get_key_value(item, fk2), ()):
                     grouped[p_id].append(item)
@@ -211,6 +237,7 @@ async def load_morph_to(
     force_writer: bool,
     fn: Any,
     morphs: Mapping[str, type[Any]] | None,
+    encrypter: Any = None,
 ) -> None:
     type_col, id_col = res.type_column or "", res.foreign_key or ""
     by_alias: dict[str, list[Any]] = defaultdict(list)
@@ -226,7 +253,9 @@ async def load_morph_to(
         target_specs[alias] = t_spec
         pk_col = t_spec.pk_column
         coerced_ids = dedupe_preserve_order([_coerce_pk(raw_id, t_spec) for raw_id in raw_ids])
-        mq = _child_model_query(target_cls, db, force_writer, fn).where_in(pk_col, coerced_ids)
+        mq = _child_model_query(target_cls, db, force_writer, fn, encrypter).where_in(
+            pk_col, coerced_ids
+        )
         for item in await mq.get():
             resolved[(alias, _coerce_pk(get_key_value(item, pk_col), t_spec))] = item
     for p in parents:
@@ -246,6 +275,7 @@ async def load_morph_many(
     force_writer: bool,
     fn: Any,
     morphs: Mapping[str, type[Any]] | None,
+    encrypter: Any = None,
 ) -> None:
     target_cls = _req_cls(res.target_cls, "target")
     fk, lk, type_col = res.foreign_key or "", res.local_key or "", res.type_column or ""
@@ -253,7 +283,7 @@ async def load_morph_many(
     grouped: dict[Any, list[Any]] = defaultdict(list)
     if keys:
         alias = class_to_morph_alias(res.owner_cls, morphs)
-        mq = _child_model_query(target_cls, db, force_writer, fn).where(type_col, alias)
+        mq = _child_model_query(target_cls, db, force_writer, fn, encrypter).where(type_col, alias)
         for item in await mq.where_in(fk, keys).get():
             grouped[get_key_value(item, fk)].append(item)
     for p in parents:

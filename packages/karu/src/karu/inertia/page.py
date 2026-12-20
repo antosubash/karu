@@ -51,23 +51,27 @@ def _extract_session_errors(r: Request, bag: str) -> dict[str, list[str]]:
     return dict(err_map) if isinstance(err_map, Mapping) else {}
 
 
-def _extract_named_session_errors(r: Request) -> dict[str, dict[str, list[str]]]:
+def _extract_default_and_named_errors(r: Request) -> dict[str, Any]:
     sess = getattr(r, "session", None)
-    if sess is None or not callable(getattr(sess, "get", None)):
+    bags_fn = getattr(sess, "error_bags", None) if sess is not None else None
+    if not callable(bags_fn):
+        return _extract_session_errors(r, "default")
+    all_bags = bags_fn()
+    if not isinstance(all_bags, Mapping):
         return {}
-    raw_bags = sess.get("_errors")
-    if not isinstance(raw_bags, Mapping):
-        return {}
-    out: dict[str, dict[str, list[str]]] = {}
-    for bag_name, bag_map in raw_bags.items():
-        if bag_name == "default" or not isinstance(bag_map, Mapping):
-            continue
-        cleaned = {
-            str(k): list(v) for k, v in bag_map.items() if isinstance(v, (list, tuple)) and v
-        }
-        if cleaned:
-            out[str(bag_name)] = cleaned
-    return out
+    default_errors = dict(all_bags.get("default", ()))
+    named_bags = {
+        str(name): dict(err_map)
+        for name, err_map in all_bags.items()
+        if name != "default" and isinstance(err_map, Mapping) and err_map
+    }
+    if not named_bags:
+        return default_errors
+    if not default_errors:
+        return named_bags
+    if default_errors.keys() & named_bags.keys():
+        return {"default": default_errors, **named_bags}
+    return {**default_errors, **named_bags}
 
 
 def _extract_session_flash(r: Request) -> dict[str, Any]:
@@ -248,13 +252,11 @@ async def resolve_page_dict(
         resolved_props[key] = await eval_prop_value(raw_val)
 
     if "errors" not in resolved_props:
-        bag_errors = _extract_session_errors(r, error_bag)
         if error_bag != "default":
+            bag_errors = _extract_session_errors(r, error_bag)
             resolved_props["errors"] = {error_bag: bag_errors} if bag_errors else {}
-        elif bag_errors:
-            resolved_props["errors"] = bag_errors
         else:
-            resolved_props["errors"] = _extract_named_session_errors(r)
+            resolved_props["errors"] = _extract_default_and_named_errors(r)
 
     if page.preserve_big_integers:
         resolved_props = _stringify_big_ints(resolved_props)

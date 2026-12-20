@@ -33,9 +33,10 @@ def _operational_errors() -> tuple[type[BaseException], ...]:
 class FailoverStore:
     """Cache store that falls back to a secondary store on operational errors."""
 
-    def __init__(self, primary: Any, fallback: Any) -> None:
+    def __init__(self, primary: Any, fallback: Any, *, failover_locks: bool = True) -> None:
         self._primary = primary
         self._fallback = fallback
+        self._failover_locks = failover_locks
         self._errors = _operational_errors()
 
     async def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
@@ -46,6 +47,12 @@ class FailoverStore:
             _logger.warning("Cache primary %s failed (%s); using fallback.", name, exc)
             fb: Callable[..., Awaitable[Any]] = getattr(self._fallback, name)
             return await fb(*args, **kwargs)
+
+    async def _call_lock(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        if self._failover_locks:
+            return await self._call(name, *args, **kwargs)
+        fn: Callable[..., Awaitable[Any]] = getattr(self._primary, name)
+        return await fn(*args, **kwargs)
 
     async def get_envelope(self, key: str) -> Envelope | None:
         result: Envelope | None = await self._call("get_envelope", key)
@@ -96,13 +103,13 @@ class FailoverStore:
         return int(await self._call("prune"))
 
     async def acquire_lock(self, name: str, owner: str, ttl_seconds: float) -> bool:
-        return bool(await self._call("acquire_lock", name, owner, ttl_seconds))
+        return bool(await self._call_lock("acquire_lock", name, owner, ttl_seconds))
 
     async def release_lock(self, name: str, owner: str) -> bool:
-        return bool(await self._call("release_lock", name, owner))
+        return bool(await self._call_lock("release_lock", name, owner))
 
     async def force_release_lock(self, name: str) -> None:
-        await self._call("force_release_lock", name)
+        await self._call_lock("force_release_lock", name)
 
 
 class DiscardStore:

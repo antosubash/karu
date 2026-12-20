@@ -33,6 +33,12 @@ class _HasSpec:
     foreign_key: str | None = None
 
 
+_CLONE_ATTRS = (
+    "_model", "_table", "_definition_fn", "_pk", "_count", "_states",
+    "_sequence", "_seed", "_unique_fields", "_parents", "_children",
+)  # fmt: skip
+
+
 def _apply_state(state: StateItem, idx: int, fake: Any) -> Mapping[str, Any]:
     if isinstance(state, Mapping):
         return state
@@ -123,19 +129,7 @@ class Factory[M]:
 
     def _clone(self, **updates: Any) -> Factory[M]:
         clone = object.__new__(type(self))
-        for attr in (
-            "_model",
-            "_table",
-            "_definition_fn",
-            "_pk",
-            "_count",
-            "_states",
-            "_sequence",
-            "_seed",
-            "_unique_fields",
-            "_parents",
-            "_children",
-        ):
+        for attr in _CLONE_ATTRS:
             setattr(clone, attr, updates.get(attr, getattr(self, attr)))
         return clone
 
@@ -248,20 +242,17 @@ class Factory[M]:
             res = await db.table(self._table).insert(attrs, returning=(pk,))
             row_id = res.rows[0].get(pk) if res.rows else res.lastrowid
             if row_id is not None:
-                row = await db.table(self._table).where(pk, row_id).first()
+                row = await db.table(self._table).use_writer().where(pk, row_id).first()
                 return dict(row) if row is not None else {**attrs, pk: row_id}
             return dict(attrs)
         raise TypeError(
             f"Factory for {self._model!r} requires a @model.dataclass model or Factory.for_table()."
         )
 
-    def _parent_fk_name(self) -> str:
-        if self._model is not None:
-            return f"{snake(self._model.__name__)}_id"
-        if self._table is not None:
-            base = self._table.removesuffix("s") if self._table.endswith("s") else self._table
-            return f"{snake(base)}_id"
-        raise TypeError("Cannot infer parent foreign key without model or table.")
+    def _require_pk_name(self, context: str) -> str:
+        if self._pk is None:
+            raise ValueError(f"Cannot {context} for keyless factory (pk=None).")
+        return self._pk
 
     async def create(self, db: Any = None, **overrides: Any) -> Any:
         if db is None:
@@ -272,12 +263,19 @@ class Factory[M]:
         seen_unique: dict[str, set[Any]] = {f: set() for f in self._unique_fields}
         parent_fks: dict[str, Any] = {}
         for p in self._parents:
-            parent_obj = await p.target.create(db=db) if isinstance(p.target, Factory) else p.target
+            if isinstance(p.target, Factory):
+                parent_pk_name = p.target._require_pk_name("use parent in for_parent()")
+                parent_obj = await p.target.create(db=db)
+            else:
+                parent_pk_name = "id"
+                parent_obj = p.target
             if isinstance(parent_obj, list):
                 if not parent_obj:
                     raise ValueError("Parent factory created 0 records.")
                 parent_obj = parent_obj[0]
-            parent_fks[p.foreign_key or _infer_fk(p.target, p.relation)] = _extract_pk(parent_obj)
+            parent_fks[p.foreign_key or _infer_fk(p.target, p.relation)] = _extract_pk(
+                parent_obj, parent_pk_name
+            )
 
         total = 1 if self._count is None else self._count
         created: list[Any] = []
@@ -285,9 +283,10 @@ class Factory[M]:
             attrs = self._build_attrs(i, fake, seen_unique, parent_fks, overrides)
             record = await self._persist_one(db, attrs)
             for child in self._children:
-                fk = child.foreign_key or (
-                    f"{snake(child.relation)}_id" if child.relation else self._parent_fk_name()
+                pk_name = self._require_pk_name("attach children via has()")
+                fk = child.foreign_key or _infer_fk(self, child.relation)
+                await child.factory.count(child.count).create(
+                    db=db, **{fk: _extract_pk(record, pk_name)}
                 )
-                await child.factory.count(child.count).create(db=db, **{fk: _extract_pk(record)})
             created.append(record)
         return created[0] if self._count is None else created

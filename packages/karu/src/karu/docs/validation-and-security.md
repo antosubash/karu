@@ -62,7 +62,7 @@ Access the per-app `CacheManager` via `app.cache`. Repositories support:
 
 Stores exported by `karu.cache`: `MemoryStore`, `FileStore`, `DatabaseStore`, `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, `MemoRepository`, `LockStore`, `PruningStore`, `Store`, `Envelope`, `create_cache_tables`.
 
-Select the default store via `CACHE_DRIVER`: `memory` (default), `database`, `file` (directory configured by `CACHE_PATH`, defaulting to `<env.root>/storage/cache`), `failover` (`FileStore` primary with `MemoryStore` fallback), `discard`, or `redis` (`CACHE_URL` / `REDIS_URL` / `options.redis_urls`). For custom failover pairs, pass `Options(cache_stores={"default": FailoverStore(primary, fallback)})`.
+Select the default store via `CACHE_DRIVER`: `memory` (default), `database`, `file` (directory configured by `CACHE_PATH`, defaulting to `<env.root>/storage/cache`), `failover` (uses `RedisCacheStore` primary when `CACHE_URL`, `REDIS_URL`, or `"cache"`/`"default"` in `options.redis_urls` is configured, falling back to `FileStore` or `MemoryStore` for cache reads/writes while keeping distributed locks fail-closed on Redis; otherwise `FileStore` primary falling back to `MemoryStore`, or `MemoryStore` if the file store cannot initialize), `discard`, or `redis` (`CACHE_URL` / `REDIS_URL` / `options.redis_urls`). For custom failover pairs, pass `Options(cache_stores={"default": FailoverStore(primary, fallback)})`.
 
 Console commands (always registered on `default_commands()`; database-backed stores require `karu[sqlite]`/`karu[postgres]`): `cache:clear [store]` and `cache:prune [store]`.
 

@@ -56,20 +56,20 @@ class StorageManager:
         from karu.storage.memory import MemoryDisk
         from karu.testing.storage import StorageFake
 
+        def _unwrap(disk: Disk | None) -> Disk | None:
+            return disk.disk if isinstance(disk, StorageFake) else disk
+
         target = self._default_name if name is None else name
-        raw_existing = self._disks.get(target)
-        existing = raw_existing.disk if isinstance(raw_existing, StorageFake) else raw_existing
-        raw_default = self._disks.get(self._default_name)
-        default_disk = raw_default.disk if isinstance(raw_default, StorageFake) else raw_default
-        fallback = existing if existing is not None else default_disk
+        existing = _unwrap(self._disks.get(target))
+        fallback = (
+            existing if existing is not None else _unwrap(self._disks.get(self._default_name))
+        )
         memory = MemoryDisk(
-            public=bool(getattr(existing, "public", False)) if existing is not None else False,
-            url_prefix=getattr(existing, "_url_prefix", "/storage")
-            if existing is not None
-            else "/storage",
-            base_url=getattr(existing, "_base_url", "") if existing is not None else "",
-            encrypter=getattr(fallback, "_encrypter", None) if fallback is not None else None,
-            clock=getattr(fallback, "_clock", None) if fallback is not None else None,
+            public=bool(getattr(existing, "public", False)),
+            url_prefix=getattr(existing, "_url_prefix", "/storage"),
+            base_url=getattr(existing, "_base_url", ""),
+            encrypter=getattr(fallback, "_encrypter", None),
+            clock=getattr(fallback, "_clock", None),
         )
         fake_disk = StorageFake(memory)
         self._disks[target] = fake_disk

@@ -16,6 +16,8 @@ __all__ = ["MAX_BCRYPT_BYTES", "MAX_PASSWORD_BYTES", "Hasher"]
 
 MAX_PASSWORD_BYTES = 1024
 MAX_BCRYPT_BYTES = 72
+MIN_BCRYPT_ROUNDS = 4
+MAX_BCRYPT_ROUNDS = 31
 _BCRYPT_PREFIXES = ("$2a$", "$2b$", "$2y$")
 _DUMMY_PASSWORD = "__karu_dummy_password__"  # noqa: S105
 
@@ -79,6 +81,13 @@ class Hasher:
         self._bcrypt_rounds = int(
             self._cfg.bcrypt_rounds if bcrypt_rounds is None else bcrypt_rounds
         )
+        if self._driver == "bcrypt" and not (
+            MIN_BCRYPT_ROUNDS <= self._bcrypt_rounds <= MAX_BCRYPT_ROUNDS
+        ):
+            raise ValueError(
+                f"bcrypt rounds must be between {MIN_BCRYPT_ROUNDS} and {MAX_BCRYPT_ROUNDS}, "
+                f"got {self._bcrypt_rounds}."
+            )
         self._max_workers = max(1, int(self._cfg.max_concurrency))
         self._executor: ThreadPoolExecutor | None = None
         self._argon2: PasswordHasher | None = None

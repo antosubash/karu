@@ -62,7 +62,14 @@ class CommandTester:
             raise AssertionError(
                 f"Search answer {selected!r} for prompt {prompt!r} matched no choices."
             )
-        return selected if selected in matches else matches[0]
+        if selected in matches:
+            return selected
+        if len(matches) == 1:
+            return matches[0]
+        raise AssertionError(
+            f"Search answer {selected!r} for prompt {prompt!r} is ambiguous; "
+            f"matched multiple choices: {matches!r}."
+        )
 
     async def run(self, name: str, *args: str, enter_app: bool = False) -> CommandResult:
         buffer = StringIO()

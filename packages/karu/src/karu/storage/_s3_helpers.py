@@ -1,15 +1,23 @@
-"""Error translation and store construction helpers for ``S3Disk``."""
+"""Error translation, store construction, and response helpers for ``S3Disk``."""
 
 from __future__ import annotations
 
 import contextlib
 from collections.abc import Generator
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from karu.storage.contracts import StorageError
+from karu.storage.contracts import FileNotFoundOnDiskError, StorageError
 
-__all__ = ["build_s3_store", "extract_s3_content_type", "s3_errors"]
+if TYPE_CHECKING:
+    from karu.storage.s3 import S3Config
+
+__all__ = [
+    "build_s3_store",
+    "extract_s3_content_type",
+    "s3_errors",
+    "s3_not_found",
+]
 
 
 @contextlib.contextmanager
@@ -26,7 +34,17 @@ def s3_errors(obstore: Any, operation: str, path: str) -> Generator[None]:
         raise
 
 
-def build_s3_store(obstore: Any, cfg: Any) -> Any:
+@contextlib.contextmanager
+def s3_not_found(obstore: Any, operation: str, path: str) -> Generator[None]:
+    """Wrap ``obstore`` errors as ``StorageError`` and ``FileNotFoundError`` as disk error."""
+    with s3_errors(obstore, operation, path):
+        try:
+            yield
+        except FileNotFoundError as exc:
+            raise FileNotFoundOnDiskError(f"File not found: {path!r}.") from exc
+
+
+def build_s3_store(obstore: Any, cfg: S3Config) -> Any:
     """Construct an ``obstore.store.S3Store`` from ``S3Config``, wrapping errors."""
     s3_cfg: dict[str, Any] = {"region": cfg.region}
     if cfg.endpoint:

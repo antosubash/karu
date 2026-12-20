@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from karu._internal.scope import enter_unit, set_hidden_log_attrs
+from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
 from karu.queue._worker_exec import (
     advance_chain,
     backoff_delay,
@@ -40,7 +40,7 @@ async def execute_envelope(
     on_outcome: Callable[[str], None] | None = None,
 ) -> Any:
     """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
-    async with enter_unit(manager.app, clock=manager.clock):
+    async with enter_unit(manager.app, clock=manager.clock) as unit:
         try:
             job_obj = manager.registry.deserialize(envelope.job_name, envelope.payload)
         except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
@@ -75,6 +75,10 @@ async def execute_envelope(
             and bool(getattr(driver, "supports_retry", True))
         )
 
+        async def _drain_body_finishers() -> None:
+            if unit.finisher is not None:
+                await unit.finisher.drain(_find_reporter(manager.app))
+
         try:
             token = set_hidden_log_attrs(envelope.hidden_log_attrs)
             try:
@@ -83,6 +87,7 @@ async def execute_envelope(
                 set_hidden_log_attrs(())
                 del token
         except JobReleasedError as rel:
+            await _drain_body_finishers()
             if can_retry:
                 await driver.release(receipt_id, envelope, delay=rel.delay)
             else:
@@ -95,6 +100,7 @@ async def execute_envelope(
         except BaseException as exc:
             if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
                 raise
+            await _drain_body_finishers()
             err: BaseException = (
                 JobTimeoutError(f"Job {envelope.job_name!r} timed out after {envelope.timeout}s.")
                 if isinstance(exc, TimeoutError)
@@ -129,6 +135,7 @@ async def execute_envelope(
                 raise err from exc
             return None
 
+        await _drain_body_finishers()
         if driver is not None and receipt_id is not None:
             await driver.ack(receipt_id)
         await manager.release_unique_lock(envelope)

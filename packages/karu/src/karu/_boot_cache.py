@@ -42,20 +42,49 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     errors.append(ValueError(f"Unsupported CACHE_DRIVER: {driver!r}."))
 
 
-def _build_redis_cache_store(app: Any) -> Any:
-    from karu.redis.stores import RedisCacheStore
-
+def _build_redis_cache_store(app: Any, clock: Any, *, required: bool = True) -> Any | None:
     url = app.config.cache.url.get_secret_value().strip()
     if url and "cache" not in app.redis.names():
         app.redis.add("cache", url)
-    conn_name = "cache" if "cache" in app.redis.names() else "default"
-    if conn_name not in app.redis.names():
+    names = app.redis.names()
+    conn_name = "cache" if "cache" in names else ("default" if "default" in names else None)
+    if conn_name is None:
+        if not required:
+            return None
         raise ValueError(
             "CACHE_DRIVER is 'redis' but no Redis connection is configured "
             "(set CACHE_URL or REDIS_URL, or pass options.redis_urls)."
         )
+    from karu.redis.stores import RedisCacheStore
+
     prefix = app.config.cache.prefix.rstrip(":") + ":"
-    return RedisCacheStore(app.redis.from_(conn_name), prefix=prefix)
+    return RedisCacheStore(app.redis.from_(conn_name), prefix=prefix, clock=clock)
+
+
+def _build_failover_store(app: Any, clock_proxy: Any, memory_cls: Any) -> Any:
+    from karu.cache.file_store import FileStore
+    from karu.cache.stores_extra import FailoverStore
+
+    redis_store = _build_redis_cache_store(app, clock_proxy, required=False)
+    cache_dir = _resolve_cache_dir(app)
+    file_store: Any | None = None
+    try:
+        file_store = FileStore(cache_dir, clock=clock_proxy)
+    except OSError as exc:
+        role = "primary" if redis_store is None else "fallback"
+        _logger.warning(
+            "Failover cache %s initialization failed at %s; using memory store: %s",
+            role,
+            cache_dir,
+            exc,
+        )
+    if redis_store is not None:
+        secondary = file_store if file_store is not None else memory_cls(clock=clock_proxy)
+        # Keep locks on Redis only so outages fail closed instead of splitting ownership.
+        return FailoverStore(redis_store, secondary, failover_locks=False)
+    if file_store is not None:
+        return FailoverStore(file_store, memory_cls(clock=clock_proxy))
+    return memory_cls(clock=clock_proxy)
 
 
 def build_cache(app: Any) -> Any:
@@ -69,7 +98,7 @@ def build_cache(app: Any) -> Any:
     if stores is None:
         driver = str(app.config.cache.driver).strip().lower()
         if driver == "redis":
-            stores = {"default": _build_redis_cache_store(app)}
+            stores = {"default": _build_redis_cache_store(app, clock_proxy, required=True)}
         elif driver == "database":
             from karu.cache.database import DatabaseStore
 
@@ -79,41 +108,7 @@ def build_cache(app: Any) -> Any:
 
             stores = {"default": FileStore(_resolve_cache_dir(app), clock=clock_proxy)}
         elif driver == "failover":
-            from karu.cache.file_store import FileStore
-            from karu.cache.stores_extra import FailoverStore
-
-            cache_dir = _resolve_cache_dir(app)
-            has_redis = (
-                bool(app.config.cache.url.get_secret_value().strip())
-                or bool(app.config.redis.url.get_secret_value().strip())
-                or "cache" in app.redis.names()
-                or "default" in app.redis.names()
-            )
-            if has_redis:
-                primary: Any = _build_redis_cache_store(app)
-                try:
-                    secondary: Any = FileStore(cache_dir, clock=clock_proxy)
-                except OSError as exc:
-                    _logger.warning(
-                        "Failover cache fallback init failed at %s; using memory store: %s",
-                        cache_dir,
-                        exc,
-                    )
-                    secondary = MemoryStore(clock=clock_proxy)
-                stores = {"default": FailoverStore(primary, secondary)}
-            else:
-                secondary = MemoryStore(clock=clock_proxy)
-                try:
-                    primary = FileStore(cache_dir, clock=clock_proxy)
-                except OSError as exc:
-                    _logger.warning(
-                        "Failover cache primary init failed at %s; using memory store: %s",
-                        cache_dir,
-                        exc,
-                    )
-                    stores = {"default": secondary}
-                else:
-                    stores = {"default": FailoverStore(primary, secondary)}
+            stores = {"default": _build_failover_store(app, clock_proxy, MemoryStore)}
         elif driver == "discard":
             from karu.cache.stores_extra import DiscardStore
 

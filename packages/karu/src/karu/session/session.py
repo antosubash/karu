@@ -249,14 +249,25 @@ class Session:
     def flash_input(self, data: Mapping[str, Any]) -> None:
         self.flash(_OLD_INPUT_KEY, dict(data))
 
-    def errors(self, bag: str = "default") -> dict[str, list[str]]:
-        bags = self._data.get(_ERRORS_KEY)
-        if not isinstance(bags, Mapping):
-            return {}
-        target = bags.get(bag)
+    @staticmethod
+    def _normalize_error_map(target: Any) -> dict[str, list[str]]:
         if not isinstance(target, Mapping):
             return {}
         return {str(k): list(v) for k, v in target.items() if isinstance(v, (list, tuple))}
+
+    def errors(self, bag: str = "default") -> dict[str, list[str]]:
+        bags = self._data.get(_ERRORS_KEY)
+        return self._normalize_error_map(bags.get(bag)) if isinstance(bags, Mapping) else {}
+
+    def error_bags(self) -> dict[str, dict[str, list[str]]]:
+        bags = self._data.get(_ERRORS_KEY)
+        if not isinstance(bags, Mapping):
+            return {}
+        return {
+            str(bag_name): self._normalize_error_map(bag_map)
+            for bag_name, bag_map in bags.items()
+            if isinstance(bag_map, Mapping)
+        }
 
     def flash_errors(
         self,

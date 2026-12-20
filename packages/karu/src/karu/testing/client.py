@@ -7,20 +7,23 @@ import dataclasses
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
 from datetime import datetime, timedelta
-from email.utils import parsedate_to_datetime
-from http.cookies import SimpleCookie
 from typing import Any, Self
 
 import httpx
 
-from karu._internal.clock import FrozenClock, ensure_utc
+from karu._internal.clock import FrozenClock
 from karu._internal.scope import UnitScope
 from karu.app import App
 from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
-from karu.testing._helpers import PrecognitionClient, fake_file, fake_image, merge_cookie_header
+from karu.testing._cookies import (
+    build_request_with_cookies,
+    clear_matching_expiries,
+    parse_cookie_expiry,
+)
+from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
 from karu.testing.command import CommandTester
 from karu.testing.event import EventFake
 from karu.testing.httpclient import HttpFake
@@ -33,32 +36,6 @@ from karu.testing.storage import StorageFake
 from karu.testing.web import TestResponse
 
 __all__ = ["TestClient", "fake_file", "fake_image"]
-
-
-def _parse_cookie_expiry(
-    raw_header: str, now: datetime
-) -> list[tuple[tuple[str, str, str], datetime]]:
-    parsed: list[tuple[tuple[str, str, str], datetime]] = []
-    jar = SimpleCookie()
-    jar.load(raw_header)
-    for name, morsel in jar.items():
-        domain = morsel["domain"].strip().lower()
-        path = morsel["path"].strip() or "/"
-        key = (name, domain, path)
-        max_age = morsel["max-age"].strip()
-        expires = morsel["expires"].strip()
-        if max_age:
-            try:
-                parsed.append((key, now + timedelta(seconds=int(max_age))))
-                continue
-            except ValueError:
-                pass
-        if expires:
-            try:
-                parsed.append((key, ensure_utc(parsedate_to_datetime(expires))))
-            except (TypeError, ValueError):
-                continue
-    return parsed
 
 
 class TestClient:
@@ -117,9 +94,12 @@ class TestClient:
         (self._http.cookies if self._http is not None else self._cookies).set(
             name, value, domain=domain, path=path
         )
+        clear_matching_expiries(self._cookie_expiries, name, domain, path)
 
     def clear_cookies(self) -> None:
-        (self._http.cookies if self._http is not None else self._cookies).clear()
+        self._cookies.clear()
+        if self._http is not None:
+            self._http.cookies.clear()
         self._cookie_expiries.clear()
 
     def config(self) -> Config:
@@ -239,20 +219,24 @@ class TestClient:
     def _record_cookie_expiries(self, response: httpx.Response) -> None:
         now = self._clock.now()
         for header_val in response.headers.get_list("set-cookie"):
-            for key, expires_at in _parse_cookie_expiry(header_val, now):
+            for key, expires_at in parse_cookie_expiry(header_val, now):
                 self._cookie_expiries[key] = expires_at
 
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         client = self._require_http()
         self._prune_expired_cookies()
-        if req_cookies := kwargs.pop("cookies", None):
-            kwargs["headers"] = merge_cookie_header(
-                self.cookies, kwargs.get("headers"), req_cookies
-            )
+        req_cookies = kwargs.pop("cookies", None)
         sink: dict[str, Any] = {}
         token = self._session_sink_var.set(sink)
         try:
-            response = await client.request(method, url, **kwargs)
+            if req_cookies:
+                send_kwargs = {
+                    k: kwargs.pop(k) for k in ("auth", "follow_redirects") if k in kwargs
+                }
+                req = build_request_with_cookies(client, method, url, req_cookies, kwargs)
+                response = await client.send(req, **send_kwargs)
+            else:
+                response = await client.request(method, url, **kwargs)
         finally:
             self._session_sink_var.reset(token)
         self._record_cookie_expiries(response)

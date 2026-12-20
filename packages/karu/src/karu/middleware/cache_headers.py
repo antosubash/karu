@@ -5,30 +5,11 @@ from __future__ import annotations
 import hashlib
 
 from karu.middleware.base import Next
+from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.request import Request
 from karu.web.response import Response
 
 __all__ = ["CacheHeaders", "if_none_match_hits"]
-
-
-def _normalize_etag(tag: str) -> str:
-    cleaned = tag.strip()
-    if cleaned.startswith("W/"):
-        cleaned = cleaned[2:].strip()
-    return cleaned
-
-
-def if_none_match_hits(header: str, etag: str) -> bool:
-    if not header.strip():
-        return False
-    target = _normalize_etag(etag)
-    for raw in header.split(","):
-        candidate = raw.strip()
-        if candidate == "*":
-            return True
-        if _normalize_etag(candidate) == target:
-            return True
-    return False
 
 
 class CacheHeaders:
@@ -61,11 +42,5 @@ class CacheHeaders:
                 etag_val = f'"{digest}"'
                 resp = resp.with_header("ETag", etag_val)
             if if_none_match_hits(r.headers.get("if-none-match", ""), etag_val):
-                not_modified = Response(status=304)
-                for header_name in ("etag", "cache-control", "vary", "expires"):
-                    if header_name in resp.headers:
-                        for val in resp.headers.getlist(header_name):
-                            not_modified.headers.append(header_name, val)
-                not_modified.cookies = list(resp.cookies)
-                return not_modified
+                return build_not_modified_response(resp.headers, resp.cookies)
         return resp

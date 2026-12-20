@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 
 from karu.console.command import ConsoleContext
@@ -75,7 +76,8 @@ class NewCommand:
         c.info(f"Created Karu {label} '{app_name}' at {target}")
         c.echo("")
         c.echo("Next steps:")
-        c.echo(f"  cd {target if dest_dir is not None else app_name}")
+        cd_target = str(target) if dest_dir is not None else app_name
+        c.echo_raw(f"  cd {shlex.quote(cd_target)}")
         c.echo("  uv sync")
         if not (api or ssr):
             c.echo("  pnpm install && pnpm run build")

@@ -25,7 +25,10 @@ __all__ = [
 
 VIEW_SHARED_EXTRA_KEY = "karu_view_shared"
 _NAMESPACE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
-_EXTENSIONS: tuple[str, ...] = (
+_TEXT_EXTENSIONS: tuple[str, ...] = (".txt.jinja2", ".txt.jinja", ".txt")
+_HTML_EXTENSIONS: tuple[str, ...] = (".html.jinja2", ".html.jinja", ".html", ".jinja2", ".jinja")
+_LOOKUP_EXTENSIONS: tuple[str, ...] = (*_HTML_EXTENSIONS, *_TEXT_EXTENSIONS)
+_MATCH_EXTENSIONS: tuple[str, ...] = (
     ".txt.jinja2",
     ".txt.jinja",
     ".html.jinja2",
@@ -66,7 +69,7 @@ def _candidate_rel_paths(raw_name: str) -> list[str]:
 
     ext = ""
     stem = raw_name
-    for known in _EXTENSIONS:
+    for known in _MATCH_EXTENSIONS:
         if raw_name.endswith(known):
             ext = known
             stem = raw_name[: -len(known)]
@@ -88,7 +91,7 @@ def _candidate_rel_paths(raw_name: str) -> list[str]:
     rel_stem = "/".join(parts)
     if ext:
         return [f"{rel_stem}{ext}"]
-    return [f"{rel_stem}{candidate_ext}" for candidate_ext in _EXTENSIONS]
+    return [f"{rel_stem}{candidate_ext}" for candidate_ext in _LOOKUP_EXTENSIONS]
 
 
 def _parse_template_name(template: str) -> tuple[str | None, str] | None:
@@ -189,7 +192,7 @@ class _KaruLoader(BaseLoader):
             return
         resolved_root = root.resolve()
         for item in root.rglob("*"):
-            if item.suffix not in _EXTENSIONS:
+            if not item.name.endswith(_MATCH_EXTENSIONS):
                 continue
             try:
                 resolved = item.resolve()
@@ -220,7 +223,7 @@ class ViewEngine:
                 return base_autoescape(None)
             resolved = self._loader.resolve(template_name)
             name = resolved.name if resolved is not None else template_name
-            if name.endswith((".txt", ".txt.jinja", ".txt.jinja2")):
+            if name.endswith(_TEXT_EXTENSIONS):
                 return False
             return base_autoescape(name)
 
@@ -282,4 +285,10 @@ class ViewEngine:
         *,
         status: int = 200,
     ) -> Response:
+        resolved = self._loader.resolve(name)
+        if resolved is not None and resolved.name.endswith(_TEXT_EXTENSIONS):
+            raise ViewNotFoundError(
+                f"Plain-text template {name!r} cannot be rendered as an HTML response; "
+                "use views.render() instead."
+            )
         return html(self.render(name, data), status=status)

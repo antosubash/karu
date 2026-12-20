@@ -8,8 +8,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from rich.cells import cell_len
 from rich.console import Console as RichConsole
-from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 type InputFn = Callable[[str], str]
 type ChoicesFn = Callable[[str], Sequence[str]]
@@ -79,25 +79,29 @@ class ConsoleContext:
         title: str | None = None,
         no_wrap_columns: Collection[str] = (),
     ) -> None:
-        grid = Table(title=title, show_header=True, header_style="bold")
+        header_strs = [str(col) for col in headers]
+        row_strs = [[str(cell) for cell in row] for row in rows]
+        grid = Table(
+            title=Text(str(title)) if title is not None else None,
+            show_header=True,
+            header_style="bold",
+        )
         no_wrap_set = set(no_wrap_columns)
-        for col in headers:
-            grid.add_column(escape(str(col)), no_wrap=col in no_wrap_set)
-        for row in rows:
-            grid.add_row(*(escape(str(cell)) for cell in row))
-        if no_wrap_set and rows:
+        for col in header_strs:
+            grid.add_column(Text(col), no_wrap=col in no_wrap_set)
+        for row in row_strs:
+            grid.add_row(*(Text(cell) for cell in row))
+        if no_wrap_set and row_strs:
+
+            def _cell_width(value: str) -> int:
+                return max((cell_len(line) for line in value.splitlines()), default=0)
+
             needed = (
                 sum(
-                    max(
-                        max((cell_len(line) for line in str(h).splitlines()), default=0),
-                        *(
-                            max((cell_len(line) for line in str(r[i]).splitlines()), default=0)
-                            for r in rows
-                        ),
-                    )
-                    for i, h in enumerate(headers)
+                    max(_cell_width(h), *(_cell_width(r[i]) for r in row_strs))
+                    for i, h in enumerate(header_strs)
                 )
-                + 3 * len(headers)
+                + 3 * len(header_strs)
                 + 1
             )
             if needed > self.console.width:

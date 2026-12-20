@@ -93,6 +93,9 @@ class StorageFake:
     async def get(self, path: str) -> bytes:
         return await self._disk.get(path)
 
+    async def get_range(self, path: str, start: int, end: int) -> bytes:
+        return await self._disk.get_range(path, start, end)
+
     def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         return self._disk.get_stream(path, chunk_size=chunk_size)
 

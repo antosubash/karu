@@ -223,6 +223,9 @@ class RouteGroup:
     def any(self, uri: str, handler: Handler) -> Route:
         return self._register(lambda r: r.any(uri, handler))
 
+    def websocket(self, uri: str, handler: Any) -> Route:
+        return self._register(lambda r: r.websocket(uri, handler))
+
     def view(self, uri: str, template: str, data: Mapping[str, Any] | None = None) -> Route:
         return self._register(lambda r: r.view(uri, template, data))
 

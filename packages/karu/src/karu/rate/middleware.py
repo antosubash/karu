@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Callable
 
@@ -18,22 +19,38 @@ type KeyFn = Callable[[Request], str]
 
 
 class Throttle:
-    """Apply fixed-window rate limiting keyed by client IP network (IPv6 /64) or key_fn."""
+    """Apply fixed-window rate limiting by IP network, key_fn, or a named limiter rule."""
 
     def __init__(
         self,
         max_attempts: int = 60,
         decay_seconds: float = 60.0,
         *,
+        name: str | None = None,
         key_fn: KeyFn | None = None,
         limiter: RateLimiter | None = None,
         prefix: str = "throttle",
     ) -> None:
+        if name is not None and not name.strip():
+            raise ValueError("Throttle name must be a non-empty string.")
         self._max_attempts = max(1, int(max_attempts))
         self._decay_seconds = max(0.001, float(decay_seconds))
+        self._name = name.strip() if name is not None else None
         self._key_fn = key_fn
         self._limiter = limiter
         self._prefix = prefix
+
+    @classmethod
+    def named(
+        cls,
+        name: str,
+        *,
+        key_fn: KeyFn | None = None,
+        limiter: RateLimiter | None = None,
+        prefix: str = "throttle",
+    ) -> Throttle:
+        """Build middleware resolving rate limits from ``app.rate_limiter.limiter(name)``."""
+        return cls(name=name, key_fn=key_fn, limiter=limiter, prefix=prefix)
 
     def _resolve_limiter(self, r: Request) -> RateLimiter:
         if self._limiter is not None:
@@ -49,8 +66,28 @@ class Throttle:
 
     async def handle(self, r: Request, next: Next) -> Response:
         limiter = self._resolve_limiter(r)
-        key = self._resolve_key(r)
-        quota = await limiter.attempt(key, self._max_attempts, self._decay_seconds)
+        if self._name is not None:
+            rule_fn = limiter.limiter(self._name)
+            if rule_fn is None:
+                raise KeyError(f"Rate limiter {self._name!r} is not registered.")
+            resolved = rule_fn(r)
+            if inspect.isawaitable(resolved):
+                resolved = await resolved
+            if resolved is None or resolved.unlimited:
+                return await next(r)
+            max_attempts = max(1, int(resolved.max_attempts))
+            decay_seconds = max(0.001, float(resolved.decay_seconds))
+            identity = (
+                resolved.key
+                if resolved.key
+                else (self._key_fn(r) if self._key_fn is not None else r.ip_network)
+            )
+            key = f"{self._prefix}:{self._name}:{identity}"
+        else:
+            max_attempts = self._max_attempts
+            decay_seconds = self._decay_seconds
+            key = self._resolve_key(r)
+        quota = await limiter.attempt(key, max_attempts, decay_seconds)
         if not quota.allowed:
             retry_after = max(1, math.ceil(quota.retry_after))
             raise TooManyAttemptsError(

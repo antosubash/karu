@@ -22,6 +22,7 @@ from karu.web.errors import Errors
 
 __all__ = [
     "build_middleware_stacks",
+    "collect_shutdown_hooks",
     "merge_errors",
     "normalize_log_handlers",
     "register_and_validate_routes",
@@ -38,6 +39,11 @@ def invoke_hook(fn: Callable[..., Any], *args: Any) -> Any:
     except (TypeError, ValueError):
         return fn(*args)
     return fn(*args[:param_count])
+
+
+def collect_shutdown_hooks(registrar: Registrar) -> tuple[Callable[[], Any], ...]:
+    """Snapshot package-registered shutdown hooks without mutating App.__init__."""
+    return tuple(getattr(registrar, "shutdown_hooks", ()))
 
 
 def normalize_log_handlers(

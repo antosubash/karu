@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import logging
 from typing import Any
 
@@ -136,8 +137,11 @@ def build_social(app: Any) -> Any:
 
 
 def init_phase4_state(app: Any, registrar: Any) -> None:
+    from karu._boot import collect_shutdown_hooks
+
     app._view_namespaces = dict(registrar.view_namespaces)
     app._vendor_asset_dirs = dict(registrar.vendor_asset_dirs)
+    app._shutdown_hooks = collect_shutdown_hooks(registrar)
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
 
 
@@ -224,13 +228,21 @@ class Phase4AppMixin:
 
 
 async def shutdown_runtime(app: Any) -> None:
-    """Close lazy Phase 3/5/6 resources safely: ticks -> http -> cache -> redis -> hasher -> db."""
+    """Close hooks and lazy resources safely: hooks -> ticks -> http -> cache -> redis -> db."""
     from karu._boot_phase5 import shutdown_phase5
     from karu._boot_phase6 import shutdown_phase6
 
+    errors: list[tuple[str, Exception]] = []
+    for hook in reversed(getattr(app, "_shutdown_hooks", ())):
+        try:
+            outcome = hook()
+            if inspect.isawaitable(outcome):
+                await outcome
+        except Exception as exc:
+            _logger.exception("Error executing shutdown hook.")
+            errors.append(("shutdown_hook", exc))
     await shutdown_phase5(app)
     await shutdown_phase6(app)
-    errors: list[tuple[str, Exception]] = []
     targets: list[tuple[str, Any, bool]] = [
         ("cache", app._cache, True),
         ("redis", app._redis, True),

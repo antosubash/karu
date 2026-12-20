@@ -71,7 +71,7 @@ def format_route_list_items(
     """Convert route entries and optional health route into route:list tuples."""
     items = [
         (
-            "|".join(e.methods),
+            "|".join("WS" if m == "WEBSOCKET" else m for m in e.methods),
             e.uri,
             e.name or "-",
             e.domain or "-",

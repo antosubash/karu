@@ -25,7 +25,7 @@ async def test_health() -> None:
 
 `TestClient` helpers:
 
-- HTTP: `request`, `get`, `post`, `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)`.
+- HTTP: `request`, `get`, `post`, `post_json`, `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)`.
 - Lifecycle & time: `travel(delta_or_dt)`, `freeze_time(dt=None)`, `wait_background(timeout=None)`, `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `lottery(sequence)`.

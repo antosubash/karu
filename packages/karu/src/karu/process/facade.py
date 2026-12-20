@@ -5,14 +5,19 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from karu.process.pipeline import pipe, pool
 from karu.process.result import Result
-from karu.process.runner import PendingProcess, RunningProcess
+from karu.process.runner import OutputCallback, PendingProcess, RunningProcess
 
 __all__ = [
     "env",
     "idle_timeout",
     "input",
+    "on_stderr",
+    "on_stdout",
     "path",
+    "pipe",
+    "pool",
     "quietly",
     "run",
     "shell",
@@ -44,6 +49,14 @@ def input(data: str | bytes) -> PendingProcess:
 
 def quietly(flag: bool = True) -> PendingProcess:
     return PendingProcess().quietly(flag)
+
+
+def on_stdout(cb: OutputCallback) -> PendingProcess:
+    return PendingProcess().on_stdout(cb)
+
+
+def on_stderr(cb: OutputCallback) -> PendingProcess:
+    return PendingProcess().on_stderr(cb)
 
 
 async def run(args: Sequence[str]) -> Result:

@@ -12,6 +12,7 @@ from karu._internal.errors import (
     PayloadTooLargeError,
 )
 from karu.routing.router import Router
+from karu.storage._range import format_etag, maybe_conditional_or_range
 from karu.storage.contracts import (
     Disk,
     FileNotFoundOnDiskError,
@@ -43,6 +44,7 @@ def _security_headers(
     size: int | None = None,
     filename: str | None = None,
     disposition: str = "inline",
+    etag: str | None = None,
 ) -> dict[str, str]:
     headers: dict[str, str] = {
         "Content-Security-Policy": SANDBOX_CSP,
@@ -50,6 +52,10 @@ def _security_headers(
     }
     if size is not None:
         headers["Content-Length"] = str(size)
+        headers["Accept-Ranges"] = "bytes"
+    formatted_etag = format_etag(etag)
+    if formatted_etag is not None:
+        headers["ETag"] = formatted_etag
     if filename is not None:
         headers["Content-Disposition"] = safe_content_disposition(filename, disposition=disposition)
     return headers
@@ -62,12 +68,19 @@ async def disk_file(
     content_type: str | None = None,
     filename: str | None = None,
     disposition: str = "inline",
+    request: Request | None = None,
 ) -> Response:
-    """Stream a file from ``disk`` with sandbox CSP and ``nosniff`` headers."""
+    """Stream a file from ``disk`` with sandbox CSP, ``nosniff``, ETag, and range support."""
     norm = normalize_storage_path(path)
     meta = await disk.stat(norm)
     media_type = content_type or meta.content_type
-    headers = _security_headers(size=meta.size, filename=filename, disposition=disposition)
+    headers = _security_headers(
+        size=meta.size, filename=filename, disposition=disposition, etag=meta.etag
+    )
+    if request is not None:
+        conditional = maybe_conditional_or_range(disk, norm, meta, media_type, headers, request)
+        if conditional is not None:
+            return conditional
     return stream(disk.get_stream(norm), media_type=media_type, headers=headers)
 
 
@@ -77,6 +90,7 @@ async def disk_download(
     filename: str | None = None,
     *,
     content_type: str | None = None,
+    request: Request | None = None,
 ) -> Response:
     """Stream a file from ``disk`` as a safe attachment download."""
     norm = normalize_storage_path(path)
@@ -87,6 +101,7 @@ async def disk_download(
         content_type=content_type,
         filename=download_name,
         disposition="attachment",
+        request=request,
     )
 
 
@@ -188,6 +203,7 @@ def mount_storage_routes(
                 norm,
                 filename=signed_filename,
                 disposition="attachment" if signed_filename is not None else "inline",
+                request=request,
             )
         except Exception as exc:
             return _error_response(exc)

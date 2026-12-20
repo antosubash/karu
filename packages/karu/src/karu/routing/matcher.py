@@ -230,9 +230,18 @@ class CompiledRouter:
         norm_path = normalize_uri(path)
         path_parts = () if norm_path == "/" else tuple(norm_path[1:].split("/"))
         hostname = extract_hostname(host.strip()) if host else ""
+        is_ws = req_method == "WEBSOCKET"
         allowed: set[str] = set()
 
         for route in self._routes:
+            if is_ws:
+                if "WEBSOCKET" not in route.methods:
+                    continue
+                route_allowed: tuple[str, ...] = ("WEBSOCKET",)
+            else:
+                route_allowed = tuple(m for m in route.methods if m != "WEBSOCKET")
+                if not route_allowed:
+                    continue
             if not _domain_matches(route.domain, hostname):
                 continue
             params = _match_route(route, path_parts)
@@ -240,7 +249,7 @@ class CompiledRouter:
                 continue
             if req_method in route.methods:
                 return MatchResult(kind="match", route=route, params=params)
-            allowed.update(route.methods)
+            allowed.update(route_allowed)
 
         if allowed:
             if req_method == "OPTIONS":

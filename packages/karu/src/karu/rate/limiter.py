@@ -2,45 +2,54 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 from karu._internal.errors import TooManyAttemptsError
 from karu._internal.protocols import Clock
 from karu.cache.store import now_ts
 
-__all__ = ["Limit", "Quota", "RateLimiter", "TooManyAttemptsError"]
+__all__ = ["Limit", "Quota", "RateLimiter", "RateLimiterFn", "TooManyAttemptsError"]
+
+type RateLimiterFn = Callable[[Any], Limit | Awaitable[Limit | None] | None]
 
 _CAS_RETRIES = 16
 
 
 @dataclass(frozen=True, slots=True)
 class Limit:
-    """Rate limit specification: max_attempts per decay_seconds window."""
+    """Rate limit specification: max_attempts per decay_seconds window, or unlimited."""
 
     max_attempts: int
     decay_seconds: float
     key: str = ""
+    unlimited: bool = False
 
     @classmethod
-    def per(cls, max_attempts: int, decay_seconds: float, *, key: str = "") -> Limit:
-        return cls(max_attempts=max_attempts, decay_seconds=float(decay_seconds), key=key)
+    def none(cls) -> Limit:
+        """Return an unlimited marker bypassing rate limiting."""
+        return cls(max_attempts=0, decay_seconds=0.0, key="", unlimited=True)
 
     @classmethod
-    def per_second(cls, max_attempts: int, *, key: str = "") -> Limit:
-        return cls(max_attempts=max_attempts, decay_seconds=1.0, key=key)
+    def per(cls, max_attempts: int, decay_seconds: float, *, key: str | None = "") -> Limit:
+        return cls(max_attempts=max_attempts, decay_seconds=float(decay_seconds), key=key or "")
 
     @classmethod
-    def per_minute(cls, max_attempts: int, *, key: str = "") -> Limit:
-        return cls(max_attempts=max_attempts, decay_seconds=60.0, key=key)
+    def per_second(cls, max_attempts: int, *, key: str | None = "") -> Limit:
+        return cls(max_attempts=max_attempts, decay_seconds=1.0, key=key or "")
 
     @classmethod
-    def per_hour(cls, max_attempts: int, *, key: str = "") -> Limit:
-        return cls(max_attempts=max_attempts, decay_seconds=3600.0, key=key)
+    def per_minute(cls, max_attempts: int, *, key: str | None = "") -> Limit:
+        return cls(max_attempts=max_attempts, decay_seconds=60.0, key=key or "")
 
     @classmethod
-    def per_day(cls, max_attempts: int, *, key: str = "") -> Limit:
-        return cls(max_attempts=max_attempts, decay_seconds=86400.0, key=key)
+    def per_hour(cls, max_attempts: int, *, key: str | None = "") -> Limit:
+        return cls(max_attempts=max_attempts, decay_seconds=3600.0, key=key or "")
+
+    @classmethod
+    def per_day(cls, max_attempts: int, *, key: str | None = "") -> Limit:
+        return cls(max_attempts=max_attempts, decay_seconds=86400.0, key=key or "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +68,18 @@ class RateLimiter:
     def __init__(self, cache_store: Any, *, clock: Clock | None = None) -> None:
         self._store = cache_store
         self._clock = clock
+        self._named: dict[str, RateLimiterFn] = {}
+
+    def for_(self, name: str, fn: RateLimiterFn) -> Self:
+        """Register a named per-App rate limiter rule evaluated for each request."""
+        if not name or not name.strip():
+            raise ValueError("Rate limiter name must be a non-empty string.")
+        self._named[name.strip()] = fn
+        return self
+
+    def limiter(self, name: str) -> RateLimiterFn | None:
+        """Return the named rate limiter callback if registered, else None."""
+        return self._named.get(name.strip())
 
     def _now(self) -> float:
         return now_ts(self._clock)

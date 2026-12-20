@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from karu._internal.protocols import Clock, EncrypterProtocol
+from karu.storage._fs_ops import read_range_safe
 from karu.storage._stream_ops import (
     cleanup_temp_fds,
     close_fd_safe,
@@ -77,6 +78,12 @@ class LocalDisk:
     async def get(self, path: str) -> bytes:
         norm = normalize_storage_path(path)
         return await asyncio.to_thread(read_bytes_safe, self._root, norm)
+
+    async def get_range(self, path: str, start: int, end: int) -> bytes:
+        norm = normalize_storage_path(path)
+        if start < 0 or end < start:
+            raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
+        return await asyncio.to_thread(read_range_safe, self._root, norm, start, end)
 
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         norm = normalize_storage_path(path)

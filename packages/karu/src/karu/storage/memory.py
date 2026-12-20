@@ -60,6 +60,12 @@ class MemoryDisk:
             raise FileNotFoundOnDiskError(f"File not found: {norm!r}.")
         return entry[0]
 
+    async def get_range(self, path: str, start: int, end: int) -> bytes:
+        if start < 0 or end < start:
+            raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
+        data = await self.get(path)
+        return data[start:end]
+
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         if chunk_size <= 0:
             raise ValueError("chunk_size must be positive.")

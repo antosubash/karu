@@ -14,10 +14,12 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
-Use `mount_storage_routes()` or `disk_file()` / `disk_download()` to serve files safely. Every streamed file response sets:
+Use `mount_storage_routes()` or `disk_file(..., request=request)` / `disk_download(..., request=request)` to serve files safely. Every streamed file response sets:
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
+- `Accept-Ranges: bytes` (when size is known) and quoted `ETag` (when metadata provides one).
+- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified`, and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_range(path, start, end)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
 - Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
 
 ### S3 Disk (`S3Disk`)
@@ -107,9 +109,9 @@ result = await process.timeout(15.0).path("/srv/app").run(["git", "rev-parse", "
 
 Top-level helpers in `karu.process`:
 
-- Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`.
-- Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`.
-- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Result`, `ProcessError`, `ProcessTimeoutError`.
+- Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`, `on_stdout(cb)`, `on_stderr(cb)`.
+- Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`, `pipe(steps_or_builder, *, input=None, stop_on_error=True)`, `pool(tasks_or_builder)`.
+- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`.
 
 ## Mail (`karu.mail`)
 

@@ -44,6 +44,7 @@ class Registrar:
         self.vendor_asset_dirs: dict[str, Path] = {}
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
+        self.shutdown_hooks: list[Callable[[], Any]] = []
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
 
@@ -191,6 +192,13 @@ class Registrar:
             self.problems.append(ValueError("Mailer name must be a non-empty string."))
             return
         self.mailer_items[name] = transport
+
+    def on_shutdown(self, fn: Callable[[], Any]) -> None:
+        """Register a sync or async hook executed in LIFO order during App shutdown."""
+        if not callable(fn):
+            self.problems.append(TypeError(f"on_shutdown hook must be callable, got {fn!r}."))
+            return
+        self.shutdown_hooks.append(fn)
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

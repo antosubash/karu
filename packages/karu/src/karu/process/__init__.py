@@ -5,7 +5,11 @@ from karu.process.facade import (
     env,
     idle_timeout,
     input,
+    on_stderr,
+    on_stdout,
     path,
+    pipe,
+    pool,
     quietly,
     run,
     shell,
@@ -13,12 +17,17 @@ from karu.process.facade import (
     start_shell,
     timeout,
 )
+from karu.process.pipeline import Pipe, PipeStep, Pool, PoolResults
 from karu.process.result import Result
 from karu.process.runner import OutputCallback, PendingProcess, RunningProcess
 
 __all__ = [
     "OutputCallback",
     "PendingProcess",
+    "Pipe",
+    "PipeStep",
+    "Pool",
+    "PoolResults",
     "ProcessError",
     "ProcessTimeoutError",
     "Result",
@@ -26,7 +35,11 @@ __all__ = [
     "env",
     "idle_timeout",
     "input",
+    "on_stderr",
+    "on_stdout",
     "path",
+    "pipe",
+    "pool",
     "quietly",
     "run",
     "shell",

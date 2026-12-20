@@ -82,7 +82,12 @@ class Options:
     seeders: Sequence[Any] = ()
     morphs: Mapping[str, type[Any]] = field(default_factory=dict)
     redis_urls: Mapping[str, str] = field(default_factory=dict)
-    cache_stores: Mapping[str, Any] = field(default_factory=dict)
+    cache_stores: (
+        Mapping[str, Any]
+        | Callable[[Any], Mapping[str, Any]]
+        | Callable[[], Mapping[str, Any]]
+        | None
+    ) = None
     session_store: Any = None
     users: Any = None
     social_providers: Mapping[str, Any] | Callable[[Config], Mapping[str, Any]] = field(

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,8 @@ def _resolve_cache_dir(app: Any) -> Path:
 
 def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     """Validate CACHE_DRIVER against supported drivers when cache_stores is unset."""
-    if opts.cache_stores:
+    raw_stores = opts.cache_stores
+    if raw_stores is not None and (callable(raw_stores) or raw_stores):
         return
     driver = str(cfg.cache.driver).strip().lower()
     if driver in ("memory", "database", "file", "failover", "discard"):
@@ -87,6 +90,26 @@ def _build_failover_store(app: Any, clock_proxy: Any, memory_cls: Any) -> Any:
     return memory_cls(clock=clock_proxy)
 
 
+def _resolve_cache_stores(app: Any) -> dict[str, Any] | None:
+    raw = app.options.cache_stores
+    if raw is None:
+        return None
+    if callable(raw):
+        try:
+            param_count = len(inspect.signature(raw).parameters)
+        except (TypeError, ValueError):
+            resolved = raw(app)
+        else:
+            resolved = raw() if param_count == 0 else raw(app)
+        if not isinstance(resolved, Mapping):
+            raise TypeError(
+                "Options.cache_stores factory must return a Mapping, "
+                f"got {type(resolved).__name__}."
+            )
+        return dict(resolved)
+    return dict(raw) if raw else None
+
+
 def build_cache(app: Any) -> Any:
     """Create the per-App CacheManager honoring options.cache_stores and CACHE_DRIVER."""
     from karu._boot_runtime import AppClockProxy
@@ -94,7 +117,7 @@ def build_cache(app: Any) -> Any:
     from karu.cache.stores_local import MemoryStore
 
     clock_proxy = AppClockProxy(app)
-    stores = dict(app.options.cache_stores) if app.options.cache_stores else None
+    stores = _resolve_cache_stores(app)
     if stores is None:
         driver = str(app.config.cache.driver).strip().lower()
         if driver == "redis":

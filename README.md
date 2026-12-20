@@ -67,13 +67,13 @@ uv run pytest
 
 ## Status
 
-**Experimental — `v0.1.0` core prototype complete** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3, `httpclient`, `process`, `mail` log/discard/memory/smtp/resend), and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
+**Experimental — `v0.1.0` core prototype complete** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3 with HTTP `Range`, `httpclient`, `process` with `pipe`/`pool`, `mail` log/discard/memory/smtp/resend), ASGI WebSocket routing with in-process `karu.reverb.ChannelHub`, and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
 
 ### Deferred to `v0.2.0+` Packages
 
 - `mysql` (`aiomysql`) database dialect
 - `sqs` queue driver and durable `workflow` engine (Phase 5b)
-- Embedded `reverb` WebSockets + `inertia.live()` (Phase 7)
+- Multi-node distributed `reverb` + `inertia.live()` (Phase 7; single-process `karu.reverb.ChannelHub` and ASGI WebSocket routing are included in `v0.1.0`)
 - `notification`, `sms`, and `slack` integrations (Phase 6 extensions)
 - `feature` flags, external `search` engines, and full OpenTelemetry `tracing` (Phase 7)
 

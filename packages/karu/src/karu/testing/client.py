@@ -252,6 +252,9 @@ class TestClient:
     async def post(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("POST", url, **kwargs)
 
+    async def post_json(self, url: str, data: Any = None, **kwargs: Any) -> TestResponse:
+        return await self.post(url, json=data, **kwargs)
+
     async def put(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PUT", url, **kwargs)
 

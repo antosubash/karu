@@ -16,6 +16,7 @@ __all__ = [
     "list_files_safe",
     "move_file_safe",
     "read_bytes_safe",
+    "read_range_safe",
     "stat_file_safe",
     "write_bytes_atomic_safe",
 ]
@@ -28,6 +29,20 @@ def read_bytes_safe(root: Path, rel_path: str) -> bytes:
     fd = open_read_fd_safe(root, rel_path)
     with os.fdopen(fd, "rb") as handle:
         return handle.read()
+
+
+def read_range_safe(root: Path, rel_path: str, start: int, end: int) -> bytes:
+    """Read half-open byte range ``[start, end)`` without following any symlink hop."""
+    from karu.storage.path_safety import open_read_fd_safe
+
+    if start < 0 or end < start:
+        raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
+    fd = open_read_fd_safe(root, rel_path)
+    with os.fdopen(fd, "rb") as handle:
+        if end == start:
+            return b""
+        handle.seek(start)
+        return handle.read(end - start)
 
 
 def write_bytes_atomic_safe(root: Path, rel_path: str, data: bytes) -> None:

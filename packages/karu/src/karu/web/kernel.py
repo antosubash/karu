@@ -46,6 +46,7 @@ from karu.web.proxy import Proxies, parse_proxies
 from karu.web.request import Request
 from karu.web.response import Response, no_content, text
 from karu.web.send import ASGISend, send_buffered, send_file, send_stream
+from karu.web.websocket import handle_websocket
 
 __all__ = ["Kernel"]
 
@@ -192,7 +193,7 @@ class Kernel:
             await handle_lifespan(receive, send, self._lifespan_startup, self._lifespan_shutdown)
             return
         if scope_type == "websocket":
-            await send({"type": "websocket.close", "code": 1000})
+            await handle_websocket(self, scope, receive, send)
             return
         if scope_type != "http":
             return

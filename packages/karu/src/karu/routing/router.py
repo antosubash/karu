@@ -120,6 +120,10 @@ class Router:
     def any(self, uri: str, handler: Handler) -> Route:
         return self._add(_ALL_METHODS, uri, handler)
 
+    def websocket(self, uri: str, handler: Any) -> Route:
+        """Register an ASGI WebSocket route matched under the synthetic WEBSOCKET method."""
+        return self._add(("WEBSOCKET",), uri, handler)
+
     def redirect(self, uri: str, target: str, *, status: int = 302) -> Route:
         async def _redirect_handler(_r: Request) -> Response:
             return redirect_response(target, status=status)

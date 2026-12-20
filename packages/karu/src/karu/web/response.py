@@ -70,6 +70,10 @@ class Response:
     content_disposition_type: str = "attachment"
     media_type: str | None = None
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.headers, MutableHeaders):
+            self.headers = _make_headers(self.headers)
+
     def _clone(self, **changes: Any) -> Response:
         return Response(
             status=changes.get("status", self.status),

@@ -16,10 +16,15 @@ class RequestExtMixin:
     if TYPE_CHECKING:
         _session: Any
         _precognitive: bool
+        _request_id: str
         _cookies: dict[str, str] | None
         _form_data: Any
         _after_response: list[Any]
         _background_tasks: list[Any]
+
+    @property
+    def request_id(self) -> str:
+        return str(getattr(self, "_request_id", ""))
 
     @property
     def session(self) -> Any:

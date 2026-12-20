@@ -224,7 +224,7 @@ class Kernel:
         )
         req = Request(
             scope, bounded, headers=headers, ip=ip, is_secure=is_secure,
-            host=host, app=self._app, path=path,
+            host=host, app=self._app, path=path, request_id=request_id,
         )  # fmt: skip
         if is_api_path(path, self._api_prefix):
             req.set_route_info(name="", pattern="", path_params={}, json_only=True)
@@ -289,7 +289,8 @@ class Kernel:
                     span.set_attribute("http.status_code", status)
                     if resp is not None:
                         await self._run_post_response(req, unit, reporter)
+                log_access(
+                    self._app, env, req, status, duration_ms, request_id, access_level=access_level
+                )
         finally:
             await req.close()
-
-        log_access(self._app, env, req, status, duration_ms, request_id, access_level=access_level)

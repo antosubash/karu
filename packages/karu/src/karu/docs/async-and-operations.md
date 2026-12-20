@@ -23,6 +23,21 @@ Structured concurrency helpers built on `asyncio.TaskGroup`:
 - `karu.lottery`: `Lottery`, `odds`, `always_win`, `always_lose`, `fix` (deterministic test control via `TestClient.lottery(sequence)`).
 - `karu.inspiring`: `QUOTES`, `quote()`, `quotes()`.
 
+## Cache (`karu.cache`)
+
+Supported `CACHE_DRIVER` values are `memory` (default), `database`, `file`, `failover`, and `redis` (requires `karu[redis]`). For `CACHE_DRIVER=database`, Karu does not auto-provision tables or ship a `cache:table` command — create the `cache` and `cache_locks` tables in a migration:
+
+```python
+from karu.cache import create_cache_tables
+from karu.schema import Schema
+
+
+async def up(s: Schema) -> None:
+    await create_cache_tables(s)
+```
+
+Console commands: `cache:clear` and `cache:prune` (registered when the DB extra / `sqlalchemy` is installed).
+
 ## Queues (`karu.queue`)
 
 Jobs are **JSON-only** and must be registered on `Options(jobs=[...])` or `registrar.jobs(...)` (allowlisted at boot).

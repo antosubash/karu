@@ -110,6 +110,8 @@ Other exports in `karu.middleware`:
 >
 > **`TrustHosts` environment behavior:** `TrustHosts` skips `Host` header checks when `APP_ENV` is `local` or `testing`. To verify `400 Bad Request` enforcement for untrusted hosts locally or in tests, test with `APP_ENV=production` or register `TrustHosts(hosts=..., env="production")` explicitly.
 >
+> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `("*",)` for v0.1.0 compatibility, which lets any direct TCP peer supply `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers (and emits a `karu.runtime` `security.trusted_proxies_wildcard` warning when `APP_ENV=production`). In production, always set `TRUSTED_PROXIES` explicitly to your reverse proxy IPs/CIDRs (e.g. `127.0.0.1,::1`) or `""` when serving clients directly.
+>
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 
 Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).

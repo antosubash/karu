@@ -104,7 +104,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
 | `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |
-| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`"*"`), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB) |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`"*"`, warns in `production` — set explicit proxy IPs/CIDRs or `""`), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB) |
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |

@@ -55,6 +55,16 @@ def init_core_services(
         proxies = parse_proxies(*cfg.server.trusted_proxies)
     except ValueError as exc:
         errors.append(exc)
+    if (
+        proxies is not None
+        and proxies.trust_all
+        and str(cfg.app.env).strip().lower() == "production"
+    ):
+        _logger.warning(
+            "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
+            "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
+            "X-Forwarded-For spoofing."
+        )
     _validate_cache_config(opts, cfg, errors)
     return app_logger, encrypter, proxies
 

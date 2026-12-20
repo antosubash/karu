@@ -39,6 +39,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "APP_URL=http://localhost:8000\n"
         "APP_KEY=\n"
         "# DB_URL=sqlite+aiosqlite:///storage/{{app_slug}}.db\n"
+        "# TRUSTED_PROXIES=127.0.0.1,::1  # set explicit proxy IPs/CIDRs or empty in production\n"
         "# LOG_FORMAT=json\n"
         "# LOG_ACCESS_LEVEL=info\n"
         "# CACHE_DRIVER=memory\n"
@@ -83,6 +84,14 @@ API_TEMPLATE_FILES: dict[str, str] = {
         '__all__ = ["create_options"]\n\n\n'
         "def create_options() -> Options:\n"
         '    """Build Karu Options for this headless API service."""\n'
+        "    # Note: global_ enables TrimStrings and ConvertEmptyStrings by default.\n"
+        '    # To preserve raw whitespace or "" strings (e.g. webhook payloads),\n'
+        "    # pass `middleware=configure_middleware` to Options(...) below:\n"
+        "    #\n"
+        "    #   from karu.middleware import ConvertEmptyStrings, MiddlewareStacks, TrimStrings\n"
+        "    #\n"
+        "    #   def configure_middleware(stacks: MiddlewareStacks) -> None:\n"
+        "    #       stacks.global_.remove(TrimStrings).remove(ConvertEmptyStrings)\n"
         "    return Options(\n"
         "        routes=Routes(web=None, api=register_api),\n"
         "    )\n"

@@ -116,4 +116,6 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 
 To run registered seeders (`seeder(name, fn)` passes `db` positionally as `fn(db)`), use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).
 
+> **Built-in driver tables:** When using `CACHE_DRIVER=database` or database-backed queues, create their tables inside a migration by calling `await create_cache_tables(schema)` (from `karu.cache`, creating `cache` and `cache_locks`) and/or `await create_queue_tables(schema)` (from `karu.queue`, creating `jobs`, `failed_jobs`, and `job_batches`).
+
 `app.commands` contains only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()` automatically.

@@ -40,6 +40,8 @@ async def test_health() -> None:
 >
 > **HTML / SSR assertions with `TestClient`:** `httpx` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >
+> **`TestClient` `base_url` and `TrustHosts`:** `TestClient` defaults to `base_url="http://localhost"`. When testing with `APP_ENV=production` and a non-localhost `APP_URL` (for example `APP_URL=http://testserver`), `TrustHosts` returns `400 Untrusted host header.` unless you pass `TestClient(app, base_url="http://testserver")` or an explicit `Host: testserver` header.
+>
 > **Session snapshots:** For requests that run through `StartSession`, `TestClient` automatically attaches the persisted session snapshot to `TestResponse`, so `resp.assert_session_has(...)` and `resp.assert_validation_errors(...)` work directly on both redirect and non-redirect responses.
 
 ## `RefreshDatabase`

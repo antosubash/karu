@@ -41,7 +41,7 @@ class HttpFake:
     def __init__(self) -> None:
         self._rules: list[tuple[str, HttpResponder]] = []
         self._prevent_stray = False
-        self._recorded: list[tuple[httpx.Request, HttpResponse]] = []
+        self._recorded: list[tuple[httpx.Request, HttpResponse | None]] = []
         self._tokens: list[Token[HttpFake | None]] = []
 
     def __enter__(self) -> Self:
@@ -126,23 +126,31 @@ class HttpFake:
         elif isinstance(matched_responder, httpx.Response):
             raw_resp = _clone_response(matched_responder)
         else:
-            result: Any = matched_responder(request)
-            if inspect.isawaitable(result):
-                result = await result
-            raw_resp = result
+            try:
+                result: Any = matched_responder(request)
+                if inspect.isawaitable(result):
+                    result = await result
+                raw_resp = result
+            except httpx.TransportError:
+                self._recorded.append((request, None))
+                raise
 
         recorded_resp = HttpResponse(_clone_response(raw_resp))
         self._recorded.append((request, recorded_resp))
         return raw_resp
 
-    def recorded(self) -> list[tuple[httpx.Request, HttpResponse]]:
-        """Return a snapshot list of ``(request, response)`` pairs."""
+    def recorded(self) -> list[tuple[httpx.Request, HttpResponse | None]]:
+        """Return a snapshot list of ``(request, response)`` pairs (response is None on error)."""
         return list(self._recorded)
 
     @staticmethod
-    def _matches(predicate: HttpPredicate, request: httpx.Request, response: HttpResponse) -> bool:
+    def _matches(
+        predicate: HttpPredicate, request: httpx.Request, response: HttpResponse | None
+    ) -> bool:
         if isinstance(predicate, str):
             return fnmatch.fnmatchcase(str(request.url), predicate)
+        if response is None:
+            return False
         return bool(predicate(request, response))
 
     def assert_sent(self, predicate: HttpPredicate) -> None:

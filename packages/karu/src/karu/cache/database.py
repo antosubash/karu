@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 from typing import Any
 
 from karu._internal.protocols import Clock
@@ -17,7 +18,7 @@ from karu.cache.store import (
 )
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
-from karu.db.errors import UniqueViolationError
+from karu.db.errors import DBError, UniqueViolationError
 from karu.schema.blueprint import Blueprint
 from karu.schema.runner import Schema
 
@@ -67,13 +68,28 @@ class DatabaseStore(BaseEnvelopeStore):
         self._locks_table = validate_identifier(locks_table)
         self._clock = clock
 
+    async def _hint[T](self, op: Awaitable[T]) -> T:
+        try:
+            return await op
+        except DBError as exc:
+            msg = str(exc).lower()
+            if ("no such table" in msg or "does not exist" in msg) and (
+                self._table.lower() in msg or self._locks_table.lower() in msg
+            ):
+                raise DBError(
+                    f"Cache table missing ({self._table}/{self._locks_table}); "
+                    "call `await create_cache_tables(schema)` in a migration. "
+                    f"Original error: {exc}"
+                ) from exc
+            raise
+
     async def _select_row(self, key: str, *, lock: bool = False) -> dict[str, Any] | None:
         query = self._db.table(self._table).select("value", "expiration").where("key", key)
         if lock and self._db.dialect.name == "postgresql":
             query = query.lock_for_update()
         else:
             query = query.use_writer()
-        row: dict[str, Any] | None = await query.first()
+        row: dict[str, Any] | None = await self._hint(query.first())
         return row
 
     async def get_envelope(self, key: str) -> Envelope | None:
@@ -100,13 +116,15 @@ class DatabaseStore(BaseEnvelopeStore):
             "value": encode_envelope_str(envelope),
             "expiration": envelope.hard_expiry(),
         }
-        await self._db.table(self._table).upsert([row], ["key"], ["value", "expiration"])
+        await self._hint(
+            self._db.table(self._table).upsert([row], ["key"], ["value", "expiration"])
+        )
         return True
 
     async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
         now = self._now()
         env = make_envelope(value, ttl, now)
-        await (
+        await self._hint(
             self._db.table(self._table)
             .where("key", key)
             .where_not_null("expiration")
@@ -225,27 +243,29 @@ class DatabaseStore(BaseEnvelopeStore):
         raise RuntimeError(f"Failed to increment cache key {key!r} after 16 contention retries.")
 
     async def forget(self, key: str) -> bool:
-        deleted = await self._db.table(self._table).where("key", key).delete()
+        deleted = await self._hint(self._db.table(self._table).where("key", key).delete())
         return int(deleted) > 0
 
     async def flush(self) -> int:
-        return max(0, int(await self._db.table(self._table).delete()))
+        return max(0, int(await self._hint(self._db.table(self._table).delete())))
 
     async def prune(self) -> int:
         now = self._now()
-        r1 = await (
+        r1 = await self._hint(
             self._db.table(self._table)
             .where_not_null("expiration")
             .where("expiration", "<=", now)
             .delete()
         )
-        r2 = await self._db.table(self._locks_table).where("expiration", "<=", now).delete()
+        r2 = await self._hint(
+            self._db.table(self._locks_table).where("expiration", "<=", now).delete()
+        )
         return max(0, int(r1)) + max(0, int(r2))
 
     async def acquire_lock(self, name: str, owner: str, ttl_seconds: float) -> bool:
         now = self._now()
         exp = now + max(0.0, float(ttl_seconds))
-        await (
+        await self._hint(
             self._db.table(self._locks_table)
             .where("key", name)
             .where("expiration", "<=", now)
@@ -261,10 +281,10 @@ class DatabaseStore(BaseEnvelopeStore):
         return True
 
     async def release_lock(self, name: str, owner: str) -> bool:
-        deleted = await (
+        deleted = await self._hint(
             self._db.table(self._locks_table).where("key", name).where("owner", owner).delete()
         )
         return int(deleted) > 0
 
     async def force_release_lock(self, name: str) -> None:
-        await self._db.table(self._locks_table).where("key", name).delete()
+        await self._hint(self._db.table(self._locks_table).where("key", name).delete())

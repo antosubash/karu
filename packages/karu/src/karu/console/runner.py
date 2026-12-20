@@ -59,6 +59,12 @@ def _split_common_flags(
     return tuple(remaining), force, show, isolated_code
 
 
+def _wants_ticks(command: Command, ctx: ConsoleContext) -> bool:
+    """Whether the command opted into ticks (`with_ticks` bool or `(ctx) -> bool`)."""
+    flag = getattr(command, "with_ticks", False)
+    return bool(flag(ctx)) if callable(flag) else bool(flag)
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
@@ -184,6 +190,8 @@ class Console:
                 return await _run_command(command, ctx, isolated_code)
 
         async with self._app, enter_unit(self._app):
+            if _wants_ticks(command, ctx):
+                self._app.start_ticks()
             return await _run_command(command, ctx, isolated_code)
 
     def run(self, argv: Sequence[str] | None = None) -> int:

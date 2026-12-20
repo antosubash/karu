@@ -15,11 +15,16 @@ __all__ = ["Tick", "TickRunner"]
 
 @dataclass(frozen=True, slots=True)
 class Tick:
-    """Definition of a periodic task executed inside an isolated app.scope()."""
+    """Definition of a periodic task executed inside an isolated app.scope().
+
+    With ``run_on_start=True`` the first run happens as soon as the tick loop starts (without
+    delaying the host process) instead of after one ``interval``.
+    """
 
     name: str
     interval: float
     fn: Callable[[], Awaitable[Any] | Any]
+    run_on_start: bool = False
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
@@ -97,17 +102,22 @@ class TickRunner:
             await asyncio.gather(*waiters, return_exceptions=True)
             raise
 
+    async def _run_once(self, tick: Tick) -> None:
+        try:
+            async with self._app.scope():
+                result = tick.fn()
+                if inspect.isawaitable(result):
+                    await result
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await self._report(tick, exc)
+
     async def _run_tick(self, tick: Tick) -> None:
+        if tick.run_on_start and not self._local_stop.is_set():
+            await self._run_once(tick)
         while not await self._wait_for_stop(tick.interval):
-            try:
-                async with self._app.scope():
-                    result = tick.fn()
-                    if inspect.isawaitable(result):
-                        await result
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                await self._report(tick, exc)
+            await self._run_once(tick)
 
     async def _report(self, tick: Tick, exc: BaseException) -> None:
         reporter = getattr(self._app, "error_reporter", None)

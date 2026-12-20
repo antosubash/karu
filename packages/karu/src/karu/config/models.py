@@ -121,6 +121,7 @@ class SessionConfig:
     same_site: str = "lax"
     domain: str | None = None
     path: str = "/"
+    prefix: str = "karu_sess:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,15 +182,13 @@ class Config:
     mail: MailConfig = field(default_factory=MailConfig)
 
 
-def default() -> Config:
-    """Return a Config populated with framework defaults."""
+def default() -> Config:  # framework defaults
     return Config()
 
 
 def from_env(env: Env) -> Config:
     """Build a Config from env, collecting parse errors onto env.errors."""
     base = Config()
-    session_domain = env.string("SESSION_DOMAIN", "")
     return Config(
         app=AppConfig(
             name=env.string("APP_NAME", base.app.name),
@@ -257,8 +256,9 @@ def from_env(env: Env) -> Config:
             secure=env.bool_("SESSION_SECURE_COOKIE", base.session.secure),
             http_only=env.bool_("SESSION_HTTP_ONLY", base.session.http_only),
             same_site=env.string("SESSION_SAME_SITE", base.session.same_site),
-            domain=session_domain or None,
+            domain=env.string("SESSION_DOMAIN", "") or None,
             path=env.string("SESSION_PATH", base.session.path),
+            prefix=env.string("SESSION_PREFIX", base.session.prefix),
         ),
         queue=QueueConfig(
             driver=env.string("QUEUE_DRIVER", base.queue.driver),

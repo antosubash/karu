@@ -280,7 +280,15 @@ class Phase5AppMixin:
         return self._schedule
 
     def start_ticks(self) -> None:
+        """Start the in-process tick loops (idempotent). Called by serve/lifespan and by
+        long-running commands that declare ``with_ticks = True``; never by one-off commands."""
         start_phase5(self)
+
+    async def run_tick(self, name: str) -> None:
+        """Run the named tick once inside an app scope, propagating its exceptions (tests)."""
+        from karu._boot_lifecycle import run_tick
+
+        await run_tick(self, name)
 
     async def stop_ticks(self) -> None:
         await shutdown_phase5(self)

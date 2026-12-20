@@ -16,6 +16,7 @@ from karu.cookie import encrypt as encrypt_cookie
 from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
 from karu.session._resolve import SESSION_STORE_SCOPE_KEY, resolve_session_store
+from karu.session._write import write_accepts_client_meta as _write_accepts_client_meta
 from karu.session.session import (
     SESSION_SCOPE_KEY,
     SESSION_SNAPSHOT_SCOPE_KEY,
@@ -222,7 +223,7 @@ class StartSession:
 
         if hasattr(store, "write"):
             store_any: Any = store
-            try:
+            if _write_accepts_client_meta(type(store)):
                 await store_any.write(
                     sess.id,
                     data,
@@ -231,7 +232,7 @@ class StartSession:
                     ip_address=r.ip,
                     user_agent=r.headers.get("user-agent", ""),
                 )
-            except TypeError:
+            else:
                 await store.write(sess.id, data, lifetime, user_id=sess.user_id)
         sess.mark_clean()
         return Cookie(

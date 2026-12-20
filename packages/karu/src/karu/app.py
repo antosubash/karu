@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from typing import Any, Self, cast
 
-from karu import _boot, _boot_phase5, _boot_phase6, _boot_runtime
+from karu import _boot, _boot_lifecycle, _boot_phase5, _boot_phase6, _boot_runtime
 from karu._internal.clock import SystemClock
 from karu._internal.errors import StartupError
 from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
@@ -48,7 +48,6 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
                     cfg = updated
             except Exception as exc:
                 errors.append(exc)
-        errors.extend(self.env.errors)
         self.config: Config = cfg
 
         registrar = Registrar(self.env, self.config)
@@ -60,6 +59,9 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             except Exception as exc:
                 errors.append(exc)
         errors.extend(registrar.problems)
+        # Drain env parse errors only after config, packages and register() have all read the env.
+        drained = len(self.env.errors)
+        errors.extend(self.env.errors)
 
         stacks = _boot.build_middleware_stacks(opts, self.config, registrar, errors)
         compiled_router = _boot.register_and_validate_routes(opts, self.config, registrar, errors)
@@ -76,6 +78,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors)
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
 
+        errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
 
@@ -125,6 +128,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             encrypter=encrypter,
             clock=_boot_runtime.AppClockProxy(self),
         )
+        self._proxies: Any = proxies
         self.stop_event: asyncio.Event = asyncio.Event()
         self._background: BackgroundGroup = BackgroundGroup(self)
         self._errors: Errors | None = _boot.merge_errors(registrar.error_configs, opts.errors)
@@ -138,7 +142,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
             errors=self._errors,
             health_path=opts.routes.health,
             api_prefix=opts.routes.api_prefix,
-            lifespan_startup=self._startup,
+            lifespan_startup=self._serve_startup,
             lifespan_shutdown=self._shutdown,
         )
 
@@ -192,12 +196,8 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
     def migrator(self) -> Any:
         from karu.migrate.migration import Migrator
 
-        return Migrator(
-            self.db,
-            self.migrations,
-            schema_dump=self.options.schema_dump,
-            clock=_boot_runtime.AppClockProxy(self),
-        )
+        clock = _boot_runtime.AppClockProxy(self)
+        return Migrator(self.db, self.migrations, schema_dump=self.options.schema_dump, clock=clock)
 
     def seeder(self, *, mute_events: bool = False) -> Any:
         from karu.seed.seeder import SeedRunner
@@ -211,14 +211,16 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         self.clock = clock
 
     async def _startup(self) -> None:
+        """Bring the app up (hooks, resources); never starts ticks (see `_serve_startup`)."""
         if self._started:
             return
-        self.stop_event.clear()
-        self._background.reopen()
-        self._exit_stack = AsyncExitStack()
-        await self._exit_stack.__aenter__()
-        _boot_phase5.start_phase5(self)
-        self._started = True
+        await _boot_lifecycle.start_app(self)
+
+    async def _serve_startup(self) -> None:
+        """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
+        await self._startup()
+        _boot_lifecycle.warn_wildcard_proxies(self)
+        self.start_ticks()
 
     async def _shutdown(self) -> None:
         self.stop_event.set()
@@ -255,9 +257,7 @@ class App(_boot_phase6.Phase6AppMixin, _boot_runtime.Phase4AppMixin, _boot_phase
         send: Callable[[MutableMapping[str, Any]], Awaitable[None]],
     ) -> None:
         await self._kernel(
-            cast(dict[str, Any], scope),
-            cast(ASGIReceive, receive),
-            cast(ASGISend, send),
+            cast(dict[str, Any], scope), cast(ASGIReceive, receive), cast(ASGISend, send)
         )
 
     def services_of[T](self, cls: type[T]) -> T:

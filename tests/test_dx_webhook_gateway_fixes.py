@@ -27,6 +27,7 @@ from karu.scaffold._api_template import API_TEMPLATE_FILES
 from karu.schedule.commands import ScheduleListCommand, ScheduleRunCommand, ScheduleWorkCommand
 from karu.schema import Schema
 from karu.testing import HttpFake, TestClient
+from karu.testing.asgi import run_lifespan
 from karu.web import Request, Response
 from karu.web.response import json as json_response
 
@@ -205,14 +206,15 @@ def test_api_template_documents_middleware_opt_out_and_trusted_proxies() -> None
 # ---------------------------------------------------------------------------
 
 
-def test_wildcard_trusted_proxies_warns_in_production_only(
+async def test_wildcard_trusted_proxies_warns_in_production_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     prod_cfg = from_env(Env({"APP_ENV": "production"}))
     assert prod_cfg.server.trusted_proxies == ("*",)
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
-        App(Options(config=prod_cfg))
+        async with run_lifespan(App(Options(config=prod_cfg))):
+            pass
     assert any(
         "security.trusted_proxies_wildcard" in rec.message and rec.levelno == logging.WARNING
         for rec in caplog.records
@@ -221,13 +223,15 @@ def test_wildcard_trusted_proxies_warns_in_production_only(
     explicit_cfg = from_env(Env({"APP_ENV": "production", "TRUSTED_PROXIES": "127.0.0.1,::1"}))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
-        App(Options(config=explicit_cfg))
+        async with run_lifespan(App(Options(config=explicit_cfg))):
+            pass
     assert not any("security.trusted_proxies_wildcard" in rec.message for rec in caplog.records)
 
     local_cfg = from_env(Env({"APP_ENV": "local"}))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
-        App(Options(config=local_cfg))
+        async with run_lifespan(App(Options(config=local_cfg))):
+            pass
     assert not any("security.trusted_proxies_wildcard" in rec.message for rec in caplog.records)
 
 

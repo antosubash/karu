@@ -111,6 +111,10 @@ class TestClient:
             self._http.cookies.clear()
         self._cookie_expiries.clear()
 
+    async def tick(self, name: str) -> None:
+        """Run the named registered Tick once inside an app scope (ticks never autostart here)."""
+        await self._app.run_tick(name)
+
     def config(self) -> Config:
         return self._app.config
 

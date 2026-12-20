@@ -246,14 +246,15 @@ def test_outbound_async_clients_check_active_http_fake() -> None:
         direct_names = _imports_httpx_async_client(tree)
         helper_names = _imports_http_fake_helpers(tree)
         for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 continue
+            name = "<lambda>" if isinstance(node, ast.Lambda) else node.name
             has_call = any(
                 isinstance(sub, ast.Call) and _is_async_client_call(sub, direct_names)
                 for sub in _walk_current_scope(node)
             )
             if has_call and not _calls_http_fake_helper(node, helper_names):
-                violations.append(f"{rel}:{node.lineno}: {node.name}")
+                violations.append(f"{rel}:{node.lineno}: {name}")
     assert not violations, (
         "Functions constructing httpx.AsyncClient without calling active_http_fake/"
         "resolve_http_transport:\n" + "\n".join(violations)

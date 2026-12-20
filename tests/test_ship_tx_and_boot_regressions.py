@@ -228,7 +228,7 @@ def test_boot_validation_rejects_missing_backend_prereqs(
         App(Options(env=read_testing_env(extra_env)))
 
 
-def test_boot_validation_allows_mixed_case_custom_backends() -> None:
+async def test_boot_validation_allows_mixed_case_custom_backends() -> None:
     custom_disk, custom_mailer = object(), object()
     app = App(
         Options(
@@ -237,8 +237,11 @@ def test_boot_validation_allows_mixed_case_custom_backends() -> None:
             mailers={"Resend": custom_mailer},
         )
     )
-    assert getattr(app, "_disks")["S3"] is custom_disk  # noqa: B009
-    assert getattr(app, "_mailers")["Resend"] is custom_mailer  # noqa: B009
+    try:
+        assert app.storage.disk() is custom_disk
+        assert app.mail.use() is custom_mailer
+    finally:
+        await app.close()
 
 
 async def test_failover_cache_handles_unwritable_dir(tmp_path: Path) -> None:

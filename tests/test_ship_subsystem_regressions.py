@@ -18,7 +18,7 @@ from karu.config.env import read_testing_env
 from karu.console.command import ConsoleContext
 from karu.migrate import Migration
 from karu.model import Column, HasOneOfMany
-from karu.model import HasMany as AliasedHasMany
+from karu.model import HasMany as Children
 from karu.queue import DatabaseDriver, MemoryDriver, QueueManager, create_queue_tables, job
 from karu.queue._make_job import camel_to_snake, render_job_source, scaffold_job_file
 from karu.schema import Schema
@@ -47,7 +47,7 @@ def test_model_unresolved_ordinary_and_misleading_column_raise() -> None:
 @model.dataclass(kw_only=True, slots=True, table="aliased_parents_r2")
 class _AliasedParent(model.Model):
     id: TypingAnnotated[int | None, Column(primary_key=True)] = None
-    children: TypingAnnotated[list[Any], AliasedHasMany(lambda: _AliasedChild)] = field(
+    children: TypingAnnotated[list[_AliasedChild], Children(lambda: _AliasedChild)] = field(
         default_factory=list, init=False, repr=False
     )
 
@@ -122,6 +122,38 @@ async def test_has_one_of_many_caller_ordering_tiebreak_and_lock_sql(tmp_path: P
             assert unlocked[0].latest.id == c_tie2.id
             assert locked[0].latest.id == unlocked[0].latest.id
             assert all("row_number" not in sql.lower() for sql in captured_sql)
+
+            # Joined ordering on other.rank must not suppress target table's rank ordering.
+            from karu.model._eager_one_of_many import load_has_one_of_many_rows
+            from karu.model.meta import model_spec
+            from karu.model.query import ModelQuery
+
+            joined_q = (
+                app.db.table("oom_children_r2")
+                .join("oom_parents_r2", "oom_parents_r2.id", "=", "oom_children_r2.parent_id")
+                .select("oom_children_r2.*")
+                .order_by("oom_parents_r2.id")
+            )
+            joined_rows = await load_has_one_of_many_rows(
+                _ChildR2,
+                ModelQuery(_ChildR2, model_spec(_ChildR2), app.db, joined_q),
+                "parent_id",
+                HasOneOfMany(_ChildR2, order_by="rank", direction="desc"),
+                app.db,
+                False,
+            )
+            assert joined_rows[0].id == c_tie2.id
+
+            # Invalid direction must still raise even when caller already ordered by pk.
+            with pytest.raises(ValueError, match="Invalid sort direction"):
+                await load_has_one_of_many_rows(
+                    _ChildR2,
+                    model.query(_ChildR2).order_by("id").limit(1),
+                    "parent_id",
+                    HasOneOfMany(_ChildR2, order_by="rank", direction="typo"),
+                    app.db,
+                    False,
+                )
     finally:
         await app.close()
 

@@ -127,6 +127,12 @@ def mount_storage_routes(
     route_prefix = "/" + prefix.strip().strip("/") if prefix.strip().strip("/") else ""
     route_uri = f"{route_prefix}/{{path...}}"
     is_public = bool(getattr(disk, "public", False))
+    if not is_public and not callable(getattr(disk, "verify_signed_request", None)):
+        raise TypeError(
+            f"{type(disk).__name__} does not support signed route verification "
+            "(verify_signed_request). Use disk_file()/disk_download() or "
+            "disk.temporary_url() instead of mount_storage_routes()."
+        )
 
     async def _serve(request: Request) -> Response:
         try:

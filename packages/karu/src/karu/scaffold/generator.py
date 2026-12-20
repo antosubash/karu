@@ -17,7 +17,7 @@ __all__ = ["APP_NAME_RE", "scaffold_app"]
 
 APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 
-_SKIP_NAMES = frozenset({"__pycache__", ".DS_Store"})
+_SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".ruff_cache", ".pytest_cache"})
 _SKIP_SUFFIXES = (".pyc", ".pyo")
 
 

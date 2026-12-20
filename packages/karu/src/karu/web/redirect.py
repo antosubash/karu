@@ -106,11 +106,19 @@ def redirect_route(
 
 
 def back(r: Request, fallback: str = "/") -> Response:
-    """Redirect to the request Referer when safe and same-origin, else fallback."""
+    """Redirect to safe same-origin Referer, session previous URL, or fallback."""
     scheme = "https" if r.is_secure else "http"
     referer = r.headers.get("referer", "")
     if is_safe_redirect(referer, allowed_host=r.host, allowed_scheme=scheme):
         return redirect(referer)
+    sess = getattr(r, "session", None)
+    prev_fn = getattr(sess, "previous_url", None) if sess is not None else None
+    if callable(prev_fn):
+        prev_url = prev_fn()
+        if isinstance(prev_url, str) and is_safe_redirect(
+            prev_url, allowed_host=r.host, allowed_scheme=scheme
+        ):
+            return redirect(prev_url)
     safe_fallback = (
         fallback if is_safe_redirect(fallback, allowed_host=r.host, allowed_scheme=scheme) else "/"
     )

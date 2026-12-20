@@ -58,7 +58,7 @@ Key `Router` methods:
 
 - **HTTP verbs:** `match(methods, uri, handler)`, `get`, `post`, `put`, `patch`, `delete`, `options`, `any`.
 - **Shortcuts:** `redirect(uri, target, status=302)`, `permanent_redirect(uri, target)`, `view(uri, template, data=None)`, `inertia(uri, component, props=None)`, `fallback(handler)`.
-- **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)` (call `.group(fn)` on the returned `RouteGroup` to register routes inside the scope).
+- **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)` (the returned `RouteGroup` supports both `.group(fn)` for nested blocks and direct verb/shortcut chaining: `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, `.options()`, `.any()`, `.match()`, `.view()`, `.inertia()`).
 - **Resources:** `resource(name, target, *, only=None, except_=None, middleware=None, parameter=None)` and `singleton(...)`.
 - **Inspection & validation:** `router.routes` (property returning `tuple[Route, ...]`), `compile(health_path="/up")`, plus helpers `register_resource`, `register_singleton`, `compile_router`, `validate_routes`, `singularize`.
 

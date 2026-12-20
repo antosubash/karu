@@ -36,7 +36,7 @@ async def test_health() -> None:
 - Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json`, `assert_json_path`, `assert_json_count`.
 - Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors`, `assert_session_has`, **`assert_inertia(component=None)`**.
 
-> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`).
+> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. There is no built-in `acting_as()` helper in `v0.1.0`; use a small `login()` helper in `tests/conftest.py` (CSRF fetch + `POST /login`) for authenticated feature tests.
 >
 > **HTML / SSR assertions with `TestClient`:** `httpx` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >

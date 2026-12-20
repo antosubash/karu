@@ -262,8 +262,19 @@ class StartSession:
                 debug=bool(getattr(getattr(cfg, "app", None), "debug", False)),
                 errors_cfg=errors_cfg,
             )
-        if r.method == "GET" and not r.expects_json() and resp.status < 400:
+        is_inertia = r.headers.get("x-inertia", "").lower() == "true"
+        is_inertia_partial = is_inertia and bool(
+            r.headers.get("x-inertia-partial-component", "")
+            or r.headers.get("x-inertia-partial-data", "")
+        )
+        if (
+            r.method == "GET"
+            and resp.status < 400
+            and not is_inertia_partial
+            and (is_inertia or not r.expects_json())
+        ):
             sess.set_previous_url(r.full_url)
+        xsrf_token = sess.token()
         cookie = await self._persist_session(
             r, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
         )
@@ -272,7 +283,7 @@ class StartSession:
             sink["data"] = sess.all()
         xsrf_cookie = Cookie(
             name="XSRF-TOKEN",
-            value=sess.token(),
+            value=xsrf_token,
             max_age=int(lifetime) if lifetime > 0 else None,
             path=path,
             domain=domain,

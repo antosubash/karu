@@ -238,6 +238,7 @@ class Request(RequestExtMixin):
             self._json_only,
             self._headers.get("x-requested-with", ""),
             self._headers.get("accept", ""),
+            is_inertia=self._headers.get("x-inertia", "").lower() == "true",
         )
 
     def transform(self, fn: InputTransform) -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Self
 
@@ -194,10 +194,37 @@ class RouteGroup:
     def group(self, fn: Callable[..., Any]) -> Router:
         return self._router._run_group(self._scope, fn)
 
-    def view(self, uri: str, template: str, data: Mapping[str, Any] | None = None) -> Route:
+    def _register(self, fn: Callable[[Router], Route]) -> Route:
         created: list[Route] = []
-        self._router._run_group(self._scope, lambda r: created.append(r.view(uri, template, data)))
+        self._router._run_group(self._scope, lambda r: created.append(fn(r)))
         return created[0]
+
+    def match(self, methods: Sequence[str], uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.match(methods, uri, handler))
+
+    def get(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.get(uri, handler))
+
+    def post(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.post(uri, handler))
+
+    def put(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.put(uri, handler))
+
+    def patch(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.patch(uri, handler))
+
+    def delete(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.delete(uri, handler))
+
+    def options(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.options(uri, handler))
+
+    def any(self, uri: str, handler: Handler) -> Route:
+        return self._register(lambda r: r.any(uri, handler))
+
+    def view(self, uri: str, template: str, data: Mapping[str, Any] | None = None) -> Route:
+        return self._register(lambda r: r.view(uri, template, data))
 
     def inertia(
         self,
@@ -205,9 +232,4 @@ class RouteGroup:
         component: str,
         props: Mapping[str, Any] | None = None,
     ) -> Route:
-        created: list[Route] = []
-        self._router._run_group(
-            self._scope,
-            lambda r: created.append(r.inertia(uri, component, props)),
-        )
-        return created[0]
+        return self._register(lambda r: r.inertia(uri, component, props))

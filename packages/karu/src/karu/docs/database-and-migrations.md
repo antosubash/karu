@@ -114,6 +114,6 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration file |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or file |
 
-To run registered seeders, use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).
+To run registered seeders (`seeder(name, fn)` passes `db` positionally as `fn(db)`), use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).
 
 `app.commands` contains only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()` automatically.

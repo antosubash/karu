@@ -42,6 +42,8 @@ s3 = S3Disk(
 `S3Disk` imports `obstore` lazily so bare installs never require it.
 
 > **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
+>
+> **Private `S3Disk` and `mount_storage_routes()`:** `mount_storage_routes()` requires `verify_signed_request()` for private disks (implemented by `LocalDisk` and `MemoryDisk`). Passing a private `S3Disk` (`public=False`) fails fast with `TypeError`; serve private S3 objects through explicit routes calling `disk_file()` / `disk_download()` or generate presigned URLs via `S3Disk.temporary_url()`.
 
 ### Signed Requests & Helpers
 

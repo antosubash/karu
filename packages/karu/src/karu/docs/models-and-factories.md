@@ -38,7 +38,7 @@ Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 
 - Read: `query(Post, db=db)`, `find`, `find_or_fail`, `fresh`, `refresh`, `record_exists`, `unique_exists`, `aggregate`, `from_route`, `is_same`.
 - Write: `create(Post, {"title": "..."}, db=db)` (dict payload), `save(post_instance, db=db)` (dataclass instance), `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `dehydrate_insert`, `dehydrate_update`, `hydrate_row`.
-- Soft deletes & removal: `delete`, `restore` (soft-deleted models are excluded automatically unless `.with_trashed()` or `.only_trashed()` is called on `ModelQuery`).
+- Soft deletes & removal: `delete(instance, force=False, db=db)`, `restore` (soft-deleted models are excluded automatically unless `.with_trashed()` or `.only_trashed()` is called on `ModelQuery`; pass `force=True` to `delete()` to permanently remove a soft-delete record).
 
 `ModelQuery` methods include:
 
@@ -136,7 +136,7 @@ user = await user_factory.create()
 
 ## Seeders (`karu.seed`)
 
-Define seeders with `Seeder`, `FunctionSeeder`, or `seeder(name, fn)` (for example `UserSeeder = seeder("users", seed_users)`), register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:
+Define seeders with `Seeder`, `FunctionSeeder`, or `seeder(name, fn)` (where `fn` receives `db` positionally: `async def seed_users(db: DB) -> None: ...`, wrapped via `UserSeeder = seeder("users", seed_users)`), register them on `Options(seeders=[...])` (or `registrar.seeders(...)`), and run them via `SeedRunner` or the `db:seed` command:
 
 - `db:seed [--force] [--seeder=<name> | --class=<name>] [--mute-events]`
 

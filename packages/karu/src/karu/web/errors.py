@@ -139,18 +139,28 @@ def render_error(
         detail = "Internal Server Error"
         headers = {}
 
+    is_inertia = r.headers.get("x-inertia", "").lower() == "true"
     is_precog = bool(isinstance(exc, ValidationError) and getattr(exc, "precognitive", False))
-    if isinstance(exc, ValidationError) and not r.expects_json() and not is_precog:
-        sess = r.session
-        if sess is not None and callable(getattr(sess, "flash_errors", None)):
-            sess.flash_errors(exc.errors, bag=exc.bag)
-            old_input = getattr(exc, "old_input", None)
-            if old_input and callable(getattr(sess, "flash_input", None)):
-                sess.flash_input(old_input)
-            resp = redirect_back(r).with_status(303)
-            for k, v in headers.items():
-                resp = resp.with_header(k, v)
-            return resp
+    sess = r.session
+    has_flash_session = sess is not None and callable(getattr(sess, "flash_errors", None))
+    is_json_only = bool(getattr(r, "_json_only", False))
+    if (
+        isinstance(exc, ValidationError)
+        and has_flash_session
+        and not is_precog
+        and ((is_inertia and not is_json_only) or not r.expects_json())
+    ):
+        bag = exc.bag
+        if bag == "default":
+            bag = r.headers.get("x-inertia-error-bag", "").strip() or bag
+        sess.flash_errors(exc.errors, bag=bag)
+        old_input = getattr(exc, "old_input", None)
+        if old_input and callable(getattr(sess, "flash_input", None)):
+            sess.flash_input(old_input)
+        resp = redirect_back(r).with_status(303)
+        for k, v in headers.items():
+            resp = resp.with_header(k, v)
+        return resp
 
     if r.expects_json() or is_precog:
         if isinstance(exc, ValidationError):

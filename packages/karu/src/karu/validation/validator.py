@@ -184,6 +184,10 @@ async def validate_request[T](
     """Validate an HTTP Request with Phase 0 authorize(), JSON fast path, and Precognition."""
     await run_phase_0(cls, r)
 
+    if bag == "default":
+        header_bag = r.headers.get("x-inertia-error-bag", "").strip()
+        if header_bag:
+            bag = header_bag
     precog = is_precognition_request(r)
     validate_only = parse_validate_only(r) if precog else None
     content_type = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()

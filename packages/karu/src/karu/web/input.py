@@ -26,9 +26,19 @@ __all__ = [
 ]
 
 
-def expects_json_request(json_only: bool, x_requested_with: str, accept: str) -> bool:
-    """Return True for JSON-only routes, XMLHttpRequests, or JSON-preferring Accept headers."""
-    return json_only or x_requested_with.lower() == "xmlhttprequest" or wants_json_accept(accept)
+def expects_json_request(
+    json_only: bool,
+    x_requested_with: str,
+    accept: str,
+    *,
+    is_inertia: bool = False,
+) -> bool:
+    """Return True for JSON-only routes, non-Inertia XHR, or JSON-preferring Accept headers."""
+    return (
+        json_only
+        or (not is_inertia and x_requested_with.lower() == "xmlhttprequest")
+        or wants_json_accept(accept)
+    )
 
 
 def format_request_root(is_secure: bool, host: str) -> str:

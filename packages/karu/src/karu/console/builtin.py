@@ -173,7 +173,8 @@ class RouteListCommand:
             return 0
         c.table(
             ("Methods", "URI", "Name", "Domain", "Stack", "MW"), rows,
-            title="Registered Routes", no_wrap_columns=("URI", "Name"),
+            title="Registered Routes",
+            no_wrap_columns=("Methods", "URI", "Name", "Stack", "MW"),
         )  # fmt: skip
         return 0
 

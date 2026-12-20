@@ -52,21 +52,36 @@ class HttpFake:
         if self._tokens:
             _active_http_fake.reset(self._tokens.pop())
 
-    def fake(self, pattern: str, responder_or_response: HttpResponder) -> Self:
-        """Register a wildcard URL pattern mapped to a response or callable."""
+    def fake(
+        self,
+        pattern: str | Mapping[str, HttpResponder],
+        responder_or_response: HttpResponder | None = None,
+    ) -> Self:
+        """Register wildcard URL pattern(s) mapped to a response or callable.
+
+        ``fake("api.test/*", response)`` or Laravel-style ``fake({"api.test/*": response, ...})``.
+        """
+        if isinstance(pattern, Mapping):
+            for key, value in pattern.items():
+                self._rules.append((key, value))
+            return self
+        if responder_or_response is None:
+            raise TypeError("HttpFake.fake(pattern, response) requires a response or responder.")
         self._rules.append((pattern, responder_or_response))
         return self
 
     @staticmethod
     def response(
-        body: str | bytes = "",
+        body: str | bytes | dict[str, Any] | list[Any] = "",
         *,
         status: int = 200,
         headers: Mapping[str, str] | None = None,
         json: Any = None,
         text: str | None = None,
     ) -> httpx.Response:
-        """Build an ``httpx.Response`` convenience object."""
+        """Build an ``httpx.Response``; a ``dict``/``list`` first argument is sent as JSON."""
+        if isinstance(body, (dict, list)) and json is None:
+            json, body = body, ""
         if json is not None:
             return httpx.Response(status_code=status, headers=headers, json=json)
         if text is not None:
@@ -75,7 +90,7 @@ class HttpFake:
             return httpx.Response(status_code=status, headers=headers, text=text)
         if isinstance(body, bytes):
             return httpx.Response(status_code=status, headers=headers, content=body)
-        return httpx.Response(status_code=status, headers=headers, text=body)
+        return httpx.Response(status_code=status, headers=headers, text=str(body))
 
     def sequence(
         self,

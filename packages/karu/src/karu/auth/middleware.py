@@ -15,6 +15,16 @@ from karu.web.response import Response
 __all__ = ["Authenticate", "RedirectIfAuthenticated", "RequireVerifiedEmail"]
 
 
+def _resolve_guard(explicit: Any, r: Request) -> Any:
+    """Explicit guard wins; otherwise derive the session guard from ``Options.users``."""
+    if explicit is not None:
+        return explicit
+    app = r.app
+    if app is not None and getattr(app, "users", None) is not None:
+        return app.session_guard
+    return None
+
+
 class Authenticate:
     """Require an authenticated user, redirecting browsers and returning 401 for JSON APIs."""
 
@@ -24,8 +34,9 @@ class Authenticate:
 
     async def handle(self, r: Request, next: Next) -> Response:
         current = user()
-        if current is None and self._guard is not None:
-            current = await self._guard.authenticate_request(r)
+        guard = _resolve_guard(self._guard, r)
+        if current is None and guard is not None:
+            current = await guard.authenticate_request(r)
         if current is None:
             if r.expects_json():
                 raise UnauthorizedError()
@@ -46,8 +57,9 @@ class RedirectIfAuthenticated:
 
     async def handle(self, r: Request, next: Next) -> Response:
         current = user()
-        if current is None and self._guard is not None:
-            current = await self._guard.authenticate_request(r)
+        guard = _resolve_guard(self._guard, r)
+        if current is None and guard is not None:
+            current = await guard.authenticate_request(r)
         if current is not None:
             return redirect(self._redirect_to)
         resp = await next(r)

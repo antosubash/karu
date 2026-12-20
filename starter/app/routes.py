@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.handlers import auth, notes, welcome
+from karu.auth import Authenticate
 from karu.config import Config
 from karu.inertia import InertiaMiddleware
 from karu.routing import Router
@@ -15,7 +16,7 @@ def web(router: Router, cfg: Config) -> None:
     router.get("/build/{path...}", welcome.build_asset).name("build.asset")
     web_mw = (
         EncryptCookies(),
-        StartSession(auth.session_store()),
+        StartSession(),
         InertiaMiddleware(render_errors=True),
         ValidateCSRFToken(),
     )
@@ -37,7 +38,7 @@ def api(router: Router, cfg: Config) -> None:
     router.get("/notes/{note}", notes.show).name("api.notes.show")
     router.post("/notes", notes.store).name("api.notes.store")
 
-    auth_mw = (EncryptCookies(), StartSession(auth.session_store()), ValidateCSRFToken())
+    auth_mw = (EncryptCookies(), StartSession(), ValidateCSRFToken())
     router.prefix("/auth").middleware(*auth_mw).group(_auth_routes)
 
 
@@ -45,7 +46,7 @@ def _auth_routes(router: Router) -> None:
     router.get("/csrf", auth.csrf).name("api.auth.csrf")
     router.post("/register", auth.register).name("api.auth.register")
     router.post("/login", auth.login).name("api.auth.login")
-    router.middleware(auth.PerRequestAuthenticate()).group(_protected_auth_routes)
+    router.middleware(Authenticate()).group(_protected_auth_routes)
 
 
 def _protected_auth_routes(router: Router) -> None:

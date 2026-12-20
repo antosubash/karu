@@ -26,7 +26,8 @@ async def authorize_channel(r: Any) -> Any:
 
     Accepts form or JSON input. Responds ``{"auth": token}`` (plus ``channel_data`` for
     presence channels); the client sends both in its ``karu:subscribe`` frame. 400 on malformed
-    input, 403 when no authorizer allows the subscription.
+    input, 403 when no authorizer allows the subscription, 500 (reported with the channel name)
+    when an authorizer raises.
     """
     from karu.web.response import json
 
@@ -40,7 +41,13 @@ async def authorize_channel(r: Any) -> Any:
     if signer is None:
         raise RuntimeError("Broadcast channel auth requires APP_KEY (an active Encrypter).")
     await resolve_session_user(r)
-    outcome = await app.reverb.can_subscribe(channel, r)
+    try:
+        outcome = await app.reverb.can_subscribe(channel, r)
+    except Exception as exc:
+        # An authorizer bug is a server error (500, like Laravel); the normal error reporter logs
+        # it once, and this note puts the channel in that report.
+        exc.add_note(f"raised by the authorizer for broadcast channel {channel!r}")
+        raise
     if not outcome:
         raise ForbiddenError("This channel subscription is not authorized.")
     if not channel.startswith("presence-"):

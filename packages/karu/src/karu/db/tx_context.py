@@ -165,7 +165,7 @@ async def run_in_tx[T](
     """Execute fn on an active transaction connection with ownership and concurrency guards."""
     start, err = time.perf_counter(), None
     try:
-        with tx.acquire_guard():
+        async with tx.operation_guard():
             if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
                 async with tx.conn.begin_nested():
                     return await fn(tx.conn)

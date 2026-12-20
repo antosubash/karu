@@ -176,6 +176,13 @@ def _build_phase4(app: Any, attr: str) -> Any:
 class Phase4AppMixin:
     """Lazy Phase 4 runtime properties mixed into App to keep app.py under 300 lines."""
 
+    @property
+    def session_guard(self) -> Any:
+        """Default ``SessionGuard`` derived from ``Options.users`` (declare users once)."""
+        from karu.auth.default_guard import default_session_guard
+
+        return default_session_guard(self)
+
     _views: Any
     _vendor_assets: Any
     _vite: Any

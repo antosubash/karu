@@ -96,6 +96,7 @@ Guards and helpers:
 
 - Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `Authenticatable`.
 - Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
+- **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`: WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await r.app.session_guard.attempt_throttled(r, email, password)`, `.login(r, user)`, `.logout(r)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
 - Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
 - Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `check_ability()`, `authorize()`, `allows()`, `denies()`.

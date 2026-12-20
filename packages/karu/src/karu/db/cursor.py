@@ -32,7 +32,7 @@ async def open_db_cursor(
     if tx is not None or pinned is not None:
         try:
             if tx is not None:
-                with tx.acquire_guard():
+                async with tx.operation_guard():
                     result = await tx.conn.stream(stmt, bound)
             elif pinned is not None:
                 result = await pinned.stream(stmt, bound)

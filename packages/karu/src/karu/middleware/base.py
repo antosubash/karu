@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from karu._internal.asyncfn import require_async_callable
+
 if TYPE_CHECKING:
     from karu.web.request import Request
     from karu.web.response import Response
@@ -51,8 +53,12 @@ def middleware_func(fn: MiddlewareFn) -> Middleware:
 
 def _as_middleware(item: Any) -> Middleware:
     if isinstance(item, Middleware):
+        handle = getattr(item, "handle", None)
+        if handle is not None:
+            require_async_callable(handle, kind="middleware", where=type(item).__name__)
         return item
     if callable(item):
+        require_async_callable(item, kind="middleware", where=getattr(item, "__name__", "?"))
         return _FuncMiddleware(item)
     raise TypeError(f"Expected Middleware or callable, got {type(item).__name__}.")
 

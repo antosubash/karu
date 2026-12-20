@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from starlette.datastructures import MutableHeaders
+from collections.abc import Mapping
+
+from starlette.datastructures import Headers, MutableHeaders
 
 from karu.web.response import Response
 
+DEFAULT_FILE_CHUNK_SIZE = 64 * 1024
 _MAX_RANGES = 100
 _REPRESENTATION_HEADERS = frozenset(
     {
@@ -19,23 +22,35 @@ _REPRESENTATION_HEADERS = frozenset(
     }
 )
 
-__all__ = ["build_range_error_headers", "if_range_allows_range", "parse_byte_ranges"]
+__all__ = [
+    "DEFAULT_FILE_CHUNK_SIZE",
+    "build_range_error_headers",
+    "if_range_allows_range",
+    "parse_byte_ranges",
+]
 
 
 def build_range_error_headers(
-    resp: Response, extra: dict[str, str] | None = None
+    source: Response | Headers | MutableHeaders | Mapping[str, str],
+    extra: Mapping[str, str] | None = None,
 ) -> MutableHeaders:
     hdrs = MutableHeaders()
-    for k_bytes, v_bytes in resp.headers.raw:
-        if k_bytes.decode("latin-1").lower() not in _REPRESENTATION_HEADERS:
-            hdrs.append(k_bytes.decode("latin-1"), v_bytes.decode("latin-1"))
+    if isinstance(source, Response):
+        raw_items = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in source.headers.raw]
+    elif isinstance(source, (Headers, MutableHeaders)):
+        raw_items = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in source.raw]
+    else:
+        raw_items = list(source.items())
+    for k, v in raw_items:
+        if k.lower() not in _REPRESENTATION_HEADERS:
+            hdrs.append(k, v)
     if extra:
         for k, v in extra.items():
             hdrs[k] = v
     return hdrs
 
 
-def if_range_allows_range(if_range: str, headers: MutableHeaders) -> bool:
+def if_range_allows_range(if_range: str, headers: Headers | MutableHeaders) -> bool:
     if if_range.startswith("W/"):
         return False
     return if_range == headers.get("etag") or if_range == headers.get("last-modified")

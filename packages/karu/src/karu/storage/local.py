@@ -81,8 +81,6 @@ class LocalDisk:
 
     async def get_range(self, path: str, start: int, end: int) -> bytes:
         norm = normalize_storage_path(path)
-        if start < 0 or end < start:
-            raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
         return await asyncio.to_thread(read_range_safe, self._root, norm, start, end)
 
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:

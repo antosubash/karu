@@ -7,8 +7,6 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from starlette.datastructures import Headers
-
 from karu._internal.errors import (
     ClientDisconnectedError,
     MethodNotAllowedError,
@@ -35,6 +33,7 @@ from karu.web.asgi import (
     is_api_path,
     log_access,
     parse_content_length,
+    resolve_proxy_context,
     resolve_reporter,
     resolve_request_id,
     resolve_tracer,
@@ -209,12 +208,7 @@ class Kernel:
             return
 
         started = time.perf_counter()
-        mutable_headers = Headers(raw=scope.get("headers", [])).mutablecopy()
-        client = scope.get("client")
-        ip, is_secure, host = self._proxies.apply(
-            str(client[0]) if client else "", str(scope.get("scheme", "http")), mutable_headers
-        )
-        headers = Headers(raw=mutable_headers.raw)
+        headers, ip, is_secure, host = resolve_proxy_context(self._proxies, scope)
         request_id = resolve_request_id(headers)
 
         max_body, max_upload, body_timeout, debug, env, access_level = self._limits_and_env()

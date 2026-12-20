@@ -7,13 +7,10 @@ import mimetypes
 from pathlib import Path
 
 from karu.view.engine import validate_namespace
-from karu.web._mime import STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
+from karu.web._mime import SANDBOX_CSP, STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
 from karu.web.response import Response, file, text
 
 __all__ = ["VendorAssets"]
-
-_EXPLICIT_MIME_TYPES = STATIC_MIME_TYPES
-_UNSANDBOXED_EXTENSIONS = UNSANDBOXED_STATIC_EXTS
 
 _DANGEROUS_MIME_PREFIXES: tuple[str, ...] = (
     "text/html",
@@ -43,15 +40,15 @@ def _validate_rel_path(rel_path: str) -> str:
 
 def _guess_media_type(path: Path) -> str:
     ext = path.suffix.lower()
-    if ext in _EXPLICIT_MIME_TYPES:
-        return _EXPLICIT_MIME_TYPES[ext]
+    if ext in STATIC_MIME_TYPES:
+        return STATIC_MIME_TYPES[ext]
     guessed, _ = mimetypes.guess_type(path.name)
     return guessed if guessed else "application/octet-stream"
 
 
 def _requires_sandbox(path: Path, media_type: str) -> bool:
     ext = path.suffix.lower()
-    if ext not in _UNSANDBOXED_EXTENSIONS:
+    if ext not in UNSANDBOXED_STATIC_EXTS:
         return True
     mime_base = media_type.split(";", maxsplit=1)[0].strip().lower()
     return mime_base.startswith(_DANGEROUS_MIME_PREFIXES)
@@ -115,5 +112,5 @@ class VendorAssets:
             "X-Content-Type-Options": "nosniff",
         }
         if _requires_sandbox(path, media_type):
-            headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+            headers["Content-Security-Policy"] = SANDBOX_CSP
         return file(path, media_type=media_type, headers=headers)

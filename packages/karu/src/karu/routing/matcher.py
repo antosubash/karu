@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from karu._internal.errors import StartupError
 from karu._internal.hostpattern import match_host
 from karu._internal.routepattern import (
+    WEBSOCKET_METHOD,
     CompiledPattern,
     Segment,
     expand_optional_segments,
@@ -230,16 +231,16 @@ class CompiledRouter:
         norm_path = normalize_uri(path)
         path_parts = () if norm_path == "/" else tuple(norm_path[1:].split("/"))
         hostname = extract_hostname(host.strip()) if host else ""
-        is_ws = req_method == "WEBSOCKET"
+        is_ws = req_method == WEBSOCKET_METHOD
         allowed: set[str] = set()
 
         for route in self._routes:
             if is_ws:
-                if "WEBSOCKET" not in route.methods:
+                if WEBSOCKET_METHOD not in route.methods:
                     continue
-                route_allowed: tuple[str, ...] = ("WEBSOCKET",)
+                route_allowed: tuple[str, ...] = (WEBSOCKET_METHOD,)
             else:
-                route_allowed = tuple(m for m in route.methods if m != "WEBSOCKET")
+                route_allowed = tuple(m for m in route.methods if m != WEBSOCKET_METHOD)
                 if not route_allowed:
                     continue
             if not _domain_matches(route.domain, hostname):

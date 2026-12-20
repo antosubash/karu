@@ -17,6 +17,10 @@ type RateLimiterFn = Callable[[Any], Limit | Awaitable[Limit | None] | None]
 _CAS_RETRIES = 16
 
 
+def _clamp_decay(decay_seconds: float) -> float:
+    return max(0.001, float(decay_seconds))
+
+
 @dataclass(frozen=True, slots=True)
 class Limit:
     """Rate limit specification: max_attempts per decay_seconds window, or unlimited."""
@@ -99,7 +103,7 @@ class RateLimiter:
 
     async def hit(self, key: str, decay_seconds: float) -> int:
         """Increment the counter for key and return the new attempt count."""
-        decay = max(0.001, float(decay_seconds))
+        decay = _clamp_decay(decay_seconds)
         cas = getattr(self._store, "compare_and_swap", None)
         for _ in range(_CAS_RETRIES):
             now = self._now()
@@ -112,7 +116,7 @@ class RateLimiter:
             else:
                 count = window[0] + 1
                 reset_at = window[1]
-                ttl = max(0.001, reset_at - now)
+                ttl = _clamp_decay(reset_at - now)
             new_state = {"count": count, "reset_at": reset_at}
             if not callable(cas):
                 await self._store.put(key, new_state, ttl=ttl)
@@ -126,7 +130,7 @@ class RateLimiter:
         count = 1 if window is None else window[0] + 1
         reset_at = now + decay if window is None else window[1]
         await self._store.put(
-            key, {"count": count, "reset_at": reset_at}, ttl=max(0.001, reset_at - now)
+            key, {"count": count, "reset_at": reset_at}, ttl=_clamp_decay(reset_at - now)
         )
         return count
 
@@ -144,7 +148,9 @@ class RateLimiter:
 
     async def attempt(self, key: str, max_attempts: int, decay_seconds: float) -> Quota:
         """Consume one attempt if below max_attempts, otherwise return denied Quota."""
-        decay = max(0.001, float(decay_seconds))
+        decay = _clamp_decay(decay_seconds)
+        if max_attempts <= 0:
+            return Quota(allowed=False, remaining=0, retry_after=decay, limit=0)
         cas = getattr(self._store, "compare_and_swap", None)
         for _ in range(_CAS_RETRIES):
             now = self._now()
@@ -164,7 +170,7 @@ class RateLimiter:
             else:
                 count = window[0] + 1
                 reset_at = window[1]
-                ttl = max(0.001, reset_at - now)
+                ttl = _clamp_decay(reset_at - now)
             new_state = {"count": count, "reset_at": reset_at}
             if not callable(cas):
                 await self._store.put(key, new_state, ttl=ttl)

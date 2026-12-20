@@ -14,6 +14,7 @@ import websockets
 
 from karu import App, Options, Routes, services_of
 from karu._internal.scope import require_app
+from karu.config.env import Env
 from karu.reverb import ChannelHub, ChannelMember, Reverb
 from karu.routing import Router
 from karu.testing import TestClient
@@ -183,7 +184,13 @@ async def test_websocket_pre_accept_rejection_unit_scope_proxy_and_disconnect() 
         r.websocket("/rooms/{room}", scoped_ws)
         r.websocket("/boom", failing_ws)
 
-    app = App(Options(routes=Routes(web=web_routes), services=[_GreetingService("hi")]))
+    app = App(
+        Options(
+            routes=Routes(web=web_routes),
+            services=[_GreetingService("hi")],
+            env=Env({"APP_ENV": "testing"}),
+        )
+    )
     app_any: Any = app
     app_any.error_reporter = _RecordingReporter()
 
@@ -314,7 +321,7 @@ async def test_live_uvicorn_websocket_handshake_and_echo() -> None:
     def web_routes(r: Router) -> None:
         r.websocket("/echo/{id}", echo_ws)
 
-    app = App(Options(routes=Routes(web=web_routes)))
+    app = App(Options(routes=Routes(web=web_routes), env=Env({"APP_URL": "http://127.0.0.1"})))
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))

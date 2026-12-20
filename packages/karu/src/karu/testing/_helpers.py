@@ -15,11 +15,38 @@ if TYPE_CHECKING:
     from karu.testing.web import TestResponse
 
 __all__ = [
+    "JSON_UNSET",
     "PrecognitionClient",
+    "build_post_json_kwargs",
     "fake_file",
     "fake_image",
     "redirect_location_matches",
 ]
+
+JSON_UNSET: Any = object()
+
+
+def build_post_json_kwargs(data: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Normalize positional ``data`` or ``json=`` kwargs for ``TestClient.post_json``."""
+    out = dict(kwargs)
+    if data is not JSON_UNSET:
+        if any(k in out for k in ("json", "content", "data")):
+            raise TypeError(
+                "Pass either positional data or json=/content=/data= keyword argument, not both."
+            )
+        if data is None:
+            raw_headers = out.get("headers")
+            hdrs = dict(raw_headers) if raw_headers is not None else {}
+            if not any(k.lower() == "content-type" for k in hdrs):
+                hdrs["Content-Type"] = "application/json"
+            out["content"] = b"null"
+            out["headers"] = hdrs
+        else:
+            out["json"] = data
+        return out
+    if not any(k in out for k in ("json", "content", "data")):
+        out["json"] = {}
+    return out
 
 
 def redirect_location_matches(

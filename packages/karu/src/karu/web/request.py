@@ -197,12 +197,8 @@ class Request(RequestExtMixin):
         json_only: bool = False,
         precognitive: bool = False,
     ) -> None:
-        self._route_name, self._route_pattern = name, pattern
-        self._path_params, self._json_only, self._precognitive = (
-            path_params,
-            json_only,
-            precognitive,
-        )
+        self._route_name, self._route_pattern, self._path_params = name, pattern, path_params
+        self._json_only, self._precognitive = json_only, precognitive
         if limits is not None:
             self._limits = limits
             if (cap := route_body_limit(limits, self._content_type())) is not None:
@@ -254,6 +250,10 @@ class Request(RequestExtMixin):
         return await self._receive.read_all()
 
     def stream(self) -> AsyncIterator[bytes]:
+        return self._receive.iter_chunks()
+
+    def stream_limited(self, max_bytes: int) -> AsyncIterator[bytes]:
+        self._receive.set_limit(min(self._receive.max_bytes, max_bytes))
         return self._receive.iter_chunks()
 
     async def json(self) -> Any:

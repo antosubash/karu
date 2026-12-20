@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import datetime
+from email.utils import formatdate
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -22,11 +24,10 @@ from karu.storage.contracts import (
 )
 from karu.storage.path_safety import normalize_storage_path
 from karu.storage.signing import safe_content_disposition
-from karu.web.body import BoundedReceive
+from karu.web._mime import SANDBOX_CSP
 from karu.web.request import Request
 from karu.web.response import Response, no_content, stream, text
 
-SANDBOX_CSP = "sandbox; default-src 'none'"
 NOSNIFF_VALUE = "nosniff"
 DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
@@ -46,6 +47,7 @@ def _security_headers(
     filename: str | None = None,
     disposition: str = "inline",
     etag: str | None = None,
+    last_modified: datetime | None = None,
 ) -> dict[str, str]:
     headers: dict[str, str] = {
         "Content-Security-Policy": SANDBOX_CSP,
@@ -57,6 +59,8 @@ def _security_headers(
     formatted_etag = format_etag(etag)
     if formatted_etag is not None:
         headers["ETag"] = formatted_etag
+    if last_modified is not None:
+        headers["Last-Modified"] = formatdate(last_modified.timestamp(), usegmt=True)
     if filename is not None:
         headers["Content-Disposition"] = safe_content_disposition(filename, disposition=disposition)
     return headers
@@ -76,7 +80,11 @@ async def disk_file(
     meta = await disk.stat(norm)
     media_type = content_type or meta.content_type
     headers = _security_headers(
-        size=meta.size, filename=filename, disposition=disposition, etag=meta.etag
+        size=meta.size,
+        filename=filename,
+        disposition=disposition,
+        etag=meta.etag,
+        last_modified=meta.last_modified,
     )
     if request is not None:
         conditional = maybe_conditional_or_range(disk, norm, meta, media_type, headers, request)
@@ -143,9 +151,7 @@ def _check_verifier_if_private(disk: Disk) -> None:
 
 
 def _bounded_chunks(request: Request, max_bytes: int) -> AsyncIterator[bytes]:
-    bounded: BoundedReceive = request._receive
-    bounded.set_limit(min(bounded.max_bytes, max_bytes))
-    return bounded.iter_chunks()
+    return request.stream_limited(max_bytes)
 
 
 def mount_storage_routes(

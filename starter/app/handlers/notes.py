@@ -14,14 +14,19 @@ from karu.web import json as json_response
 class NoteForm(BaseModel):
     """Validation schema for creating a note through the web Inertia form."""
 
-    title: str = Field(min_length=1, max_length=120)
+    title: str = Field(default="", min_length=1, max_length=120, validate_default=True)
     body: str | None = None
 
     @field_validator("title", mode="before")
     @classmethod
     def _require_non_blank_title(cls, value: object) -> object:
-        if value is None or (isinstance(value, str) and not value.strip()):
+        if value is None:
             raise ValueError("Title is required.")
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("Title is required.")
+            return stripped
         return value
 
 

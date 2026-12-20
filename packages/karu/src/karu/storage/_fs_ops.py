@@ -33,10 +33,10 @@ def read_bytes_safe(root: Path, rel_path: str) -> bytes:
 
 def read_range_safe(root: Path, rel_path: str, start: int, end: int) -> bytes:
     """Read half-open byte range ``[start, end)`` without following any symlink hop."""
+    from karu.storage.contracts import validate_byte_range
     from karu.storage.path_safety import open_read_fd_safe
 
-    if start < 0 or end < start:
-        raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
+    validate_byte_range(start, end)
     fd = open_read_fd_safe(root, rel_path)
     with os.fdopen(fd, "rb") as handle:
         if end == start:

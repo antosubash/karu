@@ -111,14 +111,18 @@ async def test_storage_upload_reuses_bounded_receive_for_chunked_and_kernel_cap(
 
 
 async def test_shared_immutable_mime_map_between_static_view_and_vite(tmp_path: Path) -> None:
+    from karu.storage import routes as storage_routes
+    from karu.web._mime import SANDBOX_CSP
+
     assert isinstance(STATIC_MIME_TYPES, MappingProxyType)
     assert isinstance(UNSANDBOXED_STATIC_EXTS, frozenset)
-    assert web_static._MIME_TYPES is STATIC_MIME_TYPES
-    assert web_static._UNSANDBOXED_EXTS is UNSANDBOXED_STATIC_EXTS
-    assert vite_assets._MIME_TYPES is STATIC_MIME_TYPES
-    assert vite_assets._UNSANDBOXED_EXTS is UNSANDBOXED_STATIC_EXTS
-    assert view_assets._EXPLICIT_MIME_TYPES is STATIC_MIME_TYPES
-    assert view_assets._UNSANDBOXED_EXTENSIONS is UNSANDBOXED_STATIC_EXTS
+    assert storage_routes.SANDBOX_CSP is SANDBOX_CSP
+    assert web_static.STATIC_MIME_TYPES is STATIC_MIME_TYPES
+    assert web_static.UNSANDBOXED_STATIC_EXTS is UNSANDBOXED_STATIC_EXTS
+    assert view_assets.STATIC_MIME_TYPES is STATIC_MIME_TYPES
+    assert view_assets.UNSANDBOXED_STATIC_EXTS is UNSANDBOXED_STATIC_EXTS
+    assert not hasattr(vite_assets, "_MIME_TYPES")
+    assert not hasattr(vite_assets, "_UNSANDBOXED_EXTS")
     with pytest.raises(TypeError):
         dict_like: Any = STATIC_MIME_TYPES
         dict_like[".evil"] = "text/plain"

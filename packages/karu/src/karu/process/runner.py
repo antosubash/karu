@@ -28,7 +28,7 @@ type OutputCallback = Callable[[str], Any]
 
 
 def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
-    if isinstance(args, (str, bytes)):
+    if isinstance(args, (str, bytes, bytearray, memoryview)):
         raise TypeError(
             f"{method}() expects a sequence of argv strings, not a bare str/bytes; "
             "pass [cmd] or use shell()."

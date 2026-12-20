@@ -99,9 +99,13 @@ class TrustHosts:
             return True
         return self._subdomains and is_subdomain(candidate, self._app_host)
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    def allows_host(self, hostname: str) -> bool:
+        """Return True when hostname is trusted (or env is local/testing)."""
         if self._env in ("local", "testing"):
-            return await next(r)
-        if not self._is_trusted(r.hostname):
+            return True
+        return self._is_trusted(hostname)
+
+    async def handle(self, r: Request, next: Next) -> Response:
+        if not self.allows_host(r.hostname):
             raise BadRequestError("Untrusted host header.")
         return await next(r)

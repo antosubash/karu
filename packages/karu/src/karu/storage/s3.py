@@ -105,15 +105,24 @@ class S3Disk:
             return bytes(await result.bytes_async())
 
     async def get_range(self, path: str, start: int, end: int) -> bytes:
-        if start < 0 or end < start:
-            raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
+        from karu.storage.contracts import validate_byte_range
+
+        validate_byte_range(start, end)
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
         if end == start:
             await self.stat(norm)
             return b""
         with s3_not_found(obstore, "get_range", norm):
-            return bytes(await obstore.get_range_async(store, full, start=start, end=end))
+            try:
+                return bytes(await obstore.get_range_async(store, full, start=start, end=end))
+            except Exception as exc:
+                msg = str(exc)
+                if ("StartTooLarge" in msg or "InvalidRange" in msg or "416" in msg) and start >= (
+                    await self.stat(norm)
+                ).size:
+                    return b""
+                raise
 
     async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         if chunk_size <= 0:

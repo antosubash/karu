@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Self
 
-from karu._internal.routepattern import normalize_uri
+from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu.routing.group import Constraint, GroupScope, Handler, Route, RouteGroup, join_prefix
 from karu.routing.matcher import CompiledRouter, compile_router
 from karu.routing.resource import register_resource, register_singleton
@@ -122,7 +122,7 @@ class Router:
 
     def websocket(self, uri: str, handler: Any) -> Route:
         """Register an ASGI WebSocket route matched under the synthetic WEBSOCKET method."""
-        return self._add(("WEBSOCKET",), uri, handler)
+        return self._add((WEBSOCKET_METHOD,), uri, handler)
 
     def redirect(self, uri: str, target: str, *, status: int = 302) -> Route:
         async def _redirect_handler(_r: Request) -> Response:

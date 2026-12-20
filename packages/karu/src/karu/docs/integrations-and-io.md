@@ -110,7 +110,7 @@ result = await process.timeout(15.0).path("/srv/app").run(["git", "rev-parse", "
 Top-level helpers in `karu.process`:
 
 - Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`, `on_stdout(cb)`, `on_stderr(cb)`.
-- Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`, `pipe(steps_or_builder, *, input=None, stop_on_error=True)`, `pool(tasks_or_builder)`.
+- Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`, `pipe(steps_or_builder, *, input=None, stop_on_error=True)` (UTF-8 text chaining; binary stdout is decoded with UTF-8 replacement), `pool(tasks_or_builder)`.
 - Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`.
 
 ## Mail (`karu.mail`)

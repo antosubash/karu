@@ -8,11 +8,12 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 from karu.process.result import Result
-from karu.process.runner import PendingProcess
+from karu.process.runner import PendingProcess, _coerce_argv
 
 __all__ = ["Pipe", "PipeStep", "Pool", "PoolResults", "pipe", "pool"]
 
 type CommandSpec = Sequence[str] | str
+_SCALAR_SEQ_TYPES = (str, bytes, bytearray, memoryview)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +35,7 @@ def _coerce_step(
         return spec if name is None else PipeStep(spec.command, spec.is_shell, spec.proc, name=name)
     if isinstance(spec, str):
         return PipeStep(command=spec, is_shell=True, name=name)
-    if isinstance(spec, Sequence) and not isinstance(spec, bytes):
+    if isinstance(spec, Sequence) and not isinstance(spec, _SCALAR_SEQ_TYPES):
         return PipeStep(command=tuple(spec), is_shell=False, name=name)
     raise TypeError(
         f"Expected command argv sequence, shell str, or PipeStep; got {type(spec).__name__}."
@@ -52,6 +53,19 @@ async def _run_step(step: PipeStep, *, stdin_data: bytes | str | None = None) ->
     return await proc.run(step.command)
 
 
+def _append_step(
+    steps: list[PipeStep],
+    command: CommandSpec,
+    *,
+    is_shell: bool,
+    proc: PendingProcess | None,
+    name: str | int | None = None,
+) -> None:
+    steps.append(
+        PipeStep(command=command, is_shell=is_shell, proc=proc or PendingProcess(), name=name)
+    )
+
+
 class Pipe:
     """Fluent builder for chaining subprocess stdout into the next step's stdin."""
 
@@ -64,15 +78,11 @@ class Pipe:
         return tuple(self._steps)
 
     def command(self, args: Sequence[str], *, proc: PendingProcess | None = None) -> Self:
-        if isinstance(args, (str, bytes)):
-            raise TypeError("Pipe.command() expects an argv sequence; use Pipe.shell() for str.")
-        self._steps.append(
-            PipeStep(command=tuple(args), is_shell=False, proc=proc or PendingProcess())
-        )
+        _append_step(self._steps, _coerce_argv(args, "Pipe.command"), is_shell=False, proc=proc)
         return self
 
     def shell(self, cmd: str, *, proc: PendingProcess | None = None) -> Self:
-        self._steps.append(PipeStep(command=cmd, is_shell=True, proc=proc or PendingProcess()))
+        _append_step(self._steps, cmd, is_shell=True, proc=proc)
         return self
 
 
@@ -93,6 +103,7 @@ class Pool:
 
     def __init__(self) -> None:
         self._steps: list[PipeStep] = []
+        self._keys: set[str | int] = set()
 
     @property
     def steps(self) -> tuple[PipeStep, ...]:
@@ -101,6 +112,21 @@ class Pool:
     def as_(self, name: str) -> _NamedPoolEntry:
         return _NamedPoolEntry(self, name)
 
+    def _register(
+        self,
+        command: CommandSpec,
+        *,
+        is_shell: bool,
+        name: str | None,
+        proc: PendingProcess | None,
+    ) -> Self:
+        key: str | int = name if name is not None else len(self._steps)
+        if key in self._keys:
+            raise ValueError(f"Duplicate pool key: {key!r}.")
+        self._keys.add(key)
+        _append_step(self._steps, command, is_shell=is_shell, proc=proc, name=key)
+        return self
+
     def command(
         self,
         args: Sequence[str],
@@ -108,13 +134,9 @@ class Pool:
         name: str | None = None,
         proc: PendingProcess | None = None,
     ) -> Self:
-        if isinstance(args, (str, bytes)):
-            raise TypeError("Pool.command() expects an argv sequence; use Pool.shell() for str.")
-        key: str | int = name if name is not None else len(self._steps)
-        self._steps.append(
-            PipeStep(command=tuple(args), is_shell=False, proc=proc or PendingProcess(), name=key)
+        return self._register(
+            _coerce_argv(args, "Pool.command"), is_shell=False, name=name, proc=proc
         )
-        return self
 
     def shell(
         self,
@@ -123,11 +145,7 @@ class Pool:
         name: str | None = None,
         proc: PendingProcess | None = None,
     ) -> Self:
-        key: str | int = name if name is not None else len(self._steps)
-        self._steps.append(
-            PipeStep(command=cmd, is_shell=True, proc=proc or PendingProcess(), name=key)
-        )
-        return self
+        return self._register(cmd, is_shell=True, name=name, proc=proc)
 
 
 class PoolResults:
@@ -180,13 +198,18 @@ async def pipe(
     input: str | bytes | None = None,
     stop_on_error: bool = True,
 ) -> Result:
-    """Run commands sequentially, piping each step's stdout into the next step's stdin."""
+    """Chain UTF-8 text commands sequentially, feeding each step's stdout to the next stdin.
+
+    Binary output between stages is decoded as UTF-8 with replacement characters.
+    """
     if callable(steps_or_builder):
         builder = Pipe(stop_on_error=stop_on_error)
         steps_or_builder(builder)
         steps = list(builder.steps)
         halt_on_error = builder.stop_on_error
-    elif isinstance(steps_or_builder, Sequence) and not isinstance(steps_or_builder, (str, bytes)):
+    elif isinstance(steps_or_builder, Sequence) and not isinstance(
+        steps_or_builder, _SCALAR_SEQ_TYPES
+    ):
         steps = [_coerce_step(item) for item in steps_or_builder]
         halt_on_error = stop_on_error
     else:
@@ -214,16 +237,31 @@ async def pool(
         entries = list(builder.steps)
     elif isinstance(tasks_or_builder, Mapping):
         entries = [_coerce_step(spec, name=key) for key, spec in tasks_or_builder.items()]
-    elif isinstance(tasks_or_builder, Sequence) and not isinstance(tasks_or_builder, (str, bytes)):
+    elif isinstance(tasks_or_builder, Sequence) and not isinstance(
+        tasks_or_builder, _SCALAR_SEQ_TYPES
+    ):
         entries = [_coerce_step(spec, name=idx) for idx, spec in enumerate(tasks_or_builder)]
     else:
         raise TypeError("pool() expects a mapping, sequence of steps, or builder callable.")
     if not entries:
         return PoolResults({})
 
-    results = await asyncio.gather(*(_run_step(step) for step in entries))
-    mapped: dict[str | int, Result] = {}
-    for idx, (step, res) in enumerate(zip(entries, results, strict=True)):
+    keys: list[str | int] = []
+    seen: set[str | int] = set()
+    for idx, step in enumerate(entries):
         key: str | int = step.name if step.name is not None else idx
-        mapped[key] = res
-    return PoolResults(mapped)
+        if key in seen:
+            raise ValueError(f"Duplicate pool key: {key!r}.")
+        seen.add(key)
+        keys.append(key)
+
+    tasks = [asyncio.create_task(_run_step(step)) for step in entries]
+    try:
+        results = await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return PoolResults(dict(zip(keys, results, strict=True)))

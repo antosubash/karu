@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-__all__ = ["STATIC_MIME_TYPES", "UNSANDBOXED_STATIC_EXTS"]
+__all__ = ["SANDBOX_CSP", "STATIC_MIME_TYPES", "UNSANDBOXED_STATIC_EXTS"]
+
+SANDBOX_CSP = "sandbox; default-src 'none'"
 
 STATIC_MIME_TYPES: Mapping[str, str] = MappingProxyType(
     {

@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from typing import TYPE_CHECKING, Any
 
-from starlette.datastructures import Headers
 from starlette.websockets import WebSocket as StarletteWebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from karu._internal.routepattern import normalize_uri
+from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu._internal.scope import enter_unit
-from karu.web.asgi import resolve_reporter
+from karu.middleware.security import TrustHosts
+from karu.web.asgi import resolve_proxy_context, resolve_reporter
 from karu.web.body import ASGIReceive
+from karu.web.form import extract_hostname
 from karu.web.send import ASGISend
 
 if TYPE_CHECKING:
@@ -76,26 +78,29 @@ async def _close_quietly(
         await send({"type": "websocket.close", "code": code})
 
 
+async def _hosts_allowed(kernel: Kernel, route: Any, host: str) -> bool:
+    hostname = extract_hostname(host.strip()) if host else ""
+    mw_items = (*kernel._middleware.global_.items(), *kernel._stack_for(route))
+    return all(not (isinstance(mw, TrustHosts) and not mw.allows_host(hostname)) for mw in mw_items)
+
+
 async def handle_websocket(
     kernel: Kernel,
     scope: dict[str, Any],
     receive: ASGIReceive,
     send: ASGISend,
 ) -> None:
-    """Resolve proxies, match a WEBSOCKET route, enter UnitScope, and invoke the handler."""
-    mutable_headers = Headers(raw=scope.get("headers", [])).mutablecopy()
-    client = scope.get("client")
+    """Resolve proxies, enforce host/timeout guards, enter UnitScope, and invoke handler."""
     raw_scheme = str(scope.get("scheme", "ws")).lower()
     http_scheme = "https" if raw_scheme == "wss" else "http"
-    ip, is_secure, host = kernel._proxies.apply(
-        str(client[0]) if client else "",
-        http_scheme,
-        mutable_headers,
-    )
+    headers, ip, is_secure, host = resolve_proxy_context(kernel._proxies, scope, scheme=http_scheme)
     path = normalize_uri(str(scope.get("path", "/")))
-    match = kernel._router.match("WEBSOCKET", path, host=host)
+    match = kernel._router.match(WEBSOCKET_METHOD, path, host=host)
     if match.kind != "match" or match.route is None:
         await send({"type": "websocket.close", "code": 1000})
+        return
+    if not await _hosts_allowed(kernel, match.route, host):
+        await send({"type": "websocket.close", "code": 1008})
         return
 
     closed = False
@@ -107,6 +112,7 @@ async def handle_websocket(
         await send(message)
 
     ws_scope = dict(scope)
+    ws_scope["headers"] = headers.raw
     ws_scope["path_params"] = dict(match.params)
     ws = KaruWebSocket(
         ws_scope,
@@ -119,12 +125,22 @@ async def handle_websocket(
         host=host,
     )
     reporter = resolve_reporter(kernel._app)
-    clock = getattr(kernel._app, "clock", None)
+    timeout = match.route.timeout
     try:
-        async with enter_unit(kernel._app, clock=clock, reporter=reporter):
+        async with enter_unit(kernel._app, reporter=reporter):
             ws_handler: Any = match.route.handler
-            await ws_handler(ws)
+            if timeout is not None and timeout > 0:
+                await asyncio.wait_for(ws_handler(ws), timeout=timeout)
+            else:
+                await ws_handler(ws)
     except WebSocketDisconnect:
+        return
+    except TimeoutError:
+        await _close_quietly(
+            _tracked_send,
+            closed or ws.application_state == WebSocketState.DISCONNECTED,
+            code=1001,
+        )
         return
     except Exception as exc:
         if reporter is not None:

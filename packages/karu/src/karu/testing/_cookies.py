@@ -62,9 +62,31 @@ def _request_host_matches_domain(req_host: str, domain: str) -> bool:
         return req_host.endswith(f".{domain}")
 
 
+def _split_outside_quotes(raw: str, sep: str) -> list[str]:
+    """Split ``raw`` on ``sep`` ignoring occurrences inside double-quoted strings."""
+    parts: list[str] = []
+    start = 0
+    in_quotes = False
+    escaped = False
+    for idx, ch in enumerate(raw):
+        if escaped:
+            escaped = False
+            continue
+        if in_quotes and ch == "\\":
+            escaped = True
+            continue
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch == sep and not in_quotes:
+            parts.append(raw[start:idx])
+            start = idx + 1
+    parts.append(raw[start:])
+    return parts
+
+
 def _set_cookie_domains_allowed(raw_header: str, req_host: str) -> bool:
-    """Reject Set-Cookie headers carrying any Domain attribute invalid for ``req_host``."""
-    for part in raw_header.split(";")[1:]:
+    """Reject a cookie string carrying any Domain attribute invalid for ``req_host``."""
+    for part in _split_outside_quotes(raw_header, ";")[1:]:
         key, sep, val = part.partition("=")
         if not sep or key.strip().lower() != "domain":
             continue
@@ -93,10 +115,19 @@ class ScopedCookieJar(CookieJar):
         req_host = (urlsplit(request.get_full_url()).hostname or "").strip().lower()
         filtered = email.message.Message()
         for key, value in response.info().items():
-            if key.lower() in ("set-cookie", "set-cookie2") and not _set_cookie_domains_allowed(
-                value, req_host
-            ):
-                continue
+            low_key = key.lower()
+            if low_key == "set-cookie":
+                if not _set_cookie_domains_allowed(value, req_host):
+                    continue
+            elif low_key == "set-cookie2":
+                kept = [
+                    item.strip()
+                    for item in _split_outside_quotes(value, ",")
+                    if item.strip() and _set_cookie_domains_allowed(item, req_host)
+                ]
+                if not kept:
+                    continue
+                value = ", ".join(kept)
             filtered[key] = value
         super().extract_cookies(cast(Any, _FilteredCookieResponse(filtered)), request)
 
@@ -118,8 +149,6 @@ def parse_cookie_expiry_updates(
         raw_dom = morsel["domain"].strip().lower()
         host_only = not raw_dom
         eff_dom = req_host if host_only else raw_dom.lstrip(".")
-        if not host_only and not _request_host_matches_domain(req_host, eff_dom):
-            continue
         eff_path = morsel["path"].strip() or def_path
         key = normalize_cookie_key(name, eff_dom, eff_path, host_only=host_only)
         max_age = morsel["max-age"].strip()

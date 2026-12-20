@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.routepattern import WEBSOCKET_METHOD
+
 if TYPE_CHECKING:
     from karu.middleware.base import MiddlewareStacks
     from karu.routing.matcher import CompiledRoute
@@ -71,7 +73,7 @@ def format_route_list_items(
     """Convert route entries and optional health route into route:list tuples."""
     items = [
         (
-            "|".join("WS" if m == "WEBSOCKET" else m for m in e.methods),
+            "|".join("WS" if m == WEBSOCKET_METHOD else m for m in e.methods),
             e.uri,
             e.name or "-",
             e.domain or "-",

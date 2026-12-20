@@ -6,14 +6,11 @@ import mimetypes
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
-from karu.web._mime import STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
+from karu.web._mime import SANDBOX_CSP, STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
 from karu.web.request import Request
 from karu.web.response import Response, file, text
 
 __all__ = ["public_asset_handler"]
-
-_MIME_TYPES = STATIC_MIME_TYPES
-_UNSANDBOXED_EXTS = UNSANDBOXED_STATIC_EXTS
 
 _DEFAULT_ALLOW_PREFIXES: tuple[str, ...] = ("css/", "js/", "images/", "fonts/")
 
@@ -71,14 +68,16 @@ def _safe_static_path(
 def _serve_static_file(target: Path, *, cache_control: str) -> Response:
     ext = target.suffix.lower()
     media_type = (
-        _MIME_TYPES.get(ext) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        STATIC_MIME_TYPES.get(ext)
+        or mimetypes.guess_type(target.name)[0]
+        or "application/octet-stream"
     )
     headers = {
         "Cache-Control": cache_control,
         "X-Content-Type-Options": "nosniff",
     }
-    if ext not in _UNSANDBOXED_EXTS:
-        headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    if ext not in UNSANDBOXED_STATIC_EXTS:
+        headers["Content-Security-Policy"] = SANDBOX_CSP
     return file(target, media_type=media_type, headers=headers)
 
 

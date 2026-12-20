@@ -9,7 +9,7 @@ from collections.abc import Callable
 from karu._internal.errors import TooManyAttemptsError
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.base import Next
-from karu.rate.limiter import RateLimiter
+from karu.rate.limiter import RateLimiter, _clamp_decay
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -34,7 +34,7 @@ class Throttle:
         if name is not None and not name.strip():
             raise ValueError("Throttle name must be a non-empty string.")
         self._max_attempts = max(1, int(max_attempts))
-        self._decay_seconds = max(0.001, float(decay_seconds))
+        self._decay_seconds = _clamp_decay(decay_seconds)
         self._name = name.strip() if name is not None else None
         self._key_fn = key_fn
         self._limiter = limiter
@@ -60,9 +60,11 @@ class Throttle:
             raise RuntimeError("Throttle middleware requires a RateLimiter or app.rate_limiter.")
         return app_limiter
 
+    def _identity(self, r: Request) -> str:
+        return self._key_fn(r) if self._key_fn is not None else r.ip_network
+
     def _resolve_key(self, r: Request) -> str:
-        identity = self._key_fn(r) if self._key_fn is not None else r.ip_network
-        return f"{self._prefix}:{identity}"
+        return f"{self._prefix}:{self._identity(r)}"
 
     async def handle(self, r: Request, next: Next) -> Response:
         limiter = self._resolve_limiter(r)
@@ -75,13 +77,9 @@ class Throttle:
                 resolved = await resolved
             if resolved is None or resolved.unlimited:
                 return await next(r)
-            max_attempts = max(1, int(resolved.max_attempts))
-            decay_seconds = max(0.001, float(resolved.decay_seconds))
-            identity = (
-                resolved.key
-                if resolved.key
-                else (self._key_fn(r) if self._key_fn is not None else r.ip_network)
-            )
+            max_attempts = max(0, int(resolved.max_attempts))
+            decay_seconds = _clamp_decay(resolved.decay_seconds)
+            identity = resolved.key if resolved.key else self._identity(r)
             key = f"{self._prefix}:{self._name}:{identity}"
         else:
             max_attempts = self._max_attempts

@@ -31,7 +31,7 @@ Key `Options` fields (`karu.options.Options`):
 - Logging: `logger`, `log_handler` (single handler or sequence).
 - Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`.
-- Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
+- Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
 - Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`.
 - Integrations: `disks`, `mailers`, `http_client`.
 

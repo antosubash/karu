@@ -23,7 +23,6 @@ from karu.pagination.cursor import CursorPaginator
 from karu.session.middleware import StartSession
 from karu.session.stores import MemorySessionStore
 from karu.testing import TestClient
-from karu.view import assets as view_assets
 from karu.web.request import Request
 from karu.web.response import Response, redirect
 
@@ -300,12 +299,10 @@ async def test_once_prop_expiry_uses_karu_controllable_clock() -> None:
 
 
 def test_mime_registries_are_immutable_mapping_proxies() -> None:
-    from karu.vite import assets as vite_assets
+    from karu.web._mime import STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
 
-    assets_mimes: Any = view_assets._EXPLICIT_MIME_TYPES
-    vite_mimes: Any = vite_assets._MIME_TYPES
-
-    for registry in (assets_mimes, vite_mimes):
-        assert isinstance(registry, MappingProxyType)
-        with pytest.raises(TypeError):
-            registry[".evil"] = "text/plain"
+    mimes: Any = STATIC_MIME_TYPES
+    assert isinstance(mimes, MappingProxyType)
+    assert isinstance(UNSANDBOXED_STATIC_EXTS, frozenset)
+    with pytest.raises(TypeError):
+        mimes[".evil"] = "text/plain"

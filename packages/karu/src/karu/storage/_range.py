@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-import hashlib
+import secrets
 from collections.abc import AsyncIterator, Mapping
 
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import Headers
+from starlette.responses import FileResponse
 
 from karu.storage.contracts import Disk, Metadata
-from karu.web._file_ranges import if_range_allows_range, parse_byte_ranges
+from karu.web._file_ranges import (
+    DEFAULT_FILE_CHUNK_SIZE,
+    build_range_error_headers,
+    if_range_allows_range,
+    parse_byte_ranges,
+)
 from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.request import Request
 from karu.web.response import Response, stream, text
 
 __all__ = ["format_etag", "maybe_conditional_or_range"]
-
-_DEFAULT_CHUNK_SIZE = 65536
 
 
 def format_etag(raw: str | None) -> str | None:
@@ -30,32 +34,28 @@ def format_etag(raw: str | None) -> str | None:
     return f'"{cleaned}"'
 
 
+def _validate_media_type(media_type: str) -> str:
+    if "\r" in media_type or "\n" in media_type or "\x00" in media_type:
+        raise ValueError("Invalid media_type header value.")
+    media_type.encode("latin-1")
+    return media_type
+
+
 async def _iter_range(
     disk: Disk,
     norm: str,
     start: int,
     end: int,
     *,
-    chunk_size: int = _DEFAULT_CHUNK_SIZE,
+    chunk_size: int = DEFAULT_FILE_CHUNK_SIZE,
 ) -> AsyncIterator[bytes]:
     pos = start
     while pos < end:
         chunk = await disk.get_range(norm, pos, min(pos + chunk_size, end))
         if not chunk:
-            break
+            raise RuntimeError("File is shorter than expected.")
         pos += len(chunk)
         yield chunk
-
-
-def _range_error_headers(
-    base_headers: Mapping[str, str],
-    extra: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    skip = {"content-length", "content-type", "content-range", "accept-ranges", "etag"}
-    out = {k: v for k, v in base_headers.items() if k.lower() not in skip}
-    if extra:
-        out.update(extra)
-    return out
 
 
 def _stream_single_range(
@@ -83,26 +83,18 @@ def _stream_multipart_ranges(
     base_headers: Mapping[str, str],
     ranges: list[tuple[int, int]],
 ) -> Response:
-    boundary = hashlib.sha256(f"{norm}:{meta.size}:{meta.etag or ''}".encode()).hexdigest()[:16]
-    part_headers = [
-        (
-            f"--{boundary}\r\n"
-            f"Content-Type: {media_type}\r\n"
-            f"Content-Range: bytes {s}-{e - 1}/{meta.size}\r\n\r\n"
-        ).encode("latin-1")
-        for s, e in ranges
-    ]
+    safe_ct = _validate_media_type(media_type)
+    boundary = secrets.token_hex(12)
+    helper = FileResponse(path=norm, media_type=safe_ct)
+    total_len, hdr_gen = helper.generate_multipart(ranges, boundary, meta.size, safe_ct)
     closing = f"--{boundary}--".encode("latin-1")
-    total_len = sum(
-        len(ph) + (e - s) + 2 for ph, (s, e) in zip(part_headers, ranges, strict=True)
-    ) + len(closing)
     hdrs = dict(base_headers)
     hdrs["Content-Type"] = f"multipart/byteranges; boundary={boundary}"
     hdrs["Content-Length"] = str(total_len)
 
     async def _body() -> AsyncIterator[bytes]:
-        for ph, (s, e) in zip(part_headers, ranges, strict=True):
-            yield ph
+        for s, e in ranges:
+            yield hdr_gen(s, e)
             async for chunk in _iter_range(disk, norm, s, e):
                 yield chunk
             yield b"\r\n"
@@ -119,10 +111,14 @@ def maybe_conditional_or_range(
     base_headers: dict[str, str],
     request: Request,
 ) -> Response | None:
-    """Return a 304, 206, 400, or 416 response when request headers trigger it, else None."""
-    etag_val = base_headers.get("ETag", "")
-    if etag_val and if_none_match_hits(request.headers.getlist("if-none-match"), etag_val):
-        return build_not_modified_response(Headers(headers=base_headers))
+    """Return a 304, 412, 206, 400, or 416 response when request headers trigger it, else None."""
+    hdr_view = Headers(headers=base_headers)
+    etag_val = hdr_view.get("etag", "")
+    inm_values = request.headers.getlist("if-none-match")
+    if inm_values and if_none_match_hits(inm_values, etag_val):
+        if request.method in ("GET", "HEAD"):
+            return build_not_modified_response(hdr_view)
+        return Response(status=412, headers=build_range_error_headers(hdr_view))
 
     if request.method != "GET":
         return None
@@ -130,9 +126,7 @@ def maybe_conditional_or_range(
     if http_range is None:
         return None
     if_range = request.headers.get("if-range")
-    if if_range is not None and not if_range_allows_range(
-        if_range, MutableHeaders(headers=base_headers)
-    ):
+    if if_range is not None and not if_range_allows_range(if_range, hdr_view):
         return None
 
     ranges, err_status = parse_byte_ranges(http_range, meta.size)
@@ -140,16 +134,12 @@ def maybe_conditional_or_range(
         return text(
             "Malformed Range header",
             status=400,
-            headers=_range_error_headers(base_headers),
+            headers=build_range_error_headers(hdr_view),
         )
     if err_status == 416:
         return Response(
             status=416,
-            headers=MutableHeaders(
-                headers=_range_error_headers(
-                    base_headers, {"Content-Range": f"bytes */{meta.size}"}
-                )
-            ),
+            headers=build_range_error_headers(hdr_view, {"Content-Range": f"bytes */{meta.size}"}),
         )
     if not ranges:
         return None

@@ -60,7 +60,7 @@ def if_none_match_hits(header: str | Sequence[str], etag: str) -> bool:
         if not raw.strip():
             continue
         for candidate in _split_etag_list(raw):
-            if candidate == "*" or _normalize_etag(candidate) == target:
+            if candidate == "*" or (target and _normalize_etag(candidate) == target):
                 return True
     return False
 

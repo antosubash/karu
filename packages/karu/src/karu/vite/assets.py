@@ -6,13 +6,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from karu.web import Request, Response
-from karu.web.static import (
-    _MIME_TYPES,
-    _UNSANDBOXED_EXTS,
-    public_asset_handler,
-)
+from karu.web.static import public_asset_handler
 
-__all__ = ["_MIME_TYPES", "_UNSANDBOXED_EXTS", "build_asset_handler"]
+__all__ = ["build_asset_handler"]
 
 
 def build_asset_handler(

@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 type SegmentKind = Literal["static", "param", "optional_param", "wildcard"]
 
+WEBSOCKET_METHOD = "WEBSOCKET"
 _PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 

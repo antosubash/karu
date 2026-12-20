@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,7 +40,7 @@ def _compile_channel_pattern(pattern: str) -> re.Pattern[str]:
             parts.append(".*")
         pos = match.end()
     parts.append(re.escape(pattern[pos:]))
-    parts.append("$")
+    parts.append(r"\Z")
     return re.compile("".join(parts))
 
 
@@ -56,11 +56,21 @@ def _invoke_authorizer(
     sig_params = list(sig.parameters.values())
     if not sig_params:
         return fn()
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig_params):
+        has_pos = any(
+            p.kind
+            in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+            )
+            for p in sig_params
+        )
+        return fn(ws, **params) if has_pos else fn(**params)
+    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in sig_params):
+        return fn(ws, *params.values())
     if len(sig_params) == 1:
         return fn(ws)
-    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig_params)
-    if has_var_kw:
-        return fn(ws, **params)
     kw_names = {
         p.name
         for p in sig_params[1:]
@@ -69,6 +79,18 @@ def _invoke_authorizer(
     if params and set(params).issubset(kw_names):
         return fn(ws, **params)
     return fn(ws, *params.values())
+
+
+def _normalize_excluded_ids(exclude: Any) -> set[int]:
+    if exclude is None:
+        return set()
+    if (
+        isinstance(exclude, Iterable)
+        and not isinstance(exclude, (str, bytes, bytearray, Mapping))
+        and not hasattr(exclude, "send_json")
+    ):
+        return {id(item) for item in exclude}
+    return {id(exclude)}
 
 
 class ChannelHub:
@@ -89,7 +111,7 @@ class ChannelHub:
     async def can_subscribe(self, channel: str, ws: Any) -> bool | dict[str, Any]:
         """Evaluate registered authorizers for ``channel``; private/presence fail closed."""
         for _raw, regex, fn in self._authorizers:
-            match = regex.match(channel)
+            match = regex.fullmatch(channel)
             if match is None:
                 continue
             outcome = _invoke_authorizer(fn, ws, match.groupdict())
@@ -99,6 +121,17 @@ class ChannelHub:
                 return dict(outcome)
             return bool(outcome)
         return not channel.startswith(_RESTRICTED_PREFIXES)
+
+    def _remove_from_channel(self, channel: str, ws_id: int, expected_ws: Any = None) -> None:
+        subs = self._channels.get(channel)
+        if subs is None:
+            return
+        entry = subs.get(ws_id)
+        if entry is None or (expected_ws is not None and entry[0] is not expected_ws):
+            return
+        del subs[ws_id]
+        if not subs:
+            del self._channels[channel]
 
     def subscribe(
         self,
@@ -116,11 +149,7 @@ class ChannelHub:
     def unsubscribe(self, channel: str, ws: Any) -> None:
         """Remove ``ws`` from ``channel`` and prune empty channel registries."""
         ws_id = id(ws)
-        subs = self._channels.get(channel)
-        if subs is not None:
-            subs.pop(ws_id, None)
-            if not subs:
-                del self._channels[channel]
+        self._remove_from_channel(channel, ws_id, expected_ws=ws)
         joined = self._ws_channels.get(ws_id)
         if joined is not None:
             joined.discard(channel)
@@ -134,11 +163,7 @@ class ChannelHub:
         if not joined:
             return
         for channel in joined:
-            subs = self._channels.get(channel)
-            if subs is not None:
-                subs.pop(ws_id, None)
-                if not subs:
-                    del self._channels[channel]
+            self._remove_from_channel(channel, ws_id, expected_ws=ws)
 
     async def broadcast(
         self,
@@ -152,25 +177,25 @@ class ChannelHub:
         subs = self._channels.get(channel)
         if not subs:
             return 0
-        if exclude is None:
-            excluded_ids: set[int] = set()
-        elif isinstance(exclude, (set, frozenset, list, tuple)):
-            excluded_ids = {id(item) for item in exclude}
-        else:
-            excluded_ids = {id(exclude)}
+        excluded_ids = _normalize_excluded_ids(exclude)
         payload = {"channel": channel, "event": event, "data": data}
         dead: list[Any] = []
         sent = 0
         for ws_id, (ws, _member) in list(subs.items()):
             if ws_id in excluded_ids:
                 continue
+            current = self._channels.get(channel)
+            if current is None or current.get(ws_id, (None,))[0] is not ws:
+                continue
             try:
                 await ws.send_json(payload)
                 sent += 1
             except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.disconnect(ws)
+                dead.append((ws_id, ws))
+        for ws_id, ws in dead:
+            current = self._channels.get(channel)
+            if current is not None and current.get(ws_id, (None,))[0] is ws:
+                self.disconnect(ws)
         return sent
 
     def members(self, channel: str) -> list[ChannelMember]:
@@ -197,7 +222,10 @@ class ChannelHub:
 
 
 class Reverb(ChannelHub):
-    """Per-App in-process Reverb hub facade (multi-node distributed Reverb is v0.2.0+)."""
+    """Standalone in-process Reverb hub facade (multi-node distributed Reverb is v0.2.0+).
+
+    Bind an instance via application services or ``Options`` when sharing across handlers.
+    """
 
     @property
     def hub(self) -> ChannelHub:

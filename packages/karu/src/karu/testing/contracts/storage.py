@@ -51,6 +51,11 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
         except FileNotFoundOnDiskError:
             pass
         try:
+            await disk.get_range(k_missing, 0, 4)
+            raise AssertionError("get_range() on missing file must raise FileNotFoundOnDiskError")
+        except FileNotFoundOnDiskError:
+            pass
+        try:
             await disk.copy(k_missing, k_copy)
             raise AssertionError("copy() on missing src must raise FileNotFoundOnDiskError")
         except FileNotFoundOnDiskError:
@@ -67,6 +72,22 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
         require_capability(await disk.exists(k_txt), "put() file not reported by exists()")
         require_capability(await disk.get(k_txt) == b"hello storage", "get() bytes mismatch")
         require_capability(await disk.get(k_str) == b"markdown body", "get() str mismatch")
+        require_capability(
+            await disk.get_range(k_txt, 6, 13) == b"storage", "get_range() subrange mismatch"
+        )
+        require_capability(await disk.get_range(k_txt, 3, 3) == b"", "get_range() empty mismatch")
+        require_capability(
+            await disk.get_range(k_txt, 6, 99) == b"storage", "get_range() clamped-end mismatch"
+        )
+        require_capability(
+            await disk.get_range(k_txt, 13, 20) == b"", "get_range() start>=size mismatch"
+        )
+        for bad_start, bad_end in ((-1, 2), (5, 2)):
+            try:
+                await disk.get_range(k_txt, bad_start, bad_end)
+                raise AssertionError(f"get_range({bad_start}, {bad_end}) must raise ValueError")
+            except ValueError:
+                pass
 
         # Stat metadata
         meta = await disk.stat(k_txt)

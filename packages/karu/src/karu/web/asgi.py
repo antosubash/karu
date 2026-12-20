@@ -26,11 +26,28 @@ __all__ = [
     "is_api_path",
     "log_access",
     "parse_content_length",
+    "resolve_proxy_context",
     "resolve_reporter",
     "resolve_request_id",
     "resolve_tracer",
     "run_hook",
 ]
+
+
+def resolve_proxy_context(
+    proxies: Any,
+    scope: dict[str, Any],
+    *,
+    scheme: str | None = None,
+) -> tuple[Headers, str, bool, str]:
+    """Strip untrusted forwarded headers and resolve (headers, ip, is_secure, host)."""
+    mutable_headers = Headers(raw=scope.get("headers", [])).mutablecopy()
+    client = scope.get("client")
+    raw_scheme = scheme if scheme is not None else str(scope.get("scheme", "http"))
+    ip, is_secure, host = proxies.apply(
+        str(client[0]) if client else "", raw_scheme, mutable_headers
+    )
+    return Headers(raw=mutable_headers.raw), ip, is_secure, host
 
 
 def is_api_path(path: str, api_prefix: str | None) -> bool:

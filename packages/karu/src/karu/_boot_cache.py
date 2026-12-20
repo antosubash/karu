@@ -24,8 +24,19 @@ def _resolve_cache_dir(app: Any) -> Path:
 def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     """Validate CACHE_DRIVER against supported drivers when cache_stores is unset."""
     raw_stores = opts.cache_stores
-    if raw_stores is not None and (callable(raw_stores) or raw_stores):
-        return
+    if raw_stores is not None:
+        if callable(raw_stores):
+            return
+        if not isinstance(raw_stores, Mapping):
+            errors.append(
+                TypeError(
+                    "Options.cache_stores must be a Mapping, callable, or None, "
+                    f"got {type(raw_stores).__name__}."
+                )
+            )
+            return
+        if raw_stores:
+            return
     driver = str(cfg.cache.driver).strip().lower()
     if driver in ("memory", "database", "file", "failover", "discard"):
         return
@@ -90,23 +101,49 @@ def _build_failover_store(app: Any, clock_proxy: Any, memory_cls: Any) -> Any:
     return memory_cls(clock=clock_proxy)
 
 
+def _call_store_factory(factory: Any, app: Any) -> Any:
+    try:
+        params = list(inspect.signature(factory).parameters.values())
+    except (TypeError, ValueError):
+        return factory(app)
+    if not params:
+        return factory()
+    positional = [
+        p
+        for p in params
+        if p.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        )
+    ]
+    if positional:
+        return factory(app)
+    kw_only = [p for p in params if p.kind is inspect.Parameter.KEYWORD_ONLY]
+    if any(p.name == "app" for p in kw_only):
+        return factory(app=app)
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
+        return factory()
+    return factory(app)
+
+
 def _resolve_cache_stores(app: Any) -> dict[str, Any] | None:
     raw = app.options.cache_stores
     if raw is None:
         return None
     if callable(raw):
-        try:
-            param_count = len(inspect.signature(raw).parameters)
-        except (TypeError, ValueError):
-            resolved = raw(app)
-        else:
-            resolved = raw() if param_count == 0 else raw(app)
+        resolved = _call_store_factory(raw, app)
         if not isinstance(resolved, Mapping):
             raise TypeError(
                 "Options.cache_stores factory must return a Mapping, "
                 f"got {type(resolved).__name__}."
             )
-        return dict(resolved)
+        return dict(resolved) if resolved else None
+    if not isinstance(raw, Mapping):
+        raise TypeError(
+            f"Options.cache_stores must be a Mapping, callable, or None, got {type(raw).__name__}."
+        )
     return dict(raw) if raw else None
 
 

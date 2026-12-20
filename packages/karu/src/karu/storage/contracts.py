@@ -28,6 +28,7 @@ __all__ = [
     "StorageError",
     "StorageForbiddenError",
     "guess_content_type",
+    "validate_byte_range",
 ]
 
 
@@ -86,6 +87,12 @@ class SignedRequest:
     url: str
     headers: Mapping[str, str]
     expires_at: datetime
+
+
+def validate_byte_range(start: int, end: int) -> None:
+    """Validate a half-open byte range ``[start, end)``."""
+    if start < 0 or end < start:
+        raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
 
 
 def guess_content_type(path: str) -> str:

@@ -26,7 +26,13 @@ from karu.testing._cookies import (
     parse_cookie_expiry_updates,
     prune_expired_cookie_jar,
 )
-from karu.testing._helpers import PrecognitionClient, fake_file, fake_image
+from karu.testing._helpers import (
+    JSON_UNSET,
+    PrecognitionClient,
+    build_post_json_kwargs,
+    fake_file,
+    fake_image,
+)
 from karu.testing.command import CommandTester
 from karu.testing.event import EventFake
 from karu.testing.httpclient import HttpFake
@@ -253,8 +259,9 @@ class TestClient:
     async def post(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("POST", url, **kwargs)
 
-    async def post_json(self, url: str, data: Any = None, **kwargs: Any) -> TestResponse:
-        return await self.post(url, json=data, **kwargs)
+    async def post_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """POST JSON via ``data`` or ``json=`` (``None`` -> ``null``, omitted -> ``{}``)."""
+        return await self.post(url, **build_post_json_kwargs(data, kwargs))
 
     async def put(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PUT", url, **kwargs)

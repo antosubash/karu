@@ -1,0 +1,63 @@
+---
+name: queues-and-integrations
+description: Use Karu events, tasks/ticks, queues, scheduler, local/S3 storage, HTTP client, subprocess runner, and mailers.
+---
+
+# Queues and Integrations (`v0.1.0`)
+
+Locate the bundled guides for complete export lists and env vars:
+
+```bash
+uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
+```
+
+Read `async-and-operations.md` and `integrations-and-io.md` inside `docs_dir()`.
+
+## Events (`karu.event`) & Tasks/Ticks (`karu.task`)
+
+- **Events:** Register on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=False)`. Emit with `dispatch(event)`; inspect with `event:list`; suppress with `muted()`.
+- **Tasks:** Structured concurrency over `asyncio.TaskGroup`: `Group`, `both`, `each`, `first`, `go`, `map`, `run`, `sleep`, `timeout`.
+- **Ticks:** Define periodic background loops with `Tick` / `TickRunner`, register on `Options(ticks=[...])` or `registrar.ticks(...)`, managed by `app.start_ticks()` / `await app.stop_ticks()`.
+
+## Queues (`karu.queue`)
+
+Jobs are **JSON-only** and must be allowlisted on `Options(jobs=[...])` or `registrar.jobs(...)`:
+
+```python
+from karu.queue import job
+
+
+@job(
+    queue="emails", tries=3, backoff=(1.0, 5.0, 30.0), timeout=60.0, unique=True, after_commit=True
+)
+class SendWelcomeEmail:
+    def __init__(self, user_id: int) -> None:
+        self.user_id = user_id
+
+    async def handle(self) -> None: ...
+```
+
+- Drivers: `SyncDriver` (default), `MemoryDriver`, `DatabaseDriver` (`create_queue_tables`, `DatabaseBatchStore`), `RedisDriver` (requires `karu[redis]`), `DiscardDriver`. (`sqs` is deferred to `v0.2.0+`.)
+- `QueueManager` (`app.queue`): `dispatch`, `dispatch_sync`, `bulk`, `chain` / `dispatch_chain`, `batch` / `dispatch_batch` (`then_fn`, `catch_fn`, `finally_fn`), unique jobs (`DEFAULT_UNIQUE_FOR_SECONDS`; `unique=True` with shared queue drivers requires a shared cache store), and middleware (`WithoutOverlapping`, `RateLimited`).
+- Worker: `Worker` (`run()`, `stop()`, `stop_event`) or CLI `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`.
+
+## Scheduler (`karu.schedule`)
+
+Requires `karu[schedule]` (`croniter`) for cron expressions. Register via `Options(schedule=fn)` or `registrar.schedule(fn)`:
+
+- `s.command(...)`, `s.job(...)`, `s.call(...)` with `cron`, `every_minute`, `every_five_minutes`, `hourly`, `daily`, `daily_at`, `weekly`, `monthly`, `weekdays`, `weekends`, `between`, `when`, `skip`, `without_overlapping`, `on_one_server`.
+- Commands: `schedule:list`, `schedule:run`, `schedule:work [--interval=<sec>]`.
+
+## Storage (`karu.storage`)
+
+Access disks through `app.storage` (`StorageManager`):
+
+- `LocalDisk`: Confined to `root` via `dir_fd` + `O_NOFOLLOW`. Serve safely with `mount_storage_routes()` / `disk_file()` / `disk_download()` (every response enforces `Content-Security-Policy: sandbox; default-src 'none'`, `X-Content-Type-Options: nosniff`, and sanitized `Content-Disposition` when a `filename` is supplied).
+- `S3Disk` (`S3Config`): Lazy `obstore` wrapper (`karu[storage]`) for AWS S3, MinIO, R2, or RustFS.
+- `MemoryDisk`: In-memory disk for fast tests.
+
+## HTTP Client (`karu.httpclient`), Process (`karu.process`) & Mail (`karu.mail`)
+
+- **HTTP client (`app.http` / `karu.httpclient`):** Fluent `httpx` wrapper (`base_url`, `with_token`, `with_headers`, `timeout`, `retry`, `as_json`, `as_form`, `as_multipart`, `attach`, `get`/`get_json`, `post`/`post_json`, `put`, `patch`, `delete`, `stream`).
+- **Process (`karu.process`):** Fluent async subprocess runner with timeouts and process-group cleanup (`path`, `timeout`, `idle_timeout`, `env`, `input`, `quietly`, `run`, `shell`, `start`, `start_shell`).
+- **Mail (`app.mail` / `karu.mail`):** Build messages with `Email()` or `Mailable`. Transports: `LogTransport` (default), `DiscardTransport`, `MemoryTransport`, `SmtpTransport` (`karu[mail]` / `aiosmtplib`), `ResendTransport` (`RESEND_API_KEY`). Queue via `Mailer.queue()` / `PendingMail.queue()`. Plug into auth with `make_password_reset_sender` and `make_verification_sender`.

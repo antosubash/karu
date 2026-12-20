@@ -1,0 +1,169 @@
+"""Internal ASGI lifespan, request-ID, reporter/tracer, and hook execution helpers."""
+
+from __future__ import annotations
+
+import contextlib
+import inspect
+import re
+import secrets
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from starlette.datastructures import Headers
+
+from karu._internal.protocols import ErrorReporterProtocol, NoOpTracer, TelemetryTracer
+from karu._internal.routepattern import normalize_uri
+from karu.web.body import ASGIReceive
+from karu.web.request import LifecycleHook, Request
+from karu.web.response import Response
+from karu.web.send import ASGISend
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+__all__ = [
+    "ensure_security_headers",
+    "handle_lifespan",
+    "is_api_path",
+    "log_access",
+    "parse_content_length",
+    "resolve_proxy_context",
+    "resolve_reporter",
+    "resolve_request_id",
+    "resolve_tracer",
+    "run_hook",
+]
+
+
+def resolve_proxy_context(
+    proxies: Any,
+    scope: dict[str, Any],
+    *,
+    scheme: str | None = None,
+) -> tuple[Headers, str, bool, str]:
+    """Strip untrusted forwarded headers and resolve (headers, ip, is_secure, host)."""
+    mutable_headers = Headers(raw=scope.get("headers", [])).mutablecopy()
+    client = scope.get("client")
+    raw_scheme = scheme if scheme is not None else str(scope.get("scheme", "http"))
+    ip, is_secure, host = proxies.apply(
+        str(client[0]) if client else "", raw_scheme, mutable_headers
+    )
+    return Headers(raw=mutable_headers.raw), ip, is_secure, host
+
+
+def is_api_path(path: str, api_prefix: str | None) -> bool:
+    """Return True when path matches or lies under a configured non-root api_prefix."""
+    if not api_prefix:
+        return False
+    norm = normalize_uri(api_prefix)
+    if norm == "/":
+        return False
+    return path == norm or path.startswith(f"{norm}/")
+
+
+def ensure_security_headers(resp: Response) -> Response:
+    """Attach default security headers when absent (used on outer error safety nets)."""
+    if "x-frame-options" not in resp.headers:
+        resp = resp.with_header("X-Frame-Options", "SAMEORIGIN")
+    if "x-content-type-options" not in resp.headers:
+        resp = resp.with_header("X-Content-Type-Options", "nosniff")
+    return resp
+
+
+def log_access(
+    app: Any,
+    env: str,
+    req: Request,
+    status: int,
+    ms: float,
+    rid: str,
+    *,
+    access_level: str = "",
+) -> None:
+    """Emit a structured HTTP access log line to the App's logger."""
+    app_logger = getattr(app, "logger", None)
+    if app_logger is None:
+        return
+    level = access_level.strip().lower()
+    if level in ("off", "none", "false", "0"):
+        return
+    if level == "info":
+        log_fn = app_logger.info
+    elif level == "debug":
+        log_fn = app_logger.debug
+    else:
+        log_fn = app_logger.info if env.strip().lower() == "local" else app_logger.debug
+    with contextlib.suppress(Exception):
+        log_fn(
+            "http.request",
+            method=req.method,
+            path=req.path,
+            status=status,
+            duration_ms=round(ms, 3),
+            request_id=rid,
+        )
+
+
+def resolve_request_id(headers: Headers) -> str:
+    """Reuse a validated ASCII X-Request-Id or generate a 128-bit hex token."""
+    incoming = headers.get("x-request-id", "").strip()
+    return incoming if incoming and _REQUEST_ID_RE.match(incoming) else secrets.token_hex(16)
+
+
+def parse_content_length(headers: Headers) -> int | None:
+    """Parse a non-negative integer Content-Length header if present."""
+    raw = headers.get("content-length", "").strip()
+    return int(raw) if raw and raw.isdigit() else None
+
+
+def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:
+    reporter = getattr(app, "error_reporter", None)
+    return reporter if isinstance(reporter, ErrorReporterProtocol) else None
+
+
+def resolve_tracer(app: Any) -> TelemetryTracer:
+    tracer = getattr(app, "tracer", None)
+    return tracer if isinstance(tracer, TelemetryTracer) else NoOpTracer()
+
+
+async def run_hook(
+    fn: LifecycleHook,
+    reporter: ErrorReporterProtocol | None,
+    phase: str,
+) -> None:
+    """Invoke a sync or async lifecycle hook, reporting exceptions without raising."""
+    try:
+        result = fn()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as exc:
+        if reporter is not None:
+            with contextlib.suppress(Exception):
+                await reporter.report(exc, phase=phase)
+
+
+async def handle_lifespan(
+    receive: ASGIReceive,
+    send: ASGISend,
+    startup: Callable[[], Awaitable[None]] | None,
+    shutdown: Callable[[], Awaitable[None]] | None,
+) -> None:
+    """Handle ASGI lifespan.startup and lifespan.shutdown protocol messages."""
+    while True:
+        msg_type = (await receive()).get("type")
+        if msg_type == "lifespan.startup":
+            try:
+                if startup is not None:
+                    await startup()
+            except Exception as exc:
+                await send({"type": "lifespan.startup.failed", "message": str(exc)})
+                return
+            await send({"type": "lifespan.startup.complete"})
+        elif msg_type == "lifespan.shutdown":
+            try:
+                if shutdown is not None:
+                    await shutdown()
+            except Exception as exc:
+                await send({"type": "lifespan.shutdown.failed", "message": str(exc)})
+                return
+            await send({"type": "lifespan.shutdown.complete"})
+            return

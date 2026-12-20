@@ -1,0 +1,143 @@
+# Integrations and I/O
+
+## Storage (`karu.storage`)
+
+Access disks through `app.storage` (`StorageManager`): `register(name, disk, default=False)`, `has(name)`, `names()`, `disk(name=None)`, `fake(name=None)`.
+
+### Local Disk (`LocalDisk`)
+
+Strictly confined to `root` using `dir_fd` + `O_NOFOLLOW` to prevent symlink escapes and path traversal:
+
+```python
+from karu.storage import LocalDisk, mount_storage_routes
+
+disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
+```
+
+Use `mount_storage_routes()` or `disk_file(..., request=request)` / `disk_download(..., request=request)` to serve files safely. Every streamed file response sets:
+
+- `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
+- `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
+- `Accept-Ranges: bytes` (when size is known), quoted `ETag` (when metadata provides one), and `Last-Modified` (when metadata provides one).
+- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_range(path, start, end)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
+- Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
+
+### S3 Disk (`S3Disk`)
+
+Install `karu[storage]` (`obstore`) for AWS S3, RustFS, Cloudflare R2, or MinIO:
+
+```python
+from karu.storage import S3Config, S3Disk
+
+s3 = S3Disk(
+    S3Config(
+        bucket="uploads",
+        endpoint="http://127.0.0.1:9000",
+        region="us-east-1",
+        access_key_id=cfg.filesystems.s3_access_key,
+        secret_access_key=cfg.filesystems.s3_secret_key,
+        allow_http=True,
+        force_path_style=True,  # set S3_FORCE_PATH_STYLE=true for MinIO/RustFS path-style URLs
+    )
+)
+```
+
+`S3Disk` imports `obstore` lazily so bare installs never require it.
+
+> **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
+>
+> **Private `S3Disk` and `mount_storage_routes()`:** `mount_storage_routes()` requires `verify_signed_request()` for private disks (implemented by `LocalDisk` and `MemoryDisk`). Passing a private `S3Disk` (`public=False`) fails fast with `TypeError`; serve private S3 objects through explicit routes calling `disk_file()` / `disk_download()` or generate presigned URLs via `S3Disk.temporary_url()`.
+
+### Signed Requests & Helpers
+
+`karu.storage` also exports `MemoryDisk`, `Disk`, `Metadata`, `SignedRequest`, `VerifiedStorageSignature`, `STORAGE_URL_DOMAIN`, `DEFAULT_MAX_UPLOAD_BYTES`, `guess_content_type`, `normalize_prefix`, `normalize_storage_path`, and errors `StorageError`, `StorageForbiddenError`, `FileNotFoundOnDiskError`, `InvalidSignatureError`, `PathTraversalError`.
+
+## HTTP Client (`karu.httpclient`)
+
+Async `httpx`-backed fluent client (`app.http` or module-level facade functions):
+
+```python
+from karu import httpclient
+
+resp = await (
+    httpclient.base_url("https://api.example.com")
+    .with_token("secret")
+    .timeout(10.0)
+    .retry(3)
+    .get_json("/v1/status")
+)
+```
+
+Exports:
+
+- Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
+- Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
+- Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
+
+> **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
+
+```python
+from collections.abc import AsyncIterator
+from karu import httpclient
+from karu.web import Request, Response, stream
+
+
+async def proxy_events(r: Request) -> Response:
+    async def chunks() -> AsyncIterator[bytes]:
+        client = httpclient.base_url("https://upstream.example").timeout(30.0)
+        try:
+            async with client.stream(
+                "GET", "/events", headers={"X-Request-Id": r.request_id}
+            ) as resp:
+                async for chunk in resp.aiter_bytes():
+                    yield chunk
+        finally:
+            await client.close()
+
+    return stream(chunks(), media_type="text/event-stream")
+```
+
+## Subprocess Execution (`karu.process`)
+
+Fluent async subprocess wrapper with timeouts and process-group cleanup (`PendingProcess`, `RunningProcess`, `Result`):
+
+```python
+from karu import process
+
+result = await process.timeout(15.0).path("/srv/app").run(["git", "rev-parse", "HEAD"])
+```
+
+Top-level helpers in `karu.process`:
+
+- Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`, `on_stdout(cb)`, `on_stderr(cb)`.
+- Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`, `pipe(steps_or_builder, *, input=None, stop_on_error=True)` (UTF-8 text chaining; binary stdout is decoded with UTF-8 replacement), `pool(tasks_or_builder)`.
+- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`.
+
+## Mail (`karu.mail`)
+
+Access the per-app `Mailer` via `app.mail`. Build messages with `Email` or `Mailable`:
+
+```python
+from karu.mail import Email
+
+await app.mail.send(
+    Email().to("alice@example.com").subject("Welcome").text("Thanks for signing up.")
+)
+```
+
+Use `Email.view(template, data)` to render an HTML body from `app.views` and `Email.text_view(template, data)` to render a plain-text body (templates ending in `.txt`, `.txt.jinja`, or `.txt.jinja2` automatically disable Jinja2 HTML autoescaping).
+
+Transports exported by `karu.mail`:
+
+- `LogTransport` (default; `MAIL_MAILER=log`)
+- `DiscardTransport`
+- `MemoryTransport`
+- `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`)
+- `ResendTransport` (`RESEND_API_KEY`)
+
+Queued mail & auth bridge:
+
+- `PendingMail.queue()` / `Mailer.queue()` dispatches `SendMailJob` onto the app's queue.
+- `make_password_reset_sender(mailer, subject="Reset Password", template=None)` plugs into `PasswordBroker.on_send_reset`.
+- `make_verification_sender(mailer, ...)` plugs into email verification flows.
+- Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.

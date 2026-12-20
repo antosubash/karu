@@ -1,0 +1,170 @@
+"""Pure-Python Jinja2 SSR template files for `karu new --ssr`."""
+
+from __future__ import annotations
+
+from karu.scaffold._common import python_pyproject_toml
+
+__all__ = ["SSR_TEMPLATE_FILES"]
+
+SSR_TEMPLATE_FILES: dict[str, str] = {
+    "pyproject.toml": python_pyproject_toml("{{app_name}} Jinja2 SSR app built with Karu"),
+    ".env.example": (
+        "APP_NAME={{app_name}}\n"
+        "APP_ENV=local\n"
+        "APP_DEBUG=true\n"
+        "APP_URL=http://localhost:8000\n"
+        "APP_KEY=\n"
+        "# DB_URL=sqlite+aiosqlite:///storage/{{app_slug}}.db\n"
+        "# CACHE_DRIVER=file\n"
+        "# CACHE_PATH=storage/cache\n"
+        "# SESSION_DRIVER=file\n"
+        "# SESSION_FILES_PATH=storage/sessions\n"
+        "SESSION_SECURE_COOKIE=false\n"
+        "# S3_FORCE_PATH_STYLE=true  # required for MinIO/RustFS path-style endpoints\n"
+        "# MAIL_MAILER=log\n"
+        "# MAIL_HOST=127.0.0.1\n"
+        "# MAIL_PORT=587\n"
+        "# MAIL_START_TLS=false  # local Mailpit/SMTP catchers (default: true)\n"
+        "# MAIL_FROM_ADDRESS=noreply@example.com\n"
+        "# MAIL_FROM_NAME={{app_name}}\n"
+    ),
+    ".gitignore": (
+        ".env\n"
+        "__pycache__/\n"
+        "*.pyc\n"
+        ".pytest_cache/\n"
+        ".ruff_cache/\n"
+        ".venv/\n"
+        "storage/*.db*\n"
+        "storage/cache/\n"
+        "storage/logs/\n"
+        "storage/sessions/\n"
+    ),
+    "README.md": (
+        "# {{app_name}}\n\n"
+        "Classic Jinja2 SSR app built with Karu (pure Python, no Node/Vite).\n\n"
+        "## Quickstart\n\n"
+        "```bash\n"
+        "uv sync\n"
+        "uv run python main.py migrate\n"
+        "uv run python main.py serve\n"
+        "uv run pytest\n"
+        "```\n"
+    ),
+    "main.py": (
+        '"""CLI entrypoint for the {{app_name}} Jinja2 SSR Karu app."""\n\n'
+        "from __future__ import annotations\n\n"
+        "import karu\n\n"
+        "from app.bootstrap import create_options\n\n"
+        'if __name__ == "__main__":\n'
+        "    raise SystemExit(karu.run(create_options()))\n"
+    ),
+    "app/__init__.py": '"""{{app_name}} Jinja2 SSR package."""\n',
+    "app/bootstrap.py": (
+        '"""Application wiring for the {{app_name}} Jinja2 SSR app."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu import Options, Routes\n"
+        "from karu.config import Config\n"
+        "from karu.head import HeadConfig\n"
+        "from karu.middleware import MiddlewareStacks\n"
+        "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
+        "from karu.view import ViewEngine\n\n"
+        "from app.routes import register_bare, register_web\n\n"
+        '__all__ = ["create_options"]\n\n\n'
+        "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
+        "    del cfg\n"
+        "    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())\n\n\n"
+        "def _configure_views(engine: ViewEngine) -> None:\n"
+        "    del engine\n\n\n"
+        "def create_options() -> Options:\n"
+        '    """Build Karu Options for this pure-Python Jinja2 SSR app."""\n'
+        "    return Options(\n"
+        "        routes=Routes(web=register_web, bare=register_bare),\n"
+        "        middleware=_configure_middleware,\n"
+        "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
+        "        configure_views=_configure_views,\n"
+        "    )\n"
+    ),
+    "app/routes.py": (
+        '"""Web route definitions for {{app_name}}."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.config import Config\n"
+        "from karu.routing import Router\n"
+        "from karu.view import view\n"
+        "from karu.web import Request, Response, public_asset_handler, redirect\n\n"
+        '__all__ = ["register_bare", "register_web"]\n\n\n'
+        "async def home(r: Request) -> Response:\n"
+        '    """Render the welcome page."""\n'
+        "    del r\n"
+        '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
+        "async def submit(r: Request) -> Response:\n"
+        '    """Handle the sample CSRF-protected form submission."""\n'
+        "    del r\n"
+        '    return redirect("/", status=303)\n\n\n'
+        "def register_web(router: Router, cfg: Config) -> None:\n"
+        '    """Register Jinja2 SSR web routes."""\n'
+        "    del cfg\n"
+        '    router.get("/", home).name("home")\n'
+        '    router.post("/", submit).name("home.submit")\n\n\n'
+        "def register_bare(router: Router, cfg: Config) -> None:\n"
+        '    """Register stateless routes outside the session/cookie middleware stack."""\n'
+        "    del cfg\n"
+        '    router.get("/static/{path...}", public_asset_handler("public"))\n'
+    ),
+    "public/css/app.css": (
+        "body {\n"
+        "  font-family: system-ui, sans-serif;\n"
+        "  margin: 0;\n"
+        "  padding: 2rem;\n"
+        "  line-height: 1.5;\n"
+        "}\n"
+        "main {\n"
+        "  max-width: 48rem;\n"
+        "  margin: 0 auto;\n"
+        "}\n"
+    ),
+    "resources/views/layouts/base.html": (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "  {% block head %}"
+        "{{ head().title(app_name | default('{{app_name}}')).render() }}"
+        "{% endblock %}\n"
+        '  <link rel="stylesheet" href="/static/css/app.css">\n'
+        "</head>\n"
+        "<body>\n"
+        "  <main>{% block content %}{% endblock %}</main>\n"
+        "</body>\n"
+        "</html>\n"
+    ),
+    "resources/views/pages/home.html": (
+        '{% extends "layouts/base.html" %}\n'
+        "{% block content %}\n"
+        "  <h1>Welcome to {{ app_name }}</h1>\n"
+        "  <p>Pure-Python Jinja2 SSR powered by Karu.</p>\n"
+        '  <form method="post" action="/">\n'
+        "    {{ csrf_field() }}\n"
+        "  </form>\n"
+        "{% endblock %}\n"
+    ),
+    "tests/test_smoke.py": (
+        '"""Smoke tests for the {{app_name}} Jinja2 SSR app."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.crypt import generate_key\n"
+        "from karu.testing import TestClient\n\n"
+        "from app.bootstrap import create_options\n\n\n"
+        "async def test_ssr_smoke() -> None:\n"
+        '    async with TestClient(create_options(), env={"APP_KEY": generate_key()}) as client:\n'
+        '        (await client.get("/up")).assert_ok()\n'
+        '        home = await client.get("/", headers={"Accept": "text/html"})\n'
+        "        home.assert_ok()\n"
+        '        home.assert_see("Welcome to {{app_name}}")\n'
+        "        home.assert_see('name=\"_token\"')\n"
+        '        home.assert_dont_see(\'name="_token" value=""\')\n'
+        '        css = await client.get("/static/css/app.css")\n'
+        "        css.assert_ok()\n"
+        '        assert "text/css" in css.headers.get("content-type", "")\n'
+    ),
+}

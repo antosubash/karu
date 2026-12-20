@@ -1,0 +1,298 @@
+"""Slot-backed Karu HTTP Request object with lazy input transforms and lifecycle hooks."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from typing import Any
+
+from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
+
+from karu._internal.routepattern import normalize_uri
+from karu.web._request_ext import RequestExtMixin
+from karu.web.body import BoundedReceive, Limits
+from karu.web.form import (
+    coerce_raw_bytes,
+    coerce_raw_path,
+    decode_request_json,
+    extract_hostname,
+    lookup_dot,
+    match_path_patterns,
+    merge_request_input,
+    parse_form_data,
+    parse_path_int,
+    report_request_error,
+    route_body_limit,
+)
+from karu.web.input import (
+    InputTransform,
+    build_full_url_with_query,
+    expects_json_request,
+    extract_bearer_token,
+    format_full_url,
+    format_request_root,
+    negotiate_media_type,
+    parse_cookies,
+    wants_json_accept,
+)
+from karu.web.proxy import ip_network as compute_ip_network
+
+type LifecycleHook = Callable[[], Awaitable[Any] | Any]
+
+__all__ = ["LifecycleHook", "Request"]
+
+
+class Request(RequestExtMixin):
+    """Per-request view over an ASGI scope and streaming BoundedReceive."""
+
+    __slots__ = (
+        "_after_response", "_app", "_background_tasks", "_cookies", "_form_data",
+        "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
+        "_json_value", "_limits", "_method", "_path", "_path_params", "_precognitive",
+        "_query_params", "_raw_path", "_raw_query", "_receive", "_request_id", "_route_name",
+        "_route_pattern", "_scope", "_session", "_transforms",
+    )  # fmt: skip
+
+    def __init__(
+        self,
+        scope: Mapping[str, Any],
+        receive: BoundedReceive,
+        *,
+        headers: Headers,
+        ip: str,
+        is_secure: bool,
+        host: str,
+        app: Any = None,
+        limits: Limits | None = None,
+        path: str | None = None,
+        request_id: str = "",
+    ) -> None:
+        self._scope = scope
+        self._receive = receive
+        self._headers = headers
+        self._ip = ip
+        self._is_secure = is_secure
+        self._host = host
+        self._app = app
+        self._request_id = request_id
+        self._limits = limits if limits is not None else Limits()
+        self._method = str(scope.get("method", "GET")).upper()
+        self._raw_path = coerce_raw_path(scope.get("raw_path"), str(scope.get("path", "/")))
+        self._raw_query = coerce_raw_bytes(scope.get("query_string"), "")
+        self._path = normalize_uri(path if path is not None else str(scope.get("path", "/")))
+        self._cookies: dict[str, str] | None = None
+        self._query_params: QueryParams | None = None
+        self._path_params: dict[str, str] = {}
+        self._route_name = self._route_pattern = ""
+        self._json_only = self._json_loaded = self._precognitive = False
+        self._session: Any = None
+        self._transforms: list[InputTransform] = []
+        self._json_value: Any = None
+        self._form_data: FormData | None = None
+        self._after_response: list[LifecycleHook] = []
+        self._background_tasks: list[LifecycleHook] = []
+
+    @property
+    def scope(self) -> Mapping[str, Any]:
+        return self._scope
+
+    @property
+    def app(self) -> Any:
+        return self._app
+
+    @property
+    def method(self) -> str:
+        return self._method
+
+    @property
+    def path(self) -> str:
+        return self._path
+
+    @property
+    def raw_path(self) -> bytes:
+        return self._raw_path
+
+    @property
+    def raw_query(self) -> bytes:
+        return self._raw_query
+
+    @property
+    def query_string(self) -> str:
+        return self._raw_query.decode("latin-1")
+
+    @property
+    def root(self) -> str:
+        return format_request_root(self._is_secure, self._host)
+
+    @property
+    def full_url(self) -> str:
+        return format_full_url(self.root, self._path, self.query_string)
+
+    @property
+    def host(self) -> str:
+        return self._host
+
+    @property
+    def hostname(self) -> str:
+        return extract_hostname(self._host)
+
+    @property
+    def is_secure(self) -> bool:
+        return self._is_secure
+
+    @property
+    def ip(self) -> str:
+        return self._ip
+
+    @property
+    def ip_network(self) -> str:
+        return compute_ip_network(self._ip)
+
+    @property
+    def headers(self) -> Headers:
+        return self._headers
+
+    @property
+    def cookies(self) -> dict[str, str]:
+        if self._cookies is None:
+            self._cookies = parse_cookies(self._headers.getlist("cookie"))
+        return self._cookies
+
+    @property
+    def query_params(self) -> QueryParams:
+        if self._query_params is None:
+            self._query_params = QueryParams(self._raw_query)
+        return self._query_params
+
+    @property
+    def path_params(self) -> dict[str, str]:
+        return self._path_params
+
+    @property
+    def route_name(self) -> str:
+        return self._route_name
+
+    @property
+    def route_pattern(self) -> str:
+        return self._route_pattern
+
+    @property
+    def limits(self) -> Limits:
+        return self._limits
+
+    @property
+    def disconnected(self) -> asyncio.Event:
+        return self._receive.disconnected
+
+    def set_method(self, method: str) -> None:
+        self._method = method.upper()
+
+    def set_route_info(
+        self,
+        *,
+        name: str,
+        pattern: str,
+        path_params: dict[str, str],
+        limits: Limits | None = None,
+        json_only: bool = False,
+        precognitive: bool = False,
+    ) -> None:
+        self._route_name, self._route_pattern, self._path_params = name, pattern, path_params
+        self._json_only, self._precognitive = json_only, precognitive
+        if limits is not None:
+            self._limits = limits
+            if (cap := route_body_limit(limits, self._content_type())) is not None:
+                self._receive.set_limit(cap)
+
+    def _content_type(self) -> str:
+        return self._headers.get("content-type", "").split(";", 1)[0].strip().lower()
+
+    def path_value(self, name: str, default: str = "") -> str:
+        return self._path_params.get(name, default)
+
+    def path_int(self, name: str) -> int:
+        return parse_path_int(self._path_params, name)
+
+    def is_(self, *patterns: str) -> bool:
+        return match_path_patterns(self._path, patterns)
+
+    def full_url_with_query(self, overrides: Mapping[str, Any]) -> str:
+        return build_full_url_with_query(self.full_url, self.query_params, overrides)
+
+    def bearer_token(self) -> str | None:
+        return extract_bearer_token(self._headers.get("authorization", ""))
+
+    def accepts(self, *types: str) -> bool:
+        return self.prefers(*types) is not None
+
+    def prefers(self, *types: str) -> str | None:
+        return negotiate_media_type(self._headers.get("accept", ""), types)
+
+    def wants_json(self) -> bool:
+        return wants_json_accept(self._headers.get("accept", ""))
+
+    def expects_json(self) -> bool:
+        return expects_json_request(
+            self._json_only,
+            self._headers.get("x-requested-with", ""),
+            self._headers.get("accept", ""),
+            is_inertia=self._headers.get("x-inertia", "").lower() == "true",
+        )
+
+    def transform(self, fn: InputTransform) -> None:
+        """Register a lazy (dot_path, value) input transform without reading the body."""
+        self._transforms.append(fn)
+
+    async def peek_body(self, limit: int = 65536) -> bytes:
+        return await self._receive.peek(limit)
+
+    async def body(self) -> bytes:
+        return await self._receive.read_all()
+
+    def stream(self) -> AsyncIterator[bytes]:
+        return self._receive.iter_chunks()
+
+    def stream_limited(self, max_bytes: int) -> AsyncIterator[bytes]:
+        self._receive.set_limit(min(self._receive.max_bytes, max_bytes))
+        return self._receive.iter_chunks()
+
+    async def json(self) -> Any:
+        if not self._json_loaded:
+            self._json_value = await decode_request_json(self.body, self._transforms)
+            self._json_loaded = True
+        return self._json_value
+
+    async def form(self) -> FormData:
+        if self._form_data is None:
+            self._form_data = await parse_form_data(
+                self._headers, self._receive, self._content_type(), self._limits, self._transforms
+            )
+        return self._form_data
+
+    async def file(self, name: str) -> UploadFile | None:
+        item = (await self.form()).get(name)
+        return item if isinstance(item, UploadFile) else None
+
+    async def files(self, name: str) -> list[UploadFile]:
+        return [item for item in (await self.form()).getlist(name) if isinstance(item, UploadFile)]
+
+    async def all_input(self) -> dict[str, Any]:
+        return await merge_request_input(
+            self.query_params, self._content_type(), self._transforms, self.json, self.form
+        )
+
+    async def input(self, key: str, default: Any = None) -> Any:
+        return lookup_dot(await self.all_input(), key, default)
+
+    def after_response(self, fn: LifecycleHook) -> None:
+        self._after_response.append(fn)
+
+    def background(self, fn: LifecycleHook) -> None:
+        hook = getattr(self._app, "background", None) if self._app is not None else None
+        if callable(hook):
+            hook(fn)
+        else:
+            self._background_tasks.append(fn)
+
+    async def report(self, exc: BaseException, **ctx: Any) -> None:
+        await report_request_error(self._app, exc, ctx)

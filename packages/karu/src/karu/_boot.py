@@ -1,0 +1,290 @@
+"""Internal boot-time assembly, validation, and lazy Phase 3 runtime helpers for App."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Sequence
+from types import MappingProxyType
+from typing import Any
+
+from karu.config.models import Config, CORSConfig
+from karu.log.logger import LogHandler
+from karu.middleware.base import MiddlewareStack, MiddlewareStacks
+from karu.middleware.cors import HandleCORS
+from karu.middleware.input import ConvertEmptyStrings, TrimStrings
+from karu.middleware.security import SecurityHeaders, TrustHosts
+from karu.middleware.spoofing import SpoofMethods
+from karu.options import Options
+from karu.package import Registrar
+from karu.routing.matcher import CompiledRouter, validate_routes
+from karu.routing.router import Router
+from karu.web.errors import Errors
+
+__all__ = [
+    "build_middleware_stacks",
+    "merge_errors",
+    "normalize_log_handlers",
+    "register_and_validate_routes",
+    "validate_commands_and_services",
+    "validate_jobs_and_schedule",
+    "validate_migrations_and_listeners",
+    "validate_seeders_and_morphs",
+]
+
+
+def invoke_hook(fn: Callable[..., Any], *args: Any) -> Any:
+    try:
+        param_count = len(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        return fn(*args)
+    return fn(*args[:param_count])
+
+
+def normalize_log_handlers(
+    raw: LogHandler | Sequence[LogHandler] | None,
+) -> tuple[LogHandler, ...]:
+    if raw is None:
+        return ()
+    return (raw,) if callable(raw) else tuple(raw)
+
+
+def merge_errors(configs: Sequence[Errors], override: Errors | None) -> Errors | None:
+    items = [c for c in configs if c is not None]
+    if override is not None:
+        items.append(override)
+    if not items:
+        return None
+    ignored: list[type[BaseException]] = []
+    report = render = None
+    for cfg in items:
+        for exc_type in cfg.ignore:
+            if exc_type not in ignored:
+                ignored.append(exc_type)
+        if cfg.report is not None:
+            report = cfg.report
+        if cfg.render is not None:
+            render = cfg.render
+    return Errors(ignore=tuple(ignored), report=report, render=render)
+
+
+def _build_cors(options: Options, cfg: Config) -> HandleCORS:
+    if isinstance(options.cors, HandleCORS):
+        return options.cors
+    c = options.cors if isinstance(options.cors, CORSConfig) else cfg.cors
+    prefix = options.routes.api_prefix.strip("/")
+    paths = (f"{prefix}/*",) if prefix else ("*",)
+    return HandleCORS(
+        paths=paths,
+        allowed_origins=c.allowed_origins,
+        allowed_origin_patterns=c.allowed_origin_patterns,
+        allowed_methods=c.allowed_methods,
+        allowed_headers=c.allowed_headers,
+        exposed_headers=c.exposed_headers,
+        allow_credentials=c.allow_credentials,
+        max_age=c.max_age,
+    )
+
+
+def _validate_cors_items(items: Sequence[Any], errors: list[Exception]) -> None:
+    for mw in items:
+        if isinstance(mw, HandleCORS):
+            try:
+                mw.validate()
+            except ValueError as exc:
+                errors.append(exc)
+
+
+def build_middleware_stacks(
+    options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
+) -> MiddlewareStacks:
+    stacks = MiddlewareStacks(
+        global_=MiddlewareStack(
+            (
+                TrustHosts(app_url=cfg.app.url, env=cfg.app.env),
+                _build_cors(options, cfg),
+                SecurityHeaders(),
+                SpoofMethods(),
+                TrimStrings(),
+                ConvertEmptyStrings(),
+            )
+        ),
+    )
+    hooks = [*registrar.middleware_hooks]
+    if options.middleware is not None:
+        hooks.append(options.middleware)
+    for hook in hooks:
+        try:
+            invoke_hook(hook, stacks, cfg)
+        except Exception as exc:
+            errors.append(exc)
+    for stack in (stacks.global_, stacks.web, stacks.api, stacks.bare):
+        _validate_cors_items(stack.items(), errors)
+    return stacks
+
+
+def register_and_validate_routes(
+    options: Options, cfg: Config, registrar: Registrar, errors: list[Exception]
+) -> CompiledRouter:
+    router = Router(stack="web")
+    web_hooks = [*registrar.web_hooks, *((options.routes.web,) if options.routes.web else ())]
+    api_hooks = [*registrar.api_hooks, *((options.routes.api,) if options.routes.api else ())]
+    bare_hooks = [*registrar.bare_hooks, *((options.routes.bare,) if options.routes.bare else ())]
+
+    for hook in web_hooks:
+        try:
+            invoke_hook(hook, router, cfg)
+        except Exception as exc:
+            errors.append(exc)
+    api_prefix = options.routes.api_prefix.strip()
+    for hook in api_hooks:
+        try:
+            group = router.stack("api").json_only(True)
+            if api_prefix and api_prefix != "/":
+                group = group.prefix(api_prefix)
+            group.group(lambda r, _h=hook: invoke_hook(_h, r, cfg))
+        except Exception as exc:
+            errors.append(exc)
+    for hook in bare_hooks:
+        try:
+            router.stack("bare").group(lambda r, _h=hook: invoke_hook(_h, r, cfg))
+        except Exception as exc:
+            errors.append(exc)
+
+    if registrar.vendor_asset_dirs:
+
+        async def _serve_vendor_asset(r: Any) -> Any:
+            return r.app.vendor_assets.serve_response(
+                r.path_value("ns"),
+                r.path_value("path"),
+            )
+
+        router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path...}", _serve_vendor_asset))
+
+    compiled, route_errors = validate_routes(router.routes, health_path=options.routes.health)
+    errors.extend(route_errors)
+    compiled_router = CompiledRouter(compiled, fallback=router._fallback)
+    for route in compiled_router.routes:
+        _validate_cors_items(route.middleware, errors)
+    fallback = compiled_router.fallback_handler
+    if isinstance(fallback, HandleCORS):
+        _validate_cors_items((fallback,), errors)
+    fallback_mw = getattr(fallback, "middleware", ())
+    if isinstance(fallback_mw, (list, tuple)):
+        _validate_cors_items(fallback_mw, errors)
+    return compiled_router
+
+
+def _check_unique_names(items: Sequence[Any], label: str, errors: list[Exception]) -> None:
+    seen: set[str] = set()
+    dup_prefix = label if label.startswith("CLI") else label.lower()
+    for item in items:
+        name = getattr(item, "name", "")
+        if not name or not isinstance(name, str):
+            errors.append(ValueError(f"{label} {item!r} must define a non-empty string name."))
+        elif name in seen:
+            errors.append(ValueError(f"Duplicate {dup_prefix} name: {name!r}."))
+        else:
+            seen.add(name)
+
+
+def validate_commands_and_services(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> tuple[tuple[Any, ...], dict[type[Any], Any]]:
+    all_commands = (*registrar.command_items, *options.commands)
+    _check_unique_names(all_commands, "CLI command", errors)
+    services_map: dict[type[Any], Any] = {}
+    for svc in (*registrar.service_items, *options.services):
+        svc_type = type(svc)
+        if svc_type in services_map:
+            errors.append(
+                ValueError(f"Duplicate service type registered: {svc_type.__qualname__}.")
+            )
+        else:
+            services_map[svc_type] = svc
+    for cls, instance in registrar.builders.items():
+        services_map.setdefault(cls, instance)
+    return all_commands, services_map
+
+
+def validate_migrations_and_listeners(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> tuple[tuple[Any, ...], tuple[Any, ...], tuple[Any, ...]]:
+    from karu.event.dispatcher import ListenerRegistration, queued_listener_name
+
+    all_migrations = (*registrar.migration_items, *options.migrations)
+    _check_unique_names(all_migrations, "Migration", errors)
+    normalized: list[ListenerRegistration] = []
+    seen_queued: set[str] = set()
+    for item in (*registrar.listener_items, *options.listeners):
+        if isinstance(item, ListenerRegistration):
+            reg = item
+        elif isinstance(item, tuple) and len(item) == 2:
+            reg = ListenerRegistration(item[0], item[1], after_commit=False)
+        elif isinstance(item, tuple) and len(item) == 3:
+            reg = ListenerRegistration(item[0], item[1], after_commit=bool(item[2]))
+        else:
+            errors.append(ValueError(f"Invalid event listener registration: {item!r}."))
+            continue
+        if reg.queued:
+            qname = queued_listener_name(reg)
+            if qname in seen_queued:
+                errors.append(ValueError(f"Duplicate queued listener name: {qname!r}."))
+                continue
+            seen_queued.add(qname)
+        normalized.append(reg)
+    return (
+        all_migrations,
+        tuple(normalized),
+        (*registrar.query_listener_items, *options.query_listeners),
+    )
+
+
+def validate_seeders_and_morphs(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> tuple[tuple[Any, ...], MappingProxyType[str, type[Any]]]:
+    all_seeders = (*registrar.seeder_items, *options.seeders)
+    _check_unique_names(all_seeders, "Seeder", errors)
+    morphs_map: dict[str, type[Any]] = {}
+    reverse_map: dict[type[Any], str] = {}
+    for alias, cls in (*registrar.morph_items.items(), *options.morphs.items()):
+        if not alias or not isinstance(alias, str):
+            errors.append(ValueError(f"Morph alias must be a non-empty string, got {alias!r}."))
+        elif not isinstance(cls, type):
+            errors.append(ValueError(f"Morph target for {alias!r} must be a class, got {cls!r}."))
+        elif (existing_cls := morphs_map.get(alias)) is not None and existing_cls is not cls:
+            errors.append(
+                ValueError(f"Conflicting morph alias {alias!r}: {existing_cls!r} vs {cls!r}.")
+            )
+        elif (existing_alias := reverse_map.get(cls)) is not None and existing_alias != alias:
+            errors.append(
+                ValueError(
+                    f"Conflicting morph aliases for {cls!r}: {existing_alias!r} vs {alias!r}."
+                )
+            )
+        else:
+            morphs_map[alias] = cls
+            reverse_map[cls] = alias
+    return all_seeders, MappingProxyType(morphs_map)
+
+
+def validate_jobs_and_schedule(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> tuple[tuple[Any, ...], tuple[Any, ...], MappingProxyType[str, Any]]:
+    from karu.queue.job import job_name_of
+
+    all_jobs = (*registrar.job_items, *options.jobs)
+    seen_jobs: set[str] = set()
+    for item in all_jobs:
+        if not inspect.isclass(item) and not callable(item):
+            errors.append(TypeError(f"Job registration must be a class or callable, got {item!r}."))
+            continue
+        name = job_name_of(item)
+        if name in seen_jobs:
+            errors.append(ValueError(f"Duplicate job name: {name!r}."))
+        else:
+            seen_jobs.add(name)
+    all_ticks = (*registrar.tick_items, *options.ticks)
+    _check_unique_names(all_ticks, "Tick", errors)
+    queue_conns: dict[str, Any] = dict(registrar.queue_connection_items)
+    queue_conns.update(options.queue_connections)
+    return all_jobs, all_ticks, MappingProxyType(queue_conns)

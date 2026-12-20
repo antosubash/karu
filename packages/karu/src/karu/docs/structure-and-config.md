@@ -1,0 +1,155 @@
+# Structure and Configuration
+
+## Application Container: `App`, `Options`, and `Routes`
+
+A Karu application is constructed from an immutable `Options` dataclass passed to `App(options)` or `karu.run(options)`:
+
+```python
+from karu import App, Options, Routes, run
+from karu.config import Config, Env
+from karu.routing import Router
+
+
+def configure(cfg: Config, env: Env) -> Config:
+    return cfg
+
+
+def web_routes(r: Router) -> None:
+    r.view("/", "welcome")
+
+
+options = Options(
+    configure=configure,
+    routes=Routes(web=web_routes, api=None, bare=None, api_prefix="/api", health="/up"),
+)
+app = App(options)
+```
+
+Key `Options` fields (`karu.options.Options`):
+
+- Core: `config`, `configure`, `env`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer`, `cors`, `errors`.
+- Logging: `logger`, `log_handler` (single handler or sequence).
+- Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
+- Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`.
+- Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
+- Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`.
+- Integrations: `disks`, `mailers`, `http_client`.
+
+`Routes` configures the three route stacks plus the health probe:
+
+- `web`: session/browser routes.
+- `api`: prefixed by `api_prefix` (default `"/api"`).
+- `bare`: routes without web/api stack middleware.
+- `health`: default `"/up"` (set `None` to disable).
+
+## Modular Packages: `Package`, `Registrar`, and `builder`
+
+Reusable plugins implement `Package` and receive a `Registrar` (`karu.package`):
+
+```python
+from karu import Package, Registrar, builder
+
+
+class BillingPackage:
+    def register(self, r: Registrar) -> None:
+        r.api(lambda router: router.get("/billing", billing_index))
+        r.commands(SyncInvoicesCommand())
+        r.migrations(m20260101_create_invoices)
+        r.seeders(BillingSeeder)
+        r.morphs({"invoice": Invoice})
+        r.listen(InvoicePaid, send_receipt, after_commit=True)
+        r.jobs(ChargeCardJob)
+        r.ticks(metrics_tick)
+        r.schedule(register_billing_schedule)
+        r.queue_connection("billing", billing_driver)
+        r.query_listeners(log_slow_query)
+        r.log_handler(forward_log)
+        r.errors(billing_errors)
+        r.views("billing", "path/to/views")
+        r.vendor_assets("billing", "path/to/assets")
+        r.disk("invoices", invoices_disk)
+        r.mailer("transactional", smtp_transport)
+        r.on_shutdown(close_billing_resources)
+        r.services(builder(r, BillingService))
+```
+
+All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`.
+
+## `App` Lifecycle & Runtime Accessors
+
+- `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests).
+- `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks.
+- `await app.close()` shuts down pools, ticks, and resources cleanly.
+- `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
+- `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
+- `app.route_entries()` and `app.url_for(name, *params, **named)`.
+- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`.
+- Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
+
+## Configuration (`karu.config`)
+
+Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
+
+- `read_env(root: Path | None = None) -> Env`
+- `read_testing_env(overrides: Mapping[str, str] | None = None, *, root: Path | None = None) -> Env`
+- `find_root(start: Path | None = None) -> Path`
+- `parse_duration(raw: str) -> float`
+- `from_env(env: Env) -> Config`
+- `default() -> Config`
+- `current() -> Config` (active `UnitScope`'s `Config`)
+
+`karu.config` re-exports `AppConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `HashingConfig`, `LogConfig`, `QueueConfig`, `ServerConfig`, `SessionConfig`, and `TracingConfig`. Additional config dataclasses (`FilesystemsConfig`, `InertiaConfig`, `MailConfig`, `RedisConfig`, `ViewsConfig`) live in `karu.config.models`.
+
+> Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
+
+| Group | Key Env Vars (with defaults) |
+| --- | --- |
+| `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`"*"`, warns in `production` — set explicit proxy IPs/CIDRs or `""`), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB) |
+| `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
+| `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`) |
+| `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |
+| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
+| `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
+| `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
+| `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`) |
+| `redis` | `REDIS_URL` |
+| `hashing` | `HASH_DRIVER` (`"argon2id"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |
+| `views` | `VIEWS_PATH` (`"resources/views"`), `PUBLIC_PATH` (`"public"`) |
+| `inertia` | `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, `INERTIA_ENCRYPT_HISTORY` (`False`) |
+| `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_LOCAL_ROOT` (`"storage/app"`), `STORAGE_PUBLIC_ROOT` (`"storage/app/public"`), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_ALLOW_HTTP` (`False`), `S3_CONNECT_TIMEOUT` (`10s`), `S3_TIMEOUT` (`30s`) |
+| `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`), `MAIL_FROM_ADDRESS` (`"noreply@example.com"`), `MAIL_FROM_NAME` (`"Karu"`), `RESEND_API_KEY` |
+
+## Structured Logging (`karu.log`)
+
+Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic secret redaction (`SECRET_KEYS`, `REDACTED`, `scrub_processor`, `scrub_value`, `is_secret_key`, `is_refused_secret`).
+
+- Emit logs: `debug`, `info`, `warning`, `error`, `exception`, `logger`.
+- Scope attributes: `with_`, `without`, `with_hidden`, `without_hidden`, `hidden`, `attrs`, `value`.
+- Setup: `create_logger`, `wrap`, `LogHandler`.
+
+## Encryption (`karu.crypt`)
+
+HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotation via `APP_PREVIOUS_KEYS`:
+
+- Key generation: `generate_key() -> str` (256-bit base64).
+- Operations: `encrypt`, `decrypt`, `encrypt_string`, `decrypt_string`, `current()`, `Encrypter`.
+- Wrappers: `Encrypted` and `Hidden` (redacted in logs/repr).
+- Errors: `CryptError`, `DecryptError`, `InvalidPayloadError`, `MissingKeyError`.
+
+## Utility Modules
+
+| Module | Exports |
+| --- | --- |
+| `karu.date` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
+| `karu.str` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
+| `karu.number` | `format`, `currency`, `cents`, `percentage`, `abbreviate`, `file_size`, `ordinal`, `clamp` |
+| `karu.numeric` | `Decimal`, `from_db`, `from_int`, `parse`, `quantize`, `to_json_str`, `zero` |
+
+## Per-Unit Helpers: `once`, `background`, and `on_finish`
+
+Available from top-level `karu`:
+
+- `once(fn)` / `once_for(fn)`: memoize async zero-arg or single-key calls within the active `UnitScope`.
+- `background(fn)`: register a background coroutine on the active app's `BackgroundGroup` (also exposed via `app.background(fn)`).
+- `on_finish(fn)` / `on_finish_for(key, fn)`: register cleanup callbacks executed when the active `UnitScope` exits (e.g. closing resources or running post-response hooks).

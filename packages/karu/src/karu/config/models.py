@@ -1,0 +1,300 @@
+"""Typed immutable configuration dataclasses and env loader."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from karu._internal.json import SecretStr
+from karu._internal.scope import require_app
+from karu.config._models_phase6 import (
+    FilesystemsConfig,
+    MailConfig,
+    filesystems_from_env,
+    mail_from_env,
+)
+from karu.config.env import Env
+
+__all__ = [
+    "AppConfig",
+    "CORSConfig",
+    "CacheConfig",
+    "Config",
+    "DatabaseConfig",
+    "FilesystemsConfig",
+    "HashingConfig",
+    "InertiaConfig",
+    "LogConfig",
+    "MailConfig",
+    "QueueConfig",
+    "RedisConfig",
+    "ServerConfig",
+    "SessionConfig",
+    "TracingConfig",
+    "ViewsConfig",
+    "current",
+    "default",
+    "from_env",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class AppConfig:
+    name: str = "Karu"
+    env: str = "production"
+    debug: bool = False
+    url: str = "http://localhost"
+    key: SecretStr = field(default_factory=lambda: SecretStr(""))
+    previous_keys: tuple[SecretStr, ...] = ()
+    timezone: str = "UTC"
+    locale: str = "en"
+
+
+@dataclass(frozen=True, slots=True)
+class ServerConfig:
+    host: str = "127.0.0.1"
+    port: int = 8000
+    body_timeout: float = 60.0
+    shutdown_timeout: float = 30.0
+    trusted_proxies: tuple[str, ...] = ("*",)
+    max_body_bytes: int = 10 * 1024 * 1024
+    max_upload_bytes: int = 50 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class CORSConfig:
+    allowed_origins: tuple[str, ...] = ()
+    allowed_origin_patterns: tuple[str, ...] = ()
+    allowed_methods: tuple[str, ...] = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+    allowed_headers: tuple[str, ...] = (
+        "Content-Type",
+        "Authorization",
+        "X-CSRF-TOKEN",
+        "X-Requested-With",
+    )
+    exposed_headers: tuple[str, ...] = ()
+    allow_credentials: bool = False
+    max_age: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LogConfig:
+    channel: str = "stderr"
+    level: str = "INFO"
+    path: str = "storage/logs/karu.log"
+    days: int = 14
+    format: str = ""
+    access_level: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TracingConfig:
+    enabled: bool = False
+    service_name: str = "karu"
+    endpoint: str = ""
+    ignore_incoming_headers: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DatabaseConfig:
+    url: SecretStr = field(default_factory=lambda: SecretStr("sqlite+aiosqlite:///storage/karu.db"))
+    read_urls: tuple[SecretStr, ...] = ()
+    sticky: bool = True
+    pool_size: int = 5
+    max_overflow: int = 10
+    idle_ping_seconds: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class CacheConfig:
+    driver: str = "memory"
+    prefix: str = "karu_cache"
+    url: SecretStr = field(default_factory=lambda: SecretStr(""))
+
+
+@dataclass(frozen=True, slots=True)
+class SessionConfig:
+    driver: str = "cookie"
+    cookie: str = "karu_session"
+    lifetime: float = 7200.0
+    secure: bool = True
+    http_only: bool = True
+    same_site: str = "lax"
+    domain: str | None = None
+    path: str = "/"
+
+
+@dataclass(frozen=True, slots=True)
+class QueueConfig:
+    driver: str = "sync"
+    default_queue: str = "default"
+    retry_after: float = 90.0
+    timeout: float = 60.0
+
+
+@dataclass(frozen=True, slots=True)
+class RedisConfig:
+    url: SecretStr = field(default_factory=lambda: SecretStr(""))
+
+
+@dataclass(frozen=True, slots=True)
+class HashingConfig:
+    driver: str = "argon2id"
+    max_concurrency: int = 4
+    time_cost: int = 3
+    memory_cost: int = 65536
+    parallelism: int = 1
+    bcrypt_rounds: int = 12
+
+
+@dataclass(frozen=True, slots=True)
+class ViewsConfig:
+    path: str = "resources/views"
+    public_path: str = "public"
+
+
+@dataclass(frozen=True, slots=True)
+class InertiaConfig:
+    root_view: str = "app"
+    ssr_enabled: bool = False
+    ssr_url: str = "http://127.0.0.1:13714/render"
+    ssr_timeout: float = 2.0
+    devtools_hosts: tuple[str, ...] = ()
+    encrypt_history: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    app: AppConfig = field(default_factory=AppConfig)
+    server: ServerConfig = field(default_factory=ServerConfig)
+    cors: CORSConfig = field(default_factory=CORSConfig)
+    log: LogConfig = field(default_factory=LogConfig)
+    tracing: TracingConfig = field(default_factory=TracingConfig)
+    database: DatabaseConfig = field(default_factory=DatabaseConfig)
+    cache: CacheConfig = field(default_factory=CacheConfig)
+    session: SessionConfig = field(default_factory=SessionConfig)
+    queue: QueueConfig = field(default_factory=QueueConfig)
+    redis: RedisConfig = field(default_factory=RedisConfig)
+    hashing: HashingConfig = field(default_factory=HashingConfig)
+    views: ViewsConfig = field(default_factory=ViewsConfig)
+    inertia: InertiaConfig = field(default_factory=InertiaConfig)
+    filesystems: FilesystemsConfig = field(default_factory=FilesystemsConfig)
+    mail: MailConfig = field(default_factory=MailConfig)
+
+
+def default() -> Config:
+    """Return a Config populated with framework defaults."""
+    return Config()
+
+
+def from_env(env: Env) -> Config:
+    """Build a Config from env, collecting parse errors onto env.errors."""
+    base = Config()
+    session_domain = env.string("SESSION_DOMAIN", "")
+    return Config(
+        app=AppConfig(
+            name=env.string("APP_NAME", base.app.name),
+            env=env.string("APP_ENV", base.app.env),
+            debug=env.bool_("APP_DEBUG", base.app.debug),
+            url=env.string("APP_URL", base.app.url),
+            key=env.secret("APP_KEY", ""),
+            previous_keys=tuple(SecretStr(k) for k in env.list_("APP_PREVIOUS_KEYS")),
+            timezone=env.string("APP_TIMEZONE", base.app.timezone),
+            locale=env.string("APP_LOCALE", base.app.locale),
+        ),
+        server=ServerConfig(
+            host=env.string("SERVER_HOST", base.server.host),
+            port=env.int_("SERVER_PORT", base.server.port),
+            body_timeout=env.duration("SERVER_BODY_TIMEOUT", base.server.body_timeout),
+            shutdown_timeout=env.duration("SERVER_SHUTDOWN_TIMEOUT", base.server.shutdown_timeout),
+            trusted_proxies=env.list_("TRUSTED_PROXIES", base.server.trusted_proxies),
+            max_body_bytes=env.int_("SERVER_MAX_BODY_BYTES", base.server.max_body_bytes),
+            max_upload_bytes=env.int_("SERVER_MAX_UPLOAD_BYTES", base.server.max_upload_bytes),
+        ),
+        cors=CORSConfig(
+            allowed_origins=env.list_("CORS_ALLOWED_ORIGINS", base.cors.allowed_origins),
+            allowed_origin_patterns=env.list_(
+                "CORS_ALLOWED_ORIGIN_PATTERNS", base.cors.allowed_origin_patterns
+            ),
+            allowed_methods=env.list_("CORS_ALLOWED_METHODS", base.cors.allowed_methods),
+            allowed_headers=env.list_("CORS_ALLOWED_HEADERS", base.cors.allowed_headers),
+            exposed_headers=env.list_("CORS_EXPOSED_HEADERS", base.cors.exposed_headers),
+            allow_credentials=env.bool_("CORS_ALLOW_CREDENTIALS", base.cors.allow_credentials),
+            max_age=env.int_("CORS_MAX_AGE", base.cors.max_age),
+        ),
+        log=LogConfig(
+            channel=env.string("LOG_CHANNEL", base.log.channel),
+            level=env.string("LOG_LEVEL", base.log.level),
+            path=env.string("LOG_PATH", base.log.path),
+            days=env.int_("LOG_DAYS", base.log.days),
+            format=env.string("LOG_FORMAT", base.log.format),
+            access_level=env.string("LOG_ACCESS_LEVEL", base.log.access_level),
+        ),
+        tracing=TracingConfig(
+            enabled=env.bool_("TRACING_ENABLED", base.tracing.enabled),
+            service_name=env.string("TRACING_SERVICE_NAME", base.tracing.service_name),
+            endpoint=env.string("TRACING_ENDPOINT", base.tracing.endpoint),
+            ignore_incoming_headers=env.bool_(
+                "TRACING_IGNORE_INCOMING_HEADERS", base.tracing.ignore_incoming_headers
+            ),
+        ),
+        database=DatabaseConfig(
+            url=env.secret("DB_URL", base.database.url.get_secret_value()),
+            read_urls=tuple(SecretStr(u) for u in env.list_("DB_READ_URLS")),
+            sticky=env.bool_("DB_STICKY", base.database.sticky),
+            pool_size=env.int_("DB_POOL_SIZE", base.database.pool_size),
+            max_overflow=env.int_("DB_MAX_OVERFLOW", base.database.max_overflow),
+            idle_ping_seconds=env.duration("DB_IDLE_PING", base.database.idle_ping_seconds),
+        ),
+        cache=CacheConfig(
+            driver=env.string("CACHE_DRIVER", base.cache.driver),
+            prefix=env.string("CACHE_PREFIX", base.cache.prefix),
+            url=env.secret("CACHE_URL", ""),
+        ),
+        session=SessionConfig(
+            driver=env.string("SESSION_DRIVER", base.session.driver),
+            cookie=env.string("SESSION_COOKIE", base.session.cookie),
+            lifetime=env.duration("SESSION_LIFETIME", base.session.lifetime),
+            secure=env.bool_("SESSION_SECURE_COOKIE", base.session.secure),
+            http_only=env.bool_("SESSION_HTTP_ONLY", base.session.http_only),
+            same_site=env.string("SESSION_SAME_SITE", base.session.same_site),
+            domain=session_domain or None,
+            path=env.string("SESSION_PATH", base.session.path),
+        ),
+        queue=QueueConfig(
+            driver=env.string("QUEUE_DRIVER", base.queue.driver),
+            default_queue=env.string("QUEUE_DEFAULT", base.queue.default_queue),
+            retry_after=env.duration("QUEUE_RETRY_AFTER", base.queue.retry_after),
+            timeout=env.duration("QUEUE_TIMEOUT", base.queue.timeout),
+        ),
+        redis=RedisConfig(
+            url=env.secret("REDIS_URL", ""),
+        ),
+        hashing=HashingConfig(
+            driver=env.string("HASH_DRIVER", base.hashing.driver),
+            max_concurrency=env.int_("HASH_MAX_CONCURRENCY", base.hashing.max_concurrency),
+            time_cost=env.int_("HASH_TIME_COST", base.hashing.time_cost),
+            memory_cost=env.int_("HASH_MEMORY_COST", base.hashing.memory_cost),
+            parallelism=env.int_("HASH_PARALLELISM", base.hashing.parallelism),
+            bcrypt_rounds=env.int_("HASH_BCRYPT_ROUNDS", base.hashing.bcrypt_rounds),
+        ),
+        views=ViewsConfig(
+            path=env.string("VIEWS_PATH", base.views.path),
+            public_path=env.string("PUBLIC_PATH", base.views.public_path),
+        ),
+        inertia=InertiaConfig(
+            root_view=env.string("INERTIA_ROOT_VIEW", base.inertia.root_view),
+            ssr_enabled=env.bool_("INERTIA_SSR_ENABLED", base.inertia.ssr_enabled),
+            ssr_url=env.string("INERTIA_SSR_URL", base.inertia.ssr_url),
+            ssr_timeout=env.duration("INERTIA_SSR_TIMEOUT", base.inertia.ssr_timeout),
+            devtools_hosts=env.list_("INERTIA_DEVTOOLS_HOSTS", base.inertia.devtools_hosts),
+            encrypt_history=env.bool_("INERTIA_ENCRYPT_HISTORY", base.inertia.encrypt_history),
+        ),
+        filesystems=filesystems_from_env(env),
+        mail=mail_from_env(env),
+    )
+
+
+def current() -> Config:
+    """Return the Config attached to the active UnitScope's App."""
+    cfg: Config = require_app("config.current").config
+    return cfg

@@ -1,0 +1,238 @@
+"""Password reset broker and SHA-256 signed email verification helpers (zero SHA-1)."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import inspect
+import secrets
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+from karu._internal.errors import InvalidSignatureError
+from karu._internal.protocols import Clock
+from karu.auth.contracts import Authenticatable, MustVerifyEmail
+from karu.auth.events import PasswordReset, Verified
+from karu.auth.users import Users
+from karu.db.connection import DB
+from karu.db.dialect import validate_identifier
+from karu.event.dispatcher import Dispatcher
+from karu.hash.hasher import Hasher
+from karu.schema.blueprint import Blueprint
+from karu.schema.runner import Schema
+from karu.web.request import Request
+
+
+class _VerifiableUser(Authenticatable, MustVerifyEmail, Protocol):
+    pass
+
+
+type SendResetHook = Callable[[Any, str, str], Awaitable[Any] | Any]
+type SendVerificationHook = Callable[[Any, str], Awaitable[Any] | Any]
+
+__all__ = [
+    "PasswordBroker",
+    "create_password_reset_tokens_table",
+    "hash_email",
+    "hash_reset_token",
+    "send_verification_email",
+    "signed_verification_url",
+    "verify_email_request",
+]
+
+
+def hash_reset_token(raw_token: str) -> str:
+    """Return the SHA-256 hex digest of a raw password reset token."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def hash_email(email: str) -> str:
+    """Return the SHA-256 hex digest of a normalized email address."""
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+
+
+def _utc_now(clock: Clock | None) -> datetime:
+    now = clock.now() if clock is not None else datetime.now(UTC)
+    return now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    return None
+
+
+async def create_password_reset_tokens_table(
+    schema: Schema,
+    *,
+    table: str = "password_reset_tokens",
+) -> None:
+    """Create the password_reset_tokens table storing SHA-256 hashed tokens."""
+    tbl = validate_identifier(table)
+    if await schema.has_table(tbl):
+        return
+
+    def _bp(bp: Blueprint) -> None:
+        bp.string("email", 255).primary()
+        bp.string("token", 64)
+        bp.timestamp_tz("created_at")
+
+    await schema.create(tbl, _bp)
+
+
+class PasswordBroker[U]:
+    """Single-use, expiring SHA-256 password reset token broker."""
+
+    def __init__(
+        self,
+        db: DB,
+        users: Users[U],
+        hasher: Hasher,
+        *,
+        table: str = "password_reset_tokens",
+        expires_seconds: float = 3600.0,
+        on_send_reset: SendResetHook | None = None,
+        clock: Clock | None = None,
+        events: Dispatcher | None = None,
+    ) -> None:
+        self._db = db
+        self._users = users
+        self._hasher = hasher
+        self._table = validate_identifier(table)
+        self._expires_seconds = max(1.0, float(expires_seconds))
+        self._on_send_reset = on_send_reset
+        self._clock = clock
+        self._events = events
+
+    async def send_reset_link(
+        self,
+        email: str,
+        url_builder: Callable[[str], str] | None = None,
+    ) -> bool:
+        """Create a single-use SHA-256 reset token and invoke on_send_reset callback."""
+        normalized = email.strip().lower()
+        found = await self._users.find_by_email(normalized)
+        if found is None:
+            return False
+        raw_token = secrets.token_urlsafe(32)
+        hashed = hash_reset_token(raw_token)
+        now = _utc_now(self._clock)
+        await self._db.table(self._table).where("email", normalized).delete()
+        await self._db.table(self._table).insert(
+            {"email": normalized, "token": hashed, "created_at": now}
+        )
+        reset_url = url_builder(raw_token) if url_builder is not None else ""
+        if self._on_send_reset is not None:
+            res = self._on_send_reset(found, raw_token, reset_url)
+            if inspect.isawaitable(res):
+                await res
+        return True
+
+    async def reset(self, email: str, raw_token: str, new_password: str) -> bool:
+        """Validate TTL and SHA-256 token digest, hash password, atomically consume and update."""
+        normalized = email.strip().lower()
+        if not normalized or not raw_token:
+            return False
+        expected_hash = hash_reset_token(raw_token)
+        row = await self._db.table(self._table).where("email", normalized).use_writer().first()
+        if row is None:
+            return False
+        created_at = _parse_dt(row.get("created_at"))
+        now = _utc_now(self._clock)
+        if created_at is None or (now - created_at).total_seconds() > self._expires_seconds:
+            await self._db.table(self._table).where("email", normalized).delete()
+            return False
+        stored_hash = str(row.get("token", ""))
+        if not hmac.compare_digest(stored_hash.encode("utf-8"), expected_hash.encode("utf-8")):
+            return False
+        found = await self._users.find_by_email(normalized)
+        if found is None or not isinstance(found, Authenticatable):
+            await (
+                self._db.table(self._table)
+                .where("email", normalized)
+                .where("token", expected_hash)
+                .delete()
+            )
+            return False
+        # Hash password BEFORE consuming the token so hashing failures never burn a valid token.
+        hashed_pw = await self._hasher.make(new_password)
+        cutoff = _utc_now(self._clock) - timedelta(seconds=self._expires_seconds)
+        async with self._db.transaction():
+            deleted = await (
+                self._db.table(self._table)
+                .where("email", normalized)
+                .where("token", expected_hash)
+                .where("created_at", ">=", cutoff)
+                .delete()
+            )
+            if deleted != 1:
+                return False
+            await self._users.update_password(found, hashed_pw)
+        if self._events is not None:
+            await self._events.dispatch(PasswordReset(user=found))
+        return True
+
+
+def signed_verification_url(
+    app: Any,
+    u: _VerifiableUser,
+    route_name: str,
+    *,
+    expires: float = 3600.0,
+) -> str:
+    """Build a temporary signed email verification URL using a SHA-256 email digest."""
+    url: str = app.urls.temporary_signed_route(
+        route_name,
+        expires,
+        id=str(u.auth_id()),
+        hash=hash_email(u.auth_email()),
+    )
+    return url
+
+
+async def send_verification_email(
+    app: Any,
+    u: _VerifiableUser,
+    route_name: str,
+    on_send: SendVerificationHook,
+    *,
+    expires: float = 3600.0,
+) -> str:
+    """Generate a SHA-256 signed verification URL and deliver it via on_send."""
+    url = signed_verification_url(app, u, route_name, expires=expires)
+    res = on_send(u, url)
+    if inspect.isawaitable(res):
+        await res
+    return url
+
+
+async def verify_email_request(
+    r: Request,
+    u: _VerifiableUser,
+    *,
+    events: Dispatcher | None = None,
+) -> bool:
+    """Verify signed URL and SHA-256 email hash, mark user verified, and emit Verified."""
+    if r.app is None:
+        raise InvalidSignatureError("Verification request requires an active App.")
+    r.app.urls.verify_request(r)
+    req_id = r.path_params.get("id") or r.query_params.get("id", "")
+    req_hash = r.path_params.get("hash") or r.query_params.get("hash", "")
+    if not hmac.compare_digest(req_id, str(u.auth_id())):
+        raise InvalidSignatureError("Verification link user ID mismatch.")
+    if not hmac.compare_digest(req_hash, hash_email(u.auth_email())):
+        raise InvalidSignatureError("Verification link email hash mismatch.")
+    if u.has_verified_email():
+        return False
+    u.mark_email_as_verified()
+    dispatcher = events if events is not None else getattr(r.app, "events", None)
+    if dispatcher is not None:
+        await dispatcher.dispatch(Verified(user=u))
+    return True

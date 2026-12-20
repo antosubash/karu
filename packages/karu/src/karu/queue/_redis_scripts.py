@@ -1,0 +1,121 @@
+"""Atomic owner-checked Lua scripts for RedisDriver (preserves raw JSON payloads)."""
+
+from __future__ import annotations
+
+__all__ = [
+    "ACK_SCRIPT",
+    "FAIL_SCRIPT",
+    "POP_SCRIPT",
+    "PUSH_SCRIPT",
+    "RELEASE_SCRIPT",
+]
+
+# KEYS: [payload_key, ready_list, delayed_zset, attempts_hash]
+# ARGV: [job_id, payload_json, available_at_str, now_str, attempts_str]
+PUSH_SCRIPT = """
+redis.call('SET', KEYS[1], ARGV[2])
+local attempts = tonumber(ARGV[5]) or 0
+if attempts > 0 then
+  redis.call('HSET', KEYS[4], ARGV[1], tostring(attempts))
+else
+  redis.call('HDEL', KEYS[4], ARGV[1])
+end
+local available_at = tonumber(ARGV[3])
+local now = tonumber(ARGV[4])
+if available_at <= now then
+  redis.call('RPUSH', KEYS[2], ARGV[1])
+else
+  redis.call('ZADD', KEYS[3], available_at, ARGV[1])
+end
+return 1
+"""
+
+# KEYS: [ready_list, delayed_zset, reserved_zset, owners_hash, attempts_hash]
+# ARGV: [now_str, stale_str, payload_prefix, owner_token]
+POP_SCRIPT = """
+local now = tonumber(ARGV[1])
+local stale = tonumber(ARGV[2])
+local prefix = ARGV[3]
+local owner = ARGV[4]
+
+local due = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now)
+if #due > 0 then
+  for i = 1, #due do
+    redis.call('RPUSH', KEYS[1], due[i])
+  end
+  redis.call('ZREM', KEYS[2], unpack(due))
+end
+
+local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale)
+if #expired > 0 then
+  for i = 1, #expired do
+    redis.call('RPUSH', KEYS[1], expired[i])
+    redis.call('HDEL', KEYS[4], expired[i])
+  end
+  redis.call('ZREM', KEYS[3], unpack(expired))
+end
+
+while true do
+  local job_id = redis.call('LPOP', KEYS[1])
+  if not job_id then
+    return false
+  end
+  local pkey = prefix .. job_id
+  local raw = redis.call('GET', pkey)
+  if raw then
+    local attempts = redis.call('HINCRBY', KEYS[5], job_id, 1)
+    redis.call('ZADD', KEYS[3], now, job_id)
+    redis.call('HSET', KEYS[4], job_id, owner)
+    return { job_id, raw, tostring(attempts) }
+  end
+  redis.call('HDEL', KEYS[4], job_id)
+  redis.call('HDEL', KEYS[5], job_id)
+end
+"""
+
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key]
+# ARGV: [job_id, owner_token]
+ACK_SCRIPT = """
+if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
+  return 0
+end
+redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('HDEL', KEYS[2], ARGV[1])
+redis.call('HDEL', KEYS[3], ARGV[1])
+redis.call('DEL', KEYS[4])
+return 1
+"""
+
+# KEYS: [reserved_zset, owners_hash, ready_list, delayed_zset, payload_key, attempts_hash]
+# ARGV: [job_id, owner_token, updated_payload, available_at_str, now_str, attempts_str]
+RELEASE_SCRIPT = """
+if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
+  return 0
+end
+redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('HDEL', KEYS[2], ARGV[1])
+redis.call('SET', KEYS[5], ARGV[3])
+redis.call('HSET', KEYS[6], ARGV[1], ARGV[6])
+local available_at = tonumber(ARGV[4])
+local now = tonumber(ARGV[5])
+if available_at <= now then
+  redis.call('RPUSH', KEYS[3], ARGV[1])
+else
+  redis.call('ZADD', KEYS[4], available_at, ARGV[1])
+end
+return 1
+"""
+
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, failed_hash]
+# ARGV: [job_id, owner_token, fail_uuid, failed_json]
+FAIL_SCRIPT = """
+if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
+  return 0
+end
+redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('HDEL', KEYS[2], ARGV[1])
+redis.call('HDEL', KEYS[3], ARGV[1])
+redis.call('DEL', KEYS[4])
+redis.call('HSET', KEYS[5], ARGV[3], ARGV[4])
+return 1
+"""

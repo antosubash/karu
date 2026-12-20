@@ -1,0 +1,166 @@
+"""Core exception hierarchy and HTTP error types for Karu."""
+
+from __future__ import annotations
+
+import traceback
+from collections.abc import Mapping, Sequence
+
+
+class KaruError(Exception):
+    """Base exception for all Karu framework errors."""
+
+
+class ScopeError(KaruError):
+    """Raised when framework code requires an active UnitScope and none is bound."""
+
+
+class ShutdownError(KaruError):
+    """Raised or used as a cancellation cause when the application shuts down."""
+
+
+class ClientDisconnectedError(KaruError):
+    """Raised when the client disconnects before the request body stream completes."""
+
+
+class StartupError(KaruError):
+    """Aggregates all configuration and registration errors discovered at boot."""
+
+    def __init__(self, errors: Sequence[Exception]) -> None:
+        self.errors: tuple[Exception, ...] = tuple(errors)
+        super().__init__(self._format_message())
+
+    def _format_message(self) -> str:
+        count = len(self.errors)
+        noun = "error" if count == 1 else "errors"
+        lines = [f"Karu failed to start ({count} {noun}):"]
+        for idx, err in enumerate(self.errors, start=1):
+            loc = ""
+            if err.__traceback__ is not None:
+                frames = traceback.extract_tb(err.__traceback__)
+                if frames:
+                    top = frames[-1]
+                    loc = f" ({top.filename}:{top.lineno} in {top.name})"
+            lines.append(f"  {idx}. {type(err).__name__}: {err}{loc}")
+        return "\n".join(lines)
+
+
+class HttpError(KaruError):
+    """HTTP error carrying status code, safe public detail, and optional headers."""
+
+    status_code: int = 500
+    default_detail: str = "Internal Server Error"
+
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        status_code: int | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        self.status_code = self.status_code if status_code is None else status_code
+        self.detail = self.default_detail if detail is None else detail
+        self.headers: dict[str, str] = dict(headers) if headers else {}
+        super().__init__(self.detail)
+
+
+class BadRequestError(HttpError):
+    status_code = 400
+    default_detail = "Bad Request"
+
+
+class UnauthorizedError(HttpError):
+    status_code = 401
+    default_detail = "Unauthorized"
+
+
+class ForbiddenError(HttpError):
+    status_code = 403
+    default_detail = "Forbidden"
+
+
+class NotFoundError(HttpError):
+    status_code = 404
+    default_detail = "Not Found"
+
+
+class MethodNotAllowedError(HttpError):
+    status_code = 405
+    default_detail = "Method Not Allowed"
+
+    def __init__(
+        self,
+        allow: Sequence[str],
+        detail: str | None = None,
+    ) -> None:
+        self.allow: tuple[str, ...] = tuple(allow)
+        headers = {"Allow": ", ".join(self.allow)} if self.allow else {}
+        super().__init__(detail, headers=headers)
+
+
+class RequestTimeoutError(HttpError):
+    status_code = 408
+    default_detail = "Request Timeout"
+
+
+class PayloadTooLargeError(HttpError):
+    status_code = 413
+    default_detail = "Payload Too Large"
+
+
+class ValidationError(HttpError):
+    status_code = 422
+    default_detail = "The given data was invalid."
+
+    def __init__(
+        self,
+        errors: Mapping[str, Sequence[str]],
+        *,
+        bag: str = "default",
+        detail: str | None = None,
+    ) -> None:
+        self.errors: dict[str, list[str]] = {k: list(v) for k, v in errors.items()}
+        self.bag = bag
+        super().__init__(detail)
+
+
+class TooManyAttemptsError(HttpError):
+    status_code = 429
+    default_detail = "Too Many Requests"
+
+    def __init__(
+        self,
+        *,
+        retry_after: int | None = None,
+        limit: int | None = None,
+        remaining: int | None = None,
+        detail: str | None = None,
+    ) -> None:
+        self.retry_after = retry_after
+        self.limit = limit
+        self.remaining = remaining
+        headers: dict[str, str] = {}
+        if retry_after is not None:
+            headers["Retry-After"] = str(retry_after)
+        if limit is not None:
+            headers["X-RateLimit-Limit"] = str(limit)
+        if remaining is not None:
+            headers["X-RateLimit-Remaining"] = str(remaining)
+        super().__init__(detail, headers=headers)
+
+
+class CSRFTokenMismatchError(HttpError):
+    status_code = 403
+    default_detail = "CSRF token mismatch."
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(detail, headers={"X-CSRF-Error": "token-mismatch"})
+
+
+class InvalidSignatureError(HttpError):
+    status_code = 403
+    default_detail = "Invalid signature."
+
+
+class ExpiredSignatureError(HttpError):
+    status_code = 403
+    default_detail = "Signature has expired."

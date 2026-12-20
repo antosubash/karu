@@ -1,0 +1,294 @@
+"""ContextVar-backed UnitScope, separate _tx_scope, and COW log attributes."""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import inspect
+import sys
+from collections.abc import AsyncGenerator, Awaitable, Generator
+from typing import Any
+
+from karu._internal.clock import FrozenClock, SystemClock
+from karu._internal.errors import ScopeError
+from karu._internal.lifecycle import FinishCallback, Finisher, OnceStore, reset_computing_chain
+from karu._internal.protocols import Clock, ErrorReporterProtocol, TransactionScopeProtocol
+
+type LogAttrs = tuple[tuple[str, Any], ...]
+
+__all__ = [
+    "FinishCallback",
+    "Finisher",
+    "FrozenClock",
+    "LogAttrs",
+    "OnceStore",
+    "SystemClock",
+    "UnitScope",
+    "after_commit",
+    "bind_tx",
+    "create_background_context",
+    "current_app",
+    "current_tx",
+    "current_unit",
+    "drop_cow_attrs",
+    "enter_unit",
+    "get_attr_without_masking",
+    "get_hidden_log_attrs",
+    "get_log_attrs",
+    "is_tx_suppressed",
+    "iter_loaded_tx_map_vars",
+    "merge_cow_attrs",
+    "require_app",
+    "require_unit",
+    "reset_tx",
+    "set_hidden_log_attrs",
+    "set_log_attrs",
+    "snapshot_for_finish",
+    "without_transaction",
+]
+
+
+class UnitScope:
+    """Isolated per-unit-of-work state stored in a single ContextVar."""
+
+    __slots__ = ("app", "clock", "extras", "finisher", "once", "request")
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        clock: Clock | None = None,
+        finisher: Finisher | None = None,
+        once: OnceStore | None = None,
+        request: Any = None,
+    ) -> None:
+        self.app = app
+        self.clock: Clock = clock if clock is not None else SystemClock()
+        self.once: OnceStore | None = once
+        self.finisher: Finisher | None = finisher
+        self.request: Any = request
+        self.extras: dict[str, Any] | None = None
+
+    def ensure_once(self) -> OnceStore:
+        if self.once is None:
+            self.once = OnceStore()
+        return self.once
+
+    def get_extra(self, key: str, default: Any = None) -> Any:
+        if self.extras is None:
+            return default
+        return self.extras.get(key, default)
+
+    def set_extra(self, key: str, value: Any) -> None:
+        if self.extras is None:
+            self.extras = {}
+        self.extras[key] = value
+
+
+_unit_scope: contextvars.ContextVar[UnitScope | None] = contextvars.ContextVar(
+    "karu_unit_scope", default=None
+)
+_tx_scope: contextvars.ContextVar[TransactionScopeProtocol | None] = contextvars.ContextVar(
+    "karu_tx_scope", default=None
+)
+_tx_suppressed: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "karu_tx_suppressed", default=False
+)
+_log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar("karu_log_attrs", default=())
+_hidden_log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar(
+    "karu_hidden_log_attrs", default=()
+)
+
+
+def current_unit() -> UnitScope | None:
+    return _unit_scope.get()
+
+
+def require_unit(fn_name: str) -> UnitScope:
+    unit = _unit_scope.get()
+    if unit is None:
+        raise ScopeError(
+            f"{fn_name} requires an active Karu UnitScope. Run inside a request, command, "
+            "job, background task, or `async with app.scope():` / `async with client.scope():`."
+        )
+    return unit
+
+
+def current_app() -> Any | None:
+    unit = _unit_scope.get()
+    return unit.app if unit is not None else None
+
+
+def require_app(fn_name: str) -> Any:
+    return require_unit(fn_name).app
+
+
+def current_tx() -> TransactionScopeProtocol | None:
+    return _tx_scope.get()
+
+
+def bind_tx(
+    tx: TransactionScopeProtocol | None,
+) -> contextvars.Token[TransactionScopeProtocol | None]:
+    return _tx_scope.set(tx)
+
+
+def reset_tx(token: contextvars.Token[TransactionScopeProtocol | None]) -> None:
+    _tx_scope.reset(token)
+
+
+def is_tx_suppressed() -> bool:
+    return _tx_suppressed.get()
+
+
+@contextlib.contextmanager
+def without_transaction() -> Generator[None]:
+    """Temporarily clear the active transaction scope inside the current task."""
+    token = _tx_scope.set(None)
+    suppressed_token = _tx_suppressed.set(True)
+    try:
+        yield
+    finally:
+        _tx_suppressed.reset(suppressed_token)
+        _tx_scope.reset(token)
+
+
+def after_commit(fn: FinishCallback) -> Awaitable[Any] | Any | None:
+    """Defer fn until the outermost transaction commits, or run immediately if none."""
+    tx = _tx_scope.get()
+    if tx is not None:
+        tx.after_commit(fn)
+        return None
+    return fn()
+
+
+def get_log_attrs() -> LogAttrs:
+    return _log_attrs.get()
+
+
+def set_log_attrs(attrs: LogAttrs) -> contextvars.Token[LogAttrs]:
+    return _log_attrs.set(attrs)
+
+
+def get_hidden_log_attrs() -> LogAttrs:
+    return _hidden_log_attrs.get()
+
+
+def set_hidden_log_attrs(attrs: LogAttrs) -> contextvars.Token[LogAttrs]:
+    return _hidden_log_attrs.set(attrs)
+
+
+def merge_cow_attrs(existing: LogAttrs, updates: dict[str, Any]) -> LogAttrs:
+    merged = dict(existing)
+    merged.update(updates)
+    return tuple(merged.items())
+
+
+def drop_cow_attrs(existing: LogAttrs, keys: tuple[str, ...]) -> LogAttrs:
+    if not keys:
+        return existing
+    drop = set(keys)
+    return tuple((k, v) for k, v in existing if k not in drop)
+
+
+def iter_loaded_tx_map_vars() -> list[contextvars.ContextVar[Any]]:
+    """Return loaded DB transaction-map ContextVars without importing sqlalchemy."""
+    tx_mod = sys.modules.get("karu.db.tx_context")
+    if tx_mod is None:
+        return []
+    return [
+        v for n in ("_db_tx_map", "_test_tx_map") if (v := getattr(tx_mod, n, None)) is not None
+    ]
+
+
+def _clear_tx_maps() -> None:
+    for var in iter_loaded_tx_map_vars():
+        var.set(())
+
+
+def _lookup_test_tx(app: Any) -> TransactionScopeProtocol | None:
+    db, tx_mod = getattr(app, "_db", None), sys.modules.get("karu.db.tx_context")
+    var = getattr(tx_mod, "_test_tx_map", None) if tx_mod is not None else None
+    if db is None or var is None:
+        return None
+    identity = str(getattr(db, "identity", ""))
+    return next((v for k, v in var.get() if k == identity), None)
+
+
+def snapshot_for_finish() -> contextvars.Context:
+    """Copy the current ContextVar mapping with active and test DB tx maps cleared."""
+    snap = contextvars.copy_context()
+    snap.run(_tx_scope.set, None)
+    snap.run(_clear_tx_maps)
+    return snap
+
+
+def create_background_context(unit: UnitScope) -> contextvars.Context:
+    """Build an isolated background ContextVar mapping without request or DB tx state."""
+    bg_unit = UnitScope(
+        unit.app, clock=unit.clock, finisher=Finisher(), once=OnceStore(), request=None
+    )
+    snap = contextvars.copy_context()
+    snap.run(_tx_scope.set, None)
+    snap.run(_clear_tx_maps)
+    snap.run(_unit_scope.set, bg_unit)
+    snap.run(reset_computing_chain)
+    return snap
+
+
+@contextlib.asynccontextmanager
+async def enter_unit(
+    app: Any,
+    *,
+    clock: Clock | None = None,
+    with_finish: bool = True,
+    request: Any = None,
+    reporter: ErrorReporterProtocol | None = None,
+    preserve_tx: bool = False,
+) -> AsyncGenerator[UnitScope]:
+    """Enter a new isolated UnitScope and drain/close its Finisher on exit."""
+    resolved_clock = clock if clock is not None else getattr(app, "clock", None)
+    finisher = Finisher() if with_finish else None
+    unit = UnitScope(app, clock=resolved_clock, finisher=finisher, request=request)
+    unit_token = _unit_scope.set(unit)
+    next_tx = (
+        _tx_scope.get() if preserve_tx else (None if is_tx_suppressed() else _lookup_test_tx(app))
+    )
+    tx_token = _tx_scope.set(next_tx)
+    tx_mod = sys.modules.get("karu.db.tx_context")
+    db_map_var = None if preserve_tx or tx_mod is None else getattr(tx_mod, "_db_tx_map", None)
+    db_map_tok = db_map_var.set(()) if db_map_var is not None else None
+    log_token, hidden_token = _log_attrs.set(()), _hidden_log_attrs.set(())
+    try:
+        yield unit
+    finally:
+        try:
+            if finisher is not None:
+                resolved_reporter = reporter if reporter is not None else _find_reporter(app)
+                await finisher.close(resolved_reporter)
+        finally:
+            _hidden_log_attrs.reset(hidden_token)
+            _log_attrs.reset(log_token)
+            if db_map_var is not None and db_map_tok is not None:
+                db_map_var.reset(db_map_tok)
+            _tx_scope.reset(tx_token)
+            _unit_scope.reset(unit_token)
+
+
+def _find_reporter(app: Any) -> ErrorReporterProtocol | None:
+    reporter = getattr(app, "error_reporter", None)
+    if reporter is None:
+        return None
+    if isinstance(reporter, ErrorReporterProtocol):
+        return reporter
+    return None
+
+
+_MISSING: Any = object()
+
+
+def get_attr_without_masking(obj: Any, attr: str, default: Any = None) -> Any:
+    """Return ``obj.<attr>`` while letting AttributeError raised inside properties propagate."""
+    if inspect.getattr_static(obj, attr, _MISSING) is _MISSING:
+        return default
+    return getattr(obj, attr)

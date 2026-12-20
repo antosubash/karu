@@ -1,0 +1,294 @@
+"""DB handle managing primary/replica engines, transactions, retries, and SQL helpers."""
+
+from __future__ import annotations
+
+import contextlib
+import itertools
+import uuid
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from karu.db.cursor import open_db_cursor
+from karu.db.dialect import Dialect
+from karu.db.engine import (
+    coerce_sql,
+    connect_with_retry,
+    exec_stmt,
+    execute_standalone,
+    fetch_all,
+    fetch_scalar,
+    is_db_exc,
+)
+from karu.db.errors import DBError, MultipleRowsError, NotFoundError, translate_db_error
+from karu.db.registry import TableRegistry
+from karu.db.tx import (
+    TransactionScope,
+    get_db_tx,
+    get_pinned_conn,
+    is_writer_forced,
+    mark_sticky,
+    open_root_tx,
+    open_savepoint,
+    run_in_tx,
+    run_pinned,
+)
+from karu.db.types import (
+    ExecResult,
+    QueryListener,
+    RawExpr,
+    TransactionObserver,
+    emit_query_event,
+)
+
+__all__ = ["DB"]
+
+
+class DB:
+    """Async SQLAlchemy Core database handle with replicas, savepoints, and retry guards."""
+
+    def __init__(
+        self,
+        primary_engine: AsyncEngine,
+        dialect: Dialect,
+        *,
+        read_engines: Sequence[AsyncEngine] = (),
+        sticky: bool = True,
+        listeners: Sequence[QueryListener] = (),
+        observers: Sequence[TransactionObserver] = (),
+    ) -> None:
+        self.primary_engine = primary_engine
+        self._all_read_engines: tuple[AsyncEngine, ...] = tuple(read_engines)
+        self.read_engines: tuple[AsyncEngine, ...] = self._all_read_engines
+        self.dialect = dialect
+        self.sticky = sticky
+        self.identity: str = uuid.uuid4().hex
+        self.registry = TableRegistry()
+        self._replica_idx = itertools.count()
+        self._listeners: list[QueryListener] = list(listeners)
+        self._observers: list[TransactionObserver] = list(observers)
+        self._karu_migrated: bool = False
+
+    def strip_replicas(self) -> DB:
+        """Drop read replicas so all reads route to the primary connection."""
+        self.read_engines = ()
+        return self
+
+    def on_query(self, listener: QueryListener) -> None:
+        self._listeners.append(listener)
+
+    def observe(self, observer: TransactionObserver) -> None:
+        self._observers.append(observer)
+
+    def table(self, name: str) -> Any:
+        from karu.db.query import Query
+
+        return Query(db=self, table_name=name)
+
+    def active_tx(self) -> TransactionScope | None:
+        tx = get_db_tx(self.identity)
+        return tx if isinstance(tx, TransactionScope) else None
+
+    def in_transaction(self) -> bool:
+        return self.active_tx() is not None
+
+    def _select_engine(self, *, is_write: bool, force_writer: bool) -> tuple[AsyncEngine, bool]:
+        if is_write or force_writer or not self.read_engines or is_writer_forced(self.identity):
+            return self.primary_engine, False
+        return self.read_engines[next(self._replica_idx) % len(self.read_engines)], True
+
+    def _emit(self, sql: str, params: Any, start: float, **kw: Any) -> None:
+        emit_query_event(self._listeners, sql, params, start, self.dialect.name, **kw)
+
+    def _raise_mapped(self, exc: BaseException, *, only_db: bool = False) -> None:
+        if isinstance(exc, DBError) or (only_db and not is_db_exc(exc)):
+            raise exc
+        raise translate_db_error(exc, self.dialect.name) from exc
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[TransactionScope]:
+        existing = self.active_tx()
+        if existing is not None:
+            async with open_savepoint(existing, self._raise_mapped) as tx:
+                yield tx
+            return
+        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        async with open_root_tx(
+            self, conn, tuple(self._observers), self._raise_mapped, translate_db_error
+        ) as tx:
+            yield tx
+
+    async def _execute[T](
+        self,
+        fn: Callable[[AsyncConnection], Awaitable[T]],
+        *,
+        sql_hint: str,
+        params_hint: Any,
+        is_write: bool,
+        force_writer: bool = False,
+        idempotent: bool = False,
+        retry_safe: bool = False,
+    ) -> T:
+        if is_write and self.sticky:
+            mark_sticky(self.identity)
+        tx = self.active_tx()
+        if tx is not None:
+            return await run_in_tx(
+                tx,
+                fn,
+                sql_hint=sql_hint,
+                params_hint=params_hint,
+                is_write=is_write,
+                emit=self._emit,
+                raise_mapped=self._raise_mapped,
+            )
+        pinned = get_pinned_conn(self.identity)
+        if pinned is not None:
+            return await run_pinned(
+                pinned,
+                fn,
+                sql_hint=sql_hint,
+                params_hint=params_hint,
+                is_write=is_write,
+                emit=self._emit,
+                raise_mapped=self._raise_mapped,
+            )
+        engine, is_replica = self._select_engine(is_write=is_write, force_writer=force_writer)
+        return await execute_standalone(
+            engine,
+            self.dialect.name,
+            fn,
+            is_write=is_write,
+            is_replica=is_replica,
+            idempotent=idempotent,
+            retry_safe=retry_safe,
+            emit=self._emit,
+            sql_hint=sql_hint,
+            params_hint=params_hint,
+            raise_mapped=self._raise_mapped,
+        )
+
+    async def _run_read[T](
+        self,
+        fn: Callable[[AsyncConnection], Awaitable[T]],
+        *,
+        sql_hint: str,
+        params_hint: Any = None,
+        force_writer: bool = False,
+        retry_safe: bool = False,
+    ) -> T:
+        return await self._execute(
+            fn,
+            sql_hint=sql_hint,
+            params_hint=params_hint,
+            is_write=False,
+            force_writer=force_writer,
+            retry_safe=retry_safe,
+        )
+
+    async def _run_write[T](
+        self,
+        fn: Callable[[AsyncConnection], Awaitable[T]],
+        *,
+        sql_hint: str,
+        params_hint: Any = None,
+        idempotent: bool = False,
+    ) -> T:
+        return await self._execute(
+            fn, sql_hint=sql_hint, params_hint=params_hint, is_write=True, idempotent=idempotent
+        )
+
+    async def select(
+        self,
+        sql: str | RawExpr,
+        params: Mapping[str, Any] | None = None,
+        *,
+        force_writer: bool = False,
+        retry_safe: bool = False,
+    ) -> list[dict[str, Any]]:
+        stmt, bound = coerce_sql(sql, params)
+        return await self._run_read(
+            lambda c: fetch_all(c, stmt, bound),
+            sql_hint=str(stmt),
+            params_hint=bound,
+            force_writer=force_writer,
+            retry_safe=retry_safe,
+        )
+
+    async def select_one(
+        self,
+        sql: str | RawExpr,
+        params: Mapping[str, Any] | None = None,
+        *,
+        force_writer: bool = False,
+        retry_safe: bool = False,
+    ) -> dict[str, Any]:
+        rows = await self.select(sql, params, force_writer=force_writer, retry_safe=retry_safe)
+        if not rows:
+            raise NotFoundError("Query returned no rows.")
+        if len(rows) > 1:
+            raise MultipleRowsError(f"Query returned {len(rows)} rows; expected 1.")
+        return rows[0]
+
+    async def select_first(
+        self,
+        sql: str | RawExpr,
+        params: Mapping[str, Any] | None = None,
+        *,
+        force_writer: bool = False,
+        retry_safe: bool = False,
+    ) -> dict[str, Any] | None:
+        rows = await self.select(sql, params, force_writer=force_writer, retry_safe=retry_safe)
+        return rows[0] if rows else None
+
+    async def scalar(
+        self,
+        sql: str | RawExpr,
+        params: Mapping[str, Any] | None = None,
+        *,
+        force_writer: bool = False,
+        retry_safe: bool = False,
+    ) -> Any:
+        stmt, bound = coerce_sql(sql, params)
+        return await self._run_read(
+            lambda c: fetch_scalar(c, stmt, bound),
+            sql_hint=str(stmt),
+            params_hint=bound,
+            force_writer=force_writer,
+            retry_safe=retry_safe,
+        )
+
+    async def exec(
+        self,
+        sql: str | RawExpr,
+        params: Mapping[str, Any] | None = None,
+        *,
+        idempotent: bool = False,
+    ) -> ExecResult:
+        stmt, bound = coerce_sql(sql, params)
+        return await self._run_write(
+            lambda c: exec_stmt(c, stmt, bound),
+            sql_hint=str(stmt),
+            params_hint=bound,
+            idempotent=idempotent,
+        )
+
+    @contextlib.asynccontextmanager
+    async def cursor(
+        self,
+        sql: str | RawExpr | Any,
+        params: Mapping[str, Any] | None = None,
+        *,
+        force_writer: bool = False,
+        retry_safe: bool = False,
+    ) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
+        async with open_db_cursor(
+            self, sql, params, force_writer=force_writer, retry_safe=retry_safe
+        ) as it:
+            yield it
+
+    async def close(self) -> None:
+        await self.primary_engine.dispose()
+        for replica in self._all_read_engines:
+            await replica.dispose()

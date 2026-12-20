@@ -1,0 +1,240 @@
+"""Path normalization and POSIX ``dir_fd`` + ``O_NOFOLLOW`` traversal primitives."""
+
+from __future__ import annotations
+
+import errno
+import os
+import secrets
+import stat
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager, suppress
+from pathlib import Path
+
+from karu.storage._fs_ops import (
+    copy_file_safe,
+    delete_file_safe,
+    list_files_safe,
+    move_file_safe,
+    read_bytes_safe,
+    stat_file_safe,
+    write_bytes_atomic_safe,
+)
+from karu.storage.contracts import FileNotFoundOnDiskError, PathTraversalError
+
+__all__ = [
+    "copy_file_safe",
+    "delete_file_safe",
+    "filter_listed_keys",
+    "list_files_safe",
+    "move_file_safe",
+    "normalize_prefix",
+    "normalize_storage_path",
+    "open_read_fd_safe",
+    "open_root_fd",
+    "open_temp_write_safe",
+    "read_bytes_safe",
+    "replace_temp_safe",
+    "stat_file_safe",
+    "unlink_temp_safe",
+    "walk_parent_dir_fd",
+    "write_bytes_atomic_safe",
+]
+
+_O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | _O_CLOEXEC
+FILE_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | _O_CLOEXEC
+TMP_WRITE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _O_CLOEXEC
+
+
+def _validate_segment(segment: str, raw: str) -> None:
+    if not segment:
+        raise PathTraversalError(f"Empty path segment in {raw!r}.")
+    if segment in (".", ".."):
+        raise PathTraversalError(f"Relative path segment {segment!r} is forbidden in {raw!r}.")
+
+
+def _check_illegal_chars(raw: str) -> None:
+    if "\x00" in raw:
+        raise PathTraversalError("Null byte in storage path.")
+    if "\\" in raw:
+        raise PathTraversalError("Backslash in storage path.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise PathTraversalError("Control character in storage path.")
+
+
+def normalize_storage_path(raw: str) -> str:
+    """Validate and normalize a relative POSIX object key; fail closed on traversal."""
+    if not isinstance(raw, str) or not raw:
+        raise PathTraversalError("Storage path must be a non-empty string.")
+    _check_illegal_chars(raw)
+    if raw.startswith("/"):
+        raise PathTraversalError(f"Absolute storage path is forbidden: {raw!r}.")
+    if raw.endswith("/"):
+        raise PathTraversalError(f"Trailing slash in storage path is forbidden: {raw!r}.")
+    parts = raw.split("/")
+    for part in parts:
+        _validate_segment(part, raw)
+    return "/".join(parts)
+
+
+def normalize_prefix(prefix: str) -> str:
+    """Validate a listing prefix; empty string lists the entire disk root."""
+    if not prefix:
+        return ""
+    _check_illegal_chars(prefix)
+    if prefix.startswith("/"):
+        raise PathTraversalError(f"Absolute storage prefix is forbidden: {prefix!r}.")
+    trimmed = prefix[:-1] if prefix.endswith("/") else prefix
+    if not trimmed:
+        raise PathTraversalError(f"Invalid storage prefix: {prefix!r}.")
+    parts = trimmed.split("/")
+    for part in parts:
+        _validate_segment(part, prefix)
+    return "/".join(parts)
+
+
+def filter_listed_keys(keys: Iterable[str], prefix: str) -> list[str]:
+    """Filter object keys with harmonized directory-boundary and leaf-prefix semantics."""
+    norm_prefix = normalize_prefix(prefix)
+    if not norm_prefix:
+        return sorted(keys)
+    dir_prefix = f"{norm_prefix}/"
+    if prefix.endswith("/"):
+        return sorted(k for k in keys if k.startswith(dir_prefix))
+    tail_offset = len(norm_prefix)
+    exact_or_dir: list[str] = []
+    leaf: list[str] = []
+    for key in keys:
+        if key == norm_prefix or key.startswith(dir_prefix):
+            exact_or_dir.append(key)
+        elif key.startswith(norm_prefix) and "/" not in key[tail_offset:]:
+            leaf.append(key)
+    return sorted(exact_or_dir if exact_or_dir else leaf)
+
+
+def translate_oserror(exc: OSError, path: str) -> Exception:
+    if exc.errno == errno.ELOOP:
+        return PathTraversalError(f"Symlink traversal rejected: {path!r}.")
+    if exc.errno == errno.ENOENT:
+        return FileNotFoundOnDiskError(f"File not found: {path!r}.")
+    if exc.errno == errno.ENOTDIR:
+        return PathTraversalError(f"Non-directory encountered while traversing {path!r}.")
+    return exc
+
+
+def open_root_fd(root: Path, *, create: bool = True) -> int:
+    """Open the storage root directory strictly without following symlinks."""
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    try:
+        return os.open(root, DIR_FLAGS)
+    except OSError as exc:
+        raise translate_oserror(exc, str(root)) from exc
+
+
+def step_dir_fd(dir_fd: int, name: str, rel_path: str, *, create: bool) -> int:
+    try:
+        return os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT and create:
+            with suppress(FileExistsError):
+                os.mkdir(name, mode=0o755, dir_fd=dir_fd)
+            try:
+                return os.open(name, DIR_FLAGS, dir_fd=dir_fd)
+            except OSError as retry_exc:
+                raise translate_oserror(retry_exc, rel_path) from retry_exc
+        raise translate_oserror(exc, rel_path) from exc
+
+
+def walk_parent_dir_fd(root_fd: int, rel_path: str, *, create: bool = False) -> tuple[int, str]:
+    """Walk every parent segment using ``O_DIRECTORY | O_NOFOLLOW`` (caller owns returned fd)."""
+    norm = normalize_storage_path(rel_path)
+    parts = norm.split("/")
+    leaf = parts[-1]
+    current_fd = os.dup(root_fd)
+    try:
+        for part in parts[:-1]:
+            next_fd = step_dir_fd(current_fd, part, norm, create=create)
+            os.close(current_fd)
+            current_fd = next_fd
+    except BaseException:
+        os.close(current_fd)
+        raise
+    return current_fd, leaf
+
+
+@contextmanager
+def root_and_parent(
+    root: Path,
+    rel_path: str,
+    *,
+    create: bool = False,
+) -> Generator[tuple[int, str]]:
+    root_fd = open_root_fd(root, create=create)
+    try:
+        parent_fd, leaf = walk_parent_dir_fd(root_fd, rel_path, create=create)
+    finally:
+        os.close(root_fd)
+    try:
+        yield parent_fd, leaf
+    finally:
+        os.close(parent_fd)
+
+
+def assert_not_symlink_or_dir(parent_fd: int, leaf: str, rel_path: str) -> None:
+    try:
+        st = os.lstat(leaf, dir_fd=parent_fd)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode):
+        raise PathTraversalError(f"Refusing to operate on symlink: {rel_path!r}.")
+    if stat.S_ISDIR(st.st_mode):
+        raise IsADirectoryError(errno.EISDIR, f"Target is a directory: {rel_path!r}")
+
+
+def open_read_fd_safe(root: Path, rel_path: str) -> int:
+    """Open a regular file for reading strictly via ``dir_fd`` + ``O_NOFOLLOW``."""
+    norm = normalize_storage_path(rel_path)
+    with root_and_parent(root, norm, create=False) as (parent_fd, leaf):
+        try:
+            fd = os.open(leaf, FILE_READ_FLAGS, dir_fd=parent_fd)
+        except OSError as exc:
+            raise translate_oserror(exc, norm) from exc
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            raise FileNotFoundOnDiskError(f"Not a regular file: {norm!r}.")
+        return fd
+
+
+def open_temp_write_safe(root: Path, rel_path: str) -> tuple[int, str, int, str]:
+    """Open a sibling temp file for atomic writes; caller closes/replaces via helpers."""
+    norm = normalize_storage_path(rel_path)
+    root_fd = open_root_fd(root, create=True)
+    try:
+        parent_fd, leaf = walk_parent_dir_fd(root_fd, norm, create=True)
+    finally:
+        os.close(root_fd)
+    try:
+        assert_not_symlink_or_dir(parent_fd, leaf, norm)
+        tmp_name = f".karu-tmp-{secrets.token_hex(12)}"
+        tmp_fd = os.open(tmp_name, TMP_WRITE_FLAGS, mode=0o644, dir_fd=parent_fd)
+    except BaseException:
+        os.close(parent_fd)
+        raise
+    return parent_fd, leaf, tmp_fd, tmp_name
+
+
+def replace_temp_safe(parent_fd: int, leaf: str, tmp_name: str, rel_path: str) -> None:
+    """Atomically replace target leaf with sibling temp file if leaf is not a symlink."""
+    try:
+        assert_not_symlink_or_dir(parent_fd, leaf, rel_path)
+        os.replace(tmp_name, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+    except BaseException:
+        unlink_temp_safe(parent_fd, tmp_name)
+        raise
+
+
+def unlink_temp_safe(parent_fd: int, tmp_name: str) -> None:
+    with suppress(OSError):
+        os.unlink(tmp_name, dir_fd=parent_fd)

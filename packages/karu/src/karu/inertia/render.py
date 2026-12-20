@@ -1,0 +1,299 @@
+"""Per-App InertiaManager, safe location validation, and HTML/JSON response rendering."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+from markupsafe import Markup
+
+from karu._internal.json import html_safe_json_dumps
+from karu._internal.scope import current_unit, require_unit
+from karu.head.head import Head, HeadConfig
+from karu.inertia.devtools import DevToolsRecorder
+from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict
+from karu.inertia.ssr import SSRClient
+from karu.view.assets import VendorAssets
+from karu.view.engine import ViewEngine
+from karu.vite.vite import Vite
+from karu.web.response import Response, redirect
+from karu.web.response import html as html_response
+from karu.web.response import json as json_response
+
+if TYPE_CHECKING:
+    from karu.config.models import InertiaConfig
+    from karu.web.request import Request
+
+__all__ = [
+    "INERTIA_SHARED_EXTRA_KEY",
+    "InertiaManager",
+    "validate_inertia_location",
+]
+
+INERTIA_SHARED_EXTRA_KEY = "karu_inertia_shared"
+
+
+class _RenderableMarkup(Markup):
+    """Markup usable both directly (`{{ inertia_body }}`) and called (`{{ inertia_body() }}`)."""
+
+    def __call__(self) -> _RenderableMarkup:
+        return self
+
+
+def validate_inertia_location(url: str) -> str:
+    """Validate an X-Inertia-Location target against control chars and dangerous schemes."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("Inertia location URL must be a non-empty string.")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError("Inertia location URL must not contain control characters.")
+    stripped = url.strip()
+    if not stripped or stripped.startswith(("//", "\\\\", "/\\", "\\/")):
+        raise ValueError(f"Unsafe Inertia location URL: {url!r}.")
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError as exc:
+        raise ValueError(f"Invalid Inertia location URL: {url!r}.") from exc
+    if parsed.scheme:
+        if parsed.scheme.lower() not in {"http", "https"}:
+            raise ValueError(f"Disallowed Inertia location scheme: {parsed.scheme!r}.")
+        if not parsed.netloc or "\\" in parsed.netloc:
+            raise ValueError(f"Invalid Inertia location authority: {url!r}.")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("Inertia location URL must not include userinfo.")
+        return stripped
+    if parsed.netloc or not stripped.startswith("/"):
+        raise ValueError(f"Relative Inertia location must start with '/': {url!r}.")
+    return stripped
+
+
+class InertiaManager:
+    """Per-App Inertia v3 state and rendering coordinator with zero global mutable state."""
+
+    def __init__(
+        self,
+        views: ViewEngine,
+        vite: Vite,
+        head_config: HeadConfig,
+        cfg: InertiaConfig,
+        *,
+        vendor_assets: VendorAssets | None = None,
+        version_fn: Callable[[], str] | None = None,
+        ssr_client: SSRClient | None = None,
+        devtools: DevToolsRecorder | None = None,
+        error_component: str = "Error",
+        app_env: str = "production",
+        logger: Any = None,
+    ) -> None:
+        self.views = views
+        self.vite = vite
+        self.head_config = head_config
+        self.cfg = cfg
+        self.vendor_assets = vendor_assets
+        self._version_fn = version_fn
+        self.ssr_client = ssr_client
+        self.devtools = (
+            devtools
+            if devtools is not None
+            else DevToolsRecorder(allowed_hosts=cfg.devtools_hosts, app_env=app_env)
+        )
+        self.error_component = error_component
+        self.app_env = app_env
+        self._logger = logger
+        self.shared: dict[str, Any] = {}
+
+    def version(self) -> str:
+        """Return the current asset version string."""
+        if self._version_fn is not None:
+            return str(self._version_fn())
+        return self.vite.version()
+
+    def share(self, key: str, value: Any) -> None:
+        """Register an app-scoped shared Inertia prop."""
+        self.shared[key] = value
+
+    def share_request(self, key: str, value: Any) -> None:
+        """Register a request-scoped shared Inertia prop on the active UnitScope."""
+        unit = require_unit("inertia.share_request")
+        existing = unit.get_extra(INERTIA_SHARED_EXTRA_KEY)
+        if not isinstance(existing, dict):
+            existing = {}
+            unit.set_extra(INERTIA_SHARED_EXTRA_KEY, existing)
+        existing[key] = value
+
+    def _merged_shared(self) -> dict[str, Any]:
+        merged = dict(self.shared)
+        unit = current_unit()
+        if unit is not None:
+            req_shared = unit.get_extra(INERTIA_SHARED_EXTRA_KEY)
+            if isinstance(req_shared, Mapping):
+                merged.update(req_shared)
+        return merged
+
+    def flash(self, key: str, value: Any, *, r: Request | None = None) -> None:
+        """Flash a single key/value pair into the active session under _inertia_flash."""
+        req = r
+        if req is None:
+            unit = require_unit("inertia.flash")
+            req = unit.request
+        sess = getattr(req, "session", None)
+        if sess is None or not callable(getattr(sess, "flash", None)):
+            raise RuntimeError("inertia.flash() requires an active session on the request.")
+        current = sess.get(INERTIA_FLASH_KEY) if callable(getattr(sess, "get", None)) else None
+        bucket = dict(current) if isinstance(current, Mapping) else {}
+        bucket[key] = value
+        sess.flash(INERTIA_FLASH_KEY, bucket)
+
+    def location(self, url: str, *, r: Request | None = None) -> Response:
+        """Return 409 X-Inertia-Location for XHR visits or 303 redirect for full visits."""
+        safe_url = validate_inertia_location(url)
+        req = r
+        if req is None:
+            unit = current_unit()
+            req = unit.request if unit is not None else None
+        if req is not None and req.headers.get("x-inertia", "").lower() == "true":
+            return (
+                Response(status=409, body=b"")
+                .with_header("X-Inertia-Location", safe_url)
+                .with_vary("X-Inertia")
+            )
+        return redirect(safe_url, status=303).with_vary("X-Inertia")
+
+    async def render(
+        self,
+        r: Request,
+        component: str,
+        props: Mapping[str, Any] | None = None,
+        *,
+        status: int = 200,
+        head: Head | None = None,
+        view_data: Mapping[str, Any] | None = None,
+    ) -> Response:
+        """Build a Page from arguments and render it as Inertia JSON or initial HTML."""
+        page = Page(
+            component=component,
+            props=dict(props) if props is not None else {},
+            status=status,
+            head=head,
+            view_data=dict(view_data) if view_data is not None else {},
+        )
+        return await self.render_page(r, page)
+
+    async def render_page(self, r: Request, page: Page) -> Response:
+        """Render a Page descriptor as an Inertia v3 XHR JSON payload or initial HTML view."""
+        page_dict = await resolve_page_dict(
+            page,
+            r,
+            shared_props=self._merged_shared(),
+            default_version=self.version(),
+            default_encrypt_history=self.cfg.encrypt_history,
+        )
+        is_xhr = r.headers.get("x-inertia", "").lower() == "true"
+        props_keys = tuple(page_dict["props"].keys())
+        if is_xhr:
+            self.devtools.record(
+                host=r.host,
+                method=r.method,
+                url=page_dict["url"],
+                component=page.component,
+                status=page.status,
+                is_xhr=True,
+                props_keys=props_keys,
+                ssr_used=False,
+            )
+            return (
+                json_response(page_dict, status=page.status)
+                .with_header("X-Inertia", "true")
+                .with_vary("X-Inertia")
+            )
+
+        ssr_res = None
+        if self.ssr_client is not None and not page.without_ssr:
+            ssr_res = await self.ssr_client.render(page_dict)
+
+        safe_json = html_safe_json_dumps(page_dict)
+        page_script = _RenderableMarkup(
+            f'<script data-page="app" type="application/json">{safe_json}</script>'
+        )
+        if ssr_res is not None and ssr_res.is_full_root:
+            inertia_body = _RenderableMarkup(ssr_res.body)
+        else:
+            ssr_body = ssr_res.body if ssr_res is not None else ""
+            inertia_body = _RenderableMarkup(f'{page_script}<div id="app">{ssr_body}</div>')
+
+        head_obj = page.head if page.head is not None else Head(self.head_config)
+        skip_title = ssr_res.has_title if ssr_res is not None else False
+        rendered_head = str(head_obj.render(skip_title=skip_title))
+        head_parts = [part for part in (rendered_head, *(ssr_res.head if ssr_res else ())) if part]
+        inertia_head = _RenderableMarkup("\n".join(head_parts))
+
+        vendor_fn = (
+            self.vendor_assets.asset_url
+            if self.vendor_assets is not None
+            else _missing_vendor_asset
+        )
+        context: dict[str, Any] = dict(page.view_data)
+        context.update(
+            {
+                "page": page_dict,
+                "inertia_head": inertia_head,
+                "inertia_body": inertia_body,
+                "inertia_page_script": page_script,
+                "head": head_obj,
+                "vite": self.vite.tags,
+                "vite_react_refresh": self.vite.react_refresh,
+                "vendor_asset": vendor_fn,
+            }
+        )
+        root_view = page.root_view or self.cfg.root_view
+        rendered_html = self.views.render(root_view, context)
+        self.devtools.record(
+            host=r.host,
+            method=r.method,
+            url=page_dict["url"],
+            component=page.component,
+            status=page.status,
+            is_xhr=False,
+            props_keys=props_keys,
+            ssr_used=ssr_res is not None,
+        )
+        return html_response(rendered_html, status=page.status).with_vary("X-Inertia")
+
+
+def _missing_vendor_asset(ns: str, rel_path: str) -> str:
+    raise FileNotFoundError(f"Vendor asset not configured: {ns}::{rel_path}")
+
+
+def build_inertia_manager(app: Any) -> InertiaManager:
+    """Construct an InertiaManager wired to app's views, vite, head_config, and options."""
+    cfg = app.config.inertia
+    opt_ver = app.options.inertia_version
+    version_fn: Callable[[], str]
+    if callable(opt_ver):
+        version_fn = opt_ver
+    elif isinstance(opt_ver, str):
+        version_fn = lambda: opt_ver  # noqa: E731
+    else:
+        version_fn = app.vite.version
+    opt_ssr = app.options.inertia_ssr
+    if opt_ssr is False:
+        ssr_client: SSRClient | None = None
+    elif opt_ssr is not None:
+        ssr_client = opt_ssr
+    elif cfg.ssr_enabled:
+        ssr_client = SSRClient(cfg.ssr_url, timeout=cfg.ssr_timeout, logger=app.logger)
+    else:
+        ssr_client = None
+    devtools = DevToolsRecorder(allowed_hosts=cfg.devtools_hosts, app_env=app.config.app.env)
+    return InertiaManager(
+        app.views,
+        app.vite,
+        app.head_config,
+        cfg,
+        vendor_assets=app.vendor_assets,
+        version_fn=version_fn,
+        ssr_client=ssr_client,
+        devtools=devtools,
+        app_env=app.config.app.env,
+        logger=app.logger,
+    )

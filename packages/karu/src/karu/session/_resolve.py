@@ -1,0 +1,111 @@
+"""Lazy SessionStore resolution from the active App and SESSION_DRIVER config."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from karu._boot_runtime import AppClockProxy
+from karu.session.stores import (
+    CookieSessionStore,
+    FileSessionStore,
+    MemorySessionStore,
+    SessionStore,
+)
+from karu.web.request import Request
+
+SESSION_STORE_SCOPE_KEY = "karu.session_store"
+
+__all__ = ["SESSION_STORE_SCOPE_KEY", "request_session_store", "resolve_session_store"]
+
+
+def request_session_store(r: Request) -> Any:
+    """Return the active session store attached to r.scope, else r.app._session_store."""
+    active = r.scope.get(SESSION_STORE_SCOPE_KEY)
+    if active is not None:
+        return active
+    return getattr(r.app, "_session_store", None) if r.app is not None else None
+
+
+def _cache_resolved(app: Any, key: tuple[Any, ...], factory: Any) -> SessionStore:
+    cache: dict[tuple[Any, ...], SessionStore] | None = getattr(
+        app, "_resolved_session_stores", None
+    )
+    if cache is None:
+        cache = {}
+        app._resolved_session_stores = cache
+    existing = cache.get(key)
+    if existing is not None:
+        return existing
+    store: SessionStore = factory()
+    cache[key] = store
+    return store
+
+
+def _record_scope_store(r: Request, store: SessionStore) -> SessionStore:
+    if isinstance(r.scope, dict):
+        r.scope[SESSION_STORE_SCOPE_KEY] = store
+    return store
+
+
+def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionStore:
+    """Resolve a SessionStore lazily from explicit app._session_store or scfg.driver."""
+    app = r.app
+    if app is None:
+        raise RuntimeError("StartSession(store=None) requires an active App on the request.")
+    existing = getattr(app, "_session_store", None)
+    if existing is not None:
+        return _record_scope_store(r, existing)
+
+    driver = str(getattr(scfg, "driver", "cookie")).strip().lower()
+    clock = AppClockProxy(app)
+    if driver == "cookie":
+        encrypter = getattr(app, "encrypter", None)
+        if encrypter is None:
+            raise RuntimeError(
+                "SESSION_DRIVER='cookie' requires an active Encrypter (set APP_KEY)."
+            )
+        return _record_scope_store(
+            r, CookieSessionStore(encrypter, cookie_name=cookie_name, clock=clock)
+        )
+    if driver == "database":
+        from karu.session.database import DatabaseSessionStore
+
+        return _record_scope_store(r, DatabaseSessionStore(app.db, clock=clock))
+    if driver == "memory":
+        return _record_scope_store(
+            r,
+            _cache_resolved(app, ("memory", cookie_name), lambda: MemorySessionStore(clock=clock)),
+        )
+    if driver == "file":
+        env = getattr(app, "env", None)
+        root = getattr(env, "root", None)
+        base = Path(root) if root is not None else Path.cwd()
+        raw_dir = env.string("SESSION_FILES_PATH", "").strip() if env is not None else ""
+        if raw_dir:
+            candidate = Path(raw_dir)
+            sessions_dir = candidate if candidate.is_absolute() else base / candidate
+        else:
+            sessions_dir = base / "storage" / "sessions"
+        key = ("file", str(sessions_dir.resolve()))
+        return _record_scope_store(
+            r, _cache_resolved(app, key, lambda: FileSessionStore(sessions_dir, clock=clock))
+        )
+    if driver == "redis":
+        from karu.redis.stores import RedisSessionStore
+
+        names = app.redis.names()
+        conn_name = "session" if "session" in names else "default"
+        if conn_name not in names:
+            raise ValueError(
+                "SESSION_DRIVER is 'redis' but no Redis connection is configured "
+                "(set REDIS_URL or pass options.redis_urls)."
+            )
+        key = ("redis", conn_name)
+        return _record_scope_store(
+            r,
+            _cache_resolved(
+                app, key, lambda: RedisSessionStore(app.redis.from_(conn_name), clock=clock)
+            ),
+        )
+    raise ValueError(f"Unsupported SESSION_DRIVER: {driver!r}.")

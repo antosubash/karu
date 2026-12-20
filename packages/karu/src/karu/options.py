@@ -1,0 +1,107 @@
+"""Declarative application and route configuration dataclasses for Karu."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from karu._internal.protocols import Package, TelemetryTracer
+from karu.config.env import Env
+from karu.config.models import Config, CORSConfig
+from karu.log.logger import LogHandler
+from karu.middleware.base import MiddlewareStacks
+from karu.middleware.cors import HandleCORS
+from karu.routing.router import Router
+from karu.web.errors import Errors
+
+if TYPE_CHECKING:
+    from karu.view.engine import ViewEngine
+
+type RouteHook = Callable[[Router, Config], Any] | Callable[[Router], Any]
+type ConfigureHook = Callable[[Config, Env], Config | None]
+type MiddlewareHook = Callable[[MiddlewareStacks, Config], Any] | Callable[[MiddlewareStacks], Any]
+type RegisterHook = Callable[[Any], Any]
+type ViewsHook = Callable[[ViewEngine], Any]
+
+__all__ = [
+    "ConfigureHook",
+    "MiddlewareHook",
+    "Options",
+    "RegisterHook",
+    "RouteHook",
+    "Routes",
+    "ViewsHook",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Routes:
+    """Declarative route stack registration callbacks and health check path."""
+
+    web: RouteHook | None = None
+    api: RouteHook | None = None
+    bare: RouteHook | None = None
+    api_prefix: str = "/api"
+    health: str | None = "/up"
+
+
+@dataclass(frozen=True, slots=True)
+class Options:
+    """Top-level configuration passed to App(options) or karu.run(options).
+
+    Note: ``Options.db`` and ``App.db`` hold the runtime ``DB`` handle, whereas
+    the ``Config`` passed to ``configure(cfg, env)`` stores database settings
+    on ``cfg.database`` (``DatabaseConfig``).
+    """
+
+    config: Config | None = None
+    configure: ConfigureHook | None = None
+    env: Env | None = None
+    packages: Sequence[Package] = ()
+    routes: Routes = field(default_factory=Routes)
+    middleware: MiddlewareHook | None = None
+    commands: Sequence[Any] = ()
+    logger: Any = None
+    log_handler: LogHandler | Sequence[LogHandler] | None = None
+    errors: Errors | None = None
+    services: Sequence[Any] = ()
+    register: RegisterHook | None = None
+    tracer: TelemetryTracer | None = None
+    cors: HandleCORS | CORSConfig | None = None
+    db: Any = None
+    db_password: Any = None
+    query_listeners: Sequence[Any] = ()
+    migrations: Sequence[Any] = ()
+    schema_dump: str | None = None
+    listeners: Sequence[Any] = ()
+    jobs: Sequence[Any] = ()
+    ticks: Sequence[Any] = ()
+    schedule: Callable[..., Any] | None = None
+    queue_connections: Mapping[str, Any] = field(default_factory=dict)
+    seeders: Sequence[Any] = ()
+    morphs: Mapping[str, type[Any]] = field(default_factory=dict)
+    redis_urls: Mapping[str, str] = field(default_factory=dict)
+    cache_stores: (
+        Mapping[str, Any]
+        | Callable[[Any], Mapping[str, Any]]
+        | Callable[[], Mapping[str, Any]]
+        | None
+    ) = None
+    session_store: Any = None
+    users: Any = None
+    social_providers: Mapping[str, Any] | Callable[[Config], Mapping[str, Any]] = field(
+        default_factory=dict
+    )
+    password_rule: Any = None
+    head: Any = None
+    inertia_version: Any = None
+    inertia_ssr: Any = None
+    views_path: str | None = None
+    public_path: str | None = None
+    disks: Mapping[str, Any] = field(default_factory=dict)
+    mailers: Mapping[str, Any] = field(default_factory=dict)
+    http_client: Any = None
+    log_secret_keys: tuple[str, ...] = ()
+    log_extra_processors: tuple[Any, ...] = ()
+    configure_views: ViewsHook | None = None

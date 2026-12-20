@@ -1,0 +1,238 @@
+"""Hot-path ASGI dispatch benchmarks for Karu Phase 1."""
+
+from __future__ import annotations
+
+import statistics
+import time
+from typing import Annotated
+
+import pytest
+from pydantic import BaseModel
+
+from karu import App, Options, Routes, model
+from karu._internal.json import SecretStr, Sometimes
+from karu.cache import CacheManager, MemoryStore
+from karu.config import read_testing_env
+from karu.config.models import DatabaseConfig
+from karu.db import open_db
+from karu.routing import Router
+from karu.schema import Schema
+from karu.testing import call_asgi
+from karu.validation import validate_request
+from karu.web import Request, Response, json
+
+
+@pytest.mark.benchmark
+async def test_benchmark_plain_json_dispatch() -> None:
+    def api(router: Router) -> None:
+        async def ping(r: Request) -> Response:
+            del r
+            return json({"status": "ok"})
+
+        router.get("/ping", ping)
+
+    app = App(Options(env=read_testing_env(), routes=Routes(api=api)))
+    async with app:
+        for _ in range(50):
+            warmup = await call_asgi(app, "GET", "/api/ping")
+            assert warmup.status == 200
+
+        samples_us: list[float] = []
+        for _ in range(500):
+            t0 = time.perf_counter_ns()
+            res = await call_asgi(app, "GET", "/api/ping")
+            t1 = time.perf_counter_ns()
+            assert res.status == 200
+            samples_us.append((t1 - t0) / 1000.0)
+
+    p50_us = statistics.median(samples_us)
+    p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+    print(f"\n[benchmark] plain JSON call_asgi (n=500): p50={p50_us:.1f} us, p95={p95_us:.1f} us")
+    assert p50_us < 2000.0
+
+
+@pytest.mark.benchmark
+async def test_benchmark_db_select_by_pk() -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await Schema(db).create("bench_items", lambda t: (t.id(), t.string("name", 80)))
+        inserted = await db.table("bench_items").insert({"name": "alpha"}, returning=("id",))
+        pk = inserted.rows[0]["id"]
+
+        for _ in range(50):
+            row = await db.table("bench_items").where("id", pk).first()
+            assert row is not None and row["name"] == "alpha"
+
+        samples_us: list[float] = []
+        for _ in range(500):
+            t0 = time.perf_counter_ns()
+            row = await db.table("bench_items").where("id", pk).first()
+            t1 = time.perf_counter_ns()
+            assert row is not None and row["name"] == "alpha"
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(
+            "\n[benchmark] DB select by PK SQLite (n=500): "
+            f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+        )
+        assert p50_us < 5000.0
+    finally:
+        await db.close()
+
+
+@model.dataclass(kw_only=True, slots=True, table="bench_models")
+class _BenchModel(model.Model):
+    id: Annotated[int | None, model.pk()] = None
+    name: str
+    score: int
+
+
+@pytest.mark.benchmark
+async def test_benchmark_model_hydration() -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await Schema(db).create(
+            "bench_models",
+            lambda t: (t.id(), t.string("name", 80), t.integer("score")),
+        )
+        await db.table("bench_models").insert_many(
+            [{"name": f"item-{i}", "score": i} for i in range(100)]
+        )
+
+        for _ in range(20):
+            items = await model.query(_BenchModel, db=db).get()
+            assert len(items) == 100
+
+        samples_us: list[float] = []
+        for _ in range(200):
+            t0 = time.perf_counter_ns()
+            items = await model.query(_BenchModel, db=db).get()
+            t1 = time.perf_counter_ns()
+            assert len(items) == 100
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(
+            "\n[benchmark] ModelQuery.get() 100 rows SQLite (n=200): "
+            f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+        )
+        assert p50_us < 10000.0
+    finally:
+        await db.close()
+
+
+class _BenchPatchPayload(BaseModel):
+    title: str
+    score: int
+    note: Sometimes[str] = Sometimes()
+
+
+@pytest.mark.benchmark
+async def test_benchmark_json_validation() -> None:
+    def api(router: Router) -> None:
+        async def patch_item(r: Request) -> Response:
+            payload = await validate_request(r, _BenchPatchPayload)
+            return json(
+                {"title": payload.title, "score": payload.score, "has_note": payload.note.is_set}
+            )
+
+        router.post("/items", patch_item)
+
+    raw_body = b'{"title":"alpha","score":42}'
+    headers = {"content-type": "application/json"}
+    app = App(Options(env=read_testing_env(), routes=Routes(api=api)))
+    async with app:
+        for _ in range(50):
+            warmup = await call_asgi(
+                app, "POST", "/api/items", body_chunks=(raw_body,), headers=headers
+            )
+            assert warmup.status == 200
+
+        samples_us: list[float] = []
+        for _ in range(500):
+            t0 = time.perf_counter_ns()
+            res = await call_asgi(
+                app, "POST", "/api/items", body_chunks=(raw_body,), headers=headers
+            )
+            t1 = time.perf_counter_ns()
+            assert res.status == 200
+            samples_us.append((t1 - t0) / 1000.0)
+
+    p50_us = statistics.median(samples_us)
+    p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+    print(
+        "\n[benchmark] Pydantic v2 + Sometimes raw JSON (n=500): "
+        f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+    )
+    assert p50_us < 3000.0
+
+
+@pytest.mark.benchmark
+async def test_benchmark_cache_memo() -> None:
+    manager = CacheManager({"default": MemoryStore()})
+    memo = manager.memo()
+    await memo.put("hot", {"value": 123, "items": [1, 2, 3]}, ttl=60.0)
+    try:
+        for _ in range(50):
+            hit = await memo.get("hot")
+            assert hit is not None and hit["value"] == 123
+
+        samples_us: list[float] = []
+        for _ in range(1000):
+            t0 = time.perf_counter_ns()
+            hit = await memo.get("hot")
+            t1 = time.perf_counter_ns()
+            assert hit is not None and hit["value"] == 123
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(f"\n[benchmark] Cache memo hit (n=1000): p50={p50_us:.1f} us, p95={p95_us:.1f} us")
+        assert p50_us < 500.0
+    finally:
+        await manager.close()
+
+
+@pytest.mark.benchmark
+async def test_benchmark_queue_dispatch_and_pop() -> None:
+    from karu.queue import DatabaseDriver, JobEnvelope, create_queue_tables
+
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await create_queue_tables(Schema(db))
+        driver = DatabaseDriver(db)
+        base_env = JobEnvelope(
+            id="bench-job",
+            job_name="bench.noop",
+            payload={"n": 1},
+            queue="default",
+        )
+
+        for _ in range(20):
+            await driver.push(base_env)
+            popped = await driver.pop(("default",))
+            assert popped is not None
+            await driver.ack(popped[0])
+
+        samples_us: list[float] = []
+        for _ in range(200):
+            t0 = time.perf_counter_ns()
+            await driver.push(base_env)
+            popped = await driver.pop(("default",))
+            assert popped is not None
+            await driver.ack(popped[0])
+            t1 = time.perf_counter_ns()
+            samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(
+            "\n[benchmark] Queue push+pop+ack SQLite (n=200): "
+            f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+        )
+        assert p50_us < 10000.0
+    finally:
+        await db.close()

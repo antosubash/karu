@@ -1,0 +1,211 @@
+"""Trusted proxy resolution, forwarded-header sanitization, and IP network helpers."""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from dataclasses import dataclass
+
+from starlette.datastructures import MutableHeaders
+
+from karu._internal.hostpattern import is_valid_host
+
+type IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+FORWARDED_HEADERS: tuple[str, ...] = (
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "x-forwarded-prefix",
+    "x-forwarded-proto",
+)
+
+_FORWARDED_PARAM_RE = re.compile(r'([A-Za-z]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;,\s]+))')
+
+__all__ = [
+    "FORWARDED_HEADERS",
+    "Proxies",
+    "ip_network",
+    "parse_proxies",
+]
+
+
+def _parse_ip(value: str) -> IPAddress | None:
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("["):
+        end = cleaned.find("]")
+        if end == -1:
+            return None
+        cleaned = cleaned[1:end]
+    elif cleaned.count(":") == 1:
+        host, _, port = cleaned.partition(":")
+        if port.isdigit():
+            cleaned = host
+    try:
+        return ipaddress.ip_address(cleaned)
+    except ValueError:
+        return None
+
+
+def _parse_forwarded_header(raw: str) -> list[dict[str, str]]:
+    entries: list[dict[str, str]] = []
+    for part in raw.split(","):
+        item: dict[str, str] = {}
+        for match in _FORWARDED_PARAM_RE.finditer(part):
+            key = match.group(1).lower()
+            val = match.group(2) if match.group(2) is not None else match.group(3)
+            item[key] = val.replace('\\"', '"').replace("\\\\", "\\")
+        if item:
+            entries.append(item)
+    return entries
+
+
+def _first_token(raw: str) -> str:
+    return raw.split(",", 1)[0].strip()
+
+
+def _host_has_port(host: str) -> bool:
+    if host.startswith("["):
+        close = host.find("]")
+        return close != -1 and host[close + 1 :].startswith(":")
+    return ":" in host
+
+
+def _apply_forwarded_port(host: str, raw_port: str, *, is_secure: bool) -> str:
+    port_text = _first_token(raw_port)
+    if not port_text or not port_text.isdigit() or _host_has_port(host):
+        return host
+    port = int(port_text)
+    if not (1 <= port <= 65535):
+        return host
+    if (is_secure and port == 443) or (not is_secure and port == 80):
+        return host
+    candidate = f"{host}:{port}"
+    return candidate if is_valid_host(candidate) else host
+
+
+def ip_network(ip: str) -> str:
+    """Normalize IPv4 to exact address and IPv6 to its /64 network prefix."""
+    addr = _parse_ip(ip)
+    if addr is None:
+        return ip.strip()
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        prefix = ipaddress.IPv6Network((addr, 64), strict=False)
+        return f"{prefix.network_address}/64"
+    return str(addr)
+
+
+@dataclass(frozen=True, slots=True)
+class Proxies:
+    """Immutable trusted-proxy matcher and forwarded-header processor."""
+
+    networks: tuple[IPNetwork, ...] = ()
+    trust_all: bool = False
+
+    def is_trusted(self, client_addr: str) -> bool:
+        """Return True when the immediate TCP peer is allowed to supply proxy headers."""
+        if not client_addr:
+            return False
+        if self.trust_all:
+            return True
+        if not self.networks:
+            return False
+        addr = _parse_ip(client_addr)
+        if addr is None:
+            return False
+        return any(addr in net for net in self.networks)
+
+    def _is_hop_trusted(self, addr: IPAddress, peer: IPAddress | None) -> bool:
+        if self.trust_all:
+            return peer is not None and addr == peer
+        return any(addr in net for net in self.networks)
+
+    def _resolve_client_ip(
+        self,
+        client_addr: str,
+        headers: MutableHeaders,
+        forwarded_entries: list[dict[str, str]],
+    ) -> str:
+        peer = _parse_ip(client_addr)
+        xff = headers.get("x-forwarded-for", "")
+        if xff:
+            hops = [part.strip() for part in xff.split(",") if part.strip()]
+        else:
+            hops = [entry["for"] for entry in forwarded_entries if "for" in entry]
+
+        for hop in reversed(hops):
+            parsed = _parse_ip(hop)
+            if parsed is None:
+                break
+            if not self._is_hop_trusted(parsed, peer):
+                return str(parsed)
+        return str(peer) if peer is not None else client_addr
+
+    def apply(
+        self,
+        client_addr: str,
+        scheme: str,
+        headers: MutableHeaders,
+    ) -> tuple[str, bool, str]:
+        """Resolve (client_ip, is_secure, validated_host) and sanitize untrusted headers."""
+        raw_host = headers.get("host", "").strip()
+        is_secure = scheme.strip().lower() == "https"
+
+        if not self.is_trusted(client_addr):
+            for name in FORWARDED_HEADERS:
+                if name in headers:
+                    del headers[name]
+            host = raw_host if is_valid_host(raw_host) else "localhost"
+            peer = _parse_ip(client_addr)
+            return (str(peer) if peer is not None else client_addr, is_secure, host)
+
+        forwarded_raw = headers.get("forwarded", "")
+        forwarded_entries = _parse_forwarded_header(forwarded_raw) if forwarded_raw else []
+        ip = self._resolve_client_ip(client_addr, headers, forwarded_entries)
+
+        proto_raw = headers.get("x-forwarded-proto", "")
+        if not proto_raw and forwarded_entries and "proto" in forwarded_entries[0]:
+            proto_raw = forwarded_entries[0]["proto"]
+        if proto_raw:
+            proto = _first_token(proto_raw).lower()
+            if proto == "https":
+                is_secure = True
+            elif proto == "http":
+                is_secure = False
+
+        fwd_host_raw = headers.get("x-forwarded-host", "")
+        if not fwd_host_raw and forwarded_entries and "host" in forwarded_entries[0]:
+            fwd_host_raw = forwarded_entries[0]["host"]
+        candidate = _first_token(fwd_host_raw) if fwd_host_raw else raw_host
+        host = candidate if is_valid_host(candidate) else "localhost"
+
+        fwd_port_raw = headers.get("x-forwarded-port", "")
+        if fwd_port_raw and host != "localhost":
+            host = _apply_forwarded_port(host, fwd_port_raw, is_secure=is_secure)
+
+        return (ip, is_secure, host)
+
+
+def parse_proxies(*proxies: str) -> Proxies:
+    """Parse TRUSTED_PROXIES entries ('*', IPs, or CIDRs) into a Proxies matcher."""
+    networks: list[IPNetwork] = []
+    trust_all = False
+    for entry in proxies:
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        if cleaned == "*":
+            trust_all = True
+            continue
+        try:
+            net = ipaddress.ip_network(cleaned, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"Invalid trusted proxy entry: {entry!r}") from exc
+        networks.append(net)
+    return Proxies(networks=tuple(networks), trust_all=trust_all)

@@ -4,20 +4,20 @@ Karu *(கரு)* is a full-stack, async-first Python web framework inspired by
 
 ## Architecture: Hybrid ("Karu Spine + Best-in-Class Engines")
 
-- Build the cohesive Karu spine (`App`, `Options`, `Package`, `Registrar`, `ContextVar` scopes, fail-fast startup validation, ergonomics, and test fakes) cleanly on stdlib `asyncio` + `contextvars`.
-- **Leverage battle-tested engines** rather than reinventing low-level plumbing:
-  - **HTTP / ASGI / WS:** Starlette low-level ASGI primitives + `uvicorn` / `granian` *(never wrap FastAPI or Django)*.
-  - **SQL, pools & DDL:** SQLAlchemy Core + Alembic `op` / `batch_alter_table` *(never expose SQLAlchemy ORM sessions, identity maps, or lazy loading)*.
-  - **Validation:** Pydantic v2 (`pydantic-core`, Rust) beneath a thin Karu facade (`Sometimes[T]` via `model_fields_set`, async DB rules, error bags).
-  - **Views / HTTP / Crypto / Hash / Logs / Storage / CLI:** Jinja2, `httpx`, `cryptography`, `argon2-cffi`, `structlog`, `obstore`, `click`, `rich`.
-- **Zero global state:** Every request, job, command, scheduled task, workflow step, and test client runs in an isolated `ContextVar` scope so multiple `App` instances run concurrently in parallel tests.
+- Build the cohesive Karu spine (`App`, `Options`, `Package`, `Registrar`, `UnitScope`, fail-fast startup validation, ergonomics, and test fakes) cleanly on stdlib `asyncio` + `contextvars`.
+- **Strict library boundaries & zero global singletons:**
+  - **HTTP / ASGI / WS:** Own pure ASGI 3.0 `Kernel` (with full `lifespan`), custom `Router`, `HandleCORS` (fail-fast on `allow_credentials=True` with `*`/empty origins), `TrustHosts`, SSE, and `/storage`. Use Starlette **only** for stateless primitives (`Headers`, `MutableHeaders`, `QueryParams`, `FormData`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`; `MultiPartException` is caught and mapped to Karu errors at the `web/form.py` boundary). **Never** use `BaseHTTPMiddleware`, `StaticFiles`, `CORSMiddleware`, `TrustedHostMiddleware`, or Starlette's `Router`. Run `uvicorn[standard]` with `proxy_headers=False`.
+  - **Zero global state:** Every unit of work runs in an isolated `ContextVar` `UnitScope` (`__slots__`) with separate `_tx_scope` and copy-on-write `_log_attrs`. **Never** call `structlog.configure()`, `structlog.contextvars.*`, `dotenv.load_dotenv()`, or `trace.set_tracer_provider()`.
+  - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations(MigrationContext.configure(sync_conn))` inside `run_sync` *(never SQLAlchemy ORM sessions or global `alembic.op`)*.
+  - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) beneath a thin Karu facade (`Sometimes[T]`, `SecretStr`, fail-closed `Encrypted[T]`, `html_safe_json_dumps()`).
+  - **Views / HTTP / Crypto / Hash / Logs / Storage / CLI:** Sync Jinja2 (`enable_async=False`), `httpx`, `cryptography` (HKDF-SHA256 + AES-256-GCM AAD), bounded-pool `argon2-cffi`, per-`App` `structlog.wrap_logger()`, `obstore`, `click`, `rich`.
 
 ## Workspace Layout
 
 - `packages/karu/src/karu/` — Core `karu` framework package and CLI entrypoint.
-- `starter/` — Full-stack starter application skeleton (populated in Phase 4).
-- `tests/` — Framework unit and integration tests.
-- `docs/implementation-plan.md` — Master architecture, subsystem mapping, and Phase 0–8 roadmap.
+- `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
+- `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
+- `docs/implementation-plan.md` — Master architecture, security invariants, subsystem mapping, and tiered roadmap.
 
 ## Commands
 
@@ -25,13 +25,15 @@ Karu *(கரு)* is a full-stack, async-first Python web framework inspired by
 - CLI version check: `uv run karu --version`
 - Lint: `uv run ruff check .`
 - Format check / fix: `uv run ruff format --check .` / `uv run ruff format .`
-- Type check: `uv run ty check packages/karu/src tests`
+- Type check: `uv run ty check packages/karu/src tests starter`
 - Run tests: `uv run pytest`
 
 ## Conventions
 
 - Target **Python 3.12+** using PEP 695 generics and `type` aliases; keep I/O APIs consistently `async def`.
+- Use runtime class arguments (e.g., `karu.builder(registrar, Checks)`, `karu.services_of(Services)`, `auth.user(User)`), never erased type aliases.
 - Read current time via `karu.date.now()` (backed by the scope's controllable `Clock`), never `datetime.now()` directly.
+- Never use `random` for security-sensitive values or bare `assert` in production source (`packages/karu/src`).
 - Keep source modules focused and under ~300 lines; split cleanly by responsibility.
-- Ship corresponding fakes in `karu.testing` alongside every subsystem.
-- Keep application wiring explicit in `bootstrap/app.py`; avoid hidden global registries.
+- Ship corresponding fakes in `karu.testing` and reusable contract tests in `karu.testing.contracts` alongside every subsystem.
+- Keep application wiring explicit in `bootstrap.py`; avoid hidden global registries.

@@ -1,0 +1,220 @@
+"""Core value types, observers, query events, and payload extraction for karu.db."""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+from karu._internal.json import Sometimes, _UnsetType, decode_json, encode_json
+
+__all__ = [
+    "JSON",
+    "BaseTransactionObserver",
+    "ExecResult",
+    "QueryEvent",
+    "QueryListener",
+    "RawExpr",
+    "TransactionObserver",
+    "Vector",
+    "emit_query_event",
+    "raw",
+    "values",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ExecResult:
+    """Result returned by write statements (INSERT, UPDATE, DELETE, raw exec)."""
+
+    rowcount: int
+    lastrowid: Any = None
+    rows: tuple[dict[str, Any], ...] = ()
+
+
+class JSON[T]:
+    """Typed wrapper serializing values through Karu's secret-safe JSON codec."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: T) -> None:
+        self.value = value
+
+    def to_db_value(self) -> str:
+        """Encode the wrapped value as a JSON string, failing closed on secrets."""
+        return encode_json(self.value).decode("utf-8")
+
+    @classmethod
+    def from_db_value(cls, raw: Any) -> JSON[Any]:
+        """Decode a DB JSON value (already-parsed Python object or JSON text/bytes)."""
+        if raw is None or isinstance(raw, (dict, list, bool, int, float)):
+            return cls(raw)
+        if isinstance(raw, (str, bytes)):
+            return cls(decode_json(raw))
+        return cls(raw)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, JSON):
+            return self.value == other.value
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return f"JSON({self.value!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class Vector:
+    """Immutable finite float vector for pgvector-compatible columns."""
+
+    values: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        coerced = tuple(float(v) for v in self.values)
+        if not coerced:
+            raise ValueError("Vector must contain at least one element.")
+        for v in coerced:
+            if not math.isfinite(v):
+                raise ValueError(f"Vector element must be finite, got {v!r}.")
+        object.__setattr__(self, "values", coerced)
+
+    @property
+    def dimensions(self) -> int:
+        return len(self.values)
+
+    def to_pg_literal(self) -> str:
+        """Format vector as pgvector text literal '[x,y,z]'."""
+        return f"[{','.join(repr(v) for v in self.values)}]"
+
+    @classmethod
+    def parse(cls, raw_val: str | Sequence[float] | Vector) -> Vector:
+        """Parse a Vector from a pgvector literal string, sequence, or Vector."""
+        if isinstance(raw_val, Vector):
+            return raw_val
+        if isinstance(raw_val, str):
+            text = raw_val.strip()
+            if not (text.startswith("[") and text.endswith("]")):
+                raise ValueError(f"Invalid vector literal: {raw_val!r}")
+            inner = text[1:-1].strip()
+            if not inner:
+                raise ValueError("Vector must contain at least one element.")
+            return cls(tuple(float(part.strip()) for part in inner.split(",")))
+        return cls(tuple(raw_val))
+
+
+@dataclass(frozen=True, slots=True)
+class RawExpr:
+    """Explicit raw SQL snippet with bound parameters."""
+
+    sql: str
+    params: dict[str, Any] = field(default_factory=dict)
+
+
+def raw(sql: str, params: Mapping[str, Any] | None = None) -> RawExpr:
+    """Create a RawExpr for explicit raw SQL clauses or expressions."""
+    return RawExpr(sql=sql, params=dict(params) if params is not None else {})
+
+
+@dataclass(frozen=True, slots=True)
+class QueryEvent:
+    """Telemetry payload emitted to registered QueryListener callbacks."""
+
+    sql: str
+    params: Any
+    duration_ms: float
+    dialect: str
+    is_write: bool
+    is_replica: bool
+    error: str | None = None
+
+
+type QueryListener = Callable[[QueryEvent], Any]
+
+
+def emit_query_event(
+    listeners: Sequence[QueryListener],
+    sql: str,
+    params: Any,
+    start: float,
+    dialect: str,
+    *,
+    is_write: bool,
+    is_replica: bool,
+    error: str | None = None,
+) -> None:
+    if not listeners:
+        return
+    ms = (time.perf_counter() - start) * 1000.0
+    evt = QueryEvent(sql, params, ms, dialect, is_write, is_replica, error)
+    for listener in tuple(listeners):
+        listener(evt)
+
+
+@runtime_checkable
+class TransactionObserver(Protocol):
+    """Lifecycle hooks notified on transaction commit, rollback, and savepoints."""
+
+    def on_commit(self) -> Any: ...
+
+    def on_rollback(self) -> Any: ...
+
+    def on_savepoint(self) -> Any: ...
+
+    def on_release(self) -> Any: ...
+
+
+class BaseTransactionObserver:
+    """Default no-op TransactionObserver base class for selective overriding."""
+
+    def on_commit(self) -> None:
+        return None
+
+    def on_rollback(self) -> None:
+        return None
+
+    def on_savepoint(self) -> None:
+        return None
+
+    def on_release(self) -> None:
+        return None
+
+
+def _coerce_value(val: Any) -> Any:
+    if isinstance(val, JSON):
+        return val.to_db_value()
+    if isinstance(val, Vector):
+        return val.to_pg_literal()
+    return val
+
+
+def values(obj: Any) -> dict[str, Any]:
+    """Extract column-value pairs from a mapping or dataclass instance.
+
+    Skips ``_karu_*`` internal dataclass fields, omits ``UNSET`` / unset
+    ``Sometimes`` wrappers, unwraps set ``Sometimes`` values, encodes ``JSON``
+    via Karu's secret-safe codec, and formats ``Vector`` literals.
+    """
+    raw_items: list[tuple[str, Any]]
+    if isinstance(obj, Mapping):
+        raw_items = [(str(k), v) for k, v in obj.items()]
+    elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        raw_items = [
+            (f.name, getattr(obj, f.name))
+            for f in dataclasses.fields(obj)
+            if not f.name.startswith("_karu_")
+        ]
+    else:
+        raise TypeError(f"Expected a mapping or dataclass instance, got {type(obj).__name__}.")
+
+    out: dict[str, Any] = {}
+    for key, val in raw_items:
+        if isinstance(val, _UnsetType):
+            continue
+        if isinstance(val, Sometimes):
+            if not val.is_set:
+                continue
+            val = val.value
+        out[key] = _coerce_value(val)
+    return out

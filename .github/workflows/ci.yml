@@ -8,20 +8,116 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: karu
+          POSTGRES_PASSWORD: karu
+          POSTGRES_DB: karu_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U karu -d karu_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      mailpit:
+        image: axllent/mailpit
+        ports:
+          - 1025:1025
+          - 8025:8025
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: ${{ matrix.python-version }}
 
-      - run: uv sync --dev
+      - run: uv sync --frozen --dev
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run ty check packages/karu/src tests
+      - run: uv run ty check packages/karu/src tests starter
+      - name: Start RustFS (S3)
+        run: |
+          docker run -d --name karu-s3 -e RUSTFS_ACCESS_KEY=karuadmin -e RUSTFS_SECRET_KEY=karupassword -p 9000:9000 ghcr.io/rustfs/rustfs:latest /data
+          healthy=0
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:9000/health; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" -ne 1 ]; then
+            echo "RustFS failed to become healthy within 30s" >&2
+            docker logs karu-s3 >&2 || true
+            exit 1
+          fi
+          uv run python -c '
+          import datetime, hashlib, hmac, urllib.error, urllib.request
+          endpoint, host, bucket, region = "http://localhost:9000", "localhost:9000", "karu-test", "us-east-1"
+          access_key, secret_key = "karuadmin", "karupassword"
+          now = datetime.datetime.now(datetime.UTC)
+          amz_date, date_stamp = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
+          payload_hash = hashlib.sha256(b"").hexdigest()
+          uri = f"/{bucket}"
+          canon_headers = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+          signed = "host;x-amz-content-sha256;x-amz-date"
+          canon_req = f"PUT\n{uri}\n\n{canon_headers}\n{signed}\n{payload_hash}"
+          scope = f"{date_stamp}/{region}/s3/aws4_request"
+          sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hashlib.sha256(canon_req.encode()).hexdigest()}"
+          def s(k, m): return hmac.new(k, m.encode(), hashlib.sha256).digest()
+          key = s(s(s(s(f"AWS4{secret_key}".encode(), date_stamp), region), "s3"), "aws4_request")
+          sig = hmac.new(key, sts.encode(), hashlib.sha256).hexdigest()
+          auth = f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed}, Signature={sig}"
+          req = urllib.request.Request(f"{endpoint}{uri}", method="PUT", headers={"Host": host, "x-amz-content-sha256": payload_hash, "x-amz-date": amz_date, "Authorization": auth})
+          try:
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  status = resp.status
+          except urllib.error.HTTPError as exc:
+              status = exc.code
+          if status not in (200, 204, 409):
+              raise SystemExit(f"Failed to create bucket {bucket}: HTTP {status}")
+          print(f"Bucket {bucket} ready (HTTP {status})")
+          '
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: starter/pnpm-lock.yaml
+      - name: Build starter frontend
+        run: |
+          pnpm --dir starter install --frozen-lockfile
+          pnpm --dir starter run types:check
+          pnpm --dir starter run build
       - run: uv run pytest
+        env:
+          KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test
+          KARU_TEST_REDIS_URL: redis://localhost:6379/0
+          KARU_TEST_S3_ENDPOINT: http://localhost:9000
+          KARU_TEST_S3_ACCESS_KEY: karuadmin
+          KARU_TEST_S3_SECRET_KEY: karupassword
+          KARU_TEST_S3_BUCKET: karu-test
+          KARU_TEST_SMTP_HOST: localhost
+          KARU_TEST_SMTP_PORT: "1025"
+          KARU_TEST_MAILPIT_API: http://localhost:8025
+      - if: matrix.python-version == '3.13'
+        run: uv run --with pip-audit pip-audit --desc on

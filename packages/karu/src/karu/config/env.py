@@ -1,0 +1,177 @@
+"""Non-mutating environment reader using dotenv_values overlaid with os.environ."""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+from collections.abc import Mapping
+from pathlib import Path
+
+from dotenv import dotenv_values
+
+from karu._internal.json import SecretStr
+
+_DURATION_RE = re.compile(r"^(\d+(?:\.\d+)?)(ms|s|m|h)?$", re.IGNORECASE)
+_UNIT_SECONDS: dict[str, float] = {
+    "ms": 0.001,
+    "s": 1.0,
+    "m": 60.0,
+    "h": 3600.0,
+}
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+_DEFAULT_TESTING_ENV: dict[str, str] = {
+    "APP_NAME": "Karu",
+    "APP_ENV": "testing",
+    "APP_DEBUG": "true",
+    "APP_URL": "http://localhost",
+    "DB_URL": "sqlite+aiosqlite:///:memory:",
+    "CACHE_DRIVER": "memory",
+    "SESSION_DRIVER": "memory",
+    "QUEUE_DRIVER": "sync",
+    "LOG_CHANNEL": "discard",
+}
+
+__all__ = [
+    "Env",
+    "find_root",
+    "parse_duration",
+    "read_env",
+    "read_testing_env",
+]
+
+
+def parse_duration(raw: str) -> float:
+    """Parse a non-negative duration string (bare seconds or ms/s/m/h suffix)."""
+    cleaned = raw.strip()
+    match = _DURATION_RE.match(cleaned)
+    if match is None:
+        raise ValueError(f"Invalid duration value: {raw!r}")
+    amount = float(match.group(1))
+    unit = (match.group(2) or "s").lower()
+    seconds = amount * _UNIT_SECONDS[unit]
+    if not math.isfinite(seconds):
+        raise ValueError(f"Non-finite duration value: {raw!r}")
+    return seconds
+
+
+class Env:
+    """Immutable snapshot of environment values with error-collecting typed getters."""
+
+    __slots__ = ("_values", "errors", "root")
+
+    def __init__(
+        self,
+        values: Mapping[str, str | None],
+        *,
+        root: Path | None = None,
+    ) -> None:
+        self._values: dict[str, str] = {k: v for k, v in values.items() if v is not None}
+        self.root: Path | None = root
+        self.errors: list[ValueError] = []
+
+    def has(self, key: str) -> bool:
+        return key in self._values
+
+    def string(self, key: str, default: str = "") -> str:
+        return self._values.get(key, default)
+
+    def int_(self, key: str, default: int = 0) -> int:
+        raw = self._values.get(key)
+        if raw is None or not raw.strip():
+            return default
+        try:
+            return int(raw.strip())
+        except ValueError:
+            self.errors.append(ValueError(f"Invalid integer for {key}: {raw!r}"))
+            return default
+
+    def float_(self, key: str, default: float = 0.0) -> float:
+        raw = self._values.get(key)
+        if raw is None or not raw.strip():
+            return default
+        try:
+            value = float(raw.strip())
+        except ValueError:
+            self.errors.append(ValueError(f"Invalid float for {key}: {raw!r}"))
+            return default
+        if not math.isfinite(value):
+            self.errors.append(ValueError(f"Non-finite float for {key}: {raw!r}"))
+            return default
+        return value
+
+    def bool_(self, key: str, default: bool = False) -> bool:
+        raw = self._values.get(key)
+        if raw is None or not raw.strip():
+            return default
+        normalized = raw.strip().lower()
+        if normalized in _TRUE_VALUES:
+            return True
+        if normalized in _FALSE_VALUES:
+            return False
+        self.errors.append(ValueError(f"Invalid boolean for {key}: {raw!r}"))
+        return default
+
+    def duration(self, key: str, default: float = 0.0) -> float:
+        raw = self._values.get(key)
+        if raw is None or not raw.strip():
+            return default
+        try:
+            return parse_duration(raw)
+        except ValueError:
+            self.errors.append(ValueError(f"Invalid duration for {key}: {raw!r}"))
+            return default
+
+    def list_(
+        self,
+        key: str,
+        default: tuple[str, ...] = (),
+        *,
+        sep: str = ",",
+    ) -> tuple[str, ...]:
+        raw = self._values.get(key)
+        if raw is None:
+            return default
+        cleaned = raw.strip()
+        if not cleaned:
+            return ()
+        return tuple(item.strip() for item in cleaned.split(sep) if item.strip())
+
+    def secret(self, key: str, default: str = "") -> SecretStr:
+        return SecretStr(self._values.get(key, default))
+
+    def as_dict(self) -> dict[str, str]:
+        return dict(self._values)
+
+
+def find_root(start: Path | None = None) -> Path:
+    """Locate the application root by walking upward for pyproject.toml or .env."""
+    origin = (Path.cwd() if start is None else start).resolve()
+    for candidate in (origin, *origin.parents):
+        if (candidate / "pyproject.toml").is_file() or (candidate / ".env").is_file():
+            return candidate
+    return origin
+
+
+def read_env(root: Path | None = None) -> Env:
+    """Read root/.env with dotenv_values and overlay an immutable os.environ snapshot."""
+    app_root = find_root() if root is None else root.resolve()
+    dotenv_path = app_root / ".env"
+    file_values = dotenv_values(dotenv_path) if dotenv_path.is_file() else {}
+    merged: dict[str, str | None] = {k: v for k, v in file_values.items() if v is not None}
+    merged.update(os.environ)
+    return Env(merged, root=app_root)
+
+
+def read_testing_env(
+    overrides: Mapping[str, str] | None = None,
+    *,
+    root: Path | None = None,
+) -> Env:
+    """Build an isolated testing Env without reading host .env or mutating os.environ."""
+    values = dict(_DEFAULT_TESTING_ENV)
+    if overrides:
+        values.update(overrides)
+    return Env(values, root=root)

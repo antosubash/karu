@@ -26,7 +26,6 @@ from karu.testing._cookies import (
     parse_cookie_expiry_updates,
     prune_expired_cookie_jar,
 )
-from karu.testing._modes import ClientModes, coerce_travel
 from karu.testing._helpers import (
     JSON_UNSET,
     PrecognitionClient,
@@ -34,6 +33,7 @@ from karu.testing._helpers import (
     fake_file,
     fake_image,
 )
+from karu.testing._modes import ClientModes, coerce_travel
 from karu.testing.command import CommandTester
 from karu.testing.event import EventFake
 from karu.testing.httpclient import HttpFake

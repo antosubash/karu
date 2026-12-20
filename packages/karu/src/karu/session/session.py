@@ -11,8 +11,8 @@ from karu._internal.errors import CSRFTokenMismatchError, KaruError
 from karu._internal.scope import current_unit
 
 __all__ = [
-    "SESSION_SCOPE_KEY",
     "SESSION_ACT_AS_SCOPE_KEY",
+    "SESSION_SCOPE_KEY",
     "SESSION_SNAPSHOT_SCOPE_KEY",
     "CSRFTokenMismatchError",
     "Session",

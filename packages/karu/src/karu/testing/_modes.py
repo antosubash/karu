@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from datetime import datetime, timedelta
 from typing import Any, Self
 
@@ -87,7 +87,7 @@ class ClientModes:
 
         return Restore(_restore)
 
-    def _apply_request_modes(self, scope: dict[str, Any]) -> None:
+    def _apply_request_modes(self, scope: MutableMapping[str, Any]) -> None:
         if self._acting_as_id is not None:
             scope[SESSION_ACT_AS_SCOPE_KEY] = self._acting_as_id
         if self._csrf_disabled:

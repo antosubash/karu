@@ -17,8 +17,10 @@ from karu.testing.contracts.model import (
     contract_model_relationships,
 )
 from karu.testing.contracts.storage import contract_disk_operations
+from karu.testing.contracts.two_node import contract_cross_node_shared_state
 
 __all__ = [
+    "contract_cross_node_shared_state",
     "contract_crud_and_query_builder",
     "contract_disk_operations",
     "contract_json_decimal_and_listeners",

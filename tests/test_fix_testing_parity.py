@@ -1,4 +1,4 @@
-"""Regression tests for testing parity / ergonomics fixes (after_commit, flexible, SQLite memory)."""
+"""Regression tests: after_commit under RefreshDatabase, flexible() tracking, SQLite memory."""
 
 from __future__ import annotations
 
@@ -78,10 +78,9 @@ async def test_after_commit_event_listener_runs_under_refresh_database(tmp_path:
 
     app.events.listen(Ping, _listener, after_commit=True)
     try:
-        async with TestClient(app):
-            async with RefreshDatabase(app):
-                await app.events.dispatch(Ping())
-                assert seen == ["listener"]
+        async with TestClient(app), RefreshDatabase(app):
+            await app.events.dispatch(Ping())
+            assert seen == ["listener"]
     finally:
         await app.close()
 

@@ -78,7 +78,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 ## `App` Lifecycle & Runtime Accessors
 
 - `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests).
-- `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks.
+- `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks (`wait_background` also awaits `cache.flexible()` stale-while-revalidate refreshes).
 - `await app.close()` shuts down pools, ticks, and resources cleanly.
 - `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.

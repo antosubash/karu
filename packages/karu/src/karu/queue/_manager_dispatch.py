@@ -11,9 +11,11 @@ from karu.queue._manager_helpers import (
     assert_shared_batch_store,
     push_many,
     release_unique_many,
+    retry_failed_impl,
 )
-from karu.queue.chains import Batch
-from karu.queue.contracts import Failer, JobEnvelope, QueueError, now_ts
+from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
+from karu.queue.chains import Batch, BatchOutcome
+from karu.queue.contracts import JobEnvelope, now_ts
 
 __all__ = [
     "dispatch_batch_impl",
@@ -150,6 +152,10 @@ async def dispatch_chain_impl(
 ) -> JobEnvelope | None:
     if not jobs:
         return None
+    catch_specs = tuple(
+        encode_callback(manager.registry, cb, where="Chain catch")
+        for cb in as_callback_list(catch_fn)
+    )
     chain_id = uuid.uuid4().hex
     serialized_rest: list[dict[str, Any]] = []
     for next_job in jobs[1:]:
@@ -160,9 +166,8 @@ async def dispatch_chain_impl(
     first_env, unique, unique_for, default_defer = manager._build_envelope(
         jobs[0], queue=queue, chain=tuple(serialized_rest), chain_id=chain_id
     )
+    first_env = replace(first_env, chain_catch=catch_specs)
     should_defer = default_defer if after_commit is None else bool(after_commit)
-    if catch_fn is not None:
-        manager.register_chain_catch(chain_id, catch_fn)
     target_conn = manager.default_connection if connection is None else connection
 
     async def _commit_chain() -> JobEnvelope | None:
@@ -212,12 +217,25 @@ async def dispatch_batch_impl(
     drv = manager.use(target_conn) if manager.interceptor is None else None
     if drv is not None:
         assert_shared_batch_store(drv, manager.batches)
+    callbacks = encode_batch_callbacks(
+        manager.registry,
+        {
+            "then": as_callback_list(then_fn),
+            "catch": as_callback_list(catch_fn),
+            "finally": as_callback_list(finally_fn),
+        },
+    )
     bid = uuid.uuid4().hex
     built = [manager._build_envelope(j, queue=queue, batch_id=bid) for j in job_list]
     should_defer = (
         any(b[3] for b in built) if (after_commit is None and built) else bool(after_commit)
     )
-    options = {"allow_failures": allow_failures}
+    options: dict[str, Any] = {"allow_failures": allow_failures}
+    if callbacks:
+        options["callbacks"] = callbacks
+        options["connection"] = target_conn
+        if queue is not None:
+            options["queue"] = queue
 
     async def _create_and_publish() -> Batch:
         batch = await manager.batches.create(
@@ -225,9 +243,6 @@ async def dispatch_batch_impl(
             total_jobs=len(job_list),
             options=options,
             batch_id=bid,
-            then_fn=then_fn,
-            catch_fn=catch_fn,
-            finally_fn=finally_fn,
         )
         if manager.interceptor is not None:
             manager.interceptor(
@@ -235,6 +250,8 @@ async def dispatch_batch_impl(
             )
             return batch
         await push_many(manager.use(target_conn), [b[0] for b in built])
+        if batch.finished():
+            await manager.settle_batch(BatchOutcome(batch, finished_now=True))
         return batch
 
     if current_tx() is not None and should_defer:
@@ -252,37 +269,3 @@ async def dispatch_batch_impl(
         await manager._run_maybe_after_commit(_create_and_publish, use_after_commit=True)
         return placeholder
     return await _create_and_publish()
-
-
-async def retry_failed_impl(
-    manager: Any, fail_uuid: str, *, connection: str | None = None
-) -> JobEnvelope:
-    drv = manager.use(connection)
-    if not isinstance(drv, Failer):
-        raise QueueError(
-            f"Connection {connection or manager.default_connection!r} does not store failures."
-        )
-    record = await drv.find_failed(fail_uuid)
-    if record is None:
-        raise QueueError(f"Failed job {fail_uuid!r} not found.")
-    env = JobEnvelope.from_json(str(record["payload"]))
-    requeued = replace(env, attempts=0, available_at=now_ts(manager.clock), unique_owner=None)
-    target_conn = str(record.get("connection") or connection or manager.default_connection)
-    target_drv = manager.use(target_conn)
-    acquired_env: JobEnvelope | None = None
-    if requeued.unique_key is not None:
-        acquired = await manager._acquire_unique(
-            requeued, manager.unique_for_envelope(requeued), driver=target_drv
-        )
-        if acquired is None:
-            raise QueueError(f"Unique job {requeued.job_name!r} is already queued.")
-        requeued = acquired
-        acquired_env = acquired
-    try:
-        await target_drv.push(requeued)
-    except BaseException:
-        if acquired_env is not None:
-            await manager.release_unique_lock(acquired_env)
-        raise
-    await drv.forget_failed(fail_uuid)
-    return requeued

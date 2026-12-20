@@ -18,9 +18,11 @@ from karu.queue._manager_dispatch import (
     retry_failed_impl,
 )
 from karu.queue._manager_helpers import acquire_unique, build_envelope, release_unique
+from karu.queue.callbacks import run_callbacks, settle_batch_outcome
 from karu.queue.chains import (
     Batch,
     BatchCallback,
+    BatchOutcome,
     BatchRepository,
     Chain,
     ChainCatchCallback,
@@ -66,7 +68,6 @@ class QueueManager:
         self.app = app
         self._allow_local_cache_for_unique = bool(allow_local_cache_for_unique)
         self.interceptor: QueueInterceptorFn | None = None
-        self._chain_catch_hooks: dict[str, ChainCatchCallback] = {}
 
     def set_interceptor(self, fn: QueueInterceptorFn | None) -> None:
         """Install or clear an instance-scoped push interceptor (used by QueueFake)."""
@@ -77,6 +78,12 @@ class QueueManager:
 
     def register_job(self, job_cls_or_fn: Any, *, name: str | None = None) -> Any:
         return self.registry.register(job_cls_or_fn, name=name)
+
+    def register_callback(self, fn: Any, *, name: str | None = None) -> Any:
+        """Allowlist a batch/chain callback function by name; returns ``fn`` (decorator-safe)."""
+        if self.registry.function_name(fn) is None:
+            self.registry.register(fn, name=name)
+        return fn
 
     def driver_names(self) -> tuple[str, ...]:
         return tuple(self._drivers)
@@ -129,10 +136,6 @@ class QueueManager:
             return float(job_options_of(self.registry.resolve(envelope.job_name))["unique_for"])
         return DEFAULT_UNIQUE_FOR_SECONDS
 
-    def clear_chain_catch(self, chain_id: str | None) -> None:
-        if chain_id is not None:
-            self._chain_catch_hooks.pop(chain_id, None)
-
     async def release_unique_lock(self, envelope: JobEnvelope) -> None:
         await release_unique(self.cache, envelope)
 
@@ -143,22 +146,23 @@ class QueueManager:
         if inspect.isawaitable(res):
             await res
 
-    def register_chain_catch(self, chain_id: str, fn: ChainCatchCallback) -> None:
-        self._chain_catch_hooks[chain_id] = fn
+    async def handle_chain_failure(
+        self, envelope: JobEnvelope, err: BaseException, *, connection: str | None = None
+    ) -> None:
+        """Run the chain's JSON-encoded catch callbacks (works on any worker process)."""
+        if envelope.chain_catch:
+            await run_callbacks(
+                self, envelope.chain_catch, (envelope, err),
+                where="Chain catch", connection=connection, queue=envelope.queue,
+            )  # fmt: skip
 
-    async def handle_chain_failure(self, envelope: JobEnvelope, err: BaseException) -> None:
-        chain_id = envelope.chain_id
-        if chain_id is None and envelope.chain:
-            raw_cid = envelope.chain[0].get("_chain_id")
-            chain_id = raw_cid if isinstance(raw_cid, str) else None
-        if chain_id is None:
+    async def settle_batch(
+        self, outcome: BatchOutcome | None, *, error: BaseException | None = None
+    ) -> None:
+        """Fire batch callbacks for the transitions this caller atomically claimed."""
+        if outcome is None or not (outcome.first_failure or outcome.finished_now):
             return
-        fn = self._chain_catch_hooks.pop(chain_id, None)
-        if fn is None:
-            return
-        res = fn(envelope, err)
-        if inspect.isawaitable(res):
-            await res
+        await settle_batch_outcome(self, outcome, error=error)
 
     async def push_raw_envelope(
         self, envelope: JobEnvelope, *, connection: str | None = None
@@ -223,7 +227,7 @@ class QueueManager:
         *,
         queue: str | None = None,
         connection: str | None = None,
-        catch_fn: ChainCatchCallback | None = None,
+        catch_fn: ChainCatchCallback | Any | None = None,
     ) -> Chain:
         return Chain(self, jobs, queue=queue, connection=connection, catch_fn=catch_fn)
 
@@ -233,7 +237,7 @@ class QueueManager:
         *,
         queue: str | None = None,
         connection: str | None = None,
-        catch_fn: ChainCatchCallback | None = None,
+        catch_fn: ChainCatchCallback | Sequence[Any] | None = None,
         after_commit: bool | None = None,
     ) -> JobEnvelope | None:
         return await dispatch_chain_impl(
@@ -266,9 +270,9 @@ class QueueManager:
         allow_failures: bool = False,
         queue: str | None = None,
         connection: str | None = None,
-        then_fn: BatchCallback | None = None,
-        catch_fn: BatchCallback | None = None,
-        finally_fn: BatchCallback | None = None,
+        then_fn: BatchCallback | Sequence[Any] | None = None,
+        catch_fn: BatchCallback | Sequence[Any] | None = None,
+        finally_fn: BatchCallback | Sequence[Any] | None = None,
         after_commit: bool | None = None,
     ) -> Batch:
         batch: Batch = await dispatch_batch_impl(

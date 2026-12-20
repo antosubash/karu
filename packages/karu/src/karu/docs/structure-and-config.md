@@ -69,14 +69,24 @@ class BillingPackage:
         r.vendor_assets("billing", "path/to/assets")
         r.disk("invoices", invoices_disk)
         r.mailer("transactional", smtp_transport)
+        r.rate_limiter("billing-api", lambda req: Limit.per_minute(60, key=req.ip))
+        r.on_startup(warm_billing_caches)
         r.on_shutdown(close_billing_resources)
         r.services(builder(r, BillingService))
 ```
 
-All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`.
+All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`.
+
+### Registrar problems and hooks
+
+- `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate morph alias/rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
+- `r.on_startup(fn)` — sync or async, run in registration order inside an app `UnitScope` during lifespan/`async with app` startup, before ticks start and before the server accepts traffic or `queue:work` begins. A raising hook aborts startup with a `StartupError` (the app is shut back down).
+- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice).
+- `r.rate_limiter(name, fn)` — registers a named limiter on `app.rate_limiter` for `Throttle.named(name)`; duplicate names fail startup.
 
 ## `App` Lifecycle & Runtime Accessors
 
+- Ticks only run in processes that serve or work: the ASGI lifespan (`serve`/uvicorn), `queue:work` (unless `--once`/`--stop-when-empty`), `schedule:work`, and commands that set `with_ticks = True` (or define `with_ticks(ctx) -> bool`). One-off commands (`migrate`, `schedule:run`, `route:list`), `async with app` and `TestClient` never start ticks; in tests run one with `await client.tick("name")` / `await app.run_tick("name")`.
 - `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests).
 - `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks.
 - `await app.close()` shuts down pools, ticks, and resources cleanly.
@@ -111,9 +121,10 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |
 | `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
 | `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
-| `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
-| `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`) |
+| `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_PREFIX` (`"karu_sess:"`, Redis key prefix for `SESSION_DRIVER=redis`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
+| `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot) |
 | `redis` | `REDIS_URL` |
+| `redis` pool | `REDIS_MAX_CONNECTIONS` (default 50), `REDIS_POOL_TIMEOUT` seconds (default 5) |
 | `hashing` | `HASH_DRIVER` (`"argon2id"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |
 | `views` | `VIEWS_PATH` (`"resources/views"`), `PUBLIC_PATH` (`"public"`) |
 | `inertia` | `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, `INERTIA_ENCRYPT_HISTORY` (`False`) |
@@ -153,3 +164,7 @@ Available from top-level `karu`:
 - `once(fn)` / `once_for(fn)`: memoize async zero-arg or single-key calls within the active `UnitScope`.
 - `background(fn)`: register a background coroutine on the active app's `BackgroundGroup` (also exposed via `app.background(fn)`).
 - `on_finish(fn)` / `on_finish_for(key, fn)`: register cleanup callbacks executed when the active `UnitScope` exits (e.g. closing resources or running post-response hooks).
+
+## Redis connection pool
+
+`app.redis.from_(name)` returns a `redis.asyncio.Redis` client on a `BlockingConnectionPool` capped at `REDIS_MAX_CONNECTIONS` (default 50). When every connection is busy, commands *wait* up to `REDIS_POOL_TIMEOUT` seconds (default 5) instead of failing like redis-py's default pool, then raise `karu.redis.RedisPoolTimeoutError` (a `KaruError` and a `redis.exceptions.ConnectionError`) naming the settings to raise. Non-positive or non-numeric values are collected as startup errors. Construct manually with `Connections(url_map, max_connections=..., pool_timeout=...)`.

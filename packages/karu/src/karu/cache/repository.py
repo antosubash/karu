@@ -93,6 +93,16 @@ class Repository:
         result: int | float = await self._store.decrement(key, amount)
         return result
 
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        """Atomically bump a fixed-window counter (see ``WindowStore``)."""
+        fn = getattr(self._store, "increment_window", None)
+        if fn is None:
+            raise NotImplementedError(
+                f"{type(self._store).__name__} does not support increment_window."
+            )
+        result: tuple[int, float] = await fn(key, ttl=ttl)
+        return result
+
     async def forget(self, key: str) -> bool:
         return bool(await self._store.forget(key))
 

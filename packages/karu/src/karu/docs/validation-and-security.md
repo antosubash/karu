@@ -27,6 +27,7 @@ async def store(r: Request):
 Key exports in `karu.validation`:
 
 - Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(r, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
+- On requests: `await r.validate(cls, *inline_rules, bag="default")` (body) and `await r.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`.
@@ -48,7 +49,7 @@ Exports:
 - Stores: `SessionStore`, `CookieSessionStore`, `DatabaseSessionStore`, `FileSessionStore`, `MemorySessionStore`, `RedisSessionStore` (also in `karu.redis`).
 - Schema & errors: `create_sessions_table`, `CSRFTokenMismatchError`, `SessionTooLargeError`, `MAX_COOKIE_HEADER_BYTES`.
 
-`stacks.web` starts empty — explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` inside `Options(middleware=...)`. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Cookie attributes are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, and `SESSION_PATH` (the HTTP cookie `Path`, default `"/"`). For `SESSION_DRIVER=file`, override the session directory with `SESSION_FILES_PATH` (defaults to `<env.root>/storage/sessions`; relative paths resolve against `env.root`).
+`stacks.web` starts empty — explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` inside `Options(middleware=...)`. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Cookie attributes are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, `SESSION_PATH` (the HTTP cookie `Path`, default `"/"`), and `SESSION_PREFIX` (Redis key prefix, default `"karu_sess:"`; set per app when apps share a Redis). For `SESSION_DRIVER=file`, override the session directory with `SESSION_FILES_PATH` (defaults to `<env.root>/storage/sessions`; relative paths resolve against `env.root`).
 
 On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `403 Forbidden` with header `X-CSRF-Error: token-mismatch` (not `419`).
 
@@ -78,7 +79,9 @@ from karu.rate import Throttle
 r.post("/login", login).middleware(Throttle(max_attempts=5, decay_seconds=60.0))
 ```
 
-Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `available_in`, `for_`, `limiter`), `Limit` (`per`, `per_second`, `per_minute`, `per_hour`, `per_day`, `none`), `Quota`, `RateLimiterFn`, and `TooManyAttemptsError`. Use `app.rate_limiter.for_("api", lambda r: Limit.per_minute(60, key=r.ip))` together with `Throttle.named("api")` (or `Throttle(name="api")`; raises `KeyError` if unregistered) for per-`App` named rate limits; return `Limit.none()` (or `None`) to bypass throttling, or `max_attempts <= 0` (in either `Throttle(0)` or `Limit.per_*(0)`) to deny all requests with `429`.
+Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `available_in`, `define`/`for_`, `limiter`, `has`, `names`), `RateLimitContentionError`, `Limit` (`per`, `per_second`, `per_minute`, `per_hour`, `per_day`, `none`), `Quota`, `RateLimiterFn`, and `TooManyAttemptsError`. Counting is atomic: every built-in store (memory, file with `flock`, database via `INSERT .. ON CONFLICT DO UPDATE .. RETURNING` on SQLite/Postgres, Redis via one Lua script) implements `increment_window(key, *, ttl) -> (count, reset_at)` (protocol `karu.cache.store.WindowStore`, also on `Repository`/`CacheManager`), so N concurrent hits count exactly N with no false 429s. Custom stores without it fall back to compare-and-swap with jittered back-off; if contention persists `hit` raises `RateLimitContentionError` and `attempt` fails closed (denies) instead of blind-writing. Verify a custom store with `karu.testing.contracts.contract_atomic_window_counter(store)`.
+
+Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", fn)` on the `Registrar` (duplicate names fail startup) or `app.rate_limiter.define("api", fn)` (alias `for_`), for example `lambda r: Limit.per_minute(60, key=r.ip)`, and resolve them with `Throttle("api")` (or `Throttle.named("api")` / `Throttle(name="api")`; raises `KeyError` if unregistered). `fn` may be async; return `Limit.none()` (or `None`) to bypass throttling, or `max_attempts <= 0` (in either `Throttle(0)` or `Limit.per_*(0)`) to deny all requests with `429`.
 
 ## Password Hashing (`karu.hash`)
 

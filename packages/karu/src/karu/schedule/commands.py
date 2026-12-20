@@ -63,6 +63,7 @@ class ScheduleWorkCommand:
     name = "schedule:work"
     description = "Run the scheduler loop until stopped."
     usage = "schedule:work [--interval=<sec>]"
+    with_ticks = True
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

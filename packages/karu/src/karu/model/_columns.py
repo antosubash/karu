@@ -26,7 +26,6 @@ __all__ = [
     "json_col",
     "merge_column_meta",
     "pk",
-    "resolve_relation_target",
     "resolve_type_hints",
     "soft_delete_col",
     "supports_internal_slot",
@@ -244,31 +243,3 @@ def _extract_target_type(tp: Any) -> type[Any] | None:
     ):
         return _extract_target_type(args[0]) if (args := get_args(tp)) else None
     return tp if isinstance(tp, type) and tp is not Any else None
-
-
-def resolve_relation_target(owner_cls: type[Any], rel_name: str) -> type[Any] | None:
-    """Lazily re-evaluate a model's relation annotation to resolve forward/self references."""
-    localns: dict[str, Any] = {owner_cls.__name__: owner_cls}
-    try:
-        hints = get_type_hints(owner_cls, localns=localns, include_extras=True)
-    except NameError:
-        hints = {}
-    if (
-        rel_name in hints
-        and (found := _extract_target_type(unwrap_annotated(hints[rel_name])[0])) is not None
-    ):
-        return found
-    for base in owner_cls.__mro__:
-        if rel_name not in (anns := inspect.get_annotations(base)):
-            continue
-        ann = anns[rel_name]
-        if isinstance(ann, str):
-            base_mod = sys.modules.get(getattr(base, "__module__", ""))
-            globalns = dict(vars(base_mod)) if base_mod is not None else {}
-            globalns.setdefault(owner_cls.__name__, owner_cls)
-            try:
-                ann = eval(ann, globalns, localns)  # noqa: S307
-            except NameError:
-                return None
-        return _extract_target_type(unwrap_annotated(ann)[0])
-    return None

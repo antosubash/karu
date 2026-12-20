@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 from karu.model._rel_resolve import (
     ResolvedRelation,
     class_to_morph_alias,
+    db_morphs,
     get_key_value,
     mark_loaded,
     morph_alias_to_class,
@@ -34,6 +35,7 @@ __all__ = [
     "MorphToMany",
     "ResolvedRelation",
     "class_to_morph_alias",
+    "db_morphs",
     "get_key_value",
     "mark_loaded",
     "morph_alias_to_class",

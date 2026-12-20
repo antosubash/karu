@@ -39,6 +39,7 @@ class EventListCommand:
                     "after_commit": bool(reg.after_commit),
                     "queued": bool(reg.queued),
                     "queue": reg.queue or "-",
+                    "connection": reg.connection or "-",
                 }
                 for reg in registrations
             ]

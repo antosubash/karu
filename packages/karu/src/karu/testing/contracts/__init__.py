@@ -16,9 +16,13 @@ from karu.testing.contracts.model import (
     contract_model_morphs_and_json,
     contract_model_relationships,
 )
+from karu.testing.contracts.queue_batches import contract_batch_repository
+from karu.testing.contracts.rate import contract_atomic_window_counter
 from karu.testing.contracts.storage import contract_disk_operations
 
 __all__ = [
+    "contract_atomic_window_counter",
+    "contract_batch_repository",
     "contract_crud_and_query_builder",
     "contract_disk_operations",
     "contract_json_decimal_and_listeners",

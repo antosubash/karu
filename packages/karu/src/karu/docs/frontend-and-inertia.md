@@ -97,6 +97,8 @@ export default defineConfig({
 - Security guards: `guard_head`, `guard_text`, `guard_url`.
 - `jsonld` module with Schema.org builders: `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
 
+In templates the `head` global is both callable (`head()` returns a fresh `Head`) and usable directly as a default `Head`, so `{% if head %}{{ head.render() }}{% endif %}` is safe on pages that did not pass `head`; a context variable named `head` always takes precedence over the global.
+
 Configure defaults via `Options(head=HeadConfig(...))` or a lazy factory `Options(head=lambda cfg: HeadConfig(site_name=cfg.app.name, ...))`.
 
 > **Feeds are discovery tags only:** `karu.head.rss()` and `karu.head.atom()` return `Feed` descriptors that emit HTML `<link rel="alternate">` tags — they are **not** RSS/Atom XML serializers. Because `ViewEngine` loads `.html`, `.jinja`, `.jinja2`, `.txt`, and compound `.html.jinja`/`.html.jinja2`/`.txt.jinja`/`.txt.jinja2` templates (HTML-first lookup, with HTML autoescaping disabled for `.txt*`, and `views.view()` rejecting plain-text templates for HTML responses), build XML feed bodies with stdlib `xml.etree.ElementTree` (or string assembly) and return them with `application/rss+xml` / `application/atom+xml` content types.

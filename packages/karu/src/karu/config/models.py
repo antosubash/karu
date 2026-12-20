@@ -12,6 +12,8 @@ from karu.config._models_phase6 import (
     filesystems_from_env,
     mail_from_env,
 )
+from karu.config._models_queue import QueueConfig, queue_from_env
+from karu.config._models_redis import RedisConfig, redis_from_env
 from karu.config.env import Env
 
 __all__ = [
@@ -121,19 +123,7 @@ class SessionConfig:
     same_site: str = "lax"
     domain: str | None = None
     path: str = "/"
-
-
-@dataclass(frozen=True, slots=True)
-class QueueConfig:
-    driver: str = "sync"
-    default_queue: str = "default"
-    retry_after: float = 90.0
-    timeout: float = 60.0
-
-
-@dataclass(frozen=True, slots=True)
-class RedisConfig:
-    url: SecretStr = field(default_factory=lambda: SecretStr(""))
+    prefix: str = "karu_sess:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,15 +171,13 @@ class Config:
     mail: MailConfig = field(default_factory=MailConfig)
 
 
-def default() -> Config:
-    """Return a Config populated with framework defaults."""
+def default() -> Config:  # framework defaults
     return Config()
 
 
 def from_env(env: Env) -> Config:
     """Build a Config from env, collecting parse errors onto env.errors."""
     base = Config()
-    session_domain = env.string("SESSION_DOMAIN", "")
     return Config(
         app=AppConfig(
             name=env.string("APP_NAME", base.app.name),
@@ -257,18 +245,12 @@ def from_env(env: Env) -> Config:
             secure=env.bool_("SESSION_SECURE_COOKIE", base.session.secure),
             http_only=env.bool_("SESSION_HTTP_ONLY", base.session.http_only),
             same_site=env.string("SESSION_SAME_SITE", base.session.same_site),
-            domain=session_domain or None,
+            domain=env.string("SESSION_DOMAIN", "") or None,
             path=env.string("SESSION_PATH", base.session.path),
+            prefix=env.string("SESSION_PREFIX", base.session.prefix),
         ),
-        queue=QueueConfig(
-            driver=env.string("QUEUE_DRIVER", base.queue.driver),
-            default_queue=env.string("QUEUE_DEFAULT", base.queue.default_queue),
-            retry_after=env.duration("QUEUE_RETRY_AFTER", base.queue.retry_after),
-            timeout=env.duration("QUEUE_TIMEOUT", base.queue.timeout),
-        ),
-        redis=RedisConfig(
-            url=env.secret("REDIS_URL", ""),
-        ),
+        queue=queue_from_env(env, base.queue),
+        redis=redis_from_env(env, base.redis),
         hashing=HashingConfig(
             driver=env.string("HASH_DRIVER", base.hashing.driver),
             max_concurrency=env.int_("HASH_MAX_CONCURRENCY", base.hashing.max_concurrency),

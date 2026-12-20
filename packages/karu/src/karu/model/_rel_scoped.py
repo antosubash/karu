@@ -22,6 +22,7 @@ from karu.model.relations import (
     MorphToMany,
     ResolvedRelation,
     class_to_morph_alias,
+    db_morphs,
     get_key_value,
     resolve_keys,
     resolve_relation,
@@ -78,6 +79,8 @@ def related(
     from karu.model.query import query as model_query
 
     resolved_db = resolve_db(db)
+
+    morphs = db_morphs(resolved_db, morphs)
     owner_cls = type(parent)
     rel_name, desc = resolve_relation(owner_cls, target_cls, relation=relation)
     res = resolve_keys(owner_cls, rel_name, desc)
@@ -115,6 +118,8 @@ async def create_related[M](
     from karu.model.crud import create
 
     resolved_db = resolve_db(db)
+
+    morphs = db_morphs(resolved_db, morphs)
     owner_cls = type(parent)
     rel_name, desc = resolve_relation(owner_cls, target_cls, relation=relation)
     res = resolve_keys(owner_cls, rel_name, desc)

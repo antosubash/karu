@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
@@ -19,6 +22,8 @@ __all__ = [
     "ManyStore",
     "PruningStore",
     "Store",
+    "WindowStore",
+    "advance_window",
     "decode_envelope",
     "encode_envelope",
     "encode_envelope_str",
@@ -27,6 +32,7 @@ __all__ = [
     "now_ts",
     "resolve_ttl_expiry",
     "values_equal",
+    "window_value",
 ]
 
 
@@ -117,6 +123,36 @@ def next_numeric(current: Any, delta: int | float) -> int | float:
     if isinstance(current, int) and isinstance(delta, int):
         return current + delta
     return float(current) + float(delta)
+
+
+def advance_window(current: Any, now: float, ttl: float) -> tuple[int, float]:
+    """Return the next ``(count, reset_at)`` for a ``{"count", "reset_at"}`` window value.
+
+    An absent, malformed, or expired window starts a fresh one lasting ``ttl`` seconds.
+    """
+    if isinstance(current, dict):
+        count, reset_at = current.get("count"), current.get("reset_at")
+        if count is not None and reset_at is not None and now < float(reset_at):
+            return int(count) + 1, float(reset_at)
+    return 1, now + max(0.001, float(ttl))
+
+
+def window_value(count: int, reset_at: float) -> dict[str, Any]:
+    """Build the JSON value used to persist a rate-limit window."""
+    return {"count": count, "reset_at": reset_at}
+
+
+@runtime_checkable
+class WindowStore(Protocol):
+    """Optional atomic fixed-window counter extension used by ``RateLimiter``."""
+
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        """Atomically bump the window counter at ``key``; return ``(count, reset_at)``.
+
+        The window starts on the first hit and expires ``ttl`` seconds later. The stored value
+        is ``{"count": int, "reset_at": float}`` so ``get(key)`` stays readable.
+        """
+        ...
 
 
 @runtime_checkable
@@ -218,6 +254,31 @@ class BaseEnvelopeStore:
 
     async def decrement(self, key: str, amount: int | float = 1) -> int | float:
         return await self.increment(key, -amount)
+
+    def _window_lock(self) -> asyncio.Lock:
+        lock: asyncio.Lock | None = self.__dict__.get("_window_lock_obj")
+        if lock is None:
+            lock = self.__dict__["_window_lock_obj"] = asyncio.Lock()
+        return lock
+
+    def _window_guard(self) -> AbstractContextManager[None]:
+        """Extra synchronous guard (e.g. cross-process flock) held during increment_window."""
+        return contextlib.nullcontext()
+
+    async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
+        """Atomically (per store instance) bump a fixed-window counter."""
+        async with self._window_lock():
+            with self._window_guard():
+                return await self._bump_window(key, ttl)
+
+    async def _bump_window(self, key: str, ttl: float) -> tuple[int, float]:
+        now = self._now()
+        env = await self.get_envelope(key)
+        count, reset_at = advance_window(None if env is None else env.value, now, ttl)
+        await self.put_envelope(
+            key, Envelope(window_value(count, reset_at), expires_at=reset_at), None
+        )
+        return count, reset_at
 
     async def increment(self, key: str, amount: int | float = 1) -> int | float:
         raise NotImplementedError

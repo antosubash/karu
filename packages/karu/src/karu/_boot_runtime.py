@@ -63,16 +63,6 @@ def init_core_services(
         proxies = parse_proxies(*cfg.server.trusted_proxies)
     except ValueError as exc:
         errors.append(exc)
-    if (
-        proxies is not None
-        and proxies.trust_all
-        and str(cfg.app.env).strip().lower() == "production"
-    ):
-        _logger.warning(
-            "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
-            "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
-            "X-Forwarded-For spoofing."
-        )
     _validate_cache_config(opts, cfg, errors)
     return app_logger, encrypter, proxies
 
@@ -110,7 +100,12 @@ def build_redis(app: Any) -> Any:
     from karu.redis.connections import Connections
 
     default_url = app.config.redis.url.get_secret_value().strip() or None
-    return Connections(app.options.redis_urls or None, default_url=default_url)
+    return Connections(
+        app.options.redis_urls or None,
+        default_url=default_url,
+        max_connections=app.config.redis.max_connections,
+        pool_timeout=app.config.redis.pool_timeout,
+    )
 
 
 def build_hasher(app: Any) -> Any:
@@ -124,7 +119,10 @@ def build_rate_limiter(app: Any) -> Any:
     """Create the per-App RateLimiter backed by the default cache store."""
     from karu.rate.limiter import RateLimiter
 
-    return RateLimiter(app.cache.use(), clock=app.clock)
+    limiter = RateLimiter(app.cache.use(), clock=app.clock)
+    for name, fn in app._rate_limiter_rules.items():
+        limiter.for_(name, fn)
+    return limiter
 
 
 def build_social(app: Any) -> Any:
@@ -139,7 +137,10 @@ def build_social(app: Any) -> Any:
 def init_phase4_state(app: Any, registrar: Any) -> None:
     app._view_namespaces = dict(registrar.view_namespaces)
     app._vendor_asset_dirs = dict(registrar.vendor_asset_dirs)
+    app._rate_limiter_rules = dict(getattr(registrar, "rate_limiter_items", {}))
+    app._startup_hooks = tuple(getattr(registrar, "startup_hooks", ()))
     app._shutdown_hooks = tuple(getattr(registrar, "shutdown_hooks", ()))
+    app._shutdown_hooks_armed = True
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
 
 
@@ -165,6 +166,7 @@ def _build_phase4(app: Any, attr: str) -> Any:
         return Vite(resolve_app_dir(app, raw), app_env=app.config.app.env)
     if attr == "views":
         from karu.head.head import Head
+        from karu.view._head_global import HeadGlobal
         from karu.view.engine import ViewEngine
 
         raw = app.options.views_path or app.config.views.path
@@ -173,7 +175,7 @@ def _build_phase4(app: Any, attr: str) -> Any:
         )
         for ns, path in app._view_namespaces.items():
             engine.register_namespace(ns, path)
-        engine.register_function("head", lambda: Head(app.head_config))
+        engine.register_function("head", HeadGlobal(lambda: Head(app.head_config)))
         engine.register_function("vite", app.vite.tags)
         engine.register_function("vite_react_refresh", app.vite.react_refresh)
         engine.register_function("vendor_asset", app.vendor_assets.asset_url)
@@ -231,16 +233,22 @@ async def shutdown_runtime(app: Any) -> None:
     from karu._boot_phase6 import shutdown_phase6
 
     errors: list[tuple[str, Exception]] = []
-    hooks = tuple(getattr(app, "_shutdown_hooks", ()))
-    app._shutdown_hooks = ()
-    for hook in reversed(hooks):
-        try:
-            outcome = hook()
-            if inspect.isawaitable(outcome):
-                await outcome
-        except Exception as exc:
-            _logger.exception("Error executing shutdown hook.")
-            errors.append(("shutdown_hook", exc))
+    hooks = (
+        tuple(getattr(app, "_shutdown_hooks", ()))
+        if getattr(app, "_shutdown_hooks_armed", True)
+        else ()
+    )
+    app._shutdown_hooks_armed = False
+    if hooks:
+        async with app.scope():
+            for hook in reversed(hooks):
+                try:
+                    outcome = hook()
+                    if inspect.isawaitable(outcome):
+                        await outcome
+                except Exception as exc:
+                    _logger.exception("Error executing shutdown hook.")
+                    errors.append(("shutdown_hook", exc))
     await shutdown_phase5(app)
     await shutdown_phase6(app)
     targets: list[tuple[str, Any, bool]] = [
@@ -266,3 +274,10 @@ async def shutdown_runtime(app: Any) -> None:
             errors.append((name, exc))
     if errors:
         _logger.warning("Runtime shutdown encountered %d error(s).", len(errors))
+
+
+def attach_morphs(db: Any, morphs: Any) -> Any:
+    """Give ``db`` the app's morph map so ``db=`` calls resolve aliases without a UnitScope."""
+    if getattr(db, "morphs", None) is None:
+        db.morphs = morphs
+    return db

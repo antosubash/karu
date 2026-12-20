@@ -8,9 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
+from karu.queue._report import contained
 from karu.queue._worker_exec import (
-    advance_chain,
+    SettleTracker,
+    after_success,
     backoff_delay,
+    contain_worker_crash,
     execute_job_body,
     fail_job,
     handle_deserialize_error,
@@ -25,7 +28,7 @@ from karu.queue.contracts import (
     UnknownJobError,
 )
 
-__all__ = ["Worker", "execute_envelope"]
+__all__ = ["SettleTracker", "Worker", "execute_envelope"]
 
 
 async def execute_envelope(
@@ -38,8 +41,10 @@ async def execute_envelope(
     rethrow: bool = False,
     executor: ThreadPoolExecutor | None = None,
     on_outcome: Callable[[str], None] | None = None,
+    tracker: SettleTracker | None = None,
 ) -> Any:
     """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
+    state = tracker if tracker is not None else SettleTracker()
     async with enter_unit(manager.app, clock=manager.clock) as unit:
         try:
             job_obj = manager.registry.deserialize(envelope.job_name, envelope.payload)
@@ -52,6 +57,7 @@ async def execute_envelope(
                 receipt_id=receipt_id,
                 connection=connection,
                 rethrow=rethrow,
+                tracker=state,
             )
             if on_outcome is not None:
                 on_outcome("failed")
@@ -62,8 +68,8 @@ async def execute_envelope(
             if batch is not None and batch.cancelled():
                 if driver is not None and receipt_id is not None:
                     await driver.ack(receipt_id)
-                await manager.release_unique_lock(envelope)
-                await manager.batches.record_success(envelope.batch_id)
+                state.settled = True
+                await after_success(manager, envelope, connection=connection, advance=False)
                 if on_outcome is not None:
                     on_outcome("succeeded")
                 return None
@@ -92,8 +98,12 @@ async def execute_envelope(
                 await driver.release(receipt_id, envelope, delay=rel.delay)
             else:
                 await manager.release_unique_lock(envelope)
+            state.settled = True
             log_job_event(manager, "debug", "queue.job.released", envelope, delay=rel.delay)
-            await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=rel))
+            await contained(
+                manager, "event.job_processed", envelope,
+                manager.emit_event, JobProcessed(envelope=envelope, job=job_obj, err=rel),
+            )  # fmt: skip
             if on_outcome is not None:
                 on_outcome("released")
             return None
@@ -109,6 +119,7 @@ async def execute_envelope(
             if can_retry and envelope.attempts < envelope.max_tries:
                 delay = backoff_delay(envelope)
                 await driver.release(receipt_id, envelope, delay=delay)
+                state.settled = True
                 log_job_event(
                     manager, "warning", "queue.job.retrying", envelope,
                     delay=delay, error=f"{type(err).__name__}: {err}",
@@ -116,19 +127,18 @@ async def execute_envelope(
                 outcome = "released"
             else:
                 await fail_job(
-                    manager,
-                    envelope,
-                    err,
-                    driver=driver,
-                    receipt_id=receipt_id,
-                    connection=connection,
-                )
+                    manager, envelope, err, driver=driver, receipt_id=receipt_id,
+                    connection=connection, tracker=state,
+                )  # fmt: skip
                 log_job_event(
                     manager, "warning", "queue.job.failed", envelope,
                     error=f"{type(err).__name__}: {err}",
                 )  # fmt: skip
                 outcome = "failed"
-            await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=err))
+            await contained(
+                manager, "event.job_processed", envelope,
+                manager.emit_event, JobProcessed(envelope=envelope, job=job_obj, err=err),
+            )  # fmt: skip
             if on_outcome is not None:
                 on_outcome(outcome)
             if rethrow:
@@ -138,11 +148,12 @@ async def execute_envelope(
         await _drain_body_finishers()
         if driver is not None and receipt_id is not None:
             await driver.ack(receipt_id)
-        await manager.release_unique_lock(envelope)
-        await advance_chain(manager, envelope, connection=connection)
-        if envelope.batch_id is not None:
-            await manager.batches.record_success(envelope.batch_id)
-        await manager.emit_event(JobProcessed(envelope=envelope, job=job_obj, err=None))
+        state.settled = True
+        await after_success(manager, envelope, connection=connection, advance=True)
+        await contained(
+            manager, "event.job_processed", envelope,
+            manager.emit_event, JobProcessed(envelope=envelope, job=job_obj, err=None),
+        )  # fmt: skip
         if on_outcome is not None:
             on_outcome("succeeded")
         return result
@@ -209,16 +220,25 @@ class Worker:
         envelope: JobEnvelope,
         executor: ThreadPoolExecutor,
     ) -> None:
-        await execute_envelope(
-            self._manager,
-            envelope,
-            driver=driver,
-            receipt_id=receipt_id,
-            connection=self._connection,
-            rethrow=False,
-            executor=executor,
-            on_outcome=self._record_outcome,
-        )
+        tracker = SettleTracker()
+        try:
+            await execute_envelope(
+                self._manager,
+                envelope,
+                driver=driver,
+                receipt_id=receipt_id,
+                connection=self._connection,
+                rethrow=False,
+                executor=executor,
+                on_outcome=self._record_outcome,
+                tracker=tracker,
+            )
+        except Exception as exc:
+            outcome = await contain_worker_crash(
+                self._manager, driver, receipt_id, envelope, exc,
+                connection=self._connection, settled=tracker.settled,
+            )  # fmt: skip
+            self._record_outcome(outcome)
 
     async def run(self) -> int:
         driver = self._manager.use(self._connection)

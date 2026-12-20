@@ -541,23 +541,22 @@ async def test_f15_chain_catch_fires_on_final_job_and_db_batch_rejects_bad_cb() 
             if self.fail:
                 raise RuntimeError(f"fail:{self.name}")
 
-    await (
-        mgr.chain([ChainStep("first"), ChainStep("last", fail=True)])
-        .catch(lambda env, err: caught.append(f"{env.payload['name']}:{err}"))
-        .dispatch()
+    on_catch = mgr.register_callback(
+        lambda env, err: caught.append(f"{env.payload['name']}:{err}"), name="f15.catch"
     )
+    await mgr.chain([ChainStep("first"), ChainStep("last", fail=True)]).catch(on_catch).dispatch()
     assert await Worker(mgr, once=True).run() == 1
     assert await Worker(mgr, once=True).run() == 1
     assert caught == ["last:fail:last"]
 
-    # DatabaseBatchStore rejects non-callable callback objects
+    # Unregistered / non-callable batch callbacks are rejected at dispatch time
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     try:
         await create_queue_tables(schema_of(db))
-        store = DatabaseBatchStore(db)
+        mgr.batches = DatabaseBatchStore(db)
         bad_cb: Any = "not-callable"
-        with pytest.raises(TypeError, match="callable"):
-            await store.create(name="bad", total_jobs=0, then_fn=bad_cb)
+        with pytest.raises(QueueError, match="not registered"):
+            await mgr.batch([]).then(bad_cb).dispatch()
     finally:
         await db.close()
 

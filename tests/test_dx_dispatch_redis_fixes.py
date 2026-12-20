@@ -279,6 +279,7 @@ async def test_disp006_event_and_schedule_list_formatting_and_filters() -> None:
                 "after_commit": False,
                 "queued": False,
                 "queue": "-",
+                "connection": "-",
             }
         ]
 

@@ -12,6 +12,7 @@ from karu.config._models_phase6 import (
     filesystems_from_env,
     mail_from_env,
 )
+from karu.config._models_queue import QueueConfig, queue_from_env
 from karu.config._models_redis import RedisConfig, redis_from_env
 from karu.config.env import Env
 
@@ -123,14 +124,6 @@ class SessionConfig:
     domain: str | None = None
     path: str = "/"
     prefix: str = "karu_sess:"
-
-
-@dataclass(frozen=True, slots=True)
-class QueueConfig:
-    driver: str = "sync"
-    default_queue: str = "default"
-    retry_after: float = 90.0
-    timeout: float = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,12 +249,7 @@ def from_env(env: Env) -> Config:
             path=env.string("SESSION_PATH", base.session.path),
             prefix=env.string("SESSION_PREFIX", base.session.prefix),
         ),
-        queue=QueueConfig(
-            driver=env.string("QUEUE_DRIVER", base.queue.driver),
-            default_queue=env.string("QUEUE_DEFAULT", base.queue.default_queue),
-            retry_after=env.duration("QUEUE_RETRY_AFTER", base.queue.retry_after),
-            timeout=env.duration("QUEUE_TIMEOUT", base.queue.timeout),
-        ),
+        queue=queue_from_env(env, base.queue),
         redis=redis_from_env(env, base.redis),
         hashing=HashingConfig(
             driver=env.string("HASH_DRIVER", base.hashing.driver),

@@ -128,17 +128,35 @@ class Registrar:
         event_type: type[Any],
         handler: Any,
         *,
-        after_commit: bool = False,
+        after_commit: bool | None = None,
         name: str | None = None,
+        queued: bool = False,
+        queue: str | None = None,
+        connection: str | None = None,
     ) -> None:
+        """Register an event listener; ``queued=True`` runs it on a queue worker.
+
+        ``after_commit`` defaults to True for queued listeners and False otherwise.
+        ``queue`` / ``connection`` pick where queued listener jobs are pushed.
+        """
         from karu.event.dispatcher import ListenerRegistration
 
+        if not queued and (queue is not None or connection is not None):
+            self.problems.append(
+                ValueError(
+                    f"Listener for {getattr(event_type, '__qualname__', event_type)!r} sets "
+                    "queue/connection but not queued=True."
+                )
+            )
         self.listener_items.append(
             ListenerRegistration(
                 event_type=event_type,
                 handler=handler,
-                after_commit=after_commit,
+                after_commit=queued if after_commit is None else after_commit,
+                queued=queued,
+                queue=queue,
                 name=name or "",
+                connection=connection,
             )
         )
 

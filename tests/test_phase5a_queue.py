@@ -258,6 +258,8 @@ async def test_postgres_database_driver_contract_and_batches() -> None:
             nonlocal finally_called
             finally_called = True
 
+        mgr.register_callback(_then)
+        mgr.register_callback(_finally)
         batch = (
             await mgr.batch([PgWorkJob(1), PgWorkJob(2)], name="pg-batch")
             .then(_then)
@@ -574,10 +576,11 @@ async def test_chain_success_and_failure_stop() -> None:
     assert worker is not None
 
     order.clear()
+    on_catch = mgr.register_callback(
+        lambda env, err: caught.append(f"{env.payload['label']}:{err}"), name="chain.catch"
+    )
     await (
-        mgr.chain([StepJob("a"), StepJob("b", fail=True), StepJob("c")])
-        .catch(lambda env, err: caught.append(f"{env.payload['label']}:{err}"))
-        .dispatch()
+        mgr.chain([StepJob("a"), StepJob("b", fail=True), StepJob("c")]).catch(on_catch).dispatch()
     )
     for _ in range(3):
         await Worker(mgr, once=True).run()
@@ -604,11 +607,14 @@ async def test_batch_allow_failures_and_cancel() -> None:
             if self.fail:
                 raise RuntimeError("item failed")
 
+    on_catch = mgr.register_callback(lambda _b: hooks.append("catch"), name="b.catch")
+    on_finally = mgr.register_callback(lambda _b: hooks.append("finally"), name="b.finally")
+
     # allow_failures=False cancels remaining jobs after first failure
     b1 = (
         await mgr.batch([BatchItem("x1", fail=True), BatchItem("x2")], name="strict")
-        .catch(lambda _b: hooks.append("catch"))
-        .finally_(lambda _b: hooks.append("finally"))
+        .catch(on_catch)
+        .finally_(on_finally)
         .dispatch()
     )
     await Worker(mgr, once=True).run()
@@ -625,8 +631,8 @@ async def test_batch_allow_failures_and_cancel() -> None:
     b2 = (
         await mgr.batch([BatchItem("y1", fail=True), BatchItem("y2")], name="lenient")
         .allow_failures()
-        .catch(lambda _b: hooks.append("catch"))
-        .finally_(lambda _b: hooks.append("finally"))
+        .catch(on_catch)
+        .finally_(on_finally)
         .dispatch()
     )
     await Worker(mgr, once=True).run()

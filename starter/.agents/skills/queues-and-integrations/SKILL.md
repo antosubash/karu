@@ -38,7 +38,7 @@ class SendWelcomeEmail:
 ```
 
 - Drivers: `SyncDriver` (default), `MemoryDriver`, `DatabaseDriver` (`create_queue_tables`, `DatabaseBatchStore`), `RedisDriver` (requires `karu[redis]`), `DiscardDriver`. (`sqs` is deferred to `v0.2.0+`.)
-- `QueueManager` (`app.queue`): `dispatch`, `dispatch_sync`, `bulk`, `chain` / `dispatch_chain`, `batch` / `dispatch_batch` (`then_fn`, `catch_fn`, `finally_fn`; batch/chain callbacks must be functions listed in `Options.jobs` / `app.queue.register_callback(fn)` or instances of registered jobs, so any worker process can run them exactly once), unique jobs (`DEFAULT_UNIQUE_FOR_SECONDS`; `unique=True` with shared queue drivers requires a shared cache store), and middleware (`WithoutOverlapping`, `RateLimited`).
+- `QueueManager` (`app.queue`): `dispatch`, `dispatch_sync`, `bulk`, `chain` / `dispatch_chain`, `batch` / `dispatch_batch` (`then_fn`, `catch_fn`, `finally_fn`; batch/chain callbacks must be functions listed in `Options.jobs` / `app.queue.register_callback(fn)` or instances of registered jobs, so any worker process can run them; each callback is claimed by one worker, at-most-once if that worker is killed mid-callback), unique jobs (`DEFAULT_UNIQUE_FOR_SECONDS`; `unique=True` with shared queue drivers requires a shared cache store), and middleware (`WithoutOverlapping`, `RateLimited`).
 - Worker: `Worker` (`run()`, `stop()`, `stop_event`) or CLI `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`.
 
 ## Scheduler (`karu.schedule`)

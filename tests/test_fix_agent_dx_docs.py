@@ -95,5 +95,5 @@ def test_reason_codes_documented() -> None:
 def test_ops_docs_cover_graceful_shutdown_and_exec() -> None:
     text = (Path(karu.__file__).parent / "docs" / "async-and-operations.md").read_text()
     assert "SIGTERM" in text
-    assert "exec .venv/bin/karu queue:work" in text
-    assert "schedule:work" in text and "uv run karu queue:work" in text
+    assert "exec .venv/bin/python main.py queue:work" in text
+    assert "schedule:work" in text and "uv run python main.py queue:work" in text

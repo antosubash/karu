@@ -41,6 +41,11 @@ def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
     return tuple(args)
 
 
+def _short_command(cmd_repr: str | tuple[str, ...], limit: int = 200) -> str:
+    text = cmd_repr if isinstance(cmd_repr, str) else shlex.join(cmd_repr)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 @dataclass(frozen=True, slots=True)
 class PendingProcess:
     """Immutable configuration builder for executing OS subprocesses."""
@@ -243,7 +248,9 @@ class PendingProcess:
             duration_ms=duration_ms,
         )
         if timeout_reason is not None:
-            raise ProcessTimeoutError(result, timeout_reason)
+            raise ProcessTimeoutError(
+                result, f"{timeout_reason} Command: {_short_command(cmd_repr)}"
+            )
         return result
 
     async def run(self, args: Sequence[str]) -> Result:

@@ -48,6 +48,8 @@ class QueueWorkCommand:
         "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty]"
     )
 
+    tick_process = "queue"
+
     def with_ticks(self, c: ConsoleContext) -> bool:
         """Long-running workers run ticks; one-shot (--once/--stop-when-empty) runs do not."""
         return not (
@@ -253,6 +255,7 @@ class MakeJobCommand:
     """Scaffold a new JSON-serializable queue job class under app/jobs/."""
 
     name = "make:job"
+    with_startup_hooks = False
     description = "Create a new queue job class."
     usage = "make:job <Name> [--dir=<path>]"
 

@@ -67,7 +67,8 @@ class BatchOutcome:
     """Result of recording one job outcome: the snapshot plus transitions this call won.
 
     ``first_failure`` and ``finished_now`` are each True for exactly one caller across all
-    processes (the repository claims them atomically), so callbacks fire exactly once.
+    processes (the repository claims them atomically), so each callback is claimed by exactly one
+    worker (at-most-once: not re-run if that worker dies mid-callback).
     """
 
     batch: Batch

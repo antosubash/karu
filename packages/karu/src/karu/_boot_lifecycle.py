@@ -40,8 +40,11 @@ def warn_wildcard_proxies(app: Any) -> None:
         )
 
 
-async def start_app(app: Any) -> None:
-    """Bring the app up: re-arm hooks, open the exit stack, run on_startup hooks in a scope."""
+async def start_app(app: Any, *, hooks: bool = True) -> None:
+    """Bring the app up: re-arm hooks, open the exit stack, run on_startup hooks in a scope.
+
+    ``hooks=False`` (one-off console commands such as ``migrate``) skips the registrar's
+    ``on_startup`` hooks and, symmetrically, its ``on_shutdown`` hooks."""
     from contextlib import AsyncExitStack
 
     app.stop_event.clear()
@@ -50,8 +53,10 @@ async def start_app(app: Any) -> None:
     app._exit_stack = AsyncExitStack()
     await app._exit_stack.__aenter__()
     app._started = True
+    app._startup_hooks_ran = hooks
     try:
-        await run_startup_hooks(app)
+        if hooks:
+            await run_startup_hooks(app)
     except Exception as exc:
         await app._shutdown()
         if isinstance(exc, StartupError):

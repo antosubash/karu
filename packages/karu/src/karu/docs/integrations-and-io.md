@@ -111,7 +111,7 @@ Top-level helpers in `karu.process`:
 
 - Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`, `on_stdout(cb)`, `on_stderr(cb)`.
 - Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`, `pipe(steps_or_builder, *, input=None, stop_on_error=True)` (UTF-8 text chaining; binary stdout is decoded with UTF-8 replacement), `pool(tasks_or_builder)`.
-- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`.
+- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`. `ProcessTimeoutError` names the timeout and the command (`Process exceeded timeout of 0.5s. Command: sleep 30`); a failure inside `pool(...)` is prefixed with the step (`Pool step 'slow': ...`, also `exc.step`) and, like Laravel's pool, aborts `pool()` (other steps are cancelled and their results lost) — give each step its own `process.timeout(...)` and catch per step if you need partial results.
 
 ## Mail (`karu.mail`)
 

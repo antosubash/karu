@@ -18,7 +18,7 @@ async def report_queue_error(manager: Any, event: str, exc: BaseException, **fie
     reporter = _find_reporter(app) if app is not None else None
     if reporter is not None:
         with contextlib.suppress(Exception):
-            await reporter.report(exc, event=event, **fields)
+            await reporter.report(exc, phase=event, **fields)
         return
     logger = getattr(app, "logger", None)
     log_fn = getattr(logger, "error", None)

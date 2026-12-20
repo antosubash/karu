@@ -24,6 +24,7 @@ from karu.queue.commands import (
     QueueRetryCommand,
     QueueWorkCommand,
 )
+from karu.queue.connections import RedisQueueConnection
 from karu.queue.contracts import (
     DEFAULT_UNIQUE_FOR_SECONDS,
     BulkPusher,
@@ -111,6 +112,7 @@ __all__ = [
     "RateLimited",
     "RedisBatchStore",
     "RedisDriver",
+    "RedisQueueConnection",
     "Sizer",
     "SyncDriver",
     "UnknownJobError",

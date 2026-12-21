@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from karu.scaffold._common import python_pyproject_toml
+from karu.scaffold._common import MIGRATIONS_INIT
 
 __all__ = ["SSR_TEMPLATE_FILES"]
 
 SSR_TEMPLATE_FILES: dict[str, str] = {
-    "pyproject.toml": python_pyproject_toml("{{app_name}} Jinja2 SSR app built with Karu"),
     ".env.example": (
         "APP_NAME={{app_name}}\n"
         "APP_ENV=local\n"
         "APP_DEBUG=true\n"
         "APP_URL=http://localhost:8000\n"
         "APP_KEY=\n"
-        "# DB_URL=sqlite+aiosqlite:///storage/{{app_slug}}.db\n"
+        "# DB_URL=sqlite+aiosqlite:///storage/karu.db  # default; relative to the app root\n"
         "# CACHE_DRIVER=file\n"
         "# CACHE_PATH=storage/cache\n"
         "# SESSION_DRIVER=file\n"
@@ -59,26 +58,33 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         'if __name__ == "__main__":\n'
         "    raise SystemExit(karu.run(create_options()))\n"
     ),
+    "app/migrations/__init__.py": MIGRATIONS_INIT,
     "app/__init__.py": '"""{{app_name}} Jinja2 SSR package."""\n',
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} Jinja2 SSR app."""\n\n'
         "from __future__ import annotations\n\n"
+        "from pathlib import Path\n\n"
         "from karu import Options, Routes\n"
-        "from karu.config import Config\n"
+        "from karu.config import Config, Env\n"
         "from karu.head import HeadConfig\n"
         "from karu.middleware import MiddlewareStacks\n"
         "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
         "from karu.view import ViewEngine\n\n"
+        "from app.migrations import MIGRATIONS\n"
         "from app.routes import register_bare, register_web\n\n"
-        '__all__ = ["create_options"]\n\n\n'
+        '__all__ = ["APP_ROOT", "create_options"]\n\n'
+        "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
         "    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())\n\n\n"
         "def _configure_views(engine: ViewEngine) -> None:\n"
         "    del engine\n\n\n"
-        "def create_options() -> Options:\n"
-        '    """Build Karu Options for this pure-Python Jinja2 SSR app."""\n'
+        "def create_options(env: Env | None = None) -> Options:\n"
+        '    """Build Karu Options (tests pass a testing ``env``; otherwise APP_ROOT/.env)."""\n'
         "    return Options(\n"
+        "        env=env,\n"
+        "        base_path=APP_ROOT,\n"
+        "        migrations=MIGRATIONS,\n"
         "        routes=Routes(web=register_web, bare=register_bare),\n"
         "        middleware=_configure_middleware,\n"
         "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"

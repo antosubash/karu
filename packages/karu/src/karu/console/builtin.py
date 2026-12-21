@@ -11,8 +11,10 @@ import uvicorn
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.config._paths import display_db_url
 from karu.console._args import flag_value, has_flag
 from karu.console._serve import GracefulServer
+from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 
@@ -62,7 +64,7 @@ class HelpCommand:
             target = c.args[0]
             cmd = c.commands.get(target)
             if cmd is None:
-                c.error(f"Unknown command: {target}")
+                c.error(unknown_command_message(target, c.commands))
                 return 1
             c.echo(f"{cmd.name} — {cmd.description}")
             usage = getattr(cmd, "usage", None)
@@ -106,14 +108,20 @@ class InfoCommand:
         entries = c.app.route_entries()
         health = getattr(getattr(getattr(c.app, "options", None), "routes", None), "health", None)
         routes_label = f"{len(entries)} (+1 {health})" if health else str(len(entries))
+        dotenv = getattr(getattr(c.app, "env", None), "dotenv_path", None)
         rows = [
             ("App Name", str(cfg.app.name)),
             ("Environment", str(cfg.app.env)),
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
+            ("Env File", str(dotenv) if dotenv is not None else "(none loaded)"),
+            ("Database", display_db_url(cfg.database.url.get_secret_value())),
+            ("Cache", str(cfg.cache.driver)),
+            ("Queue", str(cfg.queue.driver)),
+            ("Session", str(cfg.session.driver)),
             ("Routes", routes_label),
         ]
-        c.table(("Setting", "Value"), rows, title="Application Info")
+        c.table(("Setting", "Value"), rows, title="Application Info", no_wrap_columns=("Value",))
         return 0
 
 
@@ -142,7 +150,7 @@ class RouteListCommand:
     name = "route:list"
     with_startup_hooks = False
     description = "List all registered HTTP routes."
-    usage = "route:list [--json]"
+    usage = "route:list [--json] [-v|--verbose]"
 
     async def handle(self, c: ConsoleContext) -> int:
         from karu.routing._table import ROUTE_LIST_KEYS, format_route_list_items
@@ -158,9 +166,14 @@ class RouteListCommand:
                 encode_json_str([dict(zip(ROUTE_LIST_KEYS, row, strict=True)) for row in items])
             )
             return 0
-        rows = [(*row[:5], str(row[5])) for row in items]
+        if has_flag(c.args, "-v") or has_flag(c.args, "--verbose"):
+            rows = [(*row[:5], ", ".join(row[8]) or "-") for row in items]
+            last = "Middleware"
+        else:
+            rows = [(*row[:5], str(row[5])) for row in items]
+            last = "MW"
         c.table(
-            ("Methods", "URI", "Name", "Domain", "Stack", "MW"), rows,
+            ("Methods", "URI", "Name", "Domain", "Stack", last), rows,
             title="Registered Routes",
             no_wrap_columns=("Methods", "URI", "Name", "Stack", "MW"),
         )  # fmt: skip
@@ -171,8 +184,8 @@ class ServeCommand:
     """Serve the Karu ASGI application using Uvicorn with proxy_headers=False."""
 
     name = "serve"
-    description = "Run the HTTP application with Uvicorn."
-    usage = "serve [--host=127.0.0.1] [--port=8000]"
+    description = "Run the HTTP application with Uvicorn (defaults: SERVER_HOST/SERVER_PORT)."
+    usage = "serve [--host=<host>] [--port=<port>]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -232,6 +245,7 @@ def default_commands() -> tuple[Command, ...]:
         QueueRetryCommand,
         QueueWorkCommand,
     )
+    from karu.scaffold.make import make_commands
     from karu.schedule.commands import (
         ScheduleListCommand,
         ScheduleRunCommand,
@@ -257,10 +271,10 @@ def default_commands() -> tuple[Command, ...]:
         ScheduleListCommand(),
         CacheClearCommand(),
         CachePruneCommand(),
+        *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:
         from karu.migrate.commands import (
-            MakeMigrationCommand,
             MigrateCommand,
             MigrateFreshCommand,
             MigrateStatusCommand,
@@ -273,7 +287,6 @@ def default_commands() -> tuple[Command, ...]:
                 MigrateCommand(),
                 MigrateFreshCommand(),
                 MigrateStatusCommand(),
-                MakeMigrationCommand(),
                 SchemaDumpCommand(),
                 DbSeedCommand(),
             )

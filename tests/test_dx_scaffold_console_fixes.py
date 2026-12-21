@@ -73,7 +73,7 @@ async def test_dx022_help_serve_shows_usage_and_serve_prints_banner(
     runner, buf = _make_runner()
     assert await runner.arun(["help", "serve"]) == 0
     out = buf.getvalue()
-    assert "serve [--host=127.0.0.1] [--port=8000]" in out
+    assert "serve [--host=<host>] [--port=<port>]" in out
 
     served: list[tuple[str, int]] = []
 

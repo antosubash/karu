@@ -11,7 +11,9 @@ from pathlib import Path
 
 from karu.crypt.encrypter import generate_key
 from karu.scaffold._api_template import API_TEMPLATE_FILES
+from karu.scaffold._common import env_file_content, karu_extras, render_pyproject
 from karu.scaffold._ssr_template import SSR_TEMPLATE_FILES
+from karu.scaffold.source import resolve_karu_source, source_toml
 
 __all__ = ["APP_NAME_RE", "scaffold_app"]
 
@@ -35,16 +37,7 @@ def _validate_name(name: str) -> str:
     return name
 
 
-def _write_env_file(env_path: Path, app_name: str, *, force: bool) -> None:
-    key = generate_key()
-    content = (
-        f"APP_NAME={app_name}\n"
-        "APP_ENV=local\n"
-        "APP_DEBUG=true\n"
-        "APP_URL=http://localhost:8000\n"
-        f"APP_KEY={key}\n"
-        "SESSION_SECURE_COOKIE=false\n"
-    )
+def _write_env_file(env_path: Path, content: str, *, force: bool) -> None:
     flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
     fd = os.open(env_path, flags, 0o600)
     with contextlib.suppress(OSError):
@@ -97,11 +90,21 @@ def scaffold_app(
     force: bool = False,
     api: bool = False,
     ssr: bool = False,
+    karu_source: str | None = "auto",
+    db: str = "sqlite",
+    redis: bool = False,
 ) -> Path:
-    """Scaffold a new Karu application from the wheel-bundled starter template."""
+    """Scaffold a new Karu application from the wheel-bundled starter template.
+
+    ``karu_source`` picks where the app installs karu from (see
+    :func:`karu.scaffold.source.resolve_karu_source`); ``db`` (``sqlite``/``postgres``) and
+    ``redis`` choose the ``karu[...]`` extras and seed ``.env``.
+    """
     if api and ssr:
         raise ValueError("Cannot combine --api and --ssr.")
     valid_name = _validate_name(name)
+    extras = karu_extras(db, redis=redis)
+    source = resolve_karu_source(karu_source)
     parent = (dest_dir if dest_dir is not None else Path.cwd()).resolve()
     target = (parent / valid_name).resolve()
     if target.parent != parent:
@@ -124,12 +127,18 @@ def scaffold_app(
     }
     if api:
         _write_template_files(target, API_TEMPLATE_FILES, replacements)
+        description = "{{app_name}} JSON API built with Karu"
     elif ssr:
         _write_template_files(target, SSR_TEMPLATE_FILES, replacements)
+        description = "{{app_name}} Jinja2 SSR app built with Karu"
     else:
         template_root = files("karu").joinpath("_starter_template")
         if not template_root.is_dir():
             raise FileNotFoundError("Bundled Karu starter template not found in package data.")
         _copy_tree(template_root, target, replacements)
-    _write_env_file(target / ".env", valid_name, force=force)
+        description = "{{app_name}} built with Karu"
+    pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))
+    _write_template_files(target, {"pyproject.toml": pyproject}, replacements)
+    env = env_file_content(valid_name, generate_key(), db=db, redis=redis)
+    _write_env_file(target / ".env", env, force=force)
     return target

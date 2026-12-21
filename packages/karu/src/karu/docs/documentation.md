@@ -73,9 +73,16 @@ if __name__ == "__main__":
 To scaffold a full-stack Inertia + React + Vite + Tailwind app:
 
 ```bash
-karu new my-app
+karu new my-app            # --api / --ssr, --db=postgres, --redis, --karu-source=...
 cd my-app
+uv sync                    # karu is installed from the checkout `karu new` ran from
+pnpm install && pnpm run build
+uv run python main.py migrate
+uv run python main.py serve
+uv run pytest
 ```
+
+Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder`, `make:job` (see [Async and Operations](async-and-operations.md#generators-make)).
 
 For quick CLI checks without an app instance:
 

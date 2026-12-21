@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.protocols import Package, TelemetryTracer
@@ -53,11 +54,16 @@ class Options:
     Note: ``Options.db`` and ``App.db`` hold the runtime ``DB`` handle, whereas
     the ``Config`` passed to ``configure(cfg, env)`` stores database settings
     on ``cfg.database`` (``DatabaseConfig``).
+
+    ``base_path`` is the application root: when ``env`` is ``None`` the ``.env`` file is
+    read from it (instead of walking up from the current directory), and relative SQLite
+    paths resolve against it. ``karu.run()`` defaults it to the entry script's project.
     """
 
     config: Config | None = None
     configure: ConfigureHook | None = None
     env: Env | None = None
+    base_path: str | Path | None = None
     packages: Sequence[Package] = ()
     routes: Routes = field(default_factory=Routes)
     middleware: MiddlewareHook | None = None

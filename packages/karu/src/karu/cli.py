@@ -13,6 +13,8 @@ from rich.console import Console as RichConsole
 from karu import __version__
 from karu.console.builtin import standalone_commands
 from karu.console.runner import Console
+from karu.scaffold._common import DB_CHOICES
+from karu.scaffold.source import KARU_SOURCE_HELP
 
 
 def _run_console(argv: list[str]) -> int:
@@ -117,9 +119,29 @@ def key_generate_cmd(show: bool, env_file: str | None) -> None:
 @click.option("--force", is_flag=True, help="Overwrite files in a non-empty directory.")
 @click.option("--api", is_flag=True, help="Scaffold a pure-Python JSON API (no Node/Vite).")
 @click.option("--ssr", is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite).")
-def new_cmd(name: str, dest_dir: str | None, force: bool, api: bool, ssr: bool) -> None:
+@click.option(
+    "--db",
+    type=click.Choice(DB_CHOICES),
+    default="sqlite",
+    show_default=True,
+    help="Database driver: picks the karu[...] extra and seeds DB_URL in .env.",
+)
+@click.option("--redis", is_flag=True, help="Add the karu[redis] extra and REDIS_URL to .env.")
+@click.option("--karu-source", default="auto", show_default=True, help=KARU_SOURCE_HELP)
+def new_cmd(
+    name: str,
+    dest_dir: str | None,
+    force: bool,
+    api: bool,
+    ssr: bool,
+    db: str,
+    redis: bool,
+    karu_source: str,
+) -> None:
     """Scaffold a new Karu application."""
-    argv = ["new", name]
+    argv = ["new", name, f"--db={db}", f"--karu-source={karu_source}"]
+    if redis:
+        argv.append("--redis")
     if dest_dir is not None:
         argv.append(f"--dir={dest_dir}")
     if force:

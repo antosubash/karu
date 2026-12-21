@@ -276,7 +276,8 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
     venv_python = venv_dir / "bin" / "python"
     venv_karu = venv_dir / "bin" / "karu"
     subprocess.run(  # noqa: S603
-        [uv_bin, "pip", "install", "--python", str(venv_python), str(wheel_path)],
+        # The scaffold depends on karu[sqlite] (migrations, users), so install that extra.
+        [uv_bin, "pip", "install", "--python", str(venv_python), f"{wheel_path}[sqlite]"],
         check=True,
         capture_output=True,
         text=True,

@@ -9,6 +9,7 @@ from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu._internal.signals import stop_on_signals
+from karu.config.env import parse_duration
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
@@ -91,9 +92,9 @@ class QueueWorkCommand:
             return 1
         if timeout_raw is not None:
             try:
-                shutdown_timeout: float | None = float(timeout_raw)
+                shutdown_timeout: float | None = parse_duration(str(timeout_raw))
             except ValueError:
-                c.error("Invalid float option for --shutdown-timeout.")
+                c.error("Invalid duration option for --shutdown-timeout.")
                 return 1
         else:
             server_cfg = getattr(getattr(c.app, "config", None), "server", None)

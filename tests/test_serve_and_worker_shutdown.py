@@ -13,9 +13,11 @@ import uvicorn
 from karu import App, Options
 from karu.config import Env
 from karu.console import Console, ServeCommand
+from karu.console._serve import build_uvicorn_config
 from karu.queue import QueueManager, Worker, job
 from karu.queue.commands import QueueWorkCommand
 from karu.queue.drivers_local import MemoryDriver
+from karu.queue.worker import _drain_in_flight
 from karu.testing import CommandTester
 
 
@@ -171,4 +173,135 @@ async def test_queue_work_command_wires_shutdown_timeout_from_config_and_flag(
 
     assert await runner.arun(("queue:work", "--stop-when-empty")) == 0
     assert await runner.arun(("queue:work", "--stop-when-empty", "--shutdown-timeout=4.5")) == 0
-    assert seen_timeouts == [19.0, 4.5]
+    assert await runner.arun(("queue:work", "--stop-when-empty", "--shutdown-timeout=500ms")) == 0
+    assert seen_timeouts == [19.0, 4.5, 0.5]
+
+
+def test_build_uvicorn_config_rounds_subsecond_and_validates_shutdown_timeout() -> None:
+    dummy_app = object()
+    assert (
+        build_uvicorn_config(
+            dummy_app, host="127.0.0.1", port=8000, shutdown_timeout=0.5
+        ).timeout_graceful_shutdown
+        == 1
+    )
+    assert (
+        build_uvicorn_config(
+            dummy_app, host="127.0.0.1", port=8000, shutdown_timeout=0.0
+        ).timeout_graceful_shutdown
+        == 0
+    )
+    assert (
+        build_uvicorn_config(
+            dummy_app, host="127.0.0.1", port=8000, shutdown_timeout=-1.0
+        ).timeout_graceful_shutdown
+        == 0
+    )
+    for bad in (float("inf"), float("-inf"), float("nan")):
+        with pytest.raises(ValueError, match="finite"):
+            build_uvicorn_config(dummy_app, host="127.0.0.1", port=8000, shutdown_timeout=bad)
+
+
+async def test_worker_max_jobs_drains_in_flight_without_applying_shutdown_timeout() -> None:
+    completed: list[str] = []
+
+    @job(name="test.timed_job")
+    @dataclass
+    class TimedJob:
+        label: str
+        delay: float
+
+        async def handle(self) -> None:
+            await asyncio.sleep(self.delay)
+            completed.append(self.label)
+
+    manager = QueueManager(drivers={"default": MemoryDriver()}, default="default")
+    manager.register_job(TimedJob)
+    await manager.dispatch(TimedJob(label="fast", delay=0.01))
+    await manager.dispatch(TimedJob(label="slow", delay=0.15))
+
+    worker = Worker(
+        manager,
+        concurrency=2,
+        max_jobs=2,
+        shutdown_timeout=0.04,
+        min_sleep=0.01,
+    )
+    processed = await asyncio.wait_for(worker.run(), timeout=2.0)
+    assert processed == 2
+    assert set(completed) == {"fast", "slow"}
+
+
+async def test_worker_outer_cancel_during_bounded_drain_cancels_in_flight_job() -> None:
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    @job(name="test.outer_cancel_job")
+    @dataclass
+    class OuterCancelJob:
+        async def handle(self) -> None:
+            started.set()
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    manager = QueueManager(drivers={"default": MemoryDriver()}, default="default")
+    manager.register_job(OuterCancelJob)
+    await manager.dispatch(OuterCancelJob())
+
+    worker = Worker(manager, shutdown_timeout=5.0, min_sleep=0.01)
+    run_task = asyncio.create_task(worker.run())
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    worker.stop()
+    await asyncio.sleep(0.02)
+    run_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run_task, timeout=2.0)
+
+    assert cancelled.is_set()
+
+
+async def test_drain_in_flight_retrieves_all_exceptions_before_raising() -> None:
+    unhandled: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+    try:
+
+        async def _boom(msg: str) -> None:
+            raise RuntimeError(msg)
+
+        t1 = asyncio.create_task(_boom("first"))
+        t2 = asyncio.create_task(_boom("second"))
+        await asyncio.wait({t1, t2})
+
+        with pytest.raises(RuntimeError, match=r"first|second"):
+            await _drain_in_flight({t1, t2}, shutdown_timeout=1.0)
+        del t1, t2
+        import gc
+
+        gc.collect()
+    finally:
+        loop.set_exception_handler(prev_handler)
+
+    assert unhandled == []
+
+
+async def test_queue_work_command_rejects_invalid_shutdown_timeout_and_allows_zero() -> None:
+    app = App(Options(env=Env({"APP_ENV": "local"})))
+    app_console = Console(app=app, commands=(QueueWorkCommand(),))
+
+    for bad in ("-5", "nan", "inf", "abc"):
+        assert (
+            await app_console.arun(("queue:work", "--stop-when-empty", f"--shutdown-timeout={bad}"))
+            == 1
+        )
+    assert await app_console.arun(("queue:work", "--stop-when-empty", "--shutdown-timeout=0")) == 0
+
+    manager = QueueManager(drivers={"default": MemoryDriver()}, default="default")
+    for bad_val in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="shutdown_timeout"):
+            Worker(manager, shutdown_timeout=bad_val)

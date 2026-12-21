@@ -13,7 +13,8 @@ class DbSeedCommand:
 
     name = "db:seed"
     description = "Run registered database seeders."
-    usage = "db:seed [--class=<name>] [--force]"
+    usage = "db:seed [--seeder=<name>] [--mute-events] [--force]"
+    accepted_options = ("seeder", "class", "mute-events", "force")
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -39,7 +40,9 @@ class DbSeedCommand:
         try:
             ran = await c.app.seeder(mute_events=mute_events).run(only=only)
         except KeyError as exc:
-            c.error(str(exc))
+            message = str(exc.args[0]) if exc.args else str(exc)
+            known = ", ".join(str(getattr(s, "name", s)) for s in c.app.seeders) or "(none)"
+            c.error(f"{message} Registered seeders: {known}")
             return 1
         if not ran:
             c.info("Nothing to seed.")

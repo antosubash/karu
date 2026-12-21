@@ -40,6 +40,9 @@ class ListenerRegistration:
     queue: str | None = None
     name: str = ""
     connection: str | None = None
+    tries: int | None = None
+    backoff: float | tuple[float, ...] | None = None
+    timeout: float | None = None
 
 
 def queued_listener_name(reg: ListenerRegistration) -> str:
@@ -107,19 +110,16 @@ class Dispatcher:
         queue: str | None = None,
         name: str = "",
         connection: str | None = None,
+        tries: int | None = None,
+        backoff: float | tuple[float, ...] | None = None,
+        timeout: float | None = None,
     ) -> None:
         """Register a listener for event_type and its subclasses."""
-        self._registrations.append(
-            ListenerRegistration(
-                event_type=event_type,
-                handler=handler,
-                after_commit=after_commit,
-                queued=queued,
-                queue=queue,
-                name=name,
-                connection=connection,
-            )
-        )
+        reg = ListenerRegistration(
+            event_type, handler, after_commit, queued, queue, name, connection,
+            tries=tries, backoff=backoff, timeout=timeout,
+        )  # fmt: skip
+        self._registrations.append(reg)
 
     def add(self, registration: ListenerRegistration) -> None:
         """Register a prebuilt ListenerRegistration unchanged (all options preserved)."""
@@ -142,17 +142,15 @@ class Dispatcher:
         name: str = "",
         after_commit: bool = True,
         connection: str | None = None,
+        tries: int | None = None,
+        backoff: float | tuple[float, ...] | None = None,
+        timeout: float | None = None,
     ) -> None:
         """Register a listener dispatched through ``queue_dispatch`` when configured."""
         self.listen(
-            event_type,
-            handler,
-            after_commit=after_commit,
-            queued=True,
-            queue=queue,
-            name=name,
-            connection=connection,
-        )
+            event_type, handler, after_commit=after_commit, queued=True, queue=queue,
+            name=name, connection=connection, tries=tries, backoff=backoff, timeout=timeout,
+        )  # fmt: skip
 
     def registrations(self) -> tuple[ListenerRegistration, ...]:
         """Return an immutable snapshot of all registered listeners."""

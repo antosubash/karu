@@ -135,32 +135,27 @@ class Registrar:
         queued: bool = False,
         queue: str | None = None,
         connection: str | None = None,
+        tries: int | None = None,
+        backoff: float | tuple[float, ...] | None = None,
+        timeout: float | None = None,
     ) -> None:
         """Register an event listener; ``queued=True`` runs it on a queue worker.
 
         ``after_commit`` defaults to True for queued listeners and False otherwise.
-        ``queue`` / ``connection`` pick where queued listener jobs are pushed.
+        ``queue``/``connection``/``tries``/``backoff``/``timeout`` configure the queued job.
         """
         from karu.event.dispatcher import ListenerRegistration
 
-        if not queued and (queue is not None or connection is not None):
-            self.problems.append(
-                ValueError(
-                    f"Listener for {getattr(event_type, '__qualname__', event_type)!r} sets "
-                    "queue/connection but not queued=True."
-                )
-            )
-        self.listener_items.append(
-            ListenerRegistration(
-                event_type=event_type,
-                handler=handler,
-                after_commit=queued if after_commit is None else after_commit,
-                queued=queued,
-                queue=queue,
-                name=name or "",
-                connection=connection,
-            )
-        )
+        opts = {"queue": queue, "connection": connection, "tries": tries, "backoff": backoff}
+        opts["timeout"] = timeout
+        if not queued and any(v is not None for v in opts.values()):
+            label = getattr(event_type, "__qualname__", event_type)
+            set_opts = "/".join(k for k, v in opts.items() if v is not None)
+            msg = f"Listener for {label!r} sets {set_opts} but not queued=True."
+            self.problems.append(ValueError(msg))
+        after = queued if after_commit is None else after_commit
+        reg = ListenerRegistration(event_type, handler, after, queued, name=name or "", **opts)
+        self.listener_items.append(reg)
 
     def jobs(self, *items: Any) -> None:
         self.job_items.extend(items)

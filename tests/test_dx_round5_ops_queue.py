@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
-from karu import Options
+from karu import App, Options
+from karu.config import Env
+from karu.errors import StartupError
 from karu.queue import JobEnvelope, job, job_options_of
 from karu.testing import TestClient
 
@@ -98,3 +101,68 @@ def test_class_attributes_win_when_decorator_argument_omitted() -> None:
     assert _PlainSubclass.tries == 1
     assert _PlainSubclass.timeout == 10.0
     assert _PlainSubclass.backoff == (2.0,)
+
+
+# --- queued listeners: options + fake assertions (feedwatch#5) -----------------------------
+
+
+@dataclass
+class _FeedPolled:
+    source_id: int
+
+
+def _send_digest(event: _FeedPolled) -> None:
+    return None
+
+
+def _other_listener(event: _FeedPolled) -> None:
+    return None
+
+
+def _register_listeners(r: Any) -> None:
+    r.listen(
+        _FeedPolled, _send_digest, queued=True, queue="mail", tries=7, backoff=(2.0, 4.0),
+        timeout=15.0,
+    )  # fmt: skip
+    r.listen(_FeedPolled, _other_listener, queued=True, name="other")
+
+
+async def test_queued_listener_options_reach_the_envelope_and_fake_assertions() -> None:
+    from karu.event import QueuedEventJob
+
+    async with TestClient(
+        Options(env=Env({"QUEUE_DRIVER": "sync"}), register=_register_listeners)
+    ) as c:
+        with c.fake_queue() as queue:
+            async with c.scope():
+                await c.app.events.dispatch(_FeedPolled(42))
+        queue.assert_pushed(QueuedEventJob)
+        queue.assert_listener_queued(_send_digest)
+        queue.assert_listener_queued(_send_digest, lambda event: event.source_id == 42)
+        queue.assert_listener_queued("other")
+        with pytest.raises(AssertionError):
+            queue.assert_listener_queued(_send_digest, lambda event: event.source_id == 1)
+        queue.assert_listener_not_queued(_FeedPolled)
+        [digest] = queue.queued_listeners(_send_digest)
+        assert digest.to_payload() == {
+            "listener_name": digest.listener_name,
+            "event_data": {"source_id": 42},
+        }
+        envelopes = {j.listener_name: env for j, env, _ in queue._pushed}
+        env = envelopes[digest.listener_name]
+        assert (env.queue, env.max_tries, env.backoff, env.timeout) == ("mail", 7, (2.0, 4.0), 15.0)
+        assert envelopes["other"].max_tries == 3
+
+
+def test_queued_listener_options_are_validated_at_boot() -> None:
+    def not_queued(r: Any) -> None:
+        r.listen(_FeedPolled, _send_digest, tries=3)
+
+    with pytest.raises(StartupError, match="sets tries but not queued=True"):
+        App(Options(env=Env({"QUEUE_DRIVER": "sync"}), register=not_queued))
+
+    def bad_tries(r: Any) -> None:
+        r.listen(_FeedPolled, _send_digest, queued=True, tries=0)
+
+    with pytest.raises(StartupError, match="tries must be an int >= 1"):
+        App(Options(env=Env({"QUEUE_DRIVER": "sync"}), register=bad_tries))

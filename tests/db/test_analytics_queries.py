@@ -2,7 +2,7 @@
 
 Fixed in this branch: HUB-001, HUB-002, HUB-003, HUB-005, HUB-007, HUB-009, HUB-010.
 Skipped/preserved intentionally:
-- HUB-004: Authenticatable.remember_token() alias is locked in test_dx_blog_seo_fixes.py.
+- HUB-004: Authenticatable.remember_token() alias is locked in tests/http/test_seo_and_routing.py.
 - HUB-006: statement_savepoints=False in db/tx.py is intentional for psycopg3 safety.
 - HUB-008: testing=['faker>=33.0'] is a runtime extra; pytest/ruff stay in dependency-groups.
 """
@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import base64
 import io
-import os
 import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -34,13 +33,9 @@ from karu.migrate.commands import SchemaDumpCommand
 from karu.pagination import Cursor, cursor_paginate_query
 from karu.routing import Router
 from karu.testing import CommandResult, HttpFake, TestClient
+from karu.testing.services import require_postgres
 from karu.web import Request, Response
 from karu.web.response import text as text_response
-
-
-def _pg_url() -> str | None:
-    return os.environ.get("KARU_TEST_POSTGRES_URL")
-
 
 # ---------------------------------------------------------------------------
 # HUB-001: Actionable error hint for postgresql+asyncpg / postgres+asyncpg
@@ -150,9 +145,7 @@ async def test_sqlite_cursor_paginate_with_typed_cursor_boundary() -> None:
 
 
 async def test_postgres_timestamptz_cursor_pagination() -> None:
-    pg_url = _pg_url()
-    if not pg_url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    pg_url = require_postgres()
 
     tbl = f"hub002_events_{uuid.uuid4().hex[:8]}"
 
@@ -507,9 +500,7 @@ class _PgReport(model.Model):
 
 
 async def test_has_one_of_many_postgres() -> None:
-    pg_url = _pg_url()
-    if not pg_url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    pg_url = require_postgres()
 
     p_tbl = "hub009_pg_projects"
     r_tbl = "hub009_pg_reports"

@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from typing import Any
-
-import pytest
 
 from karu._internal.json import SecretStr
 from karu.config import DatabaseConfig
 from karu.db import DB, open_db
 from karu.schema import Schema
+from karu.testing.services import require_postgres
 
 
 async def _make_counter_table(db: DB) -> None:
@@ -63,9 +61,7 @@ async def test_after_commit_observer_and_callback_run_after_connection_release()
 
 
 async def test_after_commit_concurrency_above_pool_size_postgres() -> None:
-    pg_url = os.environ.get("KARU_TEST_POSTGRES_URL")
-    if not pg_url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    pg_url = require_postgres()
     db = open_db(DatabaseConfig(url=SecretStr(pg_url), pool_size=2, max_overflow=0))
     try:
         await Schema(db).drop_if_exists("r5_tx_items")

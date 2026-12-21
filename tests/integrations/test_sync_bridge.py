@@ -2,7 +2,7 @@
 
 Note: SYNC-006 (HttpFake.assert_sent callable matching TransportError entries with
 response=None) is intentionally left unchanged because GW-002 in
-tests/test_dx_webhook_gateway_fixes.py explicitly locks skipping response=None entries.
+tests/http/test_webhook_gateway.py explicitly locks skipping response=None entries.
 """
 
 from __future__ import annotations

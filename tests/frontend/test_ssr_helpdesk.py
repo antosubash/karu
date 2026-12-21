@@ -1,7 +1,7 @@
 """Regression tests for Round-3 DX issues from karu-helpdesk-ssr (HELP-002..HELP-011).
 
 Note: HELP-001 (wants_json_accept("*/*") == True) is intentionally preserved and locked by
-tests/test_dx_shop_inertia_fixes.py.
+tests/frontend/test_inertia_shop.py.
 """
 
 from __future__ import annotations

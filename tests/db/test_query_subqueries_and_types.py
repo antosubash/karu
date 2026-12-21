@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncIterator
 from datetime import time
 from typing import Annotated
@@ -16,6 +15,7 @@ from karu.config import DatabaseConfig
 from karu.db import DB, open_db
 from karu.pagination import CursorPaginator, Paginator, SimplePaginator
 from karu.schema import Blueprint, Schema
+from karu.testing.services import require_postgres
 
 
 @model.dataclass(kw_only=True, table="r5_slots")
@@ -31,16 +31,10 @@ class _Owner(model.Model):
     name: str
 
 
-def _urls() -> list[str]:
-    urls = ["sqlite+aiosqlite:///:memory:"]
-    if os.environ.get("KARU_TEST_POSTGRES_URL"):
-        urls.append(os.environ["KARU_TEST_POSTGRES_URL"])
-    return urls
-
-
-@pytest.fixture(params=_urls(), ids=lambda u: u.split(":", 1)[0])
+@pytest.fixture(params=["sqlite", "postgres"])
 async def db(request: pytest.FixtureRequest) -> AsyncIterator[DB]:
-    database = open_db(DatabaseConfig(url=SecretStr(request.param)))
+    url = "sqlite+aiosqlite:///:memory:" if request.param == "sqlite" else require_postgres()
+    database = open_db(DatabaseConfig(url=SecretStr(url)))
     s = Schema(database)
     await s.drop_if_exists("r5_slots")
     await s.drop_if_exists("r5_owners")

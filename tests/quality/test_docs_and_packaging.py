@@ -247,3 +247,69 @@ def test_documented_api_patterns_smoke() -> None:
     assert render_sig.parameters["r"].kind is inspect.Parameter.KEYWORD_ONLY
     deferred = defer(lambda: {"count": 1})
     assert deferred is not None
+
+
+_BIN_RE = re.compile(r"(?:\.venv/bin/|uv run (?:--no-sync )?|^\s*)karu\s+([a-z][\w:-]*)", re.M)
+
+
+def _starter_commands() -> set[str]:
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "APP_KEY": "base64:" + "A" * 43 + "="}
+    res = subprocess.run(
+        [sys.executable, "main.py", "list"],
+        cwd=REPO_ROOT / "starter",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    return set(re.findall(r"^\W*([a-z][\w:-]*)\s", res.stdout, re.M))
+
+
+def test_documented_karu_binary_commands_exist() -> None:
+    """Every `karu <cmd>` snippet in docs/templates must be a real standalone or app command."""
+    doc_dirs = (
+        Path(karu.__file__).parent / "docs",
+        Path(karu.__file__).parent / "_starter_template",
+    )
+    files = [
+        f
+        for d in doc_dirs
+        for f in d.rglob("*")
+        if f.suffix in {".md", ".jinja", ".tmpl"} and f.is_file()
+    ] + [p for p in (REPO_ROOT / "README.md", REPO_ROOT / "starter" / "README.md") if p.exists()]
+    known = {c.name for c in standalone_commands()} | _starter_commands()
+    bad: list[str] = []
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        for m in _BIN_RE.finditer(text):
+            if m.group(1) not in known:
+                bad.append(f"{f.name}:{text[: m.start()].count(chr(10)) + 1}: karu {m.group(1)}")
+    assert not bad, f"documented `karu` commands that do not exist: {bad}"
+
+
+def test_starter_entrypoint_exposes_app_commands_not_in_standalone_cli() -> None:
+    """`python main.py list` exposes app commands; standalone `karu.cli list` does not."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "APP_KEY": "base64:" + "A" * 43 + "="}
+    app = subprocess.run(
+        [sys.executable, "main.py", "list"],
+        cwd=REPO_ROOT / "starter",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert app.returncode == 0, app.stderr
+    for cmd in ("queue:work", "schedule:work", "serve"):
+        assert cmd in app.stdout
+    standalone = subprocess.run(
+        [sys.executable, "-m", "karu.cli", "list"], capture_output=True, text=True
+    )
+    assert standalone.returncode == 0, standalone.stderr
+    assert "queue:work" not in standalone.stdout

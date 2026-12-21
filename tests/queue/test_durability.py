@@ -7,7 +7,6 @@ the startup allowlist on whichever worker settles the batch, and fire exactly on
 from __future__ import annotations
 
 import asyncio
-import os
 import subprocess
 import sys
 import textwrap
@@ -42,11 +41,6 @@ from karu.redis import Connections
 from karu.schema import Schema
 from karu.testing.contracts import contract_batch_repository
 from karu.testing.services import require_postgres, require_redis
-
-# Live services come only from KARU_TEST_* (no default DB 0 / guessed URL); the fixtures
-# below skip the dependent tests when they are unset or unreachable.
-PG_URL = os.environ.get("KARU_TEST_POSTGRES_URL", "")
-REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "")
 
 # Each callback records (stage, batch id, id(App that ran it)) so tests can prove which
 # App instance ran it. Keyed per test token to stay isolated under xdist/randomly.
@@ -189,10 +183,10 @@ async def test_batch_repository_contract_memory_and_sqlite_file(tmp_path: Path) 
         await db_b.close()
 
 
-async def _pg_schema_db(schema: str) -> Any:
+async def _pg_schema_db(schema: str, pg_url: str) -> Any:
     from sqlalchemy import event
 
-    db = open_db(DatabaseConfig(url=SecretStr(PG_URL)))
+    db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
 
     @event.listens_for(db.primary_engine.sync_engine, "connect")
     def _set_search_path(dbapi_conn: Any, _rec: Any) -> None:
@@ -205,20 +199,21 @@ async def _pg_schema_db(schema: str) -> Any:
 
 
 @pytest.fixture
-async def pg_schema() -> AsyncIterator[str]:
-    require_postgres()
+async def pg_schema() -> AsyncIterator[tuple[str, str]]:
+    pg_url = require_postgres()
     schema = f"karu_qd_{uuid.uuid4().hex[:12]}"
-    admin = open_db(DatabaseConfig(url=SecretStr(PG_URL)))
+    admin = open_db(DatabaseConfig(url=SecretStr(pg_url)))
     await admin.exec(f'CREATE SCHEMA "{schema}"')
     try:
-        yield schema
+        yield schema, pg_url
     finally:
         await admin.exec(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
         await admin.close()
 
 
-async def test_batch_repository_contract_postgres(pg_schema: str) -> None:
-    db_a, db_b = await _pg_schema_db(pg_schema), await _pg_schema_db(pg_schema)
+async def test_batch_repository_contract_postgres(pg_schema: tuple[str, str]) -> None:
+    schema, pg_url = pg_schema
+    db_a, db_b = await _pg_schema_db(schema, pg_url), await _pg_schema_db(schema, pg_url)
     try:
         await create_queue_tables(Schema(db_a))
         await contract_batch_repository(DatabaseBatchStore(db_a), DatabaseBatchStore(db_b))
@@ -228,11 +223,11 @@ async def test_batch_repository_contract_postgres(pg_schema: str) -> None:
 
 
 @pytest.fixture
-async def redis_prefix() -> AsyncIterator[str]:
-    require_redis()
+async def redis_prefix() -> AsyncIterator[tuple[str, str]]:
+    redis_url = require_redis()
     prefix = f"kqd_{uuid.uuid4().hex[:10]}:"
-    yield prefix
-    conns = Connections({"default": REDIS_URL})
+    yield prefix, redis_url
+    conns = Connections({"default": redis_url})
     client = conns.from_()
     try:
         keys = [k async for k in client.scan_iter(match=f"{prefix}*")]
@@ -242,12 +237,13 @@ async def redis_prefix() -> AsyncIterator[str]:
         await conns.close()
 
 
-async def test_batch_repository_contract_redis(redis_prefix: str) -> None:
-    conns_a, conns_b = Connections({"default": REDIS_URL}), Connections({"default": REDIS_URL})
+async def test_batch_repository_contract_redis(redis_prefix: tuple[str, str]) -> None:
+    prefix, redis_url = redis_prefix
+    conns_a, conns_b = Connections({"default": redis_url}), Connections({"default": redis_url})
     try:
         await contract_batch_repository(
-            RedisBatchStore(conns_a.from_(), prefix=redis_prefix),
-            RedisBatchStore(conns_b.from_(), prefix=redis_prefix),
+            RedisBatchStore(conns_a.from_(), prefix=prefix),
+            RedisBatchStore(conns_b.from_(), prefix=prefix),
         )
     finally:
         await conns_a.close()
@@ -302,9 +298,12 @@ async def test_two_apps_sqlite_file_callbacks_fire_once_on_worker_app(tmp_path: 
             await app.close()
 
 
-async def test_two_apps_postgres_concurrent_workers_fire_callbacks_once(pg_schema: str) -> None:
+async def test_two_apps_postgres_concurrent_workers_fire_callbacks_once(
+    pg_schema: tuple[str, str],
+) -> None:
+    schema, pg_url = pg_schema
     token = f"pg-{uuid.uuid4().hex}"
-    dbs = [await _pg_schema_db(pg_schema) for _ in range(3)]
+    dbs = [await _pg_schema_db(schema, pg_url) for _ in range(3)]
     env = {"QUEUE_DRIVER": "database"}
     apps = [_app(env, db=db) for db in dbs]
     try:
@@ -317,16 +316,19 @@ async def test_two_apps_postgres_concurrent_workers_fire_callbacks_once(pg_schem
             await db.close()
 
 
-async def test_two_apps_redis_driver_supports_batches_and_prefix(redis_prefix: str) -> None:
+async def test_two_apps_redis_driver_supports_batches_and_prefix(
+    redis_prefix: tuple[str, str],
+) -> None:
+    prefix, redis_url = redis_prefix
     token = f"rd-{uuid.uuid4().hex}"
-    env = {"QUEUE_DRIVER": "redis", "REDIS_URL": REDIS_URL, "QUEUE_PREFIX": redis_prefix}
+    env = {"QUEUE_DRIVER": "redis", "REDIS_URL": redis_url, "QUEUE_PREFIX": prefix}
     apps = [_app(env) for _ in range(3)]
     try:
         assert isinstance(apps[0].queue.batches, RedisBatchStore)
-        assert apps[0].queue.use("redis").prefix == redis_prefix
+        assert apps[0].queue.use("redis").prefix == prefix
         await _dispatch_and_work(apps[0], apps[1:], token, n_jobs=40)
         client = apps[0].redis.from_()
-        keys = [k async for k in client.scan_iter(match=f"{redis_prefix}batch:*")]
+        keys = [k async for k in client.scan_iter(match=f"{prefix}batch:*")]
         assert keys, "batch state must live under QUEUE_PREFIX"
     finally:
         for app in apps:

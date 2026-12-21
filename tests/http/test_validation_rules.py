@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +12,7 @@ from karu._internal.json import SecretStr
 from karu.config import DatabaseConfig
 from karu.db import open_db
 from karu.schema import Schema
+from karu.testing.services import require_postgres
 from karu.validation import (
     Custom,
     Exists,
@@ -184,9 +184,7 @@ async def test_field_error_in_nested_model_is_prefixed() -> None:
 
 
 async def test_exists_with_form_string_on_postgres() -> None:
-    pg_url = os.environ.get("KARU_TEST_POSTGRES_URL")
-    if not pg_url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    pg_url = require_postgres()
     db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
     try:
         s = Schema(db)

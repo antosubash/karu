@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import random
 import uuid
 from collections.abc import AsyncGenerator
@@ -32,10 +31,7 @@ from karu.testing.contracts._model_schema import (
     create_contract_schema,
 )
 from karu.testing.contracts.model import _MORPHS
-
-
-def _postgres_url() -> str | None:
-    return os.environ.get("KARU_TEST_POSTGRES_URL")
+from karu.testing.services import require_postgres
 
 
 def _with_search_path(pg_url: str, schema_name: str) -> str:
@@ -604,9 +600,7 @@ def test_contracts_morphs_is_immutable() -> None:
 async def test_postgres_tx_conflict_lock_paginate_and_bulk_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    pg_url = _postgres_url()
-    if not pg_url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    pg_url = require_postgres()
     async with _isolated_pg_schema(pg_url) as scoped_url:
         db = open_db(
             DatabaseConfig(

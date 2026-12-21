@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
-import os
 import sys
 import textwrap
 from datetime import date, datetime
@@ -28,6 +27,7 @@ from karu.testing.contracts._model_schema import (
     Post,
     create_contract_schema,
 )
+from karu.testing.services import require_postgres
 from karu.view._head_global import HeadGlobal
 
 
@@ -251,9 +251,7 @@ async def test_sqlite_builder_rows_return_datetimes() -> None:
 
 
 async def test_postgres_multirow_upsert_rowcount() -> None:
-    url = os.environ.get("KARU_TEST_POSTGRES_URL")
-    if not url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    url = require_postgres()
     db = open_db(DatabaseConfig(url=SecretStr(url)))
     try:
         await db.exec("DROP TABLE IF EXISTS fx_rc")

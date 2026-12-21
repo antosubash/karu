@@ -63,6 +63,12 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
     assert 'dependencies = ["karu[sqlite]"]' in pyproject
     assert 'pythonpath = ["."]' in pyproject
     assert "[tool.ruff]" in pyproject
+    assert '__all__ = ["APP_ROOT", "create_options"]' in (
+        target / "app" / "bootstrap.py"
+    ).read_text(encoding="utf-8")
+    assert '__all__ = ["register_api"]' in (target / "app" / "routes.py").read_text(
+        encoding="utf-8"
+    )
     readme = (target / "README.md").read_text(encoding="utf-8")
     assert "pnpm" not in readme
 

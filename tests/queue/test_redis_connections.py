@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -12,8 +11,8 @@ import pytest
 from karu import App, Options, Registrar, StartupError
 from karu.config import Env
 from karu.queue import RedisDriver, Worker, job
+from karu.testing.services import require_redis
 
-REDIS = os.environ.get("KARU_TEST_REDIS_URL", "")
 SEEN: list[str] = []
 
 
@@ -26,8 +25,8 @@ class Audit:
         SEEN.append(self.token)
 
 
-def _env(**extra: str) -> Env:
-    return Env({"QUEUE_DRIVER": "sync", "REDIS_URL": REDIS or "redis://127.0.0.1:6379/11", **extra})
+def _env(redis_url: str = "redis://127.0.0.1:6379/11", **extra: str) -> Env:
+    return Env({"QUEUE_DRIVER": "sync", "REDIS_URL": redis_url, **extra})
 
 
 def test_declared_by_redis_name_validates_at_boot() -> None:
@@ -50,15 +49,15 @@ def test_declared_by_redis_name_validates_at_boot() -> None:
         App(Options(env=_env(), register=unknown))
 
 
-@pytest.mark.skipif(not REDIS, reason="KARU_TEST_REDIS_URL not set")
 async def test_declared_connection_uses_app_pool_and_closes_with_app() -> None:
+    redis_url = require_redis()
     prefix = f"r3aud{uuid.uuid4().hex[:6]}:"
 
     def reg(r: Registrar) -> None:
         r.jobs(Audit)
         r.queue_connection("audit", driver="redis", redis="default", prefix=prefix)
 
-    app = App(Options(env=_env(), register=reg))
+    app = App(Options(env=_env(redis_url), register=reg))
     async with app:
         async with app.scope():
             drv = app.queue.use("audit")

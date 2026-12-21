@@ -1,4 +1,4 @@
-"""Regression tests for Karu v0.1.0 DX issues from karu-media-pipeline (MEDIA-001..007)."""
+"""Regression tests for Karu v0.1.0 DX issues from karu-media-pipeline (MEDIA-001..006)."""
 
 from __future__ import annotations
 

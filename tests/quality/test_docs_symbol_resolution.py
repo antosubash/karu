@@ -81,3 +81,12 @@ def test_registrar_and_app_members_exist(path: Path) -> None:
         elif owner == "app" and name not in app_names:
             missing.append(span)
     assert not missing, f"{path.name}: unknown members {sorted(set(missing))}"
+
+
+def test_reason_codes_documented() -> None:
+    from karu.web.reasons import REASON_CODES
+
+    text = (Path(karu.__file__).parent / "docs" / "http-and-routing.md").read_text(encoding="utf-8")
+    assert "X-Karu-Reason" in text
+    for code in REASON_CODES:
+        assert f"`{code}`" in text, code

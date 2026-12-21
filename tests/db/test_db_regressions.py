@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import os
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +32,7 @@ from karu.db.engine import create_async_db_engine, ensure_fresh_connection
 from karu.migrate import Migration, Migrator
 from karu.schema import Schema, dump_schema, parse_dump_migrations
 from karu.schema.ops import verify_pg_index_row
+from karu.testing.services import require_postgres
 
 
 async def _sqlite_file_db(path: Path, **kwargs: Any) -> Any:
@@ -486,9 +486,7 @@ def test_no_global_counter_immutable_currency_and_fullmatch() -> None:
 
 # --- #17 Live PostgreSQL 17 where_date + without_foreign_key_constraints + concurrent index ---
 async def test_live_postgres_where_date_and_schema_guards() -> None:
-    pg_url = os.environ.get("KARU_TEST_POSTGRES_URL")
-    if not pg_url:
-        pytest.skip("KARU_TEST_POSTGRES_URL not set")
+    pg_url = require_postgres()
     db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
     try:
         s = Schema(db)

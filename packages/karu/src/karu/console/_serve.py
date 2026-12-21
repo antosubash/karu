@@ -23,7 +23,7 @@ def build_uvicorn_config(
     port: int,
     shutdown_timeout: float,
 ) -> uvicorn.Config:
-    """Build the Uvicorn Config used by ``ServeCommand``."""
+    """Build the Uvicorn Config used by ``ServeCommand`` and ``ReverbStartCommand``."""
     if not math.isfinite(shutdown_timeout):
         raise ValueError(f"shutdown_timeout must be finite, got {shutdown_timeout!r}")
     return uvicorn.Config(

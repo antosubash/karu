@@ -107,6 +107,24 @@ async def test_readiness_probe_handles_configure_db_and_empty_db_url(tmp_path) -
         assert res.json() == {"status": "ok", "checks": {}}
 
 
+async def test_readiness_probe_skips_anchored_default_db_without_creating_file(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    from karu import App
+    from karu.config import Env
+    from karu.testing import call_asgi
+
+    app = App(Options(routes=Routes(ready="/ready"), env=Env({}, root=tmp_path)))
+    try:
+        res = await call_asgi(app, path="/ready")
+        assert res.status == 200
+        assert json.loads(res.text) == {"status": "ok", "checks": {}}
+        assert app._db is None
+        assert not (tmp_path / "storage" / "karu.db").exists()
+    finally:
+        await app.close()
+
+
 async def test_graceful_server_handle_exit_sets_stop_event_for_readiness() -> None:
     import asyncio
     import signal

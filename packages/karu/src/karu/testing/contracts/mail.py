@@ -16,7 +16,7 @@ async def contract_mail_transport(
     *,
     inspect_sent: Callable[[], Sequence[Message]] | None = None,
 ) -> None:
-    """Verify ``Transport.send()`` handles plain, multipart, attachment, and batch deliveries."""
+    """Verify ``Transport.send()`` handles plain, multipart, attachment, and header deliveries."""
     check(isinstance(transport, Transport), "transport must satisfy karu.mail.Transport")
 
     plain = Message(

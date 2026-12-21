@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from karu.config._paths import anchor_sqlite_url
 from karu.config.models import DatabaseConfig
 from karu.web.response import Response, json
 
@@ -29,7 +30,8 @@ def _has_configured_db(app: Any) -> bool:
     opts = getattr(app, "options", None)
     if getattr(opts, "config", None) is not None:
         return True
-    return url_str != _DEFAULT_DB_URL
+    anchored_default = anchor_sqlite_url(_DEFAULT_DB_URL, getattr(env, "root", None))
+    return url_str not in (_DEFAULT_DB_URL, anchored_default)
 
 
 def _has_configured_redis(app: Any) -> bool:

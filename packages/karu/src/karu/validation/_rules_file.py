@@ -5,28 +5,31 @@ from __future__ import annotations
 import inspect
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
+from pydantic import PlainValidator
+from starlette.datastructures import UploadFile
+
+from karu.validation._mime import SNIFF_BYTES, sniff_mime
 from karu.validation.rule import ValidationContext
 
-__all__ = ["FileRule", "ImageRule", "sniff_mime"]
+__all__ = ["FileRule", "ImageRule", "UploadFile", "UploadedFile", "sniff_mime"]
 
 
-def sniff_mime(head: bytes) -> str | None:
-    """Detect real MIME type from file magic bytes (never trusts filename extension alone)."""
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if head.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if head.startswith((b"GIF87a", b"GIF89a")):
-        return "image/gif"
-    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return "image/webp"
-    if head.startswith(b"%PDF-"):
-        return "application/pdf"
-    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
-        return "application/zip"
-    return None
+def _ensure_upload(value: Any) -> UploadFile:
+    if not isinstance(value, UploadFile):
+        raise ValueError("The value must be an uploaded file.")
+    return value
+
+
+UploadedFile = Annotated[UploadFile, PlainValidator(_ensure_upload)]
+"""Pydantic field type for multipart uploads (no ``arbitrary_types_allowed`` needed)."""
+
+
+def _mime_allowed(detected: str | None, allowed: tuple[str, ...]) -> bool:
+    if detected is None:
+        return False
+    return detected in allowed or (detected.startswith("text/") and "text/plain" in allowed)
 
 
 async def _read_upload(value: Any) -> tuple[bytes, str]:
@@ -78,8 +81,9 @@ class FileRule:
                 self._message or f"The {ctx.field_path} must not exceed {self._max_bytes} bytes."
             )
         if self._mimes:
-            detected = sniff_mime(data[:32])
-            if detected is None or detected not in self._mimes:
+            text = any(m.startswith("text/") for m in self._mimes)
+            detected = sniff_mime(data[:SNIFF_BYTES], filename=filename, text=text)
+            if not _mime_allowed(detected, self._mimes):
                 errors.append(
                     self._message
                     or f"The {ctx.field_path} must be a file of type: {', '.join(self._mimes)}."

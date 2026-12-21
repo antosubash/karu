@@ -28,9 +28,9 @@ Key exports in `karu.validation`:
 
 - Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(r, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
 - On requests: `await r.validate(cls, *inline_rules, bag="default")` (body) and `await r.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
-- Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`.
+- Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`, `FieldError`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
-- File & image rules: `FileRule`, `ImageRule`, `sniff_mime`.
+- File & image rules: `FileRule`, `ImageRule`, `sniff_mime`, `UploadFile` (Starlette's class, re-exported), `UploadedFile` (Pydantic field type for uploads).
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
@@ -39,6 +39,102 @@ Key exports in `karu.validation`:
 > **`pydantic.EmailStr`:** Karu installs `pydantic` without the `[email]` extra. Using `EmailStr` requires adding `email-validator` (`uv add email-validator` or `pydantic[email]`), or validating email format with `Custom(...)`.
 >
 > **`Password` rule usage:** `Password` wraps a `karu.hash.PasswordRule` instance (not `min=` keyword arguments), e.g. `field("password", Password(PasswordRule().min(8)))`.
+
+### How validation runs
+
+1. **Phase 0 — `authorize()`**: if the model defines `authorize(cls, r) -> bool` (sync or async classmethod/staticmethod; `validate_request` / `r.validate` only), returning `False` raises `ForbiddenError` (403). It must return a real `bool`.
+2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`).
+3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts). Rules are skipped for paths (and their children) that already failed Phase 1.
+
+Model hooks (all optional, plain methods/classmethods returning data — the Laravel FormRequest equivalents):
+
+```python
+class CreateBooking(BaseModel):
+    practitioner_id: int
+    starts_at: datetime
+
+    @classmethod
+    def authorize(cls, r: Request) -> bool:  # Phase 0
+        return r.user() is not None
+
+    @classmethod
+    def rules(cls) -> list[FieldRule]:  # merged before inline rules
+        return [field("practitioner_id", Exists("practitioners", "id"))]
+
+    @classmethod
+    def messages(cls) -> dict[str, str]:  # overrides Pydantic messages
+        return {"starts_at.datetime_parsing": "Pick a valid :attribute.", "missing": "Required."}
+
+    @classmethod
+    def labels(cls) -> dict[str, str]:  # ":attribute" replacement / prefix
+        return {"starts_at": "start time"}
+```
+
+`messages()` keys are tried in order `"<field path>.<pydantic error type>"`, `"<field path>"`, then `"<pydantic error type>"` (e.g. `missing`, `int_parsing`, `string_too_short`); `:attribute` is replaced by the `labels()` entry (or the path). They apply to Phase 1 (Pydantic) errors; Phase 2 rules supply their own messages (most built-ins accept `message=`).
+
+### Writing rules
+
+A rule is either an object with `check(value, ctx)` (the `Rule` protocol) or a plain callable; sync or `async`. Plain callables may take `(value)` or `(value, ctx)` — the arity is chosen from the signature (a `TypeError` raised *inside* your rule is never retried or masked). Return `None` / `True` for success, or `False`, an error string, or a list of strings for failure:
+
+```python
+async def not_booked(value: Any, ctx: ValidationContext) -> str | None:
+    slot = ctx.parsed(value)  # typed per the model (datetime here), raw value if unparsable
+    if await ctx.db.table("appointments").where("starts_at", slot).exists():
+        return "That slot is taken."
+    return None
+
+
+await r.validate(CreateBooking, field("starts_at", Custom(not_booked)), field("notes", MaxLen(500)))
+```
+
+`ValidationContext` carries `request`, `app`, `db`, `hasher`, `user`, `data` (the submitted mapping), `field_path` (the concrete path, e.g. `lines.2.amount`), `model` (the class being validated) and `parsed(value, default=...)`.
+
+> **Rules see raw values.** `value` and `ctx.data` are the *submitted* values (form strings, JSON numbers as `float`), not Phase-1 parsed ones — use `ctx.parsed(value)` to get the declared type (`int`, `Decimal`, nested models, ...). `Exists` / `Unique` do this automatically for numeric / `bool` fields, so `"156"` from a form is bound as `156` (Postgres rejects `bigint = varchar`).
+
+**Cross-field / model-level errors.** Errors raised in a Pydantic `@model_validator` have no field location and are reported under `__root__` (which also skips every Phase 2 rule). To attach one to a field, raise `FieldError`:
+
+```python
+@model_validator(mode="after")
+def _balanced(self) -> Entry:
+    if sum(ln.debit for ln in self.lines) != sum(ln.credit for ln in self.lines):
+        raise FieldError("lines", "Entry is unbalanced.")  # -> errors["lines"]
+    return self
+```
+
+Inside a nested model the field is prefixed with that model's location (`items.1.end`).
+
+### File uploads
+
+Declare multipart file fields with `UploadedFile` (no `arbitrary_types_allowed` config needed) and validate size / real content type with `FileRule` or `ImageRule`:
+
+```python
+from karu.validation import FileRule, ImageRule, UploadedFile, field
+
+
+class AssignmentForm(BaseModel):
+    title: str
+    attachment: UploadedFile
+    cover: UploadedFile | None = None
+
+
+data = await r.validate(
+    AssignmentForm,
+    field("attachment", FileRule(max_bytes=10_000_000, mimes=("application/pdf", "text/csv"), extensions=("pdf", "csv"))),
+    field("cover", ImageRule(max_bytes=2_000_000)),
+)
+contents = await data.attachment.read()
+```
+
+`FileRule(max_bytes=, mimes=, extensions=, message=)` checks the size, the MIME type detected by `sniff_mime()` from the file's **bytes** (never the client's `Content-Type` or the filename alone), and, optionally, the filename extension. `sniff_mime` recognises:
+
+| Kind | MIME types |
+| --- | --- |
+| Images | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/heic`, `image/heif` |
+| Documents | `application/pdf`, `application/zip`, docx/xlsx/pptx (`application/vnd.openxmlformats-officedocument.*`), OpenDocument (`application/vnd.oasis.opendocument.*`), `application/gzip` |
+| Audio / video | `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`, `video/x-msvideo`, `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac` |
+| Text (only when a `text/*` type is allowed) | `text/plain` (UTF-8, no NUL bytes), refined by extension to `text/csv`, `text/tab-separated-values`, `text/markdown` |
+
+Text has no magic bytes, so allowing `"text/plain"` accepts any text upload (including `.csv` / `.md`); allow `"text/csv"` alone to require a `.csv` name too. Other formats are rejected when `mimes=` is set — validate them with `extensions=` only, or a `Custom` rule.
 
 ## Sessions & CSRF (`karu.session`)
 

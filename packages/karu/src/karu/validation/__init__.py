@@ -1,6 +1,7 @@
 """Karu validation package: two-phase Pydantic v2 rules, file magic checks, and Precognition."""
 
 from karu._internal.json import UNSET, Sometimes
+from karu.validation._rules_file import UploadedFile, UploadFile
 from karu.validation.errors import (
     DEFAULT_DONT_FLASH,
     ValidationError,
@@ -15,7 +16,7 @@ from karu.validation.precognition import (
     parse_validate_only,
     precognition_success_response,
 )
-from karu.validation.rule import FieldRule, Rule, ValidationContext, field
+from karu.validation.rule import FieldError, FieldRule, Rule, ValidationContext, field
 from karu.validation.rules_builtin import (
     Confirmed,
     Contains,
@@ -46,6 +47,7 @@ __all__ = [
     "Custom",
     "Distinct",
     "Exists",
+    "FieldError",
     "FieldRule",
     "FileRule",
     "HandlePrecognition",
@@ -61,6 +63,8 @@ __all__ = [
     "Rule",
     "Sometimes",
     "Unique",
+    "UploadFile",
+    "UploadedFile",
     "ValidationContext",
     "ValidationError",
     "can_use_raw_json_fast_path",

@@ -88,6 +88,7 @@ async def _run_phase_2(
                 user=ctx_base.user,
                 data=data,
                 field_path=concrete_path,
+                model=ctx_base.model,
             )
             for rule in entry.rules:
                 msgs = await run_rule(rule, val, ctx)
@@ -183,6 +184,7 @@ async def validate[T](
             ),
             user=resolved_user,
             data=rules_data,
+            model=cls,
         )
         await _run_phase_2(
             all_rules,

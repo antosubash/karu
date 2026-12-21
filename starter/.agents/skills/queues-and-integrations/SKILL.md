@@ -52,7 +52,7 @@ Requires `karu[schedule]` (`croniter`) for cron expressions. Register via `Optio
 
 Access disks through `app.storage` (`StorageManager`):
 
-- `LocalDisk`: Confined to `root` via `dir_fd` + `O_NOFOLLOW`. Serve safely with `mount_storage_routes()` / `disk_file()` / `disk_download()` (every response enforces `Content-Security-Policy: sandbox; default-src 'none'`, `X-Content-Type-Options: nosniff`, and sanitized `Content-Disposition` when a `filename` is supplied).
+- `LocalDisk`: Confined to `root` via `dir_fd` + `O_NOFOLLOW`. Serve safely with `mount_storage_routes()` / `return await disk_file(...)` / `return await disk_download(...)` (async) (every response enforces `Content-Security-Policy: sandbox; default-src 'none'`, `X-Content-Type-Options: nosniff`, and sanitized `Content-Disposition` when a `filename` is supplied).
 - `S3Disk` (`S3Config`): Lazy `obstore` wrapper (`karu[storage]`) for AWS S3, MinIO, R2, or RustFS.
 - `MemoryDisk`: In-memory disk for fast tests.
 

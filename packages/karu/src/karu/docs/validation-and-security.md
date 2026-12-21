@@ -51,7 +51,7 @@ Exports:
 
 `stacks.web` starts empty — explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` inside `Options(middleware=...)`. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Cookie attributes are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, `SESSION_PATH` (the HTTP cookie `Path`, default `"/"`), and `SESSION_PREFIX` (Redis key prefix, default `"karu_sess:"`; set per app when apps share a Redis). For `SESSION_DRIVER=file`, override the session directory with `SESSION_FILES_PATH` (defaults to `<env.root>/storage/sessions`; relative paths resolve against `env.root`).
 
-On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `403 Forbidden` with header `X-CSRF-Error: token-mismatch` (not `419`).
+On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `419` ("Page Expired", as in Laravel; it was `403` in v0.1.0) with header `X-CSRF-Error: token-mismatch`. When the request carried no session cookie at all, `X-Karu-Reason` is `csrf-session-missing` (instead of `csrf-token-mismatch`) and the message names the cookie and points at `SESSION_SECURE_COOKIE` (a `Secure` cookie is never sent back over plain `http`).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
 
@@ -99,8 +99,49 @@ Guards and helpers:
 - **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`: WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await r.app.session_guard.attempt_throttled(r, email, password)`, `.login(r, user)`, `.logout(r)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
 - Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
 - Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.
-- Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `check_ability()`, `authorize()`, `allows()`, `denies()`.
+- Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `await check_ability()`, `await authorize()`, `await allows()`, `await denies()`.
 - Password reset: `PasswordBroker`, `create_password_reset_tokens_table`, `hash_reset_token`.
+
+**Policies.** `Ability(fn, *, user_type=None, allow_guest=False, name=None)` wraps `fn(user, *args)` (sync or async) returning `Decision | bool` (anything else is a `TypeError`); `*args` are the extra arguments given to `authorize()`. Guests (`user()` is `None`) are denied before `fn` runs unless the ability is a `GuestAbility` (then `fn` gets `None`); a `user_type` mismatch is denied too. Pass `user=` to check someone other than the current user. Every check is async, so **always `await` it**:
+
+```python
+from karu.auth import Ability, Decision, authorize, deny_as_not_found
+
+
+def _update_post(user: User, post: Post) -> Decision | bool:
+    return post.author_id == user.id or deny_as_not_found()
+
+
+update_post = Ability(_update_post, user_type=User)
+
+
+async def update(r: Request) -> Response:
+    post = await Post.find_or_fail(r.path_int("id"))
+    await authorize(update_post, post)  # 403 / 404 per the Decision
+    if await allows(update_post, post):  # bool checks: await allows()/denies()
+        ...
+```
+
+A missing `await` fails closed: `authorize(...)` returns an awaitable that registers itself on the request, and if the handler (or route middleware) returns without awaiting it the request becomes a `500` in every environment (`X-Karu-Reason: authorization-not-awaited`; the error is reported, and the exception rolls back a surrounding transaction). Using an un-awaited `allows()` / `denies()` as a bool raises `TypeError`, and outside a request an un-awaited check emits a `RuntimeWarning` when collected. A handler that *returns* an un-awaited coroutine (`return disk_download(...)`) gets a `500` naming the missing `await`.
+
+**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(r.app.db, app_users, r.app.hasher, on_send_reset=...)`).
+
+**Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`). `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
+
+```python
+async def api_token_user(r: Request) -> ApiPrincipal | None:
+    raw = r.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not raw:
+        return None
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    row = await r.app.db.table("api_tokens").where("token_hash", digest).first()
+    return ApiPrincipal(id=row["user_id"], abilities=row["abilities"]) if row else None
+
+
+router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only needs an `id`
+```
+
+`auth.id()` returns the principal's `auth_id()`, else its `int`/`str` `id` attribute, so token principals and `set_current_user()` guests need not implement the whole `Authenticatable` protocol; a bound principal with neither raises `TypeError` instead of returning `None` (so per-user rate-limit or cache keys never collapse into one shared bucket).
 - Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
 - Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
 

@@ -17,6 +17,8 @@ Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitSc
 - CSRF & method spoofing: `csrf_token()`, `csrf_field()` (hidden `_token` input), `method_field(verb)` (hidden `_method` input for `PUT`/`PATCH`/`DELETE`).
 - Flash & validation round-trips: `old(key, default="")`, `flash(key, default=None)`, `errors(bag="default")`, `error(key, bag="default")`.
 - Routing & auth: `route(name, *params, **named)` and `auth_user(cls=None)`.
+- Embedding data: the `|json` filter, `<script>window.STATE = {{ state|json }};</script>`, serializes with Karu's JSON encoder (datetimes, `Decimal`, models; `SecretStr` raises) and escapes `<`, `>`, `&`, `'`, U+2028/9 as `\u` sequences, returning `Markup` so autoescape leaves the quotes alone (do not add `|safe`). It is safe inside `<script>` and single-quoted attributes (`data-state='{{ state|json }}'`). Jinja's built-in `|tojson` uses stdlib `json` and rejects datetimes/`Decimal`.
+- Error pages: for HTML requests an error renders `errors/<status>.html` (then `errors/<N>xx.html`) from your views when it exists; see *Error rendering* in [HTTP and Routing](http-and-routing.md).
 
 Configure custom Jinja2 filters or globals once at boot with `Options(configure_views=...)`, and serve plain static files from `public/` using `public_asset_handler()` from `karu.web`:
 
@@ -38,7 +40,7 @@ def web_routes(r: Router) -> None:
 options = Options(routes=Routes(web=web_routes), configure_views=configure_views)
 ```
 
-`public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default.
+`public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default. The captured `{path...}` is resolved from the public root, so on `"/static/{path...}"` the URL is `/static/js/app.js`; when the route is mounted at an allowed directory itself (`"/js/{path...}"`), the captured path is relative to it and `/js/app.js` serves `public/js/app.js`. Its `404`s carry `X-Karu-Reason: asset-prefix-not-allowed` (path outside `allow_prefixes`) or `asset-not-found` in debug/testing.
 
 > **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` (plus optional `ViaGuard(..., is_optional=True)`) on `stacks.web` in `Options(middleware=...)`. Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
 >
@@ -128,7 +130,7 @@ Key exports in `karu.inertia`:
 
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (`False`).
 
-- **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` returns HTTP `403 Forbidden` with header `X-CSRF-Error: token-mismatch`.
+- **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` returns HTTP `419` ("Page Expired"; rendered as the Inertia error page with `InertiaMiddleware(render_errors=True)`) with header `X-CSRF-Error: token-mismatch`.
 - **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings).
 
 ## Scaffolding New Apps (`karu new`)

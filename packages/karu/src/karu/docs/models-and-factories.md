@@ -31,6 +31,7 @@ Column & primary-key helpers in `karu.model`:
 - `Column`, `hidden`, `encrypted`, `json_col`, `pivot`
 - `created_at_col`, `updated_at_col`, `soft_delete_col`
 - Metadata: `ModelSpec`, `model_spec`
+- Typed keys: `model.key(user) -> int` returns a **saved** model's primary key (raising `ValueError` while it is still `None`), so `id: Annotated[int | None, model.pk()] = None` does not leak `int | None` into call sites (`BookingForm(practitioner_id=model.key(doc))`). Pass the type for string keys: `model.key(doc, str)` (a mismatch raises `TypeError`).
 
 ### Encrypted columns
 
@@ -56,7 +57,9 @@ Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 
 - Filters & scopes: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_date`, `where_json`, `when`, `scope`, `with_trashed`, `only_trashed`.
 - Ordering & locking: `order_by`, `latest`, `oldest`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
-- Execution: `get`, `first`, `first_or_fail`, `sole`, `find`, `find_or_fail`, `count`, `exists`, `pluck`, `value`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`.
+- Execution: `get`, `first`, `first_or_fail`, `sole`, `find`, `find_or_fail`, `count`, `exists`, `pluck`, `value`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor` (an async context manager: `async with model.query(Post).cursor() as posts: async for post in posts: ...`).
+- Bulk writes (one SQL statement over the matched rows; return the affected-row count; **no model events or hooks fire**, as with Laravel's `Model::where(...)->update()`): `update({"status": "archived"})` (field or column names; encrypted / JSON fields are encoded, `updated_at` is touched, unknown keys and the primary key raise `ValueError`), `delete()` (soft delete when the model has `soft_delete_col()`, otherwise a real `DELETE`), `force_delete()` (always `DELETE`; chain `.with_trashed()` to include trashed rows), `restore()` (trashed rows only), `increment(field, amount=1, extra=None)` / `decrement(...)` (`amount` may be a `Decimal`).
+- Subqueries: `where_in` / `where_not_in` also accept a `Query` selecting one column or another `ModelQuery` (its primary key is selected unless you chose columns): `model.query(Order).where_in("user_id", model.query(User).where("banned", True))`.
 - Relations (all return the same typed `ModelQuery[M]`): `with_(*rels)`, `with_where`, `with_required`, `has`, `has_where`, `doesnt_have`, `has_count_where(rel, op, n)`, `where_belongs_to`, and aggregates `with_count(rel, as_=None)`, `with_sum/avg/min/max(rel, col)`, `with_exists`. Aggregate values are read per row with `model.aggregate(row, "comments_count")` (default alias `<rel>_count`, or the `as_=` name); they are not attributes on the model.
 - Pagination: `paginate(page=1, per_page=15)`, `simple_paginate(page=1, per_page=15)`, `cursor_paginate(order_column=None, direction="asc", cursor=None, per_page=15)`.
 
@@ -136,6 +139,22 @@ Eager loading and relation helpers:
 - `CursorPaginator` and `Cursor` (keyset pagination)
 - `ScrollMetadata` (used with Inertia `scroll()` props)
 - Query helpers: `paginate_query`, `simple_paginate_query`, `cursor_paginate_query`
+
+Every paginator has `.map(fn)` (e.g. to turn models into API resources, keeping the metadata) and `.to_dict()`, and serializes through `karu.web.json(...)` / `karu.json.dumps(...)` **as its `to_dict()`**. JSON payload shapes (`items` holds the page; there is no Laravel-style `data`/`links`/`meta` envelope — build one from these fields if your clients need it):
+
+```text
+Paginator (.paginate):         {"items": [...], "total": 42, "per_page": 15, "current_page": 2,
+                                "last_page": 3, "from": 16, "to": 30, "next_page": 3,
+                                "previous_page": 1, "has_more_pages": true}
+SimplePaginator (.simple_paginate, no COUNT):
+                               {"items": [...], "per_page": 15, "current_page": 2, "from": 16,
+                                "to": 30, "next_page": 3, "previous_page": 1, "has_more_pages": true}
+CursorPaginator (.cursor_paginate):
+                               {"items": [...], "per_page": 15, "next_cursor": "eyJ...",
+                                "prev_cursor": null, "has_more": true}
+```
+
+`from` / `to` are 1-based row positions (`null` on an empty page); `next_page` / `previous_page` are `null` at the ends. Pass `next_cursor` back as `cursor=` to fetch the next keyset page.
 
 ## Factories (`karu.factory`)
 

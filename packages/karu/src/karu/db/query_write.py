@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable, Sequence
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -71,11 +72,15 @@ class QueryWriteMixin:
         _reject_joined_or_union(self, "update")
         return await exec_update(self.db, self.table_name, self.wheres, data, idempotent=idempotent)
 
-    async def increment(self: Any, col: str, amount: int | float = 1, extra: Any = None) -> int:
+    async def increment(
+        self: Any, col: str, amount: int | float | Decimal = 1, extra: Any = None
+    ) -> int:
         _reject_joined_or_union(self, "increment")
         return await exec_inc_dec(self.db, self.table_name, self.wheres, col, amount, extra)
 
-    async def decrement(self: Any, col: str, amount: int | float = 1, extra: Any = None) -> int:
+    async def decrement(
+        self: Any, col: str, amount: int | float | Decimal = 1, extra: Any = None
+    ) -> int:
         _reject_joined_or_union(self, "decrement")
         return await exec_inc_dec(self.db, self.table_name, self.wheres, col, -amount, extra)
 
@@ -234,7 +239,7 @@ async def exec_inc_dec(
     table_name: str,
     wheres: tuple[WhereClause, ...],
     col: str,
-    delta: int | float,
+    delta: int | float | Decimal,
     extra: Any = None,
 ) -> int:
     validate_identifier(col)

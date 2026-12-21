@@ -268,9 +268,7 @@ async def open_root_tx(
     raise_mapped: Callable[..., None],
     translate_fn: Callable[[BaseException, str], BaseException],
 ) -> AsyncGenerator[TransactionScope]:
-    """Open the outermost transaction; on commit, return the connection to the pool *before*
-    running commit observers and ``after_commit`` callbacks (so DB-using callbacks can't
-    deadlock a saturated pool while still holding the committed connection)."""
+    """Open the root tx; release its connection before commit hooks run (avoids pool deadlock)."""
     try:
         sa_tx = await conn.begin()
     except BaseException as exc:

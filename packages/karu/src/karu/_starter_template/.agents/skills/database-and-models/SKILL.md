@@ -16,7 +16,7 @@ Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir
 ## `karu.db` (SQLAlchemy Core, Never ORM)
 
 - Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
-- Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor`).
+- Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_in` (values or a one-column subquery), `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor` — an async context manager: `async with q.cursor() as rows: async for row in rows`).
 - Transactions: `async with db.transaction() as tx:` (nested calls use savepoints). Sticky replica routing pins subsequent reads after writes to the primary; call `.use_writer()` or `karu.db.writer()` to force primary explicitly.
 - Raw SQL must pass bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions.
 
@@ -52,6 +52,9 @@ Models are plain dataclasses decorated with `@model.dataclass(table="...")` (opt
 
 - Column helpers: `pk`, `ulid_pk`, `uuid7_pk`, `Column`, `hidden`, `encrypted`, `json_col`, `pivot`, `created_at_col`, `updated_at_col`, `soft_delete_col`.
 - CRUD helpers: `query(Model)`, `find`, `find_or_fail`, `fresh`, `refresh`, `create`, `save`, `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `delete`, `restore`.
+- Bulk writes on `ModelQuery` (no model events): `update({...})`, `delete()` (soft when configured), `force_delete()`, `restore()`, `increment/decrement(field, amount)` (`Decimal` ok).
+- `model.key(instance) -> int` gives a saved model's PK without `int | None` (`model.key(doc, str)` for string keys).
+- `model.encrypted()` columns hold strings; annotate `SecretStr` / `Encrypted[str]` to read back a redacted wrapper (other value types raise `TypeError`).
 - Soft deletes exclude trashed rows automatically unless `.with_trashed()` or `.only_trashed()` is chained on `ModelQuery`.
 - Lifecycle events: `Creating`, `Created`, `Updating`, `Updated`, `Saving`, `Saved`, `Deleting`, `Deleted`, `Restoring`, `Restored` (suppress with `muted()`).
 
@@ -86,7 +89,7 @@ Load relations explicitly with `load`, `load_where`, `load_many`, `load_many_whe
 
 ## Pagination, Factories, Seeders & `RefreshDatabase`
 
-- **`karu.pagination`:** `Paginator` (`.paginate()`), `SimplePaginator` (`.simple_paginate()`), `CursorPaginator` / `Cursor` (`.cursor_paginate()`), and `ScrollMetadata`.
+- **`karu.pagination`:** `Paginator` (`.paginate()`), `SimplePaginator` (`.simple_paginate()`), `CursorPaginator` / `Cursor` (`.cursor_paginate()`), and `ScrollMetadata`. They serialize as their `to_dict()` (`items`, `total`, `per_page`, `current_page`, `last_page`, `from`, `to`, ... — see `models-and-factories.md`).
 - **`karu.factory`:** `Factory.for_model(User, lambda f: {"name": f.name(), "email": f.email()}).unique("email")` (optional `karu[testing]` extra for Faker).
 - **`karu.seed`:** `Seeder`, `FunctionSeeder`, `UserSeeder = seeder("users", seed_users)` where `async def seed_users(db): ...` receives `db` positionally, registered on `Options(seeders=[...])` and executed via `db:seed [--force] [--seeder=<name>] [--mute-events]`.
 - **`RefreshDatabase`:** Use `async with client.refresh_database(seed=False, statement_savepoints=True):` in tests to migrate once, optionally seed once via `seed_once()`, strip replicas, and roll back via savepoints on teardown.

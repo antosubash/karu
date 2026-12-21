@@ -10,8 +10,10 @@ from typing import Any
 
 from karu._internal.errors import NotFoundError
 from karu.db import DB, MultipleRowsError, Query, RawExpr
+from karu.db._where_in import in_values
 from karu.model._helpers import apply_soft_delete, resolve_db
 from karu.model._query_relations import QueryRelationsMixin, record_exists, unique_exists
+from karu.model._query_writes import QueryWritesMixin
 from karu.model._rel_agg import run_aggregates
 from karu.model.hydrate import hydrate_row
 from karu.model.meta import ModelSpec, model_spec
@@ -40,7 +42,7 @@ def _call_where(fn: Callable[..., Query], col: str | RawExpr, op_or_val: Any, va
 
 
 @dataclass(frozen=True, slots=True)
-class ModelQuery[M](QueryRelationsMixin):
+class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
     """Immutable model-scoped query builder hydrating results into M instances."""
 
     model_cls: type[M]
@@ -106,11 +108,13 @@ class ModelQuery[M](QueryRelationsMixin):
     def where_contains_if(self, col: str, needle: str | None) -> ModelQuery[M]:
         return self._with_base(self.base.where_contains_if(col, needle))
 
-    def where_in(self, col: str, vals: Sequence[Any]) -> ModelQuery[M]:
-        return self._with_base(self.base.where_in(col, vals))
+    def where_in(self, col: str, vals: Sequence[Any] | Query | ModelQuery[Any]) -> ModelQuery[M]:
+        return self._with_base(self.base.where_in(col, in_values(vals)))
 
-    def where_not_in(self, col: str, vals: Sequence[Any]) -> ModelQuery[M]:
-        return self._with_base(self.base.where_not_in(col, vals))
+    def where_not_in(
+        self, col: str, vals: Sequence[Any] | Query | ModelQuery[Any]
+    ) -> ModelQuery[M]:
+        return self._with_base(self.base.where_not_in(col, in_values(vals)))
 
     def where_null(self, col: str) -> ModelQuery[M]:
         return self._with_base(self.base.where_null(col))

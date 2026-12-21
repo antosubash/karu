@@ -1,5 +1,6 @@
 """Stateless dataclass ORM over karu.db with CRUD, soft deletes, hooks, and ModelQuery."""
 
+from karu.model._keys import key
 from karu.model.crud import (
     create,
     delete,
@@ -126,6 +127,7 @@ __all__ = [
     "is_muted",
     "is_same",
     "json_col",
+    "key",
     "load",
     "load_many",
     "load_many_where",

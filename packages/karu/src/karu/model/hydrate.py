@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -86,6 +86,8 @@ def _hydrate_value(
         return _coerce_datetime(value)
     if target_type is date:
         return _coerce_date(value)
+    if target_type is time and isinstance(value, str):
+        return time.fromisoformat(value)
     if target_type is Decimal:
         return decimal_from_db(value)
     if target_type is bool:

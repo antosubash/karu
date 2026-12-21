@@ -33,7 +33,8 @@ Baseline audit of the Karu repository as of `v0.0.2` (`c5d2b76`).
   - `packages/karu/src/karu/queue/worker.py` awaits `asyncio.gather(*in_flight)` unboundedly on shutdown. One hung job blocks worker exit indefinitely; add a configurable `shutdown_timeout` that cancels hung in-flight tasks and requeues/fails them cleanly.
 - [ ] **Fix stale documentation metadata**
   - `packages/karu/src/karu/docs/documentation.md` still references `v0.1.0` in its title/intro/Scope table and says `"all 7 fakes"` on line 17 vs `"6 fakes"` on line 106.
-  - `packages/karu/src/karu/docs/http-and-routing.md` still references `v0.1.0` (lines 25 and 221).
+  - `packages/karu/src/karu/docs/http-and-routing.md` (lines 25 and 221) and `packages/karu/src/karu/docs/validation-and-security.md` (line 155) still reference `v0.1.0`.
+  - `README.md` still references `v0.0.1 initial release` (line 79) and `included in v0.1.0` (line 85) despite `v0.0.2`.
 - [ ] **Reconcile unwired optional extras in `packages/karu/pyproject.toml`**
   - `mysql`, `otel`, and `websockets` are declared as installable extras with 0 runtime imports in `packages/karu/src/karu/` (`karu.web` uses `starlette.websockets`, `karu.db` raises `DialectCapabilityError` for MySQL, and `Kernel` uses `NoOpTracer`). Document clearly or wire/remove as appropriate.
 - [ ] **Add `reverb:start` CLI command**

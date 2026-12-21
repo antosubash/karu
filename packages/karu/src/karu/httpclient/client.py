@@ -127,7 +127,7 @@ class Client:
             _retry_non_idempotent=allow_non_idempotent,
         )
 
-    def with_follow_redirects(self, flag: bool = False) -> Self:
+    def with_follow_redirects(self, flag: bool = True) -> Self:
         return self._clone(_follow_redirects=flag)
 
     def with_transport(self, transport: httpx.AsyncBaseTransport | None) -> Self:

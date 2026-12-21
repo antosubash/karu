@@ -117,7 +117,7 @@ def retry(
     )
 
 
-def with_follow_redirects(flag: bool = False) -> Client:
+def with_follow_redirects(flag: bool = True) -> Client:
     return Client().with_follow_redirects(flag)
 
 

@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 
 from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
@@ -93,7 +94,9 @@ async def execute_envelope(
         except JobReleasedError as rel:
             await _drain_body_finishers()
             if can_retry:
-                await driver.release(receipt_id, envelope, delay=rel.delay)
+                # A release (rate limit, overlap) is not a failed attempt: give the try back.
+                undo = replace(envelope, attempts=max(0, envelope.attempts - 1))
+                await driver.release(receipt_id, undo, delay=rel.delay)
             else:
                 await manager.release_unique_lock(envelope)
             state.settled = True

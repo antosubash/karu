@@ -166,3 +166,34 @@ def test_queued_listener_options_are_validated_at_boot() -> None:
 
     with pytest.raises(StartupError, match="tries must be an int >= 1"):
         App(Options(env=Env({"QUEUE_DRIVER": "sync"}), register=bad_tries))
+
+
+# --- feedwatch#10: releases do not consume tries ---------------------------------------------
+
+_runs: list[int] = []
+
+
+@job(tries=2, backoff=(0.0,))
+class _ReleasedThenFlaky:
+    async def handle(self) -> None:
+        from karu.queue import JobReleasedError
+
+        _runs.append(1)
+        if len(_runs) <= 3:
+            raise JobReleasedError(delay=0.0)
+        if len(_runs) == 4:
+            raise RuntimeError("transient")
+
+
+async def test_released_jobs_do_not_consume_tries() -> None:
+    from karu.queue import Worker
+
+    _runs.clear()
+    async with TestClient(
+        Options(env=Env({"QUEUE_DRIVER": "memory"}), jobs=[_ReleasedThenFlaky])
+    ) as c:
+        await c.app.queue.dispatch(_ReleasedThenFlaky())
+        worker = Worker(c.app.queue, stop_when_empty=True)
+        await worker.run()
+    assert len(_runs) == 5
+    assert (worker.succeeded_count, worker.failed_count) == (1, 0)

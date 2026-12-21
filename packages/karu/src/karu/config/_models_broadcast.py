@@ -23,11 +23,15 @@ class BroadcastConfig:
     history_ttl: float = 86400.0
     presence_ttl: float = 30.0
     presence_heartbeat: float = 10.0
+    #: Extra browser origins allowed to open WebSockets ("*" = any). Same-origin, APP_URL and
+    #: CORS_ALLOWED_ORIGINS are always allowed.
+    allowed_origins: tuple[str, ...] = ()
 
 
 def broadcast_from_env(env: Env, base: BroadcastConfig) -> BroadcastConfig:
     """Read BROADCAST_DRIVER/REDIS_CONNECTION/PREFIX/OUTBOX_SIZE/QUEUE/QUEUE_CONNECTION,
-    BROADCAST_HISTORY/HISTORY_TTL and BROADCAST_PRESENCE_TTL/PRESENCE_HEARTBEAT."""
+    BROADCAST_HISTORY/HISTORY_TTL, BROADCAST_PRESENCE_TTL/PRESENCE_HEARTBEAT and
+    BROADCAST_ALLOWED_ORIGINS."""
     return BroadcastConfig(
         driver=env.string("BROADCAST_DRIVER", base.driver).strip().lower(),
         redis_connection=env.string("BROADCAST_REDIS_CONNECTION", base.redis_connection).strip(),
@@ -39,6 +43,7 @@ def broadcast_from_env(env: Env, base: BroadcastConfig) -> BroadcastConfig:
         history_ttl=env.duration("BROADCAST_HISTORY_TTL", base.history_ttl),
         presence_ttl=env.duration("BROADCAST_PRESENCE_TTL", base.presence_ttl),
         presence_heartbeat=env.duration("BROADCAST_PRESENCE_HEARTBEAT", base.presence_heartbeat),
+        allowed_origins=env.list_("BROADCAST_ALLOWED_ORIGINS", base.allowed_origins),
     )
 
 

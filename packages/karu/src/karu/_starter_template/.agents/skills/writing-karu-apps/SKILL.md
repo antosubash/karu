@@ -51,7 +51,7 @@ Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...
 
 - `help [command]`, `list`, `info`
 - `key:generate [--show] [--env-file=<path>]`
-- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=auto|pypi|<path>|git+<url>]` — writes a `[tool.uv.sources]` entry so `uv sync` works (karu is not on PyPI yet)
+- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=auto|pypi|<path>|git+<url>]` — uses PyPI when installed as a package, or writes `[tool.uv.sources]` when run from a checkout
 
 **App commands (via `python main.py <cmd>` / `App` console):**
 

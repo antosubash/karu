@@ -96,11 +96,7 @@ class NewCommand:
         label = "headless API app" if args.api else "Jinja2 SSR app" if args.ssr else "app"
         c.info(f"Created Karu {label} '{args.name}' at {target}")
         if source is None:
-            c.warning(
-                "karu is installed from PyPI in this app, but no release is published yet: "
-                "'uv sync' will fail. Re-run with --karu-source=<path to a karu checkout> "
-                "or --karu-source=git+<url>."
-            )
+            c.info("karu is installed from PyPI")
         elif "path" in source:
             c.info(f"karu is installed from {source['path']} (editable)")
         else:

@@ -114,10 +114,11 @@ async def test_new_prints_working_next_steps(tmp_path: Path) -> None:
     assert str(KARU_PROJECT) in out  # tells the user where karu is installed from
 
 
-async def test_new_with_pypi_source_warns_karu_is_unpublished(tmp_path: Path) -> None:
+async def test_new_with_pypi_source_reports_pypi_install(tmp_path: Path) -> None:
     code, out = await _new(["demo", f"--dir={tmp_path}", "--api", "--karu-source=pypi"])
     assert code == 0, out
-    assert "--karu-source" in out
+    assert "PyPI" in out
+    assert "will fail" not in out
 
 
 async def test_new_rejects_unknown_options(tmp_path: Path) -> None:

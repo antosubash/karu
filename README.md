@@ -23,18 +23,19 @@ Karu pairs a cohesive, zero-global-state application spine with best-in-class Py
 Scaffold a full-stack Karu + Inertia v3 + React + Vite + Tailwind app:
 
 ```bash
-uv run karu new my-app --dir=..   # from this checkout; writes a [tool.uv.sources] path to it
-cd ../my-app
+uvx karu new my-app              # or `uv run karu new my-app --dir=..` from a source checkout
+cd my-app
 uv sync
-pnpm install && pnpm run build
+pnpm install && pnpm run build   # skip for --api / --ssr
 uv run python main.py migrate
 uv run python main.py serve
 uv run pytest
 ```
 
-Karu is not on PyPI yet: `karu new` points the new app at the checkout it runs from
-(`--karu-source=<path>` or `--karu-source=git+<url>[@<rev>]` to choose another). Pick extras
-with `--db=sqlite|postgres` and `--redis`; `--api` / `--ssr` scaffold pure-Python apps.
+When run from PyPI (`uvx karu new`), `karu new` installs `karu` from PyPI. When run from a local
+checkout, it points `[tool.uv.sources]` at that checkout (override with `--karu-source=pypi`,
+`--karu-source=<path>`, or `--karu-source=git+<url>[@<rev>]`). Pick extras with
+`--db=sqlite|postgres` and `--redis`; `--api` / `--ssr` scaffold pure-Python apps.
 
 Inspect the version-matched documentation bundled inside `karu.docs`:
 
@@ -68,13 +69,14 @@ uv run pytest
 
 ## Documentation
 
-- **Bundled `v0.1.0` guides:** `packages/karu/src/karu/docs/` (start at [`documentation.md`](packages/karu/src/karu/docs/documentation.md)), also accessible programmatically via `karu.docs`.
+- **Bundled guides:** `packages/karu/src/karu/docs/` (start at [`documentation.md`](packages/karu/src/karu/docs/documentation.md)), also accessible programmatically via `karu.docs`.
 - **Starter agent skills:** `starter/.agents/skills/` (mirrored into `packages/karu/src/karu/_starter_template/.agents/skills/` and copied by `karu new`).
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md).
 - **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the Laravel for Go baseline, hybrid ecosystem boundaries, security invariants, dialect capability matrix, subsystem mapping, and tiered roadmap.
 
 ## Status
 
-**Experimental — `v0.1.0` core prototype complete** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3 with HTTP `Range`, `httpclient`, `process` with `pipe`/`pool`, `mail` log/discard/memory/smtp/resend), ASGI WebSocket routing with in-process `karu.reverb.ChannelHub`, and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
+**Experimental — `v0.0.1` initial release** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3 with HTTP `Range`, `httpclient`, `process` with `pipe`/`pool`, `mail` log/discard/memory/smtp/resend), ASGI WebSocket routing with in-process `karu.reverb.ChannelHub`, and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
 
 ### Deferred to `v0.2.0+` Packages
 

@@ -64,10 +64,28 @@ def _read_pyproject_version(path: Path) -> str:
     return str(data["project"]["version"])
 
 
-def test_version_is_0_1_0() -> None:
-    assert karu.__version__ == "0.1.0"
+def test_version_is_consistent() -> None:
+    expected = _read_pyproject_version(REPO_ROOT / "packages/karu/pyproject.toml")
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?", expected)
+    assert karu.__version__ == expected
     for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
         assert _read_pyproject_version(REPO_ROOT / rel) == karu.__version__, rel
+
+
+def test_package_license_and_pypi_metadata() -> None:
+    root_license = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
+    pkg_license = (REPO_ROOT / "packages" / "karu" / "LICENSE").read_text(encoding="utf-8")
+    assert pkg_license == root_license
+
+    data = tomllib.loads((REPO_ROOT / "packages" / "karu" / "pyproject.toml").read_text("utf-8"))
+    project = data["project"]
+    assert project["license"] == "MIT"
+    assert project["license-files"] == ["LICENSE"]
+    assert project["keywords"]
+    assert project["classifiers"]
+    assert not any(c.startswith("License ::") for c in project["classifiers"])
+    for key in ("Homepage", "Repository", "Documentation", "Changelog", "Issues"):
+        assert project["urls"][key].startswith("https://")
 
 
 def test_bundled_docs_complete_and_linked() -> None:

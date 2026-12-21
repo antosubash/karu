@@ -1,9 +1,8 @@
 """Where a scaffolded app installs ``karu`` from (``karu new --karu-source``).
 
-Karu is not published on PyPI yet, so a generated ``pyproject.toml`` that only says
-``karu[sqlite]`` cannot be installed. ``karu new`` therefore writes a
-``[tool.uv.sources]`` entry pointing at the karu it runs from (a source checkout), a git
-URL, or nothing (``pypi``).
+When run from an installed package (such as PyPI), ``karu new`` leaves ``karu`` to install
+from PyPI. When run from a source checkout, it writes a ``[tool.uv.sources]`` entry pointing
+at that checkout (override with ``--karu-source=pypi``, a path, or a git URL).
 """
 
 from __future__ import annotations

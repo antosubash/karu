@@ -1,11 +1,35 @@
 [project]
 name = "karu"
-version = "0.1.0"
+version = "0.0.1"
 description = "A full-stack, async-first Python web framework inspired by Laravel for Go"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 authors = [{ name = "Anto Subash", email = "antosubash@live.com" }]
+keywords = [
+    "web",
+    "framework",
+    "asgi",
+    "async",
+    "fullstack",
+    "inertia",
+    "laravel",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Typing :: Typed",
+]
 dependencies = [
     "starlette>=0.45",
     "uvicorn[standard]>=0.34",
@@ -38,6 +62,13 @@ otel = [
     "opentelemetry-sdk>=1.29",
     "opentelemetry-exporter-otlp-proto-http>=1.29",
 ]
+
+[project.urls]
+Homepage = "https://github.com/antosubash/karu"
+Repository = "https://github.com/antosubash/karu"
+Documentation = "https://github.com/antosubash/karu/blob/main/packages/karu/src/karu/docs/documentation.md"
+Changelog = "https://github.com/antosubash/karu/blob/main/CHANGELOG.md"
+Issues = "https://github.com/antosubash/karu/issues"
 
 [project.scripts]
 karu = "karu.cli:main"

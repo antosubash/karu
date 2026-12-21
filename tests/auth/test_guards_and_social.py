@@ -609,7 +609,9 @@ async def test_oauth2_pending_login_pkce_https_and_providers() -> None:
         if "github.com/login/oauth/access_token" in url:
             return httpx.Response(200, json={"access_token": "gh-tok"})
         if "api.github.com/user/emails" in url:
-            return httpx.Response(200, json=[{"email": "gh@example.com", "primary": True}])
+            return httpx.Response(
+                200, json=[{"email": "gh@example.com", "primary": True, "verified": True}]
+            )
         if "api.github.com/user" in url:
             return httpx.Response(200, json={"id": 42, "login": "octo", "avatar_url": "https://a"})
         if "login.microsoftonline.com" in url:

@@ -9,19 +9,21 @@ from typing import Any
 from karu._internal.json import decode_json
 from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
 from karu.reverb.connection import ChannelMember, Connection
-from karu.reverb.handshake import authenticate_websocket
-from karu.reverb.hub import ChannelHub
+from karu.reverb.handshake import run_websocket_handshake
+from karu.reverb.hub import ChannelHub, MaxChannelsExceededError
 from karu.reverb.resume import parse_since_seq, subscribe_and_reply
 from karu.reverb.signing import ChannelAuthSigner, signer_for
 
 __all__ = [
     "CONNECTION_ESTABLISHED",
+    "DEFAULT_MAX_FRAME_BYTES",
     "MessageHandler",
     "member_from_auth",
     "serve",
 ]
 
 CONNECTION_ESTABLISHED = "karu:connection_established"
+DEFAULT_MAX_FRAME_BYTES = 65_536
 type MessageHandler = Callable[[Connection, dict[str, Any]], Awaitable[None] | None]
 
 
@@ -90,7 +92,15 @@ async def _subscribe(hub: ChannelHub, conn: Connection, data: dict[str, Any], si
     if not allowed:
         hub.send(conn, "karu:subscription_error", {"status": 403}, channel=channel)
         return
-    await subscribe_and_reply(hub, conn, channel, member=member, since_seq=since_seq)
+    try:
+        await subscribe_and_reply(hub, conn, channel, member=member, since_seq=since_seq)
+    except MaxChannelsExceededError:
+        hub.send(
+            conn,
+            "karu:error",
+            {"code": 4009, "message": "Max channel subscriptions exceeded"},
+            channel=channel,
+        )
 
 
 async def _dispatch(
@@ -125,11 +135,13 @@ async def serve(
     hub: ChannelHub | None = None,
     authenticate: bool = True,
     on_message: MessageHandler | None = None,
+    max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
 ) -> None:
     """Serve the Karu channel protocol on ``ws`` until the client disconnects.
 
     1. With ``authenticate=True`` the route's HTTP middleware runs first so ``auth.user()``
-       (and channel authorizers) see the session user.
+       (and channel authorizers) see the session user. If middleware rejects or redirects,
+       the socket is closed with code ``1008`` before ``accept()``.
     2. The socket is accepted and receives ``{"event": "karu:connection_established",
        "data": {"socket_id": "..."}}``; clients send that id back as ``X-Socket-ID``.
     3. Clients send ``karu:subscribe`` (``{"channel", "auth"?, "channel_data"?,
@@ -140,10 +152,17 @@ async def serve(
 
     from karu._internal.scope import current_unit
 
+    if int(max_frame_bytes) < 1:
+        raise ValueError("max_frame_bytes must be >= 1.")
+    frame_limit = int(max_frame_bytes)
+
     app: Any = getattr(ws, "app", None)
     target = hub if hub is not None else app.reverb
     if authenticate:
-        await authenticate_websocket(ws)
+        handshake = await run_websocket_handshake(ws)
+        if not handshake.allowed:
+            await ws.close(code=1008)
+            return
     await ws.accept()
     broadcaster = getattr(app, "_broadcaster", None)
     if broadcaster is not None:
@@ -157,6 +176,9 @@ async def serve(
     try:
         while not conn.closed:
             raw = await ws.receive_text()
+            if len(raw.encode("utf-8")) > frame_limit:
+                await ws.close(code=1009)
+                return
             try:
                 message = decode_json(raw)
             except ValueError:

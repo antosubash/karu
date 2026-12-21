@@ -66,10 +66,11 @@ class SocialUser:
 
     id: str
     email: str | None = None
+    email_verified: bool | None = None
     name: str | None = None
     avatar: str | None = None
-    access_token: str = ""
-    refresh_token: str | None = None
+    access_token: str = field(default="", repr=False)
+    refresh_token: str | None = field(default=None, repr=False)
     expires_in: int | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
@@ -260,6 +261,9 @@ class OAuthProvider:
         return SocialUser(
             id=str(raw.get("sub") or raw.get("id") or ""),
             email=raw.get("email") if isinstance(raw.get("email"), str) else None,
+            email_verified=(
+                raw.get("email_verified") if isinstance(raw.get("email_verified"), bool) else None
+            ),
             name=raw.get("name") if isinstance(raw.get("name"), str) else None,
             avatar=raw.get("picture") if isinstance(raw.get("picture"), str) else None,
             access_token=str(token_data.get("access_token", "")),

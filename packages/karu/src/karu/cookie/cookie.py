@@ -69,6 +69,8 @@ class Cookie:
                 raise ValueError("Cookie domain must not contain ';'.")
         if self.samesite.lower() not in _VALID_SAMESITE:
             raise ValueError(f"Invalid SameSite value: {self.samesite!r}")
+        if self.samesite.lower() == "none" and not self.secure:
+            raise ValueError("Cookie with samesite='none' requires secure=True.")
 
     def to_header_value(self) -> str:
         """Format this cookie as a safe Set-Cookie header value."""

@@ -34,12 +34,14 @@ def _coerce_step(
     if isinstance(spec, PipeStep):
         return spec if name is None else PipeStep(spec.command, spec.is_shell, spec.proc, name=name)
     if isinstance(spec, str):
-        return PipeStep(command=spec, is_shell=True, name=name)
+        raise TypeError(
+            "Bare string command is not allowed in pipe()/pool(); pass an argv sequence "
+            "like ['cmd', arg] or use PipeStep(..., is_shell=True) / Pipe.shell(...) / "
+            "Pool.shell(...)."
+        )
     if isinstance(spec, Sequence) and not isinstance(spec, SCALAR_SEQ_TYPES):
         return PipeStep(command=tuple(spec), is_shell=False, name=name)
-    raise TypeError(
-        f"Expected command argv sequence, shell str, or PipeStep; got {type(spec).__name__}."
-    )
+    raise TypeError(f"Expected command argv sequence or PipeStep; got {type(spec).__name__}.")
 
 
 async def _run_step(step: PipeStep, *, stdin_data: bytes | str | None = None) -> Result:

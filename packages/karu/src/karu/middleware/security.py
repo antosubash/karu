@@ -23,14 +23,16 @@ class SecurityHeaders:
         frame_options: str = "SAMEORIGIN",
         content_type_options: str = "nosniff",
         content_security_policy: str | None = None,
-        referrer_policy: str | None = None,
+        referrer_policy: str | None = "strict-origin-when-cross-origin",
         permissions_policy: str | None = None,
+        hsts: str | None = None,
     ) -> None:
         self._frame_options = frame_options
         self._content_type_options = content_type_options
         self._content_security_policy = content_security_policy
         self._referrer_policy = referrer_policy
         self._permissions_policy = permissions_policy
+        self._hsts = hsts
 
     async def handle(self, r: Request, next: Next) -> Response:
         resp = await next(r)
@@ -44,6 +46,8 @@ class SecurityHeaders:
             resp = resp.with_header("Referrer-Policy", self._referrer_policy)
         if self._permissions_policy and "permissions-policy" not in resp.headers:
             resp = resp.with_header("Permissions-Policy", self._permissions_policy)
+        if self._hsts and r.is_secure and "strict-transport-security" not in resp.headers:
+            resp = resp.with_header("Strict-Transport-Security", self._hsts)
         return resp
 
 

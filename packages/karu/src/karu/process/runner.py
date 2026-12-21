@@ -8,7 +8,7 @@ import os
 import shlex
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Self
 
@@ -53,8 +53,8 @@ class PendingProcess:
     _cwd: str | Path | None = None
     _timeout: float | None = None
     _idle_timeout: float | None = None
-    _env: tuple[tuple[str, str], ...] = ()
-    _input: bytes | None = None
+    _env: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    _input: bytes | None = field(default=None, repr=False)
     _quietly: bool = False
     _on_stdout: OutputCallback | None = None
     _on_stderr: OutputCallback | None = None

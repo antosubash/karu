@@ -42,22 +42,30 @@ class GitHubProvider(OAuthProvider):
             if resp.status_code == 200:
                 items = resp.json()
                 if isinstance(items, list):
-                    primary = next(
+                    primary_verified = next(
                         (
                             item
                             for item in items
-                            if isinstance(item, Mapping) and item.get("primary")
+                            if isinstance(item, Mapping)
+                            and item.get("primary")
+                            and item.get("verified") is True
                         ),
                         None,
                     )
-                    if primary and isinstance(primary.get("email"), str):
-                        profile["email"] = primary["email"]
+                    if primary_verified and isinstance(primary_verified.get("email"), str):
+                        profile["email"] = primary_verified["email"]
+                        profile["email_verified"] = True
+                    else:
+                        profile["email_verified"] = False
         return profile
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
         return SocialUser(
             id=str(raw.get("id", "")),
             email=raw.get("email") if isinstance(raw.get("email"), str) else None,
+            email_verified=(
+                raw.get("email_verified") if isinstance(raw.get("email_verified"), bool) else None
+            ),
             name=(
                 raw.get("name") or raw.get("login")
                 if isinstance(raw.get("name") or raw.get("login"), str)

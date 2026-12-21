@@ -1,0 +1,166 @@
+"""Regression tests for SEC-04 (reverb middleware rejection) and SEC-10 (Reverb bounds)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from karu import Options, Routes
+from karu.auth import Authenticate, via
+from karu.config import read_testing_env
+from karu.crypt import generate_key
+from karu.rate import Throttle
+from karu.reverb import ChannelHub, serve
+from karu.routing import Router
+from karu.session import EncryptCookies, MemorySessionStore, StartSession
+from karu.testing import TestClient
+from karu.testing.websocket import WebSocketClosed
+from karu.web import Request, Response, WebSocket
+from karu.web import json as json_response
+
+
+@dataclass
+class _User:
+    id: int
+    name: str
+
+    def auth_id(self) -> int:
+        return self.id
+
+    def auth_email(self) -> str:
+        return f"u{self.id}@example.com"
+
+    def auth_password(self) -> str:
+        return ""
+
+    def remember_token_value(self) -> str | None:
+        return None
+
+
+class _Users:
+    def __init__(self) -> None:
+        self._users = {1: _User(1, "Ada")}
+
+    async def find_by_id(self, user_id: Any) -> _User | None:
+        try:
+            return self._users.get(int(user_id))
+        except (TypeError, ValueError):
+            return None
+
+    async def find_by_email(self, email: str) -> _User | None:
+        del email
+        return None
+
+    async def find_by_remember_token(self, user_id: Any, token: str) -> _User | None:
+        del user_id, token
+        return None
+
+    async def update_password(self, user: _User, hashed_password: str) -> None:
+        del user, hashed_password
+
+    async def update_remember_token(self, user: _User, token: str | None) -> None:
+        del user, token
+
+
+# ---------------------------------------------------------------------------
+# SEC-04: reverb.serve() enforces middleware rejections before ws.accept()
+# ---------------------------------------------------------------------------
+
+
+async def test_sec04_reverb_serve_enforces_authenticate_viaguard_and_throttle() -> None:
+    store = MemorySessionStore()
+
+    async def login(r: Request) -> Response:
+        r.session.user_id = 1
+        return json_response({"ok": True})
+
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await serve(ws)
+
+    def bare(router: Router) -> None:
+        def group(g: Router) -> None:
+            g.get("/login", login)
+            g.middleware(Authenticate(redirect_to="/login")).websocket("/ws/auth", ws_endpoint)
+            g.middleware(via(lambda _r: None)).websocket("/ws/guard", ws_endpoint)
+            g.middleware(Throttle(1, 60)).websocket("/ws/throttled", ws_endpoint)
+            g.websocket("/ws/guest-ok", ws_endpoint)
+
+        router.middleware(EncryptCookies(), StartSession(store)).group(group)
+
+    opts = Options(
+        env=read_testing_env({"APP_KEY": generate_key()}),
+        routes=Routes(bare=bare),
+        users=_Users(),
+    )
+    async with TestClient(opts, base_url="https://localhost") as client:
+        # Guest rejected by Authenticate() (302 redirect -> closed 1008 before accept).
+        with pytest.raises(WebSocketClosed) as exc_auth:
+            async with client.websocket("/ws/auth"):
+                pass
+        assert exc_auth.value.code == 1008
+
+        # Guest rejected by via(...) (401 HttpError -> closed 1008 before accept).
+        with pytest.raises(WebSocketClosed) as exc_guard:
+            async with client.websocket("/ws/guard"):
+                pass
+        assert exc_guard.value.code == 1008
+
+        # Guest-tolerant route (only EncryptCookies + StartSession) still succeeds!
+        async with client.websocket("/ws/guest-ok") as ws_guest:
+            assert ws_guest.accepted is True
+            hello = await ws_guest.receive_json()
+            assert hello["event"] == "karu:connection_established"
+
+        # Throttle allows 1st connection and rejects 2nd with 1008 before accept.
+        async with client.websocket("/ws/throttled") as ws_t1:
+            assert ws_t1.accepted is True
+            await ws_t1.receive_json()
+        with pytest.raises(WebSocketClosed) as exc_throttle:
+            async with client.websocket("/ws/throttled"):
+                pass
+        assert exc_throttle.value.code == 1008
+
+        # After logging in, Authenticate() allows the WebSocket handshake!
+        (await client.get("/login")).assert_ok()
+        async with client.websocket("/ws/auth") as ws_authed:
+            assert ws_authed.accepted is True
+            hello = await ws_authed.receive_json()
+            assert hello["event"] == "karu:connection_established"
+
+
+# ---------------------------------------------------------------------------
+# SEC-10: Reverb max_frame_bytes and max_channels_per_connection bounds
+# ---------------------------------------------------------------------------
+
+
+async def test_sec10_reverb_frame_size_and_channel_subscription_bounds() -> None:
+    hub = ChannelHub(max_channels_per_connection=2)
+
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await serve(ws, hub=hub, max_frame_bytes=128)
+
+    def bare(router: Router) -> None:
+        router.websocket("/ws", ws_endpoint)
+
+    async with TestClient(Options(routes=Routes(bare=bare))) as client:
+        # Channel subscription cap: 2 allowed, 3rd emits karu:error with code 4009.
+        async with client.websocket("/ws") as ws:
+            await ws.receive_json()  # connection_established
+            for ch in ("ch-1", "ch-2"):
+                await ws.send_json({"event": "karu:subscribe", "data": {"channel": ch}})
+                reply = await ws.receive_json()
+                assert reply["event"] == "karu_internal:subscription_succeeded"
+            await ws.send_json({"event": "karu:subscribe", "data": {"channel": "ch-3"}})
+            err = await ws.receive_json()
+            assert err["event"] == "karu:error"
+            assert err["data"]["code"] == 4009
+
+        # Oversized frame closes socket with 1009 (Message Too Big).
+        async with client.websocket("/ws") as ws_big:
+            await ws_big.receive_json()  # connection_established
+            await ws_big.send_text("x" * 200)
+            with pytest.raises(WebSocketClosed) as exc_big:
+                await ws_big.receive_text()
+            assert exc_big.value.code == 1009

@@ -64,7 +64,7 @@ class ServerConfig:
     port: int = 8000
     body_timeout: float = 60.0
     shutdown_timeout: float = 30.0
-    trusted_proxies: tuple[str, ...] = ("*",)
+    trusted_proxies: tuple[str, ...] = ()
     max_body_bytes: int = 10 * 1024 * 1024
     max_upload_bytes: int = 50 * 1024 * 1024
     workers: int = 1

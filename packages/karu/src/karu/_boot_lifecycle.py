@@ -31,13 +31,17 @@ def warn_wildcard_proxies(app: Any) -> None:
     if (
         proxies is not None
         and proxies.trust_all
-        and str(app.config.app.env).strip().lower() == "production"
+        and str(app.config.app.env).strip().lower() in ("production", "prod")
     ):
-        _logger.warning(
+        msg = (
             "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
             "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
             "X-Forwarded-For spoofing."
         )
+        _logger.warning(msg)
+        app_logger = getattr(app, "logger", None)
+        if app_logger is not None and callable(getattr(app_logger, "warning", None)):
+            app_logger.warning("security.trusted_proxies_wildcard", detail=msg)
 
 
 async def start_app(app: Any, *, hooks: bool = True) -> None:

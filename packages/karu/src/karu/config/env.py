@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import os
 import re
+import secrets
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -218,15 +220,12 @@ def read_testing_env(
     values = dict(_DEFAULT_TESTING_ENV)
     if overrides:
         values.update(overrides)
-        # An explicit APP_ENV wins over the testing APP_DEBUG default (production => not debug).
-        if "APP_ENV" in overrides and "APP_DEBUG" not in overrides:
-            values["APP_DEBUG"] = (
-                "false"
-                if overrides["APP_ENV"].strip().lower()
-                in (
-                    "production",
-                    "prod",
-                )
-                else values["APP_DEBUG"]
+        # An explicit APP_ENV wins over testing defaults (production => not debug, unique key).
+        is_prod = overrides.get("APP_ENV", "").strip().lower() in ("production", "prod")
+        if "APP_ENV" in overrides and "APP_DEBUG" not in overrides and is_prod:
+            values["APP_DEBUG"] = "false"
+        if is_prod and "APP_KEY" not in overrides:
+            values["APP_KEY"] = "base64:" + base64.b64encode(secrets.token_bytes(32)).decode(
+                "ascii"
             )
     return Env(values, root=root)

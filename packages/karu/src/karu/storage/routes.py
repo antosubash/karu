@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import datetime
 from email.utils import formatdate
 from pathlib import PurePosixPath
@@ -120,10 +121,27 @@ def _verify_request(
     raw_query: bytes,
     *,
     content_type: str | None = None,
+    url_prefix: str | None = None,
 ) -> Any:
     verifier = getattr(disk, "verify_signed_request", None)
     if not callable(verifier):
         raise StorageForbiddenError("Disk does not support signed route verification.")
+    if url_prefix is not None:
+        try:
+            sig = inspect.signature(verifier)
+        except (TypeError, ValueError):
+            sig = None
+        if sig is not None and (
+            "url_prefix" in sig.parameters
+            or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        ):
+            return verifier(
+                method,
+                norm_path,
+                raw_query,
+                content_type=content_type,
+                url_prefix=url_prefix,
+            )
     return verifier(method, norm_path, raw_query, content_type=content_type)
 
 
@@ -194,7 +212,9 @@ def mount_storage_routes(
             has_query_sig = b"signature" in request.raw_query.lower()
             if not is_public or has_query_sig:
                 sig_method = "GET" if request.method == "HEAD" else request.method
-                verified = _verify_request(active_disk, sig_method, norm, request.raw_query)
+                verified = _verify_request(
+                    active_disk, sig_method, norm, request.raw_query, url_prefix=route_prefix
+                )
                 signed_filename = verified.filename
             return await disk_file(
                 active_disk,
@@ -211,7 +231,14 @@ def mount_storage_routes(
             active_disk = _resolve_disk(request)
             norm = normalize_storage_path(request.path_value("path"))
             req_ct = request.headers.get("content-type")
-            _verify_request(active_disk, "PUT", norm, request.raw_query, content_type=req_ct)
+            _verify_request(
+                active_disk,
+                "PUT",
+                norm,
+                request.raw_query,
+                content_type=req_ct,
+                url_prefix=route_prefix,
+            )
             cl_header = request.headers.get("content-length")
             if cl_header is not None:
                 try:

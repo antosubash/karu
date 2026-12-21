@@ -294,7 +294,8 @@ class SessionGuard[U]:
     async def update_password(
         self, u: U, new_password: str, *, hasher: Hasher | None = None
     ) -> None:
-        """Hash new_password and persist it via the configured Users provider."""
+        """Hash new_password, persist it, and rotate remember_token via the Users provider."""
         h = hasher if hasher is not None else self._get_hasher()
         hashed = await h.make(new_password)
         await self._users.update_password(u, hashed)
+        await self._users.update_remember_token(u, secrets.token_urlsafe(32))

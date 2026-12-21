@@ -23,10 +23,15 @@ from karu.reverb.connection import (
     resolve_connections,
 )
 
-__all__ = ["ChannelHub"]
+__all__ = ["DEFAULT_MAX_CHANNELS_PER_CONNECTION", "ChannelHub", "MaxChannelsExceededError"]
 
+DEFAULT_MAX_CHANNELS_PER_CONNECTION = 100
 _MEMBER_ADDED = "karu_internal:member_added"
 _MEMBER_REMOVED = "karu_internal:member_removed"
+
+
+class MaxChannelsExceededError(ValueError):
+    """Raised when a connection attempts to exceed its channel subscription limit."""
 
 
 class ChannelHub:
@@ -41,10 +46,18 @@ class ChannelHub:
     Both are attached by the broadcast driver; ``None`` keeps everything in this process.
     """
 
-    def __init__(self, *, outbox_size: int = DEFAULT_OUTBOX_SIZE) -> None:
+    def __init__(
+        self,
+        *,
+        outbox_size: int = DEFAULT_OUTBOX_SIZE,
+        max_channels_per_connection: int = DEFAULT_MAX_CHANNELS_PER_CONNECTION,
+    ) -> None:
         if int(outbox_size) < 1:
             raise ValueError("ChannelHub outbox_size must be >= 1.")
+        if int(max_channels_per_connection) < 1:
+            raise ValueError("ChannelHub max_channels_per_connection must be >= 1.")
         self.outbox_size = int(outbox_size)
+        self.max_channels_per_connection = int(max_channels_per_connection)
         self._authorizers: list[tuple[str, re.Pattern[str], ChannelAuthFn]] = []
         self._channels: dict[str, dict[str, Connection]] = {}
         self._by_ws: dict[int, Connection] = {}
@@ -115,6 +128,10 @@ class ChannelHub:
     def subscribe(self, channel: str, ws: Any, *, member: ChannelMember | None = None) -> None:
         """Subscribe ``ws`` to ``channel``, optionally recording presence ``member`` metadata."""
         conn = self.connect(ws) if not isinstance(ws, Connection) else ws
+        if channel not in conn.channels and len(conn.channels) >= self.max_channels_per_connection:
+            raise MaxChannelsExceededError(
+                f"Max channel subscriptions ({self.max_channels_per_connection}) exceeded."
+            )
         previous = conn.channels.get(channel)
         if previous is not None and member is not None and previous.id == member.id:
             conn.channels[channel] = member  # re-subscribe: refresh info, no new presence entry

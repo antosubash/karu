@@ -247,6 +247,7 @@ def default_commands() -> tuple[Command, ...]:
         QueueRetryCommand,
         QueueWorkCommand,
     )
+    from karu.reverb.commands import ReverbStartCommand
     from karu.scaffold.make import make_commands
     from karu.schedule.commands import (
         ScheduleListCommand,
@@ -259,6 +260,7 @@ def default_commands() -> tuple[Command, ...]:
         *standalone_commands(),
         RouteListCommand(),
         ServeCommand(),
+        ReverbStartCommand(),
         VendorPublishCommand(),
         EventListCommand(),
         QueueWorkCommand(),

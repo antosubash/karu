@@ -153,6 +153,7 @@ class App(
             proxies=proxies,
             errors=self._errors,
             health_path=opts.routes.health,
+            ready_path=opts.routes.ready,
             api_prefix=opts.routes.api_prefix,
             lifespan_startup=self._serve_startup,
             lifespan_shutdown=self._shutdown,

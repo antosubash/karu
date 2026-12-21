@@ -28,6 +28,7 @@ from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web._handler_guard import check_unawaited, guard_handler
+from karu.web._readiness import build_readiness_response
 from karu.web.asgi import (
     ensure_security_headers,
     handle_lifespan,
@@ -64,6 +65,7 @@ class Kernel:
         proxies: Proxies | None = None,
         errors: Errors | None = None,
         health_path: str | None = "/up",
+        ready_path: str | None = None,
         api_prefix: str | None = "/api",
         lifespan_startup: Callable[[], Awaitable[None]] | None = None,
         lifespan_shutdown: Callable[[], Awaitable[None]] | None = None,
@@ -78,6 +80,7 @@ class Kernel:
             self._proxies = parse_proxies("*")
         self._errors = errors
         self._health_path = normalize_uri(health_path) if health_path else None
+        self._ready_path = normalize_uri(ready_path) if ready_path else None
         self._api_prefix = api_prefix
         self._lifespan_startup, self._lifespan_shutdown = lifespan_startup, lifespan_shutdown
 
@@ -210,6 +213,10 @@ class Kernel:
             and path == self._health_path
         ):
             await send_buffered(send, text("ok", status=200), head_request=(method == "HEAD"))
+            return
+        if self._ready_path is not None and method in ("GET", "HEAD") and path == self._ready_path:
+            ready_resp = await build_readiness_response(self._app)
+            await send_buffered(send, ready_resp, head_request=(method == "HEAD"))
             return
 
         started = time.perf_counter()

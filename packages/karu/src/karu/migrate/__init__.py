@@ -7,7 +7,13 @@ from karu.migrate.commands import (
     MigrateStatusCommand,
     SchemaDumpCommand,
 )
-from karu.migrate.migration import Migration, MigrationStatus, MigrationUp, Migrator
+from karu.migrate.migration import (
+    Migration,
+    MigrationLockError,
+    MigrationStatus,
+    MigrationUp,
+    Migrator,
+)
 
 __all__ = [
     "MakeMigrationCommand",
@@ -15,6 +21,7 @@ __all__ = [
     "MigrateFreshCommand",
     "MigrateStatusCommand",
     "Migration",
+    "MigrationLockError",
     "MigrationStatus",
     "MigrationUp",
     "Migrator",

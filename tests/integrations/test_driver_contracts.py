@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import importlib.util
+import logging
 import uuid
 from pathlib import Path
+
+import pytest
 
 from karu._internal.json import SecretStr
 from karu.cache.database import DatabaseStore, create_cache_tables
 from karu.cache.file_store import FileStore
 from karu.cache.stores_local import MemoryStore
-from karu.config import DatabaseConfig
+from karu.config import DatabaseConfig, HashingConfig
 from karu.db import DB, open_db
+from karu.hash.hasher import Hasher
+from karu.mail.transports import LogTransport, MemoryTransport
 from karu.queue.database import DatabaseDriver, create_queue_tables
 from karu.queue.drivers_local import MemoryDriver
 from karu.schema.runner import Schema
@@ -20,6 +26,8 @@ from karu.testing import require_redis
 from karu.testing.contracts import (
     contract_cache_lock,
     contract_cache_store,
+    contract_hasher,
+    contract_mail_transport,
     contract_queue_driver,
     contract_session_store,
 )
@@ -130,3 +138,41 @@ async def test_queue_contract_redis() -> None:
         await contract_queue_driver(RedisDriver(client, prefix=prefix))
     finally:
         await client.aclose()
+
+
+# --- Mail transport contracts ---
+
+
+async def test_mail_contract_memory() -> None:
+    transport = MemoryTransport()
+    await contract_mail_transport(transport, inspect_sent=lambda: transport.messages)
+
+
+async def test_mail_contract_log(caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger("karu.mail.contract_test")
+    transport = LogTransport(logger=logger)
+    with caplog.at_level(logging.INFO, logger="karu.mail.contract_test"):
+        await contract_mail_transport(transport)
+    assert any("Contract Plain" in rec.message for rec in caplog.records)
+    assert any("Contract Rich" in rec.message for rec in caplog.records)
+
+
+# --- Password hasher contracts ---
+
+
+async def test_hasher_contract_argon2id() -> None:
+    hasher = Hasher(HashingConfig(driver="argon2id", time_cost=1, memory_cost=8192, parallelism=1))
+    try:
+        await contract_hasher(hasher)
+    finally:
+        hasher.close()
+
+
+async def test_hasher_contract_bcrypt() -> None:
+    if importlib.util.find_spec("bcrypt") is None:
+        pytest.skip("optional bcrypt extra not installed")
+    hasher = Hasher(HashingConfig(driver="bcrypt", bcrypt_rounds=4))
+    try:
+        await contract_hasher(hasher)
+    finally:
+        hasher.close()

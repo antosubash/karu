@@ -140,6 +140,7 @@ Reusable backend-agnostic contract suites verify driver and fake parity across S
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`.
 - Storage: `contract_disk_operations`.
 - Cache, session & queue drivers: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_queue_driver`.
+- Mail & hashing drivers: `contract_mail_transport`, `contract_hasher`.
 - Broadcasting: `contract_broadcast_driver(driver, hub, delivers=True)` — fan-out, `except_socket`, multi-channel and ordering for `local`/`redis` (and custom) drivers; `delivers=False` for `log`/`null`.
 - Presence: `contract_broadcast_presence([hub_a, hub_b])` — rosters agree on every node, `member_added`/`member_removed` cross nodes once, several sockets of one user are one member (pass `[hub]` for the per-process `local` driver; start redis listeners first with `await app.broadcaster.start()`).
 - History: `contract_broadcast_history(driver, hub, size=N)` — gap-free `seq`, `since_seq` replay without duplicates, `resume_failed` once history is trimmed (needs `BROADCAST_HISTORY=N` / `LocalDriver(hub, history=N)`).

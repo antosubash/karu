@@ -32,7 +32,12 @@ class MigrateCommand:
         if c.app is None:
             c.error("migrate requires an application instance.")
             return 1
-        ran = await c.app.migrator().run()
+        lock = (
+            None
+            if c.app.db.dialect.name == "postgres" and c.app.config.cache.driver == "memory"
+            else c.app.cache
+        )
+        ran = await c.app.migrator().run(lock=lock)
         if not ran:
             c.info("Nothing to migrate.")
             return 0
@@ -57,7 +62,12 @@ class MigrateFreshCommand:
             c.force = True
         if not c.confirm_to_proceed("Drop all tables and re-run all migrations?"):
             return 1
-        ran = await c.app.migrator().fresh()
+        lock = (
+            None
+            if c.app.db.dialect.name == "postgres" and c.app.config.cache.driver == "memory"
+            else c.app.cache
+        )
+        ran = await c.app.migrator().fresh(lock=lock)
         if not ran:
             c.info("Database refreshed (no migrations registered).")
             return 0

@@ -11,9 +11,15 @@ const SIGNAL_CODES: Readonly<Record<string, number>> = {
   SIGTERM: 15,
 };
 
+// Placeholder for asset URLs in dev; replaced with the dev server's real origin once it
+// listens, so `vite --port 8123` needs no other edit (like laravel-vite-plugin).
+const DEV_ORIGIN_PLACEHOLDER = "__karu_vite_dev_origin__";
+
 function karuHotFilePlugin(): Plugin {
   const hotPath = path.resolve(process.cwd(), "public/hot");
   let cleanupRegistered = false;
+  let userOrigin: string | undefined;
+  let devOrigin = "";
 
   const removeHotFile = () => {
     try {
@@ -26,6 +32,16 @@ function karuHotFilePlugin(): Plugin {
   return {
     name: "karu-hot-file",
     apply: "serve",
+    config(userConfig) {
+      userOrigin = userConfig.server?.origin;
+      return { server: { origin: userOrigin ?? DEV_ORIGIN_PLACEHOLDER } };
+    },
+    transform(code) {
+      if (devOrigin && code.includes(DEV_ORIGIN_PLACEHOLDER)) {
+        return code.replaceAll(DEV_ORIGIN_PLACEHOLDER, devOrigin);
+      }
+      return undefined;
+    },
     configureServer(server) {
       server.httpServer?.once("listening", () => {
         const address = server.httpServer?.address();
@@ -39,10 +55,11 @@ function karuHotFilePlugin(): Plugin {
             : "127.0.0.1";
         const port = address && typeof address === "object" ? address.port : 5173;
         const protocol = server.config.server.https ? "https" : "http";
-        const rawOrigin = server.config.server.origin || `${protocol}://${host}:${port}`;
-        const origin = rawOrigin.replace(/\/+$/, "");
+        devOrigin = (userOrigin || `${protocol}://${host}:${port}`).replace(/\/+$/, "");
+        // Karu joins @vite/client and entrypoints onto this URL, so include the dev base.
+        const base = server.config.base.startsWith("/") ? server.config.base : "/";
         fs.mkdirSync(path.dirname(hotPath), { recursive: true });
-        fs.writeFileSync(hotPath, `${origin}\n`, "utf-8");
+        fs.writeFileSync(hotPath, `${devOrigin}${base}\n`, "utf-8");
       });
 
       server.httpServer?.once("close", removeHotFile);
@@ -79,6 +96,5 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
-    origin: "http://127.0.0.1:5173",
   },
 });

@@ -7,6 +7,7 @@ import contextlib
 import contextvars
 import functools
 import inspect
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -28,11 +29,13 @@ __all__ = [
     "after_success",
     "backoff_delay",
     "contain_worker_crash",
+    "elapsed_ms",
     "execute_job_body",
     "fail_job",
     "handle_deserialize_error",
     "log_job_event",
     "run_middleware",
+    "settle_cancelled_batch",
 ]
 
 
@@ -65,6 +68,11 @@ def log_job_event(
             max_tries=envelope.max_tries,
             **fields,
         )
+
+
+def elapsed_ms(t0: float) -> float:
+    """Milliseconds since ``time.perf_counter()`` value ``t0``, rounded for logs."""
+    return round((time.perf_counter() - t0) * 1000.0, 2)
 
 
 def backoff_delay(envelope: JobEnvelope) -> float:
@@ -126,6 +134,23 @@ async def advance_chain(manager: Any, envelope: JobEnvelope, *, connection: str 
         if acquired_env is not None:
             await manager.release_unique_lock(acquired_env)
         raise
+
+
+async def settle_cancelled_batch(
+    manager: Any, envelope: JobEnvelope, driver: Any, receipt_id: str | None,
+    connection: str, tracker: Any,
+) -> bool:  # fmt: skip
+    """Ack (without running) a job whose batch was cancelled; True when it was settled."""
+    if envelope.batch_id is None:
+        return False
+    batch = await manager.batches.find(envelope.batch_id)
+    if batch is None or not batch.cancelled():
+        return False
+    if driver is not None and receipt_id is not None:
+        await driver.ack(receipt_id)
+    tracker.settled = True
+    await after_success(manager, envelope, connection=connection, advance=False)
+    return True
 
 
 async def fail_job(

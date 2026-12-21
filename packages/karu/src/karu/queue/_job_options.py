@@ -45,6 +45,8 @@ _NORMALIZERS: dict[str, Any] = {
 def apply_class_options(obj: type[Any], explicit: dict[str, Any], middleware: Any) -> None:
     """One precedence rule for every option: explicit argument > class attribute > default."""
     for key, default in _DEFAULTS.items():
+        if inspect.isdatadescriptor(inspect.getattr_static(obj, key, None)):
+            continue  # per-instance slot/property (e.g. a slots dataclass field): read at dispatch
         value = explicit[key]
         if value is _UNSET:
             value = getattr(obj, key, default)

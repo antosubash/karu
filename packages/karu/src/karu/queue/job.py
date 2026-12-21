@@ -110,7 +110,7 @@ def job(
     class attribute; an omitted argument keeps the class attribute, else the default. A
     ``def middleware(self)`` method is honoured and runs after decorator ``middleware=``.
     """
-    explicit = {
+    explicit: dict[str, Any] = {
         "queue": queue,
         "tries": tries,
         "backoff": backoff,

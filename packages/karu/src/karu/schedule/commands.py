@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import math
+from typing import Any
+
+from rich.text import Text
 
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
@@ -35,11 +38,29 @@ async def _wait_or_stop(stop_event: asyncio.Event, delay: float) -> bool:
         return False
 
 
+def _print_report(c: ConsoleContext, report: Any) -> None:
+    """Laravel-style per-task lines: ``Running [name] ... DONE 12ms`` / ``FAIL`` / skipped."""
+    for o in report.outcomes:
+        if o.status == "skipped":
+            line = Text.assemble(("SKIP", "yellow"), f" Skipping [{o.name}]: {o.reason}.")
+        elif o.status == "done":
+            line = Text.assemble(
+                ("INFO", "green"), f" Running [{o.name}] ... ", ("DONE", "green"),
+                f" {o.duration_ms:.0f}ms",
+            )  # fmt: skip
+        else:
+            line = Text.assemble(
+                ("ERROR", "red"), f" Running [{o.name}] ... ", ("FAIL", "red"),
+                f" {o.duration_ms:.0f}ms ({type(o.error).__name__}: {o.error})",
+            )  # fmt: skip
+        c.console.print(line, soft_wrap=True)
+
+
 class ScheduleRunCommand:
     """Evaluate and execute all currently due scheduled tasks once."""
 
     name = "schedule:run"
-    description = "Run all due scheduled tasks once."
+    description = "Run all due scheduled tasks once (exits 1 if any task failed)."
     usage = "schedule:run"
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -47,14 +68,17 @@ class ScheduleRunCommand:
             c.error("schedule:run requires an application instance.")
             return 1
         try:
-            ran = await c.app.schedule.run_due(c.app)
+            report = await c.app.schedule.run_due_report(c.app)
         except RuntimeError as exc:
             c.error(str(exc))
             return 1
-        if not ran:
+        if not report.outcomes:
             c.info("No scheduled commands are ready to run.")
             return 0
-        c.info(f"Ran {len(ran)} scheduled task(s): {', '.join(ran)}")
+        _print_report(c, report)
+        if report.failed:
+            c.error(f"{len(report.failed)} scheduled task(s) failed.")
+            return 1
         return 0
 
 
@@ -63,7 +87,7 @@ class ScheduleWorkCommand:
 
     name = "schedule:work"
     description = "Run the scheduler loop until stopped."
-    usage = "schedule:work [--interval=<sec>]"
+    usage = "schedule:work [--interval=<sec>] [--quiet]"
     with_ticks = True
     tick_process = "schedule"
 
@@ -84,6 +108,7 @@ class ScheduleWorkCommand:
                 return 1
             interval = parsed
 
+        quiet = bool(c.options.get("quiet")) or has_flag(c.args, "--quiet")
         stop_event: asyncio.Event = c.app.stop_event
         c.info("Running scheduled tasks. Press Ctrl+C (or send SIGTERM) to stop.")
         with stop_on_signals(stop_event):
@@ -94,10 +119,12 @@ class ScheduleWorkCommand:
                 if await _wait_or_stop(stop_event, delay):
                     break
                 try:
-                    await c.app.schedule.run_due(c.app)
+                    report = await c.app.schedule.run_due_report(c.app)
                 except RuntimeError as exc:
                     c.error(str(exc))
                     return 1
+                if not quiet:
+                    _print_report(c, report)
         c.info("Scheduler stopped.")
         return 0
 
@@ -122,9 +149,10 @@ class ScheduleListCommand:
                     task.expr,
                     task.display_name(),
                     task.next_due(now).isoformat(),
-                    "no-overlap" if task.prevents_overlap else "-",
+                    ",".join(task.guard_labels) or "-",
                     task.description_text or "-",
                     task.filter_labels,
+                    str(task.tz),
                 )
                 for task in tasks
             ]
@@ -140,14 +168,17 @@ class ScheduleListCommand:
                     "overlap": overlap,
                     "description": desc,
                     "filters": list(filters),
+                    "without_overlapping": "no-overlap" in overlap,
+                    "on_one_server": "one-server" in overlap,
+                    "timezone": tz,
                 }
-                for expr, name, next_due, overlap, desc, filters in records
+                for expr, name, next_due, overlap, desc, filters, tz in records
             ]
             c.echo_raw(encode_json_str(items))
             return 0
         rows = [
             (expr, name, next_due, overlap, ",".join(filters) if filters else "—", desc)
-            for expr, name, next_due, overlap, desc, filters in records
+            for expr, name, next_due, overlap, desc, filters, _tz in records
         ]
         c.table(
             ("Cron", "Name", "Next Due", "Overlap", "Filters", "Description"),

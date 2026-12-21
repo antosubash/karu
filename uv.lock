@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -882,7 +882,7 @@ wheels = [
 
 [[package]]
 name = "karu"
-version = "0.0.1"
+version = "0.0.2"
 source = { editable = "packages/karu" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -986,7 +986,7 @@ provides-extras = ["db", "postgres", "sqlite", "mysql", "redis", "storage", "mai
 
 [[package]]
 name = "karu-starter"
-version = "0.0.1"
+version = "0.0.2"
 source = { virtual = "starter" }
 dependencies = [
     { name = "karu", extra = ["sqlite"] },
@@ -997,7 +997,7 @@ requires-dist = [{ name = "karu", extras = ["sqlite"], editable = "packages/karu
 
 [[package]]
 name = "karu-workspace"
-version = "0.0.1"
+version = "0.0.2"
 source = { virtual = "." }
 
 [package.dev-dependencies]

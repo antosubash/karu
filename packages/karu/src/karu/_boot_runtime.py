@@ -174,7 +174,7 @@ def _build_phase4(app: Any, attr: str) -> Any:
 
 
 class Phase4AppMixin:
-    """Lazy Phase 4 runtime properties mixed into App to keep app.py under 300 lines."""
+    """Lazy Phase 4 runtime properties mixed into App to keep app.py focused and concise."""
 
     @property
     def session_guard(self) -> Any:

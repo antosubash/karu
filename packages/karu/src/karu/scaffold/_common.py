@@ -1,26 +1,61 @@
-"""Shared template snippets for pure-Python Karu scaffolds."""
+"""Shared template snippets for Karu scaffolds (pyproject, .env, migrations registry)."""
 
 from __future__ import annotations
 
-__all__ = ["python_pyproject_toml"]
+__all__ = [
+    "DB_CHOICES",
+    "MIGRATIONS_INIT",
+    "env_file_content",
+    "karu_extras",
+    "render_pyproject",
+]
+
+DB_CHOICES = ("sqlite", "postgres")
+
+_DEV_DEPENDENCIES = (
+    "karu[testing]",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "ty>=0.0.29",
+)
+
+MIGRATIONS_INIT = (
+    '"""Database migrations, applied in order by `python main.py migrate`.\n\n'
+    "`python main.py make:migration <name>` adds new migrations to this tuple.\n"
+    '"""\n\n'
+    "from __future__ import annotations\n\n"
+    "from karu.migrate import Migration\n\n"
+    "MIGRATIONS: tuple[Migration, ...] = ()\n\n"
+    '__all__ = ["MIGRATIONS"]\n'
+)
 
 
-def python_pyproject_toml(description: str) -> str:
-    """Render the shared pyproject.toml for pure-Python app scaffolds."""
+def karu_extras(db: str, *, redis: bool) -> tuple[str, ...]:
+    """The ``karu[...]`` extras for the selected database driver and services."""
+    if db not in DB_CHOICES:
+        raise ValueError(f"Unsupported --db {db!r}; choose one of: {', '.join(DB_CHOICES)}.")
+    return (db, "redis") if redis else (db,)
+
+
+def render_pyproject(description: str, *, extras: tuple[str, ...], sources: str) -> str:
+    """Render a standalone ``pyproject.toml`` (deps, uv source, pytest/ruff/ty config)."""
+    dev = ", ".join(f'"{dep}"' for dep in _DEV_DEPENDENCIES)
     return (
         "[project]\n"
         'name = "{{app_slug}}"\n'
         'version = "0.1.0"\n'
         f'description = "{description}"\n'
         'requires-python = ">=3.12"\n'
-        'dependencies = ["karu[sqlite]"]\n'
+        f'dependencies = ["karu[{",".join(extras)}]"]\n'
         "\n"
         "[dependency-groups]\n"
-        'dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]\n'
+        f"dev = [{dev}]\n"
         "\n"
         "[tool.uv]\n"
         "package = false\n"
         "\n"
+        f"{sources}"
         "[tool.pytest.ini_options]\n"
         'asyncio_mode = "auto"\n'
         'asyncio_default_fixture_loop_scope = "function"\n'
@@ -31,6 +66,34 @@ def python_pyproject_toml(description: str) -> str:
         "line-length = 100\n"
         'target-version = "py312"\n'
         "\n"
+        "[tool.ruff.lint]\n"
+        'select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]\n'
+        "\n"
+        "[tool.ruff.lint.per-file-ignores]\n"
+        '"tests/**/*.py" = ["S101", "S105", "S106"]\n'
+        "\n"
         "[tool.ruff.lint.isort]\n"
         'known-first-party = ["app"]\n'
+        "\n"
+        "# Resolve `app` / `tests` from this project, even inside another workspace.\n"
+        "[tool.ty.environment]\n"
+        'root = ["."]\n'
     )
+
+
+def env_file_content(app_name: str, key: str, *, db: str, redis: bool) -> str:
+    """The generated (secret) ``.env``: local defaults plus the selected services."""
+    slug = app_name.lower().replace("-", "_")
+    lines = [
+        f"APP_NAME={app_name}",
+        "APP_ENV=local",
+        "APP_DEBUG=true",
+        "APP_URL=http://localhost:8000",
+        f"APP_KEY={key}",
+        "SESSION_SECURE_COOKIE=false",
+    ]
+    if db == "postgres":
+        lines.append(f"DB_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/{slug}")
+    if redis:
+        lines.append("REDIS_URL=redis://127.0.0.1:6379/0")
+    return "\n".join(lines) + "\n"

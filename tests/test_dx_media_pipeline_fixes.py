@@ -418,9 +418,9 @@ def test_media007_docs_and_scaffold_readme_order(tmp_path: Path) -> None:
     assert starter_readme.index("main.py migrate") < starter_readme.index("main.py serve")
 
     target = scaffold_app("media_check", dest_dir=tmp_path, api=True)
-    assert '__all__ = ["create_options"]' in (target / "app" / "bootstrap.py").read_text(
-        encoding="utf-8"
-    )
+    assert '__all__ = ["APP_ROOT", "create_options"]' in (
+        target / "app" / "bootstrap.py"
+    ).read_text(encoding="utf-8")
     assert '__all__ = ["register_api"]' in (target / "app" / "routes.py").read_text(
         encoding="utf-8"
     )

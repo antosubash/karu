@@ -249,7 +249,7 @@ def test_starter_template_routes_include_inertia_middleware() -> None:
     )
     text = routes_path.read_text(encoding="utf-8")
     assert "from karu.inertia import InertiaMiddleware" in text
-    assert "InertiaMiddleware()" in text
+    assert "InertiaMiddleware(" in text
 
 
 async def test_location_and_middleware_redirects_vary_on_x_inertia(tmp_path: Path) -> None:

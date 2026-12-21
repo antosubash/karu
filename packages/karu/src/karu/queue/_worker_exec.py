@@ -20,7 +20,7 @@ from karu.queue.contracts import (
     JobProcessed,
     now_ts,
 )
-from karu.queue.job import FunctionJob
+from karu.queue.job import FunctionJob, job_middleware_of
 
 __all__ = [
     "SettleTracker",
@@ -169,8 +169,7 @@ async def fail_job(
 async def execute_job_body(
     job_obj: Any, envelope: JobEnvelope, *, executor: ThreadPoolExecutor | None = None
 ) -> Any:
-    raw_mw = getattr(job_obj, "middleware", ())
-    middleware = tuple(raw_mw) if isinstance(raw_mw, (list, tuple)) else ()
+    middleware = job_middleware_of(job_obj)
 
     async def _invoke() -> Any:
         if isinstance(job_obj, FunctionJob) and not inspect.iscoroutinefunction(job_obj.fn):

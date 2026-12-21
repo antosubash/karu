@@ -10,7 +10,6 @@ from typing import Any, overload
 
 from karu._internal.errors import ScopeError, UnauthorizedError
 from karu._internal.scope import current_unit
-from karu.auth.contracts import Authenticatable
 from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response
@@ -68,11 +67,25 @@ def check() -> bool:
 
 
 def id() -> int | str | None:
-    """Return the authenticated user's auth_id() from the active UnitScope, or None."""
+    """Return the bound user's ``auth_id()`` (else its ``id`` attribute), or None for guests.
+
+    Any principal works (a ``via()`` token owner, a ``set_current_user()`` guest), not only full
+    ``Authenticatable`` users. A bound principal with neither raises ``TypeError`` rather than
+    returning None, so per-user keys (rate limits, caches) never collapse into one bucket.
+    """
     current = user()
-    if isinstance(current, Authenticatable):
-        return current.auth_id()
-    return None
+    if current is None:
+        return None
+    getter = getattr(current, "auth_id", None)
+    if callable(getter):
+        return getter()
+    ident = getattr(current, "id", None)
+    if isinstance(ident, int | str) and not isinstance(ident, bool):
+        return ident
+    raise TypeError(
+        f"auth.id(): the bound user {type(current).__name__} has no auth_id() method or "
+        "int/str `id` attribute; add `def auth_id(self) -> int | str`."
+    )
 
 
 def via_remember() -> bool:

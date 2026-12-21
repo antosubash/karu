@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from karu._internal.errors import ForbiddenError, NotFoundError
+from karu._internal.pending_auth import PendingAuthorization, PendingCheck
 from karu.auth.via import user as current_user
 
 __all__ = [
@@ -120,8 +121,7 @@ async def check_ability(ability: Ability[Any], *args: Any, user: Any = _UNSET) -
     return _normalize_decision(result, ability.name)
 
 
-async def authorize(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> None:
-    """Authorize ability or raise ForbiddenError / NotFoundError matching decision.status."""
+async def _authorize(ability: Ability[Any], args: tuple[Any, ...], user: Any) -> None:
     decision = await check_ability(ability, *args, user=user)
     if decision.allowed:
         return
@@ -133,11 +133,30 @@ async def authorize(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> No
     )
 
 
-async def allows(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> bool:
-    """Return True if ability allows the current (or supplied) user."""
-    return (await check_ability(ability, *args, user=user)).allowed
+def _label(fn: str, ability: Any) -> str:
+    return f"{fn}({getattr(ability, 'name', type(ability).__name__)})"
 
 
-async def denies(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> bool:
-    """Return True if ability denies the current (or supplied) user."""
-    return not (await check_ability(ability, *args, user=user)).allowed
+def authorize(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> PendingAuthorization:
+    """Authorize ability or raise ForbiddenError / NotFoundError matching decision.status.
+
+    Must be awaited: ``await authorize(policies.update, post)``. A call that is never awaited
+    is detected when the handler returns and the request fails closed with a ``500``.
+    """
+    return PendingAuthorization(
+        _label("authorize", ability), lambda: _authorize(ability, args, user)
+    )
+
+
+async def _allowed(ability: Ability[Any], args: tuple[Any, ...], user: Any, want: bool) -> bool:
+    return (await check_ability(ability, *args, user=user)).allowed is want
+
+
+def allows(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> PendingCheck:
+    """Return True if ability allows the current (or supplied) user (``await allows(...)``)."""
+    return PendingCheck(_label("allows", ability), lambda: _allowed(ability, args, user, True))
+
+
+def denies(ability: Ability[Any], *args: Any, user: Any = _UNSET) -> PendingCheck:
+    """Return True if ability denies the current (or supplied) user (``await denies(...)``)."""
+    return PendingCheck(_label("denies", ability), lambda: _allowed(ability, args, user, False))

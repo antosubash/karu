@@ -5,6 +5,7 @@ from karu.testing.contracts.broadcast_cluster import (
     contract_broadcast_history,
     contract_broadcast_presence,
 )
+from karu.testing.contracts.cache import contract_cache_lock, contract_cache_store
 from karu.testing.contracts.db_core import (
     contract_json_decimal_and_listeners,
     contract_replicas_and_sticky,
@@ -21,8 +22,10 @@ from karu.testing.contracts.model import (
     contract_model_morphs_and_json,
     contract_model_relationships,
 )
+from karu.testing.contracts.queue import contract_queue_driver
 from karu.testing.contracts.queue_batches import contract_batch_repository
 from karu.testing.contracts.rate import contract_atomic_window_counter
+from karu.testing.contracts.session import contract_session_store
 from karu.testing.contracts.storage import contract_disk_operations
 from karu.testing.contracts.two_node import contract_cross_node_shared_state
 
@@ -32,6 +35,8 @@ __all__ = [
     "contract_broadcast_driver",
     "contract_broadcast_history",
     "contract_broadcast_presence",
+    "contract_cache_lock",
+    "contract_cache_store",
     "contract_cross_node_shared_state",
     "contract_crud_and_query_builder",
     "contract_disk_operations",
@@ -41,7 +46,9 @@ __all__ = [
     "contract_model_morphs_and_json",
     "contract_model_relationships",
     "contract_postgres_concurrent_index",
+    "contract_queue_driver",
     "contract_replicas_and_sticky",
     "contract_schema_and_migrations",
+    "contract_session_store",
     "contract_transactions_and_savepoints",
 ]

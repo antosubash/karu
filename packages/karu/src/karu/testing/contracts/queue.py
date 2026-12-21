@@ -1,0 +1,106 @@
+"""Reusable backend-agnostic contract suite for Karu queue drivers."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from contextlib import suppress
+from typing import Any
+
+from karu.queue.contracts import JobEnvelope, Sizer, now_ts
+from karu.testing.contracts._helpers import require_capability as check
+
+__all__ = ["contract_queue_driver"]
+
+
+def _make_envelope(
+    queue: str, name: str, payload: dict[str, Any], delay: float = 0.0
+) -> JobEnvelope:
+    now = now_ts()
+    return JobEnvelope(
+        id=uuid.uuid4().hex,
+        job_name=name,
+        payload=payload,
+        queue=queue,
+        available_at=now + delay if delay > 0 else now,
+        created_at=now,
+    )
+
+
+async def contract_queue_driver(driver: Any, *, queue: str = "contract_q") -> None:
+    """Exercise ``Driver`` (+ optional ``Sizer``): push/pop/ack/release/size/clear/delayed."""
+    if isinstance(driver, Sizer):
+        await driver.clear(queue)
+
+    try:
+        # Empty queue returns None
+        check(await driver.pop([queue]) is None, "pop() on empty queue must return None")
+
+        # Push & size
+        env1 = _make_envelope(queue, "contract.job", {"seq": 1})
+        env2 = _make_envelope(queue, "contract.job", {"seq": 2})
+        await driver.push(env1)
+        await driver.push(env2)
+        if isinstance(driver, Sizer):
+            check(await driver.size(queue) == 2, "size() must report 2 after pushing 2 jobs")
+
+        # Pop & ack first job
+        popped1 = await driver.pop([queue])
+        if popped1 is None:
+            raise AssertionError("pop() must return first pushed job")
+        receipt1, got1 = popped1
+        check(got1.job_name == "contract.job", f"unexpected job_name: {got1.job_name!r}")
+        check(got1.payload in ({"seq": 1}, {"seq": 2}), f"unexpected payload: {got1.payload!r}")
+        check(got1.attempts >= 1, f"attempts must be >= 1 after pop(), got {got1.attempts}")
+        await driver.ack(receipt1)
+
+        # Pop second job & release it back to the queue
+        popped2 = await driver.pop([queue])
+        if popped2 is None:
+            raise AssertionError("pop() must return second pushed job")
+        receipt2, got2 = popped2
+        check(got2.payload != got1.payload, "second pop() returned duplicate of acked job")
+        first_attempts = got2.attempts
+        await driver.release(receipt2, got2, delay=0.0)
+
+        # Re-pop released job and ack it
+        popped_again = await driver.pop([queue])
+        if popped_again is None:
+            raise AssertionError("released job must be re-poppable")
+        receipt_again, got_again = popped_again
+        check(got_again.payload == got2.payload, "released job payload mismatch")
+        check(
+            got_again.attempts > first_attempts,
+            f"re-popped job attempts must increase ({got_again.attempts} <= {first_attempts})",
+        )
+        await driver.ack(receipt_again)
+        check(await driver.pop([queue]) is None, "queue must be empty after acking all jobs")
+
+        # Delayed availability
+        delayed = _make_envelope(queue, "contract.delayed", {"delayed": True}, delay=0.12)
+        await driver.push(delayed)
+        check(
+            await driver.pop([queue]) is None,
+            "delayed job must not be popped before available_at",
+        )
+        await asyncio.sleep(0.16)
+        popped_delayed = await driver.pop([queue])
+        if popped_delayed is None:
+            raise AssertionError("delayed job must become available after delay elapses")
+        receipt_delayed, got_delayed = popped_delayed
+        check(got_delayed.payload == {"delayed": True}, "delayed job payload mismatch")
+        await driver.ack(receipt_delayed)
+
+        # Clear (when driver implements Sizer)
+        if isinstance(driver, Sizer):
+            await driver.push(_make_envelope(queue, "contract.clear", {"n": 1}))
+            await driver.push(_make_envelope(queue, "contract.clear", {"n": 2}))
+            check(await driver.size(queue) == 2, "size() before clear() must be 2")
+            removed = await driver.clear(queue)
+            check(removed >= 2, f"clear() must remove at least 2 jobs, got {removed}")
+            check(await driver.size(queue) == 0, "size() after clear() must be 0")
+            check(await driver.pop([queue]) is None, "pop() after clear() must return None")
+    finally:
+        if isinstance(driver, Sizer):
+            with suppress(Exception):
+                await driver.clear(queue)

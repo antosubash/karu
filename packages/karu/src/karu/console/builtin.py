@@ -6,14 +6,12 @@ import os
 import re
 from pathlib import Path
 
-import uvicorn
-
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.config._paths import display_db_url
 from karu.console._args import flag_value, has_flag
-from karu.console._serve import GracefulServer
+from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
@@ -202,13 +200,17 @@ class ServeCommand:
                 return 1
         else:
             port = cfg.server.port
-        uv_config = uvicorn.Config(
+        if cfg.server.workers > 1:
+            c.warning(
+                f"SERVER_WORKERS={cfg.server.workers} is ignored by in-process 'serve' "
+                "(runs a single worker); launch multi-worker deployments via uvicorn or "
+                "granian with an ASGI import string."
+            )
+        uv_config = build_uvicorn_config(
             c.app,
             host=host,
             port=port,
-            proxy_headers=False,
-            lifespan="on",
-            log_config=None,
+            shutdown_timeout=cfg.server.shutdown_timeout,
         )
         server = GracefulServer(uv_config)
         display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host

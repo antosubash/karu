@@ -1,8 +1,8 @@
-# Karu Documentation (`v0.1.0`)
+# Karu Documentation
 
 **Karu** is a full-stack, async-first Python web framework (`requires-python >= 3.12`) inspired by Laravel for Go. It pairs a zero-global-state ASGI 3.0 application spine with bounded, battle-tested Python ecosystem engines.
 
-> These guides are bundled inside `karu.docs` and match the installed `karu` `v0.1.0` API surface. You can inspect them programmatically with `karu.docs.list_docs()` and `karu.docs.read_doc("documentation.md")`.
+> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. You can inspect them programmatically with `karu.docs.list_docs()` and `karu.docs.read_doc("documentation.md")`.
 
 ## Table of Contents
 
@@ -93,9 +93,9 @@ karu key:generate --show
 karu info
 ```
 
-## Scope: `v0.1.0` vs `v0.2.0+`
+## Scope
 
-| Area | Included in `v0.1.0` | Deferred to `v0.2.0+` Packages |
+| Area | Included in Core | Deferred to Future Packages |
 | --- | --- | --- |
 | Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `crypt`, utilities | — |
 | Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate`, `@model.dataclass`, 10 relations, `pagination`, `factory`, `seed` | `mysql` (`aiomysql`) dialect support |
@@ -103,4 +103,4 @@ karu info
 | Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR), ASGI WebSockets, `karu.reverb` hub (bounded outboxes, socket ids, channel protocol) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | `inertia.live()` |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `schedule` | `sqs` queue driver, durable `workflow` engine |
 | Integrations | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`, `resend`) | `notification`, `sms`, `slack`, external `search`, `feature` flags, full `tracing` |
-| Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 6 fakes, `karu.testing.contracts` | — |
+| Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 7 fakes, `karu.testing.contracts` | — |

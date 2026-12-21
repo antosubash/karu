@@ -10,7 +10,7 @@ from dataclasses import replace
 from typing import Any
 
 from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
-from karu.queue._report import contained
+from karu.queue._report import contained, drain_in_flight, wait_in_flight_or_stop
 from karu.queue._worker_exec import (
     SettleTracker,
     after_success,
@@ -183,6 +183,7 @@ class Worker:
         max_sleep: float = 0.5,
         stop_event: asyncio.Event | None = None,
         log_jobs: bool = True,
+        shutdown_timeout: float | None = None,
     ) -> None:
         if concurrency < 1:
             raise ValueError("Worker concurrency must be >= 1.")
@@ -197,6 +198,9 @@ class Worker:
         self._max_sleep = max(self._min_sleep, float(max_sleep))
         self._stop_event = stop_event if stop_event is not None else asyncio.Event()
         self._log_jobs = bool(log_jobs)
+        self._shutdown_timeout = (
+            None if shutdown_timeout is None else max(0.0, float(shutdown_timeout))
+        )
         self.succeeded_count: int = 0
         self.failed_count: int = 0
         self.released_count: int = 0
@@ -283,18 +287,13 @@ class Worker:
                     await self._sleep_or_stop(sleep_delay)
                     sleep_delay = min(self._max_sleep, sleep_delay * 2.0)
                     continue
-                done, in_flight = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
+                done, in_flight = await wait_in_flight_or_stop(in_flight, self._stop_event)
                 for task in done:
                     await task
                     processed += 1
         finally:
             try:
-                if in_flight:
-                    results = await asyncio.gather(*in_flight, return_exceptions=True)
-                    for res in results:
-                        if isinstance(res, BaseException):
-                            raise res
-                        processed += 1
+                processed += await drain_in_flight(in_flight, self._shutdown_timeout)
             finally:
                 executor.shutdown(wait=False, cancel_futures=True)
         return processed

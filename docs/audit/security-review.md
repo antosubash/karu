@@ -31,7 +31,7 @@ Verified through static code review across all framework subsystems and end-to-e
 ## Detailed Findings
 
 ### SEC-01 (HIGH): Default `TRUSTED_PROXIES=("*",)` Enables IP Spoofing and Rate-Limit Bypass
-- **Locations:** `config/models.py`, `web/kernel.py`, `_boot_lifecycle.py`, `_starter_template/.env.example`, `scaffold/_ssr_template.py`
+- **Locations:** `config/models.py`, `web/kernel.py`, `reverb/commands.py`, `_boot_lifecycle.py`, `_starter_template/.env.example`, `scaffold/_ssr_template.py`
 - **Impact:** Any direct client can forge `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` to bypass `Throttle` / `SessionGuard.attempt_throttled()`, spoof HTTPS (`r.is_secure`), and poison host-derived URLs.
 - **Remediation:** Default `ServerConfig.trusted_proxies` and `Kernel` fallback to `()` (fail-closed). If `TRUSTED_PROXIES=*` is explicitly configured in production, emit a warning via `app.logger`. Document `TRUSTED_PROXIES` in starter/SSR `.env.example`.
 
@@ -46,12 +46,12 @@ Verified through static code review across all framework subsystems and end-to-e
 - **Remediation:** Require `item.get("verified") is True` when selecting the primary email from `/user/emails`, and expose `email_verified: bool | None = None` on `SocialUser`.
 
 ### SEC-04 (HIGH): `reverb.serve()` Silently Swallows Middleware Rejections
-- **Locations:** `reverb/handshake.py`, `reverb/protocol.py`
+- **Locations:** `reverb/handshake.py`, `reverb/protocol.py`, `web/websocket.py`
 - **Impact:** `Authenticate`, `ViaGuard`, `Throttle`, and `RequireVerifiedEmail` rejections (`HttpError` or 302 redirect) are ignored before `ws.accept()`, allowing unauthenticated or rate-limited clients to open WebSockets.
 - **Remediation:** Track whether middleware ran `_terminal` cleanly; on `HttpError` or non-2xx/redirect response, close the WebSocket with `1008` before `ws.accept()` and abort `serve()`.
 
 ### SEC-05 (HIGH): Production Boot Accepts Hardcoded Testing `APP_KEY`
-- **Locations:** `_boot_runtime.py`, `config/env.py`, `_boot_lifecycle.py`
+- **Locations:** `_boot_runtime.py`, `config/env.py`
 - **Impact:** Deploying with Karu's public testing `APP_KEY` allows forging signed URLs, cookies, and sessions and decrypting `Encrypted[T]` columns. Leaving `APP_DEBUG=true` in production exposes debug tracebacks.
 - **Remediation:** Reject `_DEFAULT_TESTING_ENV["APP_KEY"]` in `cfg.app.key` and `cfg.app.previous_keys` when `APP_ENV in ("production", "prod")` with `StartupError`; emit a warning via `app.logger` when `APP_DEBUG=true` in production.
 
@@ -101,7 +101,7 @@ Verified through static code review across all framework subsystems and end-to-e
 - **Remediation:** Default `referrer_policy="strict-origin-when-cross-origin"`, add optional `hsts: str | None = None` emitted only when `r.is_secure`, and reject `samesite="none"` with `secure=False` in `Cookie.__post_init__`.
 
 ### SEC-15 (LOW): `httpclient.Client` Credential `repr()`, Cross-Origin Auth Leakage, and Unbounded Response Size
-- **Locations:** `httpclient/client.py`, `httpclient/_helpers.py`
+- **Locations:** `httpclient/client.py`, `httpclient/_helpers.py`, `httpclient/response.py`
 - **Impact:** `repr(Client)` prints `_headers` and `_auth`; calling `.get("https://other-origin/...")` on a `base_url` client forwards `Authorization` / `BasicAuth` credentials to the third-party host; responses have no optional byte cap.
 - **Remediation:** Mark `_headers` and `_auth` with `repr=False`; strip `Authorization`/`Proxy-Authorization`/`Cookie` and `_auth` when an absolute URL has a different `(scheme, host, port)` than `base_url`; add optional `max_response_bytes`.
 

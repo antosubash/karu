@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from karu import Options, Routes, process
+from karu import Options, Routes, on_finish, process
 from karu._internal.clock import FrozenClock
 from karu._internal.scope import bind_tx, current_tx, current_unit, reset_tx
 from karu.cache import MemoryStore, Repository
@@ -85,6 +85,35 @@ async def test_sec12_cache_flexible_background_refresh_isolates_unit_scope() -> 
         assert await repo.get("k") == "refreshed"
 
 
+async def test_sec12_cache_flexible_background_refresh_drains_finisher() -> None:
+    clock = FrozenClock(datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC))
+    repo = Repository(MemoryStore(clock=clock), clock=clock)
+    await repo.flexible("k-fin", 10.0, 60.0, lambda: "initial")
+    clock.travel(timedelta(seconds=15))
+
+    finisher_events: list[str] = []
+
+    def web(router: Router) -> None:
+        async def handler(_req: Request) -> Response:
+            on_finish(lambda: finisher_events.append("request"))
+
+            async def refresh_factory() -> str:
+                on_finish(lambda: finisher_events.append("bg-refresh"))
+                return "refreshed"
+
+            val = await repo.flexible("k-fin", 10.0, 60.0, refresh_factory)
+            return text_response(val)
+
+        router.get("/fin", handler)
+
+    async with TestClient(Options(routes=Routes(web=web))) as client:
+        resp = await client.get("/fin")
+        resp.assert_ok()
+        assert await repo.wait_refresh(timeout=2.0) is True
+        assert "request" in finisher_events
+        assert "bg-refresh" in finisher_events
+
+
 # ---------------------------------------------------------------------------
 # SEC-15: httpclient.Client repr(), cross-origin auth stripping, max_response_bytes
 # ---------------------------------------------------------------------------
@@ -145,6 +174,71 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
     ok_capped = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(64)
     resp = await ok_capped.get("https://api.example.com/small")
     assert resp.body == b"0123456789abcdef"
+
+    # Invalid limits raise ValueError.
+    for bad in (0, -1, True):
+        with pytest.raises(ValueError, match="max_response_bytes"):
+            Client().max_response_bytes(bad)  # type: ignore[arg-type]
+
+    # Exact boundary succeeds, limit + 1 fails, and aiter_bytes enforces limit.
+    exact = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(16)
+    assert (await exact.get("https://api.example.com/exact")).body == b"0123456789abcdef"
+    under = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(15)
+    with pytest.raises(HttpClientError, match="max_response_bytes"):
+        await under.get("https://api.example.com/under")
+    async with under.stream("GET", "https://api.example.com/under") as stream_resp:
+        with pytest.raises(HttpClientError, match="max_response_bytes"):
+            async for _chunk in stream_resp.aiter_bytes():
+                pass
+
+    # Content-Length fast-fail rejects before reading stream body.
+    stream_read_called = False
+
+    class _FailIfReadStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> Any:
+            nonlocal stream_read_called
+            stream_read_called = True
+            yield b"should-not-read"
+
+    def cl_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Length": "999"}, stream=_FailIfReadStream())
+
+    cl_capped = Client().with_transport(httpx.MockTransport(cl_handler)).max_response_bytes(16)
+    with pytest.raises(HttpClientError, match="max_response_bytes"):
+        await cl_capped.get("https://api.example.com/cl")
+    assert stream_read_called is False
+
+    # Retry with max_response_bytes closes the failed response stream before retrying.
+    attempts = 0
+    closed_before_second = False
+    first_closed = False
+
+    class _TrackedStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> Any:
+            yield b"retry"
+
+        async def aclose(self) -> None:
+            nonlocal first_closed
+            first_closed = True
+
+    def retry_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal attempts, closed_before_second
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, stream=_TrackedStream())
+        closed_before_second = first_closed
+        return httpx.Response(200, content=b"ok")
+
+    retry_client = (
+        Client()
+        .with_transport(httpx.MockTransport(retry_handler))
+        .max_response_bytes(64)
+        .retry(1, backoff=0.001, retry_on=(503,))
+    )
+    retry_resp = await retry_client.get("https://api.example.com/retry")
+    assert retry_resp.status == 200
+    assert retry_resp.body == b"ok"
+    assert closed_before_second is True
 
 
 # ---------------------------------------------------------------------------

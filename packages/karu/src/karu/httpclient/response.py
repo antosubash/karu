@@ -95,6 +95,17 @@ class HttpResponse:
 
     async def aiter_bytes(self, chunk_size: int | None = None) -> AsyncIterator[bytes]:
         """Stream decoded response body chunks asynchronously."""
+        if self._max_bytes is not None:
+            cl = self._raw.headers.get("content-length")
+            if cl is not None:
+                try:
+                    if int(cl) > self._max_bytes:
+                        raise HttpClientError(
+                            self,
+                            f"HTTP response exceeded max_response_bytes ({self._max_bytes}).",
+                        )
+                except ValueError:
+                    pass
         seen = 0
         async for chunk in self._raw.aiter_bytes(chunk_size=chunk_size):
             if self._max_bytes is not None:

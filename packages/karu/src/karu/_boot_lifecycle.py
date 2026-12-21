@@ -7,10 +7,21 @@ import logging
 from typing import Any
 
 from karu._internal.errors import StartupError
+from karu.config.env import is_production_env
 
 _logger = logging.getLogger("karu.runtime")
 
-__all__ = ["run_startup_hooks", "run_tick", "start_app", "warn_wildcard_proxies"]
+__all__ = ["log_app_warning", "run_startup_hooks", "run_tick", "start_app", "warn_wildcard_proxies"]
+
+
+def log_app_warning(app_logger: Any, event: str, detail: str) -> None:
+    """Emit a warning on either a structlog-style or stdlib ``logging.Logger``."""
+    if app_logger is None or not callable(getattr(app_logger, "warning", None)):
+        return
+    try:
+        app_logger.warning(event, detail=detail)
+    except TypeError:
+        app_logger.warning("%s: %s", event, detail)
 
 
 async def run_startup_hooks(app: Any) -> None:
@@ -28,20 +39,14 @@ async def run_startup_hooks(app: Any) -> None:
 def warn_wildcard_proxies(app: Any) -> None:
     """Warn once per HTTP startup (never per CLI command) about a production '*' proxy trust."""
     proxies = getattr(app, "_proxies", None)
-    if (
-        proxies is not None
-        and proxies.trust_all
-        and str(app.config.app.env).strip().lower() in ("production", "prod")
-    ):
+    if proxies is not None and proxies.trust_all and is_production_env(app.config.app.env):
         msg = (
             "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
             "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
             "X-Forwarded-For spoofing."
         )
         _logger.warning(msg)
-        app_logger = getattr(app, "logger", None)
-        if app_logger is not None and callable(getattr(app_logger, "warning", None)):
-            app_logger.warning("security.trusted_proxies_wildcard", detail=msg)
+        log_app_warning(getattr(app, "logger", None), "security.trusted_proxies_wildcard", msg)
 
 
 async def start_app(app: Any, *, hooks: bool = True) -> None:

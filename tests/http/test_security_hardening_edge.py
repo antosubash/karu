@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from starlette.datastructures import UploadFile
 from karu import App, Options, Routes
 from karu._internal.errors import StartupError
 from karu.config import Env, from_env, read_testing_env
-from karu.config.env import _DEFAULT_TESTING_ENV
+from karu.config.env import TESTING_DEFAULT_APP_KEY
 from karu.cookie import Cookie
 from karu.crypt import Encrypter, generate_key
 from karu.log.scrubber import REDACTED, scrub_value
@@ -111,7 +112,7 @@ async def test_sec02_signed_storage_url_blocks_cross_disk_replay() -> None:
 
 
 def test_sec05_production_rejects_testing_app_key_and_warns_debug() -> None:
-    testing_key = _DEFAULT_TESTING_ENV["APP_KEY"]
+    testing_key = TESTING_DEFAULT_APP_KEY
     with pytest.raises(StartupError, match="default testing APP_KEY"):
         App(Options(env=Env({"APP_ENV": "production", "APP_KEY": testing_key})))
 
@@ -211,6 +212,56 @@ async def test_sec11_file_rule_empty_filename_and_bounded_read() -> None:
     big_errors = await rule.check(_SpyUpload(), ctx)
     assert any("must not exceed 1024 bytes" in e for e in big_errors)
     assert reads and reads[0] is not None and reads[0] <= 65536
+
+    # Understated/missing size: reads at most max(max_bytes + 1, SNIFF_BYTES) and catches overflow.
+    no_size_reads: list[int | None] = []
+
+    class _NoSizeUpload:
+        filename = "exact.png"
+        size = None
+
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+
+        async def read(self, n: int = -1) -> bytes:
+            no_size_reads.append(n)
+            return self._payload if n < 0 else self._payload[:n]
+
+        async def seek(self, offset: int) -> None:
+            del offset
+
+    exact_ok = await rule.check(_NoSizeUpload(b"x" * 1024), ctx)
+    assert exact_ok == []
+    assert no_size_reads[-1] == 65536  # max(1024 + 1, SNIFF_BYTES)
+
+    over_by_one = await rule.check(_NoSizeUpload(b"x" * 1025), ctx)
+    assert any("must not exceed 1024 bytes" in e for e in over_by_one)
+
+
+async def test_sec05_production_warnings_support_stdlib_logger(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stdlib_logger = logging.getLogger("test.karu.stdlib_prod")
+    with caplog.at_level(logging.WARNING, logger="test.karu.stdlib_prod"):
+        app = App(
+            Options(
+                env=Env(
+                    {
+                        "APP_ENV": "production",
+                        "APP_DEBUG": "true",
+                        "APP_KEY": generate_key(),
+                        "TRUSTED_PROXIES": "*",
+                    }
+                ),
+                logger=stdlib_logger,
+            )
+        )
+        from karu._boot_lifecycle import warn_wildcard_proxies
+
+        warn_wildcard_proxies(app)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("app.debug_in_production" in m for m in messages)
+    assert any("security.trusted_proxies_wildcard" in m for m in messages)
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 from datetime import datetime
 from email.utils import formatdate
@@ -23,7 +24,7 @@ from karu.storage.contracts import (
     StorageForbiddenError,
 )
 from karu.storage.path_safety import normalize_storage_path
-from karu.storage.signing import safe_content_disposition
+from karu.storage.signing import normalize_url_prefix, safe_content_disposition
 from karu.web._mime import SANDBOX_CSP
 from karu.web.request import Request
 from karu.web.response import Response, no_content, stream, text
@@ -114,6 +115,31 @@ async def disk_download(
     )
 
 
+@functools.lru_cache(maxsize=64)
+def _accepts_url_prefix_cached(func: Any) -> bool:
+    try:
+        sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    return "url_prefix" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def _supports_url_prefix(verifier: Any) -> bool:
+    target = getattr(verifier, "__func__", verifier)
+    try:
+        return _accepts_url_prefix_cached(target)
+    except TypeError:
+        try:
+            sig = inspect.signature(verifier)
+        except (TypeError, ValueError):
+            return False
+        return "url_prefix" in sig.parameters or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+
+
 def _verify_request(
     disk: Disk,
     method: str,
@@ -126,22 +152,14 @@ def _verify_request(
     verifier = getattr(disk, "verify_signed_request", None)
     if not callable(verifier):
         raise StorageForbiddenError("Disk does not support signed route verification.")
-    if url_prefix is not None:
-        try:
-            sig = inspect.signature(verifier)
-        except (TypeError, ValueError):
-            sig = None
-        if sig is not None and (
-            "url_prefix" in sig.parameters
-            or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-        ):
-            return verifier(
-                method,
-                norm_path,
-                raw_query,
-                content_type=content_type,
-                url_prefix=url_prefix,
-            )
+    if url_prefix is not None and _supports_url_prefix(verifier):
+        return verifier(
+            method,
+            norm_path,
+            raw_query,
+            content_type=content_type,
+            url_prefix=url_prefix,
+        )
     return verifier(method, norm_path, raw_query, content_type=content_type)
 
 
@@ -180,7 +198,7 @@ def mount_storage_routes(
     ``SERVER_MAX_BODY_BYTES`` (default 10 MiB); raise it if accepting larger uploads
     up to ``max_upload_bytes``.
     """
-    route_prefix = "/" + prefix.strip().strip("/") if prefix.strip().strip("/") else ""
+    route_prefix = normalize_url_prefix(prefix)
     route_uri = f"{route_prefix}/{{path...}}"
     if isinstance(disk, str):
         if not disk.strip():

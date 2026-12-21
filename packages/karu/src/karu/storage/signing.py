@@ -23,6 +23,7 @@ __all__ = [
     "STORAGE_URL_DOMAIN",
     "VerifiedStorageSignature",
     "build_storage_url",
+    "normalize_url_prefix",
     "safe_content_disposition",
     "sign_storage_request",
     "verify_storage_request",
@@ -57,9 +58,13 @@ def safe_content_disposition(filename: str, *, disposition: str = "attachment") 
     return f'{disp}; filename="{ascii_fallback}"'
 
 
-def _normalize_prefix(prefix: str) -> str:
+def normalize_url_prefix(prefix: str) -> str:
+    """Normalize a storage URL mount prefix to ``""`` or ``"/segment/..."``."""
     stripped = prefix.strip().strip("/")
     return f"/{stripped}" if stripped else ""
+
+
+_normalize_prefix = normalize_url_prefix
 
 
 def build_storage_url(base_url: str, url_prefix: str, path: str) -> str:

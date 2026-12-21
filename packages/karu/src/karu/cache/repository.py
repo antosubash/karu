@@ -197,6 +197,11 @@ class Repository:
                 if not fut.done():
                     fut.set_result(value)
             finally:
+                bg_unit = current_unit()
+                if bg_unit is not None and bg_unit.finisher is not None:
+                    from karu.web.asgi import resolve_reporter
+
+                    await bg_unit.finisher.close(resolve_reporter(bg_unit.app))
                 if self._inflight.get(key) is fut:
                     self._inflight.pop(key, None)
 

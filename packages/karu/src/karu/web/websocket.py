@@ -239,6 +239,11 @@ async def handle_websocket(
     except WebSocketDisconnect:
         return
     except Exception as exc:
+        from karu.reverb.handshake import HandshakeRejectedError
+
+        if isinstance(exc, HandshakeRejectedError):
+            await _close_quietly(_tracked_send, _is_closed(), code=1008)
+            return
         if reporter is not None:
             with contextlib.suppress(Exception):
                 await reporter.report(exc, phase="websocket", path=path)

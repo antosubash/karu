@@ -16,7 +16,7 @@ from karu.reverb.protocol import serve as serve_reverb
 from karu.web._readiness import build_readiness_response
 from karu.web.asgi import handle_lifespan, resolve_reporter
 from karu.web.body import ASGIReceive
-from karu.web.proxy import parse_proxies
+from karu.web.proxy import Proxies, parse_proxies
 from karu.web.response import text
 from karu.web.send import ASGISend, send_buffered
 
@@ -92,7 +92,10 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
             await send({"type": "websocket.close", "code": 1000})
             return
 
-        proxies = getattr(app, "_proxies", None) or parse_proxies("*")
+        proxies = getattr(app, "_proxies", None)
+        if proxies is None:
+            cfg = getattr(app, "config", None)
+            proxies = parse_proxies(*cfg.server.trusted_proxies) if cfg is not None else Proxies()
         headers, ip, is_secure, host, hostname = resolve_websocket_proxy_context(proxies, scope)
         middleware = getattr(app, "_middleware", None)
         web_stack: tuple[Any, ...] | None = None

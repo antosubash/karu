@@ -13,7 +13,7 @@ import httpx
 
 from karu._internal.fakes import active_http_fake
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS
-from karu.httpclient.errors import HttpClientError, HttpConnectionError
+from karu.httpclient.errors import HttpConnectionError
 from karu.httpclient.response import HttpResponse
 
 __all__ = [
@@ -157,28 +157,11 @@ def prepare_request_kwargs(
 
 
 async def _read_bounded_response(raw: httpx.Response, limit: int) -> HttpResponse:
-    cl = raw.headers.get("content-length")
-    if cl is not None:
-        try:
-            if int(cl) > limit:
-                raise HttpClientError(
-                    HttpResponse(raw),
-                    f"HTTP response exceeded max_response_bytes ({limit}).",
-                )
-        except ValueError:
-            pass
-    buf = bytearray()
-    async for chunk in raw.aiter_bytes():
-        buf.extend(chunk)
-        if len(buf) > limit:
-            raise HttpClientError(
-                HttpResponse(raw),
-                f"HTTP response exceeded max_response_bytes ({limit}).",
-            )
+    body = await HttpResponse(raw, max_bytes=limit).aread()
     buffered = httpx.Response(
         status_code=raw.status_code,
         headers=raw.headers,
-        content=bytes(buf),
+        content=body,
         request=raw.request,
         extensions=raw.extensions,
     )
@@ -199,11 +182,15 @@ async def send_with_retry(
     for attempt in range(max_retries + 1):
         try:
             if max_response_bytes is not None:
+                should_retry = False
                 async with client.stream(method, url, **kwargs) as raw:
                     if raw.status_code in retry_on and attempt < max_retries:
-                        await asyncio.sleep(retry_backoff * (2**attempt))
-                        continue
-                    return await _read_bounded_response(raw, max_response_bytes)
+                        should_retry = True
+                    else:
+                        return await _read_bounded_response(raw, max_response_bytes)
+                if should_retry:
+                    await asyncio.sleep(retry_backoff * (2**attempt))
+                    continue
             raw = await client.request(method, url, **kwargs)
         except httpx.TransportError as exc:
             if attempt < max_retries:

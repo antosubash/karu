@@ -12,7 +12,8 @@ from karu.auth import Authenticate, via
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.rate import Throttle
-from karu.reverb import ChannelHub, serve
+from karu.reverb import ChannelHub, HandshakeRejectedError, authenticate_websocket, serve
+from karu.reverb.commands import build_reverb_asgi_app
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import TestClient
@@ -164,3 +165,123 @@ async def test_sec10_reverb_frame_size_and_channel_subscription_bounds() -> None
             with pytest.raises(WebSocketClosed) as exc_big:
                 await ws_big.receive_text()
             assert exc_big.value.code == 1009
+
+        # Exact UTF-8 byte limit passes; multi-byte UTF-8 exceeding byte limit closes 1009.
+        async with client.websocket("/ws") as ws_utf8:
+            await ws_utf8.receive_json()
+            # Re-subscribing to an existing channel at limit succeeds; unsubscribe frees a slot.
+            for ch in ("ch-a", "ch-b"):
+                await ws_utf8.send_json({"event": "karu:subscribe", "data": {"channel": ch}})
+                assert (await ws_utf8.receive_json())[
+                    "event"
+                ] == "karu_internal:subscription_succeeded"
+            await ws_utf8.send_json({"event": "karu:subscribe", "data": {"channel": "ch-a"}})
+            assert (await ws_utf8.receive_json())["event"] == "karu_internal:subscription_succeeded"
+            await ws_utf8.send_json({"event": "karu:unsubscribe", "data": {"channel": "ch-b"}})
+            await ws_utf8.send_json({"event": "karu:subscribe", "data": {"channel": "ch-c"}})
+            assert (await ws_utf8.receive_json())["event"] == "karu_internal:subscription_succeeded"
+
+            # Exact 128-byte UTF-8 frame stays open (ignored as invalid JSON, not closed 1009).
+            await ws_utf8.send_text("a" * 128)
+            # 65 two-byte chars => len(raw)=65 <= 128, but len(raw.encode('utf-8'))=130 > 128.
+            await ws_utf8.send_text("é" * 65)
+            with pytest.raises(WebSocketClosed) as exc_utf8:
+                await ws_utf8.receive_text()
+            assert exc_utf8.value.code == 1009
+
+    # Bounds validation rejects < 1.
+    with pytest.raises(ValueError, match="max_channels_per_connection"):
+        ChannelHub(max_channels_per_connection=0)
+    with pytest.raises(ValueError, match="max_frame_bytes"):
+        await serve(None, hub=hub, max_frame_bytes=0)
+
+
+async def test_sec04_direct_authenticate_websocket_closes_1008_without_reporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reported: list[BaseException] = []
+
+    class _SpyReporter:
+        async def report(self, exc: BaseException, **_ctx: Any) -> None:
+            reported.append(exc)
+
+    async def ws_direct(ws: WebSocket) -> None:
+        await authenticate_websocket(ws)
+        await ws.accept()
+
+    def bare(router: Router) -> None:
+        router.middleware(
+            EncryptCookies(),
+            StartSession(MemorySessionStore()),
+            Authenticate(),
+        ).websocket("/ws/direct", ws_direct)
+
+    assert issubclass(HandshakeRejectedError, Exception)
+    async with TestClient(
+        Options(
+            env=read_testing_env({"APP_KEY": generate_key()}),
+            routes=Routes(bare=bare),
+        )
+    ) as client:
+        monkeypatch.setattr(client.app, "error_reporter", _SpyReporter())
+        with pytest.raises(WebSocketClosed) as exc_info:
+            async with client.websocket("/ws/direct"):
+                pass
+        assert exc_info.value.code == 1008
+        assert reported == []
+
+
+async def test_sec01_reverb_standalone_app_fails_closed_without_proxies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: dict[str, Any] = {}
+
+    class _StubApp:
+        reverb = ChannelHub()
+        _proxies = None
+        config = None
+        _middleware = None
+        _broadcaster = None
+
+    asgi_app = build_reverb_asgi_app(_StubApp(), ws_path="/ws")
+    sent: list[dict[str, Any]] = []
+    incoming = [{"type": "websocket.connect"}, {"type": "websocket.disconnect", "code": 1000}]
+
+    async def receive() -> dict[str, Any]:
+        return incoming.pop(0) if incoming else {"type": "websocket.disconnect", "code": 1000}
+
+    async def send(msg: dict[str, Any]) -> None:
+        sent.append(msg)
+
+    scope = {
+        "type": "websocket",
+        "asgi": {"version": "3.0"},
+        "path": "/ws",
+        "raw_path": b"/ws",
+        "query_string": b"",
+        "scheme": "ws",
+        "client": ("198.51.100.20", 54321),
+        "server": ("127.0.0.1", 8080),
+        "headers": [
+            (b"host", b"reverb.local"),
+            (b"x-forwarded-for", b"203.0.113.99"),
+            (b"x-forwarded-proto", b"https"),
+            (b"x-forwarded-host", b"evil.example"),
+        ],
+    }
+
+    # Patch serve_reverb briefly to inspect resolved ws proxy attributes.
+    import karu.reverb.commands as reverb_cmds
+
+    async def _capture_serve(ws: WebSocket, **_kw: Any) -> None:
+        observed["ip"] = ws.ip
+        observed["is_secure"] = ws.is_secure
+        observed["host"] = ws.host
+        await ws.close(code=1000)
+
+    monkeypatch.setattr(reverb_cmds, "serve_reverb", _capture_serve)
+    await asgi_app(scope, receive, send)
+
+    assert observed["ip"] == "198.51.100.20"
+    assert observed["is_secure"] is False
+    assert observed["host"] == "reverb.local"

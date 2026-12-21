@@ -36,16 +36,15 @@ def allowed_ws_origins(app: Any) -> tuple[str, ...]:
     if cfg is None:
         return ()
     cors_origins = (
-        item.strip()
+        stripped
         for item in getattr(getattr(cfg, "cors", None), "allowed_origins", ())
-        if item and item.strip() and item.strip() != "*"
+        if item and (stripped := item.strip()) and stripped != "*"
     )
     raw = [
         *getattr(getattr(cfg, "broadcast", None), "allowed_origins", ()),
         str(getattr(getattr(cfg, "app", None), "url", "") or ""),
-        *cors_origins,
     ]
-    return tuple(item.strip() for item in raw if item and item.strip())
+    return (*tuple(s for item in raw if item and (s := item.strip())), *cors_origins)
 
 
 def ws_origin_allowed(app: Any, origin: str | None, host: str, *, is_secure: bool) -> bool:

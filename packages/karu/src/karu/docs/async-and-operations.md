@@ -152,7 +152,7 @@ Queue console commands:
 
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
-| `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
+| `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--shutdown-timeout=<sec>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |

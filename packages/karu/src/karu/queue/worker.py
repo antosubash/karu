@@ -351,14 +351,9 @@ async def _drain_in_flight(
     """Await in-flight worker tasks up to shutdown_timeout, cancelling stragglers."""
     if not in_flight:
         return 0
-    if shutdown_timeout is None:
-        results = await asyncio.gather(*in_flight, return_exceptions=True)
-        for res in results:
-            if isinstance(res, BaseException):
-                raise res
-        return len(results)
+    timeout = None if shutdown_timeout is None else max(0.0, shutdown_timeout)
     try:
-        done, pending = await asyncio.wait(in_flight, timeout=max(0.0, shutdown_timeout))
+        done, pending = await asyncio.wait(in_flight, timeout=timeout)
         if pending:
             for task in pending:
                 task.cancel()

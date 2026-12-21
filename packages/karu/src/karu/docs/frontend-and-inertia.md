@@ -150,7 +150,7 @@ karu new my-api --api --db=postgres --redis
 karu new my-app --karu-source=git+https://github.com/<owner>/karu.git@main
 ```
 
-**Installing karu.** karu is not on PyPI yet, so `karu new` writes `[tool.uv.sources] karu = { path = "<karu checkout>/packages/karu", editable = true }` when it runs from a source checkout (`--karu-source=auto`, the default; the path is relative when the app lives inside the checkout). `--karu-source` also accepts a path to a karu checkout, `git+<url>[@<rev>]` (with `subdirectory = "packages/karu"`) or `pypi` (no source; prints a warning). The printed next steps (`uv sync`, `migrate`, `serve`, `pytest`) then work as-is.
+**Installing karu.** When `karu new` runs from a source checkout (`--karu-source=auto`, the default), it writes `[tool.uv.sources] karu = { path = "<karu checkout>/packages/karu", editable = true }` (relative when the app lives inside the checkout); when run from an installed package, it installs `karu` from PyPI. `--karu-source` also accepts a path to a karu checkout, `git+<url>[@<rev>]` (with `subdirectory = "packages/karu"`) or `pypi` (no source override). The printed next steps (`uv sync`, `migrate`, `serve`, `pytest`) then work as-is.
 
 **Generated `pyproject.toml`.** Dependencies are `karu[<db>[,redis]]` from `--db=sqlite|postgres` (default `sqlite`) and `--redis` (which also seed `DB_URL` / `REDIS_URL` in `.env`); the dev group adds `karu[testing]` (Faker for factories), pytest, ruff and ty. It carries pytest, ruff lint rules and `[tool.ty.environment] root = ["."]`, so `ruff check`, `ty check` and `pytest` work standalone *and* inside another workspace (the app's `app` package never resolves to someone else's).
 

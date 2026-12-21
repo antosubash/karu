@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.13"
+
+      - run: uv sync --frozen --dev
+
+      - name: Verify tag matches package version
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          uv run python -c '
+          import os, tomllib
+          from pathlib import Path
+          import karu
+
+          tag = os.environ["TAG_NAME"]
+          expected = tag.removeprefix("v")
+          assert karu.__version__ == expected, f"karu.__version__={karu.__version__!r} != {expected!r}"
+          for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
+              ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
+              assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
+          print(f"Verified version {expected} matches tag {tag}")
+          '
+
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run ty check packages/karu/src tests starter
+
+      - name: Build sdist and wheel
+        run: uv build --package karu --out-dir dist
+
+      - name: Validate distributions with twine
+        run: uv run --with twine twine check --strict dist/*
+
+      - name: Smoke-test built wheel in isolated venv
+        run: |
+          uv venv /tmp/karu-release-smoke
+          uv pip install --python /tmp/karu-release-smoke/bin/python dist/*.whl
+          /tmp/karu-release-smoke/bin/karu --version
+          /tmp/karu-release-smoke/bin/python -c '
+          import importlib.metadata, karu
+          from karu.docs import list_docs
+          assert importlib.metadata.version("karu") == karu.__version__
+          assert len(list_docs()) == 10
+          '
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: karu-dist
+          path: dist/
+
+  publish-pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: karu-dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    needs: [build, publish-pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: karu-dist
+          path: dist/
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 -c '
+          import os, re
+          from pathlib import Path
+
+          version = os.environ["TAG_NAME"].removeprefix("v")
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          notes = match.group(1).strip() if match else ""
+          # Strip trailing reference links
+          notes = re.sub(r"\n\[[^\]]+\]:\s+https?://\S+\s*$", "", notes, flags=re.MULTILINE).strip()
+          Path("release-notes.md").write_text(notes + "\n" if notes else "", encoding="utf-8")
+          '
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -s release-notes.md ]; then
+            gh release create "$TAG_NAME" dist/* --title "$TAG_NAME" --notes-file release-notes.md
+          else
+            gh release create "$TAG_NAME" dist/* --title "$TAG_NAME" --generate-notes
+          fi

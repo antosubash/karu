@@ -120,15 +120,15 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
         csrf_token = notes_page["props"]["csrf_token"]
         assert isinstance(csrf_token, str) and len(csrf_token) > 10
 
-        # POST /notes without CSRF token is rejected with 403 and Inertia Error component.
+        # POST /notes without CSRF token is rejected with 419 and Inertia Error component.
         bad_csrf = await client.post(
             "/notes",
             headers={"X-Inertia": "true", "X-Inertia-Version": version},
             json={"title": "Blocked", "body": "No token"},
         )
-        bad_csrf.assert_status(403)
+        bad_csrf.assert_status(419)
         assert bad_csrf.headers.get("x-csrf-error") == "token-mismatch"
-        bad_csrf.assert_inertia("Error").where("status", 403)
+        bad_csrf.assert_inertia("Error").where("status", 419)
 
         # Invalid empty title flashes validation error and redirects 303 back to /notes.
         invalid_post = await client.post(

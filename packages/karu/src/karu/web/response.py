@@ -6,13 +6,12 @@ from collections.abc import AsyncIterable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from starlette.datastructures import MutableHeaders
 
-from karu._internal.errors import HttpError, ValidationError
+from karu._internal.errors import HttpError
 from karu._internal.json import encode_json
-from karu._internal.scope import current_unit
 from karu.cookie import Cookie, forget
 from karu.web.redirect import back, is_safe_redirect, redirect, redirect_route
 from karu.web.sse import SSEEvent, event_stream, json_stream, stream
@@ -55,7 +54,10 @@ def status_phrase(status: int) -> str:
     try:
         return HTTPStatus(status).phrase
     except ValueError:
-        return "Error"
+        return _EXTRA_PHRASES.get(status, "Error")
+
+
+_EXTRA_PHRASES: dict[int, str] = {419: "Page Expired"}
 
 
 @dataclass(slots=True)
@@ -220,28 +222,9 @@ def download(
     )
 
 
-def _wants_json_from_scope() -> bool:
-    unit = current_unit()
-    if unit is None or unit.request is None:
-        return False
-    expects = getattr(unit.request, "expects_json", None)
-    return bool(expects()) if callable(expects) else False
-
-
-def fail(exc: BaseException) -> Response:
-    if isinstance(exc, ValidationError):
-        return json(
-            {"message": exc.detail, "errors": exc.errors},
-            status=exc.status_code,
-            headers=exc.headers,
-        )
-    if isinstance(exc, HttpError):
-        if _wants_json_from_scope():
-            return json({"message": exc.detail}, status=exc.status_code, headers=exc.headers)
-        return text(exc.detail, status=exc.status_code, headers=exc.headers)
-    if _wants_json_from_scope():
-        return json({"message": "Internal Server Error"}, status=500)
-    return text("Internal Server Error", status=500)
+def fail(exc: BaseException) -> NoReturn:
+    """Raise ``exc`` so it is reported and rendered by the error pipeline (``Errors.render``)."""
+    raise exc
 
 
 _ABORT_REASONS: dict[int, str] = {
@@ -257,27 +240,21 @@ _ABORT_REASONS: dict[int, str] = {
 }
 
 
-def abort(status: int, detail: str | None = None, *, reason: str | None = None) -> Response:
-    """Build an error response; records an ``X-Karu-Reason`` code (explicit or status-derived).
+def abort(status: int, detail: str | None = None, *, reason: str | None = None) -> NoReturn:
+    """Raise an ``HttpError`` (Laravel's ``abort()``): it always stops the handler.
 
-    Statuses without a built-in code (e.g. 410) get no reason unless ``reason=`` is passed.
+    The error goes through ``Errors(render=...)`` and the default renderer like any raised
+    ``HttpError``, so all error responses share one envelope. ``return abort(...)`` still
+    works. ``X-Karu-Reason`` is ``reason=`` or derived from the status (410 has none).
     """
     message = status_phrase(status) if detail is None else detail
     code = reason if reason is not None else _ABORT_REASONS.get(status)
-    unit = current_unit()
-    if code is not None and unit is not None and unit.request is not None:
-        setter = getattr(unit.request, "set_reason", None)
-        if callable(setter):
-            setter(code)
-    return (
-        json({"message": message}, status=status)
-        if _wants_json_from_scope()
-        else text(message, status=status)
-    )
+    raise HttpError(message, status_code=status, reason=code)
 
 
-def abortf(status: int, fmt: str, *args: Any, reason: str | None = None) -> Response:
-    return abort(status, fmt % args if args else fmt, reason=reason)
+def abortf(status: int, fmt: str, *args: Any, reason: str | None = None) -> NoReturn:
+    """``abort(status, fmt % args)``."""
+    abort(status, fmt % args if args else fmt, reason=reason)
 
 
 def ensure_response_cookies(resp: Response, cookies: Sequence[Cookie]) -> Response:

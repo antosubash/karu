@@ -633,12 +633,12 @@ async def test_precognition_opt_in_session_purity_and_non_ascii_csrf() -> None:
         )
         plain.assert_ok().assert_json({"executed": True, "name": "book"})
 
-        # Non-ASCII CSRF token returns 403 (never 500 TypeError)
+        # Non-ASCII CSRF token returns 419 (never 500 TypeError)
         bad_csrf = await client.post(
             "/api/plain",
             json={"name": "book", "_token": "tokén-héllo-✓"},
         )
-        assert bad_csrf.status_code == 403
+        assert bad_csrf.status_code == 419
         assert bad_csrf.headers.get("x-csrf-error") == "token-mismatch"
 
         # Precognition short-circuit does NOT save session or emit Set-Cookie

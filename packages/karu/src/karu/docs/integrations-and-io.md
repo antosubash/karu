@@ -14,7 +14,7 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
-Use `mount_storage_routes()` or `disk_file(..., request=request)` / `disk_download(..., request=request)` to serve files safely. Every streamed file response sets:
+Use `mount_storage_routes()` or `return await disk_file(..., request=request)` / `return await disk_download(..., request=request)` (both are async) to serve files safely. Every streamed file response sets:
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
@@ -72,6 +72,7 @@ Exports:
 
 - Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
 - Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
+- Redirects: **off by default** (as in `httpx`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on (Laravel's `Http::` follows by default); `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.

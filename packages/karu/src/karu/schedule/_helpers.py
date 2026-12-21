@@ -116,16 +116,18 @@ def one_server_key_for(task_name: str, slot: str) -> str:
 
 async def acquire_schedule_guards(
     app: Any, task: Any, label: str, current: datetime
-) -> tuple[bool, Any]:
-    """Acquire per-slot on_one_server key and overlap lock for a scheduled task."""
+) -> tuple[bool, Any, str]:
+    """Acquire per-slot on_one_server key and overlap lock; returns (ok, lock, skip_reason)."""
+    from karu.schedule._events import SKIP_ONE_SERVER, SKIP_OVERLAPPING
+
     if task._on_one_server:
         slot = current.strftime("%Y%m%d%H%M")
         ttl = max(60.0, float(task._overlap_ttl))
         if not bool(await app.cache.add(one_server_key_for(label, slot), True, ttl=ttl)):
-            return False, None
+            return False, None, SKIP_ONE_SERVER
     if task._overlap:
         lock = app.cache.lock(lock_key_for(label), seconds=task._overlap_ttl)
         if not bool(await lock.acquire()):
-            return False, None
-        return True, lock
-    return True, None
+            return False, None, SKIP_OVERLAPPING
+        return True, lock, ""
+    return True, None, ""

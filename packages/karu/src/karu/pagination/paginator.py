@@ -72,6 +72,9 @@ class Paginator[T]:
             current_page=self.current_page,
         )
 
+    def __karu_json__(self) -> dict[str, Any]:
+        return self.to_dict()
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "items": list(self.items),
@@ -132,6 +135,9 @@ class SimplePaginator[T]:
             current_page=self.current_page,
             has_more=self.has_more,
         )
+
+    def __karu_json__(self) -> dict[str, Any]:
+        return self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         return {

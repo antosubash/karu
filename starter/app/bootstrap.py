@@ -18,6 +18,7 @@ def create_options(env: Env | None = None) -> Options:
     """Construct Options for the starter app without mutating os.environ."""
     return Options(
         env=env,
+        base_path=STARTER_ROOT,
         routes=Routes(web=routes.web, api=routes.api),
         migrations=MIGRATIONS,
         seeders=(NoteSeeder,),

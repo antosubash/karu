@@ -72,10 +72,13 @@ class HttpError(KaruError):
         *,
         status_code: int | None = None,
         headers: Mapping[str, str] | None = None,
+        reason: str | None = None,
     ) -> None:
         self.status_code = self.status_code if status_code is None else status_code
         self.detail = self.default_detail if detail is None else detail
         self.headers: dict[str, str] = dict(headers) if headers else {}
+        if reason is not None:
+            self.reason = reason
         super().__init__(self.detail)
 
 
@@ -174,12 +177,14 @@ class TooManyAttemptsError(HttpError):
 
 
 class CSRFTokenMismatchError(HttpError):
+    """CSRF check failed: HTTP 419 (Laravel parity) with ``X-CSRF-Error: token-mismatch``."""
+
     reason = "csrf-token-mismatch"
-    status_code = 403
+    status_code = 419
     default_detail = "CSRF token mismatch."
 
-    def __init__(self, detail: str | None = None) -> None:
-        super().__init__(detail, headers={"X-CSRF-Error": "token-mismatch"})
+    def __init__(self, detail: str | None = None, *, reason: str | None = None) -> None:
+        super().__init__(detail, headers={"X-CSRF-Error": "token-mismatch"}, reason=reason)
 
 
 class InvalidSignatureError(HttpError):

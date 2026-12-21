@@ -2,7 +2,9 @@
 
 ## Requests and Responses (`karu.web`)
 
-Handlers have the async signature `async def handler(r: Request) -> Response`. Route handlers, WebSocket handlers, the fallback and middleware must be `async def`: a plain `def` is rejected at registration with a `TypeError` naming the handler (it would otherwise 500 on every request); a `lambda` that returns a non-awaitable fails the request with the same hint.
+Handlers have the async signature `async def handler(r: Request) -> Response`. Route handlers, WebSocket handlers, the fallback and middleware must be `async def`: a plain `def` is rejected at registration with a `TypeError` naming the handler (it would otherwise 500 on every request); a `lambda` that returns a non-awaitable fails the request with the same hint. A handler that *returns* an un-awaited coroutine (`return disk_download(...)` without `await`) fails with a `500` naming the missing `await`, and an `authorize(...)` that was never awaited fails the request closed (see *Policies* in [Validation and Security](validation-and-security.md)).
+
+`r.disconnected` is an `asyncio.Event` set when the client goes away (read it in long-running handlers and SSE generators, e.g. `while not r.disconnected.is_set(): ...`).
 
 Response builders exported by `karu.web`:
 
@@ -20,8 +22,9 @@ Response builders exported by `karu.web`:
 
 Error helpers:
 
-- `abort(status, detail=None, *, reason=None)` / `abortf(status, fmt, *args, reason=None)` / `fail(exc)` — **`abort()` returns a `Response` rather than raising**, so always write `return abort(422, "...")` (calling `abort(...)` without `return` silently continues handler execution).
-- `Errors` and `render_error` customize error rendering.
+- `abort(status, detail=None, *, reason=None)` / `abortf(status, fmt, *args, reason=None)` raise an `HttpError` (like Laravel's `abort()`), so the handler always stops and the error goes through `Errors(render=...)` and the default renderer like any raised error. `return abort(...)` still type-checks (`NoReturn`). `fail(exc)` raises `exc`. (In v0.1.0 `abort()` returned a `Response` and bypassed `Errors.render`.)
+- `HttpError(detail=None, *, status_code=None, headers=None, reason=None)` — subclass it or pass `reason=` for a per-instance `X-Karu-Reason` code.
+- `Errors` and `render_error` customize error rendering (see *Error rendering* below).
 
 Per-route body/upload limits use `Limits`:
 
@@ -31,9 +34,35 @@ from karu.web import Limits
 upload_limits = Limits(body=1024 * 1024, uploads=20 * 1024 * 1024, max_files=10, max_fields=100)
 ```
 
+### Error rendering
+
+`Options(errors=Errors(ignore=(), report=None, render=None))`:
+
+- `report(exc, request)` (sync or async) replaces the default reporter for errors that are reported: unexpected exceptions and `HttpError`s with status >= 500, unless `isinstance(exc, ignore)`.
+- `render(request, exc) -> Response | None` (sync or async) runs for **every** error turned into a response: raised `HttpError`s and `abort()`, validation errors, CSRF failures, router `404`/`405`, errors from route/stack/global middleware, and unexpected exceptions. Return a `Response` to take over or `None` to fall back to the default renderer (return `None` for `ValidationError` on browser forms to keep the flash-and-redirect behaviour). `exc.reason` is the error's own code (class attribute or `HttpError(..., reason=)`); `request.reason` is the first reason recorded for the request (what `X-Karu-Reason` will show). Copy `exc.headers` (`Allow`, `Retry-After`, `X-RateLimit-*`, `X-CSRF-Error`) onto your response.
+- Default shapes: JSON clients get `{"message": detail}` (`{"message", "errors": {field: [msgs]}}` for `422`; in debug, unexpected exceptions add `"exception"`); browser form `422`s flash errors/old input and redirect back (`303`); other HTML requests get a minimal page, or the debug page (traceback, scrubbed headers) for unexpected exceptions and `5xx` when `APP_DEBUG=true`.
+- **HTML error views:** for HTML requests Karu renders `errors/<status>.html` (then `errors/<N>xx.html`, e.g. `errors/4xx.html`) from your views directory when it exists, with `status`, `message`, `reason` and `exception` (the `HttpError`, or `None` for unexpected exceptions so nothing internal leaks). Unexpected exceptions and `5xx` in debug still show the debug page. A view that fails to render falls back to the built-in page.
+
+An envelope for a JSON API:
+
+```python
+from karu.errors import HttpError
+from karu.web import Errors, Request, Response, json
+
+
+def render(r: Request, exc: BaseException) -> Response | None:
+    if not isinstance(exc, HttpError) or not r.expects_json():
+        return None
+    body = {"error": {"status": exc.status_code, "code": exc.reason, "message": exc.detail}}
+    return json(body, status=exc.status_code, headers=exc.headers)
+
+
+errors = Errors(render=render)  # Options(errors=errors)
+```
+
 `karu.web` also exports `ASGIReceive`, `ASGISend`, `BoundedReceive`, `InputTransform`, `Kernel`, `LifecycleHook`, `Proxies`, `Request`, `Response`, `StreamFactory`, `FORWARDED_HEADERS`, `SECRET_HEADERS`, `ip_network`, `parse_proxies`, `public_asset_handler`, and `scrub_headers`.
 
-> **Note:** HTTP errors (`HttpError`, `NotFoundError`, `ForbiddenError`, …) are public from `karu.web` and `karu.errors` (which also exports `KaruError`, `StartupError`, `ScopeError`); never import `karu._internal.*`. Prefer `abort()` / `abortf()` in handlers. `r.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer. Unmatched `404` responses and errors raised in global middleware (such as `400` from `TrustHosts`) invoke `Errors.render` outside `stacks.web`, so `auth_user()` is `None` and CSRF/session template helpers return empty strings on those responses. `HandleCORS` returns preflight and rejected CORS responses directly without calling `Errors.render`.
+> **Note:** HTTP errors (`HttpError`, `NotFoundError`, `ForbiddenError`, …) are public from `karu.web` and `karu.errors` (which also exports `KaruError`, `StartupError`, `ScopeError`); never import `karu._internal.*`. Use `abort()` / `abortf()` or raise an `HttpError` subclass in handlers. `r.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer. Unmatched `404` responses and errors raised in global middleware (such as `400` from `TrustHosts`) invoke `Errors.render` outside `stacks.web`, so `auth_user()` is `None` and CSRF/session template helpers return empty strings on those responses. `HandleCORS` returns preflight and rejected CORS responses directly without calling `Errors.render`.
 
 ## Routing (`karu.routing`)
 
@@ -57,7 +86,7 @@ def api_routes(r: Router) -> None:
 Key `Router` methods:
 
 - **HTTP verbs:** `match(methods, uri, handler)`, `get`, `post`, `put`, `patch`, `delete`, `options`, `any`.
-- **WebSockets:** `websocket(uri, handler)` registers an ASGI WebSocket route matched under the synthetic `"WEBSOCKET"` method (`WEBSOCKET_METHOD`, kept separate from `_ALL_METHODS`, so `any()` never matches WebSockets). Handlers receive a `KaruWebSocket` (`WebSocket`) with `app`, `path_params`, `path_value(name)`, `ip`, `is_secure`, and `host`, running inside a `UnitScope`. HTTP `Response`-returning middleware does not run on WebSocket handshakes; `TrustHosts` host validation (from global, stack, and route middleware, closing with `1008` on untrusted `Host`) and `route.timeout` (closing with `1001` on timeout) are enforced, and untrusted forwarded headers are stripped from `ws.headers`. Run session/auth middleware for a socket with `await karu.reverb.authenticate_websocket(ws)` (or use `karu.reverb.serve(ws)`), see [Realtime](#realtime-reverb-hub-and-broadcasting-karureverb-karubroadcast). `inertia.live()` remains deferred to `v0.2.0+`.
+- **WebSockets:** `websocket(uri, handler)` registers an ASGI WebSocket route matched under the synthetic `"WEBSOCKET"` method (`WEBSOCKET_METHOD`, kept separate from `_ALL_METHODS`, so `any()` never matches WebSockets). Handlers receive a `KaruWebSocket` (`WebSocket`) with `app`, `path_params`, `path_value(name)`, `ip`, `is_secure`, and `host`, running inside a `UnitScope`. HTTP `Response`-returning middleware does not run on WebSocket handshakes; `TrustHosts` host validation (from global, stack, and route middleware, closing with `1008` on untrusted `Host`) and `route.timeout` (closing with `1001` on timeout) are enforced, and untrusted forwarded headers are stripped from `ws.headers`. Browser handshakes are checked against their `Origin` (cross-site WebSocket hijacking, Reverb's `allowed_origins`): same-origin, the `APP_URL` origin, `CORS_ALLOWED_ORIGINS` and `BROADCAST_ALLOWED_ORIGINS` (comma-separated, `*` allows any) are accepted; any other origin is closed with `1008` before the handler runs (close reason `websocket-origin-not-allowed` in debug/testing; a warning is logged). Handshakes without an `Origin` header (non-browser clients) are allowed. Run session/auth middleware for a socket with `await karu.reverb.authenticate_websocket(ws)` (or use `karu.reverb.serve(ws)`), see [Realtime](#realtime-reverb-hub-and-broadcasting-karureverb-karubroadcast). `inertia.live()` remains deferred to `v0.2.0+`.
 - **Shortcuts:** `redirect(uri, target, status=302)`, `permanent_redirect(uri, target)`, `view(uri, template, data=None)`, `inertia(uri, component, props=None)`, `fallback(handler)`.
 - **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)` (the returned `RouteGroup` supports both `.group(fn)` for nested blocks and direct verb/shortcut chaining: `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, `.options()`, `.any()`, `.match()`, `.websocket()`, `.view()`, `.inertia()`).
 - **Resources:** `resource(name, target, *, only=None, except_=None, middleware=None, parameter=None)` and `singleton(...)`.
@@ -119,7 +148,7 @@ Custom drivers implement `BroadcastDriver` (`name`, `async publish(message)`) an
 Access the per-app `Generator` via `app.urls` (or `r.app.url_for(...)` / `app.url_for(...)`):
 
 - `urls.has(name) -> bool`
-- `urls.to(path, query=None) -> str`
+- `urls.to(path, query=None) -> str` (already-absolute URLs such as `https://...` or `//cdn...` pass through unchanged, plus `query`)
 - `urls.route(name, *params, **named_params) -> str`
 - `urls.signed_route(name, *params, **named_params) -> str`
 - `urls.temporary_signed_route(name, lifetime, *params, **named_params) -> str`
@@ -127,6 +156,8 @@ Access the per-app `Generator` via `app.urls` (or `r.app.url_for(...)` / `app.ur
 - `urls.temporary_signed_url(path, lifetime, query=None) -> str`
 - `urls.temporary_signed_url_until(path, expires, query=None) -> str`
 - `urls.verify(raw_path, raw_query, *, ignore=())` / `urls.verify_request(request, *, ignore=())`
+
+`route()`, `signed_route()`, `temporary_signed_*()` and `app.url_for()` already return absolute `APP_URL`-based URLs; use them directly in emails.
 
 Low-level helpers exported by `karu.urls`: `EXPIRES_PARAM`, `SIGNATURE_PARAM`, `SIGNED_URL_DOMAIN`, `RouteResolver`, `canonical_message`, `sign_bytes`, `verify`.
 
@@ -145,7 +176,11 @@ When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced
 
 | Code | Produced by |
 | --- | --- |
-| `csrf-token-mismatch` | `ValidateCSRFToken` (403) |
+| `csrf-token-mismatch` | `ValidateCSRFToken` (419) |
+| `csrf-session-missing` | `ValidateCSRFToken` (419) when the request carried no session cookie (often `SESSION_SECURE_COOKIE=true` over plain http) |
+| `authorization-not-awaited` | an `authorize(...)` that was never awaited (500, every environment) |
+| `asset-prefix-not-allowed`, `asset-not-found` | `public_asset_handler()` 404s |
+| `websocket-origin-not-allowed` | WebSocket handshake from a disallowed `Origin` (close reason, code `1008`) |
 | `inertia-version-mismatch` | `InertiaMiddleware` stale `X-Inertia-Version` (409 + `X-Inertia-Location`) |
 | `inertia-location` | `inertia.location()` for Inertia visits (409) |
 | `unauthenticated` | `Authenticate` — 401 for JSON/`Accept` clients, redirect to login otherwise |
@@ -187,4 +222,8 @@ Other exports in `karu.middleware`:
 >
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 
-Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).
+Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. The hook is `hook(stacks)` or `hook(stacks, cfg)`; the two-argument form receives the loaded `Config`, e.g. `stacks.global_.replace(TrustHosts, TrustHosts(("api.example.com",), app_url=cfg.app.url, env=cfg.app.env))`.
+
+`Throttle` adds `X-RateLimit-Limit` / `X-RateLimit-Remaining` to every response that consumed a hit, including error responses raised downstream (`422`, `403`, ...).
+
+`app.route_entries()` returns `RouteTableEntry` frozen dataclasses (the `route:list` rows): `methods` (tuple), `uri`, `name` (`""` when unnamed), `domain` (`""` when none), `stack` (`"web"`, `"api"`, `"bare"`), `middleware_count` (route middleware), `stack_middleware_count`, `global_middleware_count`. Serialize with `dataclasses.asdict(entry)`. There are no request/response schemas in it. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).

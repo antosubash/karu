@@ -1,0 +1,46 @@
+"""Round-5 DX fix ledger#16: ``karu.testing.live_server`` (real socket, lifespan, teardown)."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from karu import Options, Routes
+from karu.routing import Router
+from karu.testing import TestClient, live_server
+from karu.web import Request, Response, json
+
+pytestmark = pytest.mark.integration
+
+
+def _options() -> Options:
+    async def hello(req: Request) -> Response:
+        return json({"host": req.headers.get("host"), "env": req.app.config.app.env})
+
+    def routes(r: Router) -> None:
+        r.get("/hello", hello)
+
+    return Options(routes=Routes(api=routes))
+
+
+async def test_live_server_serves_over_tcp_and_shuts_down() -> None:
+    async with live_server(_options()) as server:
+        assert server.port > 0
+        assert server.url == f"http://127.0.0.1:{server.port}"
+        assert server.ws_url.startswith("ws://127.0.0.1:")
+        async with httpx.AsyncClient(base_url=server.url) as http:
+            assert (await http.get("/up")).status_code == 200
+            body = (await http.get("/api/hello")).json()
+        assert body == {"host": f"127.0.0.1:{server.port}", "env": "testing"}
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(httpx.ConnectError):
+            await http.get(server.url_for("/up"))
+
+
+async def test_live_server_accepts_env_overrides_and_rejects_env_with_app() -> None:
+    async with live_server(_options(), env={"APP_NAME": "Live"}) as server:
+        assert server.app.config.app.name == "Live"
+    async with TestClient(_options()) as client:
+        with pytest.raises(TypeError):
+            async with live_server(client.app, env={"A": "b"}):
+                pass

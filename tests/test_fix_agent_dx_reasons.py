@@ -87,7 +87,7 @@ async def _probe(tmp_path: Path, env: dict[str, str]) -> dict[str, str | None]:
 async def test_reason_header_in_testing_mode(tmp_path: Path) -> None:
     got = await _probe(tmp_path, {"APP_ENV": "testing"})
     assert got == {
-        "csrf": "csrf-token-mismatch",
+        "csrf": "csrf-session-missing",
         "forbidden": "forbidden",
         "inertia": "inertia-version-mismatch",
         "throttled": "throttled",
@@ -98,7 +98,7 @@ async def test_reason_header_in_testing_mode(tmp_path: Path) -> None:
 
 async def test_reason_header_in_debug_mode(tmp_path: Path) -> None:
     got = await _probe(tmp_path, {"APP_ENV": "local", "APP_DEBUG": "true"})
-    assert got["csrf"] == "csrf-token-mismatch"
+    assert got["csrf"] == "csrf-session-missing"
 
 
 async def test_reason_header_never_in_production(tmp_path: Path) -> None:

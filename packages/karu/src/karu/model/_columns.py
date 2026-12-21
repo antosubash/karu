@@ -199,7 +199,21 @@ def resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
         base_mod = sys.modules.get(getattr(base, "__module__", ""))
         globalns = vars(base_mod) if base_mod is not None else {}
         for name, ann in inspect.get_annotations(base).items():
-            hints[name] = _eval_annotation_fallback(ann, globalns) if isinstance(ann, str) else ann
+            if not isinstance(ann, str):
+                hints[name] = ann
+                continue
+            try:
+                hints[name] = _eval_annotation_fallback(ann, globalns)
+            except (NameError, TypeError) as exc:
+                msg = (
+                    f"Cannot resolve the annotation {ann!r} of {base.__qualname__}.{name}: "
+                    f"{exc}. Model annotations are resolved against the model's module "
+                    "globals, so import every name they use (Annotated, SecretStr, ...) "
+                    "at module level, not inside a function."
+                )
+                if isinstance(exc, NameError):
+                    raise NameError(msg, name=exc.name) from exc
+                raise TypeError(msg) from exc
     return hints
 
 

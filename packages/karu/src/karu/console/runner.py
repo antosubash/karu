@@ -9,10 +9,12 @@ from collections.abc import Sequence
 from typing import Any
 
 from rich.console import Console as RichConsole
+from rich.text import Text
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
 from karu.console._args import parse_options
+from karu.console._validate import unknown_command_message, unknown_option
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -32,6 +34,10 @@ def _print_command_help(console: RichConsole, command: Command) -> None:
         return
     for line in usage:
         console.print(f"Usage: {line}", markup=False)
+
+
+def _print_error(console: RichConsole, message: str) -> None:
+    console.print(Text.assemble(("ERROR", "red"), " ", message), soft_wrap=True, highlight=False)
 
 
 def _split_common_flags(
@@ -167,7 +173,7 @@ class Console:
         try:
             args, force, show, isolated_code = _split_common_flags(raw_args)
         except ValueError as exc:
-            self._console.print(f"[red]ERROR[/red] {exc}")
+            _print_error(self._console, str(exc))
             return 1
 
         if not args:
@@ -178,12 +184,16 @@ class Console:
             args = ("help", *args[1:])
         command = self.commands.get(cmd_name)
         if command is None:
-            self._console.print(f"[red]ERROR[/red] Unknown command: {cmd_name}")
+            _print_error(self._console, unknown_command_message(cmd_name, self.commands))
             return 1
 
         if any(flag in _HELP_FLAGS for flag in args[1:]):
             _print_command_help(self._console, command)
             return 0
+        bad_option = unknown_option(command, args[1:])
+        if bad_option is not None:
+            _print_error(self._console, bad_option)
+            return 1
 
         ctx = ConsoleContext(
             app=self._app,

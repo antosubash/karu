@@ -9,6 +9,8 @@ from typing import Any, Self
 
 import httpx
 
+from karu.testing._json_assert import JsonAssertions
+
 __all__ = ["TestResponse"]
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -21,35 +23,7 @@ def _strip_html(raw: str) -> str:
     return _WS_RE.sub(" ", unescaped).strip()
 
 
-def _resolve_json_path(data: Any, path: str) -> Any:
-    current = data
-    for segment in path.split("."):
-        if isinstance(current, Mapping):
-            if segment not in current:
-                raise AssertionError(f"JSON path {path!r} missing key {segment!r} in {current!r}.")
-            current = current[segment]
-        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
-            try:
-                idx = int(segment)
-            except ValueError as exc:
-                raise AssertionError(
-                    f"JSON path {path!r} expected integer index, got {segment!r}."
-                ) from exc
-            try:
-                current = current[idx]
-            except IndexError as exc:
-                raise AssertionError(
-                    f"JSON path {path!r} index {idx} out of range (len={len(current)})."
-                ) from exc
-        else:
-            type_name = type(current).__name__
-            raise AssertionError(
-                f"JSON path {path!r} cannot traverse segment {segment!r} on {type_name}."
-            )
-    return current
-
-
-class TestResponse:
+class TestResponse(JsonAssertions):
     """Fluent assertion wrapper over an httpx.Response returned by TestClient."""
 
     __test__ = False
@@ -89,14 +63,26 @@ class TestResponse:
     def cookies(self) -> httpx.Cookies:
         return self._response.cookies
 
-    def json(self) -> Any:
-        return self._response.json()
+    def diagnostics(self) -> str:
+        """Status-failure context: ``X-Karu-Reason``, redirect target and a body excerpt."""
+        hdrs = self._response.headers
+        parts: list[str] = []
+        for name in ("x-karu-reason", "location", "x-inertia-location", "x-csrf-error"):
+            if (value := hdrs.get(name)) is not None:
+                parts.append(f"{name.title()}: {value}")
+        try:
+            body = self._response.text[:300]
+        except httpx.ResponseNotRead:
+            body = ""
+        if body:
+            parts.append(f"Body: {body!r}")
+        return f" [{'; '.join(parts)}]" if parts else ""
 
     def assert_status(self, code: int) -> Self:
         if self._response.status_code != code:
-            body = self._response.text[:300]
             raise AssertionError(
-                f"Expected HTTP status {code}, got {self._response.status_code}. Body: {body!r}"
+                f"Expected HTTP status {code}, got {self._response.status_code}."
+                f"{self.diagnostics()}"
             )
         return self
 
@@ -121,9 +107,13 @@ class TestResponse:
     def assert_redirect(self, location: str | None = None, *, status: int | None = None) -> Self:
         actual_status = self._response.status_code
         if status is not None and actual_status != status:
-            raise AssertionError(f"Expected redirect status {status}, got {actual_status}.")
+            raise AssertionError(
+                f"Expected redirect status {status}, got {actual_status}.{self.diagnostics()}"
+            )
         if status is None and actual_status not in (301, 302, 303, 307, 308):
-            raise AssertionError(f"Expected a 3xx redirect status, got {actual_status}.")
+            raise AssertionError(
+                f"Expected a 3xx redirect status, got {actual_status}.{self.diagnostics()}"
+            )
         if (
             location is not None
             and (actual_loc := self._response.headers.get("location")) != location
@@ -197,78 +187,10 @@ class TestResponse:
             cursor = pos + len(item)
         return self
 
-    def assert_json(self, expected: Any) -> Self:
-        actual = self.json()
-        if actual != expected:
-            raise AssertionError(f"Expected JSON {expected!r}, got {actual!r}.")
-        return self
-
-    def assert_json_path(self, path: str, expected: Any) -> Self:
-        actual = _resolve_json_path(self.json(), path)
-        if actual != expected:
-            raise AssertionError(f"Expected JSON path {path!r} == {expected!r}, got {actual!r}.")
-        return self
-
-    def assert_json_count(self, count: int, path: str | None = None) -> Self:
-        target = self.json() if path is None else _resolve_json_path(self.json(), path)
-        if not isinstance(target, (Mapping, Sequence)) or isinstance(
-            target, (str, bytes, bytearray)
-        ):
-            type_name = type(target).__name__
-            raise AssertionError(
-                f"Expected collection at JSON path {path or '<root>'!r}, got {type_name}."
-            )
-        actual = len(target)
-        if actual != count:
-            raise AssertionError(
-                f"Expected JSON count {count} at {path or '<root>'!r}, got {actual}."
-            )
-        return self
-
     def assert_successful_precognition(self) -> Self:
         self.assert_no_content()
         self.assert_header("Precognition", "true")
         self.assert_header("Precognition-Success", "true")
-        return self
-
-    def assert_validation_errors(
-        self,
-        fields: str | Sequence[str] | Mapping[str, str] | None = None,
-        *,
-        status: int = 422,
-        bag: str = "default",
-    ) -> Self:
-        errors: Mapping[str, Any] | None = None
-        ctype = self._response.headers.get("content-type", "").lower()
-        if "json" in ctype or self._response.status_code == status:
-            self.assert_status(status)
-            body = self.json()
-            if not isinstance(body, Mapping) or not isinstance(body.get("errors"), Mapping):
-                raise AssertionError(f"Expected validation errors dict in JSON body, got {body!r}.")
-            errors = body["errors"]
-        elif self._session_data is not None:
-            bags = self._session_data.get("_errors")
-            if isinstance(bags, Mapping) and isinstance(bags.get(bag), Mapping):
-                errors = bags[bag]
-        if errors is None:
-            raise AssertionError(f"Expected validation errors in bag {bag!r}, found none.")
-        if isinstance(fields, str):
-            expected_keys: list[str] = [fields]
-        elif fields is not None:
-            expected_keys = list(fields)
-        else:
-            return self
-        for key in expected_keys:
-            if key not in errors or not errors[key]:
-                raise AssertionError(
-                    f"Expected validation error for {key!r}; actual keys: {sorted(errors.keys())}."
-                )
-            if isinstance(fields, Mapping):
-                needle = fields[key]
-                if not any(needle in str(msg) for msg in errors[key]):
-                    raise AssertionError(
-                        f"Expected error for {key!r} to contain {needle!r}; got {errors[key]!r}."
-                    )
         return self
 
     def assert_session_has(self, key: str, value: Any = _MISSING) -> Self:

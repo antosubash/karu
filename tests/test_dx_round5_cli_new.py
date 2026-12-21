@@ -1,0 +1,203 @@
+"""Round-5 DX regressions for `karu new` (F1 install source/extras, F6 tool config, classroom#7)."""
+
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from rich.console import Console as RichConsole
+
+import karu
+from karu.cli import main as cli_main
+from karu.console import Console
+from karu.console.builtin import standalone_commands
+from karu.scaffold import scaffold_app
+from karu.scaffold.source import detect_karu_project, resolve_karu_source
+
+KARU_PROJECT = Path(karu.__file__).resolve().parent.parent.parent
+KINDS = ("api", "inertia", "ssr")
+
+
+def _scaffold(kind: str, dest: Path) -> Path:
+    return scaffold_app("demo", dest_dir=dest, api=kind == "api", ssr=kind == "ssr")
+
+
+def _pyproject(target: Path) -> dict:
+    return tomllib.loads((target / "pyproject.toml").read_text(encoding="utf-8"))
+
+
+async def _new(args: list[str]) -> tuple[int, str]:
+    buf = io.StringIO()
+    con = RichConsole(file=buf, force_terminal=False, no_color=True, width=200)
+    code = await Console(console=con, defaults=standalone_commands()).arun(["new", *args])
+    return code, buf.getvalue()
+
+
+def test_detects_the_karu_source_checkout_this_test_runs_from() -> None:
+    assert detect_karu_project() == KARU_PROJECT
+    assert (KARU_PROJECT / "pyproject.toml").is_file()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_generated_pyproject_points_uv_at_the_local_karu_checkout(
+    tmp_path: Path, kind: str
+) -> None:
+    target = _scaffold(kind, tmp_path)
+    data = _pyproject(target)
+    assert data["project"]["dependencies"] == ["karu[sqlite]"]
+    source = data["tool"]["uv"]["sources"]["karu"]
+    assert source["editable"] is True
+    assert (target / source["path"]).resolve() == KARU_PROJECT
+    dev = data["dependency-groups"]["dev"]
+    assert "karu[testing]" in dev  # Factory needs faker
+    assert any(d.startswith("ty") for d in dev)
+    # F6: standalone tool config, so checks work inside and outside the monorepo.
+    assert data["tool"]["ty"]["environment"]["root"] == ["."]
+    assert data["tool"]["pytest"]["ini_options"]["pythonpath"] == ["."]
+    assert "select" in data["tool"]["ruff"]["lint"]
+
+
+def test_path_source_is_absolute_outside_the_checkout(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    path = _pyproject(target)["tool"]["uv"]["sources"]["karu"]["path"]
+    repo_root = KARU_PROJECT.parent.parent
+    if not tmp_path.resolve().is_relative_to(repo_root):
+        assert Path(path).is_absolute()
+
+
+def test_source_resolution_modes(tmp_path: Path) -> None:
+    assert resolve_karu_source("pypi") is None
+    git = resolve_karu_source("git+https://example.com/karu.git@v0.1.0")
+    assert git == {
+        "git": "https://example.com/karu.git",
+        "rev": "v0.1.0",
+        "subdirectory": "packages/karu",
+    }
+    # A checkout root or the package project itself are both accepted as a path.
+    repo_root = KARU_PROJECT.parent.parent
+    for given in (repo_root, KARU_PROJECT):
+        resolved = resolve_karu_source(str(given))
+        assert resolved is not None
+        assert Path(str(resolved["path"])).resolve() == KARU_PROJECT
+    with pytest.raises(ValueError, match="karu"):
+        resolve_karu_source(str(tmp_path))
+
+
+def test_pypi_source_writes_no_uv_sources(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True, karu_source="pypi")
+    assert "sources" not in _pyproject(target)["tool"]["uv"]
+
+
+def test_db_and_redis_flags_choose_extras_and_env(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True, db="postgres", redis=True)
+    assert _pyproject(target)["project"]["dependencies"] == ["karu[postgres,redis]"]
+    env = (target / ".env").read_text(encoding="utf-8")
+    assert "DB_URL=postgresql+psycopg://" in env
+    assert "REDIS_URL=redis://" in env
+    with pytest.raises(ValueError, match="--db"):
+        scaffold_app("other", dest_dir=tmp_path, api=True, db="oracle")
+
+
+async def test_new_prints_working_next_steps(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--api"])
+    assert code == 0, out
+    assert "uv sync" in out
+    assert "main.py migrate" in out
+    assert "uv run pytest" in out
+    assert str(KARU_PROJECT) in out  # tells the user where karu is installed from
+
+
+async def test_new_with_pypi_source_warns_karu_is_unpublished(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--api", "--karu-source=pypi"])
+    assert code == 0, out
+    assert "--karu-source" in out
+
+
+async def test_new_rejects_unknown_options(tmp_path: Path) -> None:
+    code, out = await _new(["demo", f"--dir={tmp_path}", "--apii"])
+    assert code == 1
+    assert "--api" in out
+
+
+def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
+    res = CliRunner().invoke(
+        cli_main,
+        ["new", "clicked", "--dir", str(tmp_path), "--api", "--db", "postgres", "--redis",
+         "--karu-source", "pypi"],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    assert _pyproject(tmp_path / "clicked")["project"]["dependencies"] == ["karu[postgres,redis]"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_scaffold_has_migrations_registry_and_base_path(tmp_path: Path, kind: str) -> None:
+    target = _scaffold(kind, tmp_path)
+    init = (target / "app" / "migrations" / "__init__.py").read_text(encoding="utf-8")
+    assert "MIGRATIONS" in init
+    bootstrap = (target / "app" / "bootstrap.py").read_text(encoding="utf-8")
+    assert "migrations=MIGRATIONS" in bootstrap
+    assert "base_path=" in bootstrap
+    assert "def create_options(env: Env | None = None)" in bootstrap
+    example = (target / ".env.example").read_text(encoding="utf-8")
+    assert "database.sqlite3" not in example
+
+
+def test_inertia_scaffold_is_wired_for_sessions_csrf_auth_and_errors(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    routes = (target / "app" / "routes.py").read_text(encoding="utf-8")
+    for needle in (
+        "EncryptCookies()",
+        "StartSession()",
+        "ValidateCSRFToken()",
+        "render_errors=True",
+    ):
+        assert needle in routes
+    assert "share_request" in (target / "app" / "middleware.py").read_text(encoding="utf-8")
+    assert (target / "resources" / "js" / "pages" / "Error.tsx").is_file()
+    migrations = (target / "app" / "migrations" / "__init__.py").read_text(encoding="utf-8")
+    assert "create_users" in migrations
+    assert (target / "app" / "models" / "user.py").is_file()
+
+
+def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "DB_", "PYTEST_"))}
+    return subprocess.run(  # noqa: S603
+        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=300, check=False
+    )
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) -> None:
+    target = _scaffold(kind, tmp_path)
+    tests = _run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:randomly", "-p", "no:cacheprovider"],
+        target,
+    )
+    assert tests.returncode == 0, tests.stdout[-3000:] + tests.stderr[-2000:]
+    lint = _run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
+    assert lint.returncode == 0, lint.stdout[-3000:]
+    fmt = _run([sys.executable, "-m", "ruff", "format", "--check", "--no-cache", "."], target)
+    assert fmt.returncode == 0, fmt.stdout[-3000:]
+    ty = shutil.which("ty", path=str(Path(sys.executable).parent))
+    if ty is not None:
+        checked = _run([ty, "check", "--python", sys.executable, "."], target)
+        assert checked.returncode == 0, checked.stdout[-3000:]
+    migrate = _run([sys.executable, "main.py", "migrate"], target)
+    assert migrate.returncode == 0, migrate.stdout + migrate.stderr
+    assert (target / "storage" / "karu.db").is_file()
+
+
+def test_bundled_template_pyproject_matches_the_renderer() -> None:
+    """The template keeps a pyproject (so ruff/ty see its config); scaffolds regenerate it."""
+    from karu.scaffold._common import render_pyproject
+
+    bundled = Path(karu.__file__).parent / "_starter_template" / "pyproject.toml"
+    expected = render_pyproject("{{app_name}} built with Karu", extras=("sqlite",), sources="")
+    assert bundled.read_text(encoding="utf-8") == expected

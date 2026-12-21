@@ -72,6 +72,10 @@ def extract_pydantic_errors(
         if any(str(part) == "is-instance[Sometimes]" for part in raw_loc):
             continue
         path = format_loc(raw_loc)
+        field_err = (err.get("ctx") or {}).get("error")
+        if isinstance(getattr(field_err, "field", None), str) and isinstance(field_err, ValueError):
+            target = str(getattr(field_err, "field", ""))
+            path = target if path == "__root__" else f"{path}.{target}"
         failed_paths.add(path)
         raw_msg = str(err.get("msg", "Invalid value."))
         for prefix in ("Value error, ", "Assertion failed, "):

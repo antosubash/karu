@@ -45,7 +45,7 @@ class QueueWorkCommand:
     description = "Process jobs from the queue."
     usage = (
         "queue:work [--queue=default] [--connection=<name>] "
-        "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty]"
+        "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty] [--quiet]"
     )
 
     tick_process = "queue"
@@ -79,9 +79,11 @@ class QueueWorkCommand:
             c.error("Invalid integer option for --max-jobs or --concurrency.")
             return 1
         stop_event = getattr(c.app, "stop_event", None)
+        quiet = bool(c.options.get("quiet") or has_flag(c.args, "--quiet"))
         worker = Worker(
             manager, queues=queues, connection=connection, concurrency=concurrency,
             max_jobs=max_jobs, once=once, stop_when_empty=stop_when_empty, stop_event=stop_event,
+            log_jobs=not quiet,
         )  # fmt: skip
         with stop_on_signals(stop_event):
             processed = await worker.run()

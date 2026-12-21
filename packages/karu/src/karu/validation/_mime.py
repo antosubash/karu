@@ -1,0 +1,103 @@
+"""Content-based MIME detection from magic bytes (filename extensions are never trusted alone)."""
+
+from __future__ import annotations
+
+import codecs
+from pathlib import PurePath
+
+__all__ = ["SNIFF_BYTES", "sniff_mime"]
+
+SNIFF_BYTES = 65536
+"""How many leading bytes ``FileRule`` passes to ``sniff_mime`` (enough for OOXML entry names)."""
+
+_OOXML = (
+    (b"word/", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    (b"xl/", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    (b"ppt/", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+)
+_FTYP_BRANDS = {
+    b"qt  ": "video/quicktime",
+    b"M4A ": "audio/mp4",
+    b"avif": "image/avif",
+    b"avis": "image/avif",
+    b"heic": "image/heic",
+    b"heix": "image/heic",
+    b"mif1": "image/heif",
+}
+_TEXT_BY_EXTENSION = {
+    "csv": "text/csv",
+    "tsv": "text/tab-separated-values",
+    "md": "text/markdown",
+    "markdown": "text/markdown",
+}
+_TEXT_CONTROL_OK = frozenset(b"\t\n\r\f\x1b")
+
+
+def _sniff_zip(head: bytes) -> str:
+    if head[30:38] == b"mimetype":
+        declared = head[38:120].split(b"PK", 1)[0]
+        if declared.startswith(b"application/vnd.oasis.opendocument."):
+            return declared.decode("ascii", "replace")
+    if b"[Content_Types].xml" in head:
+        for marker, mime in _OOXML:
+            if marker in head:
+                return mime
+    return "application/zip"
+
+
+def _sniff_magic(head: bytes) -> str | None:
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(head) >= 12 and head[:4] == b"RIFF":
+        return {b"WEBP": "image/webp", b"WAVE": "audio/wav", b"AVI ": "video/x-msvideo"}.get(
+            head[8:12]
+        )
+    if head.startswith(b"%PDF-"):
+        return "application/pdf"
+    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+        return _sniff_zip(head)
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return _FTYP_BRANDS.get(head[8:12], "video/mp4")
+    if head.startswith(b"\x1aE\xdf\xa3"):
+        return "video/webm" if b"webm" in head[:64] else "video/x-matroska"
+    if head.startswith(b"ID3") or head[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+        return "audio/mpeg"
+    if head.startswith(b"OggS"):
+        return "audio/ogg"
+    if head.startswith(b"fLaC"):
+        return "audio/flac"
+    if head.startswith(b"\x1f\x8b"):
+        return "application/gzip"
+    return None
+
+
+def _looks_like_text(head: bytes) -> bool:
+    if not head or b"\x00" in head:
+        return False
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    try:
+        decoder.decode(head, final=False)  # tolerate a multi-byte char cut at the end
+    except UnicodeDecodeError:
+        return False
+    controls = sum(1 for b in head if b < 0x20 and b not in _TEXT_CONTROL_OK)
+    return controls * 100 <= len(head)
+
+
+def sniff_mime(head: bytes, *, filename: str | None = None, text: bool = False) -> str | None:
+    """Detect the real MIME type of an upload from its leading bytes.
+
+    Recognises images (png/jpeg/gif/webp/avif/heic), pdf, zip and zip-based documents
+    (docx/xlsx/pptx/OpenDocument), mp4/quicktime/webm/mkv/avi, mp3/wav/ogg/flac and gzip.
+    Plain text has no magic bytes, so it is only reported when ``text=True``: UTF-8 without
+    NUL bytes is ``text/plain``, refined to ``text/csv`` / ``text/tab-separated-values`` /
+    ``text/markdown`` by the ``filename`` extension.
+    """
+    detected = _sniff_magic(head)
+    if detected is not None or not text or not _looks_like_text(head):
+        return detected
+    ext = PurePath(filename or "").suffix.lower().lstrip(".")
+    return _TEXT_BY_EXTENSION.get(ext, "text/plain")

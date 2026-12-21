@@ -59,5 +59,23 @@ class ValidateCSRFToken:
         if not provided or not hmac.compare_digest(
             provided.encode("utf-8"), expected.encode("utf-8")
         ):
-            raise CSRFTokenMismatchError()
+            raise _mismatch(r)
         return await next(r)
+
+
+def _mismatch(r: Request) -> CSRFTokenMismatchError:
+    """Name the common cause: the browser/client sent no session cookie at all."""
+    cfg = getattr(getattr(r.app, "config", None), "session", None)
+    cookie = str(getattr(cfg, "cookie", "karu_session"))
+    if cookie in r.cookies:
+        return CSRFTokenMismatchError()
+    hint = " Check that the client keeps cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
+    if bool(getattr(cfg, "secure", False)) and not r.is_secure:
+        hint = (
+            " SESSION_SECURE_COOKIE is true but this request is plain http, so the Secure "
+            "session cookie is never sent back; use https or SESSION_SECURE_COOKIE=false locally."
+        )
+    return CSRFTokenMismatchError(
+        f"CSRF token mismatch. The request carried no session cookie ({cookie}).{hint}",
+        reason="csrf-session-missing",
+    )

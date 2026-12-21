@@ -28,8 +28,10 @@ async def test_schedule_work_handles_sigterm() -> None:
             return datetime.now(UTC)
 
     class _Sched:
-        async def run_due(self, app: object) -> None:
-            return None
+        async def run_due_report(self, app: object) -> object:
+            from karu.schedule import ScheduleRunReport
+
+            return ScheduleRunReport()
 
     class _App:
         stop_event = asyncio.Event()

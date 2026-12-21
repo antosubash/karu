@@ -219,6 +219,8 @@ class ColumnDef:
             )
         if kind == "date":
             return sa.Date()
+        if kind == "time":
+            return sa.Time()
         if kind in ("datetime", "timestamp"):
             return sa.DateTime(timezone=False)
         if kind == "timestamp_tz":

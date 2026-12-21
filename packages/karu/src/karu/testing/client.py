@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import dataclasses
+import warnings
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, AsyncExitStack
 from datetime import datetime
@@ -18,6 +19,7 @@ from karu.config.env import Env, read_testing_env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
+from karu.testing._client_extras import ClientExtrasMixin
 from karu.testing._client_fakes import ClientFakesMixin
 from karu.testing._cookies import (
     CookieKey,
@@ -29,12 +31,12 @@ from karu.testing._cookies import (
 )
 from karu.testing._helpers import (
     JSON_UNSET,
-    PrecognitionClient,
     build_post_json_kwargs,
     fake_file,
     fake_image,
 )
 from karu.testing._modes import ClientModes
+from karu.testing._secure_context import insecure_secure_cookie_name
 from karu.testing.command import CommandTester
 from karu.testing.refresh import RefreshDatabase
 from karu.testing.refresh import seed_once as _seed_once
@@ -43,7 +45,7 @@ from karu.testing.web import TestResponse
 __all__ = ["TestClient", "fake_file", "fake_image"]
 
 
-class TestClient(ClientModes, ClientFakesMixin):
+class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
     """Async HTTP test client managing App lifespan, FrozenClock, and cookie expiration."""
 
     __test__ = False
@@ -75,6 +77,7 @@ class TestClient(ClientModes, ClientFakesMixin):
         self._app.set_clock(self._clock)
         self._cookies = httpx.Cookies(ScopedCookieJar())
         self._cookie_expiries: dict[CookieKey, datetime] = {}
+        self._warned_secure: set[str] = set()
         self._http: httpx.AsyncClient | None = None
         self._stack: AsyncExitStack | None = None
         self._session_sink_var: contextvars.ContextVar[dict[str, Any] | None] = (
@@ -139,11 +142,16 @@ class TestClient(ClientModes, ClientFakesMixin):
         *,
         seed: bool = False,
         statement_savepoints: bool = True,
+        fresh: bool = False,
+        scope: bool = True,
     ) -> RefreshDatabase:
+        """Roll back each test; also binds ``client.scope()`` for model calls in the block."""
         return RefreshDatabase(
             self,
             seed=seed,
             statement_savepoints=statement_savepoints,
+            fresh=fresh,
+            scope=scope,
         )
 
     async def seed_once(
@@ -158,15 +166,7 @@ class TestClient(ClientModes, ClientFakesMixin):
         stack = AsyncExitStack()
         await stack.enter_async_context(self._app)
 
-        async def _capture_asgi(scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
-            sink = self._session_sink_var.get()
-            if scope.get("type") == "http":
-                self._apply_request_modes(scope)
-                if sink is not None:
-                    scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
-            await self._app(scope, receive, send)
-
-        transport = httpx.ASGITransport(app=_capture_asgi)
+        transport = httpx.ASGITransport(app=self._asgi_entry)
         http_client = httpx.AsyncClient(
             transport=transport,
             base_url=self._base_url,
@@ -184,6 +184,14 @@ class TestClient(ClientModes, ClientFakesMixin):
             stack, self._stack = self._stack, None
             self._http = None
             await stack.aclose()
+
+    async def _asgi_entry(self, scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
+        sink = self._session_sink_var.get()
+        if scope.get("type") == "http":
+            self._apply_request_modes(scope)
+            if sink is not None:
+                scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
+        await self._app(scope, receive, send)
 
     def _require_http(self) -> httpx.AsyncClient:
         if self._http is None:
@@ -203,11 +211,25 @@ class TestClient(ClientModes, ClientFakesMixin):
             except RuntimeError:
                 req_url = httpx.URL(self._base_url)
             for header_val in resp.headers.get_list("set-cookie"):
+                self._warn_dropped_secure_cookie(header_val, req_url)
                 for key, expires_at in parse_cookie_expiry_updates(header_val, now, req_url):
                     if expires_at is None:
                         self._cookie_expiries.pop(key, None)
                     else:
                         self._cookie_expiries[key] = expires_at
+
+    def _warn_dropped_secure_cookie(self, header_val: str, req_url: httpx.URL) -> None:
+        name = insecure_secure_cookie_name(header_val, req_url)
+        if name is None or name in self._warned_secure:
+            return
+        self._warned_secure.add(name)
+        warnings.warn(
+            f"TestClient received Secure cookie {name!r} over plain http://{req_url.host}; it "
+            "will not be sent back (only localhost/loopback hosts count as secure over http). "
+            "Use base_url='https://...' or 'http://localhost', or SESSION_SECURE_COOKIE=false.",
+            UserWarning,
+            stacklevel=4,
+        )
 
     async def request(self, method: str, url: str, **kwargs: Any) -> TestResponse:
         client = self._require_http()
@@ -255,18 +277,3 @@ class TestClient(ClientModes, ClientFakesMixin):
 
     async def head(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("HEAD", url, **kwargs)
-
-    def with_precognition(
-        self, validate_only: str | Sequence[str] | None = None
-    ) -> PrecognitionClient:
-        return PrecognitionClient(self, validate_only)
-
-    def inertia_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
-        """Return Inertia request headers matching the app's current asset version."""
-        headers: dict[str, str] = {"X-Inertia": "true"}
-        version = self._app.inertia.version()
-        if version:
-            headers["X-Inertia-Version"] = version
-        if extra:
-            headers.update(extra)
-        return headers

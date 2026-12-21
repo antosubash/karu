@@ -181,6 +181,9 @@ def _prepare_for_json(obj: Any) -> Any:
         return out
     if isinstance(obj, (list, tuple)):
         return [item for item in (_prepare_for_json(v) for v in obj) if item is not UNSET]
+    to_json = getattr(type(obj), "__karu_json__", None)
+    if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
+        return _prepare_for_json(to_json(obj))
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         hidden: frozenset[str] = frozenset(getattr(obj, "_karu_hidden_fields", ()))
         loaded: frozenset[str] | None = getattr(obj, "_karu_loaded_relations", None)

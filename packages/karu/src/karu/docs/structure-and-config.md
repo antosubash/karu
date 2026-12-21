@@ -27,13 +27,15 @@ app = App(options)
 
 Key `Options` fields (`karu.options.Options`):
 
-- Core: `config`, `configure`, `env`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer`, `cors`, `errors`.
+- Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer`, `cors`, `errors`.
 - Logging: `logger`, `log_handler` (single handler or sequence).
 - Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`.
 - Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
 - Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`.
 - Integrations: `disks`, `mailers`, `http_client`.
+
+**Where `.env` comes from.** With `env=None`, `App` reads `<base_path>/.env` (overlaid with `os.environ`). `base_path` defaults to `find_root()` from the current directory, but `karu.run()` sets it to the entry script's project (the nearest directory with a `pyproject.toml` or `.env` above `main.py`), so `python path/to/app/main.py migrate` from cron or another directory uses the app's `.env`, not the caller's. Scaffolded apps pass `base_path=APP_ROOT` explicitly. Relative SQLite paths in `DB_URL` (including the default `storage/karu.db`) resolve against the same root. `Env.dotenv_path` records the file that was loaded (`None` when none was), and `python main.py info` prints it together with the database URL (password masked) and the cache/queue/session drivers.
 
 `Routes` configures the three route stacks plus the health probe:
 
@@ -115,7 +117,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 
 Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 
-- `read_env(root: Path | None = None) -> Env`
+- `read_env(root: Path | None = None) -> Env` — reads `root/.env` (default root: `find_root()`); the loaded path is on `env.dotenv_path`.
 - `read_testing_env(overrides: Mapping[str, str] | None = None, *, root: Path | None = None) -> Env` — defaults include `APP_ENV=testing`, `APP_DEBUG=true` (switched off when `overrides` set `APP_ENV=production` without `APP_DEBUG`) and a fixed non-secret `APP_KEY`.
 - `find_root(start: Path | None = None) -> Path`
 - `parse_duration(raw: str) -> float`
@@ -134,11 +136,11 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |
-| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
+| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`; relative SQLite paths resolve against the app root), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
 | `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_PREFIX` (`"karu_sess:"`, Redis key prefix for `SESSION_DRIVER=redis`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
 | `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot) |
-| `broadcast` | `BROADCAST_DRIVER` (`"local"`; `local`, `redis`, `log`, `null`; `local` with `SERVER_WORKERS` > 1 fails boot), `BROADCAST_REDIS_CONNECTION` (`"default"`), `BROADCAST_PREFIX` (`"karu_broadcast"`, Redis pub/sub channel, validated for `redis`), `BROADCAST_OUTBOX_SIZE` (`1024` frames per socket before a 4008 slow-consumer close), `BROADCAST_QUEUE` / `BROADCAST_QUEUE_CONNECTION` (queue for `broadcast_queued` events; default queue settings), `BROADCAST_HISTORY` (`0` = off; messages kept per channel for `seq` numbers and `since_seq` resume), `BROADCAST_HISTORY_TTL` (`24h`; Redis history/counter expiry after the last publish), `BROADCAST_PRESENCE_TTL` (`30s`; a `redis` presence entry not re-beaten within this is reaped, e.g. a crashed node) / `BROADCAST_PRESENCE_HEARTBEAT` (`10s`; must be > 0 and below the TTL) |
+| `broadcast` | `BROADCAST_DRIVER` (`"local"`; `local`, `redis`, `log`, `null`; `local` with `SERVER_WORKERS` > 1 fails boot), `BROADCAST_REDIS_CONNECTION` (`"default"`), `BROADCAST_PREFIX` (`"karu_broadcast"`, Redis pub/sub channel, validated for `redis`), `BROADCAST_OUTBOX_SIZE` (`1024` frames per socket before a 4008 slow-consumer close), `BROADCAST_QUEUE` / `BROADCAST_QUEUE_CONNECTION` (queue for `broadcast_queued` events; default queue settings), `BROADCAST_HISTORY` (`0` = off; messages kept per channel for `seq` numbers and `since_seq` resume), `BROADCAST_HISTORY_TTL` (`24h`; Redis history/counter expiry after the last publish), `BROADCAST_PRESENCE_TTL` (`30s`; a `redis` presence entry not re-beaten within this is reaped, e.g. a crashed node) / `BROADCAST_PRESENCE_HEARTBEAT` (`10s`; must be > 0 and below the TTL), `BROADCAST_ALLOWED_ORIGINS` (`""`; extra browser origins allowed to open WebSockets besides same-origin, `APP_URL` and `CORS_ALLOWED_ORIGINS`; `*` = any) |
 | `redis` | `REDIS_URL` |
 | `redis` pool | `REDIS_MAX_CONNECTIONS` (default 50), `REDIS_POOL_TIMEOUT` seconds (default 5) |
 | `hashing` | `HASH_DRIVER` (`"argon2id"`), `HASH_MAX_CONCURRENCY` (`4`), `HASH_TIME_COST` (`3`), `HASH_MEMORY_COST` (`65536`), `HASH_PARALLELISM` (`1`), `HASH_BCRYPT_ROUNDS` (`12`) |

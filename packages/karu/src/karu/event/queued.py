@@ -6,6 +6,7 @@ import dataclasses
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from typing import Any, get_type_hints
 
 from karu._internal.json import decode_json, encode_json
@@ -29,6 +30,7 @@ def validate_queued_listeners(
     """Fail fast when a queued listener names a queue connection that does not exist."""
     known = BUILTIN_QUEUE_CONNECTIONS | set(queue_connections)
     for reg in listeners:
+        _validate_listener_options(reg, errors)
         conn = getattr(reg, "connection", None)
         if getattr(reg, "queued", False) and conn is not None and conn not in known:
             errors.append(
@@ -37,6 +39,18 @@ def validate_queued_listeners(
                     f"connection {conn!r}; known connections: {sorted(known)}."
                 )
             )
+
+
+def _validate_listener_options(reg: Any, errors: list[Exception]) -> None:
+    tries, timeout = getattr(reg, "tries", None), getattr(reg, "timeout", None)
+    bad: list[str] = []
+    if tries is not None and (not isinstance(tries, int) or tries < 1):
+        bad.append(f"tries must be an int >= 1 (got {tries!r})")
+    if timeout is not None and (not isinstance(timeout, (int, float)) or timeout <= 0):
+        bad.append(f"timeout must be > 0 seconds (got {timeout!r})")
+    if bad:
+        name = _queued_listener_name(reg)
+        errors.append(ValueError(f"Queued listener {name!r}: " + "; ".join(bad) + "."))
 
 
 def _serialize_event(event: Any) -> dict[str, Any]:
@@ -80,19 +94,31 @@ def _deserialize_event(event_type: type[Any], data: Mapping[str, Any]) -> Any:
     return event_type(**dict(data))
 
 
-@dataclass(slots=True)
+@dataclass
 class QueuedEventJob:
-    """Allowlisted JSON-only job wrapper dispatching registered queued event listeners."""
+    """Allowlisted JSON-only job wrapper dispatching registered queued event listeners.
+
+    Only ``listener_name`` and ``event_data`` are serialized. On the dispatching side the
+    instance also carries the original ``listener`` and ``event`` (for ``QueueFake``
+    assertions) plus the listener's ``tries``/``backoff``/``timeout`` overrides.
+    """
 
     __karu_job_name__ = "karu.event.queued_listener"
     queue = "default"
-    tries = 3
-    backoff = (1.0, 5.0, 30.0)
-    timeout = 60.0
     after_commit = True
 
     listener_name: str
     event_data: dict[str, Any]
+    tries: int = dc_field(default=3, kw_only=True, repr=False, compare=False)
+    backoff: float | tuple[float, ...] = dc_field(
+        default=(1.0, 5.0, 30.0), kw_only=True, repr=False, compare=False
+    )
+    timeout: float = dc_field(default=60.0, kw_only=True, repr=False, compare=False)
+    listener: Any = dc_field(default=None, kw_only=True, repr=False, compare=False)
+    event: Any = dc_field(default=None, kw_only=True, repr=False, compare=False)
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"listener_name": self.listener_name, "event_data": dict(self.event_data)}
 
     async def handle(self) -> None:
         app = require_app("karu.event.queued_listener")
@@ -120,7 +146,18 @@ def wire_queued_events(app: Any) -> None:
     async def _dispatch_queued(reg: Any, event: Any) -> Any:
         listener_name = _queued_listener_name(reg)
         payload = _serialize_event(event)
-        job_obj = QueuedEventJob(listener_name=listener_name, event_data=payload)
+        overrides = {
+            key: value
+            for key in ("tries", "backoff", "timeout")
+            if (value := getattr(reg, key, None)) is not None
+        }
+        job_obj = QueuedEventJob(
+            listener_name=listener_name,
+            event_data=payload,
+            listener=reg.handler,
+            event=event,
+            **overrides,
+        )
         return await app.queue.dispatch(
             job_obj,
             queue=reg.queue,

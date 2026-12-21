@@ -8,10 +8,11 @@ from contextvars import ContextVar, Token
 from typing import Any, Self
 
 from karu.process.result import Result
+from karu.testing._predicates import call_predicate
 
 __all__ = ["ProcessFake", "current_process_fake"]
 
-type ProcessPredicate = str | Callable[[str, Result], bool]
+type ProcessPredicate = str | Callable[[str, Result], bool] | Callable[[str], bool]
 type ProcessResponder = Result | Callable[[str], Result]
 
 _active_process_fake: ContextVar[ProcessFake | None] = ContextVar(
@@ -137,7 +138,7 @@ class ProcessFake:
     def _matches(predicate: ProcessPredicate, command: str, result: Result) -> bool:
         if isinstance(predicate, str):
             return fnmatch.fnmatchcase(command, predicate)
-        return bool(predicate(command, result))
+        return call_predicate(predicate, command, result)
 
     def assert_ran(self, predicate: ProcessPredicate) -> None:
         """Assert at least one recorded command matched ``predicate``."""

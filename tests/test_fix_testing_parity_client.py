@@ -96,10 +96,10 @@ async def test_without_csrf_skips_csrf_only_inside_context() -> None:
     app = _make_app(_Users())
     try:
         async with TestClient(app) as client:
-            assert (await client.post("/submit", headers=JSON)).status_code == 403
+            assert (await client.post("/submit", headers=JSON)).status_code == 419
             with client.without_csrf():
                 assert (await client.post("/submit", headers=JSON)).status_code == 200
-            assert (await client.post("/submit", headers=JSON)).status_code == 403
+            assert (await client.post("/submit", headers=JSON)).status_code == 419
     finally:
         await app.close()
 

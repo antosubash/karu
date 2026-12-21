@@ -26,6 +26,14 @@ def _normalize_prefixes(allow_prefixes: Sequence[str] | None) -> tuple[str, ...]
     return tuple(normalized)
 
 
+def _mount_dir(pattern: str) -> str | None:
+    """``"/assets/js/{path...}"`` -> ``"js/"``: the literal directory the route is mounted at."""
+    literal = pattern.split("{", 1)[0].strip("/")
+    if not literal:
+        return None
+    return f"{literal.rsplit('/', 1)[-1]}/"
+
+
 def _safe_static_path(
     root: Path,
     rel_path: str,
@@ -96,18 +104,29 @@ def public_asset_handler(
     ``public_path``, and paths outside ``allow_prefixes``. Serves matched files
     with ``X-Content-Type-Options: nosniff``, configurable ``Cache-Control``,
     and sandbox CSP for active types such as SVG/HTML/JSON.
+
+    The captured path is resolved from ``public_path``: on ``"/static/{path...}"`` a request
+    for ``/static/js/app.js`` serves ``public/js/app.js``. When the route itself is mounted at
+    an allowed directory (``"/js/{path...}"``), the captured path is relative to it, so
+    ``/js/app.js`` serves ``public/js/app.js``. 404s carry ``X-Karu-Reason``
+    ``asset-prefix-not-allowed`` or ``asset-not-found`` in debug/testing.
     """
     root = Path(public_path)
     prefixes = _normalize_prefixes(allow_prefixes)
 
     async def _serve_public_asset(r: Request) -> Response:
+        rel = r.path_value(path_param)
+        if prefixes is not None and not rel.startswith(prefixes):
+            mount = _mount_dir(r.route_pattern)
+            if mount is None or mount not in prefixes:
+                r.set_reason("asset-prefix-not-allowed")
+                return text("Not Found", status=404)
+            rel = f"{mount}{rel}"  # "/js/{path...}" serves public/js/<path>
         target = _safe_static_path(
-            root,
-            r.path_value(path_param),
-            allow_prefixes=prefixes,
-            block_dotfiles=block_dotfiles,
+            root, rel, allow_prefixes=prefixes, block_dotfiles=block_dotfiles
         )
         if target is None:
+            r.set_reason("asset-not-found")
             return text("Not Found", status=404)
         return _serve_static_file(target, cache_control=cache_control)
 

@@ -9,9 +9,11 @@ from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
+    "FieldError",
     "FieldRule",
     "Rule",
     "ValidationContext",
+    "call_rule_fn",
     "expand_field_paths",
     "field",
     "get_dot_value",
@@ -33,6 +35,38 @@ class ValidationContext:
     user: Any = None
     data: Mapping[str, Any] = _dc_field(default_factory=dict)
     field_path: str = ""
+    model: Any = None
+
+    def parsed(self, value: Any, default: Any = _MISSING) -> Any:
+        """Return value parsed against the validated model's declared type at field_path.
+
+        Rules receive the **raw** submitted value (form strings, JSON floats); use this to get
+        e.g. ``int`` / ``Decimal`` / nested models. Returns ``default`` (or the raw value) when
+        the path has no declared type or the value does not validate.
+        """
+        from karu.validation._typed import MISSING, parse_at_path
+
+        out = parse_at_path(self.model, self.field_path, value)
+        if out is MISSING:
+            return value if default is _MISSING else default
+        return out
+
+
+class FieldError(ValueError):
+    """Raise from a Pydantic validator to attach a model-level error to a specific field.
+
+    ``raise FieldError("lines", "Entry is unbalanced.")`` inside ``@model_validator`` reports
+    under ``lines`` (prefixed with the model's own location when nested) instead of
+    ``__root__``.
+    """
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
 
 
 @runtime_checkable
@@ -122,15 +156,32 @@ def normalize_rule_result(result: Any) -> list[str]:
     return [str(result)]
 
 
+def _accepts_ctx(fn: Any) -> bool:
+    """True when fn takes a second positional argument (the ValidationContext)."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return True
+    positional = 0
+    for param in sig.parameters.values():
+        if param.kind is param.VAR_POSITIONAL:
+            return True
+        if param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
+            positional += 1
+    return positional >= 2
+
+
+def call_rule_fn(fn: Any, value: Any, ctx: ValidationContext) -> Any:
+    """Call a plain rule callable as fn(value, ctx) or fn(value), chosen by its signature."""
+    return fn(value, ctx) if _accepts_ctx(fn) else fn(value)
+
+
 async def run_rule(rule: Any, value: Any, ctx: ValidationContext) -> list[str]:
     """Execute a Rule instance or plain sync/async callable against value."""
     if hasattr(rule, "check") and callable(rule.check):
         outcome = rule.check(value, ctx)
     elif callable(rule):
-        try:
-            outcome = rule(value, ctx)
-        except TypeError:
-            outcome = rule(value)
+        outcome = call_rule_fn(rule, value, ctx)
     else:
         raise TypeError(f"Expected Rule or callable, got {type(rule).__name__}.")
     if inspect.isawaitable(outcome):

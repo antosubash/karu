@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-import asyncio
-import inspect
 import math
-import time
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any, Literal, Self
 
+from karu.date._tz import resolve_timezone
 from karu.queue.job import job_name_of
+from karu.schedule._events import (
+    ScheduledTaskFailed,
+    ScheduledTaskFinished,
+    ScheduledTaskSkipped,
+    ScheduledTaskStarting,
+    ScheduleRunReport,
+)
 from karu.schedule._helpers import (
-    acquire_schedule_guards,
     between_window,
     eval_predicate,
     normalize_day,
@@ -23,35 +26,13 @@ from karu.schedule._helpers import (
 
 __all__ = [
     "Schedule",
+    "ScheduleRunReport",
     "ScheduledTask",
     "ScheduledTaskFailed",
     "ScheduledTaskFinished",
+    "ScheduledTaskSkipped",
     "ScheduledTaskStarting",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduledTaskStarting:
-    """Dispatched immediately before a scheduled task runs."""
-
-    task: ScheduledTask
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduledTaskFinished:
-    """Dispatched after a scheduled task completes without raising."""
-
-    task: ScheduledTask
-    duration_ms: float
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduledTaskFailed:
-    """Dispatched when a scheduled task raises an exception."""
-
-    task: ScheduledTask
-    error: BaseException
-    duration_ms: float
 
 
 class ScheduledTask:
@@ -65,6 +46,7 @@ class ScheduledTask:
         kwargs: dict[str, Any] | None = None,
         *,
         queue: str | None = None,
+        timezone: tzinfo | None = None,
     ) -> None:
         self.kind = kind
         self.target = target
@@ -78,6 +60,7 @@ class ScheduledTask:
         self._overlap = False
         self._overlap_ttl = 3600.0
         self._on_one_server = False
+        self._tz: tzinfo = timezone if timezone is not None else UTC
 
     def cron(self, expr: str) -> Self:
         croniter = require_croniter()
@@ -157,6 +140,15 @@ class ScheduledTask:
         self._overlap_ttl = ttl
         return self
 
+    def timezone(self, tz: str | tzinfo) -> Self:
+        """Evaluate cron times and filters in ``tz`` (default: the app's ``APP_TIMEZONE``)."""
+        self._tz = resolve_timezone(tz)
+        return self
+
+    @property
+    def tz(self) -> tzinfo:
+        return self._tz
+
     def on_one_server(self) -> Self:
         self._on_one_server = True
         return self
@@ -178,6 +170,15 @@ class ScheduledTask:
         return self._overlap or self._on_one_server
 
     @property
+    def guard_labels(self) -> tuple[str, ...]:
+        """``no-overlap`` (without_overlapping) and/or ``one-server`` (on_one_server)."""
+        return tuple(
+            label
+            for label, on in (("no-overlap", self._overlap), ("one-server", self._on_one_server))
+            if on
+        )
+
+    @property
     def filter_labels(self) -> tuple[str, ...]:
         return tuple(label for label, _ in self._filters)
 
@@ -195,38 +196,47 @@ class ScheduledTask:
             or type(self.target).__qualname__
         )
 
+    def _local(self, now: datetime) -> datetime:
+        aware = now.replace(tzinfo=UTC) if now.tzinfo is None else now
+        return aware.astimezone(self._tz)
+
     def is_due(self, now: datetime) -> bool:
         croniter = require_croniter()
-        if not croniter.match(self.expr, now):
+        local = self._local(now)
+        if not croniter.match(self.expr, local):
             return False
-        return all(check(now) for _, check in self._filters)
+        return all(check(local) for _, check in self._filters)
 
     def next_due(self, now: datetime) -> datetime:
+        """Next run time, as an aware datetime in the task's timezone."""
         croniter = require_croniter()
-        result: datetime = croniter(self.expr, now).get_next(datetime)
+        result: datetime = croniter(self.expr, self._local(now)).get_next(datetime)
         return result
 
 
 class Schedule:
-    """Per-App registry of scheduled tasks executed sequentially inside isolated scopes."""
+    """Per-App registry of scheduled tasks executed sequentially inside isolated scopes.
 
-    def __init__(self) -> None:
+    ``timezone`` (default ``APP_TIMEZONE`` when built by the App) is the default for every
+    task; override per task with ``.timezone("Europe/London")``.
+    """
+
+    def __init__(self, timezone: str | tzinfo | None = None) -> None:
         self._tasks: list[ScheduledTask] = []
+        self._tz: tzinfo = UTC if timezone is None else resolve_timezone(timezone)
+
+    def _add(self, task: ScheduledTask) -> ScheduledTask:
+        self._tasks.append(task)
+        return task
 
     def call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> ScheduledTask:
-        task = ScheduledTask("call", fn, args=args, kwargs=kwargs)
-        self._tasks.append(task)
-        return task
+        return self._add(ScheduledTask("call", fn, args=args, kwargs=kwargs, timezone=self._tz))
 
     def job(self, job_or_factory: Any, *, queue: str | None = None) -> ScheduledTask:
-        task = ScheduledTask("job", job_or_factory, queue=queue)
-        self._tasks.append(task)
-        return task
+        return self._add(ScheduledTask("job", job_or_factory, queue=queue, timezone=self._tz))
 
     def command(self, name: str, *args: str) -> ScheduledTask:
-        task = ScheduledTask("command", name, args=args)
-        self._tasks.append(task)
-        return task
+        return self._add(ScheduledTask("command", name, args=args, timezone=self._tz))
 
     @property
     def tasks(self) -> tuple[ScheduledTask, ...]:
@@ -238,55 +248,13 @@ class Schedule:
     def due_tasks(self, now: datetime) -> list[ScheduledTask]:
         return [task for task in self._tasks if task.is_due(now)]
 
-    async def _invoke_task(self, app: Any, task: ScheduledTask) -> None:
-        if task.kind == "call":
-            result = task.target(*task.args, **task.kwargs)
-            if inspect.isawaitable(result):
-                await result
-            return
-        if task.kind == "job":
-            target = task.target
-            is_factory = isinstance(target, type) or (
-                callable(target) and not hasattr(target, "handle")
-            )
-            job_obj = target() if is_factory else target
-            await app.queue.dispatch(job_obj, queue=task.queue)
-            return
-        from karu.console.runner import Console
+    async def run_due_report(self, app: Any, *, now: datetime | None = None) -> ScheduleRunReport:
+        """Run every due task; the report lists each as done, failed, or skipped (+ reason)."""
+        from karu.schedule._runner import run_due_tasks
 
-        runner = Console(app=app, commands=app.commands)
-        exit_code = await runner.arun((str(task.target), *(str(a) for a in task.args)))
-        if exit_code != 0:
-            raise RuntimeError(f"Scheduled command {task.target!r} exited with code {exit_code}.")
+        current = now if now is not None else app.clock.now()
+        return await run_due_tasks(app, self.due_tasks(current), current)
 
     async def run_due(self, app: Any, *, now: datetime | None = None) -> list[str]:
-        current = now if now is not None else app.clock.now()
-        ran: list[str] = []
-        for task in self.due_tasks(current):
-            label = task.display_name()
-            lock: Any = None
-            acquired = False
-            ok, lock = await acquire_schedule_guards(app, task, label, current)
-            if not ok:
-                continue
-            acquired = lock is not None
-            t0 = time.perf_counter()
-            try:
-                await app.events.dispatch(ScheduledTaskStarting(task=task))
-                async with app.scope():
-                    await self._invoke_task(app, task)
-                duration_ms = (time.perf_counter() - t0) * 1000.0
-                await app.events.dispatch(ScheduledTaskFinished(task=task, duration_ms=duration_ms))
-                ran.append(label)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                duration_ms = (time.perf_counter() - t0) * 1000.0
-                await app.events.dispatch(
-                    ScheduledTaskFailed(task=task, error=exc, duration_ms=duration_ms)
-                )
-                await app.error_reporter.report(exc, phase="schedule", task=label)
-            finally:
-                if acquired and lock is not None:
-                    await lock.release()
-        return ran
+        """Run every due task and return the names that completed successfully."""
+        return (await self.run_due_report(app, now=now)).ran

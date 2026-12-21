@@ -18,7 +18,7 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 
 - **Zero global mutable state:** Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Never call `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
 - **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, morphs, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
-- **Lean handlers:** Keep handlers as thin `async def handler(r: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`, `abort`).
+- **Lean handlers:** Keep handlers as thin `async def handler(r: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
 - **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`.
 - **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers.
 - **No optional imports at core import time:** Optional extras (`sqlite`, `postgres`, `redis`, `storage`, `mail`, `schedule`, `bcrypt`, `testing`) are imported lazily.
@@ -51,12 +51,14 @@ Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...
 
 - `help [command]`, `list`, `info`
 - `key:generate [--show] [--env-file=<path>]`
-- `new <name> [--dir=<path>] [--force]`
+- `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=auto|pypi|<path>|git+<url>]` — writes a `[tool.uv.sources]` entry so `uv sync` works (karu is not on PyPI yet)
 
 **App commands (via `python main.py <cmd>` / `App` console):**
 
 - Core & frontend: `route:list`, `serve`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`
-- Database & cache (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`, `cache:clear [store]`, `cache:prune [store]`
+- Database & cache (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`, `cache:clear [store]`, `cache:prune [store]`
 - Queues & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `schedule:list`, `schedule:run`, `schedule:work`
 
-Use `--isolated` (or `--isolated=<exit_code>`) on commands that require a cache-backed lock.
+- Generators: `make:model <Name> [-m] [-f]`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder` (app-relative output, `--force` to overwrite)
+
+Use `--isolated` (or `--isolated=<exit_code>`) on commands that require a cache-backed lock. Unknown options are errors (did-you-mean); in production without a TTY, confirmation prompts refuse — pass `--force`. `.env` is read from the app root (`Options(base_path=...)`, defaulted by `karu.run()`), and `python main.py info` shows which file was loaded.

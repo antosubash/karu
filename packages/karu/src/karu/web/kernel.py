@@ -27,6 +27,7 @@ from karu._internal.scope import (
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.validation.precognition import PrecognitionShortCircuit
+from karu.web._handler_guard import check_unawaited, guard_handler
 from karu.web.asgi import (
     ensure_security_headers,
     handle_lifespan,
@@ -108,7 +109,7 @@ class Kernel:
         if match.kind == "fallback":
             fallback = self._router.fallback_handler
             if fallback is not None:
-                return await fallback(r)
+                return await guard_handler(fallback)(r)
             raise NotFoundError()
         if match.kind == "not_found" or match.route is None:
             raise NotFoundError()
@@ -122,13 +123,16 @@ class Kernel:
             json_only=route.json_only,
             precognitive=route.precognitive,
         )
-        chain = compose(self._stack_for(route), route.handler)
+        chain = compose(self._stack_for(route), guard_handler(route.handler))
         if route.timeout is not None and route.timeout > 0:
             try:
-                return await asyncio.wait_for(chain(r), timeout=route.timeout)
+                resp = await asyncio.wait_for(chain(r), timeout=route.timeout)
             except TimeoutError as exc:
                 raise RequestTimeoutError("Request handler timed out.") from exc
-        return await chain(r)
+        else:
+            resp = await chain(r)
+        check_unawaited(r)  # an un-awaited authorize() in route middleware fails closed too
+        return resp
 
     async def _run_post_response(
         self, r: Request, unit: UnitScope, reporter: ErrorReporterProtocol | None

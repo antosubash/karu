@@ -11,7 +11,7 @@ from karu.web.response import Response
 
 __all__ = ["InertiaMiddleware"]
 
-_INERTIA_ERROR_STATUSES: frozenset[int] = frozenset({403, 404, 500, 503})
+_INERTIA_ERROR_STATUSES: frozenset[int] = frozenset({403, 404, 419, 500, 503})
 _REDIRECT_303_METHODS: frozenset[str] = frozenset({"PUT", "PATCH", "DELETE"})
 
 
@@ -61,7 +61,10 @@ class InertiaMiddleware:
                 self._render_errors
                 and mgr is not None
                 and exc.status_code in _INERTIA_ERROR_STATUSES
+                and (is_inertia or not r.expects_json())
             ):
+                if exc.reason and r.reason is None:
+                    r.set_reason(exc.reason)
                 resp = await mgr.render(
                     r,
                     mgr.error_component,

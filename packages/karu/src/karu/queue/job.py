@@ -6,6 +6,12 @@ import inspect
 from collections.abc import Mapping
 from typing import Any
 
+from karu.queue._job_options import (
+    _UNSET,
+    apply_class_options,
+    job_middleware_of,
+    job_options_of,
+)
 from karu.queue._job_serde import construct_job as _construct_job
 from karu.queue._job_serde import extract_payload as _extract_payload
 from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, UnknownJobError, validate_unique_for
@@ -14,6 +20,7 @@ __all__ = [
     "FunctionJob",
     "JobRegistry",
     "job",
+    "job_middleware_of",
     "job_name_of",
     "job_options_of",
 ]
@@ -88,56 +95,44 @@ def job(
     target: Any = None,
     *,
     name: str | None = None,
-    queue: str = "default",
-    tries: int = 3,
-    backoff: tuple[float, ...] = (1.0, 5.0, 30.0),
-    timeout: float = 60.0,
-    unique: bool = False,
-    unique_for: float = DEFAULT_UNIQUE_FOR_SECONDS,
-    middleware: tuple[Any, ...] = (),
-    after_commit: bool = True,
+    queue: str = _UNSET,
+    tries: int = _UNSET,
+    backoff: tuple[float, ...] = _UNSET,
+    timeout: float = _UNSET,
+    unique: bool = _UNSET,
+    unique_for: float = _UNSET,
+    middleware: tuple[Any, ...] = _UNSET,
+    after_commit: bool = _UNSET,
 ) -> Any:
-    """Decorate a job class or async/sync function with default queue metadata."""
-    validated_unique_for = validate_unique_for(unique_for)
+    """Decorate a job class or async/sync function with default queue metadata.
+
+    For classes, an argument passed to ``@job(...)`` always wins over a (possibly inherited)
+    class attribute; an omitted argument keeps the class attribute, else the default. A
+    ``def middleware(self)`` method is honoured and runs after decorator ``middleware=``.
+    """
+    explicit: dict[str, Any] = {
+        "queue": queue,
+        "tries": tries,
+        "backoff": backoff,
+        "timeout": timeout,
+        "unique": unique,
+        "unique_for": unique_for,
+        "after_commit": after_commit,
+    }
+    if unique_for is not _UNSET:
+        validate_unique_for(unique_for)
 
     def decorator(obj: Any) -> Any:
         if inspect.isclass(obj):
-            obj.queue = getattr(obj, "queue", queue)
             if name is not None:
                 obj.__karu_job_name__ = name
-            if not hasattr(obj, "tries") or tries != 3:
-                obj.tries = int(tries)
-            raw_bo = (
-                obj.backoff if hasattr(obj, "backoff") and backoff == (1.0, 5.0, 30.0) else backoff
-            )
-            obj.backoff = tuple(float(x) for x in raw_bo)
-            if not hasattr(obj, "timeout") or timeout != 60.0:
-                obj.timeout = float(timeout)
-            obj.unique = bool(unique) if not hasattr(obj, "unique") or unique else bool(obj.unique)
-            raw_uf = (
-                validated_unique_for
-                if not hasattr(obj, "unique_for") or unique_for != DEFAULT_UNIQUE_FOR_SECONDS
-                else validate_unique_for(obj.unique_for)
-            )
-            obj.unique_for = raw_uf
-            if middleware or not hasattr(obj, "middleware"):
-                obj.middleware = tuple(middleware)
-            if not hasattr(obj, "after_commit") or not after_commit:
-                obj.after_commit = bool(after_commit)
+            apply_class_options(obj, explicit, middleware)
             return obj
         if callable(obj):
-            return _wrap_function_job(
-                obj,
-                name=name,
-                queue=queue,
-                tries=tries,
-                backoff=backoff,
-                timeout=timeout,
-                unique=unique,
-                unique_for=validated_unique_for,
-                middleware=middleware,
-                after_commit=after_commit,
-            )
+            given = {k: v for k, v in explicit.items() if v is not _UNSET}
+            if middleware is not _UNSET:
+                given["middleware"] = middleware
+            return _wrap_function_job(obj, name=name, **given)
         raise TypeError(f"@job expects a class or callable, got {type(obj).__name__}.")
 
     if target is not None:
@@ -160,31 +155,6 @@ def job_name_of(job_cls_or_instance: Any) -> str:
     if isinstance(explicit, str) and explicit:
         return explicit
     return f"{target.__module__}.{target.__qualname__}"
-
-
-def job_options_of(job_obj: Any) -> dict[str, Any]:
-    """Extract normalized dispatch options from a job instance or class."""
-    raw_backoff = getattr(job_obj, "backoff", (1.0, 5.0, 30.0))
-    backoff = (
-        (float(raw_backoff),)
-        if isinstance(raw_backoff, (int, float))
-        else tuple(float(x) for x in raw_backoff)
-    )
-    unique = bool(getattr(job_obj, "unique", False))
-    raw_unique_for = getattr(job_obj, "unique_for", DEFAULT_UNIQUE_FOR_SECONDS)
-    unique_for = validate_unique_for(raw_unique_for) if unique else DEFAULT_UNIQUE_FOR_SECONDS
-    raw_middleware = getattr(job_obj, "middleware", ())
-    middleware = tuple(raw_middleware) if isinstance(raw_middleware, (list, tuple)) else ()
-    return {
-        "queue": str(getattr(job_obj, "queue", "default")),
-        "tries": max(1, int(getattr(job_obj, "tries", 3))),
-        "backoff": backoff,
-        "timeout": float(getattr(job_obj, "timeout", 60.0)),
-        "unique": unique,
-        "unique_for": unique_for,
-        "middleware": middleware,
-        "after_commit": bool(getattr(job_obj, "after_commit", True)),
-    }
 
 
 class JobRegistry:

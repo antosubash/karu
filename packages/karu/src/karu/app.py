@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, cast
 
 from karu import _boot, _boot_lifecycle, _boot_phase5, _boot_phase6, _boot_runtime, _boot_tools
@@ -40,6 +41,10 @@ if TYPE_CHECKING:
 __all__ = ["App", "services_of"]
 
 
+def _base_path(opts: Options) -> Path | None:
+    return Path(opts.base_path) if opts.base_path is not None else None
+
+
 class App(
     _boot_phase6.Phase6AppMixin,
     _boot_runtime.Phase4AppMixin,
@@ -54,7 +59,7 @@ class App(
         errors: list[Exception] = []
 
         self.options = opts
-        self.env: Env = opts.env if opts.env is not None else read_env()
+        self.env: Env = opts.env if opts.env is not None else read_env(_base_path(opts))
         cfg = opts.config if opts.config is not None else from_env(self.env)
         if opts.configure is not None:
             try:

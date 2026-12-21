@@ -137,7 +137,9 @@ async def test_karu_new_force_flag_forwarded_through_console(
 ) -> None:
     captured: list[tuple[str, Path | None, bool]] = []
 
-    def fake_scaffold(name: str, *, dest_dir: Path | None = None, force: bool = False) -> Path:
+    def fake_scaffold(
+        name: str, *, dest_dir: Path | None = None, force: bool = False, **_: object
+    ) -> Path:
         captured.append((name, dest_dir, force))
         return tmp_path / name
 

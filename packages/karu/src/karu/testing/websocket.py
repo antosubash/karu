@@ -41,12 +41,15 @@ class WebSocketSession:
         parts = urlsplit(url)
         self._app = app
         self._timeout = timeout
-        raw_headers = [(b"host", (parts.netloc or base.netloc or "localhost").encode())]
-        for key, value in (headers or {}).items():
-            raw_headers.append((key.lower().encode("latin-1"), str(value).encode("latin-1")))
-        if cookies:
-            jar = "; ".join(f"{k}={v}" for k, v in cookies.items())
-            raw_headers.append((b"cookie", jar.encode("latin-1")))
+        extra = {k.lower(): str(v) for k, v in (headers or {}).items()}
+        # Caller headers replace the defaults (one Host; a Cookie header merges with the jar).
+        host = extra.pop("host", None) or parts.netloc or base.netloc or "localhost"
+        cookie_parts = [extra.pop("cookie")] if "cookie" in extra else []
+        cookie_parts.extend(f"{k}={v}" for k, v in (cookies or {}).items())
+        raw_headers = [(b"host", host.encode("latin-1"))]
+        raw_headers.extend((k.encode("latin-1"), v.encode("latin-1")) for k, v in extra.items())
+        if cookie_parts:
+            raw_headers.append((b"cookie", "; ".join(cookie_parts).encode("latin-1")))
         secure = (parts.scheme or base.scheme) in ("https", "wss")
         self._scope: dict[str, Any] = {
             "type": "websocket",

@@ -268,7 +268,7 @@ async def open_root_tx(
     raise_mapped: Callable[..., None],
     translate_fn: Callable[[BaseException, str], BaseException],
 ) -> AsyncGenerator[TransactionScope]:
-    """Open the outermost transaction, draining after_commit callbacks after context reset."""
+    """Open the root tx; release its connection before commit hooks run (avoids pool deadlock)."""
     try:
         sa_tx = await conn.begin()
     except BaseException as exc:
@@ -280,21 +280,21 @@ async def open_root_tx(
     tokens = bind_db_tx(db.identity, tx)
     callbacks: list[AfterCommitFn] = []
     try:
-        yield tx
-        await sa_tx.commit()
-        callbacks = tx.pop_commit()
-    except BaseException as exc:
         try:
-            if sa_tx.is_active:
-                await sa_tx.rollback()
-        finally:
-            tx.pop_rollback()
-            reset_db_tx(tokens)
-        await tx.notify_rollback()
-        raise_mapped(exc, only_db=True)
-    else:
-        reset_db_tx(tokens)
-        await tx.notify_commit()
-        await run_after_commit(callbacks)
+            yield tx
+            await sa_tx.commit()
+            callbacks = tx.pop_commit()
+        except BaseException as exc:
+            try:
+                if sa_tx.is_active:
+                    await sa_tx.rollback()
+            finally:
+                tx.pop_rollback()
+                reset_db_tx(tokens)
+            await tx.notify_rollback()
+            raise_mapped(exc, only_db=True)
     finally:
         await conn.close()
+    reset_db_tx(tokens)
+    await tx.notify_commit()
+    await run_after_commit(callbacks)

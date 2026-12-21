@@ -1,4 +1,4 @@
-"""Per-instance Vite manifest and local-only HMR tag builder."""
+"""Per-instance Vite manifest (reloaded when the file changes) and local-only HMR tag builder."""
 
 from __future__ import annotations
 
@@ -60,6 +60,7 @@ class Vite:
         self._nonce_fn = nonce_fn
         self._manifest_cache: dict[str, Any] | None = None
         self._version_cache: str | None = None
+        self._cache_stamp: tuple[int, int] | None = None
 
     def is_hmr(self) -> bool:
         """Return True ONLY when app_env == 'local' and public/hot exists as a regular file."""
@@ -78,6 +79,10 @@ class Vite:
         parsed = urlsplit(raw)
         if parsed.scheme.lower() not in _ALLOWED_HOT_SCHEMES or not parsed.netloc:
             raise ValueError(f"Invalid Vite hot URL scheme or host: {raw!r}.")
+        if not parsed.path and self._build_dir:
+            # A bare origin (older hot-file plugins) means "the dev server's base", which Karu's
+            # scaffold sets to the build dir; the plugin now writes origin + base explicitly.
+            return f"{raw}/{self._build_dir}"
         return raw.rstrip("/")
 
     def _manifest_path(self) -> Path:
@@ -85,9 +90,29 @@ class Vite:
             return self._public_dir / self._build_dir / self._manifest_name
         return self._public_dir / self._manifest_name
 
+    def _fresh_cache(self) -> bool:
+        """Outside local, keep the cache while manifest.json's (mtime, size) is unchanged.
+
+        One ``stat()`` per call, so ``vite build`` on a running server is picked up without a
+        restart (and the Inertia version changes, so open pages reload).
+        """
+        if self._app_env == "local":
+            return False
+        try:
+            st = self._manifest_path().stat()
+        except OSError:
+            self.clear_cache()
+            return False
+        stamp = (st.st_mtime_ns, st.st_size)
+        if stamp != self._cache_stamp:
+            self.clear_cache()
+            self._cache_stamp = stamp
+            return False
+        return True
+
     def manifest(self) -> dict[str, Any]:
-        """Load Vite manifest.json (cached per instance outside APP_ENV='local')."""
-        if self._app_env != "local" and self._manifest_cache is not None:
+        """Load Vite manifest.json (cached outside APP_ENV='local' until the file changes)."""
+        if self._fresh_cache() and self._manifest_cache is not None:
             return self._manifest_cache
         path = self._manifest_path()
         if not path.is_file():
@@ -103,12 +128,13 @@ class Vite:
         """Clear cached manifest and version digest on this instance."""
         self._manifest_cache = None
         self._version_cache = None
+        self._cache_stamp = None
 
     def version(self) -> str:
         """Return 'hmr' in local HMR mode, short SHA-256 of manifest.json, or '' if absent."""
         if self.is_hmr():
             return "hmr"
-        if self._app_env != "local" and self._version_cache is not None:
+        if self._fresh_cache() and self._version_cache is not None:
             return self._version_cache
         path = self._manifest_path()
         if not path.is_file():

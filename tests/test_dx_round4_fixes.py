@@ -445,7 +445,7 @@ async def test_live005_ledger005_ssr_template_bare_static_and_post_home(tmp_path
         '        marker = \'name="_token" value="\'\n'
         "        token = home.text.split(marker, 1)[1].split('\"', 1)[0]\n"
         "        forbidden = await client.post('/', headers={'Accept': 'text/html'})\n"
-        "        forbidden.assert_status(403)\n"
+        "        forbidden.assert_status(419)\n"
         "        posted = await client.post(\n"
         "            '/', data={'_token': token}, headers={'Accept': 'text/html'}\n"
         "        )\n"

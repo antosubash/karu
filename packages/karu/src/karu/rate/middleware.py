@@ -6,7 +6,7 @@ import inspect
 import math
 from collections.abc import Callable
 
-from karu._internal.errors import TooManyAttemptsError
+from karu._internal.errors import HttpError, TooManyAttemptsError
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.base import Next
 from karu.rate.limiter import RateLimiter, clamp_decay
@@ -95,7 +95,16 @@ class Throttle:
             raise TooManyAttemptsError(
                 retry_after=retry_after, limit=quota.limit, remaining=quota.remaining
             )
-        resp = await next(r)
-        return resp.with_header("X-RateLimit-Limit", str(quota.limit)).with_header(
-            "X-RateLimit-Remaining", str(quota.remaining)
-        )
+        limit_headers = {
+            "X-RateLimit-Limit": str(quota.limit),
+            "X-RateLimit-Remaining": str(quota.remaining),
+        }
+        try:
+            resp = await next(r)
+        except HttpError as exc:  # the hit still counts, so 4xx/5xx responses carry it too
+            for name, value in limit_headers.items():
+                exc.headers.setdefault(name, value)
+            raise
+        for name, value in limit_headers.items():
+            resp = resp.with_header(name, value)
+        return resp

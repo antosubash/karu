@@ -77,9 +77,9 @@ async def test_ssr001_start_session_uses_custom_errors_renderer() -> None:
         miss = await client.get("/missing", headers=_HTML_ACCEPT)
         miss.assert_status(404).assert_see("<div class='branded'>404:Gone</div>")
 
-        # Fallback to default renderer when custom_render returns None (e.g. CSRF 403)
+        # Fallback to default renderer when custom_render returns None (e.g. CSRF 419)
         csrf_fail = await client.post("/protected", headers=_HTML_ACCEPT)
-        csrf_fail.assert_status(403).assert_header("X-CSRF-Error", "token-mismatch")
+        csrf_fail.assert_status(419).assert_header("X-CSRF-Error", "token-mismatch")
         csrf_fail.assert_see("CSRF token mismatch.")
 
 

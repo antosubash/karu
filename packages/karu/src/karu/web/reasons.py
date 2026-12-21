@@ -12,7 +12,11 @@ REASON_HEADER = "X-Karu-Reason"
 #: Every code the framework may emit (documented in ``http-and-routing.md``).
 REASON_CODES: frozenset[str] = frozenset(
     {
+        "asset-not-found",
+        "asset-prefix-not-allowed",
+        "authorization-not-awaited",
         "bad-request",
+        "csrf-session-missing",
         "csrf-token-mismatch",
         "email-unverified",
         "expired-signature",
@@ -30,6 +34,7 @@ REASON_CODES: frozenset[str] = frozenset(
         "unauthenticated",
         "untrusted-host",
         "validation-failed",
+        "websocket-origin-not-allowed",
     }
 )
 

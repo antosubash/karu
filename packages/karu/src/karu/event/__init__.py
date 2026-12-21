@@ -10,6 +10,7 @@ from karu.event.dispatcher import (
     has_listeners,
     muted,
 )
+from karu.event.queued import QueuedEventJob
 
 __all__ = [
     "Dispatcher",
@@ -17,6 +18,7 @@ __all__ = [
     "Listener",
     "ListenerRegistration",
     "QueueDispatchFn",
+    "QueuedEventJob",
     "dispatch",
     "has_listeners",
     "muted",

@@ -19,15 +19,31 @@ async def test_health() -> None:
 ```
 
 2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text` property, `header(name)`). Pair with `run_lifespan` for low-level streaming/header/lifespan assertions.
-3. **Tier 3 — Live server (real TCP socket):** `v0.1.0` does not ship a built-in `live_server` fixture in `karu.testing`. For browser/E2E or socket-level tests, run `App(options)` under `uvicorn.Server` on an ephemeral `127.0.0.1` port inside a pytest fixture and hit it with `httpx.AsyncClient` or Playwright.
+3. **Tier 3 — Live server (real TCP socket):** `async with live_server(options_or_app, env=None, host="127.0.0.1", port=0, startup_timeout=10.0) as server:` runs the app under uvicorn in the test's event loop on a free port (same `read_testing_env(env)` defaults as `TestClient`, full ASGI lifespan), waits until it accepts connections, and shuts it down gracefully on exit. `LiveServer` exposes `.url` (`http://127.0.0.1:<port>`), `.ws_url`, `.url_for(path)`, `.port` and `.app`. Hit it with `httpx.AsyncClient`, `websockets` or Playwright. It never touches signal handlers. For a separately-deployed process (`karu serve` in a subprocess), poll `/up` yourself.
+
+```python
+import httpx
+
+from karu.testing import live_server
+
+
+async def test_over_tcp() -> None:
+    async with (
+        live_server(create_options()) as server,
+        httpx.AsyncClient(base_url=server.url) as http,
+    ):
+        assert (await http.get("/up")).status_code == 200
+```
 
 ## `TestClient` Helpers & `TestResponse` Assertions
 
 `TestClient` helpers:
 
 - HTTP: `request`, `get`, `post`, `post_json` (accepts positional `data` or `json=`; `None` encodes JSON `null`, omitted body sends `{}`), `put`, `patch`, `delete`, `options`, `head`, `with_precognition(validate_only=None)` (returns a `PrecognitionClient` with `request`, `post`, `post_json`, `put`, `patch`, `delete`).
+- Inertia: `inertia(component=None, only=None, except_=None, error_bag=None)` returns an `InertiaClient` (`request`, `get`, `post`, `put`, `patch`, `delete`) that sends `X-Inertia: true` plus the app's *current* `X-Inertia-Version` (which depends on whether `public/build/manifest.json` exists, so never hard-code it) — `await client.inertia().get("/")`; `only`/`except_` make a partial reload of `component`. `inertia_headers(extra=None)` returns the same headers as a dict.
+- Streaming: `async with client.stream(method, url, **kwargs) as res:` returns once the headers arrive and reads the body incrementally — `res.sse()` yields `ServerSentEvent`s (`.event` (default `"message"`), `.data`, `.id`, `.retry`, `.json()`), plus `aiter_bytes()`, `aiter_lines()` and `aread()`; status/header assertions work immediately. Leaving the block disconnects the client (the app sees `http.disconnect`), so endless `event_stream()` responses are fine; wrap reads in `asyncio.timeout(...)` to bound a test. Plain `client.get()` buffers the whole body and never returns for an endless stream.
 - Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
-- DB & CLI: `refresh_database(seed=False, statement_savepoints=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
+- DB & CLI: `refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Request modes: `acting_as(user)` and `without_csrf()` (see below).
 - Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `lottery(sequence)`.
 - WebSockets: `async with client.websocket(path, headers=None, cookies=None, timeout=5.0) as ws:` drives a WebSocket route in-process (sends the client's cookie jar, so session auth applies) with `send_text`/`send_json`/`send_bytes`, `receive`/`receive_text`/`receive_json`, and `close(code)`. A server close (or a rejected handshake on enter) raises `WebSocketClosed` with `.code`.
@@ -35,14 +51,18 @@ async def test_health() -> None:
 `TestResponse` assertions:
 
 - Status & headers: `assert_status`, `assert_ok`, `assert_created`, `assert_no_content`, `assert_not_found`, `assert_forbidden`, `assert_unauthorized`, `assert_redirect`, `assert_header`, `assert_cookie`.
-- Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json`, `assert_json_path`, `assert_json_count`.
-- Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors`, `assert_session_has`, **`assert_inertia(component=None)`**.
+- Body & JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json` (exact), `assert_json_subset(expected, path=None)` (recursive: objects may have extra keys, lists match element-wise), `assert_json_fragment(mapping)` (some object anywhere in the body contains it), `assert_json_path(path, value)`, `assert_json_missing_path(path)`, `assert_json_count(n, path=None)`.
+- Validation, session & Inertia: `assert_successful_precognition`, `assert_validation_errors(fields=None, *, status=422, bag="default", response_key="errors")`, `assert_session_has`, **`assert_inertia(component=None)`**.
+- **JSON paths** are dotted strings (`"data.items.0.id"`); escape a literal dot with a backslash (`r"errors.lines\.1\.account_id"`) or pass a list (`["errors", "lines.1.account_id"]`, integers index lists). `assert_validation_errors(response_key=...)` takes the same path for custom error envelopes (`response_key="error.fields"`; `None` when the body itself is the errors map).
+- **Failure messages** of every status assertion (`assert_status`, `assert_ok`, `assert_redirect`, …) include `X-Karu-Reason` (e.g. `csrf-token-mismatch`, `inertia-version-mismatch`), `Location`/`X-Inertia-Location`, and a body excerpt; `resp.diagnostics()` returns that text. `assert_inertia()` failures name the status and redirect when the response is not an Inertia page (a `409` means a stale `X-Inertia-Version` — use `client.inertia()`), and a wrong component lists the actual component and prop keys.
 
-> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. `TestClient` has no `APP_KEY` configured by default — pass `env={"APP_KEY": generate_key()}` when testing encrypted cookies, sessions, or signed URLs. Use `client.set_cookie(name, value, *, domain="", path="/")` and `client.clear_cookies()` to manage the client cookie jar (or pass per-request `cookies={...}`).
+> Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. `read_testing_env()` (used when `Options.env` is unset) provides a fixed, non-secret `APP_KEY`, so encrypted cookies, sessions and signed URLs work as-is; pass `env={"APP_KEY": generate_key()}` only when a test needs its own key. Use `client.set_cookie(name, value, *, domain="", path="/")` and `client.clear_cookies()` to manage the client cookie jar (or pass per-request `cookies={...}`).
 >
 > **HTML / SSR assertions with `TestClient`:** `httpx` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >
 > **`TestClient` `base_url` and `TrustHosts`:** `TestClient` defaults to `base_url="http://localhost"`. When testing with `APP_ENV=production` and a non-localhost `APP_URL` (for example `APP_URL=http://testserver`), `TrustHosts` returns `400 Untrusted host header.` unless you pass `TestClient(app, base_url="http://testserver")` or an explicit `Host: testserver` header.
+>
+> **Session cookies and `Secure`:** `SESSION_SECURE_COOKIE` defaults to `true` everywhere (testing included), so session/`XSRF-TOKEN` cookies carry `Secure`. Like a browser, the `TestClient` cookie jar treats `localhost`, `*.localhost` and loopback IPs as a secure context and sends `Secure` cookies back over `http://`, so the default `base_url="http://localhost"` logs in and posts CSRF-protected forms with no extra settings. With a non-loopback plain-http `base_url` (e.g. `http://testserver`) such cookies are dropped and `TestClient` emits a `UserWarning` naming the cookie; use `https://testserver` or set `SESSION_SECURE_COOKIE=false`.
 >
 > **Session snapshots:** For requests that run through `StartSession`, `TestClient` automatically attaches the persisted session snapshot to `TestResponse`, so `resp.assert_session_has(...)` and `resp.assert_validation_errors(...)` work directly on both redirect and non-redirect responses.
 
@@ -61,7 +81,29 @@ async with TestClient(app) as client:
 
 ## `RefreshDatabase`
 
-Use `async with client.refresh_database(seed=False, statement_savepoints=True):` or `RefreshDatabase(app_or_db, ...)`. On first entry it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit.
+Use `async with client.refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True):` or `RefreshDatabase(app_or_db, ..., migrations=None, seeders=None, fresh=False, scope=True)`. On first entry per database it runs pending migrations (and optional `seed_once()`), strips read replicas, wraps the test in a primary transaction with statement savepoints, and rolls back automatically on exit.
+
+- **Scope included:** with a `TestClient`/`App` target the block also enters `client.scope()` (unless a scope is already active, or `scope=False`), so models, factories and `services_of()` work directly in the test body; `client.get(...)` requests inside still run in their own request scopes, against the same test transaction.
+- **It does not wipe existing data.** Plain `refresh_database()` only applies *pending* migrations, so a database that already holds rows (e.g. `db:seed` demo data) leaks them into tests. `fresh=True` drops every table and re-runs all migrations the first time each database object is used (once per `TestClient`/`App`); it refuses `APP_ENV=production`.
+- **Test-database convention:** `TestClient` defaults to SQLite `:memory:` (fresh per client). To test against Postgres, point `DB_URL` at a **dedicated** database — never the dev one — and let `fresh=True` reset it:
+
+```python
+import pytest
+
+from karu.testing import TestClient, require_postgres
+
+
+@pytest.fixture
+async def client():
+    db_url = require_postgres("postgresql+asyncpg://karu:karu@127.0.0.1:5432/myapp_test")
+    async with (
+        TestClient(create_options(), env={"DB_URL": db_url}) as c,
+        c.refresh_database(fresh=True),
+    ):
+        yield c  # factories/models work here; everything rolls back after the test
+```
+
+`require_postgres()` reads `$KARU_TEST_POSTGRES_URL` (skipping when unreachable). `TestClient` never reads `.env`, so the dev `DB_URL` cannot leak in.
 
 > **`after_commit` callbacks, listeners and queues:** While *only* the `RefreshDatabase` test transaction is open, `after_commit` work (`after_commit=True` listeners, `@job(after_commit=True)` dispatches, callbacks registered with `after_commit(fn)` on the current transaction scope) runs immediately, exactly as in production with no open transaction (Laravel behaves the same). Callbacks registered inside a nested application transaction (`async with db.transaction():`) still defer until that outermost *application* transaction commits and are discarded on rollback.
 
@@ -74,12 +116,16 @@ Use `async with client.refresh_database(seed=False, statement_savepoints=True):`
 | Fake | `TestClient` Helper | Key Assertion Methods |
 | --- | --- | --- |
 | `EventFake` | `with client.fake_events(except_=()) as fake:` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
-| `QueueFake` | `with client.fake_queue() as fake:` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times` |
+| `QueueFake` | `with client.fake_queue() as fake:` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times`, `assert_listener_queued(listener, pred=None)`, `assert_listener_not_queued`; read back with `pushed(Cls=None)`, `queued_listeners(listener=None)` |
 | `StorageFake` | `fake = client.fake_disk(name="local")` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
 | `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` (or `karu.testing.fake_broadcast(app_or_client)`) | `assert_broadcast(EventCls or name, on=None, times=None, where=None, queued=None, except_socket=None)`, `assert_broadcast_on(channel, event=None)`, `assert_not_broadcast`, `assert_nothing_broadcast`, `broadcasts(event=None, on=None)` |
-| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent` (sent only — queued mail is ignored, like Laravel), `assert_nothing_outgoing` (neither sent nor queued), `assert_queued` (class, predicate, or no argument), `assert_queued_times(cls, n)` / `assert_queued_times(n)`, `assert_not_queued`, `assert_nothing_queued`, `assert_sent_to`, `assert_queued_to` |
+| `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent` (sent only — queued mail is ignored, like Laravel), `assert_nothing_outgoing` (neither sent nor queued), `assert_queued` (class, predicate, or no argument), `assert_queued_times(cls, n)` / `assert_queued_times(n)`, `assert_not_queued`, `assert_nothing_queued`, `assert_sent_to`, `assert_queued_to`; read back with `sent(Cls=None)` / `queued(Cls=None)` (your `Mailable`/`Email` objects; `sent(Message)` gives the built messages) and `sent_messages()` / `queued_messages()` |
+
+**Predicate arity.** `EventFake`, `QueueFake` and `MailFake` predicates take one argument (the event, job or mail). `HttpFake` predicates are called as `pred(request, response)` and `ProcessFake` predicates as `pred(command, result)` (`response` is `None` for a request that raised; such requests only match with `include_errors=True`), but a one-argument predicate is also accepted: `http.assert_sent(lambda req: req.headers["If-None-Match"] == '"v1"')`, `process.assert_ran(lambda cmd: cmd.startswith("git"))`. A string is matched as a wildcard pattern against the full URL / command line.
+
+To read what a mail contained (for example a link to follow), use `sent()`: `[mail] = fake.sent(ResetPasswordMail); url = mail.url`, or `fake.sent(Message)[0].html` for the rendered body.
 
 `MailFake` predicates (`assert_sent(pred)`, `assert_queued(Cls, pred)`, …) receive a view of the *built* message: `m.subject`, `m.to`, `m.cc`, `m.html`, … come from the resolved `Message` (so `lambda m: m.subject == "Welcome"` works for a plain `Email()`), while attributes the message lacks fall through to your `Mailable` (`m.order`), and `isinstance(m, MyMailable)` still holds.
 
@@ -119,5 +165,5 @@ async def test_nodes_share_state() -> None:
 - **Environment defaults.** `read_testing_env()` (used by `TestClient`) sets `APP_ENV=testing`, `APP_DEBUG=true`, in-memory drivers and a fixed, non-secret `APP_KEY` so `EncryptCookies` and cookie sessions work without configuration. Override any of them: `TestClient(opts, env={"APP_KEY": generate_key()})`. An explicit `APP_ENV=production` (without `APP_DEBUG`) turns debug **off**, so `X-Karu-Reason` and other diagnostics are absent, as in production; pass `APP_DEBUG=true` too if you want both.
 - **`WebSocketClosed`.** `from karu.testing import WebSocketClosed` — raised by `WebSocketSession.receive_json()` etc. when the server closes the socket (`.code` is the close code, e.g. `4008` for a slow consumer). The server's close frame only becomes visible to a client after it reads again; a stalled client sees it on its next `receive`.
 - **Broadcast `where=`.** `BroadcastFake.assert_broadcast(..., where=pred)` calls `pred(message)` with a `BroadcastMessage` (`.channels`, `.event`, `.data`, `.except_socket`), not the payload dict: `where=lambda m: m.data["id"] == 1`.
-- **Presence shapes.** Channel authorizers for `presence-*` return `{"id": ..., "info": {...}}`; frames use that same shape with the id stringified: `karu_internal:member_added` data is `{"id": "2", "info": {...}}`, `karu_internal:member_removed` is `{"id": "2", "info": {...}}`, `subscription_succeeded` carries the roster of such members. `hub.members(channel)` / `broadcaster.members(channel)` return `ChannelMember` objects (`.id`, `.info`) sorted by id.
+- **Presence shapes.** Channel authorizers for `presence-*` return `{"id": ..., "info": {...}}`; frames use that same shape with the id stringified: `karu_internal:member_added` data is `{"id": "2", "info": {...}}`, `karu_internal:member_removed` is `{"id": "2", "info": {...}}`, `karu_internal:subscription_succeeded` data is the Pusher-style roster `{"presence": {"ids": ["1", "2"], "hash": {"1": {...info}, "2": {...}}, "count": 2}}` (plus `"seq"` when history is on), not a list of members. `hub.members(channel)` / `broadcaster.members(channel)` return `ChannelMember` objects (`.id`, `.info`) sorted by id.
 - **Outbound HTTP.** `HttpFake.fake("https://api.test/*", response_or_callable)` (or `fake({"https://api.test/*": response, ...})` (patterns are full-URL wildcards)); `HttpFake.response({...})` / `response(json={...})` / `response("text", status=201)`. On the real client, `post_json(url, payload=None, **kw)` POSTs `payload` as a JSON body (same as `json=`) and returns the parsed JSON reply, raising on non-2xx; `put_json`/`patch_json` likewise.

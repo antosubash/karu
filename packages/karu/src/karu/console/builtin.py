@@ -182,6 +182,7 @@ class ServeCommand:
     """Serve the Karu ASGI application using Uvicorn with proxy_headers=False."""
 
     name = "serve"
+    manages_lifespan = True
     description = "Run the HTTP application with Uvicorn (defaults: SERVER_HOST/SERVER_PORT)."
     usage = "serve [--host=<host>] [--port=<port>]"
 
@@ -213,6 +214,8 @@ class ServeCommand:
             shutdown_timeout=cfg.server.shutdown_timeout,
         )
         server = GracefulServer(uv_config)
+        if hasattr(server, "on_exit"):
+            server.on_exit = c.app.stop_event.set
         display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         c.info(f"Listening on http://{display_host}:{port}")
         await server.serve()

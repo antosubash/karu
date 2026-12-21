@@ -110,3 +110,129 @@ async def test_migrate_command_uses_app_cache_lock() -> None:
         res = await client.command().run("migrate")
         assert res.exit_code == 0
         assert "Migrated: 0001_cmd_items" in res.output
+
+
+async def test_migrate_and_fresh_succeed_with_database_cache_driver(tmp_path: Path) -> None:
+    from karu.config import Env
+
+    async def _up(s: Schema) -> None:
+        await s.create("db_cache_items", lambda t: (t.id(),))
+
+    opts = Options(
+        env=Env(
+            {
+                "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'db_cache.db'}",
+                "CACHE_DRIVER": "database",
+            }
+        ),
+        migrations=[Migration("0001_db_cache_items", _up)],
+    )
+    async with TestClient(opts) as client:
+        res = await client.command().run("migrate")
+        assert res.exit_code == 0, res.output
+        assert "Migrated: 0001_db_cache_items" in res.output
+
+        fresh = await client.command().run("migrate:fresh", "--force")
+        assert fresh.exit_code == 0, fresh.output
+        assert "Migrated: 0001_db_cache_items" in fresh.output
+
+
+def test_migration_lock_selection_helper() -> None:
+    from types import SimpleNamespace
+
+    from karu.migrate.commands import _migration_lock
+
+    sentinel_cache = object()
+    for driver in ("memory", "file", "database", "redis"):
+        pg_app = SimpleNamespace(
+            db=SimpleNamespace(dialect=SimpleNamespace(name="postgresql")),
+            config=SimpleNamespace(cache=SimpleNamespace(driver=driver)),
+            cache=sentinel_cache,
+        )
+        assert _migration_lock(pg_app) is None
+
+    sqlite_db_cache = SimpleNamespace(
+        db=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")),
+        config=SimpleNamespace(cache=SimpleNamespace(driver="database")),
+        cache=sentinel_cache,
+    )
+    assert _migration_lock(sqlite_db_cache) is None
+
+    sqlite_mem_cache = SimpleNamespace(
+        db=SimpleNamespace(dialect=SimpleNamespace(name="sqlite")),
+        config=SimpleNamespace(cache=SimpleNamespace(driver="memory")),
+        cache=sentinel_cache,
+    )
+    assert _migration_lock(sqlite_mem_cache) is sentinel_cache
+
+
+async def test_postgresql_advisory_lock_uses_autocommit_and_invalidates_on_unlock_error() -> None:
+    import contextlib
+    from types import SimpleNamespace
+    from typing import cast
+
+    from karu.migrate.migration import _acquire_migration_lock
+
+    executed: list[str] = []
+    isolation_levels: list[str] = []
+    invalidated = False
+    fail_unlock = False
+
+    class _FakeResult:
+        def __init__(self, val: bool) -> None:
+            self._val = val
+
+        def scalar(self) -> bool:
+            return self._val
+
+    class _FakeConn:
+        async def execution_options(self, **kwargs: object) -> _FakeConn:
+            isolation_levels.append(str(kwargs.get("isolation_level")))
+            return self
+
+        async def execute(self, stmt: object, params: object = None) -> _FakeResult:
+            sql = str(stmt)
+            executed.append(sql)
+            if "pg_advisory_unlock" in sql and fail_unlock:
+                raise RuntimeError("connection dropped during unlock")
+            return _FakeResult(True)
+
+        async def invalidate(self) -> None:
+            nonlocal invalidated
+            invalidated = True
+
+    class _FakeEngine:
+        @contextlib.asynccontextmanager
+        async def connect(self):  # type: ignore[no-untyped-def]
+            yield _FakeConn()
+
+    fake_db = SimpleNamespace(
+        dialect=SimpleNamespace(name="postgresql"),
+        primary_engine=_FakeEngine(),
+    )
+
+    async with _acquire_migration_lock(
+        cast(DB, fake_db),
+        "migrations",
+        None,
+        lock_timeout=1.0,
+        lock_ttl=30.0,
+    ):
+        pass
+
+    assert isolation_levels == ["AUTOCOMMIT"]
+    assert any("pg_try_advisory_lock" in sql for sql in executed)
+    assert any("pg_advisory_unlock" in sql for sql in executed)
+    assert invalidated is False
+
+    fail_unlock = True
+    with pytest.raises(RuntimeError, match="connection dropped during unlock"):
+        async with _acquire_migration_lock(
+            cast(DB, fake_db),
+            "migrations",
+            None,
+            lock_timeout=1.0,
+            lock_ttl=30.0,
+        ):
+            pass
+    assert invalidated is True

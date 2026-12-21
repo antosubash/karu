@@ -77,3 +77,52 @@ async def test_readiness_probe_returns_503_on_redis_failure_without_leaking_deta
         assert body["checks"]["db"] == "ok"
         assert body["checks"]["redis"] == "error"
         assert "super-secret" not in res.text
+
+
+async def test_readiness_probe_handles_configure_db_and_empty_db_url(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from dataclasses import replace
+
+    from karu._internal.json import SecretStr
+    from karu.config import Config, DatabaseConfig
+
+    custom_url = f"sqlite+aiosqlite:///{tmp_path / 'configured.db'}"
+    opts_configured = Options(
+        routes=Routes(ready="/ready"),
+        configure=lambda cfg, _env: replace(
+            cfg, database=DatabaseConfig(url=SecretStr(custom_url))
+        ),
+    )
+    async with TestClient(opts_configured) as client:
+        res = await client.get("/ready")
+        res.assert_ok()
+        assert res.json() == {"status": "ok", "checks": {"db": "ok"}}
+
+    opts_empty = Options(
+        routes=Routes(ready="/ready"),
+        config=Config(database=DatabaseConfig(url=SecretStr(""))),
+    )
+    async with TestClient(opts_empty) as client:
+        res = await client.get("/ready")
+        res.assert_ok()
+        assert res.json() == {"status": "ok", "checks": {}}
+
+
+async def test_graceful_server_handle_exit_sets_stop_event_for_readiness() -> None:
+    import asyncio
+    import signal
+
+    from karu.console._serve import GracefulServer, build_uvicorn_config
+
+    opts = Options(routes=Routes(ready="/ready"))
+    async with TestClient(opts) as client:
+        uv_config = build_uvicorn_config(client.app, host="127.0.0.1", port=0, shutdown_timeout=1.0)
+        server = GracefulServer(uv_config, on_exit=client.app.stop_event.set)
+        assert not client.app.stop_event.is_set()
+
+        server.handle_exit(signal.SIGTERM, None)
+        await asyncio.sleep(0)
+        assert client.app.stop_event.is_set()
+
+        res = await client.get("/ready")
+        res.assert_status(503)
+        assert res.json() == {"status": "shutting_down", "checks": {}}

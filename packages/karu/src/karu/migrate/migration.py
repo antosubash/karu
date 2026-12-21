@@ -69,17 +69,16 @@ async def _acquire_migration_lock(
             await atomic_lock.release()
         return
 
-    if db.dialect.name == "postgres":
+    if db.dialect.name == "postgresql":
         key = _advisory_lock_key(table)
         deadline = time.monotonic() + max(0.0, float(lock_timeout))
         async with db.primary_engine.connect() as conn:
-            acquired = False
+            conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
             while True:
                 result = await conn.execute(
                     sa.text("SELECT pg_try_advisory_lock(:key)"), {"key": key}
                 )
                 if bool(result.scalar()):
-                    acquired = True
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -91,8 +90,12 @@ async def _acquire_migration_lock(
             try:
                 yield
             finally:
-                if acquired:
+                try:
                     await conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+                except BaseException:
+                    with contextlib.suppress(Exception):
+                        await conn.invalidate()
+                    raise
         return
 
     yield

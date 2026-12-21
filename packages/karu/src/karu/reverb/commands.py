@@ -12,14 +12,11 @@ from karu._internal.scope import enter_unit
 from karu.console._args import flag_value
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import ConsoleContext
-from karu.reverb.handshake import WS_MIDDLEWARE_SCOPE_KEY
 from karu.reverb.protocol import serve as serve_reverb
 from karu.web._readiness import build_readiness_response
-from karu.web._ws_origin import WS_ORIGIN_REASON, ws_origin_allowed
-from karu.web.asgi import handle_lifespan, resolve_proxy_context, resolve_reporter
+from karu.web.asgi import handle_lifespan, resolve_reporter
 from karu.web.body import ASGIReceive
 from karu.web.proxy import parse_proxies
-from karu.web.reasons import diagnostics_enabled
 from karu.web.response import text
 from karu.web.send import ASGISend, send_buffered
 
@@ -39,7 +36,12 @@ type ASGIApp = Callable[[dict[str, Any], ASGIReceive, ASGISend], Coroutine[Any, 
 
 def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> ASGIApp:
     """Build a lightweight ASGI 3.0 app serving Reverb WebSockets and health/readiness probes."""
-    from karu.web.websocket import KaruWebSocket
+    from karu.web.websocket import (
+        build_karu_websocket,
+        check_websocket_hosts,
+        check_websocket_origin,
+        resolve_websocket_proxy_context,
+    )
 
     target_path = normalize_uri(ws_path)
     routes_opts = getattr(getattr(app, "options", None), "routes", None)
@@ -91,33 +93,36 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
             return
 
         proxies = getattr(app, "_proxies", None) or parse_proxies("*")
-        raw_scheme = str(scope.get("scheme", "ws")).lower()
-        http_scheme = "https" if raw_scheme == "wss" else "http"
-        headers, ip, is_secure, host = resolve_proxy_context(proxies, scope, scheme=http_scheme)
-        if not ws_origin_allowed(app, headers.get("origin"), host, is_secure=is_secure):
-            _logger.warning(
-                "reverb websocket handshake from origin %r refused", headers.get("origin")
-            )
-            cfg = getattr(app, "config", None)
-            debug = bool(cfg.app.debug) if cfg is not None else False
-            env = str(cfg.app.env) if cfg is not None else "production"
-            reason = WS_ORIGIN_REASON if diagnostics_enabled(debug=debug, env=env) else ""
-            await send({"type": "websocket.close", "code": 1008, "reason": reason})
+        headers, ip, is_secure, host, hostname = resolve_websocket_proxy_context(proxies, scope)
+        middleware = getattr(app, "_middleware", None)
+        web_stack: tuple[Any, ...] | None = None
+        if middleware is not None:
+            web_stack = tuple(middleware.for_name("web").items())
+            if not check_websocket_hosts(middleware.global_.items(), hostname) or (
+                not check_websocket_hosts(web_stack, hostname)
+            ):
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        if not await check_websocket_origin(
+            app,
+            headers,
+            host,
+            is_secure=is_secure,
+            send=send,
+            logger=_logger,
+        ):
             return
 
-        ws_scope = dict(scope)
-        ws_scope["headers"] = headers.raw
-        middleware = getattr(app, "_middleware", None)
-        if middleware is not None:
-            ws_scope[WS_MIDDLEWARE_SCOPE_KEY] = tuple(middleware.for_name("web").items())
-        ws = KaruWebSocket(
-            ws_scope,
+        ws = build_karu_websocket(
+            scope,
             receive,
             send,
             app=app,
+            headers=headers,
             ip=ip,
             is_secure=is_secure,
             host=host,
+            middleware_stack=web_stack,
         )
         reporter = resolve_reporter(app)
         try:
@@ -137,6 +142,7 @@ class ReverbStartCommand:
     """Serve the standalone Karu Reverb WebSocket server using Uvicorn."""
 
     name = "reverb:start"
+    manages_lifespan = True
     description = "Run the standalone Reverb WebSocket server with Uvicorn."
     usage = "reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]"
 
@@ -167,6 +173,8 @@ class ReverbStartCommand:
             shutdown_timeout=cfg.server.shutdown_timeout,
         )
         server = GracefulServer(uv_config)
+        if hasattr(server, "on_exit"):
+            server.on_exit = c.app.stop_event.set
         display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         c.info(f"Reverb WebSocket server listening on ws://{display_host}:{port}{ws_path}")
         await server.serve()

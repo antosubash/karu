@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
@@ -20,6 +21,19 @@ __all__ = [
 ]
 
 
+def _migration_lock(app: Any) -> Any:
+    """Select the migration concurrency lock backend for console migration commands.
+
+    On PostgreSQL, return ``None`` so ``Migrator`` uses Postgres session advisory locks
+    (cluster-wide and independent of application tables). When ``CACHE_DRIVER=database``,
+    return ``None`` because ``cache_locks`` may not exist yet or gets dropped by
+    ``migrate:fresh``.
+    """
+    if app.db.dialect.name == "postgresql" or app.config.cache.driver == "database":
+        return None
+    return app.cache
+
+
 class MigrateCommand:
     """Run all pending database migrations."""
 
@@ -32,12 +46,7 @@ class MigrateCommand:
         if c.app is None:
             c.error("migrate requires an application instance.")
             return 1
-        lock = (
-            None
-            if c.app.db.dialect.name == "postgres" and c.app.config.cache.driver == "memory"
-            else c.app.cache
-        )
-        ran = await c.app.migrator().run(lock=lock)
+        ran = await c.app.migrator().run(lock=_migration_lock(c.app))
         if not ran:
             c.info("Nothing to migrate.")
             return 0
@@ -62,12 +71,7 @@ class MigrateFreshCommand:
             c.force = True
         if not c.confirm_to_proceed("Drop all tables and re-run all migrations?"):
             return 1
-        lock = (
-            None
-            if c.app.db.dialect.name == "postgres" and c.app.config.cache.driver == "memory"
-            else c.app.cache
-        )
-        ran = await c.app.migrator().fresh(lock=lock)
+        ran = await c.app.migrator().fresh(lock=_migration_lock(c.app))
         if not ran:
             c.info("Database refreshed (no migrations registered).")
             return 0

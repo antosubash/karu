@@ -36,11 +36,14 @@ async def test_reverb_start_uses_defaults_and_graceful_server(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
+        on_exit: Any = None
+
         def __init__(self, config: Any) -> None:
             captured["config"] = config
 
         async def serve(self) -> None:
             captured["served"] = True
+            captured["on_exit"] = self.on_exit
 
     monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
 
@@ -48,6 +51,7 @@ async def test_reverb_start_uses_defaults_and_graceful_server(
         res = await client.command().run("reverb:start")
         assert res.exit_code == 0
         assert captured.get("served") is True
+        assert captured.get("on_exit") == client.app.stop_event.set
         cfg = captured["config"]
         assert cfg.host == client.app.config.server.host
         assert cfg.port == DEFAULT_REVERB_PORT
@@ -61,11 +65,14 @@ async def test_reverb_start_custom_flags_and_invalid_port(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
+        on_exit: Any = None
+
         def __init__(self, config: Any) -> None:
             captured["config"] = config
 
         async def serve(self) -> None:
             captured["served"] = True
+            captured["on_exit"] = self.on_exit
 
     monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
 
@@ -157,4 +164,98 @@ async def test_reverb_asgi_wrapper_http_probes_and_websocket_protocol() -> None:
     finally:
         if not task.done():
             task.cancel()
+        await app.close()
+
+
+async def test_reverb_asgi_enforces_trust_hosts_and_origin_policy() -> None:
+    from karu.middleware.security import TrustHosts
+
+    app = App(Options(middleware=lambda m: m.global_.append(TrustHosts(("allowed.test",)))))
+    asgi = build_reverb_asgi_app(app, ws_path="/ws")
+
+    async def _noop_receive() -> dict[str, Any]:
+        return {"type": "websocket.connect"}
+
+    try:
+        # Untrusted Host + matching Origin must still be rejected by TrustHosts
+        untrusted_msgs: list[dict[str, Any]] = []
+
+        async def _capture_untrusted(msg: dict[str, Any]) -> None:
+            untrusted_msgs.append(msg)
+
+        await asgi(
+            {
+                "type": "websocket",
+                "path": "/ws",
+                "headers": [(b"host", b"evil.test"), (b"origin", b"http://evil.test")],
+                "scheme": "ws",
+                "client": ("127.0.0.1", 12345),
+            },
+            _noop_receive,
+            _capture_untrusted,
+        )
+        assert untrusted_msgs == [{"type": "websocket.close", "code": 1008}]
+
+        # Trusted Host + cross-origin Origin must be rejected by origin policy
+        bad_origin_msgs: list[dict[str, Any]] = []
+
+        async def _capture_origin(msg: dict[str, Any]) -> None:
+            bad_origin_msgs.append(msg)
+
+        await asgi(
+            {
+                "type": "websocket",
+                "path": "/ws",
+                "headers": [(b"host", b"allowed.test"), (b"origin", b"http://evil.test")],
+                "scheme": "ws",
+                "client": ("127.0.0.1", 12345),
+            },
+            _noop_receive,
+            _capture_origin,
+        )
+        assert len(bad_origin_msgs) == 1
+        assert bad_origin_msgs[0]["type"] == "websocket.close"
+        assert bad_origin_msgs[0]["code"] == 1008
+    finally:
+        await app.close()
+
+
+async def test_reverb_start_console_arun_manages_lifespan_without_double_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from karu.console.runner import Console
+
+    events: list[str] = []
+
+    class _FakeServer:
+        def __init__(self, config: Any, *, on_exit: Any = None) -> None:
+            self.config = config
+            self.on_exit = on_exit
+
+        async def serve(self) -> None:
+            events.append("served")
+
+    monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
+
+    async def _on_startup() -> None:
+        events.append("startup")
+
+    async def _on_shutdown() -> None:
+        events.append("shutdown")
+
+    def _register(r: Any) -> None:
+        r.on_startup(_on_startup)
+        r.on_shutdown(_on_shutdown)
+
+    app = App(Options(register=_register))
+    try:
+        console = Console(app=app, commands=app.commands)
+        bad_rc = await console.arun(["reverb:start", "--port=bad"], enter_app=True)
+        assert bad_rc == 1
+        assert events == []
+
+        ok_rc = await console.arun(["reverb:start"], enter_app=True)
+        assert ok_rc == 0
+        assert events == ["served"]
+    finally:
         await app.close()

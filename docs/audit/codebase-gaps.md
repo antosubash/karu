@@ -51,7 +51,8 @@ Missing driver contract suites:
 - [x] **`karu.cache` contract:** `Store` / `PruningStore` / `AtomicLock` behavior across `memory`, `file`, `database`, `redis`, and `failover`.
 - [x] **`karu.session` contract:** `Store` read/write/destroy/expiry behavior across `cookie`, `memory`, `file`, `database`, and `redis`.
 - [x] **`karu.queue` driver contract:** Full `Driver` push/pop/ack/release/retry/failer behavior across `memory`, `database`, and `redis` (currently only `contract_batch_repository` exists).
-- [x] **`karu.mail` & `karu.auth` contracts:** `Transport` contract (`memory`, `log`, `smtp`) and `Users` / `Hasher` contract.
+- [x] **`karu.mail` & `karu.hash` contracts:** `Transport` contract (`memory`, `log`) and `Hasher` contract (`argon2`, `bcrypt`).
+- [ ] **`karu.auth` `Users` contract & live `smtp` mail contract:** Reusable `Users` provider contract and live Mailpit/SMTP transport contract run.
 
 ---
 

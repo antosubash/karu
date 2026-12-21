@@ -5,22 +5,31 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from karu.config.models import DatabaseConfig
 from karu.web.response import Response, json
 
 __all__ = ["DEFAULT_READINESS_TIMEOUT", "build_readiness_response"]
 
 DEFAULT_READINESS_TIMEOUT = 2.0
+_DEFAULT_DB_URL = DatabaseConfig().url.get_secret_value()
 
 
 def _has_configured_db(app: Any) -> bool:
     if getattr(app, "_db", None) is not None:
         return True
+    cfg = getattr(app, "config", None)
+    db_cfg = getattr(cfg, "database", None)
+    raw_url = getattr(db_cfg, "url", None)
+    url_str = str(raw_url.get_secret_value()).strip() if raw_url is not None else ""
+    if not url_str:
+        return False
     env = getattr(app, "env", None)
     if env is not None and callable(getattr(env, "has", None)) and env.has("DB_URL"):
         return True
     opts = getattr(app, "options", None)
-    cfg = getattr(opts, "config", None)
-    return cfg is not None and getattr(getattr(cfg, "database", None), "url", None) is not None
+    if getattr(opts, "config", None) is not None:
+        return True
+    return url_str != _DEFAULT_DB_URL
 
 
 def _has_configured_redis(app: Any) -> bool:

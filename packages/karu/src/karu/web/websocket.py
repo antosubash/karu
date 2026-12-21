@@ -24,7 +24,16 @@ from karu.web.send import ASGISend
 if TYPE_CHECKING:
     from karu.web.kernel import Kernel
 
-__all__ = ["KaruWebSocket", "WebSocket", "WebSocketDisconnect", "handle_websocket"]
+__all__ = [
+    "KaruWebSocket",
+    "WebSocket",
+    "WebSocketDisconnect",
+    "build_karu_websocket",
+    "check_websocket_hosts",
+    "check_websocket_origin",
+    "handle_websocket",
+    "resolve_websocket_proxy_context",
+]
 
 _logger = logging.getLogger("karu.web")
 
@@ -84,8 +93,75 @@ async def _close_quietly(
         await send({"type": "websocket.close", "code": code})
 
 
-def _check_hosts(items: Any, hostname: str) -> bool:
+def check_websocket_hosts(items: Any, hostname: str) -> bool:
+    """Return False when any ``TrustHosts`` middleware in ``items`` rejects ``hostname``."""
     return all(not (isinstance(mw, TrustHosts) and not mw.allows_host(hostname)) for mw in items)
+
+
+def resolve_websocket_proxy_context(
+    proxies: Any,
+    scope: dict[str, Any],
+) -> tuple[Any, str, bool, str, str]:
+    """Resolve trusted proxy headers and normalized hostname for a WebSocket scope."""
+    raw_scheme = str(scope.get("scheme", "ws")).lower()
+    http_scheme = "https" if raw_scheme == "wss" else "http"
+    headers, ip, is_secure, host = resolve_proxy_context(proxies, scope, scheme=http_scheme)
+    hostname = extract_hostname(host.strip()) if host else ""
+    return headers, ip, is_secure, host, hostname
+
+
+async def check_websocket_origin(
+    app: Any,
+    headers: Any,
+    host: str,
+    *,
+    is_secure: bool,
+    send: ASGISend,
+    debug: bool | None = None,
+    env: str | None = None,
+    logger: logging.Logger = _logger,
+) -> bool:
+    """Enforce WebSocket origin policy, closing with 1008 and returning False when refused."""
+    if ws_origin_allowed(app, headers.get("origin"), host, is_secure=is_secure):
+        return True
+    logger.warning("websocket handshake from origin %r refused", headers.get("origin"))
+    if debug is None or env is None:
+        cfg = getattr(app, "config", None)
+        debug = bool(cfg.app.debug) if cfg is not None else False
+        env = str(cfg.app.env) if cfg is not None else "production"
+    reason = WS_ORIGIN_REASON if diagnostics_enabled(debug=debug, env=env) else ""
+    await send({"type": "websocket.close", "code": 1008, "reason": reason})
+    return False
+
+
+def build_karu_websocket(
+    scope: dict[str, Any],
+    receive: ASGIReceive,
+    send: ASGISend,
+    *,
+    app: Any,
+    headers: Any,
+    ip: str,
+    is_secure: bool,
+    host: str,
+    path_params: dict[str, str] | None = None,
+    middleware_stack: Any = None,
+) -> KaruWebSocket:
+    """Build a ``KaruWebSocket`` with proxy-resolved headers and optional middleware stack."""
+    ws_scope = dict(scope)
+    ws_scope["headers"] = headers.raw
+    if middleware_stack is not None:
+        ws_scope[WS_MIDDLEWARE_SCOPE_KEY] = middleware_stack
+    return KaruWebSocket(
+        ws_scope,
+        receive,
+        send,
+        app=app,
+        path_params=path_params,
+        ip=ip,
+        is_secure=is_secure,
+        host=host,
+    )
 
 
 async def handle_websocket(
@@ -95,11 +171,8 @@ async def handle_websocket(
     send: ASGISend,
 ) -> None:
     """Resolve proxies, enforce host/timeout guards, enter UnitScope, and invoke handler."""
-    raw_scheme = str(scope.get("scheme", "ws")).lower()
-    http_scheme = "https" if raw_scheme == "wss" else "http"
-    headers, ip, is_secure, host = resolve_proxy_context(kernel._proxies, scope, scheme=http_scheme)
-    hostname = extract_hostname(host.strip()) if host else ""
-    if not _check_hosts(kernel._middleware.global_.items(), hostname):
+    headers, ip, is_secure, host, hostname = resolve_websocket_proxy_context(kernel._proxies, scope)
+    if not check_websocket_hosts(kernel._middleware.global_.items(), hostname):
         await send({"type": "websocket.close", "code": 1008})
         return
     path = normalize_uri(str(scope.get("path", "/")))
@@ -107,14 +180,20 @@ async def handle_websocket(
     if match.kind != "match" or match.route is None:
         await send({"type": "websocket.close", "code": 1000})
         return
-    if not _check_hosts(kernel._stack_for(match.route), hostname):
+    route_stack = kernel._stack_for(match.route)
+    if not check_websocket_hosts(route_stack, hostname):
         await send({"type": "websocket.close", "code": 1008})
         return
-    if not ws_origin_allowed(kernel._app, headers.get("origin"), host, is_secure=is_secure):
-        _logger.warning("websocket handshake from origin %r refused", headers.get("origin"))
-        debug, env = kernel._limits_and_env()[3:5]
-        reason = WS_ORIGIN_REASON if diagnostics_enabled(debug=debug, env=env) else ""
-        await send({"type": "websocket.close", "code": 1008, "reason": reason})
+    debug, env = kernel._limits_and_env()[3:5]
+    if not await check_websocket_origin(
+        kernel._app,
+        headers,
+        host,
+        is_secure=is_secure,
+        send=send,
+        debug=debug,
+        env=env,
+    ):
         return
 
     closed = False
@@ -128,18 +207,17 @@ async def handle_websocket(
     def _is_closed() -> bool:
         return closed or ws.application_state == WebSocketState.DISCONNECTED
 
-    ws_scope = dict(scope)
-    ws_scope["headers"] = headers.raw
-    ws_scope[WS_MIDDLEWARE_SCOPE_KEY] = kernel._stack_for(match.route)
-    ws = KaruWebSocket(
-        ws_scope,
+    ws = build_karu_websocket(
+        scope,
         receive,
         _tracked_send,
         app=kernel._app,
-        path_params=match.params,
+        headers=headers,
         ip=ip,
         is_secure=is_secure,
         host=host,
+        path_params=match.params,
+        middleware_stack=route_stack,
     )
     reporter = resolve_reporter(kernel._app)
     timeout = match.route.timeout

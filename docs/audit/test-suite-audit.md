@@ -53,7 +53,7 @@ Keep functional doc checks (code-fence compilation, link existence, documented C
 - [ ] Review and decouple tests directly mutating private internals (`app._cache`, `app._redis`, `._real`, `._writer`, `_apply_lookup`, `_import_obstore`) where public APIs or fakes suffice.
 
 ### F. Coverage Blind Spots & Thinly Covered Branches
-- [x] Expand edge-case and direct behavioral tests for:
+- [ ] Expand edge-case and direct behavioral tests for:
   - [x] `karu.inertia.devtools` (untested edge cases such as `clear()`, `ssr_used`, IPv6 `[::1]:port` host stripping)
   - [ ] `karu.auth.social` (token refresh/error branches across `oauth`, `_security`, `providers`)
   - [x] `karu.runner` & `karu.finish` (`KARU_TRACEBACK=1` / `--traceback`, `on_finish` error paths outside `UnitScope`)

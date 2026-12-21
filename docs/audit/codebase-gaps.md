@@ -1,6 +1,6 @@
 # Karu Codebase & Gap Audit (`v0.0.2`)
 
-Baseline audit of `/home/anto/Repos/karu` as of `v0.0.2` (`c5d2b76`).
+Baseline audit of the Karu repository as of `v0.0.2` (`c5d2b76`).
 
 ## 1. Current Inventory
 
@@ -21,7 +21,7 @@ Baseline audit of `/home/anto/Repos/karu` as of `v0.0.2` (`c5d2b76`).
 | Security & State | `validation` (Pydantic v2, Precognition), `session` (5 stores, CSRF), `cache` (6 stores, `flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, `auth.social`) | Shipped |
 | Frontend & CLI | `view`, `vite`, `head`, `inertia` v3 (+ SSR), `scaffold` (`karu new`, `make:*`), `console`, `cli` | Shipped |
 | Async & I/O | `event`, `task`/`Tick`, `queue` (5 drivers, unique jobs, chains/batches, `Worker`), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (5 transports) | Shipped |
-| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 7 fakes, 13 contract modules), `docs` (10 guides) | Shipped |
+| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 7 fakes, 10 contract modules), `docs` (10 guides) | Shipped |
 
 ---
 
@@ -32,8 +32,9 @@ Baseline audit of `/home/anto/Repos/karu` as of `v0.0.2` (`c5d2b76`).
 - [ ] **Bound `Worker.run()` graceful shutdown wait**
   - `packages/karu/src/karu/queue/worker.py` awaits `asyncio.gather(*in_flight)` unboundedly on shutdown. One hung job blocks worker exit indefinitely; add a configurable `shutdown_timeout` that cancels hung in-flight tasks and requeues/fails them cleanly.
 - [ ] **Fix stale documentation metadata**
-  - `packages/karu/src/karu/docs/documentation.md` still references `v0.1.0` in its title/intro and says `"all 7 fakes"` on line 19 vs `"6 fakes"` on line 105.
-  - `packages/karu/src/karu/docs/http-and-routing.md` still references `v0.1.0 compatibility`.
+  - `packages/karu/src/karu/docs/documentation.md` still references `v0.1.0` in its title/intro/Scope table and says `"all 7 fakes"` on line 17 vs `"6 fakes"` on line 106.
+  - `packages/karu/src/karu/docs/http-and-routing.md` (lines 25 and 221) and `packages/karu/src/karu/docs/validation-and-security.md` (line 155) still reference `v0.1.0`.
+  - `README.md` still references `v0.0.1 initial release` (line 79) and `included in v0.1.0` (line 85) despite `v0.0.2`.
 - [ ] **Reconcile unwired optional extras in `packages/karu/pyproject.toml`**
   - `mysql`, `otel`, and `websockets` are declared as installable extras with 0 runtime imports in `packages/karu/src/karu/` (`karu.web` uses `starlette.websockets`, `karu.db` raises `DialectCapabilityError` for MySQL, and `Kernel` uses `NoOpTracer`). Document clearly or wire/remove as appropriate.
 - [ ] **Add `reverb:start` CLI command**

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from karu._internal.clock import ensure_utc
+from karu.testing._secure_context import is_loopback_host
 from karu.web.input import parse_cookies
 
 __all__ = [
@@ -108,8 +109,19 @@ class ScopedCookieJar(CookieJar):
     """CookieJar that drops cross-domain Set-Cookie headers before stdlib parsing.
 
     Python's ``http.cookiejar`` deletes cookies on ``Max-Age=0`` or past ``Expires``
-    inside ``make_cookies()`` before ``CookiePolicy.set_ok()`` runs.
+    inside ``make_cookies()`` before ``CookiePolicy.set_ok()`` runs. ``Secure`` cookies are sent
+    back to ``localhost``/loopback hosts over plain http (a browser "secure context"), so the
+    production-default ``SESSION_SECURE_COOKIE=true`` works against ``http://localhost``.
     """
+
+    def make_cookies(self, response: Any, request: Any) -> Any:
+        cookies = super().make_cookies(response, request)
+        if is_loopback_host(urlsplit(request.get_full_url()).hostname or ""):
+            # httpx copies the jar into a default-policy CookieJar per request, so the
+            # browser's "localhost is a secure context" rule is applied at storage time.
+            for cookie in cookies:
+                cookie.secure = False
+        return cookies
 
     def extract_cookies(self, response: Any, request: Any) -> None:
         req_host = (urlsplit(request.get_full_url()).hostname or "").strip().lower()

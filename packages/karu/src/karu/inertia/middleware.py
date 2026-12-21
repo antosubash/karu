@@ -61,7 +61,10 @@ class InertiaMiddleware:
                 self._render_errors
                 and mgr is not None
                 and exc.status_code in _INERTIA_ERROR_STATUSES
+                and (is_inertia or not r.expects_json())
             ):
+                if exc.reason and r.reason is None:
+                    r.set_reason(exc.reason)
                 resp = await mgr.render(
                     r,
                     mgr.error_component,

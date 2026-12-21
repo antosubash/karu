@@ -25,7 +25,7 @@ Karu uses Jinja2 with **sync rendering (`enable_async=False`)** via `app.views` 
 
 `app.vite` (`Vite`) reads `public/build/manifest.json` in production and enables HMR only when `public/hot` is present in local dev (`APP_ENV == "local"`). Key methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
 
-In `vite.config.ts`, `karuHotFilePlugin()` writes `public/hot` on dev server listen and removes it cleanly on close/`SIGINT`/`SIGTERM`:
+In `vite.config.ts`, `karuHotFilePlugin()` writes `public/hot` (the dev server's real origin + base, e.g. `http://127.0.0.1:5173/build/`, so `pnpm dev --port 8123` just works) on dev server listen and removes it cleanly on close/`SIGINT`/`SIGTERM`. Run the Python server with `APP_ENV=local` for HMR. In production the manifest is re-read when `public/build/manifest.json` changes, so `pnpm build` needs no restart.
 
 ```ts
 export default defineConfig({
@@ -62,6 +62,8 @@ async def dashboard(r: Request) -> Response:
 
 - Initial HTML responses embed the page payload in `<script data-page="app" type="application/json">...</script>` (escaped safely via `html_safe_json_dumps()`).
 - Prop helpers: `lazy`, `optional`, `always`, `defer`, `merge`, `deep_merge`, `once`, `scroll` (pairs with `karu.pagination.ScrollMetadata`), plus `preserve_big_integers` (`JS_MAX_SAFE_INT`).
+- TypeScript: Karu's `errors` prop is `Record<string, string[]>`; `resources/js/global.d.ts` augments `@inertiajs/core` (`errorValueType: string[]`), so render `form.errors.email?.[0]`. Add `sharedPageProps`/`flashDataType` there.
+- `render_errors=True` renders the `Error` page for HTML/Inertia requests but keeps JSON errors (and `X-Karu-Reason`) for JSON clients.
 - Shared data & errors/flash: `share`, `share_request`, `flash` (`INERTIA_FLASH_KEY`), `location` (`validate_inertia_location`). Ordinary validation errors redirect `303` and flash the `errors` prop when a session is attached and the request does not expect JSON (otherwise JSON/Precognition requests return `422`).
 - SSR & DevTools: Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED`, `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT`, `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY`. `SSRClient` renders server-side HTML when enabled.
 - Note: `inertia.live()` (WebSocket live props) is deferred to `v0.2.0+` (`reverb`).

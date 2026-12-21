@@ -10,6 +10,7 @@ from typing import Any, Self
 import httpx
 
 from karu._internal.json import decode_json
+from karu.testing._json_paths import JsonPath, resolve_path
 
 __all__ = ["AssertableInertia", "extract_inertia_page"]
 
@@ -22,38 +23,11 @@ _SCRIPT_PAGE_RE = re.compile(
 _LEGACY_DATA_PAGE_RE = re.compile(r"\bdata-page=[\"']([^\"']+)[\"']", re.IGNORECASE)
 
 
-def _resolve_path(data: Any, path: str) -> Any:
-    current = data
-    for segment in path.split("."):
-        if isinstance(current, Mapping):
-            if segment not in current:
-                raise AssertionError(
-                    f"Inertia prop path {path!r} missing key {segment!r}; "
-                    f"available={sorted(current.keys())}."
-                )
-            current = current[segment]
-        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
-            try:
-                idx = int(segment)
-            except ValueError as exc:
-                raise AssertionError(
-                    f"Inertia prop path {path!r} expected integer index, got {segment!r}."
-                ) from exc
-            try:
-                current = current[idx]
-            except IndexError as exc:
-                raise AssertionError(
-                    f"Inertia prop path {path!r} index {idx} out of range (len={len(current)})."
-                ) from exc
-        else:
-            type_name = type(current).__name__
-            raise AssertionError(
-                f"Inertia prop path {path!r} cannot traverse {segment!r} on {type_name}."
-            )
-    return current
+def _resolve_path(data: Any, path: JsonPath) -> Any:
+    return resolve_path(data, path, label="Inertia prop path")
 
 
-def _has_path(data: Any, path: str) -> bool:
+def _has_path(data: Any, path: JsonPath) -> bool:
     try:
         _resolve_path(data, path)
         return True
@@ -87,8 +61,27 @@ def extract_inertia_page(response: httpx.Response) -> dict[str, Any]:
             return decoded
 
     raise AssertionError(
-        "Response does not contain an Inertia JSON payload or <script data-page='app'> block."
+        "Response does not contain an Inertia JSON payload or <script data-page='app'> block "
+        f"(status {response.status_code}{_response_context(response)})."
     )
+
+
+def _response_context(response: httpx.Response) -> str:
+    hdrs = response.headers
+    parts = [
+        f"{name}: {hdrs[name]}"
+        for name in ("Location", "X-Inertia-Location", "X-Karu-Reason", "Content-Type")
+        if name in hdrs
+    ]
+    if response.status_code == 409 and "X-Inertia-Location" in hdrs:
+        parts.append(
+            "hint: 409 = asset version mismatch; send client.inertia_headers() or use "
+            "client.inertia().get(...)"
+        )
+    body = response.text[:200]
+    if body:
+        parts.append(f"body: {body!r}")
+    return "; " + "; ".join(parts) if parts else ""
 
 
 class AssertableInertia:
@@ -111,10 +104,13 @@ class AssertableInertia:
     def component(self, name: str) -> Self:
         actual = self._page.get("component")
         if actual != name:
-            raise AssertionError(f"Expected Inertia component {name!r}, got {actual!r}.")
+            raise AssertionError(
+                f"Expected Inertia component {name!r}, got {actual!r} "
+                f"(url={self._page.get('url')!r}, props={sorted(self.props.keys())})."
+            )
         return self
 
-    def has(self, path: str, count: int | None = None) -> Self:
+    def has(self, path: JsonPath, count: int | None = None) -> Self:
         value = _resolve_path(self.props, path)
         if count is not None:
             self.count(path, count)
@@ -122,12 +118,12 @@ class AssertableInertia:
             raise AssertionError(f"Inertia prop {path!r} is missing.")
         return self
 
-    def missing(self, path: str) -> Self:
+    def missing(self, path: JsonPath) -> Self:
         if _has_path(self.props, path):
             raise AssertionError(f"Expected Inertia prop {path!r} to be missing, but it exists.")
         return self
 
-    def where(self, path: str, expected: Any) -> Self:
+    def where(self, path: JsonPath, expected: Any) -> Self:
         actual = _resolve_path(self.props, path)
         if callable(expected):
             if not expected(actual):
@@ -136,10 +132,13 @@ class AssertableInertia:
                 )
             return self
         if actual != expected:
-            raise AssertionError(f"Expected Inertia prop {path!r} == {expected!r}, got {actual!r}.")
+            raise AssertionError(
+                f"Expected Inertia prop {path!r} == {expected!r}, got {actual!r} "
+                f"(component={self._page.get('component')!r})."
+            )
         return self
 
-    def count(self, path: str, expected: int) -> Self:
+    def count(self, path: JsonPath, expected: int) -> Self:
         value = _resolve_path(self.props, path)
         if not isinstance(value, (Mapping, Sequence)) or isinstance(value, (str, bytes, bytearray)):
             raise AssertionError(

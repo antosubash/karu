@@ -27,22 +27,28 @@ async with TestClient(app) as client:
 ```
 
 2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text` property, `header(name)`). Pair with `run_lifespan` for low-level streaming, SSE, `413`/`408`, disconnect, and lifespan tests.
-3. **Tier 3 — Live TCP server (`uvicorn.Server`):** `v0.1.0` does not include a built-in `live_server` fixture. For socket-level or Playwright tests, run `App(options)` with `uvicorn.Server` on an ephemeral `127.0.0.1` port inside a pytest fixture and hit it with `httpx.AsyncClient` or a browser.
+3. **Tier 3 — Live TCP server:** `async with live_server(options) as server:` (from `karu.testing`) serves the app via uvicorn on a free `127.0.0.1` port with the testing env and full lifespan; hit `server.url` with `httpx.AsyncClient`, `websockets` or Playwright.
+
+- **Sessions & CSRF just work:** the cookie jar treats `http://localhost` as a secure context (like browsers), so `Secure` session cookies come back and form POSTs with `_token` pass. A non-loopback `http://` `base_url` drops them with a `UserWarning`.
+- **Inertia visits:** `await client.inertia().get("/")` sends `X-Inertia` + the current `X-Inertia-Version` (a stale/missing version gives `409`); `client.inertia(component="Posts", only=["posts"])` makes partial reloads.
+- **SSE / streams:** `async with client.stream("GET", "/events") as res: async for ev in res.sse(): ...` reads endless streams incrementally.
 
 ## `TestResponse` & Inertia Assertions
 
 - Status/headers: `assert_status`, `assert_ok`, `assert_created`, `assert_no_content`, `assert_not_found`, `assert_forbidden`, `assert_unauthorized`, `assert_redirect`, `assert_header`, `assert_cookie`.
-- Body/JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json`, `assert_json_path`, `assert_json_count`.
-- Validation/session: `assert_successful_precognition`, `assert_validation_errors`, `assert_session_has`.
+- Body/JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json` (exact), `assert_json_subset`, `assert_json_fragment`, `assert_json_path`, `assert_json_missing_path`, `assert_json_count`. Paths are dotted (`"data.0.id"`), with `\.` escapes (`r"errors.lines\.1"`) or a list (`["errors", "lines.1.id"]`) for keys containing dots.
+- Validation/session: `assert_successful_precognition`, `assert_validation_errors(fields, response_key="errors")` (`response_key="error.fields"` for custom envelopes), `assert_session_has`.
+- Failed status assertions print `X-Karu-Reason` (e.g. `csrf-token-mismatch`), `Location` and a body excerpt: read them first.
 - **Inertia:** `resp.assert_inertia(component=None)` is a method on `TestResponse` (not a top-level import) supporting `.where(...)`, `.flash(...)`, `.props`, and `.page`.
 
 ## `RefreshDatabase`
 
-Isolate database tests with savepoint rollback (runs migrations once, optionally seeds once via `seed_once()`, strips read replicas, rolls back on exit):
+Isolate database tests with savepoint rollback (runs pending migrations once, optionally seeds once via `seed_once()`, strips read replicas, rolls back on exit). The block also enters `client.scope()`, so models and factories work in the test body. It does **not** wipe existing rows: use a dedicated test database (`TestClient(opts, env={"DB_URL": ...})`) and `fresh=True` to drop and re-migrate it once:
 
 ```python
-async with client.refresh_database(seed=False, statement_savepoints=True):
-    assert (await client.post("/api/notes", json={"title": "Hi"})).status_code == 201
+async with client.refresh_database(fresh=True):
+    note = await NoteFactory().create()
+    assert (await client.get(f"/api/notes/{note.id}")).status_code == 200
 ```
 
 Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client.lottery(sequence)` for deterministic `karu.lottery` behavior.

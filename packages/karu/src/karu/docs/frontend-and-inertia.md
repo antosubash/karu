@@ -68,8 +68,10 @@ options = Options(middleware=configure_middleware)
 - Properties / methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
 - Static build serving: `build_asset_handler(public_path="public")` (exported from `karu.vite`) serves `public/build/{path...}` with realpath containment, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, and sandbox CSP for active types such as SVG/HTML/JSON.
 - In `local` and `testing` environments, `vite()` returns empty markup (`""`) when neither `public/hot` nor `public/build/manifest.json` exists so templates do not need conditional `has_assets` flags. In `production`/`staging`, a missing manifest raises `FileNotFoundError`.
+- **Manifest caching:** outside `local`, the parsed manifest and the asset `version()` (also the Inertia version) are cached per `Vite` instance and revalidated with one `stat()` of `manifest.json` per call, so running `pnpm build` on a live server is picked up without a restart (open Inertia pages get a `409` and reload). With several servers, deploy the same build everywhere before switching traffic; `clear_cache()` forces a re-read.
+- **HMR (`public/hot`):** the hot file holds the dev server URL **including its base**, e.g. `http://127.0.0.1:5173/build/`; `tags()` and `react_refresh()` join `@vite/client`, entrypoints and `@react-refresh` onto it. A bare origin (`http://127.0.0.1:5173`, written by older scaffolds) is read as `<origin>/<build_dir>` because Karu's scaffold serves the dev server under the same `/build/` base it builds with; to serve from `/`, write `http://127.0.0.1:5173/`.
 
-In the scaffolded starter template (`vite.config.ts`), `publicDir: false` prevents Vite's `outDir inside publicDir` warning, and `karuHotFilePlugin()` writes `public/hot` when the Vite dev server starts and removes it cleanly on close/`SIGHUP`/`SIGINT`/`SIGTERM`/`SIGQUIT`/`exit`:
+In the scaffolded starter template (`vite.config.ts`), `publicDir: false` prevents Vite's `outDir inside publicDir` warning, and `karuHotFilePlugin()` writes `public/hot` (the dev server's actual listening origin + `base`, so `pnpm dev --port 8123` needs no other edit; an explicit `server.origin` wins) when the Vite dev server starts and removes it cleanly on close/`SIGHUP`/`SIGINT`/`SIGTERM`/`SIGQUIT`/`exit`. Run it with `APP_ENV=local` (HMR is never used in other environments):
 
 ```ts
 import react from "@vitejs/plugin-react";
@@ -131,7 +133,9 @@ Key exports in `karu.inertia`:
 Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY` (`False`).
 
 - **CSRF (`XSRF-TOKEN` cookie):** `StartSession` issues a readable `XSRF-TOKEN` cookie (matching the session CSRF token) on responses alongside `ValidateCSRFToken`, which verifies `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, or `_token` form/JSON fields. On failure, `CSRFTokenMismatchError` returns HTTP `419` ("Page Expired"; rendered as the Inertia error page with `InertiaMiddleware(render_errors=True)`) with header `X-CSRF-Error: token-mismatch`.
-- **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings).
+- **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings). The scaffold's `resources/js/global.d.ts` tells `@inertiajs/core` so (`declare module "@inertiajs/core" { interface InertiaConfig { errorValueType: string[] } }`), making `form.errors.email` a `string[]` (render `form.errors.email?.[0]`); `@inertiajs/core` is a direct dependency because pnpm only applies the augmentation then. Add your shared props (`sharedPageProps`) and flash type (`flashDataType`) to the same interface.
+- **`InertiaMiddleware(render_errors=True)`** renders `403`/`404`/`419`/`500`/`503` `HttpError`s as the `Error` page for Inertia visits and HTML requests, keeping the error's headers (`X-CSRF-Error`, …) and `X-Karu-Reason`. Clients that expect JSON (`Accept: application/json`, non-Inertia XHR) still get the regular JSON error.
+- **Testing:** use `client.inertia().get(url)` (sends `X-Inertia` and the current `X-Inertia-Version`) or `client.inertia_headers()`; see `testing.md`.
 
 ## Scaffolding New Apps (`karu new`)
 

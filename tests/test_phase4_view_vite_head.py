@@ -316,11 +316,12 @@ class TestVite:
         assert local_vite.is_hmr() is True
         assert local_vite.version() == "hmr"
         hmr_tags = str(local_vite.tags("src/main.ts"))
-        assert '<script type="module" src="http://localhost:5173/@vite/client"' in hmr_tags
-        assert '<script type="module" src="http://localhost:5173/src/main.ts"' in hmr_tags
+        # A bare-origin hot file means "the dev server's base", i.e. /build/ (round-5 fix).
+        assert '<script type="module" src="http://localhost:5173/build/@vite/client"' in hmr_tags
+        assert '<script type="module" src="http://localhost:5173/build/src/main.ts"' in hmr_tags
         assert 'nonce="abc&#34;123"' in hmr_tags
         refresh = str(local_vite.react_refresh())
-        assert "http://localhost:5173/@react-refresh" in refresh
+        assert "http://localhost:5173/build/@react-refresh" in refresh
         assert 'nonce="abc&#34;123"' in refresh
 
     @pytest.mark.parametrize(
@@ -393,10 +394,10 @@ class TestVite:
         with pytest.raises(ValueError):
             vite.tags("javascript:alert(1)")
 
-        # Cache clearing picks up new manifest
+        # A rebuilt manifest (new mtime/size) is picked up without a restart (round-5 fix).
         new_manifest = {"src/app.ts": {"file": "assets/app-99.js", "isEntry": True}}
         _write(tmp_path / "build" / "manifest.json", json.dumps(new_manifest))
-        assert "app-1.js" in str(vite.tags("src/app.ts"))
+        assert "app-99.js" in str(vite.tags("src/app.ts"))
         vite.clear_cache()
         assert "app-99.js" in str(vite.tags("src/app.ts"))
 

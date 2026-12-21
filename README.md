@@ -23,11 +23,18 @@ Karu pairs a cohesive, zero-global-state application spine with best-in-class Py
 Scaffold a full-stack Karu + Inertia v3 + React + Vite + Tailwind app:
 
 ```bash
-karu new my-app
-cd my-app
+uv run karu new my-app --dir=..   # from this checkout; writes a [tool.uv.sources] path to it
+cd ../my-app
 uv sync
-uv run python main.py route:list
+pnpm install && pnpm run build
+uv run python main.py migrate
+uv run python main.py serve
+uv run pytest
 ```
+
+Karu is not on PyPI yet: `karu new` points the new app at the checkout it runs from
+(`--karu-source=<path>` or `--karu-source=git+<url>[@<rev>]` to choose another). Pick extras
+with `--db=sqlite|postgres` and `--redis`; `--api` / `--ssr` scaffold pure-Python apps.
 
 Inspect the version-matched documentation bundled inside `karu.docs`:
 

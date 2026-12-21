@@ -114,8 +114,8 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 | --- | --- | --- |
 | `migrate` | — | Run pending database migrations |
 | `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
-| `migrate:fresh` | `--force` | Drop all tables and re-run all migrations |
-| `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration file |
+| `migrate:fresh` | `[--force]` | Drop all tables and re-run all migrations (in `production` it asks first; without a TTY it refuses unless `--force`) |
+| `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/migrations/__init__.py` |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or file |
 
 To run registered seeders (`seeder(name, fn)` passes `db` positionally as `fn(db)`), use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).

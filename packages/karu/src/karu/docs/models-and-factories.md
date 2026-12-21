@@ -75,6 +75,8 @@ Lifecycle events exported by `karu.model`:
 
 Use `muted()` / `is_muted()` to suppress model events (for example during seeding).
 
+The events are generic (`Created(model)` for every model): to react to one model, filter with `isinstance(event.model, Account)` in the listener or define `after_create()`-style hook methods on the model. Bulk writes (`insert_many`, `upsert`, `db.table(...)`) fire no events. See "Model lifecycle events" in `async-and-operations.md`.
+
 ## All 10 Relationship Types & Eager Loading
 
 Karu exports all 10 relationship descriptors in `karu.model`:

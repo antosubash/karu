@@ -2,26 +2,48 @@
 
 ## Events (`karu.event`)
 
-Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=None, name=None, queued=False, queue=None, connection=None)`.
+Register listeners on `Options(listeners=[...])` or `registrar.listen(EventType, handler, after_commit=None, name=None, queued=False, queue=None, connection=None, tries=None, backoff=None, timeout=None)`.
 
 Queued listeners run on a queue worker instead of inline:
 
 ```python
 def register(r: Registrar) -> None:
     r.listen(OrderShipped, send_receipt, queued=True, connection="redis", queue="mail")
+    r.listen(WebhookDue, deliver_webhook, queued=True, tries=8, backoff=(5, 30, 300), timeout=20)
 ```
 
 - `queued=True` pushes an allowlisted JSON job (`karu.event.queued_listener`) carrying the event payload; the listener runs on whichever worker pops it. `connection=` / `queue=` choose where it is pushed (default: the default connection and the job's default queue), so workers on a non-default connection pick it up.
+- `tries` / `backoff` / `timeout` set the queued job's retry policy (Laravel's listener `$tries` / `$backoff` / `$timeout`); unset, the job defaults apply (`3`, `(1, 5, 30)`, `60`). Use a `JobFailed` listener for "give up" handling.
+- The event is serialized as JSON: `to_payload()` if defined, else dataclass fields, Pydantic `model_dump(mode="json")`, a mapping, or public `__dict__` attributes. On the worker it is rebuilt with `from_payload()`, `model_validate()`, or the dataclass constructor (ISO strings are coerced back to `datetime`/`date`/`UUID`/`Decimal` per the field annotations).
 - `after_commit` defaults to `True` for queued listeners and `False` otherwise (`registrar.listen` only; a raw `ListenerRegistration` keeps its own `after_commit=False` default).
 - In `Options(listeners=[...])` use 2/3-tuples `(Event, handler[, after_commit])` for inline listeners or `ListenerRegistration(Event, handler, queued=True, queue=..., connection=..., name=...)` for queued ones; `Dispatcher.listen_queued(..., connection=...)` is the runtime equivalent.
-- Boot fails fast (`StartupError`) when a queued listener names an unknown queue connection, or when `queue=`/`connection=` is passed without `queued=True`.
+- Boot fails fast (`StartupError`) when a queued listener names an unknown queue connection, when `queue=`/`connection=`/`tries=`/`backoff=`/`timeout=` is passed without `queued=True`, or when `tries < 1` / `timeout <= 0`.
+- Testing: under `client.fake_queue()` a queued listener is recorded as a `QueuedEventJob` (exported from `karu.event`). Assert it with `queue.assert_listener_queued(send_receipt)` (or the listener `name=`), optionally with a predicate that receives the original event: `queue.assert_listener_queued(send_receipt, lambda e: e.order_id == 7)`; also `assert_listener_not_queued(...)` and `queued_listeners(listener=None)`. `client.fake_events()` instead records the event itself without running any listener.
 
 Exports in `karu.event`:
 
+- `QueuedEventJob` (the allowlisted wrapper job: `listener_name`, `event_data`, plus `listener` / `event` on the dispatching side).
 - `Dispatcher`, `Listener` (`TypeAliasType` for `Callable[[Any], Awaitable[Any] | Any]`; use `ListenerRegistration` for listener registration metadata/records), `ListenerRegistration`, `InterceptorFn`, `QueueDispatchFn`.
 - `dispatch`, `has_listeners`, `muted`.
 
 Inspect registered listeners with the `event:list` console command.
+
+**Model lifecycle events.** `karu.model` dispatches `Creating`/`Created`, `Updating`/`Updated`, `Saving`/`Saved`, `Deleting`/`Deleted` and `Restoring`/`Restored` through `app.events` (inside a scope) for single-model writes (`model.create`, `save`, `update`, `delete`, `restore`). These are generic classes with a `model` field, so a listener on `Created` receives every model's creations — filter on the type:
+
+```python
+from karu.model import Created
+
+
+async def audit_account_created(event: Created) -> None:
+    if not isinstance(event.model, Account):
+        return
+    ...
+
+
+r.listen(Created, audit_account_created)
+```
+
+For logic that belongs to one model, define hook methods on the model instead (sync or async, no arguments): `before_create`/`after_create`, `before_update`/`after_update`, `before_save`/`after_save`, `before_delete`/`after_delete`, `before_restore`/`after_restore`. Bulk writes (`model.insert_many`, `db.table(...).insert/update/delete`) fire **no** model events or hooks (like Laravel's `Model::insert`). `karu.model.muted(Account)` suppresses both for the block.
 
 ## Tasks and Ticks (`karu.task`)
 
@@ -68,6 +90,31 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
+**Option precedence.** An argument passed to `@job(...)` always wins over a class attribute, including one inherited from a base class; an omitted argument keeps the class attribute (`queue = "polls"`, `tries = 5`, ...), else the default. Fields of a `@dataclass(slots=True)` job are per-instance and are read at dispatch time.
+
+**Job middleware.** Declare middleware with `@job(middleware=(RateLimited("api", 60),))` or, Laravel style, a method that is called each time the job runs (so it can read settings or job state):
+
+```python
+@job(queue="polls")
+class PollFeed:
+    def __init__(self, host: str) -> None:
+        self.host = host
+
+    def middleware(self) -> list[Any]:
+        settings = karu.services_of(Settings)
+        return [RateLimited(f"host:{self.host}", settings.per_host_limit)]
+
+    async def handle(self) -> None: ...
+```
+
+Decorator middleware runs first, then the method's. A `middleware` attribute that is neither a list/tuple nor a method raises `TypeError` at decoration.
+
+**Unique jobs.** `unique=True` derives the lock key from the job name and payload. Define `unique_id()` (method) or a `unique_id` string attribute to choose the key yourself, e.g. `def unique_id(self) -> str: return f"poll:{self.source_id}"`; the lock lasts `unique_for` seconds or until the job finishes.
+
+**Releases vs. tries.** A job released by middleware (`RateLimited`, `WithoutOverlapping`) or by raising `JobReleasedError(delay=...)` is put back on the queue without using up a try: only exceptions count against `tries`. (Laravel counts releases; Karu does not, so no `retryUntil` is needed — but a job that is always released is retried forever.)
+
+**Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`.
+
 Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`). In handlers, jobs and commands use `require_app()` — it returns a non-optional `App` (and raises `ScopeError` outside a `UnitScope`), so no narrowing is needed; `current_app()` returns `App | None` for code that may run outside a scope.
 
 Drivers exported by `karu.queue`:
@@ -82,6 +129,7 @@ Drivers exported by `karu.queue`:
 
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
+- Batch lookup: `await app.queue.batches.find(batch_id)` returns the `Batch` (or `None`) — Laravel's `Bus::findBatch($id)` — with `total_jobs`, `pending_jobs`, `failed_jobs`, `progress()`, `finished()`, `cancelled()`; `await app.queue.batches.cancel(batch_id)` cancels it.
 - Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `BatchOutcome`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`, `RedisBatchStore`). `PendingBatch.then/catch/finally_(*callbacks)` append.
 
 Batch and chain callbacks work across processes (the web process can dispatch, any `queue:work` process settles). They are stored as JSON with the batch record (in `job_batches.options` / the Redis batch hash) or in the chain's job envelope, and resolved only through the startup job allowlist — never pickled, never imported dynamically. A callback must be either:
@@ -96,13 +144,15 @@ Passing an unregistered lambda, closure, bound method, or unregistered job raise
 Worker resilience: once a job is acknowledged (or failed), post-processing — unique-lock release, chain advance, batch counters and callbacks, lifecycle events — is contained. Transient errors (for example SQLite `database is locked`) are retried up to three times, then reported as `queue.job.bookkeeping_failed`; the worker keeps running. If processing crashes before the job is settled (for example a `JobProcessing` listener raises), the error is reported as `queue.worker.job_crashed` and the job is released for retry, or failed once its tries are used up.
 - Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.
 - Lifecycle events & errors: `JobProcessing`, `JobProcessed`, `JobFailed`, `JobReleasedError`, `JobTimeoutError`, `QueueError`, `UnknownJobError`.
-- Worker: `Worker` (`run()`, `stop()`, `stop_event`).
+- Worker: `Worker(manager, queues=("default",), connection=None, concurrency=1, ..., log_jobs=True)` (`run()`, `stop()`, `stop_event`).
+
+**Worker logs.** Each job processed by `queue:work` logs `queue.job.processing` and `queue.job.processed` at **info** on the app logger (fields `job`, `job_id`, `queue`, `attempt`, `max_tries`, and `duration_ms` on `processed`); `queue.job.retrying` / `queue.job.failed` are warnings (with `error` and `duration_ms`) and `queue.job.released` is debug. `queue:work --quiet` (or `Worker(log_jobs=False)`) drops the two info lines; `LOG_LEVEL=warning` hides them too.
 
 Queue console commands:
 
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
-| `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>]` | Process jobs from the queue |
+| `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |
@@ -124,9 +174,15 @@ def define_schedule(s: Schedule) -> None:
     s.call(cleanup).every_five_minutes().weekdays().between("09:00", "17:00")
 ```
 
-`ScheduledTask` timing & guard methods: `cron(expr)`, `every_minute`, `every_five_minutes`, `every_ten_minutes`, `every_fifteen_minutes`, `every_thirty_minutes`, `hourly`, `hourly_at(minute)`, `daily`, `daily_at(time_str)`, `weekly`, `weekly_on(day, time_str="00:00")`, `monthly`, `weekdays`, `weekends`, `between(start, end)`, `when(pred)`, `skip(pred)`, `without_overlapping(expires_after=3600.0)`, `on_one_server()`, `name(label)`, `description(text)`. Inspect registered entries via `schedule.tasks`; each `ScheduledTask` exposes `target`, `expr`, and `description_text` (not `label` or `expression`).
+`ScheduledTask` timing & guard methods: `timezone(tz)`, `cron(expr)`, `every_minute`, `every_five_minutes`, `every_ten_minutes`, `every_fifteen_minutes`, `every_thirty_minutes`, `hourly`, `hourly_at(minute)`, `daily`, `daily_at(time_str)`, `weekly`, `weekly_on(day, time_str="00:00")`, `monthly`, `weekdays`, `weekends`, `between(start, end)`, `when(pred)`, `skip(pred)`, `without_overlapping(expires_after=3600.0)`, `on_one_server()`, `name(label)`, `description(text)`. Inspect registered entries via `schedule.tasks`; each `ScheduledTask` exposes `target`, `expr`, and `description_text` (not `label` or `expression`).
 
-Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`.
+Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`, `ScheduledTaskSkipped` (`task`, `reason`).
+
+`s.call(fn, *args, **kwargs)` runs `fn(*args, **kwargs)` (sync or async) inside a fresh `app.scope()`, so `require_app()`, `karu.db.current()` and models work there. `s.job(JobClass)` dispatches a new job each run; `s.command(name, *args)` runs a console command (non-zero exit = failure).
+
+**Timezones.** Cron expressions and the `weekdays()`/`between()`/`when()` filters are evaluated in the task's timezone: `APP_TIMEZONE` by default (UTC unless set; an unknown name fails at boot), or per task with `.timezone("Europe/London")`. `s.call(send_reminders).daily_at("18:00").timezone("Europe/London")` fires at 18:00 London time in both GMT and BST. On DST changes a time that does not exist locally (e.g. 01:30 when clocks spring forward) is skipped that day, and one that occurs twice runs twice. `schedule:list` shows each task's next run with its UTC offset (and `"timezone"` in `--json`). Storage and `karu.date.now()` stay UTC — see "Dates and timezones" below.
+
+**Outcomes.** `await app.schedule.run_due_report(app)` runs every due task and returns a `ScheduleRunReport` (`ran`, `failed`, `skipped` name lists, `ok`, and `outcomes` with `status`, `duration_ms`, `error`, `reason`); `run_due()` returns just the `ran` names. A task skipped because another server already ran it this minute (`on_one_server()`) or because its previous run still holds the lock (`without_overlapping()`) is reported as skipped with that reason, not as "not due". Task errors also go to the app error reporter.
 
 ### Running workers and process signals
 
@@ -147,9 +203,23 @@ Make sure the signal reaches the Python process itself, not a wrapper: `uv run p
 
 Scheduler commands:
 
-- `schedule:list` — list all registered tasks.
-- `schedule:run` — run all due tasks once.
-- `schedule:work [--interval=<sec>]` — run the scheduler loop until stopped.
+- `schedule:list [--json]` — list all registered tasks: cron, next run, guards (`no-overlap` for `without_overlapping()`, `one-server` for `on_one_server()`), filters. `--json` adds `without_overlapping`, `on_one_server` and `timezone`.
+- `schedule:run` — run all due tasks once, printing `Running [name] ... DONE 12ms`, `Running [name] ... FAIL 3ms (RuntimeError: ...)` or `Skipping [name]: already ran on another server (on_one_server).` per task. Exits **1** if any task failed (so cron/CI notice), `0` otherwise; prints `No scheduled commands are ready to run.` only when nothing was due.
+- `schedule:work [--interval=<sec>] [--quiet]` — run the scheduler loop until stopped, printing the same per-task lines each minute (`--quiet` hides them). Failures are reported but do not stop the loop.
+
+The scheduler also logs `schedule.task.starting` / `schedule.task.finished` / `schedule.task.skipped` (info, with `task`, `duration_ms` or `reason`) and `schedule.task.failed` (warning) on the app logger.
+
+### Dates and timezones (`karu.date`)
+
+Read time with `karu.date.now()` (the scope's controllable clock; always an aware **UTC** datetime — store and compare in UTC). Calendar-day helpers use the app's `APP_TIMEZONE` (`cfg.app.timezone`, default `UTC`) unless you pass `tz=`:
+
+- `today(tz=None)` — today's date in the app timezone (near midnight this differs from the UTC date).
+- `local(value=None, tz=None)` — `value` (or now) converted to the app timezone, for display.
+- `is_today(value, tz=None)`, `start_of_day(value=None, tz=None)`, `end_of_day(value=None, tz=None)` — local-day boundaries, returned as UTC instants (ready for `where_between("created_at", ...)`). A plain `date` argument is a local calendar date.
+- `app_timezone()` — the active app's `tzinfo` (UTC outside a scope).
+- `parse`, `add_days`/`add_hours`/`add_minutes`/`add_months`, `diff_in_days`/`diff_in_seconds`, `is_past`/`is_future` work on UTC instants.
+
+Outside an app scope the default timezone is UTC. Changing `APP_TIMEZONE` from `UTC` changes what `today()`/`is_today()`/`start_of_day()`/`end_of_day()` return.
 
 ## Console (`karu.console`)
 

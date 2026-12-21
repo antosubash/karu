@@ -11,10 +11,11 @@ from typing import Any, Self
 import httpx
 
 from karu.httpclient.response import HttpResponse
+from karu.testing._predicates import call_predicate
 
 __all__ = ["HttpFake", "current_http_fake"]
 
-type HttpPredicate = str | Callable[[httpx.Request, Any], bool]
+type HttpPredicate = str | Callable[[httpx.Request, Any], bool] | Callable[[httpx.Request], bool]
 type HttpResponder = httpx.Response | Callable[[httpx.Request], Any]
 
 _active_http_fake: ContextVar[HttpFake | None] = ContextVar("karu_http_fake", default=None)
@@ -170,7 +171,7 @@ class HttpFake:
             return fnmatch.fnmatchcase(str(request.url), predicate)
         if response is None and not include_errors:
             return False
-        return bool(predicate(request, response))
+        return call_predicate(predicate, request, response)
 
     def assert_sent(self, predicate: HttpPredicate, *, include_errors: bool = False) -> None:
         """Assert at least one recorded request matched ``predicate``."""

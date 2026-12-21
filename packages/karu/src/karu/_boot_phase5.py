@@ -42,6 +42,12 @@ def validate_queue_config(
     jobs: tuple[Any, ...] = (),
 ) -> None:
     """Validate QUEUE_DRIVER and required Redis configuration loudly at boot."""
+    from karu.date._tz import resolve_timezone
+
+    try:
+        resolve_timezone(str(cfg.app.timezone))
+    except ValueError as exc:
+        errors.append(ValueError(f"APP_TIMEZONE is invalid: {exc}"))
     prefix = str(cfg.queue.prefix)
     if not _QUEUE_PREFIX_RE.fullmatch(prefix):
         errors.append(
@@ -179,7 +185,7 @@ def build_schedule(app: Any) -> Any:
     """Create a fresh Schedule populated by package and app schedule hooks."""
     from karu.schedule.schedule import Schedule
 
-    sched = Schedule()
+    sched = Schedule(timezone=app.config.app.timezone)
     for hook in app._schedule_hooks:
         invoke_hook(hook, sched, app.config)
     return sched

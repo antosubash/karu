@@ -1,25 +1,33 @@
-"""Clock-aware UTC datetime and calendar helpers."""
+"""Clock-aware datetime and calendar helpers.
+
+``now()``/``parse()`` and arithmetic are UTC; "calendar day" helpers (``today``,
+``is_today``, ``start_of_day``, ``end_of_day``, ``local``) use the app's ``APP_TIMEZONE``
+unless ``tz=`` is given. Results of ``start_of_day``/``end_of_day`` are returned in UTC.
+"""
 
 from __future__ import annotations
 
 import calendar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from datetime import date as dt_date
 
 from karu._internal.clock import ensure_utc
 from karu._internal.scope import current_unit
+from karu.date._tz import app_timezone, resolve_timezone
 
 __all__ = [
     "add_days",
     "add_hours",
     "add_minutes",
     "add_months",
+    "app_timezone",
     "diff_in_days",
     "diff_in_seconds",
     "end_of_day",
     "is_future",
     "is_past",
     "is_today",
+    "local",
     "now",
     "parse",
     "start_of_day",
@@ -35,9 +43,17 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def today() -> dt_date:
-    """Return today's UTC calendar date from the active clock."""
-    return now().date()
+def today(tz: str | tzinfo | None = None) -> dt_date:
+    """Return today's calendar date in ``tz`` (default: the app's ``APP_TIMEZONE``)."""
+    return now().astimezone(resolve_timezone(tz)).date()
+
+
+def local(
+    value: str | datetime | dt_date | None = None, tz: str | tzinfo | None = None
+) -> datetime:
+    """Return ``value`` (default ``now()``) converted to ``tz`` (default ``APP_TIMEZONE``)."""
+    moment = now() if value is None else parse(value)
+    return moment.astimezone(resolve_timezone(tz))
 
 
 def parse(value: str | datetime | dt_date) -> datetime:
@@ -63,21 +79,34 @@ def is_future(value: str | datetime | dt_date) -> bool:
     return parse(value) > now()
 
 
-def is_today(value: str | datetime | dt_date) -> bool:
-    """Return True when value falls on today's UTC calendar date."""
-    return parse(value).date() == today()
+def is_today(value: str | datetime | dt_date, tz: str | tzinfo | None = None) -> bool:
+    """Return True when value falls on today's calendar date in ``tz`` (default app tz)."""
+    if isinstance(value, dt_date) and not isinstance(value, datetime):
+        return value == today(tz)
+    return local(value, tz).date() == today(tz)
 
 
-def start_of_day(value: str | datetime | dt_date | None = None) -> datetime:
-    """Return 00:00:00.000000 UTC for value (or now() when omitted)."""
-    moment = now() if value is None else parse(value)
-    return moment.replace(hour=0, minute=0, second=0, microsecond=0)
+def _local_day(value: str | datetime | dt_date | None, tz: str | tzinfo | None) -> datetime:
+    zone = resolve_timezone(tz)
+    if isinstance(value, dt_date) and not isinstance(value, datetime):
+        return datetime(value.year, value.month, value.day, tzinfo=zone)
+    return local(value, zone)
 
 
-def end_of_day(value: str | datetime | dt_date | None = None) -> datetime:
-    """Return 23:59:59.999999 UTC for value (or now() when omitted)."""
-    moment = now() if value is None else parse(value)
-    return moment.replace(hour=23, minute=59, second=59, microsecond=999999)
+def start_of_day(
+    value: str | datetime | dt_date | None = None, tz: str | tzinfo | None = None
+) -> datetime:
+    """Return the UTC instant of local midnight (``tz``, default app tz) for value/now()."""
+    moment = _local_day(value, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    return moment.astimezone(UTC)
+
+
+def end_of_day(
+    value: str | datetime | dt_date | None = None, tz: str | tzinfo | None = None
+) -> datetime:
+    """Return the UTC instant of local 23:59:59.999999 (``tz``, default app tz)."""
+    moment = _local_day(value, tz).replace(hour=23, minute=59, second=59, microsecond=999999)
+    return moment.astimezone(UTC)
 
 
 def add_days(value: str | datetime | dt_date, days: int) -> datetime:

@@ -45,7 +45,14 @@ from karu.queue.contracts import (
     validate_unique_for,
 )
 from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
-from karu.queue.job import FunctionJob, JobRegistry, job, job_name_of, job_options_of
+from karu.queue.job import (
+    FunctionJob,
+    JobRegistry,
+    job,
+    job_middleware_of,
+    job_name_of,
+    job_options_of,
+)
 from karu.queue.manager import QueueInterceptorFn, QueueManager
 from karu.queue.middleware import RateLimited, WithoutOverlapping
 from karu.queue.redis_driver import RedisDriver
@@ -123,6 +130,7 @@ __all__ = [
     "escape_redis_glob",
     "execute_envelope",
     "job",
+    "job_middleware_of",
     "job_name_of",
     "job_options_of",
     "require_app",

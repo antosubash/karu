@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import uuid
 from pathlib import Path
-
-import pytest
 
 from karu._internal.json import SecretStr
 from karu.cache.database import DatabaseStore, create_cache_tables
@@ -19,14 +16,13 @@ from karu.queue.drivers_local import MemoryDriver
 from karu.schema.runner import Schema
 from karu.session.database import DatabaseSessionStore, create_sessions_table
 from karu.session.stores import FileSessionStore, MemorySessionStore
+from karu.testing import require_redis
 from karu.testing.contracts import (
     contract_cache_lock,
     contract_cache_store,
     contract_queue_driver,
     contract_session_store,
 )
-
-REDIS_URL = os.environ.get("KARU_TEST_REDIS_URL", "")
 
 
 def _open_sqlite(tmp_path: Path, name: str) -> DB:
@@ -59,13 +55,12 @@ async def test_cache_contract_sqlite(tmp_path: Path) -> None:
         await db.close()
 
 
-@pytest.mark.skipif(not REDIS_URL, reason="KARU_TEST_REDIS_URL not set")
 async def test_cache_contract_redis() -> None:
     import redis.asyncio as aioredis
 
     from karu.redis.stores import RedisCacheStore
 
-    client = aioredis.from_url(REDIS_URL)
+    client = aioredis.from_url(require_redis())
     try:
         prefix = f"karu_contract_{uuid.uuid4().hex[:8]}:"
         store = RedisCacheStore(client, prefix=prefix)
@@ -95,13 +90,12 @@ async def test_session_contract_sqlite(tmp_path: Path) -> None:
         await db.close()
 
 
-@pytest.mark.skipif(not REDIS_URL, reason="KARU_TEST_REDIS_URL not set")
 async def test_session_contract_redis() -> None:
     import redis.asyncio as aioredis
 
     from karu.redis.stores import RedisSessionStore
 
-    client = aioredis.from_url(REDIS_URL)
+    client = aioredis.from_url(require_redis())
     try:
         prefix = f"karu_sess_contract_{uuid.uuid4().hex[:8]}:"
         await contract_session_store(RedisSessionStore(client, prefix=prefix))
@@ -125,13 +119,12 @@ async def test_queue_contract_sqlite(tmp_path: Path) -> None:
         await db.close()
 
 
-@pytest.mark.skipif(not REDIS_URL, reason="KARU_TEST_REDIS_URL not set")
 async def test_queue_contract_redis() -> None:
     import redis.asyncio as aioredis
 
     from karu.queue.redis_driver import RedisDriver
 
-    client = aioredis.from_url(REDIS_URL)
+    client = aioredis.from_url(require_redis())
     try:
         prefix = f"karu_q_contract_{uuid.uuid4().hex[:8]}:"
         await contract_queue_driver(RedisDriver(client, prefix=prefix))

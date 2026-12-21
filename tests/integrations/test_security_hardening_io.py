@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import gzip
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -112,6 +114,33 @@ async def test_sec12_cache_flexible_background_refresh_drains_finisher() -> None
         assert await repo.wait_refresh(timeout=2.0) is True
         assert "request" in finisher_events
         assert "bg-refresh" in finisher_events
+
+    # Cancelling a refresh while an async on_finish callback is pending still clears _inflight.
+    started = asyncio.Event()
+    clock.travel(timedelta(seconds=15))
+
+    async def slow_finisher() -> None:
+        started.set()
+        await asyncio.sleep(60)
+
+    def web_cancel(router: Router) -> None:
+        async def handler(_req: Request) -> Response:
+            async def refresh_factory() -> str:
+                on_finish(slow_finisher)
+                return "refreshed-2"
+
+            val = await repo.flexible("k-fin", 10.0, 60.0, refresh_factory)
+            return text_response(val)
+
+        router.get("/fin-cancel", handler)
+
+    async with TestClient(Options(routes=Routes(web=web_cancel))) as client:
+        (await client.get("/fin-cancel")).assert_ok()
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        for task in list(repo._refresh_tasks):
+            task.cancel()
+        await asyncio.gather(*list(repo._refresh_tasks), return_exceptions=True)
+        assert "k-fin" not in repo._inflight
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +268,43 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
     assert retry_resp.status == 200
     assert retry_resp.body == b"ok"
     assert closed_before_second is True
+
+    # Gzip-compressed responses work cleanly under max_response_bytes without double-decoding.
+    payload = b'{"ok":true,"data":"compressed-payload"}'
+    gz_payload = gzip.compress(payload)
+
+    def gz_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
+            content=gz_payload,
+        )
+
+    gz_ok = Client().with_transport(httpx.MockTransport(gz_handler)).max_response_bytes(128)
+    gz_resp = await gz_ok.get("https://api.example.com/gz")
+    assert gz_resp.json() == {"ok": True, "data": "compressed-payload"}
+
+    gz_small = Client().with_transport(httpx.MockTransport(gz_handler)).max_response_bytes(10)
+    with pytest.raises(HttpClientError, match="max_response_bytes"):
+        await gz_small.get("https://api.example.com/gz")
+
+    # Bounded stream aread() caches _content so body/json/repeated aread() all work.
+    class _JsonStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> Any:
+            yield b'{"streamed":true}'
+
+    def stream_json_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_JsonStream())
+
+    stream_client = (
+        Client().with_transport(httpx.MockTransport(stream_json_handler)).max_response_bytes(64)
+    )
+    async with stream_client.stream("GET", "https://api.example.com/s") as sresp:
+        first_read = await sresp.aread()
+        assert first_read == b'{"streamed":true}'
+        assert sresp.body == b'{"streamed":true}'
+        assert sresp.json() == {"streamed": True}
+        assert await sresp.aread() == b'{"streamed":true}'
 
 
 # ---------------------------------------------------------------------------

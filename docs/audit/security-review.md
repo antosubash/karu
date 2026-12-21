@@ -48,12 +48,12 @@ Verified through static code review across all framework subsystems and end-to-e
 ### SEC-04 (HIGH): `reverb.serve()` Silently Swallows Middleware Rejections
 - **Locations:** `reverb/handshake.py`, `reverb/protocol.py`, `web/websocket.py`
 - **Impact:** `Authenticate`, `ViaGuard`, `Throttle`, and `RequireVerifiedEmail` rejections (`HttpError` or 302 redirect) are ignored before `ws.accept()`, allowing unauthenticated or rate-limited clients to open WebSockets.
-- **Remediation:** Track whether middleware ran `_terminal` cleanly; on `HttpError` or non-2xx/redirect response, close the WebSocket with `1008` before `ws.accept()` and abort `serve()`.
+- **Remediation:** Track whether middleware ran `_terminal` cleanly; on `HttpError` or non-2xx/redirect response, `reverb.serve()` closes the WebSocket with `1008` before `ws.accept()` and aborts, while direct `authenticate_websocket()` callers raise `HandshakeRejectedError` which `web/websocket.py`'s `handle_websocket()` catches to close `1008` without error-reporting.
 
 ### SEC-05 (HIGH): Production Boot Accepts Hardcoded Testing `APP_KEY`
 - **Locations:** `_boot_runtime.py`, `config/env.py`
 - **Impact:** Deploying with Karu's public testing `APP_KEY` allows forging signed URLs, cookies, and sessions and decrypting `Encrypted[T]` columns. Leaving `APP_DEBUG=true` in production exposes debug tracebacks.
-- **Remediation:** Reject `_DEFAULT_TESTING_ENV["APP_KEY"]` in `cfg.app.key` and `cfg.app.previous_keys` when `APP_ENV in ("production", "prod")` with `StartupError`; emit a warning via `app.logger` when `APP_DEBUG=true` in production.
+- **Remediation:** Reject `TESTING_DEFAULT_APP_KEY` in `cfg.app.key` and `cfg.app.previous_keys` when `is_production_env(cfg.app.env)` is true with `StartupError`; emit a warning via `app.logger` (structlog or stdlib logger) when `APP_DEBUG=true` in production.
 
 ### SEC-06 (HIGH): `karu.process.pipe()` and `pool()` Silently Invoke `/bin/sh -c`
 - **Locations:** `process/pipeline.py`

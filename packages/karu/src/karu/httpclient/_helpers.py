@@ -157,15 +157,8 @@ def prepare_request_kwargs(
 
 
 async def _read_bounded_response(raw: httpx.Response, limit: int) -> HttpResponse:
-    body = await HttpResponse(raw, max_bytes=limit).aread()
-    buffered = httpx.Response(
-        status_code=raw.status_code,
-        headers=raw.headers,
-        content=body,
-        request=raw.request,
-        extensions=raw.extensions,
-    )
-    return HttpResponse(buffered)
+    await HttpResponse(raw, max_bytes=limit).aread()
+    return HttpResponse(raw)
 
 
 async def send_with_retry(

@@ -131,13 +131,7 @@ def _supports_url_prefix(verifier: Any) -> bool:
     try:
         return _accepts_url_prefix_cached(target)
     except TypeError:
-        try:
-            sig = inspect.signature(verifier)
-        except (TypeError, ValueError):
-            return False
-        return "url_prefix" in sig.parameters or any(
-            p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        )
+        return _accepts_url_prefix_cached.__wrapped__(verifier)
 
 
 def _verify_request(

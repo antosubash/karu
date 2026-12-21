@@ -86,7 +86,7 @@ def _wants_startup_hooks(command: Command, ctx: ConsoleContext) -> bool:
     return bool(flag(ctx)) if callable(flag) else bool(flag)
 
 
-def _is_missing_extra_error(exc: RuntimeError) -> bool:
+def _is_missing_extra_error(exc: RuntimeError | ImportError) -> bool:
     msg = str(exc)
     lower = msg.lower()
     return "karu[" in msg and ("install" in lower or "requires" in lower or "required" in lower)
@@ -118,7 +118,7 @@ async def _run_command(
             return int(await command.handle(ctx))
         finally:
             await lock.release()
-    except RuntimeError as exc:
+    except (RuntimeError, ImportError) as exc:
         if _is_missing_extra_error(exc):
             ctx.error(str(exc))
             return 1

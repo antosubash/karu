@@ -158,3 +158,19 @@ async def test_file_rule_rejects_html_svg_js_and_csv_when_only_text_plain_allowe
     ok_html = UploadFile(file=io.BytesIO(b"<html><body>hi</body></html>"), filename="page.html")
     out = await validate(_Form, {"doc": ok_html}, html_rule)
     assert out.doc is ok_html
+
+    # Leading HTML/XML comments and multi-whitespace DOCTYPE must not bypass text/plain.
+    for payload in (
+        b"<!-- --><script>alert(1)</script>",
+        b"<!-- unclosed comment",
+        b"<!-- --><svg onload=alert(1)>",
+        b"<!doctype  html><script>alert(1)</script>",
+        b"<!doctype\thtml><body>hi</body>",
+    ):
+        disguised = UploadFile(file=io.BytesIO(payload), filename="notes.txt")
+        with pytest.raises(ValidationError):
+            await validate(_Form, {"doc": disguised}, rule)
+
+    # XML-wrapped SVG with >512 bytes of comment padding before <svg> must still be image/svg+xml.
+    padded_svg = b'<?xml version="1.0"?>' + (b"<!-- " + b"x" * 600 + b" -->") + b"<svg/>"
+    assert sniff_mime(padded_svg, filename="icon.xml", text=True) == "image/svg+xml"

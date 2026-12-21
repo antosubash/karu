@@ -11,6 +11,11 @@ from karu.mail.message import Message
 __all__ = ["MailFake"]
 
 
+def _message_has_to(message: Message, email: str) -> bool:
+    target = email.strip().lower()
+    return any(addr.email.lower() == target for addr in (*message.to, *message.cc, *message.bcc))
+
+
 class _MailView:
     """What predicates receive: the built ``Message`` fields plus the original mailable's own.
 
@@ -39,11 +44,7 @@ class _MailView:
 
     def has_to(self, email: str) -> bool:
         """Return True if ``email`` is in the message's To, CC, or BCC recipients."""
-        target = email.strip().lower()
-        return any(
-            addr.email.lower() == target
-            for addr in (*self.message.to, *self.message.cc, *self.message.bcc)
-        )
+        return _message_has_to(self.message, email)
 
     def __repr__(self) -> str:
         return f"<mail {self.message.subject!r} to={[a.email for a in self.message.to]}>"
@@ -117,7 +118,8 @@ class MailFake:
             raise AssertionError("Expected at least one email to be sent, but none were.")
         entries = [(obj, _MailView(obj, msg)) for obj, msg, _ in self._sent]
         if isinstance(mailable_cls_or_pred, type):
-            entries = [e for e in entries if isinstance(e[0], mailable_cls_or_pred)]
+            if mailable_cls_or_pred is not Message:
+                entries = [e for e in entries if isinstance(e[0], mailable_cls_or_pred)]
         elif callable(mailable_cls_or_pred):
             entries = [e for e in entries if mailable_cls_or_pred(e[1])]
         if predicate is not None:
@@ -161,8 +163,8 @@ class MailFake:
         matches = [
             obj
             for obj, msg, _ in self._sent
-            if (mailable_cls is None or isinstance(obj, mailable_cls))
-            and (to is None or _MailView(obj, msg).has_to(to))
+            if (mailable_cls is None or mailable_cls is Message or isinstance(obj, mailable_cls))
+            and (to is None or _message_has_to(msg, to))
         ]
         if matches:
             label = f"mailable {mailable_cls.__qualname__}" if mailable_cls is not None else "email"
@@ -247,18 +249,12 @@ class MailFake:
 
     def assert_sent_to(self, email: str) -> None:
         """Assert at least one sent Message targeted ``email`` (to, cc, or bcc)."""
-        target = email.strip().lower()
-        for _, message, _ in self._sent:
-            recipients = {addr.email.lower() for addr in (*message.to, *message.cc, *message.bcc)}
-            if target in recipients:
-                return
+        if any(_message_has_to(message, email) for _, message, _ in self._sent):
+            return
         raise AssertionError(f"Expected an email to be sent to {email!r}.")
 
     def assert_queued_to(self, email: str) -> None:
         """Assert at least one queued Message targeted ``email`` (to, cc, or bcc)."""
-        target = email.strip().lower()
-        for _, message, _, _ in self._queued:
-            recipients = {addr.email.lower() for addr in (*message.to, *message.cc, *message.bcc)}
-            if target in recipients:
-                return
+        if any(_message_has_to(message, email) for _, message, _, _ in self._queued):
+            return
         raise AssertionError(f"Expected an email to be queued to {email!r}.")

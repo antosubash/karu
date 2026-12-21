@@ -91,6 +91,13 @@ class ListCommand:
         return 0
 
 
+def _probe_paths(app: object) -> tuple[str | None, str | None]:
+    routes_opts = getattr(getattr(app, "options", None), "routes", None)
+    if routes_opts is None:
+        return None, None
+    return routes_opts.health, routes_opts.ready
+
+
 class InfoCommand:
     """Display framework and application summary metadata."""
 
@@ -104,9 +111,7 @@ class InfoCommand:
             return 0
         cfg = c.app.config
         entries = c.app.route_entries()
-        routes_opts = getattr(getattr(c.app, "options", None), "routes", None)
-        health = routes_opts.health if routes_opts is not None else None
-        ready = routes_opts.ready if routes_opts is not None else None
+        health, ready = _probe_paths(c.app)
         extras = [f"+1 {p}" for p in (health, ready) if p]
         routes_label = f"{len(entries)} ({', '.join(extras)})" if extras else str(len(entries))
         dotenv = getattr(getattr(c.app, "env", None), "dotenv_path", None)
@@ -159,9 +164,7 @@ class RouteListCommand:
         if c.app is None:
             c.error("route:list requires an application instance.")
             return 1
-        routes_opts = getattr(getattr(c.app, "options", None), "routes", None)
-        health = routes_opts.health if routes_opts is not None else None
-        ready = routes_opts.ready if routes_opts is not None else None
+        health, ready = _probe_paths(c.app)
         items = format_route_list_items(c.app.route_entries(), health, ready)
         if c.options.get("json") or has_flag(c.args, "--json"):
             c.echo_raw(

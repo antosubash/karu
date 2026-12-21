@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import re
 from pathlib import PurePath
 
 __all__ = ["SNIFF_BYTES", "sniff_mime"]
@@ -37,13 +38,13 @@ _TEXT_BY_EXTENSION = {
     "mjs": "text/javascript",
 }
 _HTML_PREFIXES = (
-    b"<!doctype html",
     b"<html",
     b"<head",
     b"<body",
     b"<script",
     b"<iframe",
 )
+_DOCTYPE_HTML_RE = re.compile(rb"<!doctype[ \t\n\r\f]+html(?:[ \t\n\r>/]|$)")
 _TAG_DELIMS = frozenset(b" \t\n\r>/")
 _TEXT_CONTROL_OK = frozenset(b"\t\n\r\f\x1b")
 
@@ -68,16 +69,25 @@ def _matches_tag_prefix(lower: bytes, prefix: bytes) -> bool:
 
 def _sniff_markup(head: bytes) -> str | None:
     stripped = head.removeprefix(b"\xef\xbb\xbf").lstrip()
+    saw_comment = False
+    while stripped.startswith(b"<!--"):
+        end = stripped.find(b"-->", 4)
+        if end == -1:
+            return "text/html"
+        saw_comment = True
+        stripped = stripped[end + 3 :].lstrip()
     if not stripped.startswith(b"<"):
-        return None
-    lower = stripped[:512].lower()
-    if any(_matches_tag_prefix(lower, p) for p in _HTML_PREFIXES):
+        return "text/html" if saw_comment else None
+    prefix = stripped[:512].lower()
+    if _DOCTYPE_HTML_RE.match(prefix) or any(
+        _matches_tag_prefix(prefix, p) for p in _HTML_PREFIXES
+    ):
         return "text/html"
-    if _matches_tag_prefix(lower, b"<svg"):
+    if _matches_tag_prefix(prefix, b"<svg"):
         return "image/svg+xml"
-    if _matches_tag_prefix(lower, b"<?xml"):
-        return "image/svg+xml" if b"<svg" in lower else "application/xml"
-    return None
+    if _matches_tag_prefix(prefix, b"<?xml"):
+        return "image/svg+xml" if b"<svg" in stripped.lower() else "application/xml"
+    return "text/html" if saw_comment else None
 
 
 def _sniff_magic(head: bytes) -> str | None:
@@ -125,11 +135,12 @@ def _looks_like_text(head: bytes) -> bool:
 def sniff_mime(head: bytes, *, filename: str | None = None, text: bool = False) -> str | None:
     """Detect the real MIME type of an upload from its leading bytes.
 
-    Recognises images (png/jpeg/gif/webp/avif/heic), pdf, zip and zip-based documents
-    (docx/xlsx/pptx/OpenDocument), mp4/quicktime/webm/mkv/avi, mp3/wav/ogg/flac and gzip.
-    Plain text has no magic bytes, so it is only reported when ``text=True``: UTF-8 without
-    NUL bytes is ``text/plain``, refined to ``text/csv`` / ``text/tab-separated-values`` /
-    ``text/markdown`` by the ``filename`` extension.
+    Recognises images (png/jpeg/gif/webp/avif/heic/svg), markup (html/xml), pdf, zip and
+    zip-based documents (docx/xlsx/pptx/OpenDocument), mp4/quicktime/webm/mkv/avi,
+    mp3/wav/ogg/flac and gzip. Plain text has no magic bytes, so it is only reported when
+    ``text=True``: UTF-8 without NUL bytes is ``text/plain``, refined by ``filename``
+    extension to ``text/csv``, ``text/tab-separated-values``, ``text/markdown``,
+    ``text/html``, ``image/svg+xml``, ``application/xml``, or ``text/javascript``.
     """
     detected = _sniff_magic(head)
     if detected is not None or not text or not _looks_like_text(head):

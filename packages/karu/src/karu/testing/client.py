@@ -282,9 +282,9 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
 
     async def delete_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
         """DELETE JSON via ``data`` or ``json=`` (omitted sends no body unless ``json=`` given)."""
-        if data is JSON_UNSET and not any(k in kwargs for k in ("json", "content", "data")):
-            return await self.delete(url, **kwargs)
-        return await self.delete(url, **build_post_json_kwargs(data, kwargs))
+        return await self.delete(
+            url, **build_post_json_kwargs(data, kwargs, default_empty_object=False)
+        )
 
     async def options(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("OPTIONS", url, **kwargs)

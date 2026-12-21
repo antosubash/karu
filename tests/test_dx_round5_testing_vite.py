@@ -14,9 +14,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = REPO_ROOT / "packages" / "karu" / "src" / "karu" / "_starter_template"
 
 
-def _vite(tmp_path: Path, hot: str, **kw: str) -> Vite:
+def _vite(tmp_path: Path, hot: str, build_dir: str = "build") -> Vite:
     (tmp_path / "hot").write_text(hot + "\n", encoding="utf-8")
-    return Vite(tmp_path, app_env="local", **kw)
+    return Vite(tmp_path, app_env="local", build_dir=build_dir)
 
 
 @pytest.mark.parametrize(

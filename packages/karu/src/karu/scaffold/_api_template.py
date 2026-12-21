@@ -118,9 +118,8 @@ API_TEMPLATE_FILES: dict[str, str] = {
         '        ping = await client.get("/api/ping")\n'
         "        ping.assert_ok()\n"
         '        assert ping.json()["status"] == "ok"\n'
-        "        missing = await client.get(\n"
-        '            "/api/does-not-exist", headers={"Accept": "text/html"}\n'
-        "        )\n"
+        '        html = {"Accept": "text/html"}\n'
+        '        missing = await client.get("/api/does-not-exist", headers=html)\n'
         "        missing.assert_status(404)\n"
         '        assert "application/json" in missing.headers.get("content-type", "")\n'
     ),

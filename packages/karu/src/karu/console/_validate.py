@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Collection, Iterable, Sequence
-from typing import Any
+from typing import Any, cast
 
 __all__ = ["GLOBAL_OPTIONS", "accepted_options", "unknown_command_message", "unknown_option"]
 
@@ -32,7 +32,7 @@ def accepted_options(command: Any) -> frozenset[str] | None:
     if declared is None:
         return None
     if declared is not _MISSING:
-        return frozenset(str(name).lstrip("-") for name in declared)
+        return frozenset(str(name).lstrip("-") for name in cast("Iterable[Any]", declared))
     usage = getattr(command, "usage", None)
     if not usage:
         return None

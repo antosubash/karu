@@ -91,7 +91,7 @@ def format_route_list_items(
     entries: Sequence[Any], health_path: str | None
 ) -> list[tuple[str, str, str, str, str, int, int, int, list[str]]]:
     """Convert route entries and optional health route into route:list tuples."""
-    items = [
+    items: list[tuple[str, str, str, str, str, int, int, int, list[str]]] = [
         (
             "|".join("WS" if m == WEBSOCKET_METHOD else m for m in e.methods),
             e.uri,
@@ -101,7 +101,7 @@ def format_route_list_items(
             int(e.middleware_count),
             int(getattr(e, "stack_middleware_count", 0)),
             int(getattr(e, "global_middleware_count", 0)),
-            list(getattr(e, "middleware_names", ())),
+            [str(n) for n in getattr(e, "middleware_names", ())],
         )
         for e in entries
     ]

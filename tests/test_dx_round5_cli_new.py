@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -21,7 +22,11 @@ from karu.scaffold import scaffold_app
 from karu.scaffold.source import detect_karu_project, resolve_karu_source
 
 KARU_PROJECT = Path(karu.__file__).resolve().parent.parent.parent
-KINDS = {"inertia": {}, "api": {"api": True}, "ssr": {"ssr": True}}
+KINDS = ("api", "inertia", "ssr")
+
+
+def _scaffold(kind: str, dest: Path) -> Path:
+    return scaffold_app("demo", dest_dir=dest, api=kind == "api", ssr=kind == "ssr")
 
 
 def _pyproject(target: Path) -> dict:
@@ -40,11 +45,11 @@ def test_detects_the_karu_source_checkout_this_test_runs_from() -> None:
     assert (KARU_PROJECT / "pyproject.toml").is_file()
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("kind", KINDS)
 def test_generated_pyproject_points_uv_at_the_local_karu_checkout(
     tmp_path: Path, kind: str
 ) -> None:
-    target = scaffold_app("demo", dest_dir=tmp_path, **KINDS[kind])
+    target = _scaffold(kind, tmp_path)
     data = _pyproject(target)
     assert data["project"]["dependencies"] == ["karu[sqlite]"]
     source = data["tool"]["uv"]["sources"]["karu"]
@@ -131,9 +136,9 @@ def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
     assert _pyproject(tmp_path / "clicked")["project"]["dependencies"] == ["karu[postgres,redis]"]
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("kind", KINDS)
 def test_scaffold_has_migrations_registry_and_base_path(tmp_path: Path, kind: str) -> None:
-    target = scaffold_app("demo", dest_dir=tmp_path, **KINDS[kind])
+    target = _scaffold(kind, tmp_path)
     init = (target / "app" / "migrations" / "__init__.py").read_text(encoding="utf-8")
     assert "MIGRATIONS" in init
     bootstrap = (target / "app" / "bootstrap.py").read_text(encoding="utf-8")
@@ -168,9 +173,9 @@ def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
+@pytest.mark.parametrize("kind", KINDS)
 def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) -> None:
-    target = scaffold_app("demo", dest_dir=tmp_path, **KINDS[kind])
+    target = _scaffold(kind, tmp_path)
     tests = _run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:randomly", "-p", "no:cacheprovider"],
         target,
@@ -178,6 +183,12 @@ def test_generated_app_tests_lint_and_migrate_pass(tmp_path: Path, kind: str) ->
     assert tests.returncode == 0, tests.stdout[-3000:] + tests.stderr[-2000:]
     lint = _run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
     assert lint.returncode == 0, lint.stdout[-3000:]
+    fmt = _run([sys.executable, "-m", "ruff", "format", "--check", "--no-cache", "."], target)
+    assert fmt.returncode == 0, fmt.stdout[-3000:]
+    ty = shutil.which("ty", path=str(Path(sys.executable).parent))
+    if ty is not None:
+        checked = _run([ty, "check", "--python", sys.executable, "."], target)
+        assert checked.returncode == 0, checked.stdout[-3000:]
     migrate = _run([sys.executable, "main.py", "migrate"], target)
     assert migrate.returncode == 0, migrate.stdout + migrate.stderr
     assert (target / "storage" / "karu.db").is_file()

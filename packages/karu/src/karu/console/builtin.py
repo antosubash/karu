@@ -245,6 +245,7 @@ def default_commands() -> tuple[Command, ...]:
         QueueRetryCommand,
         QueueWorkCommand,
     )
+    from karu.scaffold.make import make_commands
     from karu.schedule.commands import (
         ScheduleListCommand,
         ScheduleRunCommand,
@@ -270,10 +271,10 @@ def default_commands() -> tuple[Command, ...]:
         ScheduleListCommand(),
         CacheClearCommand(),
         CachePruneCommand(),
+        *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:
         from karu.migrate.commands import (
-            MakeMigrationCommand,
             MigrateCommand,
             MigrateFreshCommand,
             MigrateStatusCommand,
@@ -286,7 +287,6 @@ def default_commands() -> tuple[Command, ...]:
                 MigrateCommand(),
                 MigrateFreshCommand(),
                 MigrateStatusCommand(),
-                MakeMigrationCommand(),
                 SchemaDumpCommand(),
                 DbSeedCommand(),
             )

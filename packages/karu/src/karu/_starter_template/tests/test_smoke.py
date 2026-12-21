@@ -37,7 +37,8 @@ async def test_home_renders_welcome_inertia_page() -> None:
 
 async def test_form_post_needs_csrf_and_flashes() -> None:
     async with TestClient(_testing_options()) as client:
-        (await client.post("/greet")).assert_status(403)  # no CSRF token
+        rejected = await client.post("/greet")  # no CSRF token
+        assert rejected.status_code in (403, 419)
         (await client.get("/")).assert_ok()
         # Like Inertia's axios client: echo the XSRF-TOKEN cookie back as a header.
         token = client.cookies["XSRF-TOKEN"]

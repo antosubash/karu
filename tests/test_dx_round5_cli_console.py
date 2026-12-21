@@ -173,7 +173,7 @@ async def test_migrate_rollback_explains_forward_only_migrations() -> None:
 
 def test_serve_usage_does_not_claim_a_hard_coded_default_port() -> None:
     serve = next(c for c in default_commands() if c.name == "serve")
-    assert "8000" not in str(serve.usage)
+    assert "8000" not in str(getattr(serve, "usage", ""))
     assert "SERVER_PORT" in serve.description
 
 
@@ -181,10 +181,11 @@ def test_serve_usage_does_not_claim_a_hard_coded_default_port() -> None:
 
 
 def test_table_keeps_rich_text_styling_and_treats_str_as_plain() -> None:
-    con = RichConsole(file=io.StringIO(), force_terminal=True, color_system="truecolor", width=80)
+    raw = io.StringIO()
+    con = RichConsole(file=raw, force_terminal=True, color_system="truecolor", width=80)
     ctx = ConsoleContext(console=con)
     ctx.table(("Status", "Raw"), [(Text("UP", style="green"), "[red]x[/]")])
-    out = con.file.getvalue()  # type: ignore[attr-defined]
+    out = raw.getvalue()
     assert "\x1b[" in out and "UP" in out
     assert "[red]x[/]" in out  # str cells are literal text, never markup
 
@@ -258,7 +259,7 @@ async def test_route_list_verbose_shows_middleware_names() -> None:
 def test_db_seed_usage_matches_documented_flags() -> None:
     seed = next(c for c in default_commands() if c.name == "db:seed")
     for flag in ("--seeder=<name>", "--mute-events", "--force"):
-        assert flag in str(seed.usage)
+        assert flag in str(getattr(seed, "usage", ""))
 
 
 async def test_db_seed_unknown_seeder_message_is_clean_and_lists_known() -> None:

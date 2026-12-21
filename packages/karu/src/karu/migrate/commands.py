@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
-from karu.console._args import flag_value, has_flag, positional_args
+from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
-from karu.date import now as date_now
+from karu.scaffold._make_migration import MakeMigrationCommand
 from karu.schema.dump import dump_schema
 
 __all__ = [
@@ -19,29 +18,6 @@ __all__ = [
     "MigrateStatusCommand",
     "SchemaDumpCommand",
 ]
-
-_MIGRATION_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
-
-_MIGRATION_TEMPLATE = """\"\"\"Migration: {name}.\"\"\"
-
-from __future__ import annotations
-
-from karu.migrate import Migration
-from karu.schema import Schema
-
-
-async def up(schema: Schema) -> None:
-    \"\"\"Apply the {name} schema change.\"\"\"
-    _ = schema
-
-
-MIGRATION = Migration(name="{full_name}", up=up)
-"""
-
-
-def _to_snake(raw: str) -> str:
-    s1 = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw)
-    return re.sub(r"_+", "_", s1).lower().strip("_")
 
 
 class MigrateCommand:
@@ -131,43 +107,6 @@ class MigrateStatusCommand:
             title="Migration Status",
             no_wrap_columns=("Status", "Batch"),
         )
-        return 0
-
-
-class MakeMigrationCommand:
-    """Generate a new timestamped migration module file."""
-
-    name = "make:migration"
-    with_startup_hooks = False
-    description = "Create a new timestamped migration file."
-    usage = "make:migration <name> [--dir=<path>]"
-
-    async def handle(self, c: ConsoleContext) -> int:
-        positional = positional_args(c.args, value_flags=("--dir",))
-        if not positional:
-            c.error("Usage: make:migration <name> [--dir=<path>]")
-            return 1
-        raw_name = positional[0]
-        if not _MIGRATION_NAME_RE.match(raw_name):
-            c.error(f"Invalid migration name {raw_name!r}; use letters, digits, and underscores.")
-            return 1
-        snake = _to_snake(raw_name)
-        if not snake:
-            c.error(f"Invalid migration name {raw_name!r}.")
-            return 1
-        dir_arg = flag_value(c.args, "--dir")
-        target_dir = Path(dir_arg) if dir_arg else resolve_app_root(c.app) / "app" / "migrations"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        clock = getattr(c.app, "clock", None)
-        ts = (clock.now() if clock is not None else date_now()).strftime("%Y%m%d%H%M%S")
-        full_name = f"m{ts}_{snake}"
-        path = target_dir / f"{full_name}.py"
-        path.write_text(
-            _MIGRATION_TEMPLATE.format(name=snake, full_name=full_name),
-            encoding="utf-8",
-        )
-        c.info(f"Created migration: {path}")
-        c.info("Register it by importing MIGRATION and adding it to Options(migrations=(...)).")
         return 0
 
 

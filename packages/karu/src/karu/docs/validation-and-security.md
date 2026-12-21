@@ -119,7 +119,12 @@ class AssignmentForm(BaseModel):
 
 data = await r.validate(
     AssignmentForm,
-    field("attachment", FileRule(max_bytes=10_000_000, mimes=("application/pdf", "text/csv"), extensions=("pdf", "csv"))),
+    field(
+        "attachment",
+        FileRule(
+            max_bytes=10_000_000, mimes=("application/pdf", "text/csv"), extensions=("pdf", "csv")
+        ),
+    ),
     field("cover", ImageRule(max_bytes=2_000_000)),
 )
 contents = await data.attachment.read()

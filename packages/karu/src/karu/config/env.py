@@ -63,16 +63,19 @@ def parse_duration(raw: str) -> float:
 class Env:
     """Immutable snapshot of environment values with error-collecting typed getters."""
 
-    __slots__ = ("_source", "_values", "errors", "root")
+    __slots__ = ("_source", "_values", "dotenv_path", "errors", "root")
 
     def __init__(
         self,
         values: Mapping[str, str | None],
         *,
         root: Path | None = None,
+        dotenv_path: Path | None = None,
     ) -> None:
         self._values: dict[str, str] = {k: v for k, v in values.items() if v is not None}
         self.root: Path | None = root
+        #: The ``.env`` file these values were read from (``None``: no file was loaded).
+        self.dotenv_path: Path | None = dotenv_path
         self.errors: list[ValueError] = []
         self._source: str | None = None
 
@@ -191,13 +194,19 @@ def find_root(start: Path | None = None) -> Path:
 
 
 def read_env(root: Path | None = None) -> Env:
-    """Read root/.env with dotenv_values and overlay an immutable os.environ snapshot."""
+    """Read root/.env with dotenv_values and overlay an immutable os.environ snapshot.
+
+    ``root`` defaults to :func:`find_root` (walking up from the current directory);
+    ``karu.run()`` and ``Options(base_path=...)`` pass the application's own directory.
+    The loaded file (or ``None``) is recorded on ``Env.dotenv_path`` and shown by ``info``.
+    """
     app_root = find_root() if root is None else root.resolve()
     dotenv_path = app_root / ".env"
-    file_values = dotenv_values(dotenv_path) if dotenv_path.is_file() else {}
+    loaded = dotenv_path.is_file()
+    file_values = dotenv_values(dotenv_path) if loaded else {}
     merged: dict[str, str | None] = {k: v for k, v in file_values.items() if v is not None}
     merged.update(os.environ)
-    return Env(merged, root=app_root)
+    return Env(merged, root=app_root, dotenv_path=dotenv_path if loaded else None)
 
 
 def read_testing_env(

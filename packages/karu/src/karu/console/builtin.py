@@ -11,6 +11,7 @@ import uvicorn
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.config._paths import display_db_url
 from karu.console._args import flag_value, has_flag
 from karu.console._serve import GracefulServer
 from karu.console._validate import unknown_command_message
@@ -107,14 +108,20 @@ class InfoCommand:
         entries = c.app.route_entries()
         health = getattr(getattr(getattr(c.app, "options", None), "routes", None), "health", None)
         routes_label = f"{len(entries)} (+1 {health})" if health else str(len(entries))
+        dotenv = getattr(getattr(c.app, "env", None), "dotenv_path", None)
         rows = [
             ("App Name", str(cfg.app.name)),
             ("Environment", str(cfg.app.env)),
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
+            ("Env File", str(dotenv) if dotenv is not None else "(none loaded)"),
+            ("Database", display_db_url(cfg.database.url.get_secret_value())),
+            ("Cache", str(cfg.cache.driver)),
+            ("Queue", str(cfg.queue.driver)),
+            ("Session", str(cfg.session.driver)),
             ("Routes", routes_label),
         ]
-        c.table(("Setting", "Value"), rows, title="Application Info")
+        c.table(("Setting", "Value"), rows, title="Application Info", no_wrap_columns=("Value",))
         return 0
 
 

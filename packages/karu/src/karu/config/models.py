@@ -19,6 +19,7 @@ from karu.config._models_phase6 import (
 )
 from karu.config._models_queue import QueueConfig, queue_from_env
 from karu.config._models_redis import RedisConfig, redis_from_env
+from karu.config._paths import anchor_sqlite_url
 from karu.config.env import Env
 
 __all__ = [
@@ -235,7 +236,11 @@ def from_env(env: Env) -> Config:
             ),
         ),
         database=DatabaseConfig(
-            url=env.secret("DB_URL", base.database.url.get_secret_value()),
+            url=SecretStr(
+                anchor_sqlite_url(
+                    env.string("DB_URL", base.database.url.get_secret_value()), env.root
+                )
+            ),
             read_urls=tuple(SecretStr(u) for u in env.list_("DB_READ_URLS")),
             sticky=env.bool_("DB_STICKY", base.database.sticky),
             pool_size=env.int_("DB_POOL_SIZE", base.database.pool_size),

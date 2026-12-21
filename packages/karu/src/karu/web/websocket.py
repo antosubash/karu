@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from typing import TYPE_CHECKING, Any
 
 from starlette.websockets import WebSocket as StarletteWebSocket
@@ -13,15 +14,19 @@ from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu._internal.scope import enter_unit
 from karu.middleware.security import TrustHosts
 from karu.reverb.handshake import WS_MIDDLEWARE_SCOPE_KEY
+from karu.web._ws_origin import WS_ORIGIN_REASON, ws_origin_allowed
 from karu.web.asgi import resolve_proxy_context, resolve_reporter
 from karu.web.body import ASGIReceive
 from karu.web.form import extract_hostname
+from karu.web.reasons import diagnostics_enabled
 from karu.web.send import ASGISend
 
 if TYPE_CHECKING:
     from karu.web.kernel import Kernel
 
 __all__ = ["KaruWebSocket", "WebSocket", "WebSocketDisconnect", "handle_websocket"]
+
+_logger = logging.getLogger("karu.web")
 
 
 class KaruWebSocket(StarletteWebSocket):
@@ -104,6 +109,12 @@ async def handle_websocket(
         return
     if not _check_hosts(kernel._stack_for(match.route), hostname):
         await send({"type": "websocket.close", "code": 1008})
+        return
+    if not ws_origin_allowed(kernel._app, headers.get("origin"), host, is_secure=is_secure):
+        _logger.warning("websocket handshake from origin %r refused", headers.get("origin"))
+        debug, env = kernel._limits_and_env()[3:5]
+        reason = WS_ORIGIN_REASON if diagnostics_enabled(debug=debug, env=env) else ""
+        await send({"type": "websocket.close", "code": 1008, "reason": reason})
         return
 
     closed = False

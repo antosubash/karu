@@ -448,14 +448,14 @@ async def test_start_session_cookie_store_and_csrf_middleware() -> None:
             )
             assert g_forged.json()["count"] == 0
 
-        # Missing CSRF token -> 403 + X-CSRF-Error: token-mismatch
+        # Missing CSRF token -> 419 + X-CSRF-Error: token-mismatch
         bad = await client.post("/submit", json={"hello": "world"})
-        assert bad.status_code == 403
+        assert bad.status_code == 419
         assert bad.headers.get("X-CSRF-Error") == "token-mismatch"
 
-        # Wrong CSRF token -> 403
+        # Wrong CSRF token -> 419
         bad2 = await client.post("/submit", headers={"X-CSRF-TOKEN": "wrong"})
-        assert bad2.status_code == 403
+        assert bad2.status_code == 419
         assert bad2.headers.get("X-CSRF-Error") == "token-mismatch"
 
         # Valid CSRF token via X-CSRF-TOKEN header

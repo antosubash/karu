@@ -33,6 +33,13 @@ _RESERVED_QUERY = frozenset({SIGNATURE_PARAM, EXPIRES_PARAM})
 __all__ = ["Generator", "ResolvedRoute", "RouteResolver"]
 
 
+def _is_absolute_url(path: str) -> bool:
+    if path.startswith("//"):
+        return True
+    parts = urlsplit(path)
+    return bool(parts.scheme) and (bool(parts.netloc) or parts.scheme in ("mailto", "tel"))
+
+
 def _normalize_path(path: str) -> str:
     if not path:
         return "/"
@@ -180,7 +187,17 @@ class Generator:
         return self._resolve(name) is not None
 
     def to(self, path: str, query: Mapping[str, Any] | None = None) -> str:
-        """Build an absolute URL for path with optional query parameters."""
+        """Build an absolute URL for path with optional query parameters.
+
+        Already-absolute URLs (``https://...``, ``mailto:...``, ``//cdn...``) are returned
+        unchanged (plus ``query``), like Laravel's ``url()->to()``; route helpers such as
+        ``route()`` and ``signed_route()`` already return absolute URLs.
+        """
+        if _is_absolute_url(path):
+            encoded = _encode_query(query)
+            if not encoded:
+                return path
+            return f"{path}{'&' if '?' in path else '?'}{encoded}"
         return self._build_url(_normalize_path(path), _encode_query(query))
 
     def _resolve_route_parts(

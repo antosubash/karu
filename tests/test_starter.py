@@ -112,13 +112,13 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
         # Unauthenticated /api/auth/me returns 401.
         (await client.get("/api/auth/me")).assert_status(401)
 
-        # Register without CSRF token is rejected with 403.
+        # Register without CSRF token is rejected with 419.
         (
             await client.post(
                 "/api/auth/register",
                 json={"name": "Ada", "email": "ada@example.com", "password": "secret-password-1"},
             )
-        ).assert_status(403)
+        ).assert_status(419)
 
         # Non-object, empty, null, and non-string required fields must return 422 independently.
         valid_reg = {"name": "Ada", "email": "ada@example.com", "password": "secret-password-1"}
@@ -165,8 +165,8 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
             }
         )
 
-        # Logout without CSRF fails with 403, then succeeds with CSRF token.
-        (await client.post("/api/auth/logout")).assert_status(403)
+        # Logout without CSRF fails with 419, then succeeds with CSRF token.
+        (await client.post("/api/auth/logout")).assert_status(419)
         (await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token})).assert_status(
             204
         )

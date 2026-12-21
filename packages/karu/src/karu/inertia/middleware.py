@@ -11,7 +11,7 @@ from karu.web.response import Response
 
 __all__ = ["InertiaMiddleware"]
 
-_INERTIA_ERROR_STATUSES: frozenset[int] = frozenset({403, 404, 500, 503})
+_INERTIA_ERROR_STATUSES: frozenset[int] = frozenset({403, 404, 419, 500, 503})
 _REDIRECT_303_METHODS: frozenset[str] = frozenset({"PUT", "PATCH", "DELETE"})
 
 

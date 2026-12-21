@@ -11,6 +11,7 @@ from typing import Any
 
 from karu._internal.errors import HttpError, ValidationError
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key
+from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
 from karu.web.request import Request
 from karu.web.response import Response
@@ -177,7 +178,11 @@ def render_error(
             payload["message"] = _scrub_secret_text(str(exc), r.headers) or detail
         return json_response(payload, status=status, headers=headers)
 
-    if debug:
+    show_debug = debug and (not isinstance(exc, HttpError) or status >= 500)
+    themed = None if show_debug else render_error_view(r, exc, status, detail)
+    if themed is not None:
+        resp = themed
+    elif debug:
         resp = _render_debug_html(r, exc, status, detail)
     else:
         resp = _render_prod_html(status, detail)

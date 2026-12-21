@@ -14,7 +14,7 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
-Use `mount_storage_routes()` or `disk_file(..., request=request)` / `disk_download(..., request=request)` to serve files safely. Every streamed file response sets:
+Use `mount_storage_routes()` or `return await disk_file(..., request=request)` / `return await disk_download(..., request=request)` (both are async) to serve files safely. Every streamed file response sets:
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)

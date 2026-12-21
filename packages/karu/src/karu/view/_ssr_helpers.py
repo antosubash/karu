@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from markupsafe import Markup
 
 from karu._internal.errors import ScopeError
+from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit
 from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS
 from karu.session.session import current_session
@@ -79,6 +80,13 @@ def _auth_user(cls: type[Any] | None = None) -> Any | None:
     return scope_user(cls)
 
 
+def _json_filter(value: Any) -> Markup:
+    """``{{ data|json }}``: Karu JSON (datetimes, Decimals, models) safe in ``<script>`` and in
+    single-quoted attributes; returned as Markup so autoescape does not mangle the quotes."""
+    # Safe: every HTML-significant character (<, >, &, ') is \u-escaped in the JSON.
+    return Markup(html_safe_json_dumps(value).replace("'", "\\u0027"))  # noqa: S704
+
+
 def register_ssr_helpers(engine: ViewEngine) -> None:
     """Register request-scoped classic SSR globals backed by active UnitScope ContextVars.
 
@@ -95,3 +103,4 @@ def register_ssr_helpers(engine: ViewEngine) -> None:
     engine.register_function("error", _error)
     engine.register_function("route", _route)
     engine.register_function("auth_user", _auth_user)
+    engine.register_filter("json", _json_filter)

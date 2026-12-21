@@ -163,3 +163,192 @@ async def test_auth_id_uses_auth_id_or_id_for_any_bound_principal() -> None:
     async with TestClient(_app({"/who": who})) as client:
         resp = await client.post("/api/who", headers=JSON)
     assert resp.json() == {"auth_id": "g1", "id": 7, "none": None}
+
+
+async def test_start_session_applies_pending_auth_cookies_on_guest_routes() -> None:
+    import hashlib
+
+    from karu import Options, Routes
+    from karu.auth import SessionGuard
+    from karu.crypt import generate_key
+    from karu.routing import Router
+    from karu.session import EncryptCookies, StartSession
+
+    @dataclass
+    class _RememberUser:
+        id: int
+        email: str
+        password: str = "hashed"
+        _token: str | None = None
+
+        def auth_id(self) -> int:
+            return self.id
+
+        def auth_password(self) -> str:
+            return self.password
+
+        def remember_token(self) -> str | None:
+            return self._token
+
+        def set_remember_token(self, token: str | None) -> None:
+            self._token = token
+
+    class _MemUsers:
+        def __init__(self, user: _RememberUser) -> None:
+            self.user = user
+
+        async def find_by_id(self, user_id: int | str) -> _RememberUser | None:
+            return self.user if str(user_id) == str(self.user.id) else None
+
+        async def find_by_email(self, email: str) -> _RememberUser | None:
+            return self.user if email == self.user.email else None
+
+        async def find_by_remember_token(
+            self, user_id: int | str, raw_token: str
+        ) -> _RememberUser | None:
+            digest = hashlib.sha256(raw_token.encode()).hexdigest()
+            if str(user_id) == str(self.user.id) and self.user.remember_token() == digest:
+                return self.user
+            return None
+
+        async def update_remember_token(self, user: _RememberUser, raw_token: str | None) -> None:
+            user.set_remember_token(
+                hashlib.sha256(raw_token.encode()).hexdigest() if raw_token else None
+            )
+
+        async def update_password(self, user: _RememberUser, hashed_password: str) -> None:
+            user.password = hashed_password
+
+    u = _RememberUser(id=1, email="ada@example.com")
+    users = _MemUsers(u)
+
+    def _web(router: Router) -> None:
+        mw = (EncryptCookies(), StartSession())
+
+        async def login_route(r: Request) -> Any:
+            assert r.app is not None
+            await r.app.session_guard.login(r, u, remember=True)
+            return json({"logged_in": True})
+
+        async def logout_route(r: Request) -> Any:
+            assert r.app is not None
+            await r.app.session_guard.logout(r)
+            return json({"logged_out": True})
+
+        router.middleware(*mw).post("/guest-login", login_route)
+        router.middleware(*mw).post("/guest-logout", logout_route)
+
+    opts = Options(
+        routes=Routes(web=_web),
+        users=users,
+    )
+    async with TestClient(
+        opts, env={"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"}
+    ) as client:
+        assert isinstance(client.app.session_guard, SessionGuard)
+        res = await client.post("/guest-login")
+        res.assert_ok()
+        assert "karu_remember" in client.cookies
+        assert u.remember_token() is not None
+
+        out = await client.post("/guest-logout")
+        out.assert_ok()
+        assert "karu_remember" not in client.cookies
+        assert u.remember_token() is None
+
+
+async def test_starter_template_share_inertia_props_resolves_session_user_on_public_route() -> None:
+    import types
+    from pathlib import Path
+
+    import karu
+    from karu import Options, Routes, inertia
+    from karu.crypt import generate_key
+    from karu.inertia import InertiaMiddleware
+    from karu.routing import Router
+    from karu.session import EncryptCookies, StartSession
+
+    @dataclass
+    class _User:
+        id: int
+        name: str
+        email: str
+        _token: str | None = None
+
+        def auth_id(self) -> int:
+            return self.id
+
+        def auth_password(self) -> str:
+            return "hashed"
+
+        def remember_token(self) -> str | None:
+            return self._token
+
+        def set_remember_token(self, token: str | None) -> None:
+            self._token = token
+
+    class _Users:
+        def __init__(self, u: _User) -> None:
+            self._u = u
+
+        async def find_by_id(self, user_id: int | str) -> _User | None:
+            return self._u if str(user_id) == str(self._u.id) else None
+
+        async def find_by_email(self, email: str) -> _User | None:
+            return self._u if email == self._u.email else None
+
+        async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> _User | None:
+            del user_id, raw_token
+            return None
+
+        async def update_remember_token(self, user: _User, raw_token: str | None) -> None:
+            del user, raw_token
+
+        async def update_password(self, user: _User, hashed_password: str) -> None:
+            del user, hashed_password
+
+    template_mw = (
+        Path(karu.__file__).resolve().parent / "_starter_template" / "app" / "middleware.py"
+    )
+    source = template_mw.read_text(encoding="utf-8").replace(
+        "from app.models import User", "User = _TestUser"
+    )
+    mod = types.ModuleType("karu_test_share_inertia_props")
+    mod.__dict__["_TestUser"] = _User
+    exec(compile(source, str(template_mw), "exec"), mod.__dict__)  # noqa: S102
+    share_cls = mod.__dict__["ShareInertiaProps"]
+
+    ada = _User(id=42, name="Ada", email="ada@example.com")
+
+    def _web(router: Router) -> None:
+        mw = (EncryptCookies(), StartSession(), InertiaMiddleware(), share_cls())
+
+        async def login_route(r: Request) -> Any:
+            assert r.app is not None
+            await r.app.session_guard.login(r, ada)
+            return json({"ok": True})
+
+        async def public_home(r: Request) -> Any:
+            del r
+            return await inertia.render("Welcome", {})
+
+        router.middleware(*mw).post("/login", login_route)
+        router.middleware(*mw).get("/", public_home)
+
+    opts = Options(routes=Routes(web=_web), users=_Users(ada))
+    async with TestClient(
+        opts, env={"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"}
+    ) as client:
+        guest = await client.inertia().get("/")
+        guest.assert_ok()
+        assert guest.json()["props"]["auth"]["user"] is None
+
+        (await client.post("/login")).assert_ok()
+
+        authed = await client.inertia().get("/")
+        authed.assert_ok()
+        assert authed.json()["props"]["auth"]["user"] == {
+            "id": 42,
+            "name": "Ada",
+            "email": "ada@example.com",
+        }

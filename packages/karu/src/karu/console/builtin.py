@@ -104,8 +104,11 @@ class InfoCommand:
             return 0
         cfg = c.app.config
         entries = c.app.route_entries()
-        health = getattr(getattr(getattr(c.app, "options", None), "routes", None), "health", None)
-        routes_label = f"{len(entries)} (+1 {health})" if health else str(len(entries))
+        routes_opts = getattr(getattr(c.app, "options", None), "routes", None)
+        health = routes_opts.health if routes_opts is not None else None
+        ready = routes_opts.ready if routes_opts is not None else None
+        extras = [f"+1 {p}" for p in (health, ready) if p]
+        routes_label = f"{len(entries)} ({', '.join(extras)})" if extras else str(len(entries))
         dotenv = getattr(getattr(c.app, "env", None), "dotenv_path", None)
         rows = [
             ("App Name", str(cfg.app.name)),
@@ -158,7 +161,8 @@ class RouteListCommand:
             return 1
         routes_opts = getattr(getattr(c.app, "options", None), "routes", None)
         health = routes_opts.health if routes_opts is not None else None
-        items = format_route_list_items(c.app.route_entries(), health)
+        ready = routes_opts.ready if routes_opts is not None else None
+        items = format_route_list_items(c.app.route_entries(), health, ready)
         if c.options.get("json") or has_flag(c.args, "--json"):
             c.echo_raw(
                 encode_json_str([dict(zip(ROUTE_LIST_KEYS, row, strict=True)) for row in items])

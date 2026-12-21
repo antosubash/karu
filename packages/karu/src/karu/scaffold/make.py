@@ -157,6 +157,11 @@ class MakeCommandCommand(_SimpleMake):
         command = flag_value(c.args, "--command") or f"app:{base}"
         return _stubs.COMMAND.format(name=name, command=command)
 
+    def hint(self, name: str, snake: str) -> str | None:
+        return (
+            f"Register it: Options(commands=({name}(),)) (from app.commands.{snake} import {name})"
+        )
+
 
 class MakeSeederCommand(_SimpleMake):
     """Generate a database seeder."""

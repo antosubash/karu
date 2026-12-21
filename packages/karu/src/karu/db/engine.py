@@ -255,9 +255,7 @@ def coerce_sql(sql: str | RawExpr, params: Mapping[str, Any] | None) -> tuple[An
 
 
 def is_db_exc(exc: BaseException) -> bool:
-    return isinstance(
-        exc, (SQLAlchemyError, ConnectionResetError, BrokenPipeError, TimeoutError, OSError)
-    )
+    return isinstance(exc, (SQLAlchemyError, ConnectionResetError, BrokenPipeError))
 
 
 async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:

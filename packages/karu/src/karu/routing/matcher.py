@@ -106,15 +106,25 @@ def validate_routes(
     routes: Sequence[Route],
     *,
     health_path: str | None = "/up",
+    ready_path: str | None = None,
 ) -> tuple[list[CompiledRoute], list[ValueError]]:
     """Compile routes and aggregate ALL boot-time errors without stopping at the first."""
     compiled: list[CompiledRoute] = []
     errors: list[ValueError] = []
     seen_names: dict[str, CompiledRoute] = {}
-    health_norm = normalize_uri(health_path) if health_path else None
-    health_parts: tuple[str, ...] | None = None
-    if health_norm is not None:
-        health_parts = () if health_norm == "/" else tuple(health_norm[1:].split("/"))
+    reserved: list[tuple[str, str, tuple[str, ...]]] = []
+    for label, raw_path in (("health check", health_path), ("readiness probe", ready_path)):
+        if raw_path:
+            norm = normalize_uri(raw_path)
+            parts = () if norm == "/" else tuple(norm[1:].split("/"))
+            reserved.append((label, norm, parts))
+    if len(reserved) == 2 and reserved[0][1] == reserved[1][1]:
+        errors.append(
+            ValueError(
+                f"Readiness probe path {reserved[1][1]!r} collides with health check "
+                f"path {reserved[0][1]!r}."
+            )
+        )
 
     for route in routes:
         item, item_errors = _compile_single(route)
@@ -135,16 +145,16 @@ def validate_routes(
             else:
                 seen_names[item.name] = item
 
-        if health_parts is not None and any(m in ("GET", "HEAD") for m in item.methods):
-            for variant in item.variants:
-                if match_segments(variant, health_parts, item.constraints) is not None:
-                    errors.append(
-                        ValueError(
-                            f"Route {item.pattern.raw!r} collides with health check "
-                            f"path {health_norm!r}."
+        if reserved and any(m in ("GET", "HEAD") for m in item.methods):
+            for label, norm, parts in reserved:
+                for variant in item.variants:
+                    if match_segments(variant, parts, item.constraints) is not None:
+                        errors.append(
+                            ValueError(
+                                f"Route {item.pattern.raw!r} collides with {label} path {norm!r}."
+                            )
                         )
-                    )
-                    break
+                        break
 
     for i, first in enumerate(compiled):
         for second in compiled[i + 1 :]:
@@ -268,9 +278,10 @@ def compile_router(
     *,
     fallback: Handler | None = None,
     health_path: str | None = "/up",
+    ready_path: str | None = None,
 ) -> CompiledRouter:
     """Validate and compile routes, raising StartupError aggregating all boot errors."""
-    compiled, errors = validate_routes(routes, health_path=health_path)
+    compiled, errors = validate_routes(routes, health_path=health_path, ready_path=ready_path)
     if errors:
         raise StartupError(errors)
     return CompiledRouter(compiled, fallback=fallback)

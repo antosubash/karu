@@ -37,6 +37,14 @@ class _MailView:
             return getattr(self.message, name)
         return getattr(self.mailable, name)
 
+    def has_to(self, email: str) -> bool:
+        """Return True if ``email`` is in the message's To, CC, or BCC recipients."""
+        target = email.strip().lower()
+        return any(
+            addr.email.lower() == target
+            for addr in (*self.message.to, *self.message.cc, *self.message.bcc)
+        )
+
     def __repr__(self) -> str:
         return f"<mail {self.message.subject!r} to={[a.email for a in self.message.to]}>"
 
@@ -95,34 +103,42 @@ class MailFake:
         self,
         mailable_cls_or_pred: type[Any] | Callable[[Any], bool] | None = None,
         predicate: Callable[[Any], bool] | None = None,
+        *,
+        to: str | None = None,
     ) -> None:
         """Assert at least one matching mail was sent."""
-        if mailable_cls_or_pred is None:
-            if not self._sent:
-                raise AssertionError("Expected at least one email to be sent, but none were.")
-            if predicate is not None and not any(
-                predicate(_MailView(obj, msg)) for obj, msg, _ in self._sent
-            ):
-                raise AssertionError("Expected a sent email matching predicate.")
-            return
+        if (
+            mailable_cls_or_pred is not None
+            and not isinstance(mailable_cls_or_pred, type)
+            and not callable(mailable_cls_or_pred)
+        ):
+            raise TypeError("assert_sent() expects a class, callable predicate, or None.")
+        if not self._sent and mailable_cls_or_pred is None and predicate is None and to is None:
+            raise AssertionError("Expected at least one email to be sent, but none were.")
+        entries = [(obj, _MailView(obj, msg)) for obj, msg, _ in self._sent]
         if isinstance(mailable_cls_or_pred, type):
-            matches = [
-                (obj, msg)
-                for obj, msg, _ in self._sent
-                if isinstance(obj, mailable_cls_or_pred)
-                and (predicate is None or predicate(_MailView(obj, msg)))
-            ]
-            if not matches:
-                detail = " matching predicate" if predicate is not None else ""
-                raise AssertionError(
-                    f"Expected mailable {mailable_cls_or_pred.__qualname__}{detail} to be sent."
-                )
-            return
-        if callable(mailable_cls_or_pred):
-            if not any(mailable_cls_or_pred(_MailView(obj, msg)) for obj, msg, _ in self._sent):
-                raise AssertionError("Expected a sent email matching predicate.")
-            return
-        raise TypeError("assert_sent() expects a class, callable predicate, or None.")
+            entries = [e for e in entries if isinstance(e[0], mailable_cls_or_pred)]
+        elif callable(mailable_cls_or_pred):
+            entries = [e for e in entries if mailable_cls_or_pred(e[1])]
+        if predicate is not None:
+            entries = [e for e in entries if predicate(e[1])]
+        if to is not None:
+            entries = [e for e in entries if e[1].has_to(to)]
+        if not entries:
+            name = (
+                f"mailable {mailable_cls_or_pred.__qualname__}"
+                if isinstance(mailable_cls_or_pred, type)
+                else "a sent email"
+            )
+            parts: list[str] = []
+            if predicate is not None or (
+                mailable_cls_or_pred is not None and not isinstance(mailable_cls_or_pred, type)
+            ):
+                parts.append("matching predicate")
+            if to is not None:
+                parts.append(f"to {to!r}")
+            detail = (" " + " ".join(parts)) if parts else ""
+            raise AssertionError(f"Expected {name}{detail} to be sent.")
 
     def assert_sent_times(self, mailable_cls: type[Any], count: int) -> None:
         """Assert exactly ``count`` instances of ``mailable_cls`` were sent."""
@@ -133,13 +149,26 @@ class MailFake:
                 f"{count} time(s), got {actual}."
             )
 
-    def assert_not_sent(self, mailable_cls: type[Any]) -> None:
-        """Assert no instance of ``mailable_cls`` was sent."""
-        matches = self.sent(mailable_cls)
+    def assert_not_sent(
+        self,
+        mailable_cls: type[Any] | None = None,
+        *,
+        to: str | None = None,
+    ) -> None:
+        """Assert no matching mail was sent (filtered by class and/or ``to=`` recipient)."""
+        if mailable_cls is None and to is None:
+            raise TypeError("assert_not_sent() requires a mailable class or to= recipient.")
+        matches = [
+            obj
+            for obj, msg, _ in self._sent
+            if (mailable_cls is None or isinstance(obj, mailable_cls))
+            and (to is None or _MailView(obj, msg).has_to(to))
+        ]
         if matches:
+            label = f"mailable {mailable_cls.__qualname__}" if mailable_cls is not None else "email"
+            target = f" to {to!r}" if to is not None else ""
             raise AssertionError(
-                f"Expected mailable {mailable_cls.__qualname__} not to be sent, "
-                f"but saw {len(matches)}."
+                f"Expected {label}{target} not to be sent, but saw {len(matches)}."
             )
 
     def assert_nothing_sent(self) -> None:

@@ -160,7 +160,9 @@ def register_and_validate_routes(
 
         router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path...}", _serve_vendor_asset))
 
-    compiled, route_errors = validate_routes(router.routes, health_path=options.routes.health)
+    compiled, route_errors = validate_routes(
+        router.routes, health_path=options.routes.health, ready_path=options.routes.ready
+    )
     errors.extend(route_errors)
     compiled_router = CompiledRouter(compiled, fallback=router._fallback)
     for route in compiled_router.routes:

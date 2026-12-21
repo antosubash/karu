@@ -144,3 +144,48 @@ async def test_graceful_server_handle_exit_sets_stop_event_for_readiness() -> No
         res = await client.get("/ready")
         res.assert_status(503)
         assert res.json() == {"status": "shutting_down", "checks": {}}
+
+
+async def test_readiness_probe_in_route_list_info_and_collision_validation() -> None:
+    import io
+    import json
+
+    import pytest
+    from rich.console import Console as RichConsole
+
+    from karu import App, StartupError
+    from karu.console import Console
+    from karu.routing import Router
+    from karu.web import Request, Response, text
+
+    async def _ok(r: Request) -> Response:
+        del r
+        return text("ok")
+
+    def _web(router: Router) -> None:
+        router.get("/ping", _ok).name("ping")
+
+    opts = Options(routes=Routes(web=_web, ready="/ready"))
+    async with TestClient(opts) as client:
+        buf = io.StringIO()
+        con = RichConsole(file=buf, force_terminal=False, no_color=True, width=120)
+        runner = Console(app=client.app, console=con)
+
+        assert await runner.arun(["route:list", "--json"], enter_app=False) == 0
+        rows = json.loads(buf.getvalue())
+        assert any(r["uri"] == "/up" and r["name"] == "health" for r in rows)
+        assert any(r["uri"] == "/ready" and r["name"] == "ready" for r in rows)
+
+        buf.truncate(0)
+        buf.seek(0)
+        assert await runner.arun(["info"], enter_app=False) == 0
+        assert "+1 /up, +1 /ready" in buf.getvalue()
+
+    def _colliding(router: Router) -> None:
+        router.get("/ready", _ok)
+
+    with pytest.raises(StartupError, match="readiness probe"):
+        App(Options(routes=Routes(web=_colliding, ready="/ready")))
+
+    with pytest.raises(StartupError, match="Readiness probe path"):
+        App(Options(routes=Routes(health="/up", ready="/up")))

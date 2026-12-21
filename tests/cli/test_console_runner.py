@@ -277,3 +277,37 @@ async def test_db_seed_unknown_seeder_message_is_clean_and_lists_known() -> None
         assert 'ERROR "' not in out
         assert "Seeder 'nope' is not registered" in out
         assert "UserSeeder" in out
+
+
+async def test_console_formats_missing_extra_runtime_error_cleanly() -> None:
+    import pytest
+
+    class _MissingExtraCmd:
+        name = "demo:extra"
+        description = "Raise a missing optional extra RuntimeError."
+        usage = "demo:extra"
+
+        async def handle(self, c: ConsoleContext) -> int:
+            del c
+            raise RuntimeError(
+                'croniter is required for karu.schedule; install with `uv add "karu[schedule]"`.'
+            )
+
+    class _OtherRuntimeCmd:
+        name = "demo:boom"
+        description = "Raise an unrelated RuntimeError."
+        usage = "demo:boom"
+
+        async def handle(self, c: ConsoleContext) -> int:
+            del c
+            raise RuntimeError("real bug")
+
+    con, buf = _capture()
+    runner = Console(commands=(_MissingExtraCmd(), _OtherRuntimeCmd()), console=con)
+    assert await runner.arun(["demo:extra"], enter_app=False) == 1
+    out = buf.getvalue()
+    assert "ERROR" in out
+    assert "karu[schedule]" in out
+
+    with pytest.raises(RuntimeError, match="real bug"):
+        await runner.arun(["demo:boom"], enter_app=False)

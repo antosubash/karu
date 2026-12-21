@@ -79,6 +79,7 @@ def test_generators_produce_code_that_tests_lints_and_type_checks(tmp_path: Path
     # Short, copyable, app-relative paths (never wrapped mid-name).
     assert "Created app/models/blog_post.py" in joined
     assert "Created tests/test_blog_posts.py" in joined
+    assert "Options(commands=(PruneDrafts(),))" in joined
     for rel in (
         "app/models/blog_post.py",
         "app/factories/blog_post_factory.py",

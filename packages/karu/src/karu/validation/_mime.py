@@ -29,7 +29,22 @@ _TEXT_BY_EXTENSION = {
     "tsv": "text/tab-separated-values",
     "md": "text/markdown",
     "markdown": "text/markdown",
+    "html": "text/html",
+    "htm": "text/html",
+    "svg": "image/svg+xml",
+    "xml": "application/xml",
+    "js": "text/javascript",
+    "mjs": "text/javascript",
 }
+_HTML_PREFIXES = (
+    b"<!doctype html",
+    b"<html",
+    b"<head",
+    b"<body",
+    b"<script",
+    b"<iframe",
+)
+_TAG_DELIMS = frozenset(b" \t\n\r>/")
 _TEXT_CONTROL_OK = frozenset(b"\t\n\r\f\x1b")
 
 
@@ -43,6 +58,26 @@ def _sniff_zip(head: bytes) -> str:
             if marker in head:
                 return mime
     return "application/zip"
+
+
+def _matches_tag_prefix(lower: bytes, prefix: bytes) -> bool:
+    if not lower.startswith(prefix):
+        return False
+    return len(lower) == len(prefix) or lower[len(prefix)] in _TAG_DELIMS
+
+
+def _sniff_markup(head: bytes) -> str | None:
+    stripped = head.removeprefix(b"\xef\xbb\xbf").lstrip()
+    if not stripped.startswith(b"<"):
+        return None
+    lower = stripped[:512].lower()
+    if any(_matches_tag_prefix(lower, p) for p in _HTML_PREFIXES):
+        return "text/html"
+    if _matches_tag_prefix(lower, b"<svg"):
+        return "image/svg+xml"
+    if _matches_tag_prefix(lower, b"<?xml"):
+        return "image/svg+xml" if b"<svg" in lower else "application/xml"
+    return None
 
 
 def _sniff_magic(head: bytes) -> str | None:
@@ -72,7 +107,7 @@ def _sniff_magic(head: bytes) -> str | None:
         return "audio/flac"
     if head.startswith(b"\x1f\x8b"):
         return "application/gzip"
-    return None
+    return _sniff_markup(head)
 
 
 def _looks_like_text(head: bytes) -> bool:

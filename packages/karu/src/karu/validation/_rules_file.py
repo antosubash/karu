@@ -29,7 +29,7 @@ UploadedFile = Annotated[UploadFile, PlainValidator(_ensure_upload)]
 def _mime_allowed(detected: str | None, allowed: tuple[str, ...]) -> bool:
     if detected is None:
         return False
-    return detected in allowed or (detected.startswith("text/") and "text/plain" in allowed)
+    return detected in allowed
 
 
 async def _read_upload(value: Any) -> tuple[bytes, str]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 from collections.abc import Generator, Sequence
 from typing import Any
 
@@ -77,7 +78,9 @@ async def broadcast_on_app(app: Any, event: Any, except_socket: str | None) -> N
         async def _later() -> None:
             await app.broadcaster.event(event, except_socket=except_socket)
 
-        after_commit(_later)
+        result = after_commit(_later)
+        if inspect.isawaitable(result):
+            await result
         return
     await app.broadcaster.event(event, except_socket=except_socket)
 

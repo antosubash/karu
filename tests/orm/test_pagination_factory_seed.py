@@ -378,6 +378,21 @@ async def test_factory_create_raw_table_parents_and_has() -> None:
                 title="ViaScope"
             )
         assert via_scope["user_id"] == owner["id"]
+
+        # Factory.state(**kwargs) and positional dict overrides in create()/create_many()
+        styled = user_factory.state(name="Admin User").make()
+        assert styled["name"] == "Admin User"
+        combined = user_factory.state({"name": "Base"}, email="override@example.com").make()
+        assert combined["name"] == "Base"
+        assert combined["email"] == "override@example.com"
+
+        from_dict = await user_factory.create(
+            {"name": "Dict User", "email": "dict@example.com"}, db=db
+        )
+        assert from_dict["name"] == "Dict User"
+        many_dict = await user_factory.with_seed(99).count(2).create_many({"name": "Batch"}, db=db)
+        assert len(many_dict) == 2
+        assert all(row["name"] == "Batch" for row in many_dict)
     finally:
         await db.close()
 

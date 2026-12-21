@@ -120,8 +120,15 @@ class Factory[M]:
             raise ValueError(f"Factory count must be >= 0, got {n!r}.")
         return self._clone(_count=n)
 
-    def state(self, overrides_or_fn: StateItem) -> Self:
-        return self._clone(_states=(*self._states, overrides_or_fn))
+    def state(self, overrides_or_fn: StateItem | None = None, /, **kwargs: Any) -> Self:
+        states = list(self._states)
+        if overrides_or_fn is not None:
+            states.append(overrides_or_fn)
+        if kwargs:
+            states.append(kwargs)
+        if overrides_or_fn is None and not kwargs:
+            raise TypeError("state() requires a mapping/callable or keyword overrides.")
+        return self._clone(_states=tuple(states))
 
     def sequence(self, *items: SequenceItem) -> Self:
         if not items:
@@ -246,17 +253,45 @@ class Factory[M]:
             raise ValueError(f"Cannot {context} for keyless factory (pk=None).")
         return self._pk
 
-    async def create(self, db: Any = None, **overrides: Any) -> M:
+    @staticmethod
+    def _unpack_create_args(
+        overrides_or_db: Any, db: Any, overrides: dict[str, Any]
+    ) -> tuple[Any, dict[str, Any]]:
+        if overrides_or_db is None:
+            return db, overrides
+        if isinstance(overrides_or_db, Mapping):
+            return db, {**overrides_or_db, **overrides}
+        if db is not None:
+            raise TypeError("Got multiple values for parameter 'db'.")
+        return overrides_or_db, overrides
+
+    async def create(
+        self,
+        overrides_or_db: Mapping[str, Any] | Any = None,
+        /,
+        *,
+        db: Any = None,
+        **overrides: Any,
+    ) -> M:
         """Persist one ``M``; after ``count(n)`` use :meth:`create_many` (list deprecated)."""
-        created = await self._create_all(db, overrides)
+        resolved_db, merged = self._unpack_create_args(overrides_or_db, db, overrides)
+        created = await self._create_all(resolved_db, merged)
         if self._count is None:
             return created[0]
         _warn_counted("create")
         return cast(M, created)
 
-    async def create_many(self, db: Any = None, **overrides: Any) -> list[M]:
+    async def create_many(
+        self,
+        overrides_or_db: Mapping[str, Any] | Any = None,
+        /,
+        *,
+        db: Any = None,
+        **overrides: Any,
+    ) -> list[M]:
         """Persist ``count(n)`` instances (one when no count was set) as a typed list."""
-        return await self._create_all(db, overrides)
+        resolved_db, merged = self._unpack_create_args(overrides_or_db, db, overrides)
+        return await self._create_all(resolved_db, merged)
 
     async def _create_all(self, db: Any, overrides: Mapping[str, Any]) -> list[M]:
         if db is None:

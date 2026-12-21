@@ -124,3 +124,37 @@ async def test_file_rule_accepts_docx_by_content() -> None:
     with pytest.raises(ValidationError) as exc_info:
         await validate(_Form, {"doc": plain_zip}, rule)
     assert "doc" in exc_info.value.errors
+
+
+async def test_file_rule_rejects_html_svg_js_and_csv_when_only_text_plain_allowed() -> None:
+    rule = field("doc", FileRule(mimes=("image/png", "image/jpeg", "text/plain")))
+
+    evil_html = UploadFile(
+        file=io.BytesIO(b"<html><script>alert(1)</script></html>"),
+        filename="evil.png",
+    )
+    assert sniff_mime(b"<html><script>alert(1)</script></html>") == "text/html"
+    with pytest.raises(ValidationError):
+        await validate(_Form, {"doc": evil_html}, rule)
+
+    evil_svg = UploadFile(
+        file=io.BytesIO(b"<svg onload=alert(1)></svg>"),
+        filename="notes.txt",
+    )
+    assert sniff_mime(b"<svg onload=alert(1)></svg>") == "image/svg+xml"
+    with pytest.raises(ValidationError):
+        await validate(_Form, {"doc": evil_svg}, rule)
+
+    evil_js = UploadFile(file=io.BytesIO(b"alert(1)\n"), filename="payload.js")
+    with pytest.raises(ValidationError):
+        await validate(_Form, {"doc": evil_js}, rule)
+
+    csv_upload = UploadFile(file=io.BytesIO(b"a,b\n1,2\n"), filename="grades.csv")
+    with pytest.raises(ValidationError):
+        await validate(_Form, {"doc": csv_upload}, rule)
+
+    # Explicit opt-in for text/html and text/csv still works.
+    html_rule = field("doc", FileRule(mimes=("text/html",)))
+    ok_html = UploadFile(file=io.BytesIO(b"<html><body>hi</body></html>"), filename="page.html")
+    out = await validate(_Form, {"doc": ok_html}, html_rule)
+    assert out.doc is ok_html

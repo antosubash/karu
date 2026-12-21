@@ -71,3 +71,27 @@ async def test_after_commit_concurrency_above_pool_size_postgres() -> None:
     finally:
         await Schema(db).drop_if_exists("r5_tx_items")
         await db.close()
+
+
+async def test_non_db_timeout_and_os_error_not_wrapped_as_db_error() -> None:
+    import pytest
+
+    from karu import Options
+    from karu.testing import TestClient
+
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        with pytest.raises(TimeoutError, match="No WebSocket message"):
+            async with db.transaction():
+                raise TimeoutError("No WebSocket message within 5.0s.")
+
+        with pytest.raises(FileNotFoundError, match=r"missing\.txt"):
+            async with db.transaction():
+                raise FileNotFoundError("missing.txt")
+    finally:
+        await db.close()
+
+    async with TestClient(Options()) as client:
+        with pytest.raises(TimeoutError, match="ws timed out"):
+            async with client.refresh_database():
+                raise TimeoutError("ws timed out")

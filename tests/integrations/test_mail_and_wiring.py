@@ -404,6 +404,11 @@ async def test_mail_fake_assertions(tmp_path: Path) -> None:
         fake.assert_queued(_WelcomeMail, lambda m: m.name == "Carol")
         fake.assert_sent_to("alice@example.com")
         fake.assert_sent_to("BOB@example.com")
+        fake.assert_sent(_WelcomeMail, to="alice@example.com")
+        fake.assert_sent(to="bob@example.com")
+        fake.assert_sent(lambda m: m.has_to("ALICE@example.com"))
+        fake.assert_not_sent(_WelcomeMail, to="nobody@example.com")
+        fake.assert_not_sent(to="nobody@example.com")
 
         with pytest.raises(AssertionError):
             fake.assert_nothing_sent()
@@ -411,6 +416,10 @@ async def test_mail_fake_assertions(tmp_path: Path) -> None:
             fake.assert_sent_times(_WelcomeMail, 3)
         with pytest.raises(AssertionError):
             fake.assert_not_sent(_WelcomeMail)
+        with pytest.raises(AssertionError):
+            fake.assert_not_sent(_WelcomeMail, to="alice@example.com")
+        with pytest.raises(AssertionError):
+            fake.assert_sent(_WelcomeMail, to="nobody@example.com")
         with pytest.raises(AssertionError):
             fake.assert_sent_to("nobody@example.com")
 

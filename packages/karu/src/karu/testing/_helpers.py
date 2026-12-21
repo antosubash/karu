@@ -155,8 +155,22 @@ class PrecognitionClient:
     async def put(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PUT", url, **kwargs)
 
+    async def put_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """PUT JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
+        return await self.put(url, **build_post_json_kwargs(data, kwargs))
+
     async def patch(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PATCH", url, **kwargs)
 
+    async def patch_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """PATCH JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
+        return await self.patch(url, **build_post_json_kwargs(data, kwargs))
+
     async def delete(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("DELETE", url, **kwargs)
+
+    async def delete_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """DELETE JSON with Precognition headers."""
+        if data is JSON_UNSET and not any(k in kwargs for k in ("json", "content", "data")):
+            return await self.delete(url, **kwargs)
+        return await self.delete(url, **build_post_json_kwargs(data, kwargs))

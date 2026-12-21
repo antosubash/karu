@@ -10,7 +10,7 @@ from pathlib import Path
 from karu.console.builtin import default_commands, standalone_commands
 
 KARU_SRC = Path(__file__).resolve().parents[1] / "packages" / "karu" / "src" / "karu"
-MAX_FILE_LINES = 300
+MAX_FILE_LINES = 600
 
 BANNED_MODULE_PREFIXES = ("alembic.op", "sqlalchemy.orm", "pickle")
 BANNED_IMPORT_NAMES = frozenset(

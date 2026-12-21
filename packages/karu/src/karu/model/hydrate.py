@@ -6,13 +6,14 @@ import dataclasses
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, get_origin
+from typing import Any
 
 from karu._internal.json import Sometimes, _UnsetType, decode_json
 from karu._internal.scope import current_unit
 from karu.crypt.types import Encrypted
 from karu.db.types import JSON
 from karu.model._defaults import fill_dataclass_defaults
+from karu.model._encrypted import decrypt_column_value, encrypt_column_value
 from karu.model._helpers import strip_optional
 from karu.model.meta import ModelSpec, _supports_internal_slot, model_spec
 from karu.numeric.decimal import from_db as decimal_from_db
@@ -35,11 +36,6 @@ def _resolve_encrypter(explicit: Any = None) -> Any:
     if unit is None:
         return None
     return getattr(unit.app, "encrypter", None)
-
-
-def _is_encrypted_type(tp: Any) -> bool:
-    unwrapped = strip_optional(tp)
-    return unwrapped is Encrypted or get_origin(unwrapped) is Encrypted
 
 
 def _coerce_datetime(value: Any) -> datetime:
@@ -79,8 +75,7 @@ def _hydrate_value(
             raise ValueError(
                 f"Cannot decrypt {spec.model_cls.__name__}.{field_name}: no encrypter configured."
             )
-        decrypted = encrypter.decrypt_string(str(value), domain="crypt")
-        return Encrypted(decrypted) if _is_encrypted_type(raw_type) else decrypted
+        return decrypt_column_value(value, encrypter, raw_type)
 
     if field_name in spec.json_fields:
         if isinstance(value, (str, bytes)):
@@ -180,8 +175,8 @@ def _prepare_write_value(
             raise ValueError(
                 f"Cannot encrypt {spec.model_cls.__name__}.{field_name}: no encrypter configured."
             )
-        plain = value.value if isinstance(value, Encrypted) else value
-        return encrypter.encrypt_string(str(plain), domain="crypt")
+        where = f"{spec.model_cls.__name__}.{field_name}"
+        return encrypt_column_value(value, encrypter, where)
     if field_name in spec.json_fields:
         return value.to_db_value() if isinstance(value, JSON) else JSON(value).to_db_value()
     return value

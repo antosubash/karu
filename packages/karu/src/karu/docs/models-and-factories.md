@@ -32,6 +32,18 @@ Column & primary-key helpers in `karu.model`:
 - `created_at_col`, `updated_at_col`, `soft_delete_col`
 - Metadata: `ModelSpec`, `model_spec`
 
+### Encrypted columns
+
+`model.encrypted()` stores a **string** encrypted at rest (AES-256-GCM with the app's `APP_KEY`, `"crypt"` domain). The field annotation decides the type you read back:
+
+| Annotation | Write accepts | Read returns |
+| --- | --- | --- |
+| `Annotated[str \| None, model.encrypted()]` | `str`, `SecretStr`, `Encrypted[str]` | plain `str` |
+| `Annotated[SecretStr \| None, model.encrypted()]` (Karu or Pydantic `SecretStr`) | same | `SecretStr` (redacted repr, refuses JSON) |
+| `Annotated[Encrypted[str] \| None, model.encrypted()]` | same | `Encrypted[str]` (`.value`, refuses JSON) |
+
+`SecretStr` / `Encrypted` values are unwrapped before encryption (never stored as their `"**********"` mask). Any other value type (`int`, `dict`, `bytes`, ...) raises `TypeError` instead of being silently `str()`-ed — serialize it yourself first (e.g. `karu.json.dumps(...)`). Ciphertext is bound to the `"crypt"` domain and key, not to a table, column or row (same as Laravel's `encrypted` cast) so renaming columns never breaks decryption; do not treat a ciphertext copied between rows as tamper-evident.
+
 ## CRUD and `ModelQuery`
 
 Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):

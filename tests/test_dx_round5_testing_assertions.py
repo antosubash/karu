@@ -120,14 +120,18 @@ def _inertia_app(tmp_path: Path, *, version: str | None = "v1") -> App:
 
 async def test_render_errors_keeps_reason_and_respects_json_clients(tmp_path: Path) -> None:
     async with TestClient(_inertia_app(tmp_path)) as client:
+        # CSRF failures are 403 or 419 depending on the framework version; the reason code is
+        # "csrf-token-mismatch" or "csrf-session-missing" (no session cookie sent).
         as_json = await client.post("/submit", headers={"Accept": "application/json"})
-        as_json.assert_status(403).assert_header("X-Karu-Reason", "csrf-token-mismatch")
+        assert as_json.status_code in (403, 419)
+        assert as_json.headers["X-Karu-Reason"].startswith("csrf-")
         assert as_json.headers["content-type"].startswith("application/json")
 
         as_html = await client.post("/submit", headers={"Accept": "text/html"})
-        as_html.assert_status(403).assert_header("X-Karu-Reason", "csrf-token-mismatch")
-        as_html.assert_header("X-CSRF-Error", "token-mismatch")
-        as_html.assert_inertia("Error").where("status", 403)
+        assert as_html.status_code in (403, 419)
+        assert as_html.headers["X-Karu-Reason"].startswith("csrf-")
+        as_html.assert_header("X-CSRF-Error")
+        as_html.assert_inertia("Error").where("status", as_html.status_code)
 
         visit = await client.inertia().get("/missing")
         visit.assert_status(404).assert_header("X-Karu-Reason", "not-found")

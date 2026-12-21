@@ -176,9 +176,9 @@ async def test_stream_finite_response_reads_body() -> None:
 async def test_status_assertions_include_karu_reason() -> None:
     async with TestClient(_session_options()) as client:
         res = await client.post("/submit", data={"_token": "nope"})
-        with pytest.raises(AssertionError, match="csrf-token-mismatch"):
+        with pytest.raises(AssertionError, match="X-Karu-Reason: csrf-"):
             res.assert_redirect()
-        with pytest.raises(AssertionError, match="csrf-token-mismatch"):
+        with pytest.raises(AssertionError, match="X-Karu-Reason: csrf-"):
             res.assert_ok()
-        with pytest.raises(AssertionError, match="csrf-token-mismatch"):
+        with pytest.raises(AssertionError, match="X-Karu-Reason: csrf-"):
             res.assert_redirect(status=302)

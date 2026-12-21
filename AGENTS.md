@@ -34,6 +34,6 @@ Karu *(கரு)* is a full-stack, async-first Python web framework inspired by
 - Use runtime class arguments (e.g., `karu.builder(registrar, Checks)`, `karu.services_of(Services)`, `auth.user(User)`), never erased type aliases.
 - Read current time via `karu.date.now()` (backed by the scope's controllable `Clock`), never `datetime.now()` directly.
 - Never use `random` for security-sensitive values or bare `assert` in production source (`packages/karu/src`).
-- Keep source modules focused and under ~300 lines; split cleanly by responsibility.
+- Keep source modules focused and under ~600 lines; split cleanly by responsibility.
 - Ship corresponding fakes in `karu.testing` and reusable contract tests in `karu.testing.contracts` alongside every subsystem.
 - Keep application wiring explicit in `bootstrap.py`; avoid hidden global registries.

@@ -65,7 +65,9 @@ def _read_pyproject_version(path: Path) -> str:
 
 
 def test_version_is_consistent() -> None:
-    assert karu.__version__ == "0.0.1"
+    expected = _read_pyproject_version(REPO_ROOT / "packages/karu/pyproject.toml")
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?", expected)
+    assert karu.__version__ == expected
     for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
         assert _read_pyproject_version(REPO_ROOT / rel) == karu.__version__, rel
 

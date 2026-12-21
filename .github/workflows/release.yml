@@ -6,13 +6,23 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      bump:
+        description: "Version bump type (or 'custom' to specify/keep version)"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - custom
       version:
-        description: "Version to release (e.g. 0.0.1). Leave blank to use packages/karu/pyproject.toml."
+        description: "Custom version (e.g. 0.0.1) — only used when bump=custom (leave blank to release current version)"
         required: false
         default: ""
         type: string
       dry_run:
-        description: "Build and validate only (skip PyPI publish and GitHub Release)"
+        description: "Build and validate only (skip commit, PyPI publish, and GitHub Release)"
         required: false
         default: false
         type: boolean
@@ -23,9 +33,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      release_sha: ${{ steps.commit_bump.outputs.release_sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -33,33 +46,46 @@ jobs:
         with:
           python-version: "3.13"
 
-      - run: uv sync --frozen --dev
-
-      - name: Resolve and verify release version
+      - name: Resolve and bump version
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
           INPUT_VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          uv run python -c '
-          import os, subprocess, tomllib
+          python3 -c '
+          import os, re, subprocess, tomllib
           from pathlib import Path
-          import karu
 
           event = os.environ["EVENT_NAME"]
-          pkg_ver = tomllib.loads(Path("packages/karu/pyproject.toml").read_text("utf-8"))["project"]["version"]
+          pkg_toml = Path("packages/karu/pyproject.toml")
+          current = tomllib.loads(pkg_toml.read_text("utf-8"))["project"]["version"]
+
           if event == "push":
               expected = os.environ["REF_NAME"].removeprefix("v")
           else:
-              raw = os.environ.get("INPUT_VERSION", "").strip().removeprefix("v")
-              expected = raw or pkg_ver
+              bump = os.environ.get("INPUT_BUMP", "custom")
+              if bump == "custom":
+                  raw = os.environ.get("INPUT_VERSION", "").strip().removeprefix("v")
+                  expected = raw or current
+              else:
+                  m = re.match(r"^(\d+)\.(\d+)\.(\d+)", current)
+                  if not m:
+                      raise SystemExit(f"Cannot compute {bump} bump from current version {current!r}")
+                  major, minor, patch = (int(x) for x in m.groups())
+                  if bump == "patch":
+                      expected = f"{major}.{minor}.{patch + 1}"
+                  elif bump == "minor":
+                      expected = f"{major}.{minor + 1}.0"
+                  elif bump == "major":
+                      expected = f"{major + 1}.0.0"
+                  else:
+                      raise SystemExit(f"Unsupported bump type: {bump!r}")
 
-          assert karu.__version__ == expected, f"karu.__version__={karu.__version__!r} != {expected!r}"
-          for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
-              ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
-              assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?", expected):
+              raise SystemExit(f"Invalid version {expected!r}")
 
           tag = f"v{expected}"
           if event == "workflow_dispatch" and os.environ.get("DRY_RUN") != "true":
@@ -70,10 +96,58 @@ jobs:
               if res.stdout.strip():
                   raise SystemExit(f"Tag {tag} already exists on origin")
 
+          bumped = False
+          if event == "workflow_dispatch" and expected != current:
+              for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
+                  p = Path(rel)
+                  text = p.read_text("utf-8")
+                  updated, count = re.subn(
+                      r"(?m)^version = \"[^\"]+\"$",
+                      f"version = \"{expected}\"",
+                      text,
+                      count=1,
+                  )
+                  assert count == 1, f"Failed to update version in {rel}"
+                  p.write_text(updated, encoding="utf-8")
+              init_py = Path("packages/karu/src/karu/__init__.py")
+              updated, count = re.subn(
+                  r"(?m)^__version__ = \"[^\"]+\"$",
+                  f"__version__ = \"{expected}\"",
+                  init_py.read_text("utf-8"),
+                  count=1,
+              )
+              assert count == 1, "Failed to update __version__"
+              init_py.write_text(updated, encoding="utf-8")
+              bumped = True
+
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
               fh.write(f"version={expected}\n")
               fh.write(f"tag={tag}\n")
-          print(f"Verified release version {expected} (tag {tag})")
+              fh.write(f"bumped={str(bumped).lower()}\n")
+          print(f"Release version: {expected} (tag {tag}, bumped={bumped})")
+          '
+
+      - name: Update lockfile after version bump
+        if: ${{ steps.meta.outputs.bumped == 'true' }}
+        run: uv lock
+
+      - run: uv sync --frozen --dev
+
+      - name: Verify package version consistency
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          uv run python -c '
+          import os, tomllib
+          from pathlib import Path
+          import karu
+
+          expected = os.environ["EXPECTED_VERSION"]
+          assert karu.__version__ == expected, f"karu.__version__={karu.__version__!r} != {expected!r}"
+          for rel in ("pyproject.toml", "packages/karu/pyproject.toml", "starter/pyproject.toml"):
+              ver = tomllib.loads(Path(rel).read_text(encoding="utf-8"))["project"]["version"]
+              assert ver == expected, f"{rel} version={ver!r} != {expected!r}"
+          print(f"Verified all manifests and karu.__version__ == {expected}")
           '
 
       - run: uv run ruff check .
@@ -97,6 +171,23 @@ jobs:
           assert importlib.metadata.version("karu") == karu.__version__
           assert len(list_docs()) == 10
           '
+
+      - name: Commit and push version bump
+        id: commit_bump
+        env:
+          BUMPED: ${{ steps.meta.outputs.bumped }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$BUMPED" = "true" ] && [ "$DRY_RUN" != "true" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add pyproject.toml packages/karu/pyproject.toml starter/pyproject.toml packages/karu/src/karu/__init__.py uv.lock
+            git commit -m "chore(release): ${TAG_NAME}"
+            git push origin "HEAD:${REF_NAME}"
+          fi
+          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -128,6 +219,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.build.outputs.release_sha }}
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -159,10 +252,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ needs.build.outputs.tag }}
-          TARGET_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ needs.build.outputs.release_sha }}
         run: |
           if [ -s release-notes.md ]; then
-            gh release create "$TAG_NAME" dist/* --target "$TARGET_SHA" --title "$TAG_NAME" --notes-file release-notes.md
+            gh release create "$TAG_NAME" dist/* --target "$RELEASE_SHA" --title "$TAG_NAME" --notes-file release-notes.md
           else
-            gh release create "$TAG_NAME" dist/* --target "$TARGET_SHA" --title "$TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" dist/* --target "$RELEASE_SHA" --title "$TAG_NAME" --generate-notes
           fi

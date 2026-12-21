@@ -9,7 +9,7 @@ as ``DATETIME`` / ``TIMESTAMP`` / ``DATE``. Raw SQL (``db.select`` / ``db.query`
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
 
 __all__ = ["normalize_sqlite_rows"]
@@ -23,6 +23,8 @@ def _kind(declared: str) -> str | None:
         return "datetime"
     if upper.startswith("DATE"):
         return "date"
+    if upper.startswith("TIME"):
+        return "time"
     return None
 
 
@@ -44,6 +46,8 @@ def _parse(value: str, kind: str) -> Any:
     try:
         if kind == "datetime":
             return datetime.fromisoformat(value)
+        if kind == "time":
+            return time.fromisoformat(value)
         return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
     except ValueError:
         return value

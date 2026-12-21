@@ -81,6 +81,10 @@ class Blueprint:
     def date(self, name: str) -> ColumnDef:
         return self._add(ColumnDef(name=name, kind="date"))
 
+    def time(self, name: str) -> ColumnDef:
+        """Time of day without a date (``TIME``); reads back as ``datetime.time``."""
+        return self._add(ColumnDef(name=name, kind="time"))
+
     def datetime(self, name: str) -> ColumnDef:
         return self._add(ColumnDef(name=name, kind="datetime"))
 

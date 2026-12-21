@@ -46,13 +46,23 @@ rows = await (
 Available clauses and reads:
 
 - Select / joins / unions: `select`, `add_select`, `distinct`, `join`, `left_join`, `right_join`, `union`, `union_all`.
-- Filters: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_not_exists`, `where_json`, `where_date`, `where_raw`, `when`.
+- Filters: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in` (a value list **or** a one-column subquery: `where_in("id", db.table("orders").select("user_id"))`), `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_not_exists`, `where_json`, `where_date`, `where_raw`, `when`.
 - Ordering / grouping / locking: `order_by`, `latest`, `oldest`, `group_by`, `having`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
 - Execution: `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk(size, fn)`, `cursor()`, `to_select(...)`.
+- Writes: `insert`, `insert_many`, `upsert`, `update(data)`, `delete()`, `increment(col, amount=1, extra=None)` / `decrement(...)` (`amount` may be `int`, `float` or `Decimal`; the update is atomic `col = col + amount`, exact on Postgres `NUMERIC`). All return the affected-row count.
+
+`cursor()` is an **async context manager** that yields an async iterator (it holds a streaming connection until the block exits):
+
+```python
+async with db.table("events").order_by("id").cursor() as rows:
+    async for row in rows:
+        ...
+```
 
 ## Transactions & Sticky Replicas
 
 - `async with db.transaction() as tx:` opens a transaction (nested calls use savepoints).
+- `tx.after_commit(fn)` (also used by after-commit event listeners and queued jobs) defers `fn` until the outermost transaction commits; callbacks registered inside a rolled-back savepoint are discarded. The committed connection is returned to the pool **before** commit observers and `after_commit` callbacks run, so a callback that queries the database checks out a fresh connection (it runs outside any transaction) and cannot deadlock a saturated pool.
 - When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query or use `db.writer()` to force the primary explicitly.
 - Raw SQL uses bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions. Identifiers passed to query builders are checked with `validate_identifier()`.
 
@@ -84,7 +94,7 @@ async def up(s: Schema) -> None:
 
 - Keys & integers: `id`, `uuid`, `ulid`, `integer`, `big_integer`, `small_integer`, `foreign_id`.
 - Text & numbers: `string(name, length=255)`, `text`, `boolean`, `float_`, `decimal(name, precision=10, scale=2)`.
-- Dates: `date`, `datetime`, `timestamp`, `timestamp_tz`, `timestamps`, `timestamps_tz`, `soft_deletes`, `soft_deletes_tz`.
+- Dates: `date`, `time` (time of day; reads back as `datetime.time`), `datetime`, `timestamp`, `timestamp_tz`, `timestamps`, `timestamps_tz`, `soft_deletes`, `soft_deletes_tz`.
 - Structured & binary: `json`, `jsonb`, `binary`, `vector(name, dimensions)`.
 - Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_foreign`.
 

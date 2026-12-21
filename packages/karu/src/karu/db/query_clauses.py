@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
+from karu.db._where_in import compile_in
 from karu.db.dialect import Dialect, validate_identifier
 from karu.db.errors import InvalidIdentifierError
 from karu.db.registry import TableRegistry
@@ -32,9 +33,7 @@ def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
     """Coerce datetime/date/Decimal values for untyped SQLite binds (Python 3.13 -Werror safe)."""
     if dialect_name != "sqlite":
         return val
-    if isinstance(val, datetime):
-        return val.isoformat()
-    if isinstance(val, date):
+    if isinstance(val, (datetime, date, time)):
         return val.isoformat()
     if isinstance(val, Decimal):
         if not val.is_finite():
@@ -136,10 +135,8 @@ def _compile_where_clause(
         return _apply_binary_op(col_ref(registry, table_name, col), op, coerced)
     if kind == "in":
         col, vals, negate = args
-        coerced_vals = tuple(coerce_dialect_value(v, dialect.name) for v in vals)
-        return dialect.build_in_predicate(
-            col_ref(registry, table_name, col), coerced_vals, negate=negate
-        )
+        ref = col_ref(registry, table_name, col)
+        return compile_in(ref, vals, negate, dialect, coerce_dialect_value)
     if kind == "null":
         (col,) = args
         return col_ref(registry, table_name, col).is_(None)

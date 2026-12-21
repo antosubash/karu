@@ -30,7 +30,10 @@ class CreateUser(BaseModel):
 data = await validate_request(r, CreateUser, field("email", Unique("users", "email")))
 ```
 
-- Core: `validate`, `validate_request`, `ValidationError`, `field`, `Rule`, `FieldRule`, `ValidationContext`, `Custom`.
+- Core: `validate`, `validate_request`, `ValidationError`, `field`, `Rule`, `FieldRule`, `ValidationContext`, `Custom`, `FieldError`.
+- Rules are `check(value, ctx)` objects or plain `(value)` / `(value, ctx)` callables (sync or async) returning `None`/`True` or an error string/list. They see **raw** submitted values; `ctx.parsed(value)` gives the model's declared type. `Exists`/`Unique` coerce numeric form strings automatically.
+- Model hooks: `authorize(r) -> bool`, `rules() -> list[FieldRule]`, `messages()` (`"<field>.<pydantic type>"` keys), `labels()`. In `@model_validator`, `raise FieldError("lines", "...")` to report under a field instead of `__root__`.
+- Uploads: annotate `file: UploadedFile` (no `arbitrary_types_allowed`), validate with `FileRule(max_bytes=..., mimes=(...), extensions=(...))` / `ImageRule`; `UploadFile` is re-exported.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`, `FileRule`, `ImageRule`, `sniff_mime`.
 - **Omitted vs explicit `null`:** Import `Sometimes` and `UNSET` from `karu.validation` (canonical definition in `karu._internal.json`).
 - **Precognition:** Both `HandlePrecognition` middleware **and** `.precognitive()` on the route are required (`is_precognition_request()` checks both route opt-in and the `Precognition: true` request header). `HandlePrecognition` alone does not enable Precognition (`parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`).

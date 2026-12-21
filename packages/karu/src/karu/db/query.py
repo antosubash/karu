@@ -9,6 +9,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from karu.db._where_in import in_values
 from karu.db.dialect import validate_identifier
 from karu.db.errors import MultipleRowsError, NotFoundError
 from karu.db.query_clauses import (
@@ -96,13 +97,13 @@ class Query(QueryWriteMixin):
             return self
         return self.where_contains(col, needle)
 
-    def where_in(self, col: str, vals: Sequence[Any]) -> Query:
+    def where_in(self, col: str, vals: Sequence[Any] | Query) -> Query:
         validate_identifier(col)
-        return self._add_where("and", "in", col, tuple(vals), False)
+        return self._add_where("and", "in", col, in_values(vals), False)
 
-    def where_not_in(self, col: str, vals: Sequence[Any]) -> Query:
+    def where_not_in(self, col: str, vals: Sequence[Any] | Query) -> Query:
         validate_identifier(col)
-        return self._add_where("and", "in", col, tuple(vals), True)
+        return self._add_where("and", "in", col, in_values(vals), True)
 
     def where_null(self, col: str) -> Query:
         validate_identifier(col)

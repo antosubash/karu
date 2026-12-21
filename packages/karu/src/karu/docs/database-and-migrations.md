@@ -53,6 +53,7 @@ Available clauses and reads:
 ## Transactions & Sticky Replicas
 
 - `async with db.transaction() as tx:` opens a transaction (nested calls use savepoints).
+- `tx.after_commit(fn)` (also used by after-commit event listeners and queued jobs) defers `fn` until the outermost transaction commits; callbacks registered inside a rolled-back savepoint are discarded. The committed connection is returned to the pool **before** commit observers and `after_commit` callbacks run, so a callback that queries the database checks out a fresh connection (it runs outside any transaction) and cannot deadlock a saturated pool.
 - When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query or use `db.writer()` to force the primary explicitly.
 - Raw SQL uses bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions. Identifiers passed to query builders are checked with `validate_identifier()`.
 

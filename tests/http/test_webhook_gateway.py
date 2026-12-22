@@ -209,7 +209,10 @@ def test_api_template_documents_middleware_opt_out_and_trusted_proxies() -> None
 async def test_wildcard_trusted_proxies_warns_in_production_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    prod_cfg = from_env(Env({"APP_ENV": "production"}))
+    default_prod_cfg = from_env(Env({"APP_ENV": "production"}))
+    assert default_prod_cfg.server.trusted_proxies == ()
+
+    prod_cfg = from_env(Env({"APP_ENV": "production", "TRUSTED_PROXIES": "*"}))
     assert prod_cfg.server.trusted_proxies == ("*",)
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
@@ -227,7 +230,7 @@ async def test_wildcard_trusted_proxies_warns_in_production_only(
             pass
     assert not any("security.trusted_proxies_wildcard" in rec.message for rec in caplog.records)
 
-    local_cfg = from_env(Env({"APP_ENV": "local"}))
+    local_cfg = from_env(Env({"APP_ENV": "local", "TRUSTED_PROXIES": "*"}))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
         async with run_lifespan(App(Options(config=local_cfg))):

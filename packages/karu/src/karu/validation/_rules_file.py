@@ -32,22 +32,48 @@ def _mime_allowed(detected: str | None, allowed: tuple[str, ...]) -> bool:
     return detected in allowed
 
 
-async def _read_upload(value: Any) -> tuple[bytes, str]:
+async def _read_bounded(read: Any, limit: int | None) -> bytes:
+    if limit is not None:
+        try:
+            raw = read(limit)
+        except TypeError:
+            raw = read()
+    else:
+        raw = read()
+    if inspect.isawaitable(raw):
+        raw = await raw
+    return bytes(raw)
+
+
+async def _read_upload(value: Any, *, max_bytes: int | None = None) -> tuple[bytes, str, int]:
     if isinstance(value, (bytes, bytearray)):
-        return bytes(value), ""
+        raw_bytes = bytes(value)
+        return raw_bytes, "", len(raw_bytes)
     filename = str(getattr(value, "filename", "") or "")
     read = getattr(value, "read", None)
     if not callable(read):
         raise TypeError(f"Expected uploaded file or bytes, got {type(value).__name__}.")
-    raw = read()
-    if inspect.isawaitable(raw):
-        raw = await raw
+    reported_size = getattr(value, "size", None)
+    has_reported = (
+        isinstance(reported_size, int)
+        and not isinstance(reported_size, bool)
+        and reported_size >= 0
+    )
+    if max_bytes is not None and has_reported and reported_size > max_bytes:
+        data = await _read_bounded(read, SNIFF_BYTES)
+        total_size = reported_size
+    elif max_bytes is not None:
+        data = await _read_bounded(read, max(max_bytes + 1, SNIFF_BYTES))
+        total_size = len(data)
+    else:
+        data = await _read_bounded(read, None)
+        total_size = len(data)
     seek = getattr(value, "seek", None)
     if callable(seek):
         res = seek(0)
         if inspect.isawaitable(res):
             await res
-    return bytes(raw), filename
+    return data, filename, total_size
 
 
 class FileRule:
@@ -70,13 +96,13 @@ class FileRule:
         if value is None:
             return []
         try:
-            data, filename = await _read_upload(value)
+            data, filename, total_size = await _read_upload(value, max_bytes=self._max_bytes)
         except TypeError:
             return [self._message or f"The {ctx.field_path} must be a valid file."]
-        if not isinstance(value, (bytes, bytearray)) and filename == "" and not data:
+        if not isinstance(value, (bytes, bytearray)) and filename == "" and total_size == 0:
             return []
         errors: list[str] = []
-        if self._max_bytes is not None and len(data) > self._max_bytes:
+        if self._max_bytes is not None and total_size > self._max_bytes:
             errors.append(
                 self._message or f"The {ctx.field_path} must not exceed {self._max_bytes} bytes."
             )
@@ -88,8 +114,8 @@ class FileRule:
                     self._message
                     or f"The {ctx.field_path} must be a file of type: {', '.join(self._mimes)}."
                 )
-        if self._extensions and filename:
-            ext = Path(filename).suffix.lower().lstrip(".")
+        if self._extensions:
+            ext = Path(filename).suffix.lower().lstrip(".") if filename else ""
             if ext not in self._extensions:
                 errors.append(
                     self._message

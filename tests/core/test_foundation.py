@@ -193,7 +193,7 @@ async def test_config_env_aggregation_immutability_and_scope(
     assert len(env.errors) == 3
     assert cfg.server.port == 8000
     assert cfg.server.body_timeout == 60.0
-    assert cfg.server.trusted_proxies == ("*",)
+    assert cfg.server.trusted_proxies == ()
     assert cfg.database.sticky is True
     assert cfg.hashing.max_concurrency == 4
     assert cfg.cors.allowed_origins == ("https://a.example", "https://b.example")

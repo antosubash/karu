@@ -272,7 +272,7 @@ async def test_process_pipeline_duplicates_cancellation_and_boundaries(tmp_path:
         await process.pool(
             {
                 "missing": ["definitely-no-such-binary-karu-xyz"],
-                "slow": f"sleep 2 && touch {marker}",
+                "slow": ["sh", "-c", f"sleep 2 && touch {marker}"],
             }
         )
     assert time.monotonic() - t0 < 1.5

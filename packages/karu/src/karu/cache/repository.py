@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from karu._internal.protocols import Clock
+from karu._internal.scope import create_background_context, current_unit, snapshot_for_finish
 from karu.cache.lock import AtomicLock
 from karu.cache.store import Envelope, now_ts
 
@@ -196,10 +197,19 @@ class Repository:
                 if not fut.done():
                     fut.set_result(value)
             finally:
-                if self._inflight.get(key) is fut:
-                    self._inflight.pop(key, None)
+                try:
+                    bg_unit = current_unit()
+                    if bg_unit is not None and bg_unit.finisher is not None:
+                        from karu.web.asgi import resolve_reporter
 
-        task = asyncio.create_task(_refresh())
+                        await bg_unit.finisher.close(resolve_reporter(bg_unit.app))
+                finally:
+                    if self._inflight.get(key) is fut:
+                        self._inflight.pop(key, None)
+
+        unit = current_unit()
+        bg_ctx = create_background_context(unit) if unit is not None else snapshot_for_finish()
+        task = asyncio.create_task(_refresh(), context=bg_ctx)
         self._refresh_tasks.add(task)
         task.add_done_callback(self._refresh_tasks.discard)
 

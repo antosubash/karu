@@ -23,7 +23,7 @@ from karu.reverb.connection import (
     generate_socket_id,
     is_valid_socket_id,
 )
-from karu.reverb.handshake import authenticate_websocket
+from karu.reverb.handshake import HandshakeRejectedError, authenticate_websocket
 from karu.reverb.hub import ChannelHub
 from karu.reverb.protocol import CONNECTION_ESTABLISHED, MessageHandler, member_from_auth, serve
 from karu.reverb.resume import RESUME_FAILED, SUBSCRIPTION_SUCCEEDED, subscribe_and_reply
@@ -41,6 +41,7 @@ __all__ = [
     "ChannelHub",
     "ChannelMember",
     "Connection",
+    "HandshakeRejectedError",
     "HistoryBackend",
     "HistoryWindow",
     "MessageHandler",

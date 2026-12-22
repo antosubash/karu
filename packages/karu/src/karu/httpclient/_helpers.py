@@ -7,7 +7,7 @@ import re
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -28,6 +28,31 @@ __all__ = [
 ]
 
 _URL_PARAM_RE = re.compile(r"\{([^{}]+)\}")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_CROSS_ORIGIN_STRIP_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+
+
+def _origin_tuple(url: str) -> tuple[str, str, int] | None:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS or not parts.hostname:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    resolved_port = port if port is not None else _DEFAULT_PORTS[scheme]
+    return (scheme, parts.hostname.lower().strip("[]"), resolved_port)
+
+
+def _is_cross_origin(base_url: str, target_url: str) -> bool:
+    if not base_url:
+        return False
+    base_origin = _origin_tuple(base_url)
+    target_origin = _origin_tuple(target_url)
+    if base_origin is None or target_origin is None:
+        return False
+    return base_origin != target_origin
 
 
 def max_retries_for(method: str, retry_times: int, allow_non_idempotent: bool) -> int:
@@ -84,6 +109,8 @@ def prepare_request_kwargs(
     auth: tuple[str, str] | None,
     body_format: str,
     attachments: tuple[Any, ...],
+    base_url: str = "",
+    target_url: str = "",
     params: Mapping[str, Any] | None = None,
     headers: Mapping[str, str] | None = None,
     json: Any = None,
@@ -91,7 +118,15 @@ def prepare_request_kwargs(
     content: bytes | str | None = None,
     files: Any = None,
 ) -> dict[str, Any]:
-    req_headers = dict(default_headers)
+    cross_origin = _is_cross_origin(base_url, target_url)
+    if cross_origin:
+        req_headers = {
+            k: v for k, v in default_headers if k.lower() not in _CROSS_ORIGIN_STRIP_HEADERS
+        }
+        effective_auth = None
+    else:
+        req_headers = dict(default_headers)
+        effective_auth = auth
     if headers:
         req_headers.update(headers)
     kwargs: dict[str, Any] = {}
@@ -99,8 +134,8 @@ def prepare_request_kwargs(
         kwargs["headers"] = req_headers
     if params is not None:
         kwargs["params"] = params
-    if auth is not None:
-        kwargs["auth"] = httpx.BasicAuth(*auth)
+    if effective_auth is not None:
+        kwargs["auth"] = httpx.BasicAuth(*effective_auth)
     if content is not None:
         kwargs["content"] = content
     has_files = files is not None or bool(attachments)
@@ -121,6 +156,11 @@ def prepare_request_kwargs(
     return kwargs
 
 
+async def _read_bounded_response(raw: httpx.Response, limit: int) -> HttpResponse:
+    await HttpResponse(raw, max_bytes=limit).aread()
+    return HttpResponse(raw)
+
+
 async def send_with_retry(
     client: httpx.AsyncClient,
     method: str,
@@ -130,9 +170,20 @@ async def send_with_retry(
     max_retries: int,
     retry_backoff: float,
     retry_on: tuple[int, ...],
+    max_response_bytes: int | None = None,
 ) -> HttpResponse:
     for attempt in range(max_retries + 1):
         try:
+            if max_response_bytes is not None:
+                should_retry = False
+                async with client.stream(method, url, **kwargs) as raw:
+                    if raw.status_code in retry_on and attempt < max_retries:
+                        should_retry = True
+                    else:
+                        return await _read_bounded_response(raw, max_response_bytes)
+                if should_retry:
+                    await asyncio.sleep(retry_backoff * (2**attempt))
+                    continue
             raw = await client.request(method, url, **kwargs)
         except httpx.TransportError as exc:
             if attempt < max_retries:
@@ -156,6 +207,7 @@ async def stream_with_retry(
     max_retries: int,
     retry_backoff: float,
     retry_on: tuple[int, ...],
+    max_response_bytes: int | None = None,
 ) -> AsyncGenerator[HttpResponse]:
     stream_cm: Any = None
     raw: httpx.Response | None = None
@@ -177,7 +229,7 @@ async def stream_with_retry(
     if raw is None or stream_cm is None:
         raise HttpConnectionError("HTTP request failed without a response.")
     try:
-        yield HttpResponse(raw)
+        yield HttpResponse(raw, max_bytes=max_response_bytes)
     except httpx.TransportError as exc:
         await stream_cm.__aexit__(type(exc), exc, exc.__traceback__)
         raise format_transport_error(exc, method, url) from exc

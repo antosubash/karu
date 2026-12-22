@@ -243,7 +243,7 @@ async def test_security_headers_defaults_and_optional_policies() -> None:
         assert r_def.headers["x-frame-options"] == "SAMEORIGIN"
         assert r_def.headers["x-content-type-options"] == "nosniff"
         assert "content-security-policy" not in r_def.headers
-        assert "referrer-policy" not in r_def.headers
+        assert r_def.headers["referrer-policy"] == "strict-origin-when-cross-origin"
         assert "permissions-policy" not in r_def.headers
 
         r_hard = await c.get("/hardened")

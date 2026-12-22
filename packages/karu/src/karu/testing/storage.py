@@ -163,5 +163,8 @@ class StorageFake:
         raw_query: str | bytes,
         *,
         content_type: str | None = None,
+        url_prefix: str | None = None,
     ) -> VerifiedStorageSignature:
-        return self._disk.verify_signed_request(method, path, raw_query, content_type=content_type)
+        return self._disk.verify_signed_request(
+            method, path, raw_query, content_type=content_type, url_prefix=url_prefix
+        )

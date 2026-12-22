@@ -29,7 +29,7 @@ async def create_sessions_table(
 
     def _sessions_bp(bp: Blueprint) -> None:
         bp.string("id", 128).primary()
-        bp.big_integer("user_id").unsigned().nullable().index()
+        bp.string("user_id", 128).nullable().index()
         bp.string("ip_address", 45).nullable()
         bp.text("user_agent").nullable()
         bp.text("payload")
@@ -92,11 +92,7 @@ class DatabaseSessionStore:
         ttl = max(0.0, float(lifetime))
         encoded = encode_json_str(data)
         now = clock_timestamp(self._clock)
-        uid_val: int | None = None
-        if isinstance(user_id, int) and not isinstance(user_id, bool):
-            uid_val = user_id
-        elif isinstance(user_id, str) and user_id.isdigit():
-            uid_val = int(user_id)
+        uid_val: str | None = None if user_id is None or isinstance(user_id, bool) else str(user_id)
         record = {
             "id": session_id,
             "user_id": uid_val,
@@ -134,8 +130,6 @@ class DatabaseSessionStore:
         return await self._db.table(self._table).where("last_activity", "<=", cutoff).delete()
 
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
-        uid_val: int | str = user_id
-        if isinstance(user_id, str) and user_id.isdigit():
-            uid_val = int(user_id)
+        uid_val = str(user_id)
         deleted: int = await self._db.table(self._table).where("user_id", uid_val).delete()
         return deleted

@@ -77,7 +77,7 @@ class Kernel:
         elif cfg is not None:
             self._proxies = parse_proxies(*cfg.server.trusted_proxies)
         else:
-            self._proxies = parse_proxies("*")
+            self._proxies = Proxies()
         self._errors = errors
         self._health_path = normalize_uri(health_path) if health_path else None
         self._ready_path = normalize_uri(ready_path) if ready_path else None

@@ -35,12 +35,13 @@ class Client:
 
     _base_url: str = ""
     _url_params: tuple[tuple[str, str], ...] = ()
-    _headers: tuple[tuple[str, str], ...] = ()
-    _auth: tuple[str, str] | None = None
+    _headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    _auth: tuple[str, str] | None = field(default=None, repr=False)
     _body_format: BodyFormat = "json"
     _attachments: tuple[Attachment, ...] = ()
     _timeout: float = 30.0
     _connect_timeout: float = 10.0
+    _max_response_bytes: int | None = None
     _retry_times: int = 0
     _retry_backoff: float = 0.05
     _retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES
@@ -113,6 +114,11 @@ class Client:
     def connect_timeout(self, seconds: float) -> Self:
         return self._clone(_connect_timeout=seconds)
 
+    def max_response_bytes(self, limit: int | None) -> Self:
+        if limit is not None and (isinstance(limit, bool) or limit < 1):
+            raise ValueError("max_response_bytes must be a positive integer or None.")
+        return self._clone(_max_response_bytes=limit)
+
     def retry(
         self,
         times: int,
@@ -159,6 +165,8 @@ class Client:
             auth=self._auth,
             body_format=self._body_format,
             attachments=self._attachments,
+            base_url=self._base_url,
+            target_url=target,
             **kwargs,
         )
         return target, prepared
@@ -177,6 +185,7 @@ class Client:
                 max_retries=max_retries,
                 retry_backoff=self._retry_backoff,
                 retry_on=self._retry_on,
+                max_response_bytes=self._max_response_bytes,
             )
         finally:
             if ephemeral:
@@ -202,6 +211,7 @@ class Client:
                 max_retries=max_retries,
                 retry_backoff=self._retry_backoff,
                 retry_on=self._retry_on,
+                max_response_bytes=self._max_response_bytes,
             ) as resp:
                 yield resp
         finally:

@@ -190,6 +190,7 @@ class MemoryDisk:
         raw_query: str | bytes,
         *,
         content_type: str | None = None,
+        url_prefix: str | None = None,
     ) -> VerifiedStorageSignature:
         return verify_storage_request(
             method=method,
@@ -197,5 +198,6 @@ class MemoryDisk:
             raw_query=raw_query,
             encrypter=self._encrypter,
             clock=self._clock,
+            url_prefix=self._url_prefix if url_prefix is None else url_prefix,
             content_type=content_type,
         )

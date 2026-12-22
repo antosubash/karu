@@ -151,7 +151,7 @@ async def test_start_session_capability_check_does_not_swallow_type_errors() -> 
 async def test_wildcard_proxy_warning_not_emitted_by_cli_commands(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    env = Env({**read_testing_env().as_dict(), "APP_ENV": "production"})
+    env = read_testing_env({"APP_ENV": "production", "TRUSTED_PROXIES": "*"})
     app = App(Options(env=env))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         assert await Console(app).arun(["route:list"]) == 0

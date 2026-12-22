@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import os
 import re
+import secrets
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,6 +25,8 @@ _UNIT_SECONDS: dict[str, float] = {
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
+TESTING_DEFAULT_APP_KEY = "base64:a2FydS10ZXN0aW5nLWtleS1kby1ub3QtdXNlLWluLXA="
+
 _DEFAULT_TESTING_ENV: dict[str, str] = {
     "APP_NAME": "Karu",
     "APP_ENV": "testing",
@@ -34,12 +38,20 @@ _DEFAULT_TESTING_ENV: dict[str, str] = {
     "QUEUE_DRIVER": "sync",
     "LOG_CHANNEL": "discard",
     # Deterministic, non-secret key so EncryptCookies/cookie sessions work in tests.
-    "APP_KEY": "base64:a2FydS10ZXN0aW5nLWtleS1kby1ub3QtdXNlLWluLXA=",
+    "APP_KEY": TESTING_DEFAULT_APP_KEY,
 }
 
+
+def is_production_env(env: object) -> bool:
+    """Return True when ``env`` designates a production environment."""
+    return str(env or "").strip().lower() in ("production", "prod")
+
+
 __all__ = [
+    "TESTING_DEFAULT_APP_KEY",
     "Env",
     "find_root",
+    "is_production_env",
     "parse_duration",
     "read_env",
     "read_testing_env",
@@ -218,15 +230,12 @@ def read_testing_env(
     values = dict(_DEFAULT_TESTING_ENV)
     if overrides:
         values.update(overrides)
-        # An explicit APP_ENV wins over the testing APP_DEBUG default (production => not debug).
-        if "APP_ENV" in overrides and "APP_DEBUG" not in overrides:
-            values["APP_DEBUG"] = (
-                "false"
-                if overrides["APP_ENV"].strip().lower()
-                in (
-                    "production",
-                    "prod",
-                )
-                else values["APP_DEBUG"]
+        # An explicit APP_ENV wins over testing defaults (production => not debug, unique key).
+        is_prod = is_production_env(overrides.get("APP_ENV", ""))
+        if is_prod and "APP_DEBUG" not in overrides:
+            values["APP_DEBUG"] = "false"
+        if is_prod and "APP_KEY" not in overrides:
+            values["APP_KEY"] = "base64:" + base64.b64encode(secrets.token_bytes(32)).decode(
+                "ascii"
             )
     return Env(values, root=root)

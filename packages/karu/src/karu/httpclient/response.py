@@ -15,10 +15,11 @@ __all__ = ["HttpResponse"]
 class HttpResponse:
     """Ergonomic wrapper over an ``httpx.Response``."""
 
-    __slots__ = ("_raw",)
+    __slots__ = ("_max_bytes", "_raw")
 
-    def __init__(self, raw: httpx.Response) -> None:
+    def __init__(self, raw: httpx.Response, *, max_bytes: int | None = None) -> None:
         self._raw = raw
+        self._max_bytes = max_bytes
 
     @property
     def raw(self) -> httpx.Response:
@@ -85,11 +86,44 @@ class HttpResponse:
 
     async def aread(self) -> bytes:
         """Read and buffer the full response body asynchronously."""
-        return await self._raw.aread()
+        if self._max_bytes is None:
+            return await self._raw.aread()
+        if hasattr(self._raw, "_content"):
+            content: bytes = self._raw._content
+            if len(content) > self._max_bytes:
+                raise HttpClientError(
+                    self,
+                    f"HTTP response exceeded max_response_bytes ({self._max_bytes}).",
+                )
+            return content
+        buf = bytearray()
+        async for chunk in self.aiter_bytes():
+            buf.extend(chunk)
+        self._raw._content = bytes(buf)
+        return self._raw._content
 
     async def aiter_bytes(self, chunk_size: int | None = None) -> AsyncIterator[bytes]:
         """Stream decoded response body chunks asynchronously."""
+        if self._max_bytes is not None:
+            cl = self._raw.headers.get("content-length")
+            if cl is not None:
+                try:
+                    if int(cl) > self._max_bytes:
+                        raise HttpClientError(
+                            self,
+                            f"HTTP response exceeded max_response_bytes ({self._max_bytes}).",
+                        )
+                except ValueError:
+                    pass
+        seen = 0
         async for chunk in self._raw.aiter_bytes(chunk_size=chunk_size):
+            if self._max_bytes is not None:
+                seen += len(chunk)
+                if seen > self._max_bytes:
+                    raise HttpClientError(
+                        self,
+                        f"HTTP response exceeded max_response_bytes ({self._max_bytes}).",
+                    )
             yield chunk
 
     def ensure_successful(self) -> Self:

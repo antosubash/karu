@@ -3,15 +3,39 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from karu._internal.errors import HttpError
 from karu._internal.scope import current_unit
 
-__all__ = ["WS_MIDDLEWARE_SCOPE_KEY", "authenticate_websocket", "resolve_session_user"]
+__all__ = [
+    "WS_MIDDLEWARE_SCOPE_KEY",
+    "HandshakeRejectedError",
+    "HandshakeResult",
+    "authenticate_websocket",
+    "resolve_session_user",
+    "run_websocket_handshake",
+]
 
 WS_MIDDLEWARE_SCOPE_KEY = "karu.ws_middleware"
 _logger = logging.getLogger("karu.reverb")
+
+
+class HandshakeRejectedError(HttpError):
+    """Raised when route middleware rejects a WebSocket handshake."""
+
+    status_code = 403
+    default_detail = "WebSocket handshake rejected."
+
+
+@dataclass(frozen=True, slots=True)
+class HandshakeResult:
+    """Outcome of running the WebSocket route's HTTP middleware stack."""
+
+    allowed: bool
+    user: Any | None = None
+    reason: str = ""
 
 
 async def _empty_receive() -> dict[str, Any]:
@@ -49,14 +73,8 @@ async def resolve_session_user(r: Any) -> Any | None:
     return found
 
 
-async def authenticate_websocket(ws: Any) -> Any | None:
-    """Run the WebSocket route's web/route middleware as a GET and bind the session user.
-
-    Cookie decryption, ``StartSession`` and any auth middleware on the route run exactly as for
-    an HTTP request, so ``karu.auth.user()`` works inside the socket handler and channel
-    authorizers afterwards. When no auth middleware bound a user but the session carries one,
-    the App's ``users`` provider resolves it. Returns the user, or None for guests.
-    """
+async def run_websocket_handshake(ws: Any) -> HandshakeResult:
+    """Run the WebSocket route's HTTP middleware and report whether the upgrade is allowed."""
     from karu.auth.via import set_current_user
     from karu.middleware.base import compose
     from karu.web.response import no_content
@@ -64,8 +82,11 @@ async def authenticate_websocket(ws: Any) -> Any | None:
     stack = tuple(ws.scope.get(WS_MIDDLEWARE_SCOPE_KEY, ()))
     req = _handshake_request(ws)
     resolved: dict[str, Any] = {}
+    terminal_ran = False
 
     async def _terminal(r: Any) -> Any:
+        nonlocal terminal_ran
+        terminal_ran = True
         resolved["user"] = await resolve_session_user(r)
         return no_content()
 
@@ -74,14 +95,40 @@ async def authenticate_websocket(ws: Any) -> Any | None:
     if unit is not None:
         unit.request = req
     try:
-        await compose(stack, _terminal)(req)
+        resp = await compose(stack, _terminal)(req)
     except HttpError as exc:
-        _logger.debug("websocket handshake middleware rejected the guest: %s", exc)
+        _logger.debug("websocket handshake middleware rejected connection: %s", exc)
+        return HandshakeResult(allowed=False, reason=str(exc) or f"http-{exc.status_code}")
     finally:
         if unit is not None:
             unit.request = previous_request
         await req.close()
+
+    status = getattr(resp, "status", 200)
+    if not terminal_ran or not (200 <= status < 300):
+        _logger.debug(
+            "websocket handshake middleware short-circuited with status %s (terminal_ran=%s)",
+            status,
+            terminal_ran,
+        )
+        return HandshakeResult(allowed=False, reason=f"middleware-status-{status}")
+
     found = resolved.get("user")
     if unit is not None:
         set_current_user(found)
-    return found
+    return HandshakeResult(allowed=True, user=found)
+
+
+async def authenticate_websocket(ws: Any) -> Any | None:
+    """Run the WebSocket route's web/route middleware as a GET and bind the session user.
+
+    Cookie decryption, ``StartSession`` and any auth middleware on the route run exactly as for
+    an HTTP request, so ``karu.auth.user()`` works inside the socket handler and channel
+    authorizers afterwards. When no auth middleware bound a user but the session carries one,
+    the App's ``users`` provider resolves it. Returns the user, or None for guests. Raises
+    :class:`HandshakeRejectedError` if route middleware rejects or redirects the handshake.
+    """
+    result = await run_websocket_handshake(ws)
+    if not result.allowed:
+        raise HandshakeRejectedError(result.reason or "WebSocket handshake rejected.")
+    return result.user

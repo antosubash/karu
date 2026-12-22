@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 from datetime import datetime
 from email.utils import formatdate
 from pathlib import PurePosixPath
@@ -22,7 +24,7 @@ from karu.storage.contracts import (
     StorageForbiddenError,
 )
 from karu.storage.path_safety import normalize_storage_path
-from karu.storage.signing import safe_content_disposition
+from karu.storage.signing import normalize_url_prefix, safe_content_disposition
 from karu.web._mime import SANDBOX_CSP
 from karu.web.request import Request
 from karu.web.response import Response, no_content, stream, text
@@ -113,6 +115,25 @@ async def disk_download(
     )
 
 
+@functools.lru_cache(maxsize=64)
+def _accepts_url_prefix_cached(func: Any) -> bool:
+    try:
+        sig = inspect.signature(func)
+    except (TypeError, ValueError):
+        return False
+    return "url_prefix" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def _supports_url_prefix(verifier: Any) -> bool:
+    target = getattr(verifier, "__func__", verifier)
+    try:
+        return _accepts_url_prefix_cached(target)
+    except TypeError:
+        return _accepts_url_prefix_cached.__wrapped__(verifier)
+
+
 def _verify_request(
     disk: Disk,
     method: str,
@@ -120,10 +141,19 @@ def _verify_request(
     raw_query: bytes,
     *,
     content_type: str | None = None,
+    url_prefix: str | None = None,
 ) -> Any:
     verifier = getattr(disk, "verify_signed_request", None)
     if not callable(verifier):
         raise StorageForbiddenError("Disk does not support signed route verification.")
+    if url_prefix is not None and _supports_url_prefix(verifier):
+        return verifier(
+            method,
+            norm_path,
+            raw_query,
+            content_type=content_type,
+            url_prefix=url_prefix,
+        )
     return verifier(method, norm_path, raw_query, content_type=content_type)
 
 
@@ -162,7 +192,7 @@ def mount_storage_routes(
     ``SERVER_MAX_BODY_BYTES`` (default 10 MiB); raise it if accepting larger uploads
     up to ``max_upload_bytes``.
     """
-    route_prefix = "/" + prefix.strip().strip("/") if prefix.strip().strip("/") else ""
+    route_prefix = normalize_url_prefix(prefix)
     route_uri = f"{route_prefix}/{{path...}}"
     if isinstance(disk, str):
         if not disk.strip():
@@ -194,7 +224,9 @@ def mount_storage_routes(
             has_query_sig = b"signature" in request.raw_query.lower()
             if not is_public or has_query_sig:
                 sig_method = "GET" if request.method == "HEAD" else request.method
-                verified = _verify_request(active_disk, sig_method, norm, request.raw_query)
+                verified = _verify_request(
+                    active_disk, sig_method, norm, request.raw_query, url_prefix=route_prefix
+                )
                 signed_filename = verified.filename
             return await disk_file(
                 active_disk,
@@ -211,7 +243,14 @@ def mount_storage_routes(
             active_disk = _resolve_disk(request)
             norm = normalize_storage_path(request.path_value("path"))
             req_ct = request.headers.get("content-type")
-            _verify_request(active_disk, "PUT", norm, request.raw_query, content_type=req_ct)
+            _verify_request(
+                active_disk,
+                "PUT",
+                norm,
+                request.raw_query,
+                content_type=req_ct,
+                url_prefix=route_prefix,
+            )
             cl_header = request.headers.get("content-length")
             if cl_header is not None:
                 try:

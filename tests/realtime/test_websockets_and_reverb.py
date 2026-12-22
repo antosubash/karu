@@ -188,7 +188,7 @@ async def test_websocket_pre_accept_rejection_unit_scope_proxy_and_disconnect() 
         Options(
             routes=Routes(web=web_routes),
             services=[_GreetingService("hi")],
-            env=Env({"APP_ENV": "testing"}),
+            env=Env({"APP_ENV": "testing", "TRUSTED_PROXIES": "127.0.0.1"}),
         )
     )
     app_any: Any = app

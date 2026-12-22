@@ -276,15 +276,15 @@ async def test_process_on_stdout_on_stderr_pipe_and_pool() -> None:
         fake.assert_ran("step1")
         fake.assert_not_ran("step2")
 
-        # stop_on_error=False runs remaining steps
-        continued = await process.pipe(["step1", "step2"], stop_on_error=False)
+        # stop_on_error=False runs remaining steps (argv sequences)
+        continued = await process.pipe([["step1"], ["step2"]], stop_on_error=False)
         assert continued.stdout == "should-not-run"
 
     # pool() named mapping, builder, and concurrent execution
     with ProcessFake() as fake:
         fake.fake("cmd-a", ProcessFake.result(stdout="A"))
         fake.fake("cmd-b", ProcessFake.result(stdout="B"))
-        pool_map = await process.pool({"first": "cmd-a", "second": "cmd-b"})
+        pool_map = await process.pool({"first": ["cmd-a"], "second": ["cmd-b"]})
         assert pool_map["first"].stdout == "A"
         assert pool_map["second"].stdout == "B"
         assert pool_map.successful is True

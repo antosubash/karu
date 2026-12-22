@@ -50,6 +50,7 @@ _QUERY_SECRET_KEYS: tuple[str, ...] = (
     "secret",
     "token",
 )
+_URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@?#]*):([^/\s@?#]+)@")
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -88,7 +89,8 @@ _DEFAULT_QUERY_SECRET_RE = _compile_query_secret_re(frozenset())
 
 
 def _scrub_string(value: str, query_re: re.Pattern[str]) -> str:
-    cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", value)
+    cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", value)
+    cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
     cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
     return query_re.sub(rf"\1\2={REDACTED}", cleaned)
 

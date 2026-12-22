@@ -31,16 +31,20 @@ def _origin_key(origin: str) -> str | None:
 
 
 def allowed_ws_origins(app: Any) -> tuple[str, ...]:
-    """Configured origins: BROADCAST_ALLOWED_ORIGINS, APP_URL and CORS_ALLOWED_ORIGINS."""
+    """Configured origins: BROADCAST_ALLOWED_ORIGINS, APP_URL, and explicit CORS_ALLOWED_ORIGINS."""
     cfg = getattr(app, "config", None)
     if cfg is None:
         return ()
+    cors_origins = (
+        stripped
+        for item in getattr(getattr(cfg, "cors", None), "allowed_origins", ())
+        if item and (stripped := item.strip()) and stripped != "*"
+    )
     raw = [
         *getattr(getattr(cfg, "broadcast", None), "allowed_origins", ()),
         str(getattr(getattr(cfg, "app", None), "url", "") or ""),
-        *getattr(getattr(cfg, "cors", None), "allowed_origins", ()),
     ]
-    return tuple(item.strip() for item in raw if item and item.strip())
+    return (*tuple(s for item in raw if item and (s := item.strip())), *cors_origins)
 
 
 def ws_origin_allowed(app: Any, origin: str | None, host: str, *, is_secure: bool) -> bool:

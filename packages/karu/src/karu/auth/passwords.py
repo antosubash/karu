@@ -175,6 +175,7 @@ class PasswordBroker[U]:
             if deleted != 1:
                 return False
             await self._users.update_password(found, hashed_pw)
+            await self._users.update_remember_token(found, secrets.token_urlsafe(32))
         if self._events is not None:
             await self._events.dispatch(PasswordReset(user=found))
         return True

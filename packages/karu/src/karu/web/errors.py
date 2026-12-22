@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from karu._internal.errors import HttpError, ValidationError
-from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key
+from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
 from karu.web.request import Request
@@ -72,7 +72,7 @@ def scrub_headers(headers: Any) -> list[tuple[str, str]]:
 
 
 def _scrub_secret_text(text: str, headers: Any) -> str:
-    cleaned = text
+    cleaned = str(scrub_value(text))
     for key, val in headers.items():
         lowered = str(key).lower()
         if (lowered in SECRET_HEADERS or is_secret_key(lowered)) and val:

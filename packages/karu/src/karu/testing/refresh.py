@@ -51,8 +51,10 @@ async def seed_once(
 async def _migrate(app: Any, db: Any, migrations: Sequence[Any] | None, *, fresh: bool) -> None:
     """Run pending migrations once per DB; ``fresh`` drops every table first (once per DB)."""
     if fresh and not getattr(db, "_karu_fresh", False):
-        env = str(getattr(getattr(getattr(app, "config", None), "app", None), "env", "")).lower()
-        if env in ("production", "prod"):
+        from karu.config.env import is_production_env
+
+        env = getattr(getattr(getattr(app, "config", None), "app", None), "env", "")
+        if is_production_env(env):
             raise RuntimeError(
                 "RefreshDatabase(fresh=True) drops every table and refuses APP_ENV=production; "
                 "point DB_URL at a dedicated test database."

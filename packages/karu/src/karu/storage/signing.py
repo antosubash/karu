@@ -23,6 +23,7 @@ __all__ = [
     "STORAGE_URL_DOMAIN",
     "VerifiedStorageSignature",
     "build_storage_url",
+    "normalize_url_prefix",
     "safe_content_disposition",
     "sign_storage_request",
     "verify_storage_request",
@@ -57,9 +58,13 @@ def safe_content_disposition(filename: str, *, disposition: str = "attachment") 
     return f'{disp}; filename="{ascii_fallback}"'
 
 
-def _normalize_prefix(prefix: str) -> str:
+def normalize_url_prefix(prefix: str) -> str:
+    """Normalize a storage URL mount prefix to ``""`` or ``"/segment/..."``."""
     stripped = prefix.strip().strip("/")
     return f"/{stripped}" if stripped else ""
+
+
+_normalize_prefix = normalize_url_prefix
 
 
 def build_storage_url(base_url: str, url_prefix: str, path: str) -> str:
@@ -76,9 +81,12 @@ def _canonical_payload(
     expires_ts: int,
     filename: str | None,
     content_type: str | None,
+    *,
+    url_prefix: str = "",
 ) -> bytes:
     parts = [
         method.upper(),
+        _normalize_prefix(url_prefix),
         path,
         str(expires_ts),
         "" if filename is None else filename,
@@ -117,7 +125,9 @@ def sign_storage_request(
     expires_ts = int(expires_at.timestamp())
 
     normalized_ct = content_type.strip() if content_type is not None else None
-    message = _canonical_payload(verb, norm, expires_ts, filename, normalized_ct)
+    message = _canonical_payload(
+        verb, norm, expires_ts, filename, normalized_ct, url_prefix=url_prefix
+    )
     sig = hmac.new(keys[0], message, hashlib.sha256).hexdigest()
 
     params: list[tuple[str, str]] = [("expires", str(expires_ts))]
@@ -169,6 +179,7 @@ def verify_storage_request(
     raw_query: str | bytes,
     encrypter: EncrypterProtocol | None,
     clock: Clock | None = None,
+    url_prefix: str = "/storage",
     content_type: str | None = None,
 ) -> VerifiedStorageSignature:
     """Strictly verify HMAC-SHA256 signature, expiry, method, and signed Content-Type."""
@@ -197,7 +208,7 @@ def verify_storage_request(
         else None
     )
 
-    message = _canonical_payload(verb, norm, expires_ts, filename, signed_ct)
+    message = _canonical_payload(verb, norm, expires_ts, filename, signed_ct, url_prefix=url_prefix)
     matched = any(
         hmac.compare_digest(provided_sig, hmac.new(key, message, hashlib.sha256).hexdigest())
         for key in keys

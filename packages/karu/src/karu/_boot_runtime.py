@@ -33,6 +33,8 @@ def init_core_services(
 ) -> tuple[Any, Any, Any]:
     """Initialize logger, optional Encrypter, and trusted Proxies collecting boot errors."""
     from karu._boot import normalize_log_handlers
+    from karu._boot_lifecycle import log_app_warning
+    from karu.config.env import TESTING_DEFAULT_APP_KEY, is_production_env
     from karu.crypt.encrypter import Encrypter
     from karu.crypt.types import CryptError
     from karu.log.logger import create_logger, wrap
@@ -52,6 +54,25 @@ def init_core_services(
             extra_processors=opts.log_extra_processors,
             extra_secret_keys=opts.log_secret_keys,
         )
+    if is_production_env(cfg.app.env):
+        if cfg.app.key.get_secret_value().strip() == TESTING_DEFAULT_APP_KEY or any(
+            k.get_secret_value().strip() == TESTING_DEFAULT_APP_KEY for k in cfg.app.previous_keys
+        ):
+            errors.append(
+                ValueError(
+                    "Refusing to boot in production with the default testing APP_KEY; "
+                    "generate a unique key with 'karu key:generate'."
+                )
+            )
+        if cfg.app.debug:
+            log_app_warning(
+                app_logger,
+                "app.debug_in_production",
+                (
+                    "APP_DEBUG=true is enabled in production; disable debug mode "
+                    "to avoid exposing tracebacks."
+                ),
+            )
     encrypter: Any = None
     if cfg.app.key.get_secret_value().strip():
         try:

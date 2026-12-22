@@ -481,3 +481,225 @@ async def test_otel_tracer_with_real_sdk_in_memory_exporter() -> None:
 
     finished = exporter.get_finished_spans()
     assert any(s.name == "http.request" for s in finished)
+
+
+def test_metrics_number_precision_and_registry_validation_boundaries() -> None:
+    reg = MetricsRegistry()
+    counter = reg.counter("big_total", "Large counter")
+    counter.inc(1_000_001)
+    assert "big_total 1000001\n" in reg.render()
+
+    with pytest.raises(ValueError, match="non-negative finite"):
+        counter.inc(float("inf"))
+    with pytest.raises(ValueError, match="non-negative finite"):
+        counter.inc(-1.0)
+
+    hist = reg.histogram("precise_hist", "Precise sum", buckets=(1.0, 100000.0))
+    hist.observe(123456.78)
+    assert "precise_hist_sum 123456.78\n" in reg.render()
+
+    with pytest.raises(ValueError, match="Invalid Prometheus label name"):
+        reg.counter("bad_lbl", "x", label_names=("__reserved",))
+    with pytest.raises(ValueError, match="reserved"):
+        reg.histogram("bad_le", "x", label_names=("le",))
+    with pytest.raises(ValueError, match="Duplicate"):
+        reg.counter("dup_lbl", "x", label_names=("a", "a"))
+    with pytest.raises(ValueError, match="at least one"):
+        reg.histogram("empty_b", "x", buckets=())
+    with pytest.raises(ValueError, match="finite"):
+        reg.histogram("inf_b", "x", buckets=(1.0, float("inf")))
+    with pytest.raises(ValueError, match="incompatible signature"):
+        reg.gauge("big_total", "Wrong type")
+
+
+async def test_metrics_config_validation_custom_path_disabled_and_method_cardinality() -> None:
+    with pytest.raises(ValueError, match="auth_token"):
+        MetricsConfig(auth_token="")
+    with pytest.raises(ValueError, match="auth_token"):
+        MetricsConfig(auth_token="   ")
+    with pytest.raises(ValueError, match="path"):
+        MetricsConfig(path="", enabled=True)
+
+    cfg = MetricsConfig(auth_token="super-secret-token")
+    assert "super-secret-token" not in repr(cfg)
+
+    disabled_app = App(Options(env=_test_env(), metrics=MetricsConfig(enabled=False)))
+    assert disabled_app.metrics is None
+    async with TestClient(disabled_app) as client:
+        assert (await client.get("/metrics")).status_code == 404
+
+    custom_app = App(Options(env=_test_env(), metrics=MetricsConfig(path="/custom-metrics")))
+    async with TestClient(custom_app) as client:
+        assert (await client.get("/metrics")).status_code == 404
+        assert (await client.request("BOGUS_1", "/nope")).status_code == 404
+        assert (await client.request("BOGUS_2", "/nope")).status_code == 404
+        scrape = await client.get("/custom-metrics")
+        assert scrape.status_code == 200
+        assert 'method="OTHER",route="unmatched",status="404"} 2' in scrape.text
+        assert "BOGUS_1" not in scrape.text
+        assert "BOGUS_2" not in scrape.text
+
+
+async def test_queue_bulk_preserves_atomicity_with_tracing_and_sync_failure_metrics() -> None:
+    @dataclass
+    class _BulkJob:
+        item: int
+
+        async def handle(self) -> None:
+            pass
+
+    @dataclass
+    class _FailSyncJob:
+        async def handle(self) -> None:
+            raise RuntimeError("sync boom")
+
+    class _SpyBulkDriver:
+        def __init__(self) -> None:
+            self.bulk_calls: list[int] = []
+            self.push_calls: int = 0
+
+        async def push(self, envelope: Any) -> None:
+            self.push_calls += 1
+
+        async def bulk(self, envelopes: list[Any]) -> None:
+            self.bulk_calls.append(len(envelopes))
+
+    spy = _SpyBulkDriver()
+    tracer = RecordingTracer()
+    app = App(
+        Options(
+            env=_test_env(),
+            tracer=tracer,
+            metrics=MetricsConfig(),
+            jobs=(_BulkJob, _FailSyncJob),
+            queue_connections={"spy": spy},
+        )
+    )
+    async with app:
+        await app.queue.bulk([_BulkJob(1), _BulkJob(2), _BulkJob(3)], connection="spy")
+        assert spy.bulk_calls == [3]
+        assert spy.push_calls == 0
+        dispatch_spans = tracer.find("queue.dispatch")
+        assert len(dispatch_spans) == 1
+        assert dispatch_spans[0].attributes["messaging.batch.message_count"] == 3
+
+        with pytest.raises(RuntimeError, match="sync boom"):
+            await app.queue.dispatch(_FailSyncJob(), connection="sync")
+
+        from karu.queue.contracts import JobEnvelope, UnknownJobError
+        from karu.queue.worker import execute_envelope
+
+        bad_env = JobEnvelope(
+            id="bad-1",
+            job_name="nonexistent.Job",
+            payload={},
+            queue="default",
+            attempts=1,
+            max_tries=1,
+            timeout=30.0,
+            backoff=(0.0,),
+            created_at=0.0,
+        )
+        with pytest.raises(UnknownJobError):
+            await execute_envelope(
+                app.queue, bad_env, driver=None, receipt_id=None, connection="sync", rethrow=True
+            )
+
+        assert app.metrics is not None
+        rendered = app.metrics.render()
+        assert 'karu_queue_jobs_total{queue="default",status="dispatched"} 4' in rendered
+        assert 'karu_queue_jobs_total{queue="default",status="failed"} 2' in rendered
+
+
+def test_otel_config_boundaries_repr_redaction_and_startup_no_leak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = OTelConfig(service_name="svc", headers={"Authorization": "Bearer topsecret"})
+    assert "topsecret" not in repr(cfg)
+
+    with pytest.raises(ValueError, match="service_name"):
+        OTelConfig(service_name="  ").validate()
+    for bad_ratio in (-0.1, 1.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="sample_ratio"):
+            OTelConfig(sample_ratio=bad_ratio).validate()
+
+    with pytest.raises(ValueError, match="requires either"):
+        OTelTracer()
+    with pytest.raises(ValueError, match="not both"):
+        OTelTracer(provider=object(), config=cfg)
+
+    called = False
+
+    def _boom_from_config(_cfg: OTelConfig) -> Any:
+        nonlocal called
+        called = True
+        raise AssertionError("should not build provider when other boot errors exist")
+
+    monkeypatch.setattr(
+        OTelTracer, "from_config", classmethod(lambda _cls, c: _boom_from_config(c))
+    )
+
+    def bad_routes(r: Router) -> None:
+        async def h(_req: Request) -> Response:
+            return text("ok")
+
+        r.get("/dup", h)
+        r.get("/dup", h)
+
+    with pytest.raises(StartupError):
+        App(Options(env=_test_env(), routes=Routes(web=bad_routes), tracer=cfg))
+    assert not called
+
+
+async def test_otel_span_error_status_no_duplicate_exc_and_single_flush() -> None:
+    flushes = 0
+    statuses: list[tuple[Any, str]] = []
+    recorded_excs: list[BaseException] = []
+
+    class _Span:
+        def set_attribute(self, key: str, value: Any) -> None:
+            pass
+
+        def record_exception(self, exc: BaseException) -> None:
+            recorded_excs.append(exc)
+
+        def set_status(self, status: Any, description: str = "") -> None:
+            statuses.append((status, description))
+
+    class _InnerTracer:
+        @contextlib.contextmanager
+        def start_as_current_span(self, _name: str, **_kwargs: Any) -> Any:
+            yield _Span()
+
+    class _Provider:
+        def get_tracer(self, _name: str, _version: str | None = None) -> _InnerTracer:
+            return _InnerTracer()
+
+        def force_flush(self, _timeout_millis: int = 5000) -> bool:
+            nonlocal flushes
+            flushes += 1
+            return True
+
+        def shutdown(self) -> None:
+            pass
+
+    tracer = OTelTracer(provider=_Provider())
+    err = RuntimeError("once")
+    with pytest.raises(RuntimeError, match="once"):
+        async with tracer.start_span("op") as span:
+            span.record_exception(err)
+            raise err
+    assert len(recorded_excs) == 1
+    assert len(statuses) == 1
+
+    def web_routes(r: Router) -> None:
+        async def fail500(_req: Request) -> Response:
+            return text("err", status=500)
+
+        r.get("/fail500", fail500)
+
+    app = App(Options(env=_test_env(), routes=Routes(web=web_routes), tracer=tracer))
+    async with TestClient(app) as client:
+        assert (await client.get("/fail500")).status_code == 500
+    assert flushes == 1
+    assert any("HTTP 500" in desc for _, desc in statuses)

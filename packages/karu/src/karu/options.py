@@ -78,7 +78,6 @@ class Options:
     services: Sequence[Any] = ()
     register: RegisterHook | None = None
     tracer: TelemetryTracer | OTelConfig | None = None
-    metrics: MetricsConfig | None = None
     cors: HandleCORS | CORSConfig | None = None
     db: Any = None
     db_password: Any = None
@@ -117,3 +116,4 @@ class Options:
     log_extra_processors: tuple[Any, ...] = ()
     configure_views: ViewsHook | None = None
     openapi: OpenAPIConfig | None = None
+    metrics: MetricsConfig | None = None

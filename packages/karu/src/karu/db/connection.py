@@ -187,21 +187,18 @@ class DB:
         retry_safe: bool = False,
     ) -> T:
         tracer = active_tracer()
-        if isinstance(tracer, NoOpTracer):
-            return await self._execute_inner(
-                fn,
-                sql_hint=sql_hint,
-                params_hint=params_hint,
-                is_write=is_write,
-                force_writer=force_writer,
-                idempotent=idempotent,
-                retry_safe=retry_safe,
+        span_cm: Any = (
+            contextlib.nullcontext(None)
+            if isinstance(tracer, NoOpTracer)
+            else tracer.start_span(
+                "db.query",
+                {
+                    "db.system": self.dialect.name,
+                    "db.operation": extract_sql_operation(sql_hint),
+                },
             )
-        attrs = {
-            "db.system": self.dialect.name,
-            "db.operation": extract_sql_operation(sql_hint),
-        }
-        async with tracer.start_span("db.query", attrs) as span:
+        )
+        async with span_cm as span:
             try:
                 return await self._execute_inner(
                     fn,
@@ -213,7 +210,8 @@ class DB:
                     retry_safe=retry_safe,
                 )
             except BaseException as exc:
-                span.record_exception(exc)
+                if span is not None:
+                    span.record_exception(exc)
                 raise
 
     async def _run_read[T](

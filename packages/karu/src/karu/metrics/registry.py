@@ -82,7 +82,9 @@ def _format_number(value: float | int) -> str:
         return "+Inf" if value > 0 else "-Inf"
     if value == 0.0:
         return "0"
-    return f"{value:g}"
+    if value.is_integer() and abs(value) < 1e18:
+        return str(int(value))
+    return repr(value)
 
 
 def _format_labels(
@@ -116,10 +118,10 @@ def _normalize_label_values(
     return tuple(str(labels[name]) for name in label_names)
 
 
-class Counter:
-    """Monotonically increasing Prometheus counter metric."""
+class _ScalarMetric:
+    """Shared labeled scalar metric base for Counter and Gauge."""
 
-    metric_type = "counter"
+    metric_type: str = ""
 
     def __init__(
         self,
@@ -134,13 +136,6 @@ class Counter:
         self._values: dict[tuple[str, ...], float] = {}
         if not self.label_names:
             self._values[()] = 0.0
-
-    def inc(self, amount: float = 1.0, **labels: Any) -> None:
-        if amount < 0 or math.isnan(amount):
-            raise ValueError("Counter increment must be a non-negative finite number.")
-        key = _normalize_label_values(self.label_names, labels)
-        with self._lock:
-            self._values[key] = self._values.get(key, 0.0) + float(amount)
 
     def value(self, **labels: Any) -> float:
         key = _normalize_label_values(self.label_names, labels)
@@ -160,24 +155,23 @@ class Counter:
         return lines
 
 
-class Gauge:
+class Counter(_ScalarMetric):
+    """Monotonically increasing Prometheus counter metric."""
+
+    metric_type = "counter"
+
+    def inc(self, amount: float = 1.0, **labels: Any) -> None:
+        if not math.isfinite(amount) or amount < 0:
+            raise ValueError("Counter increment must be a non-negative finite number.")
+        key = _normalize_label_values(self.label_names, labels)
+        with self._lock:
+            self._values[key] = self._values.get(key, 0.0) + float(amount)
+
+
+class Gauge(_ScalarMetric):
     """Prometheus gauge metric supporting set, increment, and decrement."""
 
     metric_type = "gauge"
-
-    def __init__(
-        self,
-        name: str,
-        help_text: str,
-        label_names: Sequence[str] = (),
-    ) -> None:
-        self.name = _validate_metric_name(name)
-        self.help_text = help_text
-        self.label_names = _validate_label_names(label_names)
-        self._lock = threading.Lock()
-        self._values: dict[tuple[str, ...], float] = {}
-        if not self.label_names:
-            self._values[()] = 0.0
 
     def set(self, value: float, **labels: Any) -> None:
         key = _normalize_label_values(self.label_names, labels)
@@ -193,23 +187,6 @@ class Gauge:
         key = _normalize_label_values(self.label_names, labels)
         with self._lock:
             self._values[key] = self._values.get(key, 0.0) - float(amount)
-
-    def value(self, **labels: Any) -> float:
-        key = _normalize_label_values(self.label_names, labels)
-        with self._lock:
-            return self._values.get(key, 0.0)
-
-    def render_lines(self) -> list[str]:
-        with self._lock:
-            items = sorted(self._values.items())
-        lines = [
-            f"# HELP {self.name} {_escape_help(self.help_text)}",
-            f"# TYPE {self.name} {self.metric_type}",
-        ]
-        for key, val in items:
-            lbl = _format_labels(self.label_names, key)
-            lines.append(f"{self.name}{lbl} {_format_number(val)}")
-        return lines
 
 
 class Histogram:

@@ -12,13 +12,15 @@ from karu.metrics.collectors import record_queue_job
 from karu.queue._manager_helpers import (
     assert_shared_batch_store,
     push_many,
+    queue_span_attrs,
+    queue_tracer,
     release_unique_many,
     retry_failed_impl,
 )
 from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
 from karu.queue.chains import Batch, BatchOutcome
 from karu.queue.contracts import JobEnvelope, now_ts
-from karu.tracing.context import active_tracer, resolve_app_tracer
+from karu.queue.drivers_local import SyncDriver
 
 __all__ = [
     "dispatch_batch_impl",
@@ -29,55 +31,53 @@ __all__ = [
 ]
 
 
-def _queue_tracer(manager: Any) -> Any:
-    if manager.app is not None:
-        return resolve_app_tracer(manager.app)
-    return active_tracer()
-
-
-def _dispatch_attrs(envelope: JobEnvelope) -> dict[str, Any]:
-    return {
-        "messaging.system": "karu",
-        "messaging.destination.name": envelope.queue,
-        "karu.job.name": envelope.job_name,
-    }
-
-
 async def _push_one_observed(manager: Any, drv: Any, envelope: JobEnvelope) -> None:
-    tracer = _queue_tracer(manager)
+    is_sync = isinstance(drv, SyncDriver)
+    if is_sync:
+        record_queue_job(manager.app, envelope.queue, "dispatched")
+    tracer = queue_tracer(manager)
     if isinstance(tracer, NoOpTracer):
         await drv.push(envelope)
     else:
-        async with tracer.start_span("queue.dispatch", _dispatch_attrs(envelope)) as span:
+        async with tracer.start_span("queue.dispatch", queue_span_attrs(envelope)) as span:
             try:
                 await drv.push(envelope)
             except BaseException as exc:
                 span.record_exception(exc)
                 raise
-    record_queue_job(manager.app, envelope.queue, "dispatched")
+    if not is_sync:
+        record_queue_job(manager.app, envelope.queue, "dispatched")
 
 
 async def _push_many_observed(manager: Any, drv: Any, envelopes: list[JobEnvelope]) -> None:
     if not envelopes:
         return
-    tracer = _queue_tracer(manager)
-    if isinstance(tracer, NoOpTracer):
-        await push_many(drv, envelopes)
-    elif len(envelopes) == 1:
+    if len(envelopes) == 1:
         await _push_one_observed(manager, drv, envelopes[0])
         return
-    else:
+    is_sync = isinstance(drv, SyncDriver)
+    if is_sync:
         for env in envelopes:
-            async with tracer.start_span("queue.dispatch", _dispatch_attrs(env)) as span:
-                try:
-                    await drv.push(env)
-                except BaseException as exc:
-                    span.record_exception(exc)
-                    raise
-                record_queue_job(manager.app, env.queue, "dispatched")
-        return
-    for env in envelopes:
-        record_queue_job(manager.app, env.queue, "dispatched")
+            record_queue_job(manager.app, env.queue, "dispatched")
+    tracer = queue_tracer(manager)
+    if isinstance(tracer, NoOpTracer):
+        await push_many(drv, envelopes)
+    else:
+        queues = {env.queue for env in envelopes}
+        attrs: dict[str, Any] = {
+            "messaging.system": "karu",
+            "messaging.destination.name": next(iter(queues)) if len(queues) == 1 else "multiple",
+            "messaging.batch.message_count": len(envelopes),
+        }
+        async with tracer.start_span("queue.dispatch", attrs) as span:
+            try:
+                await push_many(drv, envelopes)
+            except BaseException as exc:
+                span.record_exception(exc)
+                raise
+    if not is_sync:
+        for env in envelopes:
+            record_queue_job(manager.app, env.queue, "dispatched")
 
 
 async def dispatch_single_impl(

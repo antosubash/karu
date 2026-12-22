@@ -25,7 +25,7 @@ class OTelConfig:
 
     service_name: str = "karu"
     otlp_endpoint: str | None = None
-    headers: Mapping[str, str] = field(default_factory=dict)
+    headers: Mapping[str, str] = field(default_factory=dict, repr=False)
     sample_ratio: float = 1.0
     instrumentation_name: str = "karu"
     instrumentation_version: str = ""
@@ -44,13 +44,26 @@ def _filter_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
     return {str(k): v for k, v in attributes.items() if v is not None}
 
 
+def _set_otel_error_status(span: Any, description: str) -> None:
+    set_status = getattr(span, "set_status", None)
+    if not callable(set_status):
+        return
+    try:
+        trace_api = importlib.import_module("opentelemetry.trace")
+        set_status(trace_api.StatusCode.ERROR, description)
+    except ImportError:
+        with contextlib.suppress(Exception):
+            set_status("ERROR", description)
+
+
 class _OTelSpanAdapter:
     """Adapts an OpenTelemetry Span (or duck-typed equivalent) to TelemetrySpan."""
 
-    __slots__ = ("_span",)
+    __slots__ = ("_recorded_exc_ids", "_span")
 
     def __init__(self, span: Any) -> None:
         self._span = span
+        self._recorded_exc_ids: set[int] = set()
 
     def set_attribute(self, key: str, value: Any) -> None:
         if value is None:
@@ -59,10 +72,18 @@ class _OTelSpanAdapter:
         if callable(fn):
             fn(key, value)
 
+    def set_error(self, description: str = "") -> None:
+        _set_otel_error_status(self._span, description)
+
     def record_exception(self, exc: BaseException) -> None:
+        exc_id = id(exc)
+        if exc_id in self._recorded_exc_ids:
+            return
+        self._recorded_exc_ids.add(exc_id)
         fn = getattr(self._span, "record_exception", None)
         if callable(fn):
             fn(exc)
+        _set_otel_error_status(self._span, str(exc))
 
 
 def _build_otel_provider(config: OTelConfig) -> Any:
@@ -110,23 +131,18 @@ class OTelTracer:
         config: OTelConfig | None = None,
         instrumentation_name: str = "karu",
         instrumentation_version: str = "",
-        owns_provider: bool = False,
     ) -> None:
-        if provider is None and config is None:
-            raise ValueError("OTelTracer requires either 'provider' or 'config'.")
         if provider is not None and config is not None:
             raise ValueError("Pass either 'provider' or 'config' to OTelTracer, not both.")
         if config is not None:
             resolved_provider: Any = _build_otel_provider(config)
             instrumentation_name = config.instrumentation_name or "karu"
             instrumentation_version = config.instrumentation_version
-            owns_provider = True
+        elif provider is None:
+            raise ValueError("OTelTracer requires either 'provider' or 'config'.")
         else:
-            if provider is None:
-                raise ValueError("OTelTracer requires either 'provider' or 'config'.")
             resolved_provider = provider
         self._provider: Any = resolved_provider
-        self._owns_provider = owns_provider
         self._closed = False
         self._tracer: Any = resolved_provider.get_tracer(
             instrumentation_name, instrumentation_version or None
@@ -148,9 +164,22 @@ class OTelTracer:
         attributes: dict[str, Any] | None = None,
     ) -> AsyncGenerator[TelemetrySpan]:
         filtered = _filter_attributes(attributes)
-        cm = self._tracer.start_as_current_span(name, attributes=filtered)
+        try:
+            cm = self._tracer.start_as_current_span(
+                name,
+                attributes=filtered,
+                record_exception=False,
+                set_status_on_exception=False,
+            )
+        except TypeError:
+            cm = self._tracer.start_as_current_span(name, attributes=filtered)
         with cm as raw_span:
-            yield _OTelSpanAdapter(raw_span)
+            adapter = _OTelSpanAdapter(raw_span)
+            try:
+                yield adapter
+            except BaseException as exc:
+                adapter.record_exception(exc)
+                raise
 
     def force_flush(self, timeout_millis: int = 5000) -> bool:
         """Flush buffered spans on the underlying TracerProvider if supported."""

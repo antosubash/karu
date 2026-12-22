@@ -302,6 +302,10 @@ class Kernel:
                     duration_ms = duration_s * 1000.0
                     span.set_attribute("http.route", req.route_pattern or "unmatched")
                     span.set_attribute("http.response.status_code", status)
+                    if status >= 500:
+                        set_error = getattr(span, "set_error", None)
+                        if callable(set_error):
+                            set_error(f"HTTP {status}")
                     record_http_finish(
                         self._app,
                         method=req.method,

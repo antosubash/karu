@@ -14,6 +14,7 @@ from typing import Any
 from karu._internal.protocols import NoOpTracer
 from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
 from karu.metrics.collectors import record_queue_job
+from karu.queue._manager_helpers import queue_span_attrs, queue_tracer
 from karu.queue._report import contained
 from karu.queue._worker_exec import (
     SettleTracker,
@@ -35,7 +36,6 @@ from karu.queue.contracts import (
     JobTimeoutError,
     UnknownJobError,
 )
-from karu.tracing.context import active_tracer, resolve_app_tracer
 
 __all__ = ["SettleTracker", "Worker", "execute_envelope"]
 
@@ -66,28 +66,13 @@ async def execute_envelope(
     """
     state = tracker if tracker is not None else SettleTracker()
     async with enter_unit(manager.app, clock=manager.clock) as unit:
-        tracer = resolve_app_tracer(manager.app) if manager.app is not None else active_tracer()
-        if isinstance(tracer, NoOpTracer):
-            return await _execute_envelope_in_unit(
-                manager,
-                envelope,
-                unit,
-                state,
-                driver=driver,
-                receipt_id=receipt_id,
-                connection=connection,
-                rethrow=rethrow,
-                executor=executor,
-                on_outcome=on_outcome,
-                log_lifecycle=log_lifecycle,
-                span=None,
-            )
-        attrs = {
-            "messaging.system": "karu",
-            "messaging.destination.name": envelope.queue,
-            "karu.job.name": envelope.job_name,
-        }
-        async with tracer.start_span("queue.process", attrs) as span:
+        tracer = queue_tracer(manager)
+        span_cm: Any = (
+            contextlib.nullcontext(None)
+            if isinstance(tracer, NoOpTracer)
+            else tracer.start_span("queue.process", queue_span_attrs(envelope))
+        )
+        async with span_cm as span:
             return await _execute_envelope_in_unit(
                 manager,
                 envelope,
@@ -124,13 +109,15 @@ async def _execute_envelope_in_unit(
     except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
         if span is not None:
             span.record_exception(exc)
-        await handle_deserialize_error(
-            manager, envelope, exc, driver=driver, receipt_id=receipt_id,
-            connection=connection, rethrow=rethrow, tracker=state,
-        )  # fmt: skip
-        _record_queue_outcome(manager, envelope, "failed")
-        if on_outcome is not None:
-            on_outcome("failed")
+        try:
+            await handle_deserialize_error(
+                manager, envelope, exc, driver=driver, receipt_id=receipt_id,
+                connection=connection, rethrow=rethrow, tracker=state,
+            )  # fmt: skip
+        finally:
+            _record_queue_outcome(manager, envelope, "failed")
+            if on_outcome is not None:
+                on_outcome("failed")
         return None
 
     if await settle_cancelled_batch(manager, envelope, driver, receipt_id, connection, state):

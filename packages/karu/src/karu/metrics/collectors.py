@@ -32,6 +32,11 @@ __all__ = [
 ]
 
 
+_STANDARD_HTTP_METHODS = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"}
+)
+
+
 @dataclass(slots=True)
 class BuiltinMetrics:
     """References to built-in instruments registered on an App's MetricsRegistry."""
@@ -101,6 +106,8 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
     manager = getattr(app, "_queue", None)
     if manager is None:
         return
+    from karu.queue.contracts import Sizer
+
     with contextlib.suppress(Exception):
         drv = manager.use()
         mem_queues = getattr(drv, "_queues", None)
@@ -108,10 +115,7 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
             for qname in mem_queues:
                 if isinstance(qname, str) and qname:
                     builtin.known_queues.add(qname)
-        has_size = callable(getattr(drv, "pending_count", None)) or callable(
-            getattr(drv, "size", None)
-        )
-        if not has_size:
+        if not isinstance(drv, Sizer):
             return
         for qname in tuple(sorted(builtin.known_queues)):
             with contextlib.suppress(Exception):
@@ -199,11 +203,14 @@ def record_http_finish(
     if decrement_in_flight and builtin.http_requests_in_flight is not None:
         builtin.http_requests_in_flight.dec()
     route_label = route_pattern if route_pattern else "unmatched"
+    method_label = method.upper()
+    if method_label not in _STANDARD_HTTP_METHODS:
+        method_label = "OTHER"
     if builtin.http_requests_total is not None:
-        builtin.http_requests_total.inc(method=method, route=route_label, status=str(status))
+        builtin.http_requests_total.inc(method=method_label, route=route_label, status=str(status))
     if builtin.http_request_duration_seconds is not None:
         builtin.http_request_duration_seconds.observe(
-            max(0.0, duration_seconds), method=method, route=route_label
+            max(0.0, duration_seconds), method=method_label, route=route_label
         )
 
 
@@ -219,24 +226,19 @@ def record_queue_job(app: Any, queue: str, status: str, count: int = 1) -> None:
     builtin.queue_jobs_total.inc(float(count), queue=qname, status=status)
 
 
-def _check_bearer_token(auth_header: str, expected: str) -> bool:
-    scheme, sep, token = auth_header.strip().partition(" ")
-    if sep != " " or scheme.lower() != "bearer":
-        return False
-    return hmac.compare_digest(token.strip().encode("utf-8"), expected.encode("utf-8"))
-
-
 def mount_metrics_route(router: Router, config: MetricsConfig) -> None:
     """Mount the Prometheus /metrics endpoint on the bare stack (excluded from OpenAPI)."""
-    if not config.enabled:
-        return
     metrics_path = normalize_uri(config.path)
     expected_token = config.auth_token
 
     async def _serve_metrics(r: Request) -> Response:
-        if expected_token:
-            auth_header = r.headers.get("authorization", "")
-            if not _check_bearer_token(auth_header, expected_token):
+        if expected_token is not None:
+            token = r.bearer_token()
+            if (
+                not expected_token
+                or token is None
+                or not hmac.compare_digest(token.encode("utf-8"), expected_token.encode("utf-8"))
+            ):
                 return text("Unauthorized", status=401).with_header("WWW-Authenticate", "Bearer")
         registry: MetricsRegistry | None = getattr(r.app, "metrics", None)
         body = await registry.render_async() if registry is not None else ""

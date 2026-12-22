@@ -102,14 +102,16 @@ class App(
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
         _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
 
+        otel_config: Any = None
         resolved_tracer: TelemetryTracer = NoOpTracer()
         if opts.tracer is not None:
-            from karu.tracing.otel import OTelConfig, OTelTracer
+            from karu.tracing.otel import OTelConfig
 
             if isinstance(opts.tracer, OTelConfig):
                 try:
-                    resolved_tracer = OTelTracer.from_config(opts.tracer)
-                except (ImportError, ValueError) as exc:
+                    opts.tracer.validate()
+                    otel_config = opts.tracer
+                except ValueError as exc:
                     errors.append(exc)
             else:
                 resolved_tracer = opts.tracer
@@ -117,6 +119,14 @@ class App(
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
+
+        if otel_config is not None:
+            from karu.tracing.otel import OTelTracer
+
+            try:
+                resolved_tracer = OTelTracer.from_config(otel_config)
+            except (ImportError, ValueError) as exc:
+                raise StartupError([exc]) from exc
 
         self.logger: Any = app_logger
         self.encrypter: Encrypter | None = encrypter
@@ -258,14 +268,15 @@ class App(
             self._close_logger_sink()
 
     def _shutdown_tracer(self) -> None:
-        flush_fn = getattr(self.tracer, "force_flush", None)
-        if callable(flush_fn):
-            with contextlib.suppress(Exception):
-                flush_fn()
         shutdown_fn = getattr(self.tracer, "shutdown", None)
         if callable(shutdown_fn):
             with contextlib.suppress(Exception):
                 shutdown_fn()
+            return
+        flush_fn = getattr(self.tracer, "force_flush", None)
+        if callable(flush_fn):
+            with contextlib.suppress(Exception):
+                flush_fn()
 
     def _close_logger_sink(self) -> None:
         sink = getattr(self.logger, "_logger", None)

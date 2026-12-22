@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Self
 
@@ -180,20 +180,12 @@ class Client:
         client, ephemeral = self._acquire_client()
         tracer = active_tracer()
         try:
-            if isinstance(tracer, NoOpTracer):
-                return await send_with_retry(
-                    client,
-                    upper,
-                    target,
-                    kwargs,
-                    max_retries=max_retries,
-                    retry_backoff=self._retry_backoff,
-                    retry_on=self._retry_on,
-                    max_response_bytes=self._max_response_bytes,
-                )
-            async with tracer.start_span(
-                "http.client", extract_url_span_attrs(upper, target)
-            ) as span:
+            span_cm: Any = (
+                nullcontext(None)
+                if isinstance(tracer, NoOpTracer)
+                else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
+            )
+            async with span_cm as span:
                 try:
                     resp = await send_with_retry(
                         client,
@@ -206,9 +198,11 @@ class Client:
                         max_response_bytes=self._max_response_bytes,
                     )
                 except BaseException as exc:
-                    span.record_exception(exc)
+                    if span is not None:
+                        span.record_exception(exc)
                     raise
-                span.set_attribute("http.response.status_code", resp.status)
+                if span is not None:
+                    span.set_attribute("http.response.status_code", resp.status)
                 return resp
         finally:
             if ephemeral:
@@ -227,38 +221,30 @@ class Client:
         client, ephemeral = self._acquire_client()
         tracer = active_tracer()
         try:
-            if isinstance(tracer, NoOpTracer):
-                async with stream_with_retry(
-                    client,
-                    upper,
-                    target,
-                    kwargs,
-                    max_retries=max_retries,
-                    retry_backoff=self._retry_backoff,
-                    retry_on=self._retry_on,
-                    max_response_bytes=self._max_response_bytes,
-                ) as resp:
-                    yield resp
-            else:
-                async with tracer.start_span(
-                    "http.client", extract_url_span_attrs(upper, target)
-                ) as span:
-                    try:
-                        async with stream_with_retry(
-                            client,
-                            upper,
-                            target,
-                            kwargs,
-                            max_retries=max_retries,
-                            retry_backoff=self._retry_backoff,
-                            retry_on=self._retry_on,
-                            max_response_bytes=self._max_response_bytes,
-                        ) as resp:
+            span_cm: Any = (
+                nullcontext(None)
+                if isinstance(tracer, NoOpTracer)
+                else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
+            )
+            async with span_cm as span:
+                try:
+                    async with stream_with_retry(
+                        client,
+                        upper,
+                        target,
+                        kwargs,
+                        max_retries=max_retries,
+                        retry_backoff=self._retry_backoff,
+                        retry_on=self._retry_on,
+                        max_response_bytes=self._max_response_bytes,
+                    ) as resp:
+                        if span is not None:
                             span.set_attribute("http.response.status_code", resp.status)
-                            yield resp
-                    except BaseException as exc:
+                        yield resp
+                except BaseException as exc:
+                    if span is not None:
                         span.record_exception(exc)
-                        raise
+                    raise
         finally:
             if ephemeral:
                 await client.aclose()

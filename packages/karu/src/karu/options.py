@@ -38,13 +38,14 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class Routes:
-    """Declarative route stack registration callbacks and health check path."""
+    """Declarative route stack registration callbacks and health/readiness check paths."""
 
     web: RouteHook | None = None
     api: RouteHook | None = None
     bare: RouteHook | None = None
     api_prefix: str = "/api"
     health: str | None = "/up"
+    ready: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

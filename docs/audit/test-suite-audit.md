@@ -27,38 +27,38 @@ Audit of all **110 `test_*.py` files** (**939 test functions**, **36,191 LOC**) 
 ## 2. Test Quality & Usefulness Findings
 
 ### A. Missing Assertion Bug
-- [ ] `tests/test_dx_round5_data_uploads.py:112` (`test_file_rule_accepts_docx_by_content`): calls `await validate(...)` and discards the return value with zero assertions.
+- [x] `tests/test_dx_round5_data_uploads.py:112` (`test_file_rule_accepts_docx_by_content`): calls `await validate(...)` and discards the return value with zero assertions.
 
 ### B. Trivial / `isinstance`-Only / Duplicate Checks
-- [ ] `tests/test_smoke.py:9` (`test_version_is_defined`): redundant with `test_version_is_consistent` in `test_phase8_docs_and_packaging.py`; delete `test_smoke.py`.
-- [ ] `tests/test_dx_round5_data_uploads.py:39` (`test_upload_file_is_the_starlette_class`): single-line `assert UploadFile is StarletteUploadFile`; merge or replace with behavioral upload check.
-- [ ] `tests/test_dx_round4_fixes.py:571` (`test_batch004_failover_cache_with_and_without_redis`): 9 `isinstance` assertions on private `_primary`/`_fallback` without exercising `get`/`set` failover behavior — upgrade to round-trip behavioral test.
-- [ ] `tests/test_systemic_dx_hardening.py:219-291` (6 tests): only assert `isinstance(app.<svc>.use()..., cls)` without calling the booted driver — upgrade to real round-trip behavior checks.
+- [x] `tests/test_smoke.py:9` (`test_version_is_defined`): redundant with `test_version_is_consistent` in `test_phase8_docs_and_packaging.py`; delete `test_smoke.py`.
+- [x] `tests/test_dx_round5_data_uploads.py:39` (`test_upload_file_is_the_starlette_class`): single-line `assert UploadFile is StarletteUploadFile`; merge or replace with behavioral upload check.
+- [x] `tests/test_dx_round4_fixes.py:571` (`test_batch004_failover_cache_with_and_without_redis`): 9 `isinstance` assertions on private `_primary`/`_fallback` without exercising `get`/`set` failover behavior — upgrade to round-trip behavioral test.
+- [x] `tests/test_systemic_dx_hardening.py:219-291` (6 tests): only assert `isinstance(app.<svc>.use()..., cls)` without calling the booted driver — upgrade to real round-trip behavior checks.
 
 ### C. Brittle Static Prose-Grep Tests
 Keep functional doc checks (code-fence compilation, link existence, documented CLI command checks like `tests/test_fix_round3_docs.py:43`, skill parity between `starter/` and `_starter_template/`), and remove or trim brittle English-sentence grep assertions:
-- [ ] `tests/test_dx_round4_fixes.py:770` (`test_round4_docs_updated`)
-- [ ] `tests/test_fix_agent_dx_docs.py:86,95` (`test_reason_codes_documented`, `test_ops_docs_cover_graceful_shutdown_and_exec`)
-- [ ] `tests/test_fix_round3_docs.py:55,62` (remove prose-grep at line 55; trim prose-grep in line 62 while preserving the `python main.py list` / `python -m karu.cli list` subprocess checks)
-- [ ] `tests/test_dx_media_pipeline_fixes.py:406` (`test_media007_docs_and_scaffold_readme_order` — trim README prose-grep assertions while preserving the `scaffold_app(...)` and `__all__` export checks on lines 420–426)
-- [ ] `tests/test_dx_ops_api_fixes.py:413` (`test_api013_skill_matches_sometimes_unset_export`)
+- [x] `tests/test_dx_round4_fixes.py:770` (`test_round4_docs_updated`)
+- [x] `tests/test_fix_agent_dx_docs.py:86,95` (`test_reason_codes_documented`, `test_ops_docs_cover_graceful_shutdown_and_exec`)
+- [x] `tests/test_fix_round3_docs.py:55,62` (remove prose-grep at line 55; trim prose-grep in line 62 while preserving the `python main.py list` / `python -m karu.cli list` subprocess checks)
+- [x] `tests/test_dx_media_pipeline_fixes.py:406` (`test_media007_docs_and_scaffold_readme_order` — trim README prose-grep assertions while preserving the `scaffold_app(...)` and `__all__` export checks on lines 420–426)
+- [x] `tests/test_dx_ops_api_fixes.py:413` (`test_api013_skill_matches_sometimes_unset_export`)
 
 ### D. Inconsistent External-Service Skips & Localhost Port Fallbacks
-- [ ] Standardize on `require_postgres()`, `require_redis()`, and add `require_s3()` / `require_mailpit()` helpers.
-- [ ] Remove hardcoded `127.0.0.1:55432` / `56379` fallback URLs that attempt local TCP connections and rely on `conftest.py`'s `is_connection_refused` hook to skip post-failure instead of skipping upfront via `require_postgres()` / `require_redis()` in:
+- [x] Standardize on `require_postgres()`, `require_redis()`, and add `require_s3()` / `require_mailpit()` helpers.
+- [x] Remove hardcoded `127.0.0.1:55432` / `56379` fallback URLs that attempt local TCP connections and rely on `conftest.py`'s `is_connection_refused` hook to skip post-failure instead of skipping upfront via `require_postgres()` / `require_redis()` in:
   - `test_phase3_auth.py`, `test_phase3_cache_rate_hash.py`, `test_phase3_regressions.py`, `test_phase3_session_and_validation.py`, `test_phase5a_queue.py`, `test_phase5a_regressions.py`, `test_fix_rate_redis.py`, `test_fix_realtime_broadcast.py`.
-- [ ] Replace silent fixture omission of Postgres in `test_dx_round5_data_query.py:36` with explicit skip or contract fixture.
+- [x] Replace silent fixture omission of Postgres in `test_dx_round5_data_query.py:36` with explicit skip or contract fixture.
 
 ### E. Excessive Private-Attribute Coupling (23 tests)
 - [ ] Review and decouple tests directly mutating private internals (`app._cache`, `app._redis`, `._real`, `._writer`, `_apply_lookup`, `_import_obstore`) where public APIs or fakes suffice.
 
 ### F. Coverage Blind Spots & Thinly Covered Branches
 - [ ] Expand edge-case and direct behavioral tests for:
-  - `karu.inertia.devtools` (untested edge cases such as `clear()`, `ssr_used`, IPv6 `[::1]:port` host stripping)
-  - `karu.auth.social` (token refresh/error branches across `oauth`, `_security`, `providers`)
-  - `karu.runner` & `karu.finish` (`KARU_TRACEBACK=1` / `--traceback`, `on_finish` error paths outside `UnitScope`)
-  - `karu.mail.auth_emails` (`template=` HTML rendering and `_extract_user_email` error paths)
-  - Thinly covered utility packages (`str`, `numeric`, `inspiring`, `once`, `lottery`, `number`, `urls`)
+  - [x] `karu.inertia.devtools` (untested edge cases such as `clear()`, `ssr_used`, IPv6 `[::1]:port` host stripping)
+  - [ ] `karu.auth.social` (token refresh/error branches across `oauth`, `_security`, `providers`)
+  - [x] `karu.runner` & `karu.finish` (`KARU_TRACEBACK=1` / `--traceback`, `on_finish` error paths outside `UnitScope`)
+  - [x] `karu.mail.auth_emails` (`template=` HTML rendering and `_extract_user_email` error paths)
+  - [ ] Thinly covered utility packages (`str`, `numeric`, `inspiring`, `once`, `lottery`, `number`, `urls`)
 
 ---
 

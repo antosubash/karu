@@ -14,6 +14,7 @@ from karu.reverb.backends import (
     is_internal_event,
     window_from,
 )
+from karu.reverb.commands import ReverbStartCommand
 from karu.reverb.connection import (
     DEFAULT_OUTBOX_SIZE,
     SLOW_CONSUMER_CLOSE,
@@ -45,6 +46,7 @@ __all__ = [
     "MessageHandler",
     "PresenceBackend",
     "Reverb",
+    "ReverbStartCommand",
     "authenticate_websocket",
     "generate_socket_id",
     "is_internal_event",

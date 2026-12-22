@@ -2,22 +2,103 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+import asyncio
+import contextlib
+import hashlib
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
 
+from karu._internal.errors import KaruError
 from karu._internal.protocols import Clock
+from karu.cache.store import LockTimeoutError
 from karu.date import now as date_now
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 from karu.schema.dump import load_schema_dump, parse_dump_migrations
 from karu.schema.runner import Schema
 
-__all__ = ["Migration", "MigrationStatus", "MigrationUp", "Migrator"]
+__all__ = [
+    "Migration",
+    "MigrationLockError",
+    "MigrationStatus",
+    "MigrationUp",
+    "Migrator",
+]
 
 type MigrationUp = Callable[[Schema], Awaitable[Any]]
+
+
+class MigrationLockError(KaruError):
+    """Raised when the migration concurrency lock cannot be acquired within lock_timeout."""
+
+
+def _advisory_lock_key(table: str) -> int:
+    digest = hashlib.sha256(f"karu:migrate:{table}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+@contextlib.asynccontextmanager
+async def _acquire_migration_lock(
+    db: DB,
+    table: str,
+    lock: Any,
+    *,
+    lock_timeout: float,
+    lock_ttl: float,
+) -> AsyncGenerator[None]:
+    if lock is not None:
+        lock_name = f"karu:migrate:{table}"
+        atomic_lock = (
+            lock.lock(lock_name, seconds=lock_ttl)
+            if callable(getattr(lock, "lock", None))
+            else lock
+        )
+        try:
+            await atomic_lock.block(lock_timeout)
+        except LockTimeoutError as exc:
+            raise MigrationLockError(
+                f"Could not acquire migration lock {lock_name!r} within {lock_timeout}s."
+            ) from exc
+        try:
+            yield
+        finally:
+            await atomic_lock.release()
+        return
+
+    if db.dialect.name == "postgresql":
+        key = _advisory_lock_key(table)
+        deadline = time.monotonic() + max(0.0, float(lock_timeout))
+        async with db.primary_engine.connect() as conn:
+            conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            while True:
+                result = await conn.execute(
+                    sa.text("SELECT pg_try_advisory_lock(:key)"), {"key": key}
+                )
+                if bool(result.scalar()):
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise MigrationLockError(
+                        f"Could not acquire Postgres advisory migration lock for {table!r} "
+                        f"within {lock_timeout}s."
+                    )
+                await asyncio.sleep(min(0.05, remaining))
+            try:
+                yield
+            finally:
+                try:
+                    await conn.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+                except BaseException:
+                    with contextlib.suppress(Exception):
+                        await conn.invalidate()
+                    raise
+        return
+
+    yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +131,7 @@ class Migrator:
         schema_dump: str | None = None,
         table: str = "migrations",
         clock: Clock | None = None,
+        lock: Any = None,
     ) -> None:
         self.db = db
         self.schema = Schema(db)
@@ -57,6 +139,7 @@ class Migrator:
         self.schema_dump = schema_dump
         self.table = validate_identifier(table)
         self._clock = clock
+        self._lock = lock
 
     def _now(self) -> Any:
         return self._clock.now() if self._clock is not None else date_now()
@@ -107,7 +190,7 @@ class Migrator:
                 )
         return out
 
-    async def run(self) -> list[str]:
+    async def _run_unlocked(self) -> list[str]:
         existing_tables = set(await self.schema.tables())
         user_tables = existing_tables - {self.table}
         await self.ensure_table()
@@ -137,6 +220,37 @@ class Migrator:
             ran.append(mig.name)
         return ran
 
-    async def fresh(self) -> list[str]:
-        await self.schema.drop_all_tables()
-        return await self.run()
+    async def run(
+        self,
+        *,
+        lock: Any = None,
+        lock_timeout: float = 30.0,
+        lock_ttl: float = 300.0,
+    ) -> list[str]:
+        effective_lock = self._lock if lock is None else lock
+        async with _acquire_migration_lock(
+            self.db,
+            self.table,
+            effective_lock,
+            lock_timeout=lock_timeout,
+            lock_ttl=lock_ttl,
+        ):
+            return await self._run_unlocked()
+
+    async def fresh(
+        self,
+        *,
+        lock: Any = None,
+        lock_timeout: float = 30.0,
+        lock_ttl: float = 300.0,
+    ) -> list[str]:
+        effective_lock = self._lock if lock is None else lock
+        async with _acquire_migration_lock(
+            self.db,
+            self.table,
+            effective_lock,
+            lock_timeout=lock_timeout,
+            lock_ttl=lock_ttl,
+        ):
+            await self.schema.drop_all_tables()
+            return await self._run_unlocked()

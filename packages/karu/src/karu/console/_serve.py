@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import math
 import signal
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 import uvicorn
@@ -22,7 +23,7 @@ def build_uvicorn_config(
     port: int,
     shutdown_timeout: float,
 ) -> uvicorn.Config:
-    """Build the Uvicorn Config used by ``ServeCommand``."""
+    """Build the Uvicorn Config used by ``ServeCommand`` and ``ReverbStartCommand``."""
     if not math.isfinite(shutdown_timeout):
         raise ValueError(f"shutdown_timeout must be finite, got {shutdown_timeout!r}")
     return uvicorn.Config(
@@ -44,6 +45,25 @@ class GracefulServer(uvicorn.Server):
     A supervisor-initiated graceful stop should be a clean exit 0, consistent with
     ``queue:work`` and ``schedule:work``.
     """
+
+    def __init__(
+        self,
+        config: uvicorn.Config,
+        *,
+        on_exit: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(config)
+        self.on_exit = on_exit
+
+    def handle_exit(self, sig: int, frame: Any) -> None:
+        if self.on_exit is not None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self.on_exit()
+            else:
+                loop.call_soon_threadsafe(self.on_exit)
+        super().handle_exit(sig, frame)
 
     @contextlib.contextmanager
     def capture_signals(self) -> Generator[None]:

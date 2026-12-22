@@ -214,7 +214,7 @@ class Console:
         if self._app is None:
             return await _run_command(command, ctx, isolated_code)
 
-        if cmd_name == "serve" or not enter_app:
+        if cmd_name == "serve" or getattr(command, "manages_lifespan", False) or not enter_app:
             async with enter_unit(self._app):
                 return await _run_command(command, ctx, isolated_code)
 

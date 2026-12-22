@@ -27,17 +27,17 @@ Baseline audit of the Karu repository as of `v0.0.2` (`c5d2b76`).
 
 ## 2. Shipped-Code Gaps & Bugs (Immediate Fixes)
 
-- [ ] **Wire `SERVER_WORKERS` and `SERVER_SHUTDOWN_TIMEOUT` in `ServeCommand`**
+- [x] **Wire `SERVER_WORKERS` and `SERVER_SHUTDOWN_TIMEOUT` in `ServeCommand`**
   - `packages/karu/src/karu/console/builtin.py` (`ServeCommand`) builds `uvicorn.Config(...)` without passing `workers=cfg.server.workers` or `timeout_graceful_shutdown=cfg.server.shutdown_timeout`, even though both are parsed in `ServerConfig` and `SERVER_WORKERS` is validated by `broadcast/_boot.py`.
-- [ ] **Bound `Worker.run()` graceful shutdown wait**
+- [x] **Bound `Worker.run()` graceful shutdown wait**
   - `packages/karu/src/karu/queue/worker.py` awaits `asyncio.gather(*in_flight)` unboundedly on shutdown. One hung job blocks worker exit indefinitely; add a configurable `shutdown_timeout` that cancels hung in-flight tasks and requeues/fails them cleanly.
-- [ ] **Fix stale documentation metadata**
+- [x] **Fix stale documentation metadata**
   - `packages/karu/src/karu/docs/documentation.md` still references `v0.1.0` in its title/intro/Scope table and says `"all 7 fakes"` on line 17 vs `"6 fakes"` on line 106.
   - `packages/karu/src/karu/docs/http-and-routing.md` (lines 25 and 221) and `packages/karu/src/karu/docs/validation-and-security.md` (line 155) still reference `v0.1.0`.
   - `README.md` still references `v0.0.1 initial release` (line 79) and `included in v0.1.0` (line 85) despite `v0.0.2`.
-- [ ] **Reconcile unwired optional extras in `packages/karu/pyproject.toml`**
+- [x] **Reconcile unwired optional extras in `packages/karu/pyproject.toml`**
   - `mysql`, `otel`, and `websockets` are declared as installable extras with 0 runtime imports in `packages/karu/src/karu/` (`karu.web` uses `starlette.websockets`, `karu.db` raises `DialectCapabilityError` for MySQL, and `Kernel` uses `NoOpTracer`). Document clearly or wire/remove as appropriate.
-- [ ] **Add `reverb:start` CLI command**
+- [x] **Add `reverb:start` CLI command**
   - `reverb` and `broadcast` ship, but there is no standalone `reverb:start` command yet (`docs/implementation-plan.md` specifies `reverb:start`).
 
 ---
@@ -48,18 +48,19 @@ Existing contracts: `db_core`, `db_query`, `db_schema`, `model`, `storage`, `rat
 
 Missing driver contract suites:
 
-- [ ] **`karu.cache` contract:** `Store` / `PruningStore` / `AtomicLock` behavior across `memory`, `file`, `database`, `redis`, and `failover`.
-- [ ] **`karu.session` contract:** `Store` read/write/destroy/expiry behavior across `cookie`, `memory`, `file`, `database`, and `redis`.
-- [ ] **`karu.queue` driver contract:** Full `Driver` push/pop/ack/release/retry/failer behavior across `memory`, `database`, and `redis` (currently only `contract_batch_repository` exists).
-- [ ] **`karu.mail` & `karu.auth` contracts:** `Transport` contract (`memory`, `log`, `smtp`) and `Users` / `Hasher` contract.
+- [x] **`karu.cache` contract:** `Store` / `PruningStore` / `AtomicLock` behavior across `memory`, `file`, `database`, `redis`, and `failover`.
+- [x] **`karu.session` contract:** `Store` read/write/destroy/expiry behavior across `cookie`, `memory`, `file`, `database`, and `redis`.
+- [x] **`karu.queue` driver contract:** Full `Driver` push/pop/ack/release/retry/failer behavior across `memory`, `database`, and `redis` (currently only `contract_batch_repository` exists).
+- [x] **`karu.mail` & `karu.hash` contracts:** `Transport` contract (`memory`, `log`) and `Hasher` contract (`argon2`, `bcrypt`).
+- [ ] **`karu.auth` `Users` contract & live `smtp` mail contract:** Reusable `Users` provider contract and live Mailpit/SMTP transport contract run.
 
 ---
 
 ## 4. Production & Ecosystem Gaps (Roadmap / Follow-Up Issues)
 
 - [ ] **OpenAPI 3.1 / Swagger / Scalar:** Route request/response schema introspection and OpenAPI document generation.
-- [ ] **Readiness vs Liveness Probes:** `/up` in `web/kernel.py` short-circuits to static `200 "ok"` before middleware/DB/lifespan state; add a readiness endpoint checking DB/Redis connectivity and returning `503` during graceful shutdown drain.
-- [ ] **Migration Concurrency Lock:** `Migrator.run()` lacks an advisory/cache lock to prevent concurrent deploys from racing migrations.
+- [x] **Readiness vs Liveness Probes:** `/up` in `web/kernel.py` short-circuits to static `200 "ok"` before middleware/DB/lifespan state; add a readiness endpoint checking DB/Redis connectivity and returning `503` during graceful shutdown drain.
+- [x] **Migration Concurrency Lock:** `Migrator.run()` lacks an advisory/cache lock to prevent concurrent deploys from racing migrations.
 - [ ] **Observability & OpenTelemetry:** Prometheus `/metrics` (HTTP latency, DB pool saturation, queue depth) and an actual OTel `TracerProvider` adapter + DB/queue/HTTP client span instrumentation.
 - [ ] **Fail-Closed `TRUSTED_PROXIES` Default:** `ServerConfig.trusted_proxies` defaults to `("*",)` (only logging a warning in `production`); consider failing closed or defaulting to `()`/`("127.0.0.1", "::1")`.
 

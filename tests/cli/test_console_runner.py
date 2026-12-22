@@ -277,3 +277,58 @@ async def test_db_seed_unknown_seeder_message_is_clean_and_lists_known() -> None
         assert 'ERROR "' not in out
         assert "Seeder 'nope' is not registered" in out
         assert "UserSeeder" in out
+
+
+async def test_console_formats_missing_extra_runtime_error_cleanly() -> None:
+    import pytest
+
+    class _MissingExtraCmd:
+        name = "demo:extra"
+        description = "Raise a missing optional extra RuntimeError."
+        usage = "demo:extra"
+
+        async def handle(self, c: ConsoleContext) -> int:
+            del c
+            raise RuntimeError(
+                'croniter is required for karu.schedule; install with `uv add "karu[schedule]"`.'
+            )
+
+    class _MissingExtraImportCmd:
+        name = "demo:import-extra"
+        description = "Raise a missing optional extra ImportError."
+        usage = "demo:import-extra"
+
+        async def handle(self, c: ConsoleContext) -> int:
+            del c
+            raise ImportError(
+                'aiosmtplib is required for SMTP mail; install with `uv add "karu[mail]"`.'
+            )
+
+    class _OtherRuntimeCmd:
+        name = "demo:boom"
+        description = "Raise an unrelated RuntimeError."
+        usage = "demo:boom"
+
+        async def handle(self, c: ConsoleContext) -> int:
+            del c
+            raise RuntimeError("real bug")
+
+    con, buf = _capture()
+    runner = Console(
+        commands=(_MissingExtraCmd(), _MissingExtraImportCmd(), _OtherRuntimeCmd()),
+        console=con,
+    )
+    assert await runner.arun(["demo:extra"], enter_app=False) == 1
+    out = buf.getvalue()
+    assert "ERROR" in out
+    assert "karu[schedule]" in out
+
+    buf.truncate(0)
+    buf.seek(0)
+    assert await runner.arun(["demo:import-extra"], enter_app=False) == 1
+    out2 = buf.getvalue()
+    assert "ERROR" in out2
+    assert "karu[mail]" in out2
+
+    with pytest.raises(RuntimeError, match="real bug"):
+        await runner.arun(["demo:boom"], enter_app=False)

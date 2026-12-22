@@ -6,6 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 from karu import _boot_runtime
 
+if TYPE_CHECKING:
+    from karu.migrate.migration import Migrator
+    from karu.seed.seeder import SeedRunner
+
 
 class ToolsAppMixin:
     """Lazy ``migrator()`` / ``seeder()`` factories for the CLI and tests."""
@@ -20,13 +24,13 @@ class ToolsAppMixin:
         @property
         def db(self) -> Any: ...
 
-    def migrator(self) -> Any:
+    def migrator(self) -> Migrator:
         from karu.migrate.migration import Migrator
 
         clock = _boot_runtime.AppClockProxy(self)
         return Migrator(self.db, self.migrations, schema_dump=self.options.schema_dump, clock=clock)
 
-    def seeder(self, *, mute_events: bool = False) -> Any:
+    def seeder(self, *, mute_events: bool = False) -> SeedRunner:
         from karu.seed.seeder import SeedRunner
 
         return SeedRunner(

@@ -174,7 +174,7 @@ async def connect_with_retry(engine: AsyncEngine, dialect_name: str) -> AsyncCon
                     await conn.invalidate(exc)
                 with contextlib.suppress(Exception):
                     await conn.close()
-            if not is_db_exc(exc):
+            if not _is_connect_exc(exc):
                 raise
             if attempt == 0 and is_connection_lost(exc):
                 continue
@@ -224,10 +224,11 @@ async def execute_standalone[T](
     """Execute fn on a standalone connection with lost-connection retry policy."""
     max_attempts = 2 if (idempotent or (not is_write and retry_safe)) else 1
     for attempt in range(max_attempts):
-        start, err, conn = time.perf_counter(), None, None
+        start, err, conn, connected = time.perf_counter(), None, None, False
         try:
             conn = await engine.connect()
             await ensure_fresh_connection(conn, dialect_name)
+            connected = True
             if is_write:
                 async with conn.begin():
                     return await fn(conn)
@@ -240,6 +241,8 @@ async def execute_standalone[T](
                     await conn.invalidate(exc)
             if attempt + 1 < max_attempts and lost:
                 continue
+            if not connected and _is_connect_exc(exc):
+                raise translate_db_error(exc, dialect_name) from exc
             raise_mapped(exc, only_db=True)
         finally:
             if conn is not None:
@@ -255,9 +258,11 @@ def coerce_sql(sql: str | RawExpr, params: Mapping[str, Any] | None) -> tuple[An
 
 
 def is_db_exc(exc: BaseException) -> bool:
-    return isinstance(
-        exc, (SQLAlchemyError, ConnectionResetError, BrokenPipeError, TimeoutError, OSError)
-    )
+    return isinstance(exc, (SQLAlchemyError, ConnectionResetError, BrokenPipeError))
+
+
+def _is_connect_exc(exc: BaseException) -> bool:
+    return isinstance(exc, (SQLAlchemyError, OSError, TimeoutError))
 
 
 async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:

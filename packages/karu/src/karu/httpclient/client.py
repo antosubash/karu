@@ -20,10 +20,11 @@ from karu.httpclient._helpers import (
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
 from karu.httpclient.response import HttpResponse
 
-__all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client"]
+__all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client", "JsonValue"]
 
 type BodyFormat = Literal["json", "form", "multipart"]
 type Attachment = tuple[str, tuple[str | None, bytes | str] | tuple[str | None, bytes | str, str]]
+type JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
 
 DEFAULT_RETRY_STATUSES: tuple[int, ...] = (429, 500, 502, 503, 504)
 
@@ -228,28 +229,28 @@ class Client:
     async def options(self, url: str, **kwargs: Any) -> HttpResponse:
         return await self.send("OPTIONS", url, **kwargs)
 
-    async def get_json(self, url: str, **kwargs: Any) -> Any:
+    async def get_json(self, url: str, **kwargs: Any) -> JsonValue:
         return (await self.get(url, **kwargs)).ensure_successful().json()
 
-    async def post_json(self, url: str, payload: Any = None, **kwargs: Any) -> Any:
+    async def post_json(self, url: str, payload: Any = None, **kwargs: Any) -> JsonValue:
         """POST (optionally ``payload`` as the JSON body) and return the parsed JSON reply."""
         if payload is not None:
             kwargs["json"] = payload
         return (await self.post(url, **kwargs)).ensure_successful().json()
 
-    async def put_json(self, url: str, payload: Any = None, **kwargs: Any) -> Any:
+    async def put_json(self, url: str, payload: Any = None, **kwargs: Any) -> JsonValue:
         """PUT (optionally ``payload`` as the JSON body) and return the parsed JSON reply."""
         if payload is not None:
             kwargs["json"] = payload
         return (await self.put(url, **kwargs)).ensure_successful().json()
 
-    async def patch_json(self, url: str, payload: Any = None, **kwargs: Any) -> Any:
+    async def patch_json(self, url: str, payload: Any = None, **kwargs: Any) -> JsonValue:
         """PATCH (optionally ``payload`` as the JSON body) and return the parsed JSON reply."""
         if payload is not None:
             kwargs["json"] = payload
         return (await self.patch(url, **kwargs)).ensure_successful().json()
 
-    async def delete_json(self, url: str, **kwargs: Any) -> Any:
+    async def delete_json(self, url: str, **kwargs: Any) -> JsonValue:
         resp = (await self.delete(url, **kwargs)).ensure_successful()
         if resp.status == 204 or not resp.body.strip():
             return None

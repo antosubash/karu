@@ -22,5 +22,7 @@ class ShareInertiaProps:
     """Share props every Inertia page receives (like Laravel's HandleInertiaRequests)."""
 
     async def handle(self, r: Request, next: Next) -> Response:
+        if auth_user() is None and r.app is not None and r.app.users is not None:
+            await r.app.session_guard.authenticate_request(r)
         inertia.share_request("auth", _auth_props)
         return await next(r)

@@ -313,3 +313,29 @@ def test_broadcast_message_round_trip() -> None:
     assert BroadcastMessage.from_payload(msg.to_payload()) == msg
     with pytest.raises(ValueError, match="Malformed"):
         BroadcastMessage.from_payload({"channels": "a"})
+
+
+async def test_broadcast_inside_refresh_database_delivers_without_unawaited_warning() -> None:
+    import gc
+    import warnings
+
+    from karu.broadcast import broadcast
+
+    app = _app()
+    async with TestClient(app) as client:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            async with client.refresh_database():
+                with client.fake_broadcast() as fake:
+                    await broadcast(CardMoved(3, 9))
+                    fake.assert_broadcast(CardMoved, on="private-board.3", times=1)
+
+                    # Nested rolled-back transaction discards cleanly without leaking a coroutine.
+                    with pytest.raises(ValueError, match="abort"):
+                        async with client.app.db.transaction():
+                            await broadcast(CardMoved(4, 10))
+                            raise ValueError("abort")
+                    fake.assert_not_broadcast(CardMoved, on="private-board.4")
+            gc.collect()
+        unawaited = [w for w in caught if "was never awaited" in str(w.message)]
+        assert not unawaited, f"Leaked unawaited coroutine warnings: {unawaited}"

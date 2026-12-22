@@ -86,31 +86,43 @@ def _wants_startup_hooks(command: Command, ctx: ConsoleContext) -> bool:
     return bool(flag(ctx)) if callable(flag) else bool(flag)
 
 
+def _is_missing_extra_error(exc: RuntimeError | ImportError) -> bool:
+    msg = str(exc)
+    lower = msg.lower()
+    return "karu[" in msg and ("install" in lower or "requires" in lower or "required" in lower)
+
+
 async def _run_command(
     command: Command,
     ctx: ConsoleContext,
     isolated_code: int | None,
 ) -> int:
-    if isolated_code is None:
-        return int(await command.handle(ctx))
-    cache = get_attr_without_masking(ctx.app, "cache") if ctx.app is not None else None
-    if cache is None:
-        ctx.error("--isolated requires a cache manager on the application.")
-        return 1
-    if isinstance(command, Isolation):
-        lock_name = command.isolation_lock_name(ctx)
-        ttl = command.isolation_expires_after()
-    else:
-        lock_name = f"console:{command.name}"
-        ttl = _DEFAULT_ISOLATION_TTL
-    lock = cache.lock(lock_name, seconds=ttl)
-    if not await lock.acquire():
-        ctx.warning(f"Command '{command.name}' is already running (lock '{lock_name}').")
-        return isolated_code
     try:
-        return int(await command.handle(ctx))
-    finally:
-        await lock.release()
+        if isolated_code is None:
+            return int(await command.handle(ctx))
+        cache = get_attr_without_masking(ctx.app, "cache") if ctx.app is not None else None
+        if cache is None:
+            ctx.error("--isolated requires a cache manager on the application.")
+            return 1
+        if isinstance(command, Isolation):
+            lock_name = command.isolation_lock_name(ctx)
+            ttl = command.isolation_expires_after()
+        else:
+            lock_name = f"console:{command.name}"
+            ttl = _DEFAULT_ISOLATION_TTL
+        lock = cache.lock(lock_name, seconds=ttl)
+        if not await lock.acquire():
+            ctx.warning(f"Command '{command.name}' is already running (lock '{lock_name}').")
+            return isolated_code
+        try:
+            return int(await command.handle(ctx))
+        finally:
+            await lock.release()
+    except (RuntimeError, ImportError) as exc:
+        if _is_missing_extra_error(exc):
+            ctx.error(str(exc))
+            return 1
+        raise
 
 
 class Console:

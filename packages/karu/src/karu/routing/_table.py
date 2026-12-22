@@ -88,9 +88,9 @@ def build_route_table(
 
 
 def format_route_list_items(
-    entries: Sequence[Any], health_path: str | None
+    entries: Sequence[Any], health_path: str | None, ready_path: str | None = None
 ) -> list[tuple[str, str, str, str, str, int, int, int, list[str]]]:
-    """Convert route entries and optional health route into route:list tuples."""
+    """Convert route entries and optional health/readiness routes into route:list tuples."""
     items: list[tuple[str, str, str, str, str, int, int, int, list[str]]] = [
         (
             "|".join("WS" if m == WEBSOCKET_METHOD else m for m in e.methods),
@@ -107,4 +107,6 @@ def format_route_list_items(
     ]
     if health_path:
         items.append(("GET|HEAD", health_path, "health", "-", "bare", 0, 0, 0, []))
+    if ready_path:
+        items.append(("GET|HEAD", ready_path, "ready", "-", "bare", 0, 0, 0, []))
     return items

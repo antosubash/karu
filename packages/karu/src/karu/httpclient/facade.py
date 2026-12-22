@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from karu.httpclient.client import DEFAULT_RETRY_STATUSES, Client
+from karu.httpclient.client import DEFAULT_RETRY_STATUSES, Client, JsonValue
 from karu.httpclient.response import HttpResponse
 
 __all__ = [
@@ -161,23 +161,23 @@ async def options(url: str, **kwargs: Any) -> HttpResponse:
     return await send("OPTIONS", url, **kwargs)
 
 
-async def get_json(url: str, **kwargs: Any) -> Any:
+async def get_json(url: str, **kwargs: Any) -> JsonValue:
     return (await get(url, **kwargs)).ensure_successful().json()
 
 
-async def post_json(url: str, **kwargs: Any) -> Any:
+async def post_json(url: str, **kwargs: Any) -> JsonValue:
     return (await post(url, **kwargs)).ensure_successful().json()
 
 
-async def put_json(url: str, **kwargs: Any) -> Any:
+async def put_json(url: str, **kwargs: Any) -> JsonValue:
     return (await put(url, **kwargs)).ensure_successful().json()
 
 
-async def patch_json(url: str, **kwargs: Any) -> Any:
+async def patch_json(url: str, **kwargs: Any) -> JsonValue:
     return (await patch(url, **kwargs)).ensure_successful().json()
 
 
-async def delete_json(url: str, **kwargs: Any) -> Any:
+async def delete_json(url: str, **kwargs: Any) -> JsonValue:
     async with Client() as client:
         return await client.delete_json(url, **kwargs)
 

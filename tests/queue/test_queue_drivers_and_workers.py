@@ -815,8 +815,11 @@ async def test_cli_commands_and_make_job(tmp_path: Path) -> None:
     # make:job validation & generation
     bad_ctx, _ = _make_ctx(app, ("../EvilJob", "--dir", str(tmp_path)))
     assert await MakeJobCommand().handle(bad_ctx) == 1
-    ok_ctx, _ = _make_ctx(app, ("SendWelcomeEmail", "--dir", str(tmp_path)))
+    ok_ctx, ok_buf = _make_ctx(app, ("SendWelcomeEmail", "--dir", str(tmp_path)))
     assert await MakeJobCommand().handle(ok_ctx) == 0
+    out = ok_buf.getvalue()
+    assert "Created " in out
+    assert "Options(jobs=(SendWelcomeEmail,))" in out
     generated = tmp_path / "send_welcome_email.py"
     assert generated.is_file()
     content = generated.read_text(encoding="utf-8")

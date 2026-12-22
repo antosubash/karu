@@ -13,9 +13,10 @@ from karu.config.env import parse_duration
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
-from karu.queue._make_job import scaffold_job_file
+from karu.queue._make_job import camel_to_snake, scaffold_job_file
 from karu.queue.contracts import Failer, QueueError, Sizer
 from karu.queue.worker import Worker
+from karu.scaffold._make_base import display_path
 
 __all__ = [
     "MakeJobCommand",
@@ -295,5 +296,9 @@ class MakeJobCommand:
         except (ValueError, FileExistsError) as exc:
             c.error(str(exc))
             return 1
-        c.info(f"Created job {path}")
+        c.info(f"Created {display_path(path, c)}")
+        c.info(
+            f"Register it: Options(jobs=({pos[0]},)) "
+            f"(from app.jobs.{camel_to_snake(pos[0])} import {pos[0]})"
+        )
         return 0

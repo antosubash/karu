@@ -182,3 +182,55 @@ async def test_status_assertions_include_karu_reason() -> None:
             res.assert_ok()
         with pytest.raises(AssertionError, match="X-Karu-Reason: csrf-"):
             res.assert_redirect(status=302)
+
+
+async def test_client_and_precognition_put_patch_delete_json_helpers() -> None:
+    from karu.validation import HandlePrecognition
+    from karu.web import json as json_resp
+
+    async def echo(r: Request) -> Response:
+        raw = await r.body()
+        body = await r.json() if raw else None
+        return json_resp(
+            {"method": r.method, "body": body, "precog": r.headers.get("precognition")}
+        )
+
+    def routes(r: Router) -> None:
+        r.put("/items/1", echo).middleware(HandlePrecognition()).precognitive()
+        r.patch("/items/1", echo).middleware(HandlePrecognition()).precognitive()
+        r.delete("/items/1", echo).middleware(HandlePrecognition()).precognitive()
+
+    async with TestClient(Options(routes=Routes(web=routes))) as client:
+        (await client.put_json("/items/1", {"name": "a"})).assert_ok().assert_json(
+            {"method": "PUT", "body": {"name": "a"}, "precog": None}
+        )
+        (await client.patch_json("/items/1", {"name": "b"})).assert_ok().assert_json(
+            {"method": "PATCH", "body": {"name": "b"}, "precog": None}
+        )
+        (await client.delete_json("/items/1")).assert_ok().assert_json(
+            {"method": "DELETE", "body": None, "precog": None}
+        )
+        (await client.delete_json("/items/1", {"force": True})).assert_ok().assert_json(
+            {"method": "DELETE", "body": {"force": True}, "precog": None}
+        )
+
+        precog = client.with_precognition("name")
+        (await precog.put_json("/items/1", {"name": "a"})).assert_ok().assert_json(
+            {"method": "PUT", "body": {"name": "a"}, "precog": "true"}
+        )
+        (await precog.patch_json("/items/1", {"name": "b"})).assert_ok().assert_json(
+            {"method": "PATCH", "body": {"name": "b"}, "precog": "true"}
+        )
+        (await precog.delete_json("/items/1")).assert_ok().assert_json(
+            {"method": "DELETE", "body": None, "precog": "true"}
+        )
+
+
+def test_app_migrator_and_seeder_have_concrete_return_types() -> None:
+    from karu import App
+    from karu.migrate.migration import Migrator
+    from karu.seed.seeder import SeedRunner
+
+    assert App.migrator.__annotations__["return"] == "Migrator"
+    assert App.seeder.__annotations__["return"] == "SeedRunner"
+    assert Migrator is not None and SeedRunner is not None

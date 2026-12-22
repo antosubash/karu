@@ -24,13 +24,16 @@ __all__ = [
 ]
 
 JSON_UNSET: Any = object()
+_BODY_KEYS = ("json", "content", "data")
 
 
-def build_post_json_kwargs(data: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Normalize positional ``data`` or ``json=`` kwargs for ``TestClient.post_json``."""
+def build_post_json_kwargs(
+    data: Any, kwargs: dict[str, Any], *, default_empty_object: bool = True
+) -> dict[str, Any]:
+    """Normalize positional ``data`` or ``json=`` kwargs for ``TestClient.*_json``."""
     out = dict(kwargs)
     if data is not JSON_UNSET:
-        if any(k in out for k in ("json", "content", "data")):
+        if any(k in out for k in _BODY_KEYS):
             raise TypeError(
                 "Pass either positional data or json=/content=/data= keyword argument, not both."
             )
@@ -44,7 +47,7 @@ def build_post_json_kwargs(data: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
         else:
             out["json"] = data
         return out
-    if not any(k in out for k in ("json", "content", "data")):
+    if default_empty_object and not any(k in out for k in _BODY_KEYS):
         out["json"] = {}
     return out
 
@@ -155,8 +158,22 @@ class PrecognitionClient:
     async def put(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PUT", url, **kwargs)
 
+    async def put_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """PUT JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
+        return await self.put(url, **build_post_json_kwargs(data, kwargs))
+
     async def patch(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("PATCH", url, **kwargs)
 
+    async def patch_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """PATCH JSON with Precognition headers (same ``data``/``json=`` rules as TestClient)."""
+        return await self.patch(url, **build_post_json_kwargs(data, kwargs))
+
     async def delete(self, url: str, **kwargs: Any) -> TestResponse:
         return await self.request("DELETE", url, **kwargs)
+
+    async def delete_json(self, url: str, data: Any = JSON_UNSET, **kwargs: Any) -> TestResponse:
+        """DELETE JSON with Precognition headers."""
+        return await self.delete(
+            url, **build_post_json_kwargs(data, kwargs, default_empty_object=False)
+        )

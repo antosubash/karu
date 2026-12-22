@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from karu._internal.errors import HttpError
 from karu._internal.scope import current_unit
+from karu.auth.via import apply_pending_auth_cookies
 from karu.cookie import Cookie
 from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
@@ -230,4 +231,4 @@ class StartSession:
         odds, out_of = self._lottery
         if odds > 0 and out_of > 0 and secrets.randbelow(out_of) < odds:
             await store.gc()
-        return resp.with_cookie(cookie).with_cookie(xsrf_cookie)
+        return apply_pending_auth_cookies(resp).with_cookie(cookie).with_cookie(xsrf_cookie)

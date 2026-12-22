@@ -134,12 +134,13 @@ contents = await data.attachment.read()
 
 | Kind | MIME types |
 | --- | --- |
-| Images | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/heic`, `image/heif` |
+| Images | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/heic`, `image/heif`, `image/svg+xml` |
+| Markup | `text/html`, `application/xml` |
 | Documents | `application/pdf`, `application/zip`, docx/xlsx/pptx (`application/vnd.openxmlformats-officedocument.*`), OpenDocument (`application/vnd.oasis.opendocument.*`), `application/gzip` |
 | Audio / video | `video/mp4`, `video/quicktime`, `video/webm`, `video/x-matroska`, `video/x-msvideo`, `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac` |
-| Text (only when a `text/*` type is allowed) | `text/plain` (UTF-8, no NUL bytes), refined by extension to `text/csv`, `text/tab-separated-values`, `text/markdown` |
+| Text (only when a `text/*` type is allowed) | `text/plain` (UTF-8, no NUL bytes), refined by extension to `text/csv`, `text/tab-separated-values`, `text/markdown`, `text/html`, `image/svg+xml`, `application/xml`, `text/javascript` |
 
-Text has no magic bytes, so allowing `"text/plain"` accepts any text upload (including `.csv` / `.md`); allow `"text/csv"` alone to require a `.csv` name too. Other formats are rejected when `mimes=` is set — validate them with `extensions=` only, or a `Custom` rule.
+`mimes=` uses exact MIME matching: allowing `"text/plain"` accepts plain text only, not `.csv`/`.md`/`.html`/`.svg`/`.js` or HTML/SVG/XML payloads disguised with a `.txt` extension. List every text type you want to allow (e.g. `mimes=("text/plain", "text/csv")`). Other formats are rejected when `mimes=` is set — validate them with `extensions=` only, or a `Custom` rule.
 
 ## Sessions & CSRF (`karu.session`)
 

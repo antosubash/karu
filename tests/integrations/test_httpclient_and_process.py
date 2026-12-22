@@ -259,6 +259,16 @@ async def test_client_streaming_response() -> None:
     assert collected == [b"hello ", b"stream", b"!"]
 
 
+def test_httpclient_json_helpers_return_json_value_not_any() -> None:
+    from karu.httpclient import JsonValue
+    from karu.httpclient import facade as http_facade
+
+    assert JsonValue is not None
+    for name in ("get_json", "post_json", "put_json", "patch_json", "delete_json"):
+        assert getattr(Client, name).__annotations__["return"] == "JsonValue"
+        assert getattr(http_facade, name).__annotations__["return"] == "JsonValue"
+
+
 async def test_http_fake_assertions_stray_prevention_and_contextvar_cleanup() -> None:
     assert current_http_fake() is None
 

@@ -110,7 +110,9 @@ class NoOpTracer:
 class TransactionScopeProtocol(Protocol):
     """Seam allowing after_commit() and background() without importing karu.db."""
 
-    def after_commit(self, fn: Callable[[], Awaitable[Any] | Any]) -> None: ...
+    def after_commit(
+        self, fn: Callable[[], Awaitable[Any] | Any]
+    ) -> Awaitable[Any] | Any | None: ...
 
 
 @runtime_checkable

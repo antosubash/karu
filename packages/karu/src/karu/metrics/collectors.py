@@ -106,8 +106,6 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
     manager = getattr(app, "_queue", None)
     if manager is None:
         return
-    from karu.queue.contracts import Sizer
-
     with contextlib.suppress(Exception):
         drv = manager.use()
         mem_queues = getattr(drv, "_queues", None)
@@ -115,11 +113,14 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
             for qname in mem_queues:
                 if isinstance(qname, str) and qname:
                     builtin.known_queues.add(qname)
-        if not isinstance(drv, Sizer):
+        pending_fn = getattr(drv, "pending_count", None)
+        size_fn = getattr(drv, "size", None)
+        depth_fn = pending_fn if callable(pending_fn) else size_fn if callable(size_fn) else None
+        if depth_fn is None:
             return
         for qname in tuple(sorted(builtin.known_queues)):
             with contextlib.suppress(Exception):
-                depth = await manager.pending_count(qname)
+                depth = await depth_fn(qname)
                 builtin.queue_depth.set(float(depth), queue=qname)
 
 
@@ -234,10 +235,8 @@ def mount_metrics_route(router: Router, config: MetricsConfig) -> None:
     async def _serve_metrics(r: Request) -> Response:
         if expected_token is not None:
             token = r.bearer_token()
-            if (
-                not expected_token
-                or token is None
-                or not hmac.compare_digest(token.encode("utf-8"), expected_token.encode("utf-8"))
+            if token is None or not hmac.compare_digest(
+                token.encode("utf-8"), expected_token.encode("utf-8")
             ):
                 return text("Unauthorized", status=401).with_header("WWW-Authenticate", "Bearer")
         registry: MetricsRegistry | None = getattr(r.app, "metrics", None)

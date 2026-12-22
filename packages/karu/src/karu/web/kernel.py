@@ -9,6 +9,7 @@ from typing import Any
 
 from karu._internal.errors import (
     ClientDisconnectedError,
+    HttpError,
     MethodNotAllowedError,
     NotFoundError,
     RequestTimeoutError,
@@ -256,8 +257,10 @@ class Kernel:
                 async with tracer.start_span(
                     "http.request", {"http.request.method": req.method}
                 ) as span:
+                    recorded_error = False
 
                     async def _dispatch_inner(inner_req: Request) -> Response:
+                        nonlocal recorded_error
                         try:
                             return await self._dispatch_route(inner_req)
                         except ClientDisconnectedError:
@@ -265,7 +268,9 @@ class Kernel:
                         except PrecognitionShortCircuit as signal:
                             return signal.response
                         except Exception as exc:
-                            span.record_exception(exc)
+                            if not isinstance(exc, HttpError) or exc.status_code >= 500:
+                                span.record_exception(exc)
+                                recorded_error = True
                             return await handle_error(
                                 inner_req, exc, debug=debug, errors_cfg=self._errors
                             )
@@ -280,7 +285,9 @@ class Kernel:
                     except PrecognitionShortCircuit as signal:
                         resp = ensure_security_headers(signal.response)
                     except Exception as exc:
-                        span.record_exception(exc)
+                        if not isinstance(exc, HttpError) or exc.status_code >= 500:
+                            span.record_exception(exc)
+                            recorded_error = True
                         resp = ensure_security_headers(
                             await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
                         )
@@ -302,7 +309,7 @@ class Kernel:
                     duration_ms = duration_s * 1000.0
                     span.set_attribute("http.route", req.route_pattern or "unmatched")
                     span.set_attribute("http.response.status_code", status)
-                    if status >= 500:
+                    if status >= 500 and not recorded_error:
                         set_error = getattr(span, "set_error", None)
                         if callable(set_error):
                             set_error(f"HTTP {status}")

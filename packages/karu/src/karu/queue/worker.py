@@ -109,15 +109,15 @@ async def _execute_envelope_in_unit(
     except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
         if span is not None:
             span.record_exception(exc)
-        try:
-            await handle_deserialize_error(
-                manager, envelope, exc, driver=driver, receipt_id=receipt_id,
-                connection=connection, rethrow=rethrow, tracker=state,
-            )  # fmt: skip
-        finally:
-            _record_queue_outcome(manager, envelope, "failed")
-            if on_outcome is not None:
-                on_outcome("failed")
+        await handle_deserialize_error(
+            manager, envelope, exc, driver=driver, receipt_id=receipt_id,
+            connection=connection, rethrow=False, tracker=state,
+        )  # fmt: skip
+        _record_queue_outcome(manager, envelope, "failed")
+        if on_outcome is not None:
+            on_outcome("failed")
+        if rethrow:
+            raise
         return None
 
     if await settle_cancelled_batch(manager, envelope, driver, receipt_id, connection, state):

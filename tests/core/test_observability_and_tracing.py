@@ -498,6 +498,10 @@ def test_metrics_number_precision_and_registry_validation_boundaries() -> None:
     hist.observe(123456.78)
     assert "precise_hist_sum 123456.78\n" in reg.render()
 
+    with pytest.raises(ValueError, match="Invalid Prometheus metric name"):
+        reg.counter("bad\n", "x")
+    with pytest.raises(ValueError, match="Invalid Prometheus label name"):
+        reg.counter("bad_lbl_nl", "x", label_names=("lbl\n",))
     with pytest.raises(ValueError, match="Invalid Prometheus label name"):
         reg.counter("bad_lbl", "x", label_names=("__reserved",))
     with pytest.raises(ValueError, match="reserved"):
@@ -605,10 +609,13 @@ async def test_queue_bulk_preserves_atomicity_with_tracing_and_sync_failure_metr
                 app.queue, bad_env, driver=None, receipt_id=None, connection="sync", rethrow=True
             )
 
+        with pytest.raises(RuntimeError, match="sync boom"):
+            await app.queue.bulk([_FailSyncJob(), _BulkJob(99)], connection="sync")
+
         assert app.metrics is not None
         rendered = app.metrics.render()
-        assert 'karu_queue_jobs_total{queue="default",status="dispatched"} 4' in rendered
-        assert 'karu_queue_jobs_total{queue="default",status="failed"} 2' in rendered
+        assert 'karu_queue_jobs_total{queue="default",status="dispatched"} 5' in rendered
+        assert 'karu_queue_jobs_total{queue="default",status="failed"} 3' in rendered
 
 
 def test_otel_config_boundaries_repr_redaction_and_startup_no_leak(
@@ -696,10 +703,75 @@ async def test_otel_span_error_status_no_duplicate_exc_and_single_flush() -> Non
         async def fail500(_req: Request) -> Response:
             return text("err", status=500)
 
+        async def boom500(_req: Request) -> Response:
+            raise ValueError("exact failure reason")
+
         r.get("/fail500", fail500)
+        r.get("/boom500", boom500)
 
     app = App(Options(env=_test_env(), routes=Routes(web=web_routes), tracer=tracer))
     async with TestClient(app) as client:
+        statuses.clear()
+        assert (await client.get("/missing")).status_code == 404
+        assert statuses == []
+
+        assert (await client.get("/boom500")).status_code == 500
+        assert statuses == [("ERROR", "exact failure reason")]
+
+        statuses.clear()
         assert (await client.get("/fail500")).status_code == 500
+        assert statuses == [("ERROR", "HTTP 500")]
     assert flushes == 1
-    assert any("HTTP 500" in desc for _, desc in statuses)
+
+
+async def test_worker_deserialize_driver_crash_counts_failure_once() -> None:
+    from karu.queue.contracts import JobEnvelope
+    from karu.queue.worker import Worker
+
+    bad_env = JobEnvelope(
+        id="crash-1",
+        job_name="missing.Job",
+        payload={},
+        queue="default",
+        attempts=1,
+        max_tries=1,
+        timeout=30.0,
+        backoff=(0.0,),
+        created_at=0.0,
+    )
+
+    class _CrashingFailDriver:
+        def __init__(self) -> None:
+            self._served = False
+
+        async def push(self, envelope: Any) -> None:
+            pass
+
+        async def pop(self, queue: str, timeout: float = 0.0) -> Any:
+            if self._served:
+                return None
+            self._served = True
+            return ("rcpt-1", bad_env)
+
+        async def ack(self, receipt_id: str) -> None:
+            pass
+
+        async def release(self, receipt_id: str, envelope: Any, delay: float = 0.0) -> None:
+            pass
+
+        async def fail(self, receipt_id: str, envelope: Any, exc: BaseException) -> None:
+            raise RuntimeError("driver fail crash")
+
+    app = App(
+        Options(
+            env=_test_env(),
+            metrics=MetricsConfig(),
+            queue_connections={"crash": _CrashingFailDriver()},
+        )
+    )
+    async with app:
+        worker = Worker(app.queue, connection="crash", queues=("default",), once=True)
+        await worker.run()
+        assert app.metrics is not None
+        rendered = app.metrics.render()
+        assert 'karu_queue_jobs_total{queue="default",status="failed"} 1' in rendered

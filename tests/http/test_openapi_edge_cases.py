@@ -380,3 +380,63 @@ async def test_colliding_recursive_models_do_not_duplicate_on_reuse() -> None:
         assert "Node_3" not in schemas
     finally:
         await app.close()
+
+
+async def test_optional_path_param_nullable_annotation_and_mutually_recursive_reuse() -> None:
+    async def show_posts(r: Request, page: int | None = None) -> Response:
+        del r, page
+        return text("ok")
+
+    def _make_pair_a() -> type[BaseModel]:
+        class Node(BaseModel):
+            a: str
+            edge: Edge | None = None
+
+        class Edge(BaseModel):
+            weight: int
+            target: Node | None = None
+
+        ns = {"Node": Node, "Edge": Edge}
+        Node.model_rebuild(_types_namespace=ns)
+        Edge.model_rebuild(_types_namespace=ns)
+        return Node
+
+    def _make_pair_b() -> type[BaseModel]:
+        class Node(BaseModel):
+            b: float
+            edge: Edge | None = None
+
+        class Edge(BaseModel):
+            label: str
+            target: Node | None = None
+
+        ns = {"Node": Node, "Edge": Edge}
+        Node.model_rebuild(_types_namespace=ns)
+        Edge.model_rebuild(_types_namespace=ns)
+        return Node
+
+    node_a: Any = _make_pair_a()
+    node_b: Any = _make_pair_b()
+
+    def _api(router: Router) -> None:
+        router.get("/posts/{page?}", show_posts)
+        router.get("/pair-a", _ok).openapi(response=node_a)
+        router.get("/pair-b1", _ok).openapi(response=node_b)
+        list_b = list[node_b]
+        router.get("/pair-b2", _ok).openapi(response=Annotated[list_b, Field(min_length=1)])
+
+    app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig()))
+    try:
+        spec = generate_openapi(app)
+        page_param = spec["paths"]["/api/posts/{page}"]["get"]["parameters"][0]
+        assert page_param["schema"] == {"type": "integer"}
+
+        schemas = spec["components"]["schemas"]
+        assert "Node" in schemas
+        assert "Edge" in schemas
+        assert "Node_2" in schemas
+        assert "Edge_2" in schemas
+        assert "Node_3" not in schemas
+        assert "Edge_3" not in schemas
+    finally:
+        await app.close()

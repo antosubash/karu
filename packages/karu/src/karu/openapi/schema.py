@@ -170,6 +170,10 @@ def path_param_schema(
         return dict(_PATH_TYPE_SCHEMAS[param_type])
     if handler_annotations and param_name in handler_annotations:
         ann = _unwrap_annotation(handler_annotations[param_name])
+        if get_origin(ann) in (Union, types.UnionType):
+            non_none = [arg for arg in get_args(ann) if arg is not type(None)]
+            if len(non_none) == 1:
+                ann = _unwrap_annotation(non_none[0])
         if ann is int:
             return {"type": "integer"}
         if ann is float or ann is Decimal:
@@ -230,6 +234,27 @@ class SchemaRegistry:
                 return candidate
             idx += 1
 
+    def _match_existing_group(
+        self,
+        pending: list[tuple[str, dict[str, Any]]],
+    ) -> dict[str, str] | None:
+        """Check whether all defs in a batch match an existing suffix group in self._schemas."""
+        suffixes: set[str] = {""}
+        for def_name, _ in pending:
+            prefix = f"{def_name}_"
+            for existing_name in self._schemas:
+                if existing_name.startswith(prefix) and existing_name[len(prefix) :].isdigit():
+                    suffixes.add(existing_name[len(def_name) :])
+        for suffix in sorted(suffixes):
+            mapping = {def_name: f"{def_name}{suffix}" for def_name, _ in pending}
+            if all(
+                mapping[def_name] in self._schemas
+                and self._schemas[mapping[def_name]] == _rewrite_refs(def_schema, mapping)
+                for def_name, def_schema in pending
+            ):
+                return mapping
+        return None
+
     def _hoist_defs(self, raw_schema: dict[str, Any]) -> dict[str, Any]:
         defs = raw_schema.pop("$defs", None)
         renames: dict[str, str] = {}
@@ -239,6 +264,10 @@ class SchemaRegistry:
                 for def_name in sorted(defs)
                 if isinstance((def_schema := defs[def_name]), dict)
             ]
+            matched_group = self._match_existing_group(pending)
+            if matched_group is not None:
+                renames = {k: v for k, v in matched_group.items() if k != v}
+                return _rewrite_refs(raw_schema, renames)
             local_names: dict[str, str] = {name: name for name, _ in pending}
             resolved_schemas: dict[str, dict[str, Any]] = {}
             for _ in range(len(pending) + 1):

@@ -1,0 +1,73 @@
+"""Round-5 DX regressions: after-commit callbacks must not hold the committed connection."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from karu._internal.json import SecretStr
+from karu.config import DatabaseConfig
+from karu.db import DB, open_db
+from karu.schema import Schema
+from karu.testing.services import require_postgres
+
+
+async def _make_counter_table(db: DB) -> None:
+    await Schema(db).create("r5_tx_items", lambda t: (t.id(), t.string("name", 40)))
+
+
+async def _concurrent_after_commit_queries(db: DB, workers: int) -> list[int]:
+    seen: list[int] = []
+
+    async def one(i: int) -> None:
+        async with db.transaction() as tx:
+            await db.table("r5_tx_items").insert({"name": f"n{i}"})
+
+            async def after() -> None:
+                # Needs a connection: must not wait on the one held by the committed tx.
+                seen.append(int(await db.table("r5_tx_items").count()))
+
+            tx.after_commit(after)
+
+    await asyncio.wait_for(asyncio.gather(*(one(i) for i in range(workers))), timeout=10)
+    return seen
+
+
+async def test_after_commit_callback_can_query_with_single_connection_pool() -> None:
+    # In-memory SQLite uses a pool of exactly one connection, so a callback that runs while the
+    # committed connection is still checked out waits for the pool timeout (deadlock).
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await _make_counter_table(db)
+        seen = await _concurrent_after_commit_queries(db, workers=4)
+        assert sorted(seen)[-1] == 4
+        assert len(seen) == 4
+    finally:
+        await db.close()
+
+
+async def test_after_commit_observer_and_callback_run_after_connection_release() -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await _make_counter_table(db)
+        pool: Any = db.primary_engine.pool
+        checked_out: list[int] = []
+        async with db.transaction() as tx:
+            await db.table("r5_tx_items").insert({"name": "x"})
+            tx.after_commit(lambda: checked_out.append(pool.checkedout()))
+        assert checked_out == [0]
+    finally:
+        await db.close()
+
+
+async def test_after_commit_concurrency_above_pool_size_postgres() -> None:
+    pg_url = require_postgres()
+    db = open_db(DatabaseConfig(url=SecretStr(pg_url), pool_size=2, max_overflow=0))
+    try:
+        await Schema(db).drop_if_exists("r5_tx_items")
+        await _make_counter_table(db)
+        seen = await _concurrent_after_commit_queries(db, workers=8)
+        assert len(seen) == 8
+    finally:
+        await Schema(db).drop_if_exists("r5_tx_items")
+        await db.close()

@@ -73,5 +73,5 @@ extra-paths = ["packages/karu/src", "starter"]
 
 [tool.ty.src]
 # The bundled app template is its own project (its `app` package would resolve to starter/app
-# here); tests/test_dx_round5_cli_new.py type-checks generated apps standalone instead.
+# here); tests/cli/test_scaffold_new.py type-checks generated apps standalone instead.
 exclude = ["packages/karu/src/karu/_starter_template"]

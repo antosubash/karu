@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -10,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from karu._internal.errors import StartupError
 from karu._internal.hostpattern import match_host
 from karu._internal.routepattern import (
+    PARAM_TYPE_PATTERNS,
     WEBSOCKET_METHOD,
     CompiledPattern,
     Segment,
@@ -21,6 +21,7 @@ from karu._internal.routepattern import (
     specificity_key,
 )
 from karu.routing._table import RouteTableEntry, build_route_table
+from karu.routing.group import _to_constraint_fn
 from karu.urls.generator import Generator, ResolvedRoute
 from karu.web.body import Limits
 from karu.web.form import extract_hostname
@@ -62,18 +63,6 @@ class CompiledRoute:
     param_types: Mapping[str, str] = field(default_factory=dict)
 
 
-_PARAM_TYPE_PATTERNS: dict[str, re.Pattern[str]] = {
-    "int": re.compile(r"^\d+$"),
-    "float": re.compile(r"^-?\d+(?:\.\d+)?$"),
-    "bool": re.compile(r"^(?:true|false|1|0)$", re.IGNORECASE),
-    "uuid": re.compile(
-        r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-    ),
-    "alpha": re.compile(r"^[A-Za-z]+$"),
-    "slug": re.compile(r"^[A-Za-z0-9_-]+$"),
-}
-
-
 @dataclass(frozen=True, slots=True)
 class MatchResult:
     """Outcome of matching a request (method, path, host) against CompiledRouter."""
@@ -103,9 +92,8 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
     for seg in pattern.segments:
         if seg.param_type:
             param_types[seg.value] = seg.param_type
-            if seg.value not in constraints and seg.param_type in _PARAM_TYPE_PATTERNS:
-                regex = _PARAM_TYPE_PATTERNS[seg.param_type]
-                constraints[seg.value] = lambda val, _re=regex: _re.fullmatch(val) is not None
+            if seg.value not in constraints and seg.param_type in PARAM_TYPE_PATTERNS:
+                constraints[seg.value] = _to_constraint_fn(PARAM_TYPE_PATTERNS[seg.param_type])
     param_types.update(route.route_param_types)
     compiled = CompiledRoute(
         methods=methods,

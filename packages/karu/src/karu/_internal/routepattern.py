@@ -12,7 +12,27 @@ type SegmentKind = Literal["static", "param", "optional_param", "wildcard"]
 
 WEBSOCKET_METHOD = "WEBSOCKET"
 _PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_VALID_PARAM_TYPES = frozenset({"int", "float", "str", "uuid", "bool", "alpha", "slug"})
+PARAM_TYPE_PATTERNS: Mapping[str, re.Pattern[str]] = {
+    "int": re.compile(r"^\d+$"),
+    "float": re.compile(r"^-?\d+(?:\.\d+)?$"),
+    "bool": re.compile(r"^(?:true|false|1|0)$", re.IGNORECASE),
+    "uuid": re.compile(
+        r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    ),
+    "alpha": re.compile(r"^[A-Za-z]+$"),
+    "slug": re.compile(r"^[A-Za-z0-9_-]+$"),
+}
+VALID_PARAM_TYPES = frozenset((*PARAM_TYPE_PATTERNS, "str"))
+
+
+def _parse_param_token(token: str, part: str, uri: str, label: str) -> tuple[str, str | None]:
+    name, sep, ptype = token.partition(":")
+    param_type: str | None = ptype if sep else None
+    if not _PARAM_NAME_RE.match(name) or (
+        param_type is not None and param_type not in VALID_PARAM_TYPES
+    ):
+        raise ValueError(f"Invalid {label} {part!r} in {uri!r}")
+    return name, param_type
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,13 +98,7 @@ def parse_pattern(uri: str) -> CompiledPattern:
                 segments.append(Segment(kind="wildcard", value=name))
                 has_wildcard = True
             elif inner.endswith("?"):
-                raw_opt = inner[:-1]
-                name, sep, ptype = raw_opt.partition(":")
-                param_type: str | None = ptype if sep else None
-                if not _PARAM_NAME_RE.match(name) or (
-                    param_type is not None and param_type not in _VALID_PARAM_TYPES
-                ):
-                    raise ValueError(f"Invalid optional parameter {part!r} in {uri!r}")
+                name, param_type = _parse_param_token(inner[:-1], part, uri, "optional parameter")
                 if idx != len(parts) - 1 and not all(
                     p.startswith("{") and p.endswith("?}") for p in parts[idx + 1 :]
                 ):
@@ -96,12 +110,7 @@ def parse_pattern(uri: str) -> CompiledPattern:
                 segments.append(Segment(kind="optional_param", value=name, param_type=param_type))
                 has_optional = True
             else:
-                name, sep, ptype = inner.partition(":")
-                param_type = ptype if sep else None
-                if not _PARAM_NAME_RE.match(name) or (
-                    param_type is not None and param_type not in _VALID_PARAM_TYPES
-                ):
-                    raise ValueError(f"Invalid parameter {part!r} in {uri!r}")
+                name, param_type = _parse_param_token(inner, part, uri, "parameter")
                 if has_optional:
                     raise ValueError(
                         f"Required parameter {part!r} cannot follow optional param in {uri!r}"

@@ -27,7 +27,7 @@ app = App(options)
 
 Key `Options` fields (`karu.options.Options`):
 
-- Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer`, `cors`, `errors`.
+- Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer`, `cors`, `errors`, `openapi` (`OpenAPIConfig | None`).
 - Logging: `logger`, `log_handler` (single handler or sequence).
 - Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`.

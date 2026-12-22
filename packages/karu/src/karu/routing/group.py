@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Self
 
+from karu._internal.routepattern import PARAM_TYPE_PATTERNS
 from karu.web.body import Limits
 from karu.web.request import Request
 from karu.web.response import Response
@@ -17,10 +18,6 @@ if TYPE_CHECKING:
 
 type Handler = Callable[[Request], Awaitable[Response]]
 type Constraint = str | re.Pattern[str] | Callable[[str], bool]
-
-_UUID_RE = re.compile(
-    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-)
 
 __all__ = ["Constraint", "GroupScope", "Handler", "Route", "RouteGroup", "join_prefix"]
 
@@ -103,15 +100,15 @@ class Route:
 
     def where_number(self, param: str) -> Self:
         self.route_param_types[param] = "int"
-        return self.where(param, r"\d+")
+        return self.where(param, PARAM_TYPE_PATTERNS["int"])
 
     def where_alpha(self, param: str) -> Self:
         self.route_param_types[param] = "alpha"
-        return self.where(param, r"[A-Za-z]+")
+        return self.where(param, PARAM_TYPE_PATTERNS["alpha"])
 
     def where_uuid(self, param: str) -> Self:
         self.route_param_types[param] = "uuid"
-        return self.where(param, _UUID_RE)
+        return self.where(param, PARAM_TYPE_PATTERNS["uuid"])
 
     def openapi(
         self,

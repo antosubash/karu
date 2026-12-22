@@ -15,6 +15,7 @@ from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
 from karu._internal.json import SecretStr, Sometimes
+from karu._internal.routepattern import PARAM_TYPE_PATTERNS
 from karu.crypt.types import Encrypted, Hidden
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
@@ -28,8 +29,8 @@ _PATH_TYPE_SCHEMAS: dict[str, dict[str, Any]] = {
     "bool": {"type": "boolean"},
     "uuid": {"type": "string", "format": "uuid"},
     "str": {"type": "string"},
-    "alpha": {"type": "string", "pattern": "^[A-Za-z]+$"},
-    "slug": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "alpha": {"type": "string", "pattern": PARAM_TYPE_PATTERNS["alpha"].pattern},
+    "slug": {"type": "string", "pattern": PARAM_TYPE_PATTERNS["slug"].pattern},
 }
 
 
@@ -103,6 +104,13 @@ def _is_secret_or_redacted(tp: Any) -> dict[str, Any] | None:
     ):
         return {"type": "string", "writeOnly": True}
     return None
+
+
+def _unwrap_sometimes(tp: Any) -> Any:
+    while get_origin(tp) is Sometimes:
+        args = get_args(tp)
+        tp = args[0] if args else Any
+    return tp
 
 
 def _unwrap_annotation(tp: Any) -> Any:
@@ -203,25 +211,54 @@ class SchemaRegistry:
                 return candidate
             idx += 1
 
+    def _pick_name(
+        self,
+        preferred_name: str,
+        schema: dict[str, Any],
+        reserved: Mapping[str, dict[str, Any]],
+    ) -> str:
+        existing = reserved.get(preferred_name)
+        if existing is None or existing == schema:
+            return preferred_name
+        idx = 2
+        while True:
+            candidate = f"{preferred_name}_{idx}"
+            current = reserved.get(candidate)
+            if current is None or current == schema:
+                return candidate
+            idx += 1
+
     def _hoist_defs(self, raw_schema: dict[str, Any]) -> dict[str, Any]:
         defs = raw_schema.pop("$defs", None)
         renames: dict[str, str] = {}
         if isinstance(defs, dict):
-            # First pass: register deterministic names for each definition.
-            pending: list[tuple[str, dict[str, Any]]] = []
-            for def_name in sorted(defs):
-                def_schema = defs[def_name]
-                if isinstance(def_schema, dict):
-                    pending.append((def_name, def_schema))
-            for def_name, def_schema in pending:
-                normalized = _rewrite_refs(def_schema, renames)
-                final_name = self._register_schema(def_name, normalized)
-                if final_name != def_name:
-                    renames[def_name] = final_name
-            if renames:
-                for def_name, _ in pending:
-                    target = renames.get(def_name, def_name)
-                    self._schemas[target] = _rewrite_refs(self._schemas[target], renames)
+            pending = [
+                (def_name, def_schema)
+                for def_name in sorted(defs)
+                if isinstance((def_schema := defs[def_name]), dict)
+            ]
+            local_names: dict[str, str] = {name: name for name, _ in pending}
+            resolved_schemas: dict[str, dict[str, Any]] = {}
+            for _ in range(len(pending) + 1):
+                changed = False
+                batch_claims: dict[str, dict[str, Any]] = dict(self._schemas)
+                resolved_schemas = {}
+                for def_name, def_schema in pending:
+                    rewritten = _rewrite_refs(def_schema, local_names)
+                    picked = self._pick_name(def_name, rewritten, batch_claims)
+                    batch_claims[picked] = rewritten
+                    resolved_schemas[def_name] = rewritten
+                    if local_names[def_name] != picked:
+                        local_names[def_name] = picked
+                        changed = True
+                if not changed:
+                    break
+            for def_name, _ in pending:
+                target = local_names[def_name]
+                if target not in self._schemas:
+                    self._schemas[target] = resolved_schemas[def_name]
+                if target != def_name:
+                    renames[def_name] = target
         return _rewrite_refs(raw_schema, renames)
 
     def _schema_for_model(self, model: type[BaseModel]) -> dict[str, Any]:
@@ -236,6 +273,15 @@ class SchemaRegistry:
         except Exception:
             raw = {"title": model.__name__, "type": "object"}
         cleaned = self._hoist_defs(dict(raw))
+        if (
+            len(cleaned) == 1
+            and isinstance(cleaned.get("$ref"), str)
+            and cleaned["$ref"].startswith(_REF_PREFIX)
+        ):
+            target = cleaned["$ref"][len(_REF_PREFIX) :]
+            if target in self._schemas:
+                self._model_names[model] = target
+                return cleaned
         name = self._register_schema(model.__name__, cleaned)
         self._model_names[model] = name
         return {"$ref": f"{_REF_PREFIX}{name}"}
@@ -248,23 +294,25 @@ class SchemaRegistry:
             return {"type": "null"}
         if tp is Any:
             return {}
-        unwrapped = _unwrap_annotation(tp)
+        preserved = _unwrap_sometimes(tp)
+        unwrapped = _unwrap_annotation(preserved)
         redacted = _is_secret_or_redacted(unwrapped)
         if redacted is not None:
             return redacted
         if isinstance(unwrapped, type) and issubclass(unwrapped, BaseModel):
             return self._schema_for_model(unwrapped)
-        origin = get_origin(unwrapped)
-        if origin is list:
-            args = get_args(unwrapped)
-            item_schema = self.schema_for(args[0]) if args else {}
-            return {"type": "array", "items": item_schema}
-        if origin is dict:
-            args = get_args(unwrapped)
-            val_schema = self.schema_for(args[1]) if len(args) == 2 else {}
-            return {"type": "object", "additionalProperties": val_schema}
+        if get_origin(preserved) is not Annotated:
+            origin = get_origin(unwrapped)
+            if origin is list:
+                args = get_args(unwrapped)
+                item_schema = self.schema_for(args[0]) if args else {}
+                return {"type": "array", "items": item_schema}
+            if origin is dict:
+                args = get_args(unwrapped)
+                val_schema = self.schema_for(args[1]) if len(args) == 2 else {}
+                return {"type": "object", "additionalProperties": val_schema}
         try:
-            adapter = TypeAdapter(unwrapped)
+            adapter = TypeAdapter(preserved)
             raw = adapter.json_schema(
                 ref_template=f"{_REF_PREFIX}{{model}}",
                 schema_generator=_KaruJsonSchemaGenerator,

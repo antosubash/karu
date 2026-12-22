@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, get_type_hints
 
-from karu._internal.routepattern import WEBSOCKET_METHOD, CompiledPattern, normalize_uri
+from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, merge_meta
 from karu.openapi.decorator import get_handler_openapi
 from karu.openapi.schema import SchemaRegistry, is_schema_candidate, path_param_schema
@@ -35,11 +35,11 @@ def _safe_type_hints(handler: Any) -> dict[str, Any]:
         return dict(raw) if isinstance(raw, Mapping) else {}
 
 
-def _openapi_path(pattern: CompiledPattern) -> str:
-    if not pattern.segments:
+def _openapi_path(segments: tuple[Segment, ...]) -> str:
+    if not segments:
         return "/"
     parts: list[str] = []
-    for seg in pattern.segments:
+    for seg in segments:
         if seg.kind == "static":
             parts.append(seg.value)
         else:
@@ -128,13 +128,16 @@ def _build_responses(
     if meta.responses:
         for raw_code, spec in meta.responses.items():
             code = str(raw_code)
-            if isinstance(spec, Mapping) and "description" in spec:
-                responses[code] = dict(spec)
+            desc = status_phrase(int(code)) if code.isdigit() else "Response"
+            if isinstance(spec, Mapping) and (
+                "description" in spec or "content" in spec or "headers" in spec or "$ref" in spec
+            ):
+                entry = dict(spec)
+                entry.setdefault("description", desc)
+                responses[code] = entry
             elif spec is None:
-                desc = status_phrase(int(code)) if code.isdigit() else "Response"
                 responses[code] = {"description": desc}
             else:
-                desc = status_phrase(int(code)) if code.isdigit() else "Response"
                 responses[code] = {
                     "description": desc,
                     "content": {"application/json": {"schema": registry.schema_for(spec)}},
@@ -149,19 +152,24 @@ def _build_responses(
             "content": {"application/json": {"schema": registry.schema_for(primary_model)}},
         }
     if not responses:
-        responses["200"] = {"description": "Successful Response"}
+        if meta.response_status is not None:
+            desc = (
+                status_phrase(int(primary_code))
+                if primary_code.isdigit()
+                else "Successful Response"
+            )
+            responses[primary_code] = {"description": desc}
+        else:
+            responses["200"] = {"description": "Successful Response"}
     return {code: responses[code] for code in sorted(responses)}
 
 
-def _excluded_paths(app: Any, cfg: OpenAPIConfig) -> set[str]:
+def _excluded_paths(app: Any) -> set[str]:
     excluded: set[str] = set()
     routes_opts = getattr(getattr(app, "options", None), "routes", None)
     for raw in (
         getattr(routes_opts, "health", None),
         getattr(routes_opts, "ready", None),
-        cfg.spec_path,
-        cfg.swagger_path,
-        cfg.scalar_path,
     ):
         if isinstance(raw, str) and raw.strip():
             excluded.add(normalize_uri(raw))
@@ -191,7 +199,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     """Generate a deterministic OpenAPI 3.1.0 document dict from a Karu App."""
     cfg = _resolve_config(app, config)
     registry = SchemaRegistry()
-    excluded = _excluded_paths(app, cfg)
+    excluded = _excluded_paths(app)
     used_op_ids: set[str] = set()
     paths_map: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -209,79 +217,87 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         if not cfg.include_unannotated and not has_explicit_meta:
             continue
 
-        oa_path = _openapi_path(route.pattern)
-        if normalize_uri(route.pattern.raw) in excluded or oa_path in excluded:
-            continue
-
         methods = [m for m in route.methods if m not in _IGNORED_METHODS]
         if not methods:
             continue
 
+        variants: tuple[tuple[Segment, ...], ...] = getattr(route, "variants", ()) or (
+            route.pattern.segments,
+        )
         hints = _safe_type_hints(route.handler)
         doc_summary, doc_desc = _docstring_summary_and_desc(route.handler)
         param_types: Mapping[str, str] = getattr(route, "param_types", {})
         path_param_names = frozenset(route.pattern.param_names)
-
-        path_params: list[dict[str, Any]] = []
-        for seg in route.pattern.segments:
-            if seg.kind == "static":
-                continue
-            ptype = getattr(seg, "param_type", None) or param_types.get(seg.value)
-            path_params.append(
-                {
-                    "name": seg.value,
-                    "in": "path",
-                    "required": True,
-                    "schema": path_param_schema(seg.value, ptype, hints),
-                }
-            )
         query_params = registry.query_parameters_for(meta.query)
-        all_params = [*path_params, *query_params]
 
         inferred_body = _infer_request_body_type(route.handler, hints, path_param_names)
         inferred_return = _infer_return_type(hints)
         responses = _build_responses(meta, inferred_return, registry)
 
-        path_item = paths_map.setdefault(oa_path, {})
-        for method in methods:
-            m_lower = method.lower()
-            op: dict[str, Any] = {
-                "operationId": _build_operation_id(
-                    method,
-                    route.name,
-                    oa_path,
-                    route.handler,
-                    used_op_ids,
-                    explicit=meta.operation_id if len(methods) == 1 else None,
-                ),
-            }
-            summary = meta.summary if meta.summary is not None else doc_summary
-            description = meta.description if meta.description is not None else doc_desc
-            if summary:
-                op["summary"] = summary
-            if description:
-                op["description"] = description
-            if meta.tags:
-                op["tags"] = list(meta.tags)
-            if meta.deprecated:
-                op["deprecated"] = True
-            if meta.security is not None:
-                op["security"] = [{k: list(v) for k, v in item.items()} for item in meta.security]
-            if all_params:
-                op["parameters"] = [dict(p) for p in all_params]
+        for variant_segments in variants:
+            oa_path = _openapi_path(variant_segments)
+            if oa_path in excluded:
+                continue
 
-            body_spec = meta.request_body
-            if body_spec is None and method in _BODY_METHODS:
-                body_spec = inferred_body
-            if body_spec is not None:
-                content_type = meta.request_content_type or "application/json"
-                op["requestBody"] = {
-                    "required": True,
-                    "content": {content_type: {"schema": registry.schema_for(body_spec)}},
+            path_params: list[dict[str, Any]] = []
+            for seg in variant_segments:
+                if seg.kind == "static":
+                    continue
+                ptype = param_types.get(seg.value) or getattr(seg, "param_type", None)
+                path_params.append(
+                    {
+                        "name": seg.value,
+                        "in": "path",
+                        "required": True,
+                        "schema": path_param_schema(seg.value, ptype, hints),
+                    }
+                )
+            all_params = [*path_params, *query_params]
+
+            path_item = paths_map.setdefault(oa_path, {})
+            for method in methods:
+                m_lower = method.lower()
+                op: dict[str, Any] = {
+                    "operationId": _build_operation_id(
+                        method,
+                        route.name,
+                        oa_path,
+                        route.handler,
+                        used_op_ids,
+                        explicit=(
+                            meta.operation_id if len(methods) == 1 and len(variants) == 1 else None
+                        ),
+                    ),
                 }
+                summary = meta.summary if meta.summary is not None else doc_summary
+                description = meta.description if meta.description is not None else doc_desc
+                if summary:
+                    op["summary"] = summary
+                if description:
+                    op["description"] = description
+                if meta.tags:
+                    op["tags"] = list(meta.tags)
+                if meta.deprecated:
+                    op["deprecated"] = True
+                if meta.security is not None:
+                    op["security"] = [
+                        {k: list(v) for k, v in item.items()} for item in meta.security
+                    ]
+                if all_params:
+                    op["parameters"] = [dict(p) for p in all_params]
 
-            op["responses"] = responses
-            path_item[m_lower] = op
+                body_spec = meta.request_body
+                if body_spec is None and method in _BODY_METHODS:
+                    body_spec = inferred_body
+                if body_spec is not None:
+                    content_type = meta.request_content_type or "application/json"
+                    op["requestBody"] = {
+                        "required": True,
+                        "content": {content_type: {"schema": registry.schema_for(body_spec)}},
+                    }
+
+                op["responses"] = {code: dict(val) for code, val in responses.items()}
+                path_item[m_lower] = op
 
     sorted_paths: dict[str, dict[str, dict[str, Any]]] = {}
     for path in sorted(paths_map):

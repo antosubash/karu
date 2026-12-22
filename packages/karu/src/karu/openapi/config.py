@@ -25,6 +25,10 @@ class OpenAPIConfig:
     security_schemes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     tags: Sequence[Mapping[str, Any]] = ()
 
+    def __post_init__(self) -> None:
+        if self.enabled and not self.spec_path.strip():
+            raise ValueError("OpenAPIConfig.spec_path must be non-empty when enabled=True.")
+
 
 @dataclass(frozen=True, slots=True)
 class OpenAPIMeta:

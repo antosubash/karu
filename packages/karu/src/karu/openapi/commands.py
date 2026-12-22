@@ -6,6 +6,7 @@ import json as stdlib_json
 from dataclasses import replace
 from pathlib import Path
 
+from karu._internal.json import decode_json, encode_json_str
 from karu.console._args import flag_value
 from karu.console.command import ConsoleContext
 from karu.openapi.config import OpenAPIConfig
@@ -38,7 +39,8 @@ class OpenAPIExportCommand:
             cfg = replace(cfg, version=version)
 
         spec = generate_openapi(c.app, config=cfg)
-        rendered = stdlib_json.dumps(spec, indent=2) + "\n"
+        normalized = decode_json(encode_json_str(spec))
+        rendered = stdlib_json.dumps(normalized, indent=2) + "\n"
 
         output = flag_value(c.args, "--output") or flag_value(c.args, "-o")
         if output:

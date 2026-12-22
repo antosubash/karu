@@ -699,6 +699,16 @@ async def test_otel_span_error_status_no_duplicate_exc_and_single_flush() -> Non
     assert len(recorded_excs) == 1
     assert len(statuses) == 1
 
+    # Distinct sequential exceptions within one span are all recorded (no id() reuse drop).
+    recorded_excs.clear()
+    async with tracer.start_span("multi_exc") as span:
+        for idx in range(2):
+            try:
+                raise ValueError(f"err-{idx}")
+            except ValueError as exc:
+                span.record_exception(exc)
+    assert [str(e) for e in recorded_excs] == ["err-0", "err-1"]
+
     def web_routes(r: Router) -> None:
         async def fail500(_req: Request) -> Response:
             return text("err", status=500)
@@ -743,6 +753,7 @@ async def test_worker_deserialize_driver_crash_counts_failure_once() -> None:
     class _CrashingFailDriver:
         def __init__(self) -> None:
             self._served = False
+            self.fail_calls = 0
 
         async def push(self, envelope: Any) -> None:
             pass
@@ -759,19 +770,77 @@ async def test_worker_deserialize_driver_crash_counts_failure_once() -> None:
         async def release(self, receipt_id: str, envelope: Any, delay: float = 0.0) -> None:
             pass
 
-        async def fail(self, receipt_id: str, envelope: Any, exc: BaseException) -> None:
+        async def fail(
+            self,
+            receipt_id: str,
+            envelope: Any,
+            exc: BaseException,
+            *,
+            connection: str = "default",
+        ) -> None:
+            self.fail_calls += 1
             raise RuntimeError("driver fail crash")
 
+        async def failed_jobs(self, *, limit: int = 100) -> list[dict[str, Any]]:
+            return []
+
+        async def find_failed(self, fail_id: str) -> dict[str, Any] | None:
+            return None
+
+        async def forget_failed(self, fail_id: str) -> bool:
+            return False
+
+        async def flush_failed(self) -> int:
+            return 0
+
+    crashing_driver = _CrashingFailDriver()
     app = App(
         Options(
             env=_test_env(),
             metrics=MetricsConfig(),
-            queue_connections={"crash": _CrashingFailDriver()},
+            queue_connections={"crash": crashing_driver},
         )
     )
     async with app:
         worker = Worker(app.queue, connection="crash", queues=("default",), once=True)
         await worker.run()
+        assert crashing_driver.fail_calls >= 1
         assert app.metrics is not None
         rendered = app.metrics.render()
         assert 'karu_queue_jobs_total{queue="default",status="failed"} 1' in rendered
+
+
+async def test_observability_boundary_helpers_and_pending_count_collector() -> None:
+    from karu.tracing.context import extract_sql_operation, extract_url_span_attrs
+
+    assert extract_sql_operation("/* comment */ -- line\n  select * from users") == "SELECT"
+    assert extract_sql_operation("UNKNOWN_VERB foo") == "QUERY"
+    assert extract_url_span_attrs("get", "/relative/path") == {"http.request.method": "GET"}
+
+    reg = MetricsRegistry()
+    hist = reg.histogram("nan_hist", "NaN ignored", buckets=(1.0,))
+    hist.observe(float("nan"))
+    assert "nan_hist_count" not in reg.render()
+    gauge = reg.gauge("special_gauge", "Special floats")
+    gauge.set(float("inf"))
+    assert "special_gauge +Inf\n" in reg.render()
+
+    class _PendingOnlyDriver:
+        async def push(self, envelope: Any) -> None:
+            pass
+
+        async def pending_count(self, queue: str = "default") -> int:
+            return 7 if queue == "default" else 0
+
+    app = App(
+        Options(
+            env=_test_env(QUEUE_DRIVER="pending_only"),
+            metrics=MetricsConfig(),
+            queue_connections={"pending_only": _PendingOnlyDriver()},
+        )
+    )
+    async with app:
+        _ = app.queue
+        assert app.metrics is not None
+        rendered = await app.metrics.render_async()
+        assert 'karu_queue_depth{queue="default"} 7\n' in rendered

@@ -111,7 +111,7 @@ async def _execute_envelope_in_unit(
             span.record_exception(exc)
         await handle_deserialize_error(
             manager, envelope, exc, driver=driver, receipt_id=receipt_id,
-            connection=connection, rethrow=False, tracker=state,
+            connection=connection, tracker=state,
         )  # fmt: skip
         _record_queue_outcome(manager, envelope, "failed")
         if on_outcome is not None:

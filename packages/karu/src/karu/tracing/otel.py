@@ -59,11 +59,11 @@ def _set_otel_error_status(span: Any, description: str) -> None:
 class _OTelSpanAdapter:
     """Adapts an OpenTelemetry Span (or duck-typed equivalent) to TelemetrySpan."""
 
-    __slots__ = ("_recorded_exc_ids", "_span")
+    __slots__ = ("_recorded_excs", "_span")
 
     def __init__(self, span: Any) -> None:
         self._span = span
-        self._recorded_exc_ids: set[int] = set()
+        self._recorded_excs: list[BaseException] = []
 
     def set_attribute(self, key: str, value: Any) -> None:
         if value is None:
@@ -76,10 +76,9 @@ class _OTelSpanAdapter:
         _set_otel_error_status(self._span, description)
 
     def record_exception(self, exc: BaseException) -> None:
-        exc_id = id(exc)
-        if exc_id in self._recorded_exc_ids:
+        if any(seen is exc for seen in self._recorded_excs):
             return
-        self._recorded_exc_ids.add(exc_id)
+        self._recorded_excs.append(exc)
         fn = getattr(self._span, "record_exception", None)
         if callable(fn):
             fn(exc)

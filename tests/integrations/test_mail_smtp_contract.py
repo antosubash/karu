@@ -273,12 +273,12 @@ async def test_mail_contract_smtp_live_mailpit() -> None:
     if not host:
         pytest.skip("KARU_TEST_SMTP_HOST not set")
 
-    port = int(os.environ.get("KARU_TEST_SMTP_PORT", "1025"))
+    port = int(os.environ.get("KARU_TEST_SMTP_PORT", "51025"))
     transport = SmtpTransport(host, port, use_tls=False, start_tls=False)
     await contract_mail_transport(transport)
 
     mailpit_url = (
-        os.environ.get("KARU_TEST_MAILPIT_URL") or os.environ.get("KARU_TEST_MAILPIT_API") or ""
+        os.environ.get("KARU_TEST_MAILPIT_API") or os.environ.get("KARU_TEST_MAILPIT_URL") or ""
     ).strip()
     if not mailpit_url:
         return
@@ -292,7 +292,9 @@ async def test_mail_contract_smtp_live_mailpit() -> None:
         assert "Contract Plain" in subjects
         assert "Contract Rich" in subjects
         rich_meta = next(m for m in messages if m.get("Subject") == "Contract Rich")
-        detail = (await client.get(f"{base}/api/v1/message/{rich_meta['ID']}")).json()
+        detail_resp = await client.get(f"{base}/api/v1/message/{rich_meta['ID']}")
+        detail_resp.raise_for_status()
+        detail = detail_resp.json()
         assert "Plain fallback body." in detail.get("Text", "")
         assert "<p>HTML body.</p>" in detail.get("HTML", "")
         assert any(a.get("FileName") == "report.txt" for a in detail.get("Attachments", []))

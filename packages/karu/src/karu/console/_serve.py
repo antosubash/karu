@@ -3,14 +3,37 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import signal
 import threading
 from collections.abc import Generator
+from typing import Any
 
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
-__all__ = ["GracefulServer"]
+__all__ = ["GracefulServer", "build_uvicorn_config"]
+
+
+def build_uvicorn_config(
+    app: Any,
+    *,
+    host: str,
+    port: int,
+    shutdown_timeout: float,
+) -> uvicorn.Config:
+    """Build the Uvicorn Config used by ``ServeCommand``."""
+    if not math.isfinite(shutdown_timeout):
+        raise ValueError(f"shutdown_timeout must be finite, got {shutdown_timeout!r}")
+    return uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        proxy_headers=False,
+        lifespan="on",
+        log_config=None,
+        timeout_graceful_shutdown=max(0, math.ceil(shutdown_timeout)),
+    )
 
 
 class GracefulServer(uvicorn.Server):

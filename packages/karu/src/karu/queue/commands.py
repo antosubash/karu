@@ -9,6 +9,7 @@ from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu._internal.signals import stop_on_signals
+from karu.config.env import parse_duration
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
@@ -27,7 +28,14 @@ __all__ = [
 ]
 
 
-_VALUE_FLAGS = ("--queue", "--connection", "--max-jobs", "--concurrency", "--dir")
+_VALUE_FLAGS = (
+    "--queue",
+    "--connection",
+    "--max-jobs",
+    "--concurrency",
+    "--shutdown-timeout",
+    "--dir",
+)
 
 
 def _get_queue(c: ConsoleContext) -> Any | None:
@@ -45,7 +53,8 @@ class QueueWorkCommand:
     description = "Process jobs from the queue."
     usage = (
         "queue:work [--queue=default] [--connection=<name>] "
-        "[--max-jobs=<n>] [--concurrency=1] [--once] [--stop-when-empty] [--quiet]"
+        "[--max-jobs=<n>] [--concurrency=1] [--shutdown-timeout=<sec>] "
+        "[--once] [--stop-when-empty] [--quiet]"
     )
 
     tick_process = "queue"
@@ -72,18 +81,31 @@ class QueueWorkCommand:
         connection = flag_value(c.args, "--connection") or c.options.get("connection")
         max_jobs_raw = flag_value(c.args, "--max-jobs") or c.options.get("max_jobs")
         conc_raw = flag_value(c.args, "--concurrency") or c.options.get("concurrency") or 1
+        timeout_raw = flag_value(c.args, "--shutdown-timeout")
+        if timeout_raw is None:
+            timeout_raw = c.options.get("shutdown_timeout")
         try:
             max_jobs = int(max_jobs_raw) if max_jobs_raw is not None else None
             concurrency = int(conc_raw)
         except ValueError:
             c.error("Invalid integer option for --max-jobs or --concurrency.")
             return 1
+        if timeout_raw is not None:
+            try:
+                shutdown_timeout: float | None = parse_duration(str(timeout_raw))
+            except ValueError:
+                c.error("Invalid duration option for --shutdown-timeout.")
+                return 1
+        else:
+            server_cfg = getattr(getattr(c.app, "config", None), "server", None)
+            raw_cfg_timeout = getattr(server_cfg, "shutdown_timeout", None)
+            shutdown_timeout = float(raw_cfg_timeout) if raw_cfg_timeout is not None else None
         stop_event = getattr(c.app, "stop_event", None)
         quiet = bool(c.options.get("quiet") or has_flag(c.args, "--quiet"))
         worker = Worker(
             manager, queues=queues, connection=connection, concurrency=concurrency,
             max_jobs=max_jobs, once=once, stop_when_empty=stop_when_empty, stop_event=stop_event,
-            log_jobs=not quiet,
+            log_jobs=not quiet, shutdown_timeout=shutdown_timeout,
         )  # fmt: skip
         with stop_on_signals(stop_event):
             processed = await worker.run()

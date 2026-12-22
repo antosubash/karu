@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import math
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -183,6 +185,7 @@ class Worker:
         max_sleep: float = 0.5,
         stop_event: asyncio.Event | None = None,
         log_jobs: bool = True,
+        shutdown_timeout: float | None = None,
     ) -> None:
         if concurrency < 1:
             raise ValueError("Worker concurrency must be >= 1.")
@@ -197,6 +200,13 @@ class Worker:
         self._max_sleep = max(self._min_sleep, float(max_sleep))
         self._stop_event = stop_event if stop_event is not None else asyncio.Event()
         self._log_jobs = bool(log_jobs)
+        if shutdown_timeout is None:
+            self._shutdown_timeout: float | None = None
+        else:
+            timeout_val = float(shutdown_timeout)
+            if not math.isfinite(timeout_val) or timeout_val < 0:
+                raise ValueError("Worker shutdown_timeout must be a finite non-negative number.")
+            self._shutdown_timeout = timeout_val
         self.succeeded_count: int = 0
         self.failed_count: int = 0
         self.released_count: int = 0
@@ -260,7 +270,7 @@ class Worker:
         executor = ThreadPoolExecutor(max_workers=self._concurrency, thread_name_prefix="karu-q")
         try:
             while not self._stop_event.is_set():
-                if limit is not None and claimed >= limit:
+                if limit is not None and claimed >= limit and not in_flight:
                     break
                 while (
                     not self._stop_event.is_set()
@@ -283,18 +293,75 @@ class Worker:
                     await self._sleep_or_stop(sleep_delay)
                     sleep_delay = min(self._max_sleep, sleep_delay * 2.0)
                     continue
-                done, in_flight = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    await task
-                    processed += 1
+                done, in_flight = await _wait_in_flight_or_stop(in_flight, self._stop_event)
+                processed += _collect_done(done)
         finally:
             try:
-                if in_flight:
-                    results = await asyncio.gather(*in_flight, return_exceptions=True)
-                    for res in results:
-                        if isinstance(res, BaseException):
-                            raise res
-                        processed += 1
+                processed += await _drain_in_flight(in_flight, self._shutdown_timeout)
             finally:
                 executor.shutdown(wait=False, cancel_futures=True)
         return processed
+
+
+def _collect_done(done: set[asyncio.Task[None]]) -> int:
+    """Retrieve exceptions from every completed task in ``done`` before raising the first."""
+    first_exc: BaseException | None = None
+    processed = 0
+    for task in done:
+        if task.cancelled():
+            if first_exc is None:
+                first_exc = asyncio.CancelledError()
+            continue
+        exc = task.exception()
+        if exc is not None:
+            if first_exc is None:
+                first_exc = exc
+            continue
+        processed += 1
+    if first_exc is not None:
+        raise first_exc
+    return processed
+
+
+async def _wait_in_flight_or_stop(
+    in_flight: set[asyncio.Task[None]],
+    stop_event: asyncio.Event,
+) -> tuple[set[asyncio.Task[None]], set[asyncio.Task[None]]]:
+    """Wait until at least one in-flight task finishes or ``stop_event`` is set."""
+    stop_task: asyncio.Task[bool] = asyncio.create_task(stop_event.wait())
+    try:
+        done, _pending = await asyncio.wait(
+            {*in_flight, stop_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        if not stop_task.done():
+            stop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await stop_task
+    done_jobs: set[asyncio.Task[None]] = {t for t in in_flight if t in done}
+    remaining: set[asyncio.Task[None]] = in_flight - done_jobs
+    return done_jobs, remaining
+
+
+async def _drain_in_flight(
+    in_flight: set[asyncio.Task[None]],
+    shutdown_timeout: float | None,
+) -> int:
+    """Await in-flight worker tasks up to shutdown_timeout, cancelling stragglers."""
+    if not in_flight:
+        return 0
+    timeout = None if shutdown_timeout is None else max(0.0, shutdown_timeout)
+    try:
+        done, pending = await asyncio.wait(in_flight, timeout=timeout)
+        if pending:
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+    except BaseException:
+        for task in in_flight:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*in_flight, return_exceptions=True)
+        raise
+    return _collect_done(done)

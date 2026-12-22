@@ -151,16 +151,11 @@ def _build_responses(
             "description": desc,
             "content": {"application/json": {"schema": registry.schema_for(primary_model)}},
         }
+    elif meta.response_status is not None and primary_code not in responses:
+        desc = status_phrase(int(primary_code)) if primary_code.isdigit() else "Successful Response"
+        responses[primary_code] = {"description": desc}
     if not responses:
-        if meta.response_status is not None:
-            desc = (
-                status_phrase(int(primary_code))
-                if primary_code.isdigit()
-                else "Successful Response"
-            )
-            responses[primary_code] = {"description": desc}
-        else:
-            responses["200"] = {"description": "Successful Response"}
+        responses["200"] = {"description": "Successful Response"}
     return {code: responses[code] for code in sorted(responses)}
 
 
@@ -225,12 +220,20 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             route.pattern.segments,
         )
         hints = _safe_type_hints(route.handler)
-        doc_summary, doc_desc = _docstring_summary_and_desc(route.handler)
+        if meta.summary is None or meta.description is None:
+            doc_summary, doc_desc = _docstring_summary_and_desc(route.handler)
+        else:
+            doc_summary, doc_desc = None, None
         param_types: Mapping[str, str] = getattr(route, "param_types", {})
         path_param_names = frozenset(route.pattern.param_names)
         query_params = registry.query_parameters_for(meta.query)
 
-        inferred_body = _infer_request_body_type(route.handler, hints, path_param_names)
+        needs_inferred_body = meta.request_body is None and any(m in _BODY_METHODS for m in methods)
+        inferred_body = (
+            _infer_request_body_type(route.handler, hints, path_param_names)
+            if needs_inferred_body
+            else None
+        )
         inferred_return = _infer_return_type(hints)
         responses = _build_responses(meta, inferred_return, registry)
 
@@ -264,9 +267,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                         oa_path,
                         route.handler,
                         used_op_ids,
-                        explicit=(
-                            meta.operation_id if len(methods) == 1 and len(variants) == 1 else None
-                        ),
+                        explicit=meta.operation_id,
                     ),
                 }
                 summary = meta.summary if meta.summary is not None else doc_summary

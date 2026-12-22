@@ -16,12 +16,13 @@ from pydantic_core import core_schema
 
 from karu._internal.json import SecretStr, Sometimes
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
-from karu.crypt.types import Encrypted, Hidden
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
 
 _REF_PREFIX = "#/components/schemas/"
 _DEFS_PREFIX = "#/$defs/"
+_PASSWORD_SCHEMA: dict[str, Any] = {"type": "string", "format": "password", "writeOnly": True}
+_WRITE_ONLY_STRING_SCHEMA: dict[str, Any] = {"type": "string", "writeOnly": True}
 
 _PATH_TYPE_SCHEMAS: dict[str, dict[str, Any]] = {
     "int": {"type": "integer"},
@@ -45,14 +46,14 @@ def _redacted_schema_for_core(schema: Mapping[str, Any], error_info: str) -> Jso
         fn = func_info.get("function")
         qualname = str(getattr(fn, "__qualname__", "")).lower()
         if "secretstr" in qualname:
-            return {"type": "string", "format": "password", "writeOnly": True}
+            return dict(_PASSWORD_SCHEMA)
         if "encrypted" in qualname or "hidden" in qualname:
-            return {"type": "string", "writeOnly": True}
+            return dict(_WRITE_ONLY_STRING_SCHEMA)
     lower = error_info.lower()
     if "secretstr" in lower:
-        return {"type": "string", "format": "password", "writeOnly": True}
+        return dict(_PASSWORD_SCHEMA)
     if "encrypted" in lower or "hidden" in lower:
-        return {"type": "string", "writeOnly": True}
+        return dict(_WRITE_ONLY_STRING_SCHEMA)
     return None
 
 
@@ -95,14 +96,12 @@ class _KaruJsonSchemaGenerator(GenerateJsonSchema):
 def _is_secret_or_redacted(tp: Any) -> dict[str, Any] | None:
     origin = get_origin(tp) or tp
     if origin in (SecretStr, PydanticSecretStr):
-        return {"type": "string", "format": "password", "writeOnly": True}
-    if origin in (Encrypted, Hidden):
-        return {"type": "string", "writeOnly": True}
+        return dict(_PASSWORD_SCHEMA)
     if isinstance(origin, type) and (
         bool(getattr(origin, "__karu_refuse_json__", False))
         or bool(getattr(origin, "__karu_hidden__", False))
     ):
-        return {"type": "string", "writeOnly": True}
+        return dict(_WRITE_ONLY_STRING_SCHEMA)
     return None
 
 
@@ -198,33 +197,36 @@ class SchemaRegistry:
         return {name: self._schemas[name] for name in sorted(self._schemas)}
 
     def _register_schema(self, preferred_name: str, schema: dict[str, Any]) -> str:
-        existing = self._schemas.get(preferred_name)
-        if existing is None or existing == schema:
-            self._schemas[preferred_name] = schema
-            return preferred_name
-        idx = 2
-        while True:
-            candidate = f"{preferred_name}_{idx}"
-            current = self._schemas.get(candidate)
-            if current is None or current == schema:
-                self._schemas[candidate] = schema
-                return candidate
-            idx += 1
+        name = self._pick_name(preferred_name, schema, self._schemas)
+        self._schemas[name] = schema
+        return name
 
     def _pick_name(
         self,
         preferred_name: str,
         schema: dict[str, Any],
         reserved: Mapping[str, dict[str, Any]],
+        *,
+        raw_def: dict[str, Any] | None = None,
+        local_names: Mapping[str, str] | None = None,
     ) -> str:
+        def _matches(candidate: str, existing: dict[str, Any]) -> bool:
+            if existing == schema:
+                return True
+            if raw_def is not None and local_names is not None:
+                return existing == _rewrite_refs(
+                    raw_def, {**local_names, preferred_name: candidate}
+                )
+            return False
+
         existing = reserved.get(preferred_name)
-        if existing is None or existing == schema:
+        if existing is None or _matches(preferred_name, existing):
             return preferred_name
         idx = 2
         while True:
             candidate = f"{preferred_name}_{idx}"
             current = reserved.get(candidate)
-            if current is None or current == schema:
+            if current is None or _matches(candidate, current):
                 return candidate
             idx += 1
 
@@ -245,12 +247,19 @@ class SchemaRegistry:
                 resolved_schemas = {}
                 for def_name, def_schema in pending:
                     rewritten = _rewrite_refs(def_schema, local_names)
-                    picked = self._pick_name(def_name, rewritten, batch_claims)
-                    batch_claims[picked] = rewritten
-                    resolved_schemas[def_name] = rewritten
-                    if local_names[def_name] != picked:
+                    picked = self._pick_name(
+                        def_name,
+                        rewritten,
+                        batch_claims,
+                        raw_def=def_schema,
+                        local_names=local_names,
+                    )
+                    if picked != local_names[def_name]:
+                        rewritten = _rewrite_refs(def_schema, {**local_names, def_name: picked})
                         local_names[def_name] = picked
                         changed = True
+                    batch_claims[picked] = rewritten
+                    resolved_schemas[def_name] = rewritten
                 if not changed:
                     break
             for def_name, _ in pending:
@@ -329,11 +338,16 @@ class SchemaRegistry:
         if isinstance(query_spec, type) and issubclass(query_spec, BaseModel):
             for field_name, info in query_spec.model_fields.items():
                 param_name = info.alias or field_name
+                field_type: Any = (
+                    Annotated[(info.annotation, *info.metadata)]
+                    if info.metadata
+                    else info.annotation
+                )
                 param: dict[str, Any] = {
                     "name": param_name,
                     "in": "query",
                     "required": info.is_required(),
-                    "schema": self.schema_for(info.annotation),
+                    "schema": self.schema_for(field_type),
                 }
                 if info.description:
                     param["description"] = info.description

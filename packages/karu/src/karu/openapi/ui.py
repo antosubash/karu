@@ -96,7 +96,7 @@ def mount_openapi_routes(
     def _register(r: Router) -> None:
         r.get(spec_path, _serve_spec).openapi(include_in_schema=False)
 
-        if config.swagger_path:
+        if config.swagger_path and config.swagger_path.strip():
             swagger_path = normalize_uri(config.swagger_path)
             swagger_html = render_swagger_ui(title=page_title, spec_url=spec_path)
 
@@ -105,7 +105,7 @@ def mount_openapi_routes(
 
             r.get(swagger_path, _serve_swagger).openapi(include_in_schema=False)
 
-        if config.scalar_path:
+        if config.scalar_path and config.scalar_path.strip():
             scalar_path = normalize_uri(config.scalar_path)
             scalar_html = render_scalar_ui(title=page_title, spec_url=spec_path)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import json
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 import pytest
@@ -293,3 +293,90 @@ async def test_openapi_export_uses_karu_json_encoder() -> None:
             await runner.arun(["openapi:export"], enter_app=False)
     finally:
         await secret_app.close()
+
+
+async def test_response_status_with_error_responses_and_basemodel_query_constraints() -> None:
+    class SearchQuery(BaseModel):
+        limit: int = Field(default=20, ge=1, le=100, description="Page size")
+        code: Annotated[str, Field(min_length=3)]
+
+    def _api(router: Router) -> None:
+        router.delete("/records/{id:int}", _ok).openapi(
+            response_status=204,
+            responses={404: {"description": "Record not found"}},
+        )
+        router.get("/records", _ok).openapi(query=SearchQuery)
+        router.get("/posts/{page?}", _ok).openapi(operation_id="list_posts")
+
+    app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig()))
+    try:
+        spec = generate_openapi(app)
+
+        del_res = spec["paths"]["/api/records/{id}"]["delete"]["responses"]
+        assert "204" in del_res
+        assert del_res["204"]["description"] == "No Content"
+        assert del_res["404"]["description"] == "Record not found"
+
+        q_params = {
+            p["name"]: p["schema"] for p in spec["paths"]["/api/records"]["get"]["parameters"]
+        }
+        assert q_params["limit"]["minimum"] == 1
+        assert q_params["limit"]["maximum"] == 100
+        assert q_params["code"]["minLength"] == 3
+
+        assert spec["paths"]["/api/posts"]["get"]["operationId"] == "list_posts"
+        assert spec["paths"]["/api/posts/{page}"]["get"]["operationId"] == "list_posts_2"
+    finally:
+        await app.close()
+
+
+async def test_whitespace_ui_paths_are_not_mounted_at_root() -> None:
+    def _web(router: Router) -> None:
+        router.get("/", _ok)
+
+    async with TestClient(
+        Options(
+            routes=Routes(web=_web),
+            openapi=OpenAPIConfig(swagger_path="   ", scalar_path="  \t "),
+        )
+    ) as client:
+        res = await client.get("/")
+        assert res.status_code == 200
+        assert res.text == "ok"
+
+
+async def test_colliding_recursive_models_do_not_duplicate_on_reuse() -> None:
+    def _make_node_a() -> type[BaseModel]:
+        class Node(BaseModel):
+            a: str
+            child: Node | None = None
+
+        Node.model_rebuild(_types_namespace={"Node": Node})
+        return Node
+
+    def _make_node_b() -> type[BaseModel]:
+        class Node(BaseModel):
+            b: int
+            child: Node | None = None
+
+        Node.model_rebuild(_types_namespace={"Node": Node})
+        return Node
+
+    node_a: Any = _make_node_a()
+    node_b: Any = _make_node_b()
+
+    def _api(router: Router) -> None:
+        router.get("/a", _ok).openapi(response=node_a)
+        router.get("/b1", _ok).openapi(response=node_b)
+        list_b = list[node_b]
+        router.get("/b2", _ok).openapi(response=Annotated[list_b, Field(min_length=1)])
+
+    app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig()))
+    try:
+        spec = generate_openapi(app)
+        schemas = spec["components"]["schemas"]
+        assert "Node" in schemas
+        assert "Node_2" in schemas
+        assert "Node_3" not in schemas
+    finally:
+        await app.close()

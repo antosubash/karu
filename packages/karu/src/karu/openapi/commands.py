@@ -39,6 +39,8 @@ class OpenAPIExportCommand:
             cfg = replace(cfg, version=version)
 
         spec = generate_openapi(c.app, config=cfg)
+        # Round-trip through Karu's encoder for fail-closed secret refusal and
+        # Decimal/datetime/UUID normalization before pretty-printing with indent=2.
         normalized = decode_json(encode_json_str(spec))
         rendered = stdlib_json.dumps(normalized, indent=2) + "\n"
 

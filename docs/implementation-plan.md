@@ -94,7 +94,7 @@ Every subsystem MUST uphold these invariants (enforced via Ruff `"S"`, unit test
 - **Naming**: `snake_case` functions/methods/modules, `PascalCase` classes/types/dataclasses; predicates prefixed with `is_`, `has_`, `can_`, `should_`.
 - **Errors**: Domain/lower-layer code raises typed exceptions (e.g., `NotFoundError`, `UniqueViolationError`, `ValidationError`, or custom subclasses declaring `status_code: int`). Handlers may either raise or return `web.fail(err)` / `web.abort(status)`.
 - **Time**: Always read current time via `date.now()` (backed by the scope's `Clock`) so tests can deterministically use `client.travel(...)`.
-- **Modular file size**: Keep modules focused and under ~300 lines, split cleanly by responsibility.
+- **Modular file size**: Keep modules focused and under ~600 lines, split cleanly by responsibility.
 - **No `middleware/` app directory shadowing**: Application-specific middleware lives beside its feature module (e.g., `billing/middleware.py`).
 - **One-way dependency flow**: `bootstrap` → `handlers`, `jobs`, `commands` → `actions` → `services` → integration packages (`billing`, `geo`, `search`).
 
@@ -279,4 +279,4 @@ Every phase delivers a working, tested vertical slice with explicit exit criteri
 - **Static & Security Checks:** `ruff check` (incl. `"S"`), `ruff format --check`, `ty check`, and `pip-audit` enforced on every CI run.
 - **Hot-Path Benchmarks:** Introduced per phase (`@pytest.mark.benchmark`) tracking ASGI dispatch, routing, JSON validation, ORM hydration, and cache/queue throughput.
 - **Browser / E2E Verification:** Starter app verified in a real browser via Playwright (Inertia v3, Vite, CSRF, auth, error pages, Reverb).
-- **Architecture Hygiene:** Source files focused and under ~300 lines, zero global singletons, no subsystem shipped without its test fake.
+- **Architecture Hygiene:** Source files focused and under ~600 lines, zero global singletons, no subsystem shipped without its test fake.

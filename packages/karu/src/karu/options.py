@@ -17,6 +17,7 @@ from karu.routing.router import Router
 from karu.web.errors import Errors
 
 if TYPE_CHECKING:
+    from karu.openapi.config import OpenAPIConfig
     from karu.view.engine import ViewEngine
 
 type RouteHook = Callable[[Router, Config], Any] | Callable[[Router], Any]
@@ -112,3 +113,4 @@ class Options:
     log_secret_keys: tuple[str, ...] = ()
     log_extra_processors: tuple[Any, ...] = ()
     configure_views: ViewsHook | None = None
+    openapi: OpenAPIConfig | None = None

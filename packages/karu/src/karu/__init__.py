@@ -12,6 +12,7 @@ from karu import (
     json,
     log,
     middleware,
+    openapi,
     routing,
     str,
     testing,
@@ -25,12 +26,14 @@ from karu.app import App, services_of
 from karu.background import background
 from karu.finish import on_finish, on_finish_for
 from karu.once import once, once_for
+from karu.openapi import OpenAPIConfig
 from karu.options import Options, Routes
 from karu.package import Package, Registrar, builder
 from karu.runner import run
 
 __all__ = [
     "App",
+    "OpenAPIConfig",
     "Options",
     "Package",
     "Registrar",
@@ -57,6 +60,7 @@ __all__ = [
     "on_finish_for",
     "once",
     "once_for",
+    "openapi",
     "require_app",
     "routing",
     "run",

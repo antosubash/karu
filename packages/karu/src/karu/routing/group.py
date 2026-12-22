@@ -12,6 +12,7 @@ from karu.web.request import Request
 from karu.web.response import Response
 
 if TYPE_CHECKING:
+    from karu.openapi.config import OpenAPIMeta
     from karu.routing.router import Router
 
 type Handler = Callable[[Request], Awaitable[Response]]
@@ -62,6 +63,8 @@ class Route:
     route_limits: Limits | None = None
     route_timeout: float | None = None
     route_constraints: dict[str, Callable[[str], bool]] = field(default_factory=dict)
+    route_param_types: dict[str, str] = field(default_factory=dict)
+    route_openapi: OpenAPIMeta | None = None
     is_json_only: bool = False
     is_precognitive: bool = False
     _name_prefix: str = ""
@@ -99,13 +102,53 @@ class Route:
         return self
 
     def where_number(self, param: str) -> Self:
+        self.route_param_types[param] = "int"
         return self.where(param, r"\d+")
 
     def where_alpha(self, param: str) -> Self:
+        self.route_param_types[param] = "alpha"
         return self.where(param, r"[A-Za-z]+")
 
     def where_uuid(self, param: str) -> Self:
+        self.route_param_types[param] = "uuid"
         return self.where(param, _UUID_RE)
+
+    def openapi(
+        self,
+        *,
+        summary: str | None = None,
+        description: str | None = None,
+        tags: Sequence[str] | None = None,
+        request_body: Any = None,
+        request_content_type: str | None = None,
+        response: Any = None,
+        response_status: int | None = None,
+        responses: Mapping[int | str, Any] | None = None,
+        query: Any = None,
+        deprecated: bool | None = None,
+        operation_id: str | None = None,
+        security: Sequence[Mapping[str, Sequence[str]]] | None = None,
+        include_in_schema: bool | None = None,
+    ) -> Self:
+        from karu.openapi.config import build_meta, merge_meta
+
+        meta = build_meta(
+            summary=summary,
+            description=description,
+            tags=tags,
+            request_body=request_body,
+            request_content_type=request_content_type,
+            response=response,
+            response_status=response_status,
+            responses=responses,
+            query=query,
+            deprecated=deprecated,
+            operation_id=operation_id,
+            security=security,
+            include_in_schema=include_in_schema,
+        )
+        self.route_openapi = merge_meta(self.route_openapi, meta)
+        return self
 
     def json_only(self, flag: bool = True) -> Self:
         self.is_json_only = flag

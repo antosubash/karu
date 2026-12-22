@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -25,6 +26,7 @@ from karu.web.body import Limits
 from karu.web.form import extract_hostname
 
 if TYPE_CHECKING:
+    from karu.openapi.config import OpenAPIMeta
     from karu.routing.router import Handler, Route
 
 __all__ = [
@@ -56,6 +58,20 @@ class CompiledRoute:
     variants: tuple[tuple[Segment, ...], ...]
     specificity: tuple[int, int, tuple[int, ...], int]
     precognitive: bool = False
+    openapi: OpenAPIMeta | None = None
+    param_types: Mapping[str, str] = field(default_factory=dict)
+
+
+_PARAM_TYPE_PATTERNS: dict[str, re.Pattern[str]] = {
+    "int": re.compile(r"^\d+$"),
+    "float": re.compile(r"^-?\d+(?:\.\d+)?$"),
+    "bool": re.compile(r"^(?:true|false|1|0)$", re.IGNORECASE),
+    "uuid": re.compile(
+        r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    ),
+    "alpha": re.compile(r"^[A-Za-z]+$"),
+    "slug": re.compile(r"^[A-Za-z0-9_-]+$"),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +98,15 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         return None, errors
     if errors:
         return None, errors
+    constraints = dict(route.route_constraints)
+    param_types: dict[str, str] = {}
+    for seg in pattern.segments:
+        if seg.param_type:
+            param_types[seg.value] = seg.param_type
+            if seg.value not in constraints and seg.param_type in _PARAM_TYPE_PATTERNS:
+                regex = _PARAM_TYPE_PATTERNS[seg.param_type]
+                constraints[seg.value] = lambda val, _re=regex: _re.fullmatch(val) is not None
+    param_types.update(route.route_param_types)
     compiled = CompiledRoute(
         methods=methods,
         pattern=pattern,
@@ -93,11 +118,13 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         without_middleware=route.route_without,
         limits=route.route_limits,
         timeout=route.route_timeout,
-        constraints=dict(route.route_constraints),
+        constraints=constraints,
         json_only=route.is_json_only,
         variants=expand_optional_segments(pattern),
         specificity=specificity_key(pattern),
         precognitive=route.is_precognitive,
+        openapi=route.route_openapi,
+        param_types=param_types,
     )
     return compiled, []
 

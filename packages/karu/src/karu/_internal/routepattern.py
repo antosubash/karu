@@ -12,12 +12,14 @@ type SegmentKind = Literal["static", "param", "optional_param", "wildcard"]
 
 WEBSOCKET_METHOD = "WEBSOCKET"
 _PARAM_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_VALID_PARAM_TYPES = frozenset({"int", "float", "str", "uuid", "bool", "alpha", "slug"})
 
 
 @dataclass(frozen=True, slots=True)
 class Segment:
     kind: SegmentKind
     value: str
+    param_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +78,12 @@ def parse_pattern(uri: str) -> CompiledPattern:
                 segments.append(Segment(kind="wildcard", value=name))
                 has_wildcard = True
             elif inner.endswith("?"):
-                name = inner[:-1]
-                if not _PARAM_NAME_RE.match(name):
+                raw_opt = inner[:-1]
+                name, sep, ptype = raw_opt.partition(":")
+                param_type: str | None = ptype if sep else None
+                if not _PARAM_NAME_RE.match(name) or (
+                    param_type is not None and param_type not in _VALID_PARAM_TYPES
+                ):
                     raise ValueError(f"Invalid optional parameter {part!r} in {uri!r}")
                 if idx != len(parts) - 1 and not all(
                     p.startswith("{") and p.endswith("?}") for p in parts[idx + 1 :]
@@ -87,11 +93,14 @@ def parse_pattern(uri: str) -> CompiledPattern:
                     raise ValueError(f"Duplicate parameter {name!r} in {uri!r}")
                 seen_params.add(name)
                 param_names.append(name)
-                segments.append(Segment(kind="optional_param", value=name))
+                segments.append(Segment(kind="optional_param", value=name, param_type=param_type))
                 has_optional = True
             else:
-                name = inner
-                if not _PARAM_NAME_RE.match(name):
+                name, sep, ptype = inner.partition(":")
+                param_type = ptype if sep else None
+                if not _PARAM_NAME_RE.match(name) or (
+                    param_type is not None and param_type not in _VALID_PARAM_TYPES
+                ):
                     raise ValueError(f"Invalid parameter {part!r} in {uri!r}")
                 if has_optional:
                     raise ValueError(
@@ -101,7 +110,7 @@ def parse_pattern(uri: str) -> CompiledPattern:
                     raise ValueError(f"Duplicate parameter {name!r} in {uri!r}")
                 seen_params.add(name)
                 param_names.append(name)
-                segments.append(Segment(kind="param", value=name))
+                segments.append(Segment(kind="param", value=name, param_type=param_type))
         elif "{" in part or "}" in part:
             raise ValueError(f"Malformed segment {part!r} in route pattern {uri!r}")
         else:
@@ -124,7 +133,9 @@ def expand_optional_segments(pattern: CompiledPattern) -> tuple[tuple[Segment, .
     variants: list[tuple[Segment, ...]] = []
     for end in range(first_opt, len(pattern.segments) + 1):
         segs = tuple(
-            Segment(kind="param", value=s.value) if s.kind == "optional_param" else s
+            Segment(kind="param", value=s.value, param_type=s.param_type)
+            if s.kind == "optional_param"
+            else s
             for s in pattern.segments[:end]
         )
         variants.append(segs)

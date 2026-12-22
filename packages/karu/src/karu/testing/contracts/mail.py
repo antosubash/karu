@@ -53,10 +53,26 @@ async def contract_mail_transport(
         tail = recorded[-2:]
         check(tail[0].subject == "Contract Plain", "first message subject mismatch")
         check(
+            (tail[0].text or "").strip() == "Hello from Karu mail contract.",
+            "first message plain body mismatch",
+        )
+        check(
             tail[0].all_recipients() == ("alice@example.test",),
             "first message recipients mismatch",
         )
         check(tail[1].subject == "Contract Rich", "second message subject mismatch")
+        check(
+            (tail[1].text or "").strip() == "Plain fallback body.",
+            "second message plain body mismatch",
+        )
+        check(
+            (tail[1].html or "").strip() == "<p>HTML body.</p>",
+            "second message html body mismatch",
+        )
+        check(
+            tail[1].reply_to is not None and tail[1].reply_to.email == "support@example.test",
+            "second message reply_to mismatch",
+        )
         check(
             tail[1].all_recipients() == ("bob@example.test", "cc@example.test", "bcc@example.test"),
             "second message recipients mismatch",
@@ -64,3 +80,7 @@ async def contract_mail_transport(
         check(tail[1].headers.get("X-Contract-Id") == "mail-001", "custom header mismatch")
         check(len(tail[1].attachments) == 1, "attachment count mismatch")
         check(tail[1].attachments[0].filename == "report.txt", "attachment filename mismatch")
+        check(
+            tail[1].attachments[0].content == b"contract-attachment",
+            "attachment content mismatch",
+        )

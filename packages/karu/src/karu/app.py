@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from karu.cache.manager import CacheManager
     from karu.db import DB
     from karu.hash.hasher import Hasher
+    from karu.metrics.collectors import BuiltinMetrics
+    from karu.metrics.registry import MetricsRegistry
     from karu.rate.limiter import RateLimiter
     from karu.redis.connections import Connections
 
@@ -100,6 +102,18 @@ class App(
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
         _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
 
+        resolved_tracer: TelemetryTracer = NoOpTracer()
+        if opts.tracer is not None:
+            from karu.tracing.otel import OTelConfig, OTelTracer
+
+            if isinstance(opts.tracer, OTelConfig):
+                try:
+                    resolved_tracer = OTelTracer.from_config(opts.tracer)
+                except (ImportError, ValueError) as exc:
+                    errors.append(exc)
+            else:
+                resolved_tracer = opts.tracer
+
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
@@ -107,7 +121,13 @@ class App(
         self.logger: Any = app_logger
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
-        self.tracer: TelemetryTracer = opts.tracer if opts.tracer is not None else NoOpTracer()
+        self.tracer: TelemetryTracer = resolved_tracer
+        self.metrics: MetricsRegistry | None = None
+        self._builtin_metrics: BuiltinMetrics | None = None
+        if opts.metrics is not None and opts.metrics.enabled:
+            from karu.metrics.collectors import setup_app_metrics
+
+            self.metrics, self._builtin_metrics = setup_app_metrics(self, opts.metrics)
         self.error_reporter: _boot_runtime.AppErrorReporter = _boot_runtime.AppErrorReporter(self)
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations
@@ -233,8 +253,19 @@ class App(
                 with contextlib.suppress(Exception):
                     await stack.aclose()
             await _boot_runtime.shutdown_runtime(self)
+            self._shutdown_tracer()
             self._started = False
             self._close_logger_sink()
+
+    def _shutdown_tracer(self) -> None:
+        flush_fn = getattr(self.tracer, "force_flush", None)
+        if callable(flush_fn):
+            with contextlib.suppress(Exception):
+                flush_fn()
+        shutdown_fn = getattr(self.tracer, "shutdown", None)
+        if callable(shutdown_fn):
+            with contextlib.suppress(Exception):
+                shutdown_fn()
 
     def _close_logger_sink(self) -> None:
         sink = getattr(self.logger, "_logger", None)

@@ -17,6 +17,7 @@ from karu.testing.storage import StorageFake
 from karu.testing.two_apps import AppPair, two_apps
 from karu.testing.web import TestResponse
 from karu.testing.websocket import WebSocketClosed, WebSocketSession
+from karu.tracing.recording import RecordedSpan, RecordingTracer
 
 __all__ = [
     "ASGIResult",
@@ -30,6 +31,8 @@ __all__ = [
     "MailFake",
     "ProcessFake",
     "QueueFake",
+    "RecordedSpan",
+    "RecordingTracer",
     "RefreshDatabase",
     "ServerSentEvent",
     "StorageFake",

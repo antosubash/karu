@@ -1,0 +1,248 @@
+"""Built-in HTTP, DB pool, and Queue metric collectors and /metrics route mounting."""
+
+from __future__ import annotations
+
+import contextlib
+import hmac
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from karu._internal.routepattern import normalize_uri
+from karu.metrics.config import MetricsConfig
+from karu.metrics.registry import (
+    PROMETHEUS_CONTENT_TYPE,
+    Counter,
+    Gauge,
+    Histogram,
+    MetricsRegistry,
+)
+from karu.web.response import Response, text
+
+if TYPE_CHECKING:
+    from karu.routing.router import Router
+    from karu.web.request import Request
+
+__all__ = [
+    "BuiltinMetrics",
+    "mount_metrics_route",
+    "record_http_finish",
+    "record_http_start",
+    "record_queue_job",
+    "setup_app_metrics",
+]
+
+
+@dataclass(slots=True)
+class BuiltinMetrics:
+    """References to built-in instruments registered on an App's MetricsRegistry."""
+
+    http_requests_total: Counter | None = None
+    http_request_duration_seconds: Histogram | None = None
+    http_requests_in_flight: Gauge | None = None
+    db_pool_size: Gauge | None = None
+    db_pool_checked_out: Gauge | None = None
+    db_pool_overflow: Gauge | None = None
+    queue_jobs_total: Counter | None = None
+    queue_depth: Gauge | None = None
+    known_queues: set[str] = field(default_factory=lambda: {"default"})
+
+
+def _safe_pool_stat(pool: Any, method_name: str) -> float | None:
+    fn = getattr(pool, method_name, None)
+    if not callable(fn):
+        return None
+    try:
+        value = fn()
+    except Exception:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _sample_engine_pool(
+    engine: Any,
+    connection_label: str,
+    builtin: BuiltinMetrics,
+) -> None:
+    sync_engine = getattr(engine, "sync_engine", engine)
+    pool = getattr(sync_engine, "pool", None)
+    if pool is None:
+        return
+    if builtin.db_pool_size is not None and (size := _safe_pool_stat(pool, "size")) is not None:
+        builtin.db_pool_size.set(size, connection=connection_label)
+    if (
+        builtin.db_pool_checked_out is not None
+        and (checked_out := _safe_pool_stat(pool, "checkedout")) is not None
+    ):
+        builtin.db_pool_checked_out.set(checked_out, connection=connection_label)
+    if (
+        builtin.db_pool_overflow is not None
+        and (overflow := _safe_pool_stat(pool, "overflow")) is not None
+    ):
+        builtin.db_pool_overflow.set(overflow, connection=connection_label)
+
+
+def _collect_db_pool_stats(app: Any, builtin: BuiltinMetrics) -> None:
+    db = getattr(app, "_db", None)
+    if db is None:
+        return
+    primary = getattr(db, "primary_engine", None)
+    if primary is not None:
+        _sample_engine_pool(primary, "primary", builtin)
+    replicas = getattr(db, "read_engines", ()) or ()
+    for idx, replica in enumerate(replicas):
+        _sample_engine_pool(replica, f"replica_{idx}", builtin)
+
+
+async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
+    if builtin.queue_depth is None:
+        return
+    manager = getattr(app, "_queue", None)
+    if manager is None:
+        return
+    with contextlib.suppress(Exception):
+        drv = manager.use()
+        mem_queues = getattr(drv, "_queues", None)
+        if isinstance(mem_queues, dict):
+            for qname in mem_queues:
+                if isinstance(qname, str) and qname:
+                    builtin.known_queues.add(qname)
+        has_size = callable(getattr(drv, "pending_count", None)) or callable(
+            getattr(drv, "size", None)
+        )
+        if not has_size:
+            return
+        for qname in tuple(sorted(builtin.known_queues)):
+            with contextlib.suppress(Exception):
+                depth = await manager.pending_count(qname)
+                builtin.queue_depth.set(float(depth), queue=qname)
+
+
+def setup_app_metrics(app: Any, config: MetricsConfig) -> tuple[MetricsRegistry, BuiltinMetrics]:
+    """Create a per-App MetricsRegistry and register built-in instruments/collectors."""
+    registry = MetricsRegistry()
+    builtin = BuiltinMetrics()
+
+    if config.include_http:
+        builtin.http_requests_total = registry.counter(
+            "karu_http_requests_total",
+            "Total HTTP requests handled by Karu.",
+            label_names=("method", "route", "status"),
+        )
+        builtin.http_request_duration_seconds = registry.histogram(
+            "karu_http_request_duration_seconds",
+            "HTTP request latency in seconds.",
+            label_names=("method", "route"),
+        )
+        builtin.http_requests_in_flight = registry.gauge(
+            "karu_http_requests_in_flight",
+            "Number of HTTP requests currently in flight.",
+        )
+
+    if config.include_db:
+        builtin.db_pool_size = registry.gauge(
+            "karu_db_pool_size",
+            "Configured database connection pool size.",
+            label_names=("connection",),
+        )
+        builtin.db_pool_checked_out = registry.gauge(
+            "karu_db_pool_checked_out",
+            "Number of database connections currently checked out from the pool.",
+            label_names=("connection",),
+        )
+        builtin.db_pool_overflow = registry.gauge(
+            "karu_db_pool_overflow",
+            "Current overflow connections in the database pool.",
+            label_names=("connection",),
+        )
+        registry.register_collector(lambda: _collect_db_pool_stats(app, builtin))
+
+    if config.include_queue:
+        builtin.queue_jobs_total = registry.counter(
+            "karu_queue_jobs_total",
+            "Total queue jobs by queue name and status.",
+            label_names=("queue", "status"),
+        )
+        builtin.queue_depth = registry.gauge(
+            "karu_queue_depth",
+            "Current number of pending jobs in a queue.",
+            label_names=("queue",),
+        )
+        registry.register_collector(lambda: _collect_queue_depth(app, builtin))
+
+    return registry, builtin
+
+
+def record_http_start(app: Any) -> bool:
+    """Increment in-flight HTTP gauge if HTTP metrics are enabled on ``app``."""
+    builtin: BuiltinMetrics | None = getattr(app, "_builtin_metrics", None)
+    if builtin is None or builtin.http_requests_in_flight is None:
+        return False
+    builtin.http_requests_in_flight.inc()
+    return True
+
+
+def record_http_finish(
+    app: Any,
+    *,
+    method: str,
+    route_pattern: str,
+    status: int,
+    duration_seconds: float,
+    decrement_in_flight: bool = True,
+) -> None:
+    """Record completed HTTP request metrics using matched route pattern (never raw path)."""
+    builtin: BuiltinMetrics | None = getattr(app, "_builtin_metrics", None)
+    if builtin is None:
+        return
+    if decrement_in_flight and builtin.http_requests_in_flight is not None:
+        builtin.http_requests_in_flight.dec()
+    route_label = route_pattern if route_pattern else "unmatched"
+    if builtin.http_requests_total is not None:
+        builtin.http_requests_total.inc(method=method, route=route_label, status=str(status))
+    if builtin.http_request_duration_seconds is not None:
+        builtin.http_request_duration_seconds.observe(
+            max(0.0, duration_seconds), method=method, route=route_label
+        )
+
+
+def record_queue_job(app: Any, queue: str, status: str, count: int = 1) -> None:
+    """Increment ``karu_queue_jobs_total`` and remember queue name for depth sampling."""
+    if app is None or count <= 0:
+        return
+    builtin: BuiltinMetrics | None = getattr(app, "_builtin_metrics", None)
+    if builtin is None or builtin.queue_jobs_total is None:
+        return
+    qname = queue or "default"
+    builtin.known_queues.add(qname)
+    builtin.queue_jobs_total.inc(float(count), queue=qname, status=status)
+
+
+def _check_bearer_token(auth_header: str, expected: str) -> bool:
+    scheme, sep, token = auth_header.strip().partition(" ")
+    if sep != " " or scheme.lower() != "bearer":
+        return False
+    return hmac.compare_digest(token.strip().encode("utf-8"), expected.encode("utf-8"))
+
+
+def mount_metrics_route(router: Router, config: MetricsConfig) -> None:
+    """Mount the Prometheus /metrics endpoint on the bare stack (excluded from OpenAPI)."""
+    if not config.enabled:
+        return
+    metrics_path = normalize_uri(config.path)
+    expected_token = config.auth_token
+
+    async def _serve_metrics(r: Request) -> Response:
+        if expected_token:
+            auth_header = r.headers.get("authorization", "")
+            if not _check_bearer_token(auth_header, expected_token):
+                return text("Unauthorized", status=401).with_header("WWW-Authenticate", "Bearer")
+        registry: MetricsRegistry | None = getattr(r.app, "metrics", None)
+        body = await registry.render_async() if registry is not None else ""
+        return text(body, status=200).with_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
+
+    def _register(r: Router) -> None:
+        r.get(metrics_path, _serve_metrics).openapi(include_in_schema=False)
+
+    router.stack("bare").group(_register)

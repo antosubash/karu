@@ -70,10 +70,7 @@ def resolve_app_tracer(app: Any) -> TelemetryTracer:
 
 def active_tracer() -> TelemetryTracer:
     """Return the active UnitScope App's tracer, or a zero-overhead NoOpTracer."""
-    app = current_app()
-    if app is None:
-        return _NOOP_TRACER
-    return resolve_app_tracer(app)
+    return resolve_app_tracer(current_app())
 
 
 def start(name: str, **attrs: Any) -> AbstractAsyncContextManager[TelemetrySpan]:

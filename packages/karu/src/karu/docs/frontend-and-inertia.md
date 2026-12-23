@@ -126,7 +126,7 @@ Key exports in `karu.inertia`:
 
 - Core: `InertiaManager`, `InertiaMiddleware`, `Page`, `render`, `render_page`, `resolve_page_dict`, `location`, `validate_inertia_location`.
 - Shared data & flash: `share`, `share_request`, `flash`, `INERTIA_FLASH_KEY`, `INERTIA_SHARED_EXTRA_KEY`.
-- Prop helpers: `lazy` (`LazyProp`), `optional` (`OptionalProp`), `always` (`AlwaysProp`), `defer` (`DeferProp`), `merge` (`MergeProp`), `deep_merge`, `once` (`OnceProp`), `scroll` (`ScrollProp`).
+- Prop helpers: `lazy` (`LazyProp`), `optional` (`OptionalProp`), `always` (`AlwaysProp`), `defer` (`DeferProp`), `merge` (`MergeProp`), `deep_merge`, `once` (`OnceProp`), `scroll` (`ScrollProp`), `live` (`LiveProp`, `LIVE_EVENT_NAME`, `broadcast_live`).
 - Big integers: `preserve_big_integers` (`JS_MAX_SAFE_INT`).
 - SSR & DevTools: `SSRClient`, `SSRResponse`, `DevToolsEntry`, `DevToolsRecorder`.
 
@@ -136,6 +136,33 @@ Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `I
 - **Validation error bag shape:** Failed web validations flash errors into the shared `errors` prop shaped as `Record<string, string[]>` (each field maps to a list of error message strings). The scaffold's `resources/js/global.d.ts` tells `@inertiajs/core` so (`declare module "@inertiajs/core" { interface InertiaConfig { errorValueType: string[] } }`), making `form.errors.email` a `string[]` (render `form.errors.email?.[0]`); `@inertiajs/core` is a direct dependency because pnpm only applies the augmentation then. Add your shared props (`sharedPageProps`) and flash type (`flashDataType`) to the same interface.
 - **`InertiaMiddleware(render_errors=True)`** renders `403`/`404`/`419`/`500`/`503` `HttpError`s as the `Error` page for Inertia visits and HTML requests, keeping the error's headers (`X-CSRF-Error`, …) and `X-Karu-Reason`. Clients that expect JSON (`Accept: application/json`, non-Inertia XHR) still get the regular JSON error.
 - **Testing:** use `client.inertia().get(url)` (sends `X-Inertia` and the current `X-Inertia-Version`) or `client.inertia_headers()`; see `testing.md`.
+
+### Realtime Live Props (`karu.inertia.live`)
+
+Subscribe individual Inertia props to Karu Reverb channels so changes broadcast from handlers or background jobs trigger targeted Inertia partial reloads (`router.reload({ only: [...] })`):
+
+```python
+from karu.inertia import broadcast_live, live, render
+from karu.web import Request, Response
+
+
+async def orders_page(r: Request) -> Response:
+    return await render(
+        "Orders",
+        {
+            "orders": live("private-orders", lambda: load_orders(), throttle_ms=250),
+        },
+        r=r,
+    )
+
+
+async def notify_orders_updated() -> None:
+    await broadcast_live("private-orders", props=["orders"])
+```
+
+- `live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=0)` validates channel names using Reverb's rules (1–200 ASCII chars, rejecting `:`, whitespace, and control characters), evaluates `value` on initial render and on partial reloads requesting that prop, and emits a `liveProps` metadata map on the Inertia page payload (`{propKey: {"channels": [...], "event": ..., "throttleMs": ...}}`).
+- `broadcast_live(channel, *, event=LIVE_EVENT_NAME, props=None, except_socket_id=None)` publishes `{"props": list(props) | None}` through `karu.broadcast.broadcast()`, integrating automatically with `BroadcastFake`, `LocalDriver` (`ChannelHub`), `RedisDriver`, `to_others()`, and database `after_commit`.
+- On the client, call `useLiveProps()` from `resources/js/hooks/useLiveProps.ts` (included in the starter template) inside your React page component. It subscribes to the Reverb WebSocket endpoint (`/app` by default), authorizes `private-`/`presence-` channels against `/broadcasting/auth`, coalesces bursts with `throttleMs`, and calls `router.reload({ only: [...] })`.
 
 ## Scaffolding New Apps (`karu new`)
 

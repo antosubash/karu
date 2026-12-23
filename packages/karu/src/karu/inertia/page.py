@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from karu.inertia.live import LiveProp
 from karu.inertia.props import (
     AlwaysProp,
     DeferProp,
@@ -163,6 +164,7 @@ async def resolve_page_dict(
     deep_merge_props: list[str] = []
     scroll_props: dict[str, dict[str, Any]] = {}
     once_props: dict[str, dict[str, Any]] = {}
+    live_props: dict[str, dict[str, Any]] = {}
 
     for key, raw_val in merged_raw.items():
         if isinstance(raw_val, AlwaysProp):
@@ -196,6 +198,16 @@ async def resolve_page_dict(
             if expires_ms is not None:
                 entry["expiresAt"] = expires_ms
             once_props[once_key] = entry
+            continue
+
+        if isinstance(raw_val, LiveProp):
+            live_props[key] = {
+                "channels": list(raw_val.channels),
+                "event": raw_val.event,
+                "throttleMs": raw_val.throttle_ms,
+            }
+            if not is_partial or _is_included_on_partial(key, only, excluded):
+                resolved_props[key] = await eval_prop_value(raw_val.value)
             continue
 
         if is_partial and not _is_included_on_partial(key, only, excluded):
@@ -283,6 +295,8 @@ async def resolve_page_dict(
         payload["scrollProps"] = scroll_props
     if once_props:
         payload["onceProps"] = once_props
+    if live_props:
+        payload["liveProps"] = live_props
     if flash_data:
         payload["flash"] = flash_data
 

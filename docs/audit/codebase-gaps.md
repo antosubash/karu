@@ -71,5 +71,4 @@ Missing driver contract suites:
 Per `docs/implementation-plan.md` and `README.md`:
 
 - `sqs` queue driver and durable `workflow` engine (Phase 5b)
-- `inertia.live()` (Phase 7)
-- Shipped since `v0.1.0`: `karu.feature`, `karu.notification`, `karu.sms`, `karu.slack`, `SESTransport`, and `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`) + `Query.where_full_text` / `Query.order_by_vector_distance`
+- Shipped since `v0.1.0`: `karu.feature`, `karu.notification`, `karu.sms`, `karu.slack`, `SESTransport`, `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`) + `Query.where_full_text` / `Query.order_by_vector_distance`, and `karu.inertia.live()` / `broadcast_live()` + `useLiveProps`

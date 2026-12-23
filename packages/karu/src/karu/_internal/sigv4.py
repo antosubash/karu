@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, quote, urlsplit
@@ -12,8 +13,9 @@ from karu import date as karu_date
 from karu._internal.json import SecretStr
 from karu._internal.outbound import unwrap_secret
 
-__all__ = ["sign_aws_v4"]
+__all__ = ["sign_aws_v4", "validate_aws_region"]
 
+_AWS_REGION_RE = re.compile(r"^[a-z0-9-]+$")
 _ALGORITHM = "AWS4-HMAC-SHA256"
 _RESERVED_HEADERS = frozenset(
     {
@@ -24,6 +26,14 @@ _RESERVED_HEADERS = frozenset(
         "x-amz-security-token",
     }
 )
+
+
+def validate_aws_region(region: str, *, label: str = "AWS") -> str:
+    """Strip and validate an AWS region identifier (e.g. ``us-east-1``)."""
+    cleaned = region.strip()
+    if not cleaned or not _AWS_REGION_RE.fullmatch(cleaned):
+        raise ValueError(f"{label} requires a valid AWS region (got {region!r}).")
+    return cleaned
 
 
 def _hmac_sha256(key: bytes, msg: str) -> bytes:

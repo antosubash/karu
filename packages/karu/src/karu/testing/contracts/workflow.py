@@ -1,0 +1,162 @@
+"""Reusable backend-agnostic contract suite for Karu durable workflow stores."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from karu.testing.contracts._helpers import require_capability as check
+from karu.workflow.types import WorkflowError, WorkflowNotFoundError
+
+__all__ = ["contract_workflow_store"]
+
+
+async def contract_workflow_store(store: Any) -> None:
+    """Exercise ``WorkflowStore``: runs, atomic claim, idempotent events, signals, statuses."""
+    base_time = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+    run_id = f"wf-{uuid.uuid4().hex[:12]}"
+    child_id = f"wf-child-{uuid.uuid4().hex[:12]}"
+
+    # Missing run returns None
+    check(await store.get_run(run_id) is None, "get_run() on missing run must return None")
+
+    # Create run & retrieve
+    created = await store.create_run(
+        run_id=run_id,
+        name="contract.order",
+        payload={"order_id": 42, "items": ["a", "b"]},
+        now=base_time,
+    )
+    check(created.id == run_id, "create_run() must preserve run_id")
+    check(created.status == "pending", f"initial status must be pending, got {created.status!r}")
+    check(created.payload == {"order_id": 42, "items": ["a", "b"]}, "payload mismatch")
+
+    fetched = await store.get_run(run_id)
+    check(fetched is not None and fetched.id == run_id, "get_run() must return created run")
+
+    # Duplicate create_run raises WorkflowError
+    try:
+        await store.create_run(run_id=run_id, name="contract.order", payload={}, now=base_time)
+    except WorkflowError:
+        pass
+    else:
+        raise AssertionError("duplicate create_run() must raise WorkflowError")
+
+    # Atomic claim_run succeeds once, second claim returns None while running
+    claimed = await store.claim_run(run_id, expected_statuses=("pending", "waiting"), now=base_time)
+    check(claimed is not None and claimed.status == "running", "first claim_run() must succeed")
+    second_claim = await store.claim_run(
+        run_id, expected_statuses=("pending", "waiting"), now=base_time
+    )
+    check(second_claim is None, "second concurrent claim_run() on running run must return None")
+
+    # Idempotent record_event + lazy decode_payload()
+    ev1 = await store.record_event(run_id, "step", "charge", {"tx": "tx_1"}, now=base_time)
+    ev1_dup = await store.record_event(
+        run_id, "step", "charge", {"tx": "tx_DIFFERENT"}, now=base_time + timedelta(seconds=1)
+    )
+    check(
+        ev1_dup.seq == ev1.seq, "duplicate record_event() must be idempotent and keep original seq"
+    )
+    check(
+        ev1_dup.decode_payload() == {"tx": "tx_1"},
+        "duplicate record_event() must preserve original payload",
+    )
+
+    ev2 = await store.record_event(
+        run_id, "now", "now:1", base_time.isoformat(), now=base_time + timedelta(seconds=2)
+    )
+    events = await store.list_events(run_id)
+    check([e.key for e in events] == ["charge", "now:1"], f"unexpected event order: {events!r}")
+    check(events[0].seq < events[1].seq, "events must be ordered by ascending seq")
+    check(ev2.decode_payload() == base_time.isoformat(), "lazy decode_payload() mismatch")
+
+    # Signals: missing -> (False, None); has_pending_signal & FIFO consumption
+    check(
+        await store.has_pending_signal(run_id, "approved") is False,
+        "has_pending_signal() must be False when no signals exist",
+    )
+    found, val = await store.consume_signal(run_id, "approved")
+    check(found is False and val is None, "missing signal must return (False, None)")
+    await store.record_signal(run_id, "approved", {"by": "alice"}, now=base_time)
+    await store.record_signal(
+        run_id, "approved", {"by": "bob"}, now=base_time + timedelta(seconds=1)
+    )
+    check(
+        await store.has_pending_signal(run_id, "approved") is True,
+        "has_pending_signal() must be True when unconsumed signals exist",
+    )
+    found1, val1 = await store.consume_signal(run_id, "approved")
+    found2, val2 = await store.consume_signal(run_id, "approved")
+    found3, val3 = await store.consume_signal(run_id, "approved")
+    check(found1 is True and val1 == {"by": "alice"}, f"first signal mismatch: {(found1, val1)!r}")
+    check(found2 is True and val2 == {"by": "bob"}, f"second signal mismatch: {(found2, val2)!r}")
+    check(found3 is False and val3 is None, "exhausted signals must return (False, None)")
+    check(
+        await store.has_pending_signal(run_id, "approved") is False,
+        "has_pending_signal() must be False after all signals are consumed",
+    )
+
+    # Waiting transition & wake_at/waiting_signal persistence
+    wake_time = base_time + timedelta(minutes=5)
+    waiting = await store.update_status(
+        run_id,
+        "waiting",
+        wake_at=wake_time,
+        waiting_signal="confirm",
+        now=base_time + timedelta(seconds=3),
+    )
+    check(waiting.status == "waiting", "status must update to waiting")
+    check(waiting.waiting_signal == "confirm", "waiting_signal mismatch")
+    check(waiting.wake_at == wake_time, "wake_at mismatch")
+
+    # Claiming a waiting run clears wake_at and waiting_signal
+    reclaimed = await store.claim_run(run_id, expected_statuses=("waiting",), now=wake_time)
+    check(reclaimed is not None and reclaimed.status == "running", "re-claim of waiting run failed")
+    check(
+        reclaimed.wake_at is None and reclaimed.waiting_signal is None,
+        "claim must clear wait fields",
+    )
+
+    # Child run & status filtering via list_runs
+    child = await store.create_run(
+        run_id=child_id,
+        name="contract.child",
+        payload={"step": 1},
+        parent_run_id=run_id,
+        now=base_time + timedelta(seconds=5),
+    )
+    check(child.parent_run_id == run_id, "parent_run_id must be persisted")
+
+    completed = await store.update_status(
+        run_id,
+        "completed",
+        result={"ok": True, "count": 2},
+        now=base_time + timedelta(seconds=10),
+    )
+    check(completed.status == "completed", "completed transition failed")
+    check(completed.result == {"ok": True, "count": 2}, "result mismatch")
+    check(completed.completed_at is not None, "completed_at must be set on terminal status")
+
+    # Conditional transition_status refuses mismatched status
+    no_op = await store.transition_status(
+        run_id,
+        "cancelled",
+        expected_statuses=("pending", "running", "waiting"),
+        now=base_time + timedelta(seconds=11),
+    )
+    check(no_op is None, "transition_status() must return None when expected status mismatches")
+
+    completed_runs = await store.list_runs(status="completed", limit=20)
+    check(any(r.id == run_id for r in completed_runs), "list_runs(status='completed') missing run")
+    pending_runs = await store.list_runs(status="pending", limit=20)
+    check(any(r.id == child_id for r in pending_runs), "list_runs(status='pending') missing child")
+
+    # Missing run update raises WorkflowNotFoundError
+    try:
+        await store.update_status("missing-workflow-run-id", "cancelled")
+    except WorkflowNotFoundError:
+        pass
+    else:
+        raise AssertionError("update_status() on missing run must raise WorkflowNotFoundError")

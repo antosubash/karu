@@ -46,6 +46,7 @@ class Registrar:
         self.mailer_items: dict[str, Any] = {}
         self.notification_channel_items: dict[str, Any] = {}
         self.searchable_items: list[type[Any]] = []
+        self.workflow_items: list[type[Any]] = []
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
@@ -252,6 +253,18 @@ class Registrar:
                 )
                 continue
             self.searchable_items.append(model_cls)
+
+    def workflow(self, *workflows: type[Any]) -> None:
+        """Register one or more durable Workflow classes on this App's WorkflowManager."""
+        from karu.workflow.types import validate_workflow_class
+
+        for wf_cls in workflows:
+            try:
+                validate_workflow_class(wf_cls, context="workflow()")
+            except TypeError as exc:
+                self.problems.append(exc)
+                continue
+            self.workflow_items.append(wf_cls)
 
     def rate_limiter(self, name: str, fn: Callable[..., Any]) -> None:
         """Register a named rate limiter resolved by ``Throttle.named(name)`` on this App.

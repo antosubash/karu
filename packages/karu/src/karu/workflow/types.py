@@ -1,0 +1,154 @@
+"""Core types, exceptions, and base classes for Karu durable replayable workflows."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+
+from karu import date as karu_date
+from karu._internal.errors import KaruError
+from karu._internal.json import decode_json
+from karu._internal.protocols import Clock
+
+if TYPE_CHECKING:
+    from karu.workflow.engine import WorkflowContext
+
+__all__ = [
+    "ACTIVE_STATUSES",
+    "TERMINAL_STATUSES",
+    "Workflow",
+    "WorkflowCancelledError",
+    "WorkflowError",
+    "WorkflowEvent",
+    "WorkflowNotFoundError",
+    "WorkflowRun",
+    "WorkflowStatus",
+    "WorkflowTimeoutError",
+    "workflow_name_of",
+]
+
+type WorkflowStatus = Literal[
+    "pending",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "cancelled",
+]
+
+ACTIVE_STATUSES: frozenset[str] = frozenset({"pending", "running", "waiting"})
+TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
+_UNSET: Any = object()
+
+
+def resolve_now(clock: Clock | None, override: datetime | None = None) -> datetime:
+    """Return ``override`` if provided, else ``clock.now()``, else ``karu.date.now()``."""
+    if override is not None:
+        return override
+    if clock is not None:
+        return clock.now()
+    return karu_date.now()
+
+
+def validate_workflow_class(
+    workflow_cls: Any, *, context: str = "Workflow registration"
+) -> type[Any]:
+    """Validate that ``workflow_cls`` is a class implementing ``run()``."""
+    if not isinstance(workflow_cls, type) or not callable(getattr(workflow_cls, "run", None)):
+        raise TypeError(
+            f"{context} expects a Workflow class implementing async def run(), "
+            f"got {workflow_cls!r}."
+        )
+    return workflow_cls
+
+
+class WorkflowError(KaruError):
+    """Base exception for Karu durable workflow errors."""
+
+
+class WorkflowCancelledError(WorkflowError):
+    """Raised when a workflow run or child workflow is cancelled."""
+
+
+class WorkflowTimeoutError(WorkflowError):
+    """Raised when waiting for a workflow signal exceeds its timeout."""
+
+
+class WorkflowNotFoundError(WorkflowError):
+    """Raised when a requested workflow run ID does not exist."""
+
+
+class _SuspendWorkflowError(Exception):
+    """Internal control-flow signal suspending a workflow turn until a timer, signal, or child."""
+
+    def __init__(
+        self,
+        *,
+        wake_at: datetime | None = None,
+        waiting_signal: str | None = None,
+        waiting_child_id: str | None = None,
+    ) -> None:
+        self.wake_at = wake_at
+        self.waiting_signal = waiting_signal
+        self.waiting_child_id = waiting_child_id
+        super().__init__("Workflow suspended.")
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowRun:
+    """Immutable snapshot of a durable workflow execution."""
+
+    id: str
+    name: str
+    status: WorkflowStatus
+    payload: dict[str, Any]
+    result: Any = None
+    error: str | None = None
+    wake_at: datetime | None = None
+    waiting_signal: str | None = None
+    parent_run_id: str | None = None
+    created_at: datetime = field(default_factory=karu_date.now)
+    updated_at: datetime = field(default_factory=karu_date.now)
+    completed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowEvent:
+    """Recorded deterministic history entry with lazy JSON payload decoding."""
+
+    seq: int
+    run_id: str
+    kind: str
+    key: str
+    payload_json: str
+    created_at: datetime
+
+    def decode_payload(self) -> Any:
+        """Lazily decode ``payload_json`` on demand during replay."""
+        return decode_json(self.payload_json)
+
+
+class Workflow:
+    """Base class for deterministic, replayable Karu workflows."""
+
+    name: ClassVar[str] = ""
+    queue: ClassVar[str] = "default"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        raise NotImplementedError(f"{type(self).__qualname__} must implement async def run().")
+
+
+def workflow_name_of(workflow_cls_or_name: type[Any] | str) -> str:
+    """Resolve the canonical registered name for a workflow class or string."""
+    if isinstance(workflow_cls_or_name, str):
+        cleaned = workflow_cls_or_name.strip()
+        if not cleaned:
+            raise ValueError("Workflow name must be a non-empty string.")
+        return cleaned
+    if isinstance(workflow_cls_or_name, type):
+        explicit = getattr(workflow_cls_or_name, "name", "")
+        if isinstance(explicit, str) and explicit.strip():
+            return explicit.strip()
+        return workflow_cls_or_name.__qualname__
+    raise TypeError(f"Expected a Workflow subclass or name string, got {workflow_cls_or_name!r}.")

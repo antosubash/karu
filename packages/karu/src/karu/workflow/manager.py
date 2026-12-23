@@ -1,0 +1,329 @@
+"""Per-App WorkflowManager and allowlisted RunWorkflowJob queue driver."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from karu._internal.json import encode_json_str
+from karu._internal.protocols import Clock
+from karu._internal.scope import require_app
+from karu.workflow.engine import WorkflowContext
+from karu.workflow.store import MemoryWorkflowStore, WorkflowStore
+from karu.workflow.types import (
+    _UNSET,
+    TERMINAL_STATUSES,
+    WorkflowCancelledError,
+    WorkflowError,
+    WorkflowEvent,
+    WorkflowNotFoundError,
+    WorkflowRun,
+    WorkflowStatus,
+    _SuspendWorkflowError,
+    resolve_now,
+    validate_workflow_class,
+    workflow_name_of,
+)
+
+__all__ = ["RunWorkflowJob", "WorkflowManager"]
+
+
+@dataclass(slots=True)
+class RunWorkflowJob:
+    """Allowlisted JSON-only queue job driving one deterministic workflow turn."""
+
+    __karu_job_name__ = "karu.workflow.run"
+    queue = "default"
+    after_commit = True
+
+    run_id: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"run_id": self.run_id}
+
+    async def handle(self) -> None:
+        app = require_app("karu.workflow.run")
+        await app.workflows.run_once(self.run_id)
+
+
+class WorkflowManager:
+    """Per-App durable workflow orchestrator with zero global mutable state."""
+
+    def __init__(
+        self,
+        *,
+        store: WorkflowStore | None = None,
+        workflows: Sequence[type[Any]] = (),
+        queue_resolver: Callable[[], Any] | None = None,
+        clock: Clock | None = None,
+    ) -> None:
+        self._store: WorkflowStore = (
+            store if store is not None else MemoryWorkflowStore(clock=clock)
+        )
+        self._queue_resolver = queue_resolver
+        self._clock = clock
+        self._registry: dict[str, type[Any]] = {}
+        for wf_cls in workflows:
+            self.register(wf_cls)
+
+    @property
+    def store(self) -> WorkflowStore:
+        return self._store
+
+    def _now(self) -> datetime:
+        return resolve_now(self._clock)
+
+    def register(self, workflow_cls: type[Any]) -> type[Any]:
+        """Register a Workflow class on this manager."""
+        validate_workflow_class(workflow_cls)
+        name = workflow_name_of(workflow_cls)
+        existing = self._registry.get(name)
+        if existing is not None and existing is not workflow_cls:
+            raise ValueError(
+                f"Duplicate workflow name {name!r}: "
+                f"{existing.__qualname__} vs {workflow_cls.__qualname__}."
+            )
+        self._registry[name] = workflow_cls
+        return workflow_cls
+
+    def registered_workflows(self) -> tuple[type[Any], ...]:
+        return tuple(self._registry.values())
+
+    def _resolve_workflow(self, workflow_cls_or_name: type[Any] | str) -> tuple[str, type[Any]]:
+        name = workflow_name_of(workflow_cls_or_name)
+        cls = self._registry.get(name)
+        if cls is None:
+            raise WorkflowError(f"Workflow {name!r} is not registered.")
+        return name, cls
+
+    def _queue_for(self, workflow_name: str, override: str | None = None) -> str:
+        if override is not None and override.strip():
+            return override.strip()
+        wf_cls = self._registry.get(workflow_name)
+        if wf_cls is not None:
+            q = getattr(wf_cls, "queue", "default")
+            if isinstance(q, str) and q.strip():
+                return q.strip()
+        return "default"
+
+    async def _enqueue(
+        self,
+        run_id: str,
+        *,
+        workflow_name: str,
+        queue: str | None = None,
+        delay: float | None = None,
+    ) -> None:
+        if self._queue_resolver is None:
+            return
+        queue_mgr = self._queue_resolver()
+        if queue_mgr is None:
+            return
+        if not queue_mgr.registry.is_registered(RunWorkflowJob.__karu_job_name__):
+            queue_mgr.register_job(RunWorkflowJob)
+        target_queue = self._queue_for(workflow_name, queue)
+        if delay is not None and delay > 0.0:
+            default_drv = queue_mgr.use()
+            if getattr(default_drv, "supports_retry", True) is False:
+                return
+        await queue_mgr.dispatch(
+            RunWorkflowJob(run_id=run_id),
+            queue=target_queue,
+            delay=delay,
+        )
+
+    async def _wake_parent(self, run: WorkflowRun) -> None:
+        if not run.parent_run_id:
+            return
+        parent = await self._store.get_run(run.parent_run_id)
+        if parent is None or parent.status != "waiting":
+            return
+        await self._enqueue(parent.id, workflow_name=parent.name)
+
+    async def start(
+        self,
+        workflow_cls_or_name: type[Any] | str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        run_id: str | None = None,
+        queue: str | None = None,
+        parent_run_id: str | None = None,
+    ) -> str:
+        """Create a new workflow run and dispatch its initial turn onto the queue."""
+        name, _wf_cls = self._resolve_workflow(workflow_cls_or_name)
+        rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else uuid.uuid4().hex
+        await self._store.create_run(
+            run_id=rid,
+            name=name,
+            payload=dict(payload) if payload is not None else {},
+            parent_run_id=parent_run_id,
+            now=self._now(),
+        )
+        await self._enqueue(rid, workflow_name=name, queue=queue)
+        return rid
+
+    async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
+        """Deliver an external signal to ``run_id`` and wake it if waiting."""
+        sig_name = name.strip()
+        if not sig_name:
+            raise ValueError("Signal name must be a non-empty string.")
+        await self._store.record_signal(run_id, sig_name, payload, now=self._now())
+        run = await self._store.get_run(run_id)
+        if (
+            run is not None
+            and run.status == "waiting"
+            and (run.waiting_signal is None or run.waiting_signal == sig_name)
+        ):
+            await self._enqueue(run_id, workflow_name=run.name)
+
+    async def cancel(self, run_id: str) -> WorkflowRun:
+        """Cancel a non-terminal workflow run and notify its parent if any."""
+        ts = self._now()
+        updated = await self._store.transition_status(
+            run_id,
+            "cancelled",
+            expected_statuses=("pending", "running", "waiting"),
+            wake_at=None,
+            waiting_signal=None,
+            completed_at=ts,
+            now=ts,
+        )
+        if updated is None:
+            existing = await self._store.get_run(run_id)
+            if existing is None:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            return existing
+        await self._wake_parent(updated)
+        return updated
+
+    async def retry(self, run_id: str) -> WorkflowRun:
+        """Reset a failed or cancelled workflow run back to pending and re-enqueue it."""
+        updated = await self._store.transition_status(
+            run_id,
+            "pending",
+            expected_statuses=("failed", "cancelled"),
+            error=None,
+            wake_at=None,
+            waiting_signal=None,
+            completed_at=None,
+            now=self._now(),
+        )
+        if updated is None:
+            existing = await self._store.get_run(run_id)
+            if existing is None:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            raise WorkflowError(
+                "Only failed or cancelled workflows can be retried "
+                f"(run {run_id!r} is {existing.status!r})."
+            )
+        await self._enqueue(run_id, workflow_name=updated.name)
+        return updated
+
+    async def status(self, run_id: str) -> WorkflowRun:
+        """Return the current ``WorkflowRun`` snapshot or raise ``WorkflowNotFoundError``."""
+        run = await self._store.get_run(run_id)
+        if run is None:
+            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+        return run
+
+    async def list_runs(
+        self,
+        *,
+        status: WorkflowStatus | None = None,
+        limit: int = 50,
+    ) -> list[WorkflowRun]:
+        """List workflow runs ordered newest-first, optionally filtered by status."""
+        return await self._store.list_runs(status=status, limit=limit)
+
+    async def history(self, run_id: str) -> list[WorkflowEvent]:
+        """Return recorded deterministic replay events for ``run_id``."""
+        run = await self._store.get_run(run_id)
+        if run is None:
+            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+        return await self._store.list_events(run_id)
+
+    async def _finish_turn(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+    ) -> WorkflowRun | None:
+        ts = self._now()
+        updated = await self._store.transition_status(
+            run_id,
+            status,
+            expected_statuses=("running",),
+            result=result,
+            error=error,
+            wake_at=None,
+            waiting_signal=None,
+            completed_at=ts,
+            now=ts,
+        )
+        if updated is None:
+            return await self._store.get_run(run_id)
+        await self._wake_parent(updated)
+        return updated
+
+    async def run_once(self, run_id: str) -> WorkflowRun | None:
+        """Atomically claim and execute one deterministic turn of ``run_id``."""
+        claimed = await self._store.claim_run(
+            run_id,
+            expected_statuses=("pending", "waiting"),
+            now=self._now(),
+        )
+        if claimed is None:
+            return await self._store.get_run(run_id)
+
+        wf_cls = self._registry.get(claimed.name)
+        if wf_cls is None:
+            return await self._finish_turn(
+                run_id,
+                "failed",
+                error=f"WorkflowError: Workflow {claimed.name!r} is not registered.",
+            )
+
+        events = await self._store.list_events(run_id)
+        ctx = WorkflowContext(claimed, self, events)
+
+        try:
+            wf_instance = wf_cls()
+            result = await wf_instance.run(ctx, dict(claimed.payload))
+            encode_json_str(result)
+        except _SuspendWorkflowError as susp:
+            updated = await self._store.transition_status(
+                run_id,
+                "waiting",
+                expected_statuses=("running",),
+                wake_at=susp.wake_at,
+                waiting_signal=susp.waiting_signal,
+                now=self._now(),
+            )
+            if updated is None:
+                return await self._store.get_run(run_id)
+            requeued_immediately = False
+            if susp.waiting_signal is not None and await self._store.has_pending_signal(
+                run_id, susp.waiting_signal
+            ):
+                await self._enqueue(run_id, workflow_name=claimed.name)
+                requeued_immediately = True
+            if susp.waiting_child_id is not None:
+                child_run = await self._store.get_run(susp.waiting_child_id)
+                if child_run is not None and child_run.status in TERMINAL_STATUSES:
+                    await self._enqueue(run_id, workflow_name=claimed.name)
+                    requeued_immediately = True
+            if susp.wake_at is not None and not requeued_immediately:
+                delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
+                await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
+            return updated
+        except WorkflowCancelledError as exc:
+            return await self._finish_turn(run_id, "cancelled", error=str(exc) or None)
+        except Exception as exc:
+            return await self._finish_turn(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
+
+        return await self._finish_turn(run_id, "completed", result=result, error=None)

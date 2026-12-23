@@ -25,6 +25,7 @@ from karu import (
     tracing,
     urls,
     web,
+    workflow,
 )
 from karu._internal.errors import ScopeError, ShutdownError, StartupError
 from karu._internal.json import SecretStr
@@ -87,4 +88,5 @@ __all__ = [
     "tracing",
     "urls",
     "web",
+    "workflow",
 ]

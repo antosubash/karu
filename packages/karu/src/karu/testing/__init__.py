@@ -22,6 +22,7 @@ from karu.testing.storage import StorageFake
 from karu.testing.two_apps import AppPair, two_apps
 from karu.testing.web import TestResponse
 from karu.testing.websocket import WebSocketClosed, WebSocketSession
+from karu.testing.workflow import WorkflowFake, fake_workflows
 from karu.tracing.recording import RecordedSpan, RecordingTracer
 
 __all__ = [
@@ -51,6 +52,7 @@ __all__ = [
     "TestResponse",
     "WebSocketClosed",
     "WebSocketSession",
+    "WorkflowFake",
     "call_asgi",
     "fake_broadcast",
     "fake_features",
@@ -60,6 +62,7 @@ __all__ = [
     "fake_search",
     "fake_slack",
     "fake_sms",
+    "fake_workflows",
     "live_server",
     "require_postgres",
     "require_redis",

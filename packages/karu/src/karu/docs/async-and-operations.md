@@ -184,8 +184,8 @@ class OrderWorkflow(Workflow):
 ```
 
 - Register workflows via `Options(workflows=[OrderWorkflow], workflow_store=...)` or `registrar.workflow(OrderWorkflow)`.
-- `WorkflowContext` primitives: `await ctx.step(name, fn)` (side effect runs once and replays cached JSON), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
-- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `history`.
+- `WorkflowContext` primitives: `await ctx.step(name, fn, tries=1, backoff=None, timeout=None)` (side effect runs once with optional retries/timeout and replays cached JSON), `ctx.fatal(message)` / `karu.workflow.fatal(message)` (abort without retrying remaining tries), `await ctx.parallel(*branches)` (concurrent leaf branches cached per branch for replay), `ctx.inbox(signal_name, schema=...)` (`Inbox[T]` typed channel with `receive()` and `drain()`), `await ctx.claim_token(signal_name, ttl=...)` (HMAC-SHA256 signed resume token), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
+- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `runs`, `history`, `verify_claim_token`, `resume_with_token`, `fatal`.
 - CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`.
 
 ## Scheduler (`karu.schedule`)

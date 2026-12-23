@@ -105,7 +105,7 @@ async def test_step_retries_succeeds_on_third_attempt_and_records_span_attempts(
 
                 step_spans = [s for s in tracer.spans if s.name == "workflow.step"]
                 assert len(step_spans) == 1
-                assert step_spans[0].attributes["workflow.step.attempts"] == 3
+                assert step_spans[0].attributes["karu.workflow.step.attempts"] == 3
                 assert step_spans[0].exceptions == []
     finally:
         await app.close()
@@ -194,7 +194,7 @@ async def test_step_timeout_and_fatal_abort_without_retry(tmp_path: Path) -> Non
                     for s in tracer.spans
                     if s.name == "workflow.step" and s.attributes["karu.workflow.step"] == "charge"
                 )
-                assert fatal_span.attributes["workflow.step.attempts"] == 1
+                assert fatal_span.attributes["karu.workflow.step.attempts"] == 1
                 assert len(fatal_span.exceptions) == 1
                 assert isinstance(fatal_span.exceptions[0], FatalStepError)
     finally:

@@ -126,10 +126,18 @@ async def status(run_id: str) -> WorkflowRun:
     return run
 
 
-async def list_runs(*, status: WorkflowStatus | None = None, limit: int = 50) -> list[WorkflowRun]:
+async def list_runs(
+    *,
+    workflow_name: str | None = None,
+    status: WorkflowStatus | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[WorkflowRun]:
     """List workflow runs from the active App's ``WorkflowManager``."""
     app = require_app("karu.workflow.list_runs")
-    runs_list: list[WorkflowRun] = await app.workflows.list_runs(status=status, limit=limit)
+    runs_list: list[WorkflowRun] = await app.workflows.list_runs(
+        workflow_name=workflow_name, status=status, limit=limit, offset=offset
+    )
     return runs_list
 
 

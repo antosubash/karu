@@ -8,7 +8,7 @@ import hashlib
 import hmac
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from karu import date as karu_date
@@ -42,11 +42,16 @@ def _b64url_encode(raw: bytes) -> str:
 
 
 def _b64url_decode(encoded: str) -> bytes:
+    if not encoded.isascii():
+        raise InvalidClaimTokenError("Malformed workflow claim token encoding.")
     padding = "=" * (-len(encoded) % 4)
     try:
-        return base64.urlsafe_b64decode(encoded + padding)
+        raw = base64.urlsafe_b64decode(encoded + padding)
     except (ValueError, binascii.Error) as exc:
         raise InvalidClaimTokenError("Malformed workflow claim token encoding.") from exc
+    if _b64url_encode(raw) != encoded:
+        raise InvalidClaimTokenError("Non-canonical workflow claim token encoding.")
+    return raw
 
 
 def resolve_claim_sign_keys(app: Any, encrypter: Any = None) -> tuple[bytes, ...]:
@@ -67,6 +72,10 @@ def resolve_claim_sign_keys(app: Any, encrypter: Any = None) -> tuple[bytes, ...
     return keys
 
 
+def _ensure_utc(value: datetime) -> datetime:
+    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 def sign_claim_token(
     run_id: str,
     signal_name: str,
@@ -76,11 +85,12 @@ def sign_claim_token(
     """Sign ``(run_id, signal_name, expires_at)`` using the primary HKDF-derived subkey."""
     if not keys:
         raise WorkflowError("No signing keys available for workflow claim tokens.")
+    expires_utc = _ensure_utc(expires_at)
     payload_bytes = encode_json_str(
         {
             "r": run_id,
             "s": signal_name,
-            "e": expires_at.isoformat(),
+            "e": expires_utc.isoformat(),
         }
     ).encode("utf-8")
     b64_payload = _b64url_encode(payload_bytes)
@@ -102,7 +112,7 @@ def verify_claim_token_raw(
     if len(parts) != 3:
         raise InvalidClaimTokenError("Malformed workflow claim token.")
     version, b64_payload, b64_mac = parts
-    if version != _TOKEN_VERSION or not b64_payload or not b64_mac:
+    if version != _TOKEN_VERSION or not b64_payload or not b64_mac or not b64_payload.isascii():
         raise InvalidClaimTokenError("Unsupported or malformed workflow claim token.")
 
     raw_mac = _b64url_decode(b64_mac)
@@ -142,7 +152,7 @@ def verify_claim_token_raw(
     except ValueError as exc:
         raise InvalidClaimTokenError("Invalid expiry timestamp in workflow claim token.") from exc
 
-    if now >= expires_at:
+    if _ensure_utc(now) >= expires_at:
         raise InvalidClaimTokenError("Workflow claim token has expired.")
 
     return ClaimTokenPayload(run_id=run_id, signal_name=signal_name, expires_at=expires_at)

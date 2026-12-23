@@ -155,42 +155,42 @@ class WorkflowContext:
         )
         value: Any = None
         async with span_cm as span:
-            for attempt in range(1, tries + 1):
-                try:
-                    raw = fn()
-                    if inspect.isawaitable(raw):
-                        value = (
-                            await asyncio.wait_for(raw, timeout=timeout_seconds)
-                            if timeout_seconds is not None
-                            else await raw
-                        )
-                    else:
-                        value = raw
-                except FatalStepError as exc:
-                    if span is not None:
-                        span.set_attribute("workflow.step.attempts", attempt)
-                        span.record_exception(exc)
-                    raise
-                except _SuspendWorkflowError:
-                    raise
-                except Exception as exc:
-                    if attempt >= tries:
-                        if span is not None:
-                            span.set_attribute("workflow.step.attempts", attempt)
-                            span.record_exception(exc)
+            attempts = 0
+            try:
+                for attempt in range(1, tries + 1):
+                    attempts = attempt
+                    try:
+                        raw = fn()
+                        if inspect.isawaitable(raw):
+                            value = (
+                                await asyncio.wait_for(raw, timeout=timeout_seconds)
+                                if timeout_seconds is not None
+                                else await raw
+                            )
+                        else:
+                            value = raw
+                    except _SuspendWorkflowError:
                         raise
-                    delay = _backoff_for(backoff_schedule, attempt - 1)
-                    if delay > 0.0:
-                        await asyncio.sleep(delay)
-                except BaseException as exc:
-                    if span is not None:
-                        span.set_attribute("workflow.step.attempts", attempt)
-                        span.record_exception(exc)
-                    raise
-                else:
-                    if span is not None:
-                        span.set_attribute("workflow.step.attempts", attempt)
-                    break
+                    except Exception as exc:
+                        if isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
+                            attempt >= tries
+                        ):
+                            raise
+                        delay = _backoff_for(backoff_schedule, attempt - 1)
+                        if delay > 0.0:
+                            await asyncio.sleep(delay)
+                    else:
+                        break
+            except _SuspendWorkflowError:
+                raise
+            except BaseException as exc:
+                if span is not None:
+                    span.set_attribute("karu.workflow.step.attempts", attempts)
+                    span.record_exception(exc)
+                raise
+            else:
+                if span is not None:
+                    span.set_attribute("karu.workflow.step.attempts", attempts)
 
         event = await self._record("step", step_name, value)
         decoded: T = event.decode_payload()
@@ -216,9 +216,11 @@ class WorkflowContext:
                 branch_name = branch[0].strip()
                 if not branch_name:
                     raise ValueError("Workflow parallel branch name must be a non-empty string.")
+                branch_key = f"{group_key}:name:{branch_name}"
                 branch_fn = branch[1]
             elif callable(branch):
                 branch_name = f"{group_key}:branch_{idx}"
+                branch_key = branch_name
                 branch_fn = branch
             else:
                 raise TypeError(
@@ -227,7 +229,7 @@ class WorkflowContext:
             if branch_name in seen_names:
                 raise ValueError(f"Duplicate parallel branch name {branch_name!r}.")
             seen_names.add(branch_name)
-            resolved.append((branch_name, branch_fn))
+            resolved.append((branch_key, branch_fn))
 
         async def _run_branch(branch_key: str, branch_fn: Callable[[], Any]) -> Any:
             cached = self._history.get(("step", branch_key))

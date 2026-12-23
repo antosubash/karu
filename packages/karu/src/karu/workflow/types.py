@@ -111,6 +111,7 @@ class WorkflowRun:
     created_at: datetime = field(default_factory=karu_date.now)
     updated_at: datetime = field(default_factory=karu_date.now)
     completed_at: datetime | None = None
+    queue: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

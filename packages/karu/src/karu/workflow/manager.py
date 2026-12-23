@@ -152,7 +152,7 @@ class WorkflowManager:
         parent = await self._store.get_run(run.parent_run_id)
         if parent is None or parent.status != "waiting":
             return
-        await self._enqueue(parent.id, workflow_name=parent.name)
+        await self._enqueue(parent.id, workflow_name=parent.name, queue=parent.queue)
 
     async def start(
         self,
@@ -166,14 +166,16 @@ class WorkflowManager:
         """Create a new workflow run and dispatch its initial turn onto the queue."""
         name, _wf_cls = self._resolve_workflow(workflow_cls_or_name)
         rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else uuid.uuid4().hex
+        persisted_queue = queue.strip() if isinstance(queue, str) and queue.strip() else None
         await self._store.create_run(
             run_id=rid,
             name=name,
             payload=dict(payload) if payload is not None else {},
             parent_run_id=parent_run_id,
+            queue=persisted_queue,
             now=self._now(),
         )
-        await self._enqueue(rid, workflow_name=name, queue=queue)
+        await self._enqueue(rid, workflow_name=name, queue=persisted_queue)
         return rid
 
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
@@ -188,7 +190,7 @@ class WorkflowManager:
             and run.status == "waiting"
             and (run.waiting_signal is None or run.waiting_signal == sig_name)
         ):
-            await self._enqueue(run_id, workflow_name=run.name)
+            await self._enqueue(run_id, workflow_name=run.name, queue=run.queue)
 
     async def cancel(self, run_id: str) -> WorkflowRun:
         """Cancel a non-terminal workflow run and notify its parent if any."""
@@ -230,7 +232,7 @@ class WorkflowManager:
                 "Only failed or cancelled workflows can be retried "
                 f"(run {run_id!r} is {existing.status!r})."
             )
-        await self._enqueue(run_id, workflow_name=updated.name)
+        await self._enqueue(run_id, workflow_name=updated.name, queue=updated.queue)
         return updated
 
     async def status(self, run_id: str) -> WorkflowRun:
@@ -336,16 +338,18 @@ class WorkflowManager:
                 if susp.waiting_signal is not None and await self._store.has_pending_signal(
                     run_id, susp.waiting_signal
                 ):
-                    await self._enqueue(run_id, workflow_name=claimed.name)
+                    await self._enqueue(run_id, workflow_name=claimed.name, queue=claimed.queue)
                     requeued_immediately = True
                 if susp.waiting_child_id is not None:
                     child_run = await self._store.get_run(susp.waiting_child_id)
                     if child_run is not None and child_run.status in TERMINAL_STATUSES:
-                        await self._enqueue(run_id, workflow_name=claimed.name)
+                        await self._enqueue(run_id, workflow_name=claimed.name, queue=claimed.queue)
                         requeued_immediately = True
                 if susp.wake_at is not None and not requeued_immediately:
                     delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
-                    await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
+                    await self._enqueue(
+                        run_id, workflow_name=claimed.name, queue=claimed.queue, delay=delay
+                    )
                 return updated
             except WorkflowCancelledError as exc:
                 if span is not None:

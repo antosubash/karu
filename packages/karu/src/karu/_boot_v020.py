@@ -20,9 +20,47 @@ __all__ = [
     "build_slack_driver",
     "build_sms_driver",
     "build_workflow_store",
+    "resolve_metrics_config",
+    "resolve_openapi_config",
     "resolve_option_or_factory",
     "validate_v020_config",
 ]
+
+
+def resolve_metrics_config(opts: Any, cfg: Any) -> Any:
+    """Resolve effective MetricsConfig: explicit Options.metrics wins over METRICS_* env vars."""
+    if opts.metrics is not None:
+        return opts.metrics if opts.metrics.enabled else None
+    mcfg = cfg.metrics
+    if not mcfg.enabled:
+        return None
+    from karu.metrics.config import MetricsConfig
+
+    raw_token = mcfg.auth_token.get_secret_value()
+    return MetricsConfig(
+        path=mcfg.path,
+        enabled=True,
+        auth_token=mcfg.auth_token if raw_token.strip() else None,
+    )
+
+
+def resolve_openapi_config(opts: Any, cfg: Any) -> Any:
+    """Resolve effective OpenAPIConfig: explicit Options.openapi wins over OPENAPI_* env vars."""
+    if opts.openapi is not None:
+        return opts.openapi if opts.openapi.enabled else None
+    ocfg = cfg.openapi
+    if not ocfg.enabled:
+        return None
+    from karu.openapi.config import OpenAPIConfig
+
+    return OpenAPIConfig(
+        title=ocfg.title,
+        version=ocfg.version,
+        spec_path=ocfg.path,
+        swagger_path=ocfg.docs_path,
+        scalar_path=ocfg.scalar_path,
+        enabled=True,
+    )
 
 
 def resolve_option_or_factory(opt: Any, app: Any) -> Any:
@@ -120,7 +158,7 @@ def _validate_search_config(opts: Any, cfg: Any, errors: list[Exception]) -> Non
             )
             return
         try:
-            validate_https_url(host, label="MEILISEARCH_HOST")
+            validate_https_url(host, label="MEILISEARCH_HOST", allow_http=cfg.search.allow_http)
         except ValueError as exc:
             errors.append(exc)
     elif driver == "typesense":
@@ -135,7 +173,7 @@ def _validate_search_config(opts: Any, cfg: Any, errors: list[Exception]) -> Non
             )
             return
         try:
-            validate_https_url(host, label="TYPESENSE_HOST")
+            validate_https_url(host, label="TYPESENSE_HOST", allow_http=cfg.search.allow_http)
         except ValueError as exc:
             errors.append(exc)
     elif driver == "turbopuffer":
@@ -274,11 +312,16 @@ def build_search_engine(app: Any) -> Any:
         return MeilisearchEngine(
             host=cfg.meilisearch_host,
             api_key=cfg.meilisearch_key.get_secret_value().strip() or None,
+            allow_http_for_testing=cfg.allow_http,
         )
     if driver == "typesense":
         from karu.search.http_engines import TypesenseEngine
 
-        return TypesenseEngine(host=cfg.typesense_host, api_key=cfg.typesense_key)
+        return TypesenseEngine(
+            host=cfg.typesense_host,
+            api_key=cfg.typesense_key,
+            allow_http_for_testing=cfg.allow_http,
+        )
     if driver == "turbopuffer":
         return _build_turbopuffer_engine(cfg)
     return NullSearchEngine()

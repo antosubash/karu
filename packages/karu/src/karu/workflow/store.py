@@ -47,6 +47,7 @@ class WorkflowStore(Protocol):
         name: str,
         payload: Mapping[str, Any],
         parent_run_id: str | None = None,
+        queue: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowRun: ...
 
@@ -142,10 +143,12 @@ class MemoryWorkflowStore:
         name: str,
         payload: Mapping[str, Any],
         parent_run_id: str | None = None,
+        queue: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowRun:
         ts = self._now(now)
         payload_copy = decode_json(encode_json_str(dict(payload)))
+        cleaned_queue = queue.strip() if isinstance(queue, str) and queue.strip() else None
         async with self._lock:
             if run_id in self._runs:
                 raise WorkflowError(f"Workflow run {run_id!r} already exists.")
@@ -157,6 +160,7 @@ class MemoryWorkflowStore:
                 parent_run_id=parent_run_id,
                 created_at=ts,
                 updated_at=ts,
+                queue=cleaned_queue,
             )
             self._runs[run_id] = run
             self._events[run_id] = []

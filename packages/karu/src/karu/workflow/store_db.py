@@ -53,6 +53,7 @@ def _row_to_run(row: Mapping[str, Any]) -> WorkflowRun:
         created_at=created_at,
         updated_at=updated_at,
         completed_at=_parse_dt(row.get("completed_at")),
+        queue=None if row.get("queue") is None else str(row["queue"]),
     )
 
 
@@ -93,6 +94,7 @@ async def create_workflow_tables(
             bp.timestamp_tz("wake_at").nullable()
             bp.string("waiting_signal", 255).nullable()
             bp.string("parent_run_id", 64).nullable()
+            bp.string("queue", 191).nullable()
             bp.timestamp_tz("created_at")
             bp.timestamp_tz("updated_at")
             bp.timestamp_tz("completed_at").nullable()
@@ -199,10 +201,12 @@ class DatabaseWorkflowStore:
         name: str,
         payload: Mapping[str, Any],
         parent_run_id: str | None = None,
+        queue: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowRun:
         ts = self._now(now)
         payload_json = encode_json_str(dict(payload))
+        cleaned_queue = queue.strip() if isinstance(queue, str) and queue.strip() else None
         record = {
             "id": run_id,
             "name": name,
@@ -213,6 +217,7 @@ class DatabaseWorkflowStore:
             "wake_at": None,
             "waiting_signal": None,
             "parent_run_id": parent_run_id,
+            "queue": cleaned_queue,
             "created_at": ts,
             "updated_at": ts,
             "completed_at": None,

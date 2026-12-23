@@ -87,7 +87,7 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
             _resolve_ses_endpoint(
                 cfg.mail.ses_region,
                 cfg.mail.ses_endpoint_url.strip() or None,
-                allow_http=False,
+                allow_http=cfg.mail.ses_allow_http,
             )
         except ValueError as exc:
             errors.append(exc)
@@ -259,6 +259,7 @@ def build_mail(app: Any) -> Any:
             secret_access_key=cfg.ses_secret_access_key,
             session_token=cfg.ses_session_token.get_secret_value().strip() or None,
             endpoint_url=cfg.ses_endpoint_url.strip() or None,
+            allow_http_for_testing=cfg.ses_allow_http,
         )
     transports.update(app._mailers)
 

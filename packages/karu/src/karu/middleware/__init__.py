@@ -1,5 +1,6 @@
 """HTTP middleware protocol, stacks, and built-in security/CORS/input middleware."""
 
+from karu.feature.middleware import RequireFeature
 from karu.middleware.base import (
     Middleware,
     MiddlewareFn,
@@ -30,6 +31,7 @@ __all__ = [
     "MiddlewareStacks",
     "Next",
     "PreventStaleDatabaseReads",
+    "RequireFeature",
     "SecurityHeaders",
     "SpoofMethods",
     "TrimStrings",

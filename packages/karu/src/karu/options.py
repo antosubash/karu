@@ -124,11 +124,11 @@ class Options:
     openapi: OpenAPIConfig | None = None
     metrics: MetricsConfig | None = None
     features: Mapping[str, FeatureDefinition] | None = None
-    feature_store: FeatureStore | None = None
+    feature_store: FeatureStore | Callable[[Any], FeatureStore] | None = None
     sms_driver: SmsDriver | None = None
     slack_driver: SlackDriver | None = None
     notification_channels: Mapping[str, NotificationChannel] = field(default_factory=dict)
-    search_engine: SearchEngine | None = None
+    search_engine: SearchEngine | Callable[[Any], SearchEngine] | None = None
     searchable_models: Sequence[type[Any]] | None = None
     workflows: Sequence[type[Any]] | None = None
-    workflow_store: WorkflowStore | None = None
+    workflow_store: WorkflowStore | Callable[[Any], WorkflowStore] | None = None

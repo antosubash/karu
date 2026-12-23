@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from karu._internal.json import SecretStr
@@ -19,6 +20,19 @@ from karu.config._models_phase6 import (
 )
 from karu.config._models_queue import QueueConfig, queue_from_env
 from karu.config._models_redis import RedisConfig, redis_from_env
+from karu.config._models_v020 import (
+    FeaturesConfig,
+    SearchConfig,
+    SlackConfig,
+    SMSConfig,
+    WorkflowConfig,
+    features_from_env,
+    search_from_env,
+    slack_from_env,
+    sms_from_env,
+    tracing_headers_from_env,
+    workflow_from_env,
+)
 from karu.config._paths import anchor_sqlite_url
 from karu.config.env import Env
 
@@ -29,6 +43,7 @@ __all__ = [
     "CacheConfig",
     "Config",
     "DatabaseConfig",
+    "FeaturesConfig",
     "FilesystemsConfig",
     "HashingConfig",
     "InertiaConfig",
@@ -36,10 +51,14 @@ __all__ = [
     "MailConfig",
     "QueueConfig",
     "RedisConfig",
+    "SMSConfig",
+    "SearchConfig",
     "ServerConfig",
     "SessionConfig",
+    "SlackConfig",
     "TracingConfig",
     "ViewsConfig",
+    "WorkflowConfig",
     "current",
     "default",
     "from_env",
@@ -102,6 +121,8 @@ class TracingConfig:
     service_name: str = "karu"
     endpoint: str = ""
     ignore_incoming_headers: bool = False
+    sample_ratio: float = 1.0
+    headers: Mapping[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +199,11 @@ class Config:
     filesystems: FilesystemsConfig = field(default_factory=FilesystemsConfig)
     mail: MailConfig = field(default_factory=MailConfig)
     broadcast: BroadcastConfig = field(default_factory=BroadcastConfig)
+    features: FeaturesConfig = field(default_factory=FeaturesConfig)
+    sms: SMSConfig = field(default_factory=SMSConfig)
+    slack: SlackConfig = field(default_factory=SlackConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
+    workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
 
 
 def default() -> Config:  # framework defaults
@@ -234,6 +260,8 @@ def from_env(env: Env) -> Config:
             ignore_incoming_headers=env.bool_(
                 "TRACING_IGNORE_INCOMING_HEADERS", base.tracing.ignore_incoming_headers
             ),
+            sample_ratio=env.float_("TRACING_SAMPLE_RATIO", base.tracing.sample_ratio),
+            headers=tracing_headers_from_env(env),
         ),
         database=DatabaseConfig(
             url=SecretStr(
@@ -288,6 +316,11 @@ def from_env(env: Env) -> Config:
         filesystems=filesystems_from_env(env),
         mail=mail_from_env(env),
         broadcast=broadcast_from_env(env, base.broadcast),
+        features=features_from_env(env, base.features),
+        sms=sms_from_env(env, base.sms),
+        slack=slack_from_env(env, base.slack),
+        search=search_from_env(env, base.search),
+        workflow=workflow_from_env(env, base.workflow),
     )
 
 

@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
 
@@ -67,7 +68,7 @@ def _format_meili_filter(filters: Mapping[str, Any]) -> list[str]:
         field_name = _validate_filter_field(key)
         if isinstance(val, bool):
             clauses.append(f"{field_name} = {'true' if val else 'false'}")
-        elif isinstance(val, (int, float)):
+        elif isinstance(val, (int, float, Decimal)):
             if not math.isfinite(val):
                 raise ValueError(f"Search filter value for {field_name!r} must be finite.")
             clauses.append(f"{field_name} = {val}")
@@ -83,7 +84,7 @@ def _format_typesense_filter(filters: Mapping[str, Any]) -> str:
         field_name = _validate_filter_field(key)
         if isinstance(val, bool):
             parts.append(f"{field_name}:={'true' if val else 'false'}")
-        elif isinstance(val, (int, float)):
+        elif isinstance(val, (int, float, Decimal)):
             if not math.isfinite(val):
                 raise ValueError(f"Search filter value for {field_name!r} must be finite.")
             parts.append(f"{field_name}:={val}")

@@ -16,6 +16,8 @@ from karu.console.runner import Console
 from karu.scaffold._common import DB_CHOICES
 from karu.scaffold.source import KARU_SOURCE_HELP
 
+__all__ = ["APP_ENTRY_ENV", "DEFAULT_APP_ENTRY", "app_entry", "main"]
+
 
 def _run_console(argv: list[str]) -> int:
     rich_console = RichConsole(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Literal
 
 from karu import date as karu_date
@@ -74,7 +75,7 @@ def _compute_facets(
 def _sort_key_value(val: Any) -> tuple[int, Any]:
     if isinstance(val, bool):
         return (0, float(int(val)))
-    if isinstance(val, (int, float)):
+    if isinstance(val, (int, float, Decimal)):
         return (0, float(val))
     return (1, str(val).lower())
 

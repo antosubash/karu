@@ -123,6 +123,8 @@ class App(
             env_otel = OTelConfig(
                 service_name=self.config.tracing.service_name,
                 otlp_endpoint=self.config.tracing.endpoint or None,
+                headers=self.config.tracing.headers,
+                sample_ratio=self.config.tracing.sample_ratio,
             )
             try:
                 env_otel.validate()
@@ -172,10 +174,8 @@ class App(
         self.events: Dispatcher = Dispatcher()
         for reg in listeners:
             self.events.add(reg)
-        self._features: FeatureManager = FeatureManager(
-            store=opts.feature_store,
-            definitions=feature_defs,
-        )
+        self._feature_defs: Mapping[str, Any] = feature_defs
+        self._features: FeatureManager | None = None
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
         _boot_broadcast.init_broadcast_state(self, registrar)
@@ -256,11 +256,15 @@ class App(
 
     @property
     def features(self) -> FeatureManager:
+        if self._features is None:
+            from karu._boot_v020 import build_feature_manager
+
+            self._features = build_feature_manager(self)
         return self._features
 
     def swap_features(self, manager: FeatureManager) -> FeatureManager:
         """Replace this App's FeatureManager and return the previous one."""
-        previous = self._features
+        previous = self.features
         self._features = manager
         return previous
 

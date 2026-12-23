@@ -78,6 +78,25 @@ def validate_queue_config(
         _validate_sqs_queue_config(cfg.queue, errors)
 
 
+def _build_sqs_driver_from_config(qcfg: Any, *, clock: Any = None) -> Any:
+    from karu.queue.sqs import SQSDriver
+
+    kwargs: dict[str, Any] = {
+        "region": qcfg.sqs_region,
+        "access_key_id": qcfg.sqs_access_key_id,
+        "secret_access_key": qcfg.sqs_secret_access_key,
+        "queue_url": qcfg.sqs_queue_url.strip() or None,
+        "queue_prefix": qcfg.sqs_queue_prefix.strip() or None,
+        "session_token": qcfg.sqs_session_token.get_secret_value().strip() or None,
+        "endpoint_url": qcfg.sqs_endpoint.strip() or None,
+        "wait_time_seconds": qcfg.sqs_wait_time_seconds,
+        "visibility_timeout": qcfg.sqs_visibility_timeout,
+    }
+    if clock is not None:
+        kwargs["clock"] = clock
+    return SQSDriver(**kwargs)
+
+
 def _validate_sqs_queue_config(qcfg: Any, errors: list[Exception]) -> None:
     if (
         not qcfg.sqs_access_key_id.strip()
@@ -89,20 +108,8 @@ def _validate_sqs_queue_config(qcfg: Any, errors: list[Exception]) -> None:
                 "(or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) are not configured."
             )
         )
-    from karu.queue.sqs import SQSDriver
-
     try:
-        SQSDriver(
-            region=qcfg.sqs_region,
-            access_key_id=qcfg.sqs_access_key_id,
-            secret_access_key=qcfg.sqs_secret_access_key,
-            queue_url=qcfg.sqs_queue_url.strip() or None,
-            queue_prefix=qcfg.sqs_queue_prefix.strip() or None,
-            session_token=qcfg.sqs_session_token.get_secret_value().strip() or None,
-            endpoint_url=qcfg.sqs_endpoint.strip() or None,
-            wait_time_seconds=qcfg.sqs_wait_time_seconds,
-            visibility_timeout=qcfg.sqs_visibility_timeout,
-        )
+        _build_sqs_driver_from_config(qcfg)
     except ValueError as exc:
         errors.append(exc)
 
@@ -202,23 +209,9 @@ def build_queue_manager(app: Any) -> Any:
             ),
         )
     elif driver_name == "sqs" and "sqs" not in drivers:
-        from karu.queue.sqs import SQSDriver
-
-        qcfg = app.config.queue
         manager.register_driver(
             "sqs",
-            SQSDriver(
-                region=qcfg.sqs_region,
-                access_key_id=qcfg.sqs_access_key_id,
-                secret_access_key=qcfg.sqs_secret_access_key,
-                queue_url=qcfg.sqs_queue_url.strip() or None,
-                queue_prefix=qcfg.sqs_queue_prefix.strip() or None,
-                session_token=qcfg.sqs_session_token.get_secret_value().strip() or None,
-                endpoint_url=qcfg.sqs_endpoint.strip() or None,
-                wait_time_seconds=qcfg.sqs_wait_time_seconds,
-                visibility_timeout=qcfg.sqs_visibility_timeout,
-                clock=clock_proxy,
-            ),
+            _build_sqs_driver_from_config(app.config.queue, clock=clock_proxy),
         )
     elif driver_name not in _BUILTIN_QUEUE_DRIVERS and driver_name not in drivers:
         raise ValueError(f"Unsupported QUEUE_DRIVER: {driver_name!r}.")

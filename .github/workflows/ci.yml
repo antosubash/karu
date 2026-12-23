@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: karu
           POSTGRES_PASSWORD: karu
@@ -108,6 +108,16 @@ jobs:
           pnpm --dir starter install --frozen-lockfile
           pnpm --dir starter run types:check
           pnpm --dir starter run build
+      - name: Check starter template frontend
+        run: |
+          tmpd="$(mktemp -d)"
+          trap 'rm -rf "$tmpd"' EXIT
+          cp -r packages/karu/src/karu/_starter_template "$tmpd/tpl"
+          cp starter/pnpm-lock.yaml "$tmpd/tpl/pnpm-lock.yaml"
+          sed -i 's/{{app_name_kebab}}/karu-template-check/g' "$tmpd/tpl/package.json"
+          pnpm --dir "$tmpd/tpl" install --frozen-lockfile
+          pnpm --dir "$tmpd/tpl" run types:check
+          pnpm --dir "$tmpd/tpl" run build
       - run: uv run pytest
         env:
           KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test

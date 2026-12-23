@@ -3,7 +3,7 @@ name: queues-and-integrations
 description: Use Karu events, tasks/ticks, queues, scheduler, local/S3 storage, HTTP client, subprocess runner, and mailers.
 ---
 
-# Queues and Integrations (`v0.1.0`)
+# Queues and Integrations (`v0.2.0`)
 
 Locate the bundled guides for complete export lists and env vars:
 

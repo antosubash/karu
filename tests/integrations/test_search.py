@@ -96,6 +96,20 @@ async def test_database_search_engine_contract_sqlite(tmp_path: Path) -> None:
         await db.close()
 
 
+@pytest.mark.integration
+async def test_database_search_engine_contract_postgres(pg_schema_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(pg_schema_url)))
+    try:
+        await create_search_documents_table(Schema(db))
+        engine = DatabaseSearchEngine(db)
+        await contract_search_engine(engine)
+        st = await engine.status()
+        assert st["engine"] == "database"
+        assert st["dialect"] == "postgresql"
+    finally:
+        await db.close()
+
+
 async def test_meilisearch_engine_via_http_fake() -> None:
     with pytest.raises(ValueError, match="https://"):
         MeilisearchEngine("http://localhost:7700")

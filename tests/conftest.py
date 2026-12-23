@@ -2,12 +2,52 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+import uuid
+from collections.abc import AsyncGenerator, Generator
 from typing import Any
+from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
 import pytest
 
-from karu.testing.services import POSTGRES_URL_ENV, REDIS_URL_ENV, is_connection_refused
+from karu.testing.services import (
+    POSTGRES_URL_ENV,
+    REDIS_URL_ENV,
+    is_connection_refused,
+    require_postgres,
+)
+
+
+def with_pg_search_path(pg_url: str, schema_name: str) -> str:
+    """Append ``-csearch_path=<schema_name>,public`` to a Postgres URL's ``options`` param."""
+    parsed = urlparse(pg_url)
+    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    existing = params.get("options", "").strip()
+    opt = f"-csearch_path={schema_name},public"
+    params["options"] = f"{existing} {opt}".strip() if existing else opt
+    return urlunparse(parsed._replace(query=urlencode(params, quote_via=quote)))
+
+
+@pytest.fixture
+async def pg_schema_url() -> AsyncGenerator[str]:
+    """Create an isolated PostgreSQL schema for a test and drop it on teardown."""
+    from karu._internal.json import SecretStr
+    from karu.config.models import DatabaseConfig
+    from karu.db import open_db
+
+    pg_url = require_postgres()
+    schema_name = f"karu_t_{uuid.uuid4().hex[:12]}"
+    admin = open_db(DatabaseConfig(url=SecretStr(pg_url)))
+    schema_created = False
+    try:
+        await admin.exec(f'CREATE SCHEMA "{schema_name}"')
+        schema_created = True
+        yield with_pg_search_path(pg_url, schema_name)
+    finally:
+        try:
+            if schema_created:
+                await admin.exec(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE')
+        finally:
+            await admin.close()
 
 
 @pytest.hookimpl(wrapper=True)

@@ -1,10 +1,11 @@
 # Karu Starter Application
 
-Minimal Phase 1 starter application powered by the pure ASGI 3.0 Karu HTTP kernel.
+Full-stack starter application powered by the pure ASGI 3.0 Karu HTTP kernel, Inertia v3 + React + Vite + Tailwind CSS, SQLAlchemy Core migrations and seeders, `@model.dataclass` models (`Note`, `User`), and session authentication.
 
 ## Running Locally
 
 ```bash
+uv run python starter/main.py migrate
 uv run python starter/main.py serve
 ```
 
@@ -14,15 +15,19 @@ uv run python starter/main.py serve
 uv run python starter/main.py list
 uv run python starter/main.py route:list
 uv run python starter/main.py info
+uv run python starter/main.py db:seed
 uv run karu key:generate --show
 ```
 
 ## Endpoints
 
-- `GET /` — Welcome HTML page (`home`)
+- `GET /` — Welcome Inertia page (`home`)
+- `GET /notes`, `POST /notes` — Notes Inertia page and form submission (`notes.page`, `notes.store_web`)
 - `GET /api/ping` — JSON health payload (`api.ping`)
-- `GET /up` — Built-in health check
+- `GET /api/notes`, `GET /api/notes/{note}`, `POST /api/notes` — Notes JSON API (`api.notes.*`)
+- `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — Session auth JSON API (`api.auth.*`)
+- `GET /up` — Built-in liveness probe
 
-## Authentication wiring
+## Authentication Wiring
 
-`Options(users=auth.user_provider())` is the single user-provider declaration: WebSocket auth uses it and `Authenticate()` derives its `SessionGuard` from it (`r.app.session_guard` in handlers). Sessions follow `SESSION_DRIVER` (`StartSession()` resolves the store); set `SESSION_DRIVER=database` to use the `sessions` table this starter migrates.
+`app/bootstrap.py` wires `Options(users=auth.user_provider())` as the single user-provider declaration used by `Authenticate()` (`r.app.session_guard`) and WebSocket auth. `StartSession()` in `app/routes.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/migrations/`).

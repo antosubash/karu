@@ -1,6 +1,8 @@
-# Karu Test Suite Audit & Cleanup Plan (`v0.0.2`)
+# Karu Test Suite Audit & Cleanup Plan (`v0.2.0`)
 
-Audit of all **110 `test_*.py` files** (**939 test functions**, **36,191 LOC**) in `tests/`.
+> **Status (`v0.2.0`):** Completed the domain-based `tests/` taxonomy migration, standardized `require_postgres()` / `require_redis()` skips, switched CI PostgreSQL to `pgvector/pgvector:pg17` with live Postgres/pgvector coverage, expanded optional-extra isolation tests, and added a `pytest` verification gate to `release.yml`. Sections 1–3 below record the original `v0.0.2` baseline findings and completed checklist items.
+
+Baseline audit of the original **110 `test_*.py` files** (**939 test functions**, **36,191 LOC**) in `tests/`.
 
 ## 1. Naming Anti-Patterns
 

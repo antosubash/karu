@@ -14,11 +14,15 @@ from karu import App, Options, notification
 from karu.config.env import read_testing_env
 from karu.mail import Email, MemoryTransport
 from karu.notification import (
+    BroadcastNotificationChannel,
     DatabaseNotificationChannel,
+    MailNotificationChannel,
     Notification,
     NotificationError,
     SendNotificationJob,
     ShouldQueue,
+    SlackNotificationChannel,
+    SmsNotificationChannel,
     notifications_migration,
     resolve_route,
 )
@@ -290,3 +294,107 @@ def test_top_level_exports_present() -> None:
     assert hasattr(karu, "sms")
     assert hasattr(karu, "slack")
     assert hasattr(karu, "notification")
+
+
+async def test_builtin_notification_channels_satisfy_contract(tmp_path: Path) -> None:
+    db_path = tmp_path / "builtin_channels.db"
+    mail_mem = MemoryTransport()
+    sms_mem = MemorySmsDriver()
+    slack_mem = MemorySlackDriver()
+
+    app = App(
+        Options(
+            env=read_testing_env(
+                {
+                    "DB_URL": f"sqlite+aiosqlite:///{db_path}",
+                    "MAIL_MAILER": "memory",
+                }
+            ),
+            migrations=(notifications_migration(),),
+            mailers={"memory": mail_mem},
+            sms_driver=sms_mem,
+            slack_driver=slack_mem,
+        )
+    )
+    user = _User(id=55, email="dana@example.com", phone="+15559990000", slack_channel="#alerts")
+    alert = _OrderAlert(303)
+    try:
+        async with TestClient(app) as client:
+            await app.migrator().run()
+
+            async with app.scope():
+                await contract_notification_channel(
+                    MailNotificationChannel(app),
+                    notifiable=user,
+                    notification=alert,
+                    verify_delivered=lambda: len(mail_mem.messages) == 1,
+                )
+
+                async def _verify_db() -> bool:
+                    rows = await app.db.table("notifications").get()
+                    return len(rows) == 1 and rows[0]["notifiable_id"] == "55"
+
+                await contract_notification_channel(
+                    DatabaseNotificationChannel(app),
+                    notifiable=user,
+                    notification=alert,
+                    verify_delivered=_verify_db,
+                )
+
+                with client.fake_broadcast() as b_fake:
+                    await contract_notification_channel(
+                        BroadcastNotificationChannel(app),
+                        notifiable=user,
+                        notification=alert,
+                        verify_delivered=lambda: len(b_fake.messages) == 1,
+                    )
+
+                await contract_notification_channel(
+                    SmsNotificationChannel(app),
+                    notifiable=user,
+                    notification=alert,
+                    verify_delivered=lambda: len(sms_mem.messages) == 1,
+                )
+
+                await contract_notification_channel(
+                    SlackNotificationChannel(app),
+                    notifiable=user,
+                    notification=alert,
+                    verify_delivered=lambda: len(slack_mem.messages) == 1,
+                )
+    finally:
+        await app.close()
+
+
+@pytest.mark.integration
+async def test_database_notification_channel_postgres(pg_schema_url: str) -> None:
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": pg_schema_url}),
+            migrations=(notifications_migration(),),
+        )
+    )
+    user = _User(id=77, email="pg@example.com", phone="+15550007777", slack_channel="#pg")
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            channel = DatabaseNotificationChannel(app)
+
+            async def _verify_pg_row() -> bool:
+                rows = await app.db.table("notifications").get()
+                return (
+                    len(rows) == 1
+                    and rows[0]["notifiable_id"] == "77"
+                    and json.loads(rows[0]["data"]) == {"order_id": 404, "status": "ready"}
+                    and rows[0]["read_at"] is None
+                    and rows[0]["created_at"] is not None
+                )
+
+            await contract_notification_channel(
+                channel,
+                notifiable=user,
+                notification=_OrderAlert(404),
+                verify_delivered=_verify_pg_row,
+            )
+    finally:
+        await app.close()

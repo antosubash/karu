@@ -35,47 +35,23 @@ async def _make_workflow_app(
     register_hook: Any = None,
 ) -> tuple[App, MemoryDriver]:
     db_path = tmp_path / f"wf_{store_kind}.db"
-    env = read_testing_env(
-        {
-            "DB_URL": f"sqlite+aiosqlite:///{db_path}",
-            "QUEUE_DRIVER": "memory",
-        }
-    )
+    env_overrides = {
+        "DB_URL": f"sqlite+aiosqlite:///{db_path}",
+        "QUEUE_DRIVER": "memory",
+        "WORKFLOW_STORE": store_kind,
+    }
     mem_driver = MemoryDriver()
-    if store_kind == "database":
-        base_app = App(
-            Options(
-                env=env,
-                migrations=(workflows_migration(),),
-                workflows=workflows,
-                queue_connections={"memory": mem_driver},
-                register=register_hook,
-            )
-        )
-        await base_app.migrator().run()
-        # Bind DatabaseWorkflowStore backed by the migrated DB and app clock
-        from karu._boot_runtime import AppClockProxy
-        from karu.workflow import WorkflowManager
-
-        db_store = DatabaseWorkflowStore(base_app.db, clock=AppClockProxy(base_app))
-        base_app.swap_workflows(
-            WorkflowManager(
-                store=db_store,
-                workflows=base_app.workflows.registered_workflows(),
-                queue_resolver=lambda: base_app.queue,
-                clock=AppClockProxy(base_app),
-            )
-        )
-        return base_app, mem_driver
-
     app = App(
         Options(
-            env=env,
+            env=read_testing_env(env_overrides),
+            migrations=(workflows_migration(),) if store_kind == "database" else (),
             workflows=workflows,
             queue_connections={"memory": mem_driver},
             register=register_hook,
         )
     )
+    if store_kind == "database":
+        await app.migrator().run()
     return app, mem_driver
 
 
@@ -99,6 +75,86 @@ async def test_workflow_store_contract_database_sqlite(tmp_path: Path) -> None:
     try:
         await app.migrator().run()
         await contract_workflow_store(DatabaseWorkflowStore(app.db))
+    finally:
+        await app.close()
+
+
+@pytest.mark.integration
+async def test_workflow_store_contract_database_postgres(pg_schema_url: str) -> None:
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": pg_schema_url}),
+            migrations=(workflows_migration(),),
+        )
+    )
+    try:
+        await app.migrator().run()
+        await contract_workflow_store(DatabaseWorkflowStore(app.db))
+    finally:
+        await app.close()
+
+
+@pytest.mark.integration
+async def test_workflow_replay_signal_and_cancel_postgres(pg_schema_url: str) -> None:
+    step_calls = 0
+
+    class ApprovalOrderWorkflow(Workflow):
+        name = "pg.approval_order"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            nonlocal step_calls
+
+            def _reserve() -> str:
+                nonlocal step_calls
+                step_calls += 1
+                return f"res-{payload['order_id']}-{step_calls}"
+
+            reservation = await ctx.step("reserve", _reserve)
+            decision = await ctx.wait_for_signal("decision")
+            return {"reservation": reservation, "decision": decision}
+
+    mem_drv = MemoryDriver()
+    app = App(
+        Options(
+            env=read_testing_env(
+                {
+                    "DB_URL": pg_schema_url,
+                    "QUEUE_DRIVER": "memory",
+                    "WORKFLOW_STORE": "database",
+                }
+            ),
+            migrations=(workflows_migration(),),
+            workflows=(ApprovalOrderWorkflow,),
+            queue_connections={"memory": mem_drv},
+        )
+    )
+    try:
+        await app.migrator().run()
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                # 1. Replay + signal path on Postgres (ON CONFLICT DO NOTHING & UPDATE RETURNING)
+                run_id = await karu.workflow.start(ApprovalOrderWorkflow, {"order_id": 7})
+                await _drain_worker(app)
+                waiting = await karu.workflow.status(run_id)
+                assert waiting.status == "waiting"
+                assert waiting.waiting_signal == "decision"
+                assert step_calls == 1
+
+                await karu.workflow.signal(run_id, "decision", {"approved": True})
+                await _drain_worker(app)
+                done = await karu.workflow.status(run_id)
+                assert done.status == "completed"
+                assert step_calls == 1  # replayed from Postgres event log
+                assert done.result == {"reservation": "res-7-1", "decision": {"approved": True}}
+
+                # 2. Cancel path on Postgres
+                cancel_id = await karu.workflow.start(ApprovalOrderWorkflow, {"order_id": 8})
+                await _drain_worker(app)
+                assert (await karu.workflow.status(cancel_id)).status == "waiting"
+                await karu.workflow.cancel(cancel_id)
+                cancelled = await karu.workflow.status(cancel_id)
+                assert cancelled.status == "cancelled"
     finally:
         await app.close()
 

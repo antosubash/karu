@@ -154,6 +154,22 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ty check packages/karu/src tests starter
 
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: starter/pnpm-lock.yaml
+      - name: Build starter frontend
+        run: |
+          pnpm --dir starter install --frozen-lockfile
+          pnpm --dir starter run types:check
+          pnpm --dir starter run build
+      - name: Run test suite
+        run: uv run pytest -n 4
+
       - name: Build sdist and wheel
         run: uv build --package karu --out-dir dist
 

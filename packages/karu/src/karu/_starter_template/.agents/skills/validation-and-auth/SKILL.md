@@ -3,7 +3,7 @@ name: validation-and-auth
 description: Implement Karu validation, Precognition, sessions, CSRF, cookie encryption, cache/Redis, rate limiting, hashing, and auth/OAuth2 flows.
 ---
 
-# Validation, Security, and Auth (`v0.1.0`)
+# Validation, Security, and Auth (`v0.2.0`)
 
 Locate the bundled guide for exact exports and env vars:
 

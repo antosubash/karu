@@ -110,7 +110,10 @@ def test_base_import_does_not_pull_optional_extras() -> None:
 
     script = (
         "import sys, karu, karu.app, karu.auth, karu.auth.via, karu.console.builtin, "
-        "karu.middleware, karu.pagination, karu.session, karu.session.middleware, karu.web; "
+        "karu.feature, karu.inertia.live, karu.mail.ses, karu.metrics, karu.middleware, "
+        "karu.notification, karu.openapi, karu.pagination, karu.queue.sqs, karu.reverb, "
+        "karu.search, karu.session, karu.session.middleware, karu.slack, karu.sms, "
+        "karu.tracing, karu.web, karu.workflow; "
         "from karu.cli import main; "
         f"loaded = sorted(m for m in {_OPTIONAL_EXTRA_ROOTS!r} if m in sys.modules); "
         "assert not loaded, f'Optional extras eagerly imported: {loaded}'"
@@ -125,7 +128,7 @@ def test_base_import_does_not_pull_optional_extras() -> None:
 
 
 def test_base_runtime_works_with_optional_extras_blocked() -> None:
-    """Base App, session/auth middleware, req.user(), and default_commands work without extras."""
+    """Base App, auth/session middleware, non-DB subsystems, and commands work without extras."""
     import subprocess
     import sys
 
@@ -157,10 +160,19 @@ from karu.auth.via import via
 from karu.config.models import AppConfig, Config
 from karu.console.builtin import default_commands
 from karu.crypt import generate_key
+from karu.feature import FeatureManager, MemoryFeatureStore, RequireFeature
+from karu.metrics import MetricsRegistry
+from karu.notification import NotificationManager
+from karu.openapi import OpenAPIConfig, generate_openapi
 from karu.options import Options, Routes
+from karu.search import MemorySearchEngine, SearchQuery
 from karu.session import EncryptCookies, MemorySessionStore, StartSession, ValidateCSRFToken
+from karu.slack import MemorySlackDriver, SlackMessage
+from karu.sms import MemorySmsDriver, SmsMessage
 from karu.testing import TestClient
+from karu.tracing import RecordingTracer, start as start_span
 from karu.web import Request, json as json_response
+from karu.workflow import MemoryWorkflowStore
 
 async def main() -> None:
     def web_routes(router):
@@ -177,6 +189,13 @@ async def main() -> None:
             via(lambda _req: {{"id": 1}}),
         )
 
+    feature_store = MemoryFeatureStore()
+    sms_driver = MemorySmsDriver()
+    slack_driver = MemorySlackDriver()
+    search_engine = MemorySearchEngine()
+    workflow_store = MemoryWorkflowStore()
+    tracer = RecordingTracer()
+
     app = karu.App(
         Options(
             config=Config(
@@ -184,9 +203,50 @@ async def main() -> None:
             ),
             routes=Routes(web=web_routes),
             middleware=setup_mw,
+            features={{"beta": True}},
+            feature_store=feature_store,
+            sms_driver=sms_driver,
+            slack_driver=slack_driver,
+            search_engine=search_engine,
+            workflow_store=workflow_store,
+            tracer=tracer,
         )
     )
     assert len(default_commands()) > 0
+
+    # Exercise non-DB v0.2 subsystems with optional extras blocked
+    fm = FeatureManager(store=feature_store, definitions={{"beta": True}})
+    assert await fm.active("beta") is True
+    assert RequireFeature("beta") is not None
+
+    await sms_driver.send(SmsMessage(to="+15550001", body="hi"))
+    assert len(sms_driver.messages) == 1
+    await slack_driver.send(SlackMessage(text="hello", channel="#ops"))
+    assert len(slack_driver.messages) == 1
+
+    await search_engine.upsert("docs", [{{"id": "1", "title": "Karu"}}])
+    found = await search_engine.search(SearchQuery(index="docs", query="karu"))
+    assert found.total == 1
+
+    wf_run = await workflow_store.create_run(run_id="r1", name="demo", payload={{}})
+    assert wf_run.status == "pending"
+
+    nm = NotificationManager(app)
+    assert nm is not None
+
+    reg = MetricsRegistry()
+    reg.counter("base_requests_total", "Base requests").inc()
+    assert "base_requests_total 1" in reg.render()
+
+    async with tracer.start_span("base.op"):
+        pass
+    async with start_span("noop.outside_scope"):
+        pass
+    assert len(tracer.find("base.op")) == 1
+
+    spec = generate_openapi(app, OpenAPIConfig(title="Base API"))
+    assert "/whoami" in spec["paths"]
+
     async with TestClient(app) as client:
         resp = await client.get("/whoami")
         assert resp.status_code == 200, (resp.status_code, resp.text)

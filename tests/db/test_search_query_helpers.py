@@ -278,3 +278,69 @@ async def test_pgvector_search_engine_filters_facets_and_pagination() -> None:
     )
     assert ordered_filtered.total == 3
     assert [h.id for h in ordered_filtered.hits] == ["5", "4"]
+
+
+@pytest.mark.integration
+async def test_pgvector_search_engine_live_postgres(pg_schema_url: str) -> None:
+    from karu.db.errors import DBError
+
+    db = open_db(DatabaseConfig(url=SecretStr(pg_schema_url)))
+    try:
+        try:
+            await db.exec("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
+        except DBError as exc:
+            pytest.skip(f"pgvector extension unavailable on Postgres server: {exc}")
+
+        ext_schema = await db.scalar(
+            "SELECT n.nspname "
+            "FROM pg_extension e "
+            "JOIN pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'vector'"
+        )
+        assert ext_schema == "public"
+
+        await create_pgvector_documents_table(Schema(db), dimensions=3)
+        engine = PgVectorSearchEngine(db, metric="cosine")
+
+        await engine.upsert(
+            "articles",
+            [
+                {"id": "1", "title": "Exact", "tag": "draft", "embedding": [1.0, 0.0, 0.0]},
+                {"id": "2", "title": "Close", "tag": "pub", "embedding": [0.9, 0.1, 0.0]},
+                {"id": "3", "title": "Orthogonal", "tag": "pub", "embedding": [0.0, 1.0, 0.0]},
+                {"id": "4", "title": "Opposite", "tag": "pub", "embedding": [-1.0, 0.0, 0.0]},
+            ],
+        )
+
+        # Unfiltered vector similarity ordering
+        nearest = await engine.search(
+            SearchQuery(index="articles", vector=(1.0, 0.0, 0.0), limit=2)
+        )
+        assert nearest.total == 4
+        assert [h.id for h in nearest.hits] == ["1", "2"]
+
+        # Post-filtering skips closest draft document and preserves facets + total
+        filtered = await engine.search(
+            SearchQuery(
+                index="articles",
+                vector=(1.0, 0.0, 0.0),
+                filters={"tag": "pub"},
+                facets=("tag",),
+                limit=2,
+            )
+        )
+        assert filtered.total == 3
+        assert [h.id for h in filtered.hits] == ["2", "3"]
+        assert filtered.facets == {"tag": {"pub": 3}}
+
+        await engine.delete("articles", ["2"])
+        after_delete = await engine.search(
+            SearchQuery(index="articles", vector=(1.0, 0.0, 0.0), filters={"tag": "pub"}, limit=5)
+        )
+        assert [h.id for h in after_delete.hits] == ["3", "4"]
+
+        await engine.flush("articles")
+        empty = await engine.search(SearchQuery(index="articles", vector=(1.0, 0.0, 0.0), limit=5))
+        assert empty.total == 0 and empty.hits == ()
+    finally:
+        await db.close()

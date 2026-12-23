@@ -250,26 +250,14 @@ class DatabaseWorkflowStore:
         expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
         now: datetime | None = None,
     ) -> WorkflowRun | None:
-        statuses = tuple(expected_statuses)
-        if not statuses:
-            return None
-        ts = self._now(now)
-        params: dict[str, Any] = {"id": run_id, "now": self._db_dt(ts)}
-        placeholders: list[str] = []
-        for idx, st in enumerate(statuses):
-            key = f"st_{idx}"
-            placeholders.append(f":{key}")
-            params[key] = st
-        in_sql = ", ".join(placeholders)
-        sql = (
-            f"UPDATE {self._runs_table} "  # noqa: S608
-            "SET status = 'running', updated_at = :now, wake_at = NULL, waiting_signal = NULL "
-            f"WHERE id = :id AND status IN ({in_sql}) RETURNING *"
+        return await self._apply_status_update(
+            run_id,
+            "running",
+            expected_statuses=expected_statuses,
+            wake_at=None,
+            waiting_signal=None,
+            now=now,
         )
-        res = await self._db.exec(sql, params)
-        if not res.rows:
-            return None
-        return _row_to_run(res.rows[0])
 
     async def record_event(
         self,

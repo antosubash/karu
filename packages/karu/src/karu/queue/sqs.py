@@ -163,28 +163,20 @@ class SQSDriver:
             raise QueueError(f"Invalid SQS receipt queue_url: {exc}") from exc
 
         if self.queue_prefix is not None:
-            prefix = f"{self.queue_prefix}/"
-            if not validated.startswith(prefix):
-                raise QueueError(
-                    f"SQS receipt queue_url {validated!r} does not match configured queue_prefix."
-                )
-            suffix = validated[len(prefix) :]
-            if not _SQS_QUEUE_NAME_RE.fullmatch(suffix):
-                raise QueueError(f"SQS receipt queue_url has invalid queue name: {suffix!r}.")
-            return validated
-
-        if self.queue_url is not None:
+            base, label = self.queue_prefix, "queue_prefix"
+        elif self.queue_url is not None:
             if validated != self.queue_url:
                 raise QueueError(
                     f"SQS receipt queue_url {validated!r} does not match configured queue_url."
                 )
             return validated
+        else:
+            base, label = (self.endpoint_url or "").rstrip("/"), "endpoint_url"
 
-        base = (self.endpoint_url or "").rstrip("/")
         prefix = f"{base}/"
         if not validated.startswith(prefix):
             raise QueueError(
-                f"SQS receipt queue_url {validated!r} does not match configured endpoint_url."
+                f"SQS receipt queue_url {validated!r} does not match configured {label}."
             )
         suffix = validated[len(prefix) :]
         if not _SQS_QUEUE_NAME_RE.fullmatch(suffix):

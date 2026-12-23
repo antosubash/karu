@@ -14,6 +14,7 @@ from karu._internal.scope import require_app
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.store import MemoryWorkflowStore, WorkflowStore
 from karu.workflow.types import (
+    _UNSET,
     TERMINAL_STATUSES,
     WorkflowCancelledError,
     WorkflowError,
@@ -244,6 +245,31 @@ class WorkflowManager:
             raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
         return await self._store.list_events(run_id)
 
+    async def _finish_turn(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+    ) -> WorkflowRun | None:
+        ts = self._now()
+        updated = await self._store.transition_status(
+            run_id,
+            status,
+            expected_statuses=("running",),
+            result=result,
+            error=error,
+            wake_at=None,
+            waiting_signal=None,
+            completed_at=ts,
+            now=ts,
+        )
+        if updated is None:
+            return await self._store.get_run(run_id)
+        await self._wake_parent(updated)
+        return updated
+
     async def run_once(self, run_id: str) -> WorkflowRun | None:
         """Atomically claim and execute one deterministic turn of ``run_id``."""
         claimed = await self._store.claim_run(
@@ -256,19 +282,11 @@ class WorkflowManager:
 
         wf_cls = self._registry.get(claimed.name)
         if wf_cls is None:
-            ts = self._now()
-            failed = await self._store.transition_status(
+            return await self._finish_turn(
                 run_id,
                 "failed",
-                expected_statuses=("running",),
                 error=f"WorkflowError: Workflow {claimed.name!r} is not registered.",
-                completed_at=ts,
-                now=ts,
             )
-            if failed is None:
-                return await self._store.get_run(run_id)
-            await self._wake_parent(failed)
-            return failed
 
         events = await self._store.list_events(run_id)
         ctx = WorkflowContext(claimed, self, events)
@@ -304,51 +322,8 @@ class WorkflowManager:
                 await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
             return updated
         except WorkflowCancelledError as exc:
-            ts = self._now()
-            cancelled = await self._store.transition_status(
-                run_id,
-                "cancelled",
-                expected_statuses=("running",),
-                error=str(exc) or None,
-                wake_at=None,
-                waiting_signal=None,
-                completed_at=ts,
-                now=ts,
-            )
-            if cancelled is None:
-                return await self._store.get_run(run_id)
-            await self._wake_parent(cancelled)
-            return cancelled
+            return await self._finish_turn(run_id, "cancelled", error=str(exc) or None)
         except Exception as exc:
-            ts = self._now()
-            failed = await self._store.transition_status(
-                run_id,
-                "failed",
-                expected_statuses=("running",),
-                error=f"{type(exc).__name__}: {exc}",
-                wake_at=None,
-                waiting_signal=None,
-                completed_at=ts,
-                now=ts,
-            )
-            if failed is None:
-                return await self._store.get_run(run_id)
-            await self._wake_parent(failed)
-            return failed
+            return await self._finish_turn(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
 
-        ts = self._now()
-        completed = await self._store.transition_status(
-            run_id,
-            "completed",
-            expected_statuses=("running",),
-            result=result,
-            error=None,
-            wake_at=None,
-            waiting_signal=None,
-            completed_at=ts,
-            now=ts,
-        )
-        if completed is None:
-            return await self._store.get_run(run_id)
-        await self._wake_parent(completed)
-        return completed
+        return await self._finish_turn(run_id, "completed", result=result, error=None)

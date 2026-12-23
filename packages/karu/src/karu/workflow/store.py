@@ -187,21 +187,14 @@ class MemoryWorkflowStore:
         expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
         now: datetime | None = None,
     ) -> WorkflowRun | None:
-        allowed = frozenset(expected_statuses)
-        ts = self._now(now)
-        async with self._lock:
-            run = self._runs.get(run_id)
-            if run is None or run.status not in allowed:
-                return None
-            claimed = replace(
-                run,
-                status="running",
-                wake_at=None,
-                waiting_signal=None,
-                updated_at=ts,
-            )
-            self._runs[run_id] = claimed
-            return claimed
+        return await self._apply_status_update(
+            run_id,
+            "running",
+            expected_statuses=expected_statuses,
+            wake_at=None,
+            waiting_signal=None,
+            now=now,
+        )
 
     async def record_event(
         self,
@@ -267,12 +260,12 @@ class MemoryWorkflowStore:
         async with self._lock:
             return bool(self._signals.get((run_id, name)))
 
-    async def transition_status(
+    async def _apply_status_update(
         self,
         run_id: str,
         status: WorkflowStatus,
         *,
-        expected_statuses: Sequence[WorkflowStatus],
+        expected_statuses: Sequence[WorkflowStatus] | None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
@@ -280,14 +273,14 @@ class MemoryWorkflowStore:
         completed_at: datetime | None = _UNSET,
         now: datetime | None = None,
     ) -> WorkflowRun | None:
-        allowed = frozenset(expected_statuses)
-        if not allowed:
+        allowed = frozenset(expected_statuses) if expected_statuses is not None else None
+        if allowed is not None and not allowed:
             return None
         ts = self._now(now)
         encoded_result = _UNSET if result is _UNSET else decode_json(encode_json_str(result))
         async with self._lock:
             run = self._runs.get(run_id)
-            if run is None or run.status not in allowed:
+            if run is None or (allowed is not None and run.status not in allowed):
                 return None
             new_completed = run.completed_at
             if completed_at is not _UNSET:
@@ -307,6 +300,31 @@ class MemoryWorkflowStore:
             self._runs[run_id] = updated
             return updated
 
+    async def transition_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        expected_statuses: Sequence[WorkflowStatus],
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun | None:
+        return await self._apply_status_update(
+            run_id,
+            status,
+            expected_statuses=expected_statuses,
+            result=result,
+            error=error,
+            wake_at=wake_at,
+            waiting_signal=waiting_signal,
+            completed_at=completed_at,
+            now=now,
+        )
+
     async def update_status(
         self,
         run_id: str,
@@ -319,26 +337,17 @@ class MemoryWorkflowStore:
         completed_at: datetime | None = _UNSET,
         now: datetime | None = None,
     ) -> WorkflowRun:
-        ts = self._now(now)
-        encoded_result = _UNSET if result is _UNSET else decode_json(encode_json_str(result))
-        async with self._lock:
-            run = self._runs.get(run_id)
-            if run is None:
-                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-            new_completed = run.completed_at
-            if completed_at is not _UNSET:
-                new_completed = completed_at
-            elif status in TERMINAL_STATUSES:
-                new_completed = ts
-            updated = replace(
-                run,
-                status=status,
-                result=run.result if encoded_result is _UNSET else encoded_result,
-                error=run.error if error is _UNSET else error,
-                wake_at=run.wake_at if wake_at is _UNSET else wake_at,
-                waiting_signal=run.waiting_signal if waiting_signal is _UNSET else waiting_signal,
-                updated_at=ts,
-                completed_at=new_completed,
-            )
-            self._runs[run_id] = updated
-            return updated
+        updated = await self._apply_status_update(
+            run_id,
+            status,
+            expected_statuses=None,
+            result=result,
+            error=error,
+            wake_at=wake_at,
+            waiting_signal=waiting_signal,
+            completed_at=completed_at,
+            now=now,
+        )
+        if updated is None:
+            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+        return updated

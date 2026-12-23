@@ -615,3 +615,61 @@ async def test_workflow_init_and_serialization_errors_mark_failed_and_wake_paren
                 assert child_run.error is not None
     finally:
         await app.close()
+
+
+async def test_workflow_validation_and_cli_error_boundaries(tmp_path: Path) -> None:
+    class ValidationWf(Workflow):
+        name = "boundary.val"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            mode = payload["mode"]
+            if mode == "empty_step":
+                await ctx.step("   ", lambda: 1)
+            elif mode == "neg_sleep":
+                await ctx.sleep(-1.0)
+            elif mode == "nan_sleep":
+                await ctx.sleep(float("nan"))
+            elif mode == "bool_sleep":
+                await ctx.sleep(True)
+            elif mode == "empty_signal":
+                await ctx.wait_for_signal(" ")
+            elif mode == "neg_timeout":
+                await ctx.wait_for_signal("ok", timeout=-5.0)
+            return "ok"
+
+    app, mem_drv = await _make_workflow_app(tmp_path, "memory", (ValidationWf,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                for mode in (
+                    "empty_step",
+                    "neg_sleep",
+                    "nan_sleep",
+                    "bool_sleep",
+                    "empty_signal",
+                    "neg_timeout",
+                ):
+                    rid = await karu.workflow.start(ValidationWf, {"mode": mode})
+                    await _drain_worker(app)
+                    run = await karu.workflow.status(rid)
+                    assert run.status == "failed", f"expected failed for mode={mode}"
+                    assert run.error is not None and "ValueError" in run.error
+
+                # retry() on completed run raises WorkflowError
+                ok_id = await karu.workflow.start(ValidationWf, {"mode": "ok"})
+                await _drain_worker(app)
+                assert (await karu.workflow.status(ok_id)).status == "completed"
+                with pytest.raises(WorkflowError, match="Only failed or cancelled"):
+                    await karu.workflow.retry(ok_id)
+
+                # workflow:list invalid CLI flags
+                cmd = client.command()
+                res_bad_status = await cmd.run("workflow:list", "--status=bogus")
+                assert res_bad_status.exit_code == 1
+                res_zero_limit = await cmd.run("workflow:list", "--limit=0")
+                assert res_zero_limit.exit_code == 1
+                res_nan_limit = await cmd.run("workflow:list", "--limit=abc")
+                assert res_nan_limit.exit_code == 1
+    finally:
+        await app.close()

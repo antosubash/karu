@@ -1,6 +1,10 @@
 """Authentication, authorization policies, password resets, and OAuth2 social login."""
 
-from karu.auth.contracts import Authenticatable, MustVerifyEmail
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from karu.auth.contracts import Authenticatable, MustVerifyEmail, Users
 from karu.auth.events import (
     Attempting,
     LoggedIn,
@@ -12,15 +16,6 @@ from karu.auth.events import (
 )
 from karu.auth.guard import SessionGuard, hash_throttle_key, redirect_intended
 from karu.auth.middleware import Authenticate, RedirectIfAuthenticated, RequireVerifiedEmail
-from karu.auth.passwords import (
-    PasswordBroker,
-    create_password_reset_tokens_table,
-    hash_email,
-    hash_reset_token,
-    send_verification_email,
-    signed_verification_url,
-    verify_email_request,
-)
 from karu.auth.policy import (
     Ability,
     Decision,
@@ -34,7 +29,6 @@ from karu.auth.policy import (
     deny_as_not_found,
     deny_with_status,
 )
-from karu.auth.users import ModelUsers, Users, hash_remember_token
 from karu.auth.via import (
     AUTH_PENDING_COOKIES_KEY,
     AUTH_USER_SCOPE_KEY,
@@ -50,6 +44,44 @@ from karu.auth.via import (
     via_remember,
     with_user,
 )
+
+if TYPE_CHECKING:
+    from karu.auth.passwords import (
+        PasswordBroker,
+        create_password_reset_tokens_table,
+        hash_email,
+        hash_reset_token,
+        send_verification_email,
+        signed_verification_url,
+        verify_email_request,
+    )
+    from karu.auth.users import ModelUsers, hash_remember_token
+
+_LAZY_PASSWORDS = frozenset(
+    {
+        "PasswordBroker",
+        "create_password_reset_tokens_table",
+        "hash_email",
+        "hash_reset_token",
+        "send_verification_email",
+        "signed_verification_url",
+        "verify_email_request",
+    }
+)
+_LAZY_USERS = frozenset({"ModelUsers", "hash_remember_token"})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_PASSWORDS:
+        from karu.auth import passwords as _passwords
+
+        return getattr(_passwords, name)
+    if name in _LAZY_USERS:
+        from karu.auth import users as _users
+
+        return getattr(_users, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "AUTH_PENDING_COOKIES_KEY",

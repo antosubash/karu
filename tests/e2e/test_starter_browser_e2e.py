@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import dataclasses
-import socket
+import importlib
+import os
+import signal
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
 import pytest
-import uvicorn
 
 from app import routes as starter_routes
 from app.bootstrap import STARTER_ROOT, create_options
@@ -22,49 +21,65 @@ from karu.crypt import generate_key
 from karu.inertia import broadcast_live
 from karu.reverb import serve as reverb_serve
 from karu.routing import Router
+from karu.testing import live_server
 from karu.web.websocket import WebSocket
 
-pytestmark = pytest.mark.e2e
+
+def _is_ci() -> bool:
+    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
 
 
-def _find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _require_starter_build() -> None:
-    manifest = STARTER_ROOT / "public" / "build" / "manifest.json"
+def _require_starter_build(root: Path = STARTER_ROOT) -> None:
+    manifest = root / "public" / "build" / "manifest.json"
     if not manifest.is_file():
-        pytest.skip(
-            f"Starter frontend build missing ({manifest}); run `pnpm --dir starter run build`."
-        )
+        msg = f"Starter frontend build missing ({manifest}); run `pnpm --dir starter run build`."
+        if _is_ci():
+            pytest.fail(msg)
+        pytest.skip(msg)
+
+
+def _is_missing_browser_error(exc: Exception) -> bool:
+    lowered = str(exc).lower()
+    return (
+        "executable doesn't exist" in lowered
+        or "please run the following command" in lowered
+        or "cannot find" in lowered
+    )
 
 
 async def _launch_chromium(pw: Any) -> Any:
-    """Launch headless Chromium, falling back to system Chrome or skipping cleanly."""
+    """Launch headless Chromium, falling back to system Chrome or skipping locally if absent."""
     try:
         return await pw.chromium.launch(headless=True)
     except Exception as bundled_err:
         try:
             return await pw.chromium.launch(headless=True, channel="chrome")
         except Exception:
+            if _is_ci() or not _is_missing_browser_error(bundled_err):
+                raise bundled_err from None
             first_line = str(bundled_err).splitlines()[0] if str(bundled_err) else str(bundled_err)
             pytest.skip(f"Playwright Chromium executable not installed: {first_line}")
+
+
+def _import_playwright_async() -> Any:
+    try:
+        return importlib.import_module("playwright.async_api")
+    except ImportError as exc:
+        if _is_ci():
+            pytest.fail(f"playwright.async_api is required in CI: {exc}")
+        pytest.skip(f"playwright not installed: {exc}")
 
 
 @pytest.fixture
 async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
     """Boot the starter app + Reverb /ws endpoint on an ephemeral localhost port."""
     _require_starter_build()
-    port = _find_free_port()
     db_path = tmp_path / "starter_e2e.db"
     env = read_testing_env(
         {
             "APP_NAME": "Karu E2E Starter",
             "APP_ENV": "local",
             "APP_DEBUG": "true",
-            "APP_URL": f"http://127.0.0.1:{port}",
             "APP_KEY": generate_key(),
             "DB_URL": f"sqlite+aiosqlite:///{db_path}",
             "SESSION_SECURE_COOKIE": "false",
@@ -84,45 +99,18 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
         base_opts,
         routes=Routes(web=_web_with_ws, api=starter_routes.api),
     )
-    app = App(opts)
-    await app.migrator().run()
 
-    config = uvicorn.Config(
-        app,
-        host="127.0.0.1",
-        port=port,
-        log_level="error",
-        lifespan="on",
-        proxy_headers=False,
-    )
-
-    class _NoSignalServer(uvicorn.Server):
-        def install_signal_handlers(self) -> None:
-            return
-
-    server = _NoSignalServer(config)
-    serve_task = asyncio.create_task(server.serve())
-
-    try:
-        for _ in range(100):
-            if server.started:
-                break
-            if serve_task.done():
-                serve_task.result()
-            await asyncio.sleep(0.05)
-        assert server.started, "uvicorn failed to start within 5s"
-        yield f"http://127.0.0.1:{port}", app
-    finally:
-        server.should_exit = True
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(serve_task, timeout=5.0)
-        await app.close()
+    sigint_before = signal.getsignal(signal.SIGINT)
+    async with live_server(opts) as server:
+        assert signal.getsignal(signal.SIGINT) == sigint_before
+        await server.app.migrator().run()
+        yield server.url, server.app
 
 
 @pytest.fixture
 async def browser_page() -> AsyncGenerator[tuple[Any, list[str], list[str]]]:
     """Yield a real headless Chromium page along with collected console/page errors."""
-    playwright_async = pytest.importorskip("playwright.async_api")
+    playwright_async = _import_playwright_async()
     async with playwright_async.async_playwright() as pw:
         browser = await _launch_chromium(pw)
         context = await browser.new_context()
@@ -141,6 +129,7 @@ async def browser_page() -> AsyncGenerator[tuple[Any, list[str], list[str]]]:
             await browser.close()
 
 
+@pytest.mark.e2e
 async def test_starter_inertia_render_and_spa_navigation(
     starter_server: tuple[str, App],
     browser_page: tuple[Any, list[str], list[str]],
@@ -169,6 +158,7 @@ async def test_starter_inertia_render_and_spa_navigation(
     assert page_errors == []
 
 
+@pytest.mark.e2e
 async def test_starter_notes_csrf_validation_and_flash_round_trip(
     starter_server: tuple[str, App],
     browser_page: tuple[Any, list[str], list[str]],
@@ -205,6 +195,7 @@ async def test_starter_notes_csrf_validation_and_flash_round_trip(
     assert page_errors == []
 
 
+@pytest.mark.e2e
 async def test_starter_reverb_ws_live_event_triggers_client_reload(
     starter_server: tuple[str, App],
     browser_page: tuple[Any, list[str], list[str]],
@@ -290,3 +281,34 @@ async def test_starter_reverb_ws_live_event_triggers_client_reload(
     await page.evaluate("window.__karuWs && window.__karuWs.close()")
     assert console_errors == []
     assert page_errors == []
+
+
+async def test_e2e_guards_fail_in_ci_and_preserve_unexpected_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _BrokenChromium:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        async def launch(self, **_kwargs: Any) -> Any:
+            raise self._exc
+
+    class _FakePW:
+        def __init__(self, exc: Exception) -> None:
+            self.chromium = _BrokenChromium(exc)
+
+    # In CI, missing build or missing browser must fail rather than silently skipping.
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.fail.Exception, match="Starter frontend build missing"):
+        _require_starter_build(tmp_path)
+    with pytest.raises(RuntimeError, match="Executable doesn't exist"):
+        await _launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
+
+    # Outside CI, missing executable skips cleanly, while unexpected crashes still raise.
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(pytest.skip.Exception, match="Playwright Chromium executable not installed"):
+        await _launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
+    with pytest.raises(RuntimeError, match="sandbox crashed"):
+        await _launch_chromium(_FakePW(RuntimeError("sandbox crashed")))

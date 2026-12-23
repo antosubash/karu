@@ -1,4 +1,4 @@
-"""Mail transport protocol and implementations (log, discard, memory, SMTP, Resend)."""
+"""Mail transport protocol and implementations (log, discard, memory, SMTP, Resend, SES)."""
 
 from __future__ import annotations
 
@@ -12,12 +12,14 @@ import httpx
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import SecretStr
 from karu.mail.message import MailError, Message
+from karu.mail.ses import SESTransport
 
 __all__ = [
     "DiscardTransport",
     "LogTransport",
     "MemoryTransport",
     "ResendTransport",
+    "SESTransport",
     "SmtpTransport",
     "Transport",
 ]

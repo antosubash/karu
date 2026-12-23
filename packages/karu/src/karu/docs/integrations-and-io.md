@@ -135,6 +135,7 @@ Transports exported by `karu.mail`:
 - `MemoryTransport`
 - `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`)
 - `ResendTransport` (`RESEND_API_KEY`)
+- `SESTransport` (AWS SES v2 `/v2/email/outbound-emails` signed with pure-stdlib AWS SigV4; `MAIL_MAILER=ses`, `AWS_SES_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`)
 
 Queued mail & auth bridge:
 
@@ -168,3 +169,71 @@ variant = await feature.for_scope(current_user).value("pricing-tier")
 - **Stores:** defaults to zero-dependency `MemoryFeatureStore`; pass `Options(feature_store=DatabaseFeatureStore(db))` with `features_migration()` (or `await create_features_table(schema)`) for SQLite/PostgreSQL persistence.
 - **Scopes:** accepts `None` (`__global__`), `FeatureScope` (`feature_scope_id()`), `str`, `int` (not `bool`), or `RouteKeyable`/model objects with `route_key()` or `.id`.
 - **Operations:** `active`, `inactive`, `all_active`, `some_active`, `value`, `values`, `when`, `for_scope`, `activate`, `deactivate`, `forget`, `purge`, `flush_cache`, plus the built-in `feature:purge [names...]` console command and `Registrar.feature(name, resolver)` for packages.
+
+## SMS (`karu.sms`)
+
+Per-`App` SMS manager (`app.sms` / `karu.sms.send(...)`) configured via `Options(sms_driver=...)`:
+
+```python
+from karu import sms
+
+await sms.send("+15551234567", "Your verification code is 123456")
+```
+
+- **Types:** `SmsMessage(to, body, *, from_=None, metadata=...)`, `SmsReceipt`, `SmsDriver`, `SmsError`, `SmsManager`.
+- **Drivers:** `LogSmsDriver` (default), `MemorySmsDriver`, `TwilioSmsDriver(account_sid, auth_token, from_number, ...)`, `VonageSmsDriver(api_key, api_secret, from_number, ...)`.
+
+## Slack (`karu.slack`)
+
+Per-`App` JSON-only Slack messaging (`app.slack` / `karu.slack.send(...)`) configured via `Options(slack_driver=...)`:
+
+```python
+from karu import slack
+from karu.slack import SlackMessage, divider_block, header_block, section_block
+
+await slack.send(
+    SlackMessage(
+        text="Deploy finished",
+        channel="#ops",
+        blocks=(
+            header_block("Release v1.2"),
+            section_block("*All checks passed*"),
+            divider_block(),
+        ),
+    )
+)
+```
+
+- **Drivers:** `LogSlackDriver` (default), `MemorySlackDriver`, `WebhookSlackDriver(webhook_url, ...)`, `ApiSlackDriver(bot_token, default_channel=None, ...)`.
+- **Webhook verification:** `VerifySlackSignature(signing_secret, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, failing closed with `401`.
+
+## Notifications (`karu.notification`)
+
+Multi-channel notifications (`app.notifications` / `karu.notification.send(...)`, `send_now(...)`):
+
+```python
+from karu import notification
+from karu.mail import Email
+from karu.notification import Notification, ShouldQueue
+
+
+class OrderShipped(Notification, ShouldQueue):
+    def __init__(self, order_id: int) -> None:
+        self.order_id = order_id
+
+    def via(self, notifiable: object) -> tuple[str, ...]:
+        return ("mail", "database", "sms")
+
+    def to_mail(self, notifiable: object) -> Email:
+        return Email().subject(f"Order #{self.order_id} shipped").text("On its way!")
+
+    def to_database(self, notifiable: object) -> dict[str, object]:
+        return {"order_id": self.order_id}
+
+    def to_sms(self, notifiable: object) -> str:
+        return f"Order #{self.order_id} has shipped."
+```
+
+- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`, `sms`, `slack`.
+- **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`.
+- **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.

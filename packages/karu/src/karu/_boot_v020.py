@@ -30,6 +30,25 @@ def resolve_option_or_factory(opt: Any, app: Any) -> Any:
     return opt(app) if callable(opt) else opt
 
 
+def _build_twilio_driver(sms_cfg: Any) -> Any:
+    from karu.sms.drivers import TwilioSmsDriver
+
+    return TwilioSmsDriver(
+        account_sid=sms_cfg.twilio_account_sid.strip(),
+        auth_token=sms_cfg.twilio_auth_token,
+        from_number=sms_cfg.from_number,
+    )
+
+
+def _build_turbopuffer_engine(search_cfg: Any) -> Any:
+    from karu.search.http_engines import TurbopufferEngine
+
+    return TurbopufferEngine(
+        api_key=search_cfg.turbopuffer_api_key,
+        region=search_cfg.turbopuffer_region,
+    )
+
+
 def _validate_sms_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
     if opts.sms_driver is not None or registrar.sms_driver_item is not None:
         return
@@ -48,14 +67,8 @@ def _validate_sms_config(opts: Any, cfg: Any, registrar: Any, errors: list[Excep
                 )
             )
             return
-        from karu.sms.drivers import TwilioSmsDriver
-
         try:
-            TwilioSmsDriver(
-                account_sid=sid,
-                auth_token=cfg.sms.twilio_auth_token,
-                from_number=cfg.sms.from_number,
-            )
+            _build_twilio_driver(cfg.sms)
         except ValueError as exc:
             errors.append(exc)
     elif driver == "vonage":
@@ -134,13 +147,8 @@ def _validate_search_config(opts: Any, cfg: Any, errors: list[Exception]) -> Non
                 )
             )
             return
-        from karu.search.http_engines import TurbopufferEngine
-
         try:
-            TurbopufferEngine(
-                api_key=cfg.search.turbopuffer_api_key,
-                region=cfg.search.turbopuffer_region,
-            )
+            _build_turbopuffer_engine(cfg.search)
         except ValueError as exc:
             errors.append(exc)
 
@@ -196,18 +204,14 @@ def build_sms_driver(app: Any) -> Any:
         return app.options.sms_driver
     if app._sms_driver is not None:
         return app._sms_driver
-    from karu.sms.drivers import LogSmsDriver, MemorySmsDriver, TwilioSmsDriver, VonageSmsDriver
+    from karu.sms.drivers import LogSmsDriver, MemorySmsDriver, VonageSmsDriver
 
     cfg = app.config.sms
     driver = str(cfg.driver).strip().lower()
     if driver == "memory":
         return MemorySmsDriver()
     if driver == "twilio":
-        return TwilioSmsDriver(
-            account_sid=cfg.twilio_account_sid,
-            auth_token=cfg.twilio_auth_token,
-            from_number=cfg.from_number,
-        )
+        return _build_twilio_driver(cfg)
     if driver == "vonage":
         return VonageSmsDriver(
             api_key=cfg.vonage_api_key,
@@ -276,10 +280,5 @@ def build_search_engine(app: Any) -> Any:
 
         return TypesenseEngine(host=cfg.typesense_host, api_key=cfg.typesense_key)
     if driver == "turbopuffer":
-        from karu.search.http_engines import TurbopufferEngine
-
-        return TurbopufferEngine(
-            api_key=cfg.turbopuffer_api_key,
-            region=cfg.turbopuffer_region,
-        )
+        return _build_turbopuffer_engine(cfg)
     return NullSearchEngine()

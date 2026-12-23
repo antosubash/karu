@@ -28,6 +28,14 @@ class QueueConfig:
     sqs_visibility_timeout: int = 30
 
 
+def _string_with_fallback(env: Env, *keys: str, default: str) -> str:
+    for key in keys:
+        val = env.string(key, "")
+        if val.strip():
+            return val
+    return default
+
+
 def _secret_with_fallback(env: Env, primary: str, fallback: str) -> SecretStr:
     if env.string(primary, "").strip():
         return env.secret(primary, "")
@@ -44,14 +52,14 @@ def queue_from_env(env: Env, base: QueueConfig) -> QueueConfig:
         prefix=env.string("QUEUE_PREFIX", base.prefix),
         sqs_queue_url=env.string("SQS_QUEUE_URL", base.sqs_queue_url),
         sqs_queue_prefix=env.string("SQS_QUEUE_PREFIX", base.sqs_queue_prefix),
-        sqs_endpoint=env.string("SQS_ENDPOINT", env.string("AWS_SQS_ENDPOINT", base.sqs_endpoint)),
-        sqs_region=env.string(
-            "SQS_REGION",
-            env.string("AWS_SQS_REGION", env.string("AWS_REGION", base.sqs_region)),
+        sqs_endpoint=_string_with_fallback(
+            env, "SQS_ENDPOINT", "AWS_SQS_ENDPOINT", default=base.sqs_endpoint
         ),
-        sqs_access_key_id=env.string(
-            "SQS_ACCESS_KEY_ID",
-            env.string("AWS_ACCESS_KEY_ID", base.sqs_access_key_id),
+        sqs_region=_string_with_fallback(
+            env, "SQS_REGION", "AWS_SQS_REGION", "AWS_REGION", default=base.sqs_region
+        ),
+        sqs_access_key_id=_string_with_fallback(
+            env, "SQS_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID", default=base.sqs_access_key_id
         ),
         sqs_secret_access_key=_secret_with_fallback(
             env, "SQS_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"

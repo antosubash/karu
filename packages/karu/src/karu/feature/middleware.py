@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from karu.feature.types import normalize_feature_names
@@ -93,7 +94,11 @@ class RequireFeature:
             return await res if inspect.isawaitable(res) else res
         from karu.web.response import json as json_response
 
-        return json_response({"message": "Not Found"}, status=self._status)
+        try:
+            message = HTTPStatus(self._status).phrase
+        except ValueError:
+            message = "Feature Not Available"
+        return json_response({"message": message}, status=self._status)
 
     async def handle(self, r: Request, next: Next) -> Response:
         scope_val = await self._resolve_scope(r)

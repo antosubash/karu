@@ -132,17 +132,17 @@ def tracing_headers_from_env(env: Env) -> dict[str, str]:
     if not raw:
         return {}
     headers: dict[str, str] = {}
-    for entry in raw.split(","):
+    for idx, entry in enumerate(raw.split(","), start=1):
         part = entry.strip()
         if not part:
             continue
         if "=" not in part:
-            env.report(f"Invalid TRACING_HEADERS entry {part!r}: expected 'key=value'.")
+            env.report(f"Invalid TRACING_HEADERS entry #{idx}: expected 'key=value'.")
             continue
         key, value = part.split("=", 1)
         clean_key = key.strip()
         if not clean_key:
-            env.report(f"Invalid TRACING_HEADERS entry {part!r}: header name cannot be empty.")
+            env.report(f"Invalid TRACING_HEADERS entry #{idx}: header name cannot be empty.")
             continue
         headers[clean_key] = value.strip()
     return headers

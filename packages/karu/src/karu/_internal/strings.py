@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from karu.str.inflect import singular
 
-__all__ = ["decode_redis_text", "escape_redis_glob", "simple_singularize"]
+__all__ = [
+    "decode_redis_text",
+    "escape_redis_glob",
+    "simple_singularize",
+    "validate_sql_identifier",
+]
+
+_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def validate_sql_identifier(name: str, *, label: str = "SQL identifier") -> str:
+    """Validate an unquoted SQL identifier without importing SQLAlchemy."""
+    if not isinstance(name, str) or not _SQL_IDENT_RE.fullmatch(name):
+        raise ValueError(f"Invalid {label}: {name!r}.")
+    return name
 
 
 def escape_redis_glob(pattern: str) -> str:

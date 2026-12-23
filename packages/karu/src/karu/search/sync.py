@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from karu._internal.scope import require_app
+from karu._internal.scope import after_commit, require_app
 from karu.event.dispatcher import ListenerRegistration
 from karu.search.manager import is_syncing_disabled
 from karu.search.types import Searchable, extract_document, resolve_index_name
@@ -53,11 +54,16 @@ def _is_registered_searchable(app: Any, instance: Any) -> bool:
 
 
 def wire_searchable_models(app: Any) -> None:
-    """Bind model Created/Updated/Deleted events to ``app.search`` (respecting sync suppression)."""
+    """Bind model Created/Updated/Deleted/Restored events to ``app.search``."""
     try:
-        from karu.model.events import Created, Deleted, Updated
+        from karu.model.events import Created, Deleted, Restored, Updated
     except ImportError:
         return
+
+    async def _run_after_commit(fn: Any) -> None:
+        res = after_commit(fn)
+        if inspect.isawaitable(res):
+            await res
 
     async def _on_upsert(event: Any) -> None:
         if is_syncing_disabled():
@@ -65,10 +71,10 @@ def wire_searchable_models(app: Any) -> None:
         model_obj = event.model
         if not _is_registered_searchable(app, model_obj):
             return
+        index_name = resolve_index_name(model_obj)
+        doc_id, doc = extract_document(model_obj)
         target_queue = str(app.config.search.queue).strip()
         if target_queue:
-            index_name = resolve_index_name(model_obj)
-            doc_id, doc = extract_document(model_obj)
             await app.queue.dispatch(
                 SearchSyncJob(
                     action="index",
@@ -79,7 +85,7 @@ def wire_searchable_models(app: Any) -> None:
                 queue=target_queue,
             )
             return
-        await app.search.index(model_obj)
+        await _run_after_commit(lambda: app.search.engine.upsert(index_name, [doc]))
 
     async def _on_delete(event: Any) -> None:
         if is_syncing_disabled():
@@ -87,21 +93,22 @@ def wire_searchable_models(app: Any) -> None:
         model_obj = event.model
         if not _is_registered_searchable(app, model_obj):
             return
+        index_name = resolve_index_name(model_obj)
+        doc_id = str(model_obj.search_key()).strip()
+        if not doc_id:
+            return
         target_queue = str(app.config.search.queue).strip()
         if target_queue:
-            index_name = resolve_index_name(model_obj)
-            doc_id = str(model_obj.search_key()).strip()
-            if doc_id:
-                await app.queue.dispatch(
-                    SearchSyncJob(
-                        action="remove",
-                        index_name=index_name,
-                        doc_id=doc_id,
-                    ),
-                    queue=target_queue,
-                )
+            await app.queue.dispatch(
+                SearchSyncJob(
+                    action="remove",
+                    index_name=index_name,
+                    doc_id=doc_id,
+                ),
+                queue=target_queue,
+            )
             return
-        await app.search.remove(model_obj)
+        await _run_after_commit(lambda: app.search.engine.delete(index_name, [doc_id]))
 
     app.events.add(
         ListenerRegistration(Created, _on_upsert, after_commit=False, name="karu.search.created")
@@ -111,4 +118,7 @@ def wire_searchable_models(app: Any) -> None:
     )
     app.events.add(
         ListenerRegistration(Deleted, _on_delete, after_commit=False, name="karu.search.deleted")
+    )
+    app.events.add(
+        ListenerRegistration(Restored, _on_upsert, after_commit=False, name="karu.search.restored")
     )

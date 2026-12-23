@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any
@@ -312,5 +313,121 @@ async def test_search_module_query_helper_with_engine() -> None:
             await karu_search.index(_PlainItem("1", "Karu Search"))
             res = await karu_search.query("plain", "karu").where_eq_if("id", "1").get()
             assert res.total == 1
+    finally:
+        await app.close()
+
+
+@model.dataclass(table="soft_products")
+class _SoftProduct(model.Model):
+    name: str
+    id: Annotated[int | None, model.pk()] = None
+    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
+
+    @classmethod
+    def searchable_as(cls) -> str:
+        return "soft_products"
+
+    def search_key(self) -> str:
+        return str(self.id)
+
+    def to_searchable_array(self) -> dict[str, Any]:
+        return {"id": str(self.id), "name": self.name}
+
+
+async def _soft_products_up(s: Schema) -> None:
+    await s.create(
+        "soft_products",
+        lambda t: (t.id(), t.string("name"), t.soft_deletes()),
+    )
+
+
+async def test_search_direct_sync_defers_until_commit_and_honors_rollback(tmp_path: Path) -> None:
+    db_path = tmp_path / "search_tx.db"
+    app = App(
+        Options(
+            env=read_testing_env(
+                {
+                    "DB_URL": f"sqlite+aiosqlite:///{db_path}",
+                    "SEARCH_DRIVER": "memory",
+                }
+            ),
+            migrations=(Migration("001_products", up=_products_up),),
+            searchable_models=(_Product,),
+        )
+    )
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            existing = await model.create(
+                _Product, {"name": "Committed Grinder", "category": "coffee", "price": 100}
+            )
+            assert (await karu_search.query(_Product, "committed").get()).total == 1
+
+            # Rolled-back create, update, and delete must not pollute the search index
+            with pytest.raises(RuntimeError, match="boom"):
+                async with app.db.transaction():
+                    await model.create(
+                        _Product, {"name": "Phantom Kettle", "category": "tea", "price": 40}
+                    )
+                    existing.name = "Phantom Renamed"
+                    await model.save(existing)
+                    await model.delete(existing)
+                    raise RuntimeError("boom")
+
+            assert (await karu_search.query(_Product, "phantom").get()).total == 0
+            assert (await karu_search.query(_Product, "committed").get()).total == 1
+
+            # without_syncing_to_search() inside a committed transaction suppresses syncing
+            async with app.db.transaction():
+                with without_syncing_to_search():
+                    await model.create(
+                        _Product, {"name": "Suppressed Brewer", "category": "coffee", "price": 80}
+                    )
+            assert (await karu_search.query(_Product, "suppressed").get()).total == 0
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("queue_name", ["", "search-restore"])
+async def test_search_soft_delete_and_restore_auto_sync(tmp_path: Path, queue_name: str) -> None:
+    db_path = tmp_path / f"search_soft_{queue_name or 'direct'}.db"
+    mem_queue = MemoryDriver()
+    env_overrides: dict[str, str] = {
+        "DB_URL": f"sqlite+aiosqlite:///{db_path}",
+        "QUEUE_DRIVER": "memory",
+        "SEARCH_DRIVER": "memory",
+    }
+    if queue_name:
+        env_overrides["SEARCH_QUEUE"] = queue_name
+    app = App(
+        Options(
+            env=read_testing_env(env_overrides),
+            queue_connections={"memory": mem_queue},
+            migrations=(Migration("001_soft_products", up=_soft_products_up),),
+            searchable_models=(_SoftProduct,),
+        )
+    )
+    try:
+        async with app.scope():
+            await app.migrator().run()
+
+            async def _drain() -> None:
+                if queue_name:
+                    worker = Worker(
+                        app.queue, queues=(queue_name,), stop_when_empty=True, log_jobs=False
+                    )
+                    await worker.run()
+
+            item = await model.create(_SoftProduct, {"name": "Restorable Dripper"})
+            await _drain()
+            assert (await karu_search.query(_SoftProduct, "dripper").get()).total == 1
+
+            await model.delete(item)
+            await _drain()
+            assert (await karu_search.query(_SoftProduct, "dripper").get()).total == 0
+
+            await model.restore(item)
+            await _drain()
+            assert (await karu_search.query(_SoftProduct, "dripper").get()).total == 1
     finally:
         await app.close()

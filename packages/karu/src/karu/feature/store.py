@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import re
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -11,6 +10,7 @@ from typing import Any
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
+from karu._internal.strings import validate_sql_identifier
 from karu.feature.types import normalize_feature_names
 
 __all__ = [
@@ -113,15 +113,6 @@ def features_migration(
     return Migration(name=name, up=_up)
 
 
-_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-def _validate_feature_table(table: str) -> str:
-    if not isinstance(table, str) or not _SQL_IDENT_RE.fullmatch(table):
-        raise ValueError(f"Invalid SQL identifier: {table!r}.")
-    return table
-
-
 class DatabaseFeatureStore:
     """SQLite/PostgreSQL feature store backed by a ``features`` table.
 
@@ -137,7 +128,7 @@ class DatabaseFeatureStore:
         clock: Clock | None = None,
     ) -> None:
         self._db_or_app = db
-        self._table = _validate_feature_table(table)
+        self._table = validate_sql_identifier(table)
         self._clock = clock
 
     def _resolve_db(self) -> Any:

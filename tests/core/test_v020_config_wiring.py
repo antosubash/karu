@@ -414,9 +414,13 @@ async def test_require_feature_middleware_flows() -> None:
     try:
         async with TestClient(app) as client:
             # Inactive default 404
-            assert (await client.get("/beta")).status_code == 404
-            # Multiple features: one inactive -> custom 403
-            assert (await client.get("/multi")).status_code == 403
+            res_beta = await client.get("/beta")
+            assert res_beta.status_code == 404
+            assert res_beta.json() == {"message": "Not Found"}
+            # Multiple features: one inactive -> custom 403 with matching HTTP phrase
+            res_multi = await client.get("/multi")
+            assert res_multi.status_code == 403
+            assert res_multi.json() == {"message": "Forbidden"}
 
             # Activate beta -> both single and multi pass
             async with app.scope():
@@ -449,3 +453,148 @@ def test_packaging_hygiene_markupsafe_and_cli_all() -> None:
     assert any(d.lower().startswith("markupsafe") for d in deps)
     assert hasattr(karu_cli, "__all__")
     assert "main" in karu_cli.__all__
+
+
+# --- 7. Review regression tests ---
+
+
+def test_sqs_blank_env_vars_fallback_to_aws_vars() -> None:
+    env = read_testing_env(
+        {
+            "QUEUE_DRIVER": "sqs",
+            "SQS_QUEUE_URL": "https://sqs.eu-west-1.amazonaws.com/123456789012/jobs",
+            "SQS_ACCESS_KEY_ID": "",
+            "SQS_REGION": "   ",
+            "SQS_ENDPOINT": "",
+            "AWS_ACCESS_KEY_ID": "AKIA_FALLBACK",
+            "AWS_SECRET_ACCESS_KEY": "secret-fallback",
+            "AWS_REGION": "eu-west-1",
+            "AWS_SQS_ENDPOINT": "https://sqs-proxy.example.com",
+        }
+    )
+    cfg = from_env(env)
+    assert cfg.queue.sqs_access_key_id == "AKIA_FALLBACK"
+    assert cfg.queue.sqs_region == "eu-west-1"
+    assert cfg.queue.sqs_endpoint == "https://sqs-proxy.example.com"
+
+
+def test_sqs_unique_job_with_memory_cache_fails_at_boot() -> None:
+    class _UniqueJob:
+        __karu_job_name__ = "test.sqs_unique"
+        unique = True
+
+        async def handle(self) -> None:
+            return None
+
+    env = read_testing_env(
+        {
+            "QUEUE_DRIVER": "sqs",
+            "CACHE_DRIVER": "memory",
+            "SQS_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/123456789012/jobs",
+            "SQS_ACCESS_KEY_ID": "AKIA_TEST",
+            "SQS_SECRET_ACCESS_KEY": "secret-test",
+        }
+    )
+    with pytest.raises(StartupError, match="Unique job"):
+        App(Options(env=env, jobs=(_UniqueJob,)))
+
+
+def test_tracing_headers_malformed_redacts_secret_values() -> None:
+    for bad in ("Bearer super-secret-token", "=super-secret-token"):
+        env = read_testing_env({"TRACING_HEADERS": bad})
+        with pytest.raises(StartupError) as exc_info:
+            App(Options(env=env))
+        assert "super-secret-token" not in str(exc_info.value)
+
+
+async def test_require_feature_boundaries_and_async_callbacks() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        RequireFeature()
+    for bad_status in (True, 99, 600):
+        with pytest.raises(ValueError, match="HTTP status"):
+            RequireFeature("beta", status=bad_status)
+    bad_callable: Any = "not-callable"
+    with pytest.raises(TypeError, match="scope"):
+        RequireFeature("beta", scope=bad_callable)
+    with pytest.raises(TypeError, match="on_inactive"):
+        RequireFeature("beta", on_inactive=bad_callable)
+
+    async def ok_handler(r: Request) -> Response:
+        del r
+        return json_response({"ok": True})
+
+    async def async_scope(r: Request) -> str | None:
+        return r.headers.get("x-org")
+
+    async def one_arg_inactive(r: Request) -> Response:
+        return json_response({"path": r.path}, status=418)
+
+    def web(router: Any) -> None:
+        router.middleware(
+            RequireFeature("org-feat", scope=async_scope, on_inactive=one_arg_inactive)
+        ).group(lambda rt: rt.get("/org", ok_handler))
+        router.middleware(RequireFeature("org-feat", status=599)).group(
+            lambda rt: rt.get("/nonstandard", ok_handler)
+        )
+
+    app = App(
+        Options(
+            env=read_testing_env(),
+            routes=Routes(web=web),
+            feature_store=MemoryFeatureStore(),
+            features={"org-feat": lambda org: org == "allowed"},
+        )
+    )
+    try:
+        async with TestClient(app) as client:
+            res_deny = await client.get("/org", headers={"x-org": "denied"})
+            assert res_deny.status_code == 418
+            assert res_deny.json() == {"path": "/org"}
+
+            res_allow = await client.get("/org", headers={"x-org": "allowed"})
+            assert res_allow.status_code == 200
+
+            res_599 = await client.get("/nonstandard")
+            assert res_599.status_code == 599
+            assert res_599.json() == {"message": "Feature Not Available"}
+    finally:
+        await app.close()
+
+
+async def test_workflow_queue_default_and_subclass_override() -> None:
+    from karu.queue.drivers_local import MemoryDriver
+    from karu.workflow import Workflow, WorkflowContext
+
+    class _DefaultQueueWf(Workflow):
+        name = "test.wf_default_q"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> dict[str, Any]:
+            del ctx
+            return payload
+
+    class _PriorityQueueWf(Workflow):
+        name = "test.wf_priority_q"
+        queue = "priority"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> dict[str, Any]:
+            del ctx
+            return payload
+
+    mem_queue = MemoryDriver()
+    app = App(
+        Options(
+            env=read_testing_env({"QUEUE_DRIVER": "memory", "WORKFLOW_QUEUE": "workflows"}),
+            queue_connections={"memory": mem_queue},
+            workflows=(_DefaultQueueWf, _PriorityQueueWf),
+        )
+    )
+    try:
+        async with app.scope():
+            await app.workflows.start(_DefaultQueueWf, {"a": 1})
+            assert await mem_queue.size("workflows") == 1
+            assert await mem_queue.size("priority") == 0
+
+            await app.workflows.start(_PriorityQueueWf, {"b": 2})
+            assert await mem_queue.size("priority") == 1
+    finally:
+        await app.close()

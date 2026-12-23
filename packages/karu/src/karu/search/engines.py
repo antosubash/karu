@@ -30,14 +30,13 @@ __all__ = [
     "search_documents_migration",
 ]
 
-_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+from karu._internal.strings import validate_sql_identifier
+
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
 def _validate_table_name(table: str) -> str:
-    if not isinstance(table, str) or not _SQL_IDENT_RE.fullmatch(table):
-        raise ValueError(f"Invalid search table identifier: {table!r}.")
-    return table
+    return validate_sql_identifier(table, label="search table identifier")
 
 
 def _matches_filters(doc: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
+from karu._internal.strings import validate_sql_identifier
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
@@ -154,9 +154,6 @@ def workflows_migration(
     return Migration(name=name, up=_up)
 
 
-_WF_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
 class DatabaseWorkflowStore:
     """SQLite/PostgreSQL durable workflow store with atomic claims and idempotent history.
 
@@ -174,8 +171,7 @@ class DatabaseWorkflowStore:
         clock: Clock | None = None,
     ) -> None:
         for tbl in (runs_table, history_table, signals_table):
-            if not isinstance(tbl, str) or not _WF_IDENT_RE.fullmatch(tbl):
-                raise ValueError(f"Invalid workflow table identifier: {tbl!r}.")
+            validate_sql_identifier(tbl, label="workflow table identifier")
         self._db_or_app = db
         self._runs_table = runs_table
         self._history_table = history_table

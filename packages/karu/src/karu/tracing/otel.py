@@ -1,0 +1,202 @@
+"""Per-App OpenTelemetry TracerProvider adapter (never touches global tracer provider)."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import math
+from collections.abc import AsyncGenerator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from karu._internal.protocols import TelemetrySpan
+
+__all__ = ["OTelConfig", "OTelTracer"]
+
+_MISSING_OTEL_MSG = (
+    "OpenTelemetry tracing requires the 'karu[otel]' extra. "
+    "Install it with: uv add 'karu[otel]' (or pip install 'karu[otel]')."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OTelConfig:
+    """Configuration for a per-App OpenTelemetry TracerProvider."""
+
+    service_name: str = "karu"
+    otlp_endpoint: str | None = None
+    headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+    sample_ratio: float = 1.0
+    instrumentation_name: str = "karu"
+    instrumentation_version: str = ""
+
+    def validate(self) -> None:
+        if not self.service_name or not self.service_name.strip():
+            raise ValueError("OTelConfig.service_name must be a non-empty string.")
+        ratio = float(self.sample_ratio)
+        if not math.isfinite(ratio) or ratio < 0.0 or ratio > 1.0:
+            raise ValueError("OTelConfig.sample_ratio must be between 0.0 and 1.0.")
+
+
+def _filter_attributes(attributes: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not attributes:
+        return {}
+    return {str(k): v for k, v in attributes.items() if v is not None}
+
+
+def _set_otel_error_status(span: Any, description: str) -> None:
+    set_status = getattr(span, "set_status", None)
+    if not callable(set_status):
+        return
+    try:
+        trace_api = importlib.import_module("opentelemetry.trace")
+        set_status(trace_api.StatusCode.ERROR, description)
+    except ImportError:
+        with contextlib.suppress(Exception):
+            set_status("ERROR", description)
+
+
+class _OTelSpanAdapter:
+    """Adapts an OpenTelemetry Span (or duck-typed equivalent) to TelemetrySpan."""
+
+    __slots__ = ("_recorded_excs", "_span")
+
+    def __init__(self, span: Any) -> None:
+        self._span = span
+        self._recorded_excs: list[BaseException] = []
+
+    def set_attribute(self, key: str, value: Any) -> None:
+        if value is None:
+            return
+        fn = getattr(self._span, "set_attribute", None)
+        if callable(fn):
+            fn(key, value)
+
+    def set_error(self, description: str = "") -> None:
+        _set_otel_error_status(self._span, description)
+
+    def record_exception(self, exc: BaseException) -> None:
+        if any(seen is exc for seen in self._recorded_excs):
+            return
+        self._recorded_excs.append(exc)
+        fn = getattr(self._span, "record_exception", None)
+        if callable(fn):
+            fn(exc)
+        _set_otel_error_status(self._span, str(exc))
+
+
+def _build_otel_provider(config: OTelConfig) -> Any:
+    """Construct an isolated OpenTelemetry TracerProvider without setting global state."""
+    config.validate()
+    try:
+        resources_mod = importlib.import_module("opentelemetry.sdk.resources")
+        trace_mod = importlib.import_module("opentelemetry.sdk.trace")
+        export_mod = importlib.import_module("opentelemetry.sdk.trace.export")
+        sampling_mod = importlib.import_module("opentelemetry.sdk.trace.sampling")
+    except ImportError as exc:
+        raise ImportError(_MISSING_OTEL_MSG) from exc
+
+    resource = resources_mod.Resource.create({"service.name": config.service_name})
+    sampler = sampling_mod.TraceIdRatioBased(float(config.sample_ratio))
+    provider = trace_mod.TracerProvider(resource=resource, sampler=sampler)
+
+    if config.otlp_endpoint:
+        try:
+            otlp_mod = importlib.import_module(
+                "opentelemetry.exporter.otlp.proto.http.trace_exporter"
+            )
+        except ImportError as exc:
+            raise ImportError(_MISSING_OTEL_MSG) from exc
+        exporter_kwargs: dict[str, Any] = {"endpoint": config.otlp_endpoint}
+        if config.headers:
+            exporter_kwargs["headers"] = dict(config.headers)
+        exporter = otlp_mod.OTLPSpanExporter(**exporter_kwargs)
+        provider.add_span_processor(export_mod.BatchSpanProcessor(exporter))
+
+    return provider
+
+
+class OTelTracer:
+    """Per-App OpenTelemetry TelemetryTracer adapter with graceful flush and shutdown.
+
+    Wraps an isolated ``TracerProvider`` (either passed directly or constructed via
+    ``OTelConfig``). Never calls ``opentelemetry.trace.set_tracer_provider()``.
+    """
+
+    def __init__(
+        self,
+        provider: Any | None = None,
+        *,
+        config: OTelConfig | None = None,
+        instrumentation_name: str = "karu",
+        instrumentation_version: str = "",
+    ) -> None:
+        if provider is not None and config is not None:
+            raise ValueError("Pass either 'provider' or 'config' to OTelTracer, not both.")
+        if config is not None:
+            resolved_provider: Any = _build_otel_provider(config)
+            instrumentation_name = config.instrumentation_name or "karu"
+            instrumentation_version = config.instrumentation_version
+        elif provider is None:
+            raise ValueError("OTelTracer requires either 'provider' or 'config'.")
+        else:
+            resolved_provider = provider
+        self._provider: Any = resolved_provider
+        self._closed = False
+        self._tracer: Any = resolved_provider.get_tracer(
+            instrumentation_name, instrumentation_version or None
+        )
+
+    @classmethod
+    def from_config(cls, config: OTelConfig) -> OTelTracer:
+        """Create an OTelTracer owning a fresh isolated TracerProvider from ``config``."""
+        return cls(config=config)
+
+    @property
+    def provider(self) -> Any:
+        return self._provider
+
+    @contextlib.asynccontextmanager
+    async def start_span(
+        self,
+        name: str,
+        attributes: dict[str, Any] | None = None,
+    ) -> AsyncGenerator[TelemetrySpan]:
+        filtered = _filter_attributes(attributes)
+        try:
+            cm = self._tracer.start_as_current_span(
+                name,
+                attributes=filtered,
+                record_exception=False,
+                set_status_on_exception=False,
+            )
+        except TypeError:
+            cm = self._tracer.start_as_current_span(name, attributes=filtered)
+        with cm as raw_span:
+            adapter = _OTelSpanAdapter(raw_span)
+            try:
+                yield adapter
+            except BaseException as exc:
+                adapter.record_exception(exc)
+                raise
+
+    def force_flush(self, timeout_millis: int = 5000) -> bool:
+        """Flush buffered spans on the underlying TracerProvider if supported."""
+        flush_fn = getattr(self._provider, "force_flush", None)
+        if not callable(flush_fn):
+            return True
+        try:
+            return bool(flush_fn(timeout_millis))
+        except TypeError:
+            return bool(flush_fn())
+
+    def shutdown(self) -> None:
+        """Flush and shut down the underlying TracerProvider (idempotent)."""
+        if self._closed:
+            return
+        self._closed = True
+        with contextlib.suppress(Exception):
+            self.force_flush()
+        shutdown_fn = getattr(self._provider, "shutdown", None)
+        if callable(shutdown_fn):
+            shutdown_fn()

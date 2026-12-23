@@ -11,7 +11,7 @@ from typing import Any
 
 from starlette.datastructures import Headers
 
-from karu._internal.protocols import ErrorReporterProtocol, NoOpTracer, TelemetryTracer
+from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
 from karu._internal.routepattern import normalize_uri
 from karu.web.body import ASGIReceive
 from karu.web.request import LifecycleHook, Request
@@ -121,8 +121,9 @@ def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:
 
 
 def resolve_tracer(app: Any) -> TelemetryTracer:
-    tracer = getattr(app, "tracer", None)
-    return tracer if isinstance(tracer, TelemetryTracer) else NoOpTracer()
+    from karu.tracing.context import resolve_app_tracer
+
+    return resolve_app_tracer(app)
 
 
 async def run_hook(

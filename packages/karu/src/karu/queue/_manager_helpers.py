@@ -14,6 +14,7 @@ from karu.cache.stores_local import MemoryStore
 from karu.queue.chains import MemoryBatchStore
 from karu.queue.contracts import Failer, JobEnvelope, QueueError, now_ts
 from karu.queue.job import JobRegistry, job_options_of
+from karu.tracing.context import active_tracer, resolve_app_tracer
 
 __all__ = [
     "acquire_unique",
@@ -23,6 +24,8 @@ __all__ = [
     "is_memory_cache",
     "is_shared_driver",
     "push_many",
+    "queue_span_attrs",
+    "queue_tracer",
     "release_unique",
     "release_unique_many",
     "retry_failed_impl",
@@ -158,6 +161,20 @@ def envelope_to_row(envelope: JobEnvelope, now: float) -> tuple[JobEnvelope, dic
         "reserved_at": None,
         "available_at": available_at,
         "created_at": created_at,
+    }
+
+
+def queue_tracer(manager: Any) -> Any:
+    if manager.app is not None:
+        return resolve_app_tracer(manager.app)
+    return active_tracer()
+
+
+def queue_span_attrs(envelope: JobEnvelope) -> dict[str, Any]:
+    return {
+        "messaging.system": "karu",
+        "messaging.destination.name": envelope.queue,
+        "karu.job.name": envelope.job_name,
     }
 
 

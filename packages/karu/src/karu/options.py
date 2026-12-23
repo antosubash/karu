@@ -17,7 +17,9 @@ from karu.routing.router import Router
 from karu.web.errors import Errors
 
 if TYPE_CHECKING:
+    from karu.metrics.config import MetricsConfig
     from karu.openapi.config import OpenAPIConfig
+    from karu.tracing.otel import OTelConfig
     from karu.view.engine import ViewEngine
 
 type RouteHook = Callable[[Router, Config], Any] | Callable[[Router], Any]
@@ -75,7 +77,7 @@ class Options:
     errors: Errors | None = None
     services: Sequence[Any] = ()
     register: RegisterHook | None = None
-    tracer: TelemetryTracer | None = None
+    tracer: TelemetryTracer | OTelConfig | None = None
     cors: HandleCORS | CORSConfig | None = None
     db: Any = None
     db_password: Any = None
@@ -114,3 +116,4 @@ class Options:
     log_extra_processors: tuple[Any, ...] = ()
     configure_views: ViewsHook | None = None
     openapi: OpenAPIConfig | None = None
+    metrics: MetricsConfig | None = None

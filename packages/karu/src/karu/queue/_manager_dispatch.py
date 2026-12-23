@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from dataclasses import replace
 from typing import Any
 
+from karu._internal.protocols import NoOpTracer
 from karu._internal.scope import current_tx
+from karu.metrics.collectors import record_queue_job
 from karu.queue._manager_helpers import (
     assert_shared_batch_store,
     push_many,
+    queue_span_attrs,
+    queue_tracer,
     release_unique_many,
     retry_failed_impl,
 )
 from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
 from karu.queue.chains import Batch, BatchOutcome
 from karu.queue.contracts import JobEnvelope, now_ts
+from karu.queue.drivers_local import SyncDriver
 
 __all__ = [
     "dispatch_batch_impl",
@@ -24,6 +30,67 @@ __all__ = [
     "dispatch_single_impl",
     "retry_failed_impl",
 ]
+
+
+async def _push_one_observed(manager: Any, drv: Any, envelope: JobEnvelope) -> None:
+    is_sync = isinstance(drv, SyncDriver)
+    if is_sync:
+        record_queue_job(manager.app, envelope.queue, "dispatched")
+    tracer = queue_tracer(manager)
+    span_cm: Any = (
+        contextlib.nullcontext(None)
+        if isinstance(tracer, NoOpTracer)
+        else tracer.start_span("queue.dispatch", queue_span_attrs(envelope))
+    )
+    async with span_cm as span:
+        try:
+            await drv.push(envelope)
+        except BaseException as exc:
+            if span is not None:
+                span.record_exception(exc)
+            raise
+    if not is_sync:
+        record_queue_job(manager.app, envelope.queue, "dispatched")
+
+
+async def _push_many_observed(manager: Any, drv: Any, envelopes: list[JobEnvelope]) -> None:
+    if not envelopes:
+        return
+    if len(envelopes) == 1:
+        await _push_one_observed(manager, drv, envelopes[0])
+        return
+    is_sync = isinstance(drv, SyncDriver)
+    tracer = queue_tracer(manager)
+    queues = {env.queue for env in envelopes}
+    span_cm: Any = (
+        contextlib.nullcontext(None)
+        if isinstance(tracer, NoOpTracer)
+        else tracer.start_span(
+            "queue.dispatch",
+            {
+                "messaging.system": "karu",
+                "messaging.destination.name": next(iter(queues))
+                if len(queues) == 1
+                else "multiple",
+                "messaging.batch.message_count": len(envelopes),
+            },
+        )
+    )
+    async with span_cm as span:
+        try:
+            if is_sync:
+                for env in envelopes:
+                    record_queue_job(manager.app, env.queue, "dispatched")
+                    await drv.push(env)
+            else:
+                await push_many(drv, envelopes)
+        except BaseException as exc:
+            if span is not None:
+                span.record_exception(exc)
+            raise
+    if not is_sync:
+        for env in envelopes:
+            record_queue_job(manager.app, env.queue, "dispatched")
 
 
 async def dispatch_single_impl(
@@ -57,7 +124,7 @@ async def dispatch_single_impl(
             final_env = acquired
             acquired_env = acquired
         try:
-            await manager.use(target_conn).push(final_env)
+            await _push_one_observed(manager, manager.use(target_conn), final_env)
         except BaseException:
             if acquired_env is not None:
                 await manager.release_unique_lock(acquired_env)
@@ -98,7 +165,7 @@ async def _push_items(
                 ready_envs.append(acquired)
             else:
                 ready_envs.append(env)
-        await push_many(drv, ready_envs)
+        await _push_many_observed(manager, drv, ready_envs)
     except BaseException:
         await release_unique_many(manager.cache, acquired_locks)
         raise
@@ -186,7 +253,7 @@ async def dispatch_chain_impl(
             final_env = acquired
             acquired_env = acquired
         try:
-            await drv.push(final_env)
+            await _push_one_observed(manager, drv, final_env)
         except BaseException:
             if acquired_env is not None:
                 await manager.release_unique_lock(acquired_env)
@@ -249,7 +316,7 @@ async def dispatch_batch_impl(
                 "batch", {"batch": batch, "jobs": job_list, "connection": target_conn}
             )
             return batch
-        await push_many(manager.use(target_conn), [b[0] for b in built])
+        await _push_many_observed(manager, manager.use(target_conn), [b[0] for b in built])
         if batch.finished():
             await manager.settle_batch(BatchOutcome(batch, finished_now=True))
         return batch

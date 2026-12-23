@@ -220,7 +220,6 @@ async def handle_deserialize_error(
     driver: Any,
     receipt_id: str | None,
     connection: str,
-    rethrow: bool,
     tracker: Any = None,
 ) -> None:
     await fail_job(
@@ -231,8 +230,6 @@ async def handle_deserialize_error(
         manager, "event.job_processed", envelope,
         manager.emit_event, JobProcessed(envelope=envelope, job=None, err=exc),
     )  # fmt: skip
-    if rethrow:
-        raise exc
 
 
 async def after_success(

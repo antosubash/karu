@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from karu._internal.protocols import NoOpTracer
 from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
@@ -41,6 +42,7 @@ from karu.db.types import (
     TransactionObserver,
     emit_query_event,
 )
+from karu.tracing.context import active_tracer, extract_sql_operation
 
 __all__ = ["DB"]
 
@@ -123,7 +125,7 @@ class DB:
         ) as tx:
             yield tx
 
-    async def _execute[T](
+    async def _execute_inner[T](
         self,
         fn: Callable[[AsyncConnection], Awaitable[T]],
         *,
@@ -172,6 +174,45 @@ class DB:
             params_hint=params_hint,
             raise_mapped=self._raise_mapped,
         )
+
+    async def _execute[T](
+        self,
+        fn: Callable[[AsyncConnection], Awaitable[T]],
+        *,
+        sql_hint: str,
+        params_hint: Any,
+        is_write: bool,
+        force_writer: bool = False,
+        idempotent: bool = False,
+        retry_safe: bool = False,
+    ) -> T:
+        tracer = active_tracer()
+        span_cm: Any = (
+            contextlib.nullcontext(None)
+            if isinstance(tracer, NoOpTracer)
+            else tracer.start_span(
+                "db.query",
+                {
+                    "db.system": self.dialect.name,
+                    "db.operation": extract_sql_operation(sql_hint),
+                },
+            )
+        )
+        async with span_cm as span:
+            try:
+                return await self._execute_inner(
+                    fn,
+                    sql_hint=sql_hint,
+                    params_hint=params_hint,
+                    is_write=is_write,
+                    force_writer=force_writer,
+                    idempotent=idempotent,
+                    retry_safe=retry_safe,
+                )
+            except BaseException as exc:
+                if span is not None:
+                    span.record_exception(exc)
+                raise
 
     async def _run_read[T](
         self,

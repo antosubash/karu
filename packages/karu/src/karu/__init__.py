@@ -11,11 +11,13 @@ from karu import (
     errors,
     json,
     log,
+    metrics,
     middleware,
     openapi,
     routing,
     str,
     testing,
+    tracing,
     urls,
     web,
 )
@@ -25,6 +27,7 @@ from karu._internal.scope import current_app, current_unit, require_app
 from karu.app import App, services_of
 from karu.background import background
 from karu.finish import on_finish, on_finish_for
+from karu.metrics import MetricsConfig
 from karu.once import once, once_for
 from karu.openapi import OpenAPIConfig
 from karu.options import Options, Routes
@@ -33,6 +36,7 @@ from karu.runner import run
 
 __all__ = [
     "App",
+    "MetricsConfig",
     "OpenAPIConfig",
     "Options",
     "Package",
@@ -55,6 +59,7 @@ __all__ = [
     "errors",
     "json",
     "log",
+    "metrics",
     "middleware",
     "on_finish",
     "on_finish_for",
@@ -67,6 +72,7 @@ __all__ = [
     "services_of",
     "str",
     "testing",
+    "tracing",
     "urls",
     "web",
 ]

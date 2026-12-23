@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Self
 
 import httpx
 
 from karu._internal.fakes import resolve_http_transport
+from karu._internal.protocols import NoOpTracer
 from karu.httpclient._helpers import (
     max_retries_for,
     prepare_request_kwargs,
@@ -19,6 +20,7 @@ from karu.httpclient._helpers import (
 )
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
 from karu.httpclient.response import HttpResponse
+from karu.tracing.context import active_tracer, extract_url_span_attrs
 
 __all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client", "JsonValue"]
 
@@ -176,17 +178,32 @@ class Client:
         upper = method.upper()
         max_retries = max_retries_for(upper, self._retry_times, self._retry_non_idempotent)
         client, ephemeral = self._acquire_client()
+        tracer = active_tracer()
         try:
-            return await send_with_retry(
-                client,
-                upper,
-                target,
-                kwargs,
-                max_retries=max_retries,
-                retry_backoff=self._retry_backoff,
-                retry_on=self._retry_on,
-                max_response_bytes=self._max_response_bytes,
+            span_cm: Any = (
+                nullcontext(None)
+                if isinstance(tracer, NoOpTracer)
+                else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
             )
+            async with span_cm as span:
+                try:
+                    resp = await send_with_retry(
+                        client,
+                        upper,
+                        target,
+                        kwargs,
+                        max_retries=max_retries,
+                        retry_backoff=self._retry_backoff,
+                        retry_on=self._retry_on,
+                        max_response_bytes=self._max_response_bytes,
+                    )
+                except BaseException as exc:
+                    if span is not None:
+                        span.record_exception(exc)
+                    raise
+                if span is not None:
+                    span.set_attribute("http.response.status_code", resp.status)
+                return resp
         finally:
             if ephemeral:
                 await client.aclose()
@@ -202,18 +219,32 @@ class Client:
         upper = method.upper()
         max_retries = max_retries_for(upper, self._retry_times, self._retry_non_idempotent)
         client, ephemeral = self._acquire_client()
+        tracer = active_tracer()
         try:
-            async with stream_with_retry(
-                client,
-                upper,
-                target,
-                kwargs,
-                max_retries=max_retries,
-                retry_backoff=self._retry_backoff,
-                retry_on=self._retry_on,
-                max_response_bytes=self._max_response_bytes,
-            ) as resp:
-                yield resp
+            span_cm: Any = (
+                nullcontext(None)
+                if isinstance(tracer, NoOpTracer)
+                else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
+            )
+            async with span_cm as span:
+                try:
+                    async with stream_with_retry(
+                        client,
+                        upper,
+                        target,
+                        kwargs,
+                        max_retries=max_retries,
+                        retry_backoff=self._retry_backoff,
+                        retry_on=self._retry_on,
+                        max_response_bytes=self._max_response_bytes,
+                    ) as resp:
+                        if span is not None:
+                            span.set_attribute("http.response.status_code", resp.status)
+                        yield resp
+                except BaseException as exc:
+                    if span is not None:
+                        span.record_exception(exc)
+                    raise
         finally:
             if ephemeral:
                 await client.aclose()

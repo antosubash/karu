@@ -165,6 +165,11 @@ def register_and_validate_routes(
 
         mount_openapi_routes(router, options.openapi, app_name=cfg.app.name)
 
+    if options.metrics is not None and options.metrics.enabled:
+        from karu.metrics.collectors import mount_metrics_route
+
+        mount_metrics_route(router, options.metrics)
+
     compiled, route_errors = validate_routes(
         router.routes, health_path=options.routes.health, ready_path=options.routes.ready
     )

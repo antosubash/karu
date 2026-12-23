@@ -9,6 +9,7 @@ from typing import Any
 
 from karu._internal.errors import (
     ClientDisconnectedError,
+    HttpError,
     MethodNotAllowedError,
     NotFoundError,
     RequestTimeoutError,
@@ -24,6 +25,7 @@ from karu._internal.scope import (
     set_log_attrs,
     snapshot_for_finish,
 )
+from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.validation.precognition import PrecognitionShortCircuit
@@ -220,6 +222,8 @@ class Kernel:
             return
 
         started = time.perf_counter()
+        in_flight_tracked = record_http_start(self._app)
+        metrics_recorded = False
         headers, ip, is_secure, host = resolve_proxy_context(self._proxies, scope)
         request_id = resolve_request_id(headers)
 
@@ -251,10 +255,12 @@ class Kernel:
                     )
                 )
                 async with tracer.start_span(
-                    "http.request", {"http.method": req.method, "http.route": req.path}
+                    "http.request", {"http.request.method": req.method}
                 ) as span:
+                    recorded_error = False
 
                     async def _dispatch_inner(inner_req: Request) -> Response:
+                        nonlocal recorded_error
                         try:
                             return await self._dispatch_route(inner_req)
                         except ClientDisconnectedError:
@@ -262,7 +268,9 @@ class Kernel:
                         except PrecognitionShortCircuit as signal:
                             return signal.response
                         except Exception as exc:
-                            span.record_exception(exc)
+                            if not isinstance(exc, HttpError) or exc.status_code >= 500:
+                                span.record_exception(exc)
+                                recorded_error = True
                             return await handle_error(
                                 inner_req, exc, debug=debug, errors_cfg=self._errors
                             )
@@ -277,7 +285,9 @@ class Kernel:
                     except PrecognitionShortCircuit as signal:
                         resp = ensure_security_headers(signal.response)
                     except Exception as exc:
-                        span.record_exception(exc)
+                        if not isinstance(exc, HttpError) or exc.status_code >= 500:
+                            span.record_exception(exc)
+                            recorded_error = True
                         resp = ensure_security_headers(
                             await handle_error(req, exc, debug=debug, errors_cfg=self._errors)
                         )
@@ -295,12 +305,36 @@ class Kernel:
                             reporter,
                             req.method == "HEAD",
                         )
-                    duration_ms = (time.perf_counter() - started) * 1000.0
-                    span.set_attribute("http.status_code", status)
+                    duration_s = time.perf_counter() - started
+                    duration_ms = duration_s * 1000.0
+                    span.set_attribute("http.route", req.route_pattern or "unmatched")
+                    span.set_attribute("http.response.status_code", status)
+                    if status >= 500 and not recorded_error:
+                        set_error = getattr(span, "set_error", None)
+                        if callable(set_error):
+                            set_error(f"HTTP {status}")
+                    record_http_finish(
+                        self._app,
+                        method=req.method,
+                        route_pattern=req.route_pattern,
+                        status=status,
+                        duration_seconds=duration_s,
+                        decrement_in_flight=in_flight_tracked,
+                    )
+                    metrics_recorded = True
                     if resp is not None:
                         await self._run_post_response(req, unit, reporter)
                 log_access(
                     self._app, env, req, status, duration_ms, request_id, access_level=access_level
                 )
         finally:
+            if in_flight_tracked and not metrics_recorded:
+                record_http_finish(
+                    self._app,
+                    method=req.method,
+                    route_pattern=req.route_pattern,
+                    status=status,
+                    duration_seconds=time.perf_counter() - started,
+                    decrement_in_flight=True,
+                )
             await req.close()

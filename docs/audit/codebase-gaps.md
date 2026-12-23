@@ -61,7 +61,7 @@ Missing driver contract suites:
 - [x] **OpenAPI 3.1 / Swagger / Scalar:** Route request/response schema introspection and OpenAPI document generation.
 - [x] **Readiness vs Liveness Probes:** `/up` in `web/kernel.py` short-circuits to static `200 "ok"` before middleware/DB/lifespan state; add a readiness endpoint checking DB/Redis connectivity and returning `503` during graceful shutdown drain.
 - [x] **Migration Concurrency Lock:** `Migrator.run()` lacks an advisory/cache lock to prevent concurrent deploys from racing migrations.
-- [ ] **Observability & OpenTelemetry:** Prometheus `/metrics` (HTTP latency, DB pool saturation, queue depth) and an actual OTel `TracerProvider` adapter + DB/queue/HTTP client span instrumentation.
+- [x] **Observability & OpenTelemetry:** Prometheus `/metrics` (HTTP latency, DB pool saturation, queue depth) and an actual OTel `TracerProvider` adapter + DB/queue/HTTP client span instrumentation.
 - [x] **Fail-Closed `TRUSTED_PROXIES` Default:** `ServerConfig.trusted_proxies` defaults to `("*",)` (only logging a warning in `production`); consider failing closed or defaulting to `()`/`("127.0.0.1", "::1")`.
 
 ---

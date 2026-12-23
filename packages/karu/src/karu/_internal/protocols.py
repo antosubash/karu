@@ -49,7 +49,7 @@ class EncrypterProtocol(Protocol):
 
 @runtime_checkable
 class TelemetrySpan(Protocol):
-    """Minimal span handle kept as a zero-dep seam until karu.tracing lands."""
+    """Minimal span handle protocol used across Karu tracing adapters."""
 
     def set_attribute(self, key: str, value: Any) -> None: ...
 
@@ -58,7 +58,7 @@ class TelemetrySpan(Protocol):
 
 @runtime_checkable
 class TelemetryTracer(Protocol):
-    """Minimal tracer seam used by Kernel and BackgroundGroup."""
+    """Per-App tracer protocol used by HTTP, DB, HTTP client, queue, and background tasks."""
 
     def start_span(
         self,

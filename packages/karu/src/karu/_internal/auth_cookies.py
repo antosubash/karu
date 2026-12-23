@@ -1,8 +1,8 @@
 """Pending auth cookie queue stored on the active UnitScope.
 
 Lives in ``karu._internal`` so ``karu.session.middleware`` can flush cookies
-queued by ``karu.auth`` without importing ``karu.auth`` (and its optional
-``karu.model`` / ``karu.db`` / ``sqlalchemy`` dependency chain) at import time.
+queued by ``karu.auth`` without depending on the ``karu.auth`` layer at import
+time.
 """
 
 from __future__ import annotations

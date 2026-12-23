@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
+from karu._internal.strings import validate_sql_identifier
 from karu.search.types import (
     SearchError,
     SearchHit,
@@ -29,8 +30,6 @@ __all__ = [
     "pgvector_documents_migration",
     "search_documents_migration",
 ]
-
-from karu._internal.strings import validate_sql_identifier
 
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 

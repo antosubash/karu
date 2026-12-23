@@ -110,6 +110,9 @@ def wire_searchable_models(app: Any) -> None:
             return
         await _run_after_commit(lambda: app.search.engine.delete(index_name, [doc_id]))
 
+    # Register with after_commit=False so is_syncing_disabled() and the document snapshot are
+    # evaluated synchronously (while still inside without_syncing_to_search() and before mutation);
+    # actual engine writes defer to commit via _run_after_commit (or SearchSyncJob.after_commit).
     app.events.add(
         ListenerRegistration(Created, _on_upsert, after_commit=False, name="karu.search.created")
     )

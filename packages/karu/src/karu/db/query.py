@@ -5,10 +5,16 @@ from __future__ import annotations
 import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 
+from karu.db._search_clauses import (
+    coerce_vector_literal,
+    normalize_fts_columns,
+    validate_fts_language,
+    validate_vector_metric,
+)
 from karu.db._where_in import in_values
 from karu.db.dialect import validate_identifier
 from karu.db.errors import MultipleRowsError, NotFoundError
@@ -131,6 +137,17 @@ class Query(QueryWriteMixin):
         validate_identifier(col)
         return self._add_where("and", "date", col, value)
 
+    def where_full_text(
+        self,
+        columns: str | Sequence[str],
+        query: str,
+        *,
+        language: str = "english",
+    ) -> Query:
+        cols = normalize_fts_columns(columns)
+        lang = validate_fts_language(language)
+        return self._add_where("and", "full_text", cols, str(query), lang)
+
     def where_raw(self, sql: str, params: dict[str, Any] | None = None) -> Query:
         return self._add_where("and", "raw", raw(sql, params))
 
@@ -166,6 +183,19 @@ class Query(QueryWriteMixin):
         if norm not in ("asc", "desc"):
             raise ValueError(f"Invalid sort direction: {direction!r}")
         return replace(self, orders=(*self.orders, OrderClause(col, norm)))
+
+    def order_by_vector_distance(
+        self,
+        column: str,
+        vector: Sequence[float],
+        *,
+        metric: Literal["cosine", "l2", "inner_product"] = "cosine",
+    ) -> Query:
+        validate_identifier(column)
+        op = validate_vector_metric(metric)
+        literal = coerce_vector_literal(vector)
+        clause = OrderClause(column, "asc", vector_op=op, vector_literal=literal)
+        return replace(self, orders=(*self.orders, clause))
 
     def latest(self, col: str = "created_at") -> Query:
         return self.order_by(col, "desc")

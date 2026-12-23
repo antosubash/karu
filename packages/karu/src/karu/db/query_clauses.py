@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
+from karu.db._search_clauses import compile_full_text_clause, compile_vector_order
 from karu.db._where_in import compile_in
 from karu.db.dialect import Dialect, validate_identifier
 from karu.db.errors import InvalidIdentifierError
@@ -92,6 +93,8 @@ class JoinClause:
 class OrderClause:
     col: str | RawExpr
     direction: str  # "asc" | "desc"
+    vector_op: str | None = None
+    vector_literal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +186,18 @@ def _compile_where_clause(
                 "karu_date", value=date_val.isoformat(), type_=sa.String(), unique=True
             )
         return sa.func.date(col_ref(registry, table_name, col)) == bp
+    if kind == "full_text":
+        cols, query_text, language = args
+        return compile_full_text_clause(
+            registry=registry,
+            table_name=table_name,
+            dialect=dialect,
+            columns=cols,
+            query=query_text,
+            language=language,
+            col_ref_fn=col_ref,
+            escape_like_fn=escape_like,
+        )
     if kind == "raw":
         (expr,) = args
         return sa.text(expr.sql).bindparams(**expr.params)
@@ -270,8 +285,21 @@ def build_select_stmt(
     if orders:
         order_exprs = []
         for o in orders:
-            c = col_ref(registry, table_name, o.col)
-            order_exprs.append(c.desc() if o.direction == "desc" else c.asc())
+            if o.vector_op is not None and o.vector_literal is not None:
+                order_exprs.append(
+                    compile_vector_order(
+                        registry=registry,
+                        table_name=table_name,
+                        dialect=dialect,
+                        col=str(o.col),
+                        vector_op=o.vector_op,
+                        vector_literal=o.vector_literal,
+                        col_ref_fn=col_ref,
+                    )
+                )
+            else:
+                c = col_ref(registry, table_name, o.col)
+                order_exprs.append(c.desc() if o.direction == "desc" else c.asc())
         stmt = stmt.order_by(*order_exprs)
 
     if limit is not None:

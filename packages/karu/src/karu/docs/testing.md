@@ -1,6 +1,6 @@
 # Testing
 
-`karu.testing` provides zero-global-state test clients, database rollback isolation, Inertia assertions, 11 subsystem fakes, and reusable driver contract suites.
+`karu.testing` provides zero-global-state test clients, database rollback isolation, Inertia assertions, 12 subsystem fakes, and reusable driver contract suites.
 
 ## 3-Tier HTTP Testing
 
@@ -45,7 +45,7 @@ async def test_over_tcp() -> None:
 - Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Request modes: `acting_as(user)` and `without_csrf()` (see below).
-- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, `fake_notifications()`, `lottery(sequence)`.
+- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, `fake_notifications()`, `fake_search()`, `lottery(sequence)`.
 - WebSockets: `async with client.websocket(path, headers=None, cookies=None, timeout=5.0) as ws:` drives a WebSocket route in-process (sends the client's cookie jar, so session auth applies) with `send_text`/`send_json`/`send_bytes`, `receive`/`receive_text`/`receive_json`, and `close(code)`. A server close (or a rejected handshake on enter) raises `WebSocketClosed` with `.code`.
 
 `TestResponse` assertions:
@@ -111,7 +111,7 @@ async def client():
 >
 > Under `client.refresh_database()` (one shared test-wrapping transaction) concurrent requests (e.g. `asyncio.gather` of several `client.get(...)`) are **serialized** on that transaction: each statement waits for the previous one, none fail. Outside the test transaction, two tasks sharing one transaction connection is app misuse and still raises `TransactionConcurrencyError`.
 
-## All 11 Built-In Fakes
+## All 12 Built-In Fakes
 
 | Fake | `TestClient` Helper | Key Assertion Methods |
 | --- | --- | --- |
@@ -126,6 +126,7 @@ async def client():
 | `SmsFake` | `with client.fake_sms() as fake:` (or `karu.testing.fake_sms(app_or_client)`) | `sent()`, `assert_sent`, `assert_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `SlackFake` | `with client.fake_slack() as fake:` (or `karu.testing.fake_slack(app_or_client)`) | `sent()`, `assert_sent`, `assert_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `NotificationFake` | `with client.fake_notifications() as fake:` (or `karu.testing.fake_notifications(app_or_client)`) | `sent(Cls=None)`, `assert_sent_to`, `assert_not_sent_to`, `assert_nothing_sent`, `assert_count` |
+| `SearchFake` | `with client.fake_search() as fake:` (or `karu.testing.fake_search(app_or_client)`) | `indexed`, `deleted`, `flushed`, `searched`, `assert_indexed`, `assert_deleted`, `assert_flushed`, `assert_searched` |
 
 **Predicate arity.** `EventFake`, `QueueFake` and `MailFake` predicates take one argument (the event, job or mail). `HttpFake` predicates are called as `pred(request, response)` and `ProcessFake` predicates as `pred(command, result)` (`response` is `None` for a request that raised; such requests only match with `include_errors=True`), but a one-argument predicate is also accepted: `http.assert_sent(lambda req: req.headers["If-None-Match"] == '"v1"')`, `process.assert_ran(lambda cmd: cmd.startswith("git"))`. A string is matched as a wildcard pattern against the full URL / command line.
 
@@ -133,7 +134,7 @@ To read what a mail contained (for example a link to follow), use `sent()`: `[ma
 
 `MailFake` predicates (`assert_sent(pred)`, `assert_queued(Cls, pred)`, …) receive a view of the *built* message: `m.subject`, `m.to`, `m.cc`, `m.html`, `m.has_to(email)`, … come from the resolved `Message` (so `lambda m: m.subject == "Welcome"` works for a plain `Email()`), while attributes the message lacks fall through to your `Mailable` (`m.order`), and `isinstance(m, MyMailable)` still holds.
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, and `fake_notifications()` (also `async with`) are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, `fake_notifications()`, and `fake_search()` (also `async with`) are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
 ## Contract Suites (`karu.testing.contracts`)
 
@@ -145,7 +146,7 @@ Reusable backend-agnostic contract suites verify driver and fake parity across S
 - Storage: `contract_disk_operations`.
 - Cache, session & queue drivers: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_queue_driver`.
 - Mail, SMS, Slack, notification & hashing drivers: `contract_mail_transport`, `contract_sms_driver`, `contract_slack_driver`, `contract_notification_channel`, `contract_hasher`.
-- Feature stores: `contract_feature_store`.
+- Feature stores & search engines: `contract_feature_store`, `contract_search_engine`.
 - Auth providers: `contract_users_provider`.
 - Broadcasting: `contract_broadcast_driver(driver, hub, delivers=True)` — fan-out, `except_socket`, multi-channel and ordering for `local`/`redis` (and custom) drivers; `delivers=False` for `log`/`null`.
 - Presence: `contract_broadcast_presence([hub_a, hub_b])` — rosters agree on every node, `member_added`/`member_removed` cross nodes once, several sockets of one user are one member (pass `[hub]` for the per-process `local` driver; start redis listeners first with `await app.broadcaster.start()`).

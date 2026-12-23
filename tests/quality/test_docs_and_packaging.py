@@ -88,6 +88,36 @@ def test_package_license_and_pypi_metadata() -> None:
         assert project["urls"][key].startswith("https://")
 
 
+def test_base_import_does_not_pull_optional_extras() -> None:
+    """Importing karu and its CLI must succeed without optional extras installed."""
+    import subprocess
+    import sys
+
+    optional_roots = (
+        "sqlalchemy",
+        "alembic",
+        "redis",
+        "aiosmtplib",
+        "obstore",
+        "opentelemetry",
+        "faker",
+        "croniter",
+        "bcrypt",
+    )
+    script = (
+        "import sys, karu; from karu.cli import main; "
+        f"loaded = sorted(m for m in {optional_roots!r} if m in sys.modules); "
+        "assert not loaded, f'Optional extras eagerly imported: {loaded}'"
+    )
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
 def test_bundled_docs_complete_and_linked() -> None:
     root = docs_dir()
     assert root.is_dir()

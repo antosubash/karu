@@ -80,6 +80,8 @@ def test_names_bound_to_something_else_are_left_alone() -> None:
     other = "from vendor.second import Second\n\nITEMS = (Second(),)\n"
     assert _append(other, "Second", call=True) is None
     assert _append("class Second: ...\n\n\nITEMS = ()\n", "Second") is None
+    guarded = "if TYPE_CHECKING:\n    from .second import Second\n\nITEMS = ()\n"
+    assert _append(guarded, "Second") is None
     imported = "from .second import Second\n\nITEMS = ()\n"
     assert _append(imported, "Second") == "from .second import Second\n\nITEMS = (Second,)\n"
 

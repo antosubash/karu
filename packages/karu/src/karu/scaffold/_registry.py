@@ -41,14 +41,14 @@ def _lines(text: str) -> list[str]:
 
 
 def _origins(tree: ast.Module, package: str, name: str) -> set[str | None]:
-    """Modules ``name`` is imported from as itself; ``None`` stands for any other binding."""
+    """Modules ``name`` is imported from at the top level; ``None`` is any other binding."""
     origins: set[str | None] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             source = f"{package}.{node.module}" if node.level == 1 else node.module
             for item in node.names:
                 if (item.asname or item.name) == name:
-                    origins.add(source if item.name == name else None)
+                    origins.add(source if item.name == name and node in tree.body else None)
         elif isinstance(node, ast.Import):
             if any((item.asname or item.name.split(".")[0]) == name for item in node.names):
                 origins.add(None)

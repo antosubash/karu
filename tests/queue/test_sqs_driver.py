@@ -298,3 +298,86 @@ async def test_sqs_driver_validation_and_error_wrapping() -> None:
         pytest.raises(QueueError, match="failed entry"),
     ):
         await driver.bulk([env])
+
+
+async def test_sqs_driver_security_and_boundary_validation() -> None:
+    # Exact valid boundary values succeed
+    d_zero = _make_driver(wait_time_seconds=0, visibility_timeout=0)
+    assert d_zero.wait_time_seconds == 0
+    assert d_zero.visibility_timeout == 0
+    d_max = _make_driver(wait_time_seconds=20, visibility_timeout=43200)
+    assert d_max.wait_time_seconds == 20
+    assert d_max.visibility_timeout == 43200
+
+    # Lower bounds, bools, and invalid timeouts are rejected
+    for bad_wait in (-1, 21, True):
+        with pytest.raises(ValueError, match="wait_time_seconds"):
+            _make_driver(wait_time_seconds=bad_wait)
+    for bad_vis in (-1, 43201, True):
+        with pytest.raises(ValueError, match="visibility_timeout"):
+            _make_driver(visibility_timeout=bad_vis)
+    for bad_timeout in (0, -1.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="timeout"):
+            _make_driver(timeout=bad_timeout)
+
+    # Queue name validation rejects traversal/query/fragment injection and allows .fifo
+    driver = _make_driver()
+    assert (
+        driver.resolve_queue_url("orders-1_a.fifo")
+        == "https://sqs.us-east-1.amazonaws.com/123456789012/orders-1_a.fifo"
+    )
+    for bad_queue in ("", " ", "../other", "a/b", "q?x=1", "q#frag", "a" * 81):
+        with pytest.raises(QueueError, match="Invalid SQS queue name"):
+            driver.resolve_queue_url(bad_queue)
+
+    # Crafted receipt_ids targeting foreign hosts, http://, or traversing prefix are rejected
+    now = now_ts()
+    env = JobEnvelope(
+        id="e1", job_name="j", payload={}, queue="default", available_at=now, created_at=now
+    )
+    crafted_receipts = [
+        json.dumps(["https://evil.example.com/123/default", "rh-1"]),
+        json.dumps(["http://sqs.us-east-1.amazonaws.com/123456789012/default", "rh-1"]),
+        json.dumps(["https://sqs.us-east-1.amazonaws.com/123456789012/../other", "rh-1"]),
+        json.dumps(["https://sqs.us-east-1.amazonaws.com/123456789012/a/b", "rh-1"]),
+    ]
+    for bad_receipt in crafted_receipts:
+        with pytest.raises(QueueError, match="receipt queue_url"):
+            await driver.ack(bad_receipt)
+        with pytest.raises(QueueError, match="receipt queue_url"):
+            await driver.release(bad_receipt, env, delay=5.0)
+
+    # Single-queue mode rejects receipt_ids for any other queue_url
+    single = SQSDriver(
+        region="us-east-1",
+        access_key_id="AKIAIOSFODNN7EXAMPLE",
+        secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        queue_url="https://sqs.us-east-1.amazonaws.com/123456789012/only",
+    )
+    with pytest.raises(QueueError, match="does not match configured queue_url"):
+        await single.ack(
+            json.dumps(["https://sqs.us-east-1.amazonaws.com/123456789012/other", "rh-1"])
+        )
+
+
+async def test_sqs_driver_long_polling_timeout_exceeds_wait_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import karu.queue.sqs as sqs_mod
+
+    seen_timeouts: list[float] = []
+    real_ctx = sqs_mod.outbound_http_client
+
+    def _spy_outbound(client: Any, *, timeout: float) -> Any:
+        seen_timeouts.append(timeout)
+        return real_ctx(client, timeout=timeout)
+
+    monkeypatch.setattr(sqs_mod, "outbound_http_client", _spy_outbound)
+
+    driver = _make_driver(wait_time_seconds=20, timeout=15.0)
+    server = _MockSQSServer()
+    with HttpFake().fake("https://sqs.us-east-1.amazonaws.com/*", server.handle):
+        assert await driver.pop(["default"]) is None
+
+    assert len(seen_timeouts) == 1
+    assert seen_timeouts[0] >= 25.0

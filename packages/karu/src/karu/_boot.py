@@ -302,16 +302,14 @@ def validate_jobs_and_schedule(
     queue_conns.update(options.queue_connections)
     all_workflows = (*registrar.workflow_items, *(options.workflows or ()))
     if all_workflows:
-        from karu.workflow.types import workflow_name_of
+        from karu.workflow.types import validate_workflow_class, workflow_name_of
 
         seen_workflows: dict[str, type[Any]] = {}
         for wf_cls in all_workflows:
-            if not isinstance(wf_cls, type) or not callable(getattr(wf_cls, "run", None)):
-                errors.append(
-                    TypeError(
-                        f"Workflow registration must be a class implementing run(), got {wf_cls!r}."
-                    )
-                )
+            try:
+                validate_workflow_class(wf_cls)
+            except TypeError as exc:
+                errors.append(exc)
                 continue
             wf_name = workflow_name_of(wf_cls)
             existing_wf = seen_workflows.get(wf_name)

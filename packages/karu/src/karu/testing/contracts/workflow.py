@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from karu.testing.contracts._helpers import require_capability as check
-from karu.workflow.types import WorkflowNotFoundError
+from karu.workflow.types import WorkflowError, WorkflowNotFoundError
 
 __all__ = ["contract_workflow_store"]
 
@@ -34,6 +34,14 @@ async def contract_workflow_store(store: Any) -> None:
 
     fetched = await store.get_run(run_id)
     check(fetched is not None and fetched.id == run_id, "get_run() must return created run")
+
+    # Duplicate create_run raises WorkflowError
+    try:
+        await store.create_run(run_id=run_id, name="contract.order", payload={}, now=base_time)
+    except WorkflowError:
+        pass
+    else:
+        raise AssertionError("duplicate create_run() must raise WorkflowError")
 
     # Atomic claim_run succeeds once, second claim returns None while running
     claimed = await store.claim_run(run_id, expected_statuses=("pending", "waiting"), now=base_time)
@@ -64,12 +72,20 @@ async def contract_workflow_store(store: Any) -> None:
     check(events[0].seq < events[1].seq, "events must be ordered by ascending seq")
     check(ev2.decode_payload() == base_time.isoformat(), "lazy decode_payload() mismatch")
 
-    # Signals: missing -> (False, None); FIFO consumption
+    # Signals: missing -> (False, None); has_pending_signal & FIFO consumption
+    check(
+        await store.has_pending_signal(run_id, "approved") is False,
+        "has_pending_signal() must be False when no signals exist",
+    )
     found, val = await store.consume_signal(run_id, "approved")
     check(found is False and val is None, "missing signal must return (False, None)")
     await store.record_signal(run_id, "approved", {"by": "alice"}, now=base_time)
     await store.record_signal(
         run_id, "approved", {"by": "bob"}, now=base_time + timedelta(seconds=1)
+    )
+    check(
+        await store.has_pending_signal(run_id, "approved") is True,
+        "has_pending_signal() must be True when unconsumed signals exist",
     )
     found1, val1 = await store.consume_signal(run_id, "approved")
     found2, val2 = await store.consume_signal(run_id, "approved")
@@ -77,6 +93,10 @@ async def contract_workflow_store(store: Any) -> None:
     check(found1 is True and val1 == {"by": "alice"}, f"first signal mismatch: {(found1, val1)!r}")
     check(found2 is True and val2 == {"by": "bob"}, f"second signal mismatch: {(found2, val2)!r}")
     check(found3 is False and val3 is None, "exhausted signals must return (False, None)")
+    check(
+        await store.has_pending_signal(run_id, "approved") is False,
+        "has_pending_signal() must be False after all signals are consumed",
+    )
 
     # Waiting transition & wake_at/waiting_signal persistence
     wake_time = base_time + timedelta(minutes=5)
@@ -118,6 +138,15 @@ async def contract_workflow_store(store: Any) -> None:
     check(completed.status == "completed", "completed transition failed")
     check(completed.result == {"ok": True, "count": 2}, "result mismatch")
     check(completed.completed_at is not None, "completed_at must be set on terminal status")
+
+    # Conditional transition_status refuses mismatched status
+    no_op = await store.transition_status(
+        run_id,
+        "cancelled",
+        expected_statuses=("pending", "running", "waiting"),
+        now=base_time + timedelta(seconds=11),
+    )
+    check(no_op is None, "transition_status() must return None when expected status mismatches")
 
     completed_runs = await store.list_runs(status="completed", limit=20)
     check(any(r.id == run_id for r in completed_runs), "list_runs(status='completed') missing run")

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from karu import date as karu_date
 from karu._internal.errors import KaruError
 from karu._internal.json import decode_json
+from karu._internal.protocols import Clock
 
 if TYPE_CHECKING:
     from karu.workflow.engine import WorkflowContext
@@ -38,6 +39,28 @@ type WorkflowStatus = Literal[
 
 ACTIVE_STATUSES: frozenset[str] = frozenset({"pending", "running", "waiting"})
 TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
+_UNSET: Any = object()
+
+
+def resolve_now(clock: Clock | None, override: datetime | None = None) -> datetime:
+    """Return ``override`` if provided, else ``clock.now()``, else ``karu.date.now()``."""
+    if override is not None:
+        return override
+    if clock is not None:
+        return clock.now()
+    return karu_date.now()
+
+
+def validate_workflow_class(
+    workflow_cls: Any, *, context: str = "Workflow registration"
+) -> type[Any]:
+    """Validate that ``workflow_cls`` is a class implementing ``run()``."""
+    if not isinstance(workflow_cls, type) or not callable(getattr(workflow_cls, "run", None)):
+        raise TypeError(
+            f"{context} expects a Workflow class implementing async def run(), "
+            f"got {workflow_cls!r}."
+        )
+    return workflow_cls
 
 
 class WorkflowError(KaruError):

@@ -209,7 +209,6 @@ def build_workflows(app: Any) -> Any:
         workflows=app._workflow_classes,
         queue_resolver=lambda: app.queue,
         clock=AppClockProxy(app),
-        app=app,
     )
 
 

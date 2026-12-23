@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from karu import date as karu_date
+from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.scope import require_app
 from karu.workflow.engine import WorkflowContext
@@ -22,6 +22,8 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowStatus,
     _SuspendWorkflowError,
+    resolve_now,
+    validate_workflow_class,
     workflow_name_of,
 )
 
@@ -56,14 +58,12 @@ class WorkflowManager:
         workflows: Sequence[type[Any]] = (),
         queue_resolver: Callable[[], Any] | None = None,
         clock: Clock | None = None,
-        app: Any = None,
     ) -> None:
         self._store: WorkflowStore = (
             store if store is not None else MemoryWorkflowStore(clock=clock)
         )
         self._queue_resolver = queue_resolver
         self._clock = clock
-        self._app = app
         self._registry: dict[str, type[Any]] = {}
         for wf_cls in workflows:
             self.register(wf_cls)
@@ -73,17 +73,11 @@ class WorkflowManager:
         return self._store
 
     def _now(self) -> datetime:
-        if self._clock is not None:
-            return self._clock.now()
-        return karu_date.now()
+        return resolve_now(self._clock)
 
     def register(self, workflow_cls: type[Any]) -> type[Any]:
         """Register a Workflow class on this manager."""
-        if not isinstance(workflow_cls, type) or not callable(getattr(workflow_cls, "run", None)):
-            raise TypeError(
-                "Workflow registration expects a class implementing async def run(), "
-                f"got {workflow_cls!r}."
-            )
+        validate_workflow_class(workflow_cls)
         name = workflow_name_of(workflow_cls)
         existing = self._registry.get(name)
         if existing is not None and existing is not workflow_cls:
@@ -175,53 +169,55 @@ class WorkflowManager:
         sig_name = name.strip()
         if not sig_name:
             raise ValueError("Signal name must be a non-empty string.")
-        run = await self._store.get_run(run_id)
-        if run is None:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
         await self._store.record_signal(run_id, sig_name, payload, now=self._now())
-        if run.status == "waiting" and (
-            run.waiting_signal is None or run.waiting_signal == sig_name
+        run = await self._store.get_run(run_id)
+        if (
+            run is not None
+            and run.status == "waiting"
+            and (run.waiting_signal is None or run.waiting_signal == sig_name)
         ):
             await self._enqueue(run_id, workflow_name=run.name)
 
     async def cancel(self, run_id: str) -> WorkflowRun:
         """Cancel a non-terminal workflow run and notify its parent if any."""
-        run = await self._store.get_run(run_id)
-        if run is None:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-        if run.status in TERMINAL_STATUSES:
-            return run
         ts = self._now()
-        updated = await self._store.update_status(
+        updated = await self._store.transition_status(
             run_id,
             "cancelled",
+            expected_statuses=("pending", "running", "waiting"),
             wake_at=None,
             waiting_signal=None,
             completed_at=ts,
             now=ts,
         )
+        if updated is None:
+            existing = await self._store.get_run(run_id)
+            if existing is None:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            return existing
         await self._wake_parent(updated)
         return updated
 
     async def retry(self, run_id: str) -> WorkflowRun:
         """Reset a failed or cancelled workflow run back to pending and re-enqueue it."""
-        run = await self._store.get_run(run_id)
-        if run is None:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-        if run.status not in ("failed", "cancelled"):
-            raise WorkflowError(
-                "Only failed or cancelled workflows can be retried "
-                f"(run {run_id!r} is {run.status!r})."
-            )
-        updated = await self._store.update_status(
+        updated = await self._store.transition_status(
             run_id,
             "pending",
+            expected_statuses=("failed", "cancelled"),
             error=None,
             wake_at=None,
             waiting_signal=None,
             completed_at=None,
             now=self._now(),
         )
+        if updated is None:
+            existing = await self._store.get_run(run_id)
+            if existing is None:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            raise WorkflowError(
+                "Only failed or cancelled workflows can be retried "
+                f"(run {run_id!r} is {existing.status!r})."
+            )
         await self._enqueue(run_id, workflow_name=updated.name)
         return updated
 
@@ -261,69 +257,90 @@ class WorkflowManager:
         wf_cls = self._registry.get(claimed.name)
         if wf_cls is None:
             ts = self._now()
-            failed = await self._store.update_status(
+            failed = await self._store.transition_status(
                 run_id,
                 "failed",
+                expected_statuses=("running",),
                 error=f"WorkflowError: Workflow {claimed.name!r} is not registered.",
                 completed_at=ts,
                 now=ts,
             )
+            if failed is None:
+                return await self._store.get_run(run_id)
             await self._wake_parent(failed)
             return failed
 
         events = await self._store.list_events(run_id)
         ctx = WorkflowContext(claimed, self, events)
-        wf_instance = wf_cls()
 
         try:
+            wf_instance = wf_cls()
             result = await wf_instance.run(ctx, dict(claimed.payload))
+            encode_json_str(result)
         except _SuspendWorkflowError as susp:
-            updated = await self._store.update_status(
+            updated = await self._store.transition_status(
                 run_id,
                 "waiting",
+                expected_statuses=("running",),
                 wake_at=susp.wake_at,
                 waiting_signal=susp.waiting_signal,
                 now=self._now(),
             )
-            if susp.wake_at is not None:
-                delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
-                await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
-            elif susp.waiting_child_id is not None:
+            if updated is None:
+                return await self._store.get_run(run_id)
+            requeued_immediately = False
+            if susp.waiting_signal is not None and await self._store.has_pending_signal(
+                run_id, susp.waiting_signal
+            ):
+                await self._enqueue(run_id, workflow_name=claimed.name)
+                requeued_immediately = True
+            if susp.waiting_child_id is not None:
                 child_run = await self._store.get_run(susp.waiting_child_id)
                 if child_run is not None and child_run.status in TERMINAL_STATUSES:
                     await self._enqueue(run_id, workflow_name=claimed.name)
+                    requeued_immediately = True
+            if susp.wake_at is not None and not requeued_immediately:
+                delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
+                await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
             return updated
         except WorkflowCancelledError as exc:
             ts = self._now()
-            cancelled = await self._store.update_status(
+            cancelled = await self._store.transition_status(
                 run_id,
                 "cancelled",
+                expected_statuses=("running",),
                 error=str(exc) or None,
                 wake_at=None,
                 waiting_signal=None,
                 completed_at=ts,
                 now=ts,
             )
+            if cancelled is None:
+                return await self._store.get_run(run_id)
             await self._wake_parent(cancelled)
             return cancelled
         except Exception as exc:
             ts = self._now()
-            failed = await self._store.update_status(
+            failed = await self._store.transition_status(
                 run_id,
                 "failed",
+                expected_statuses=("running",),
                 error=f"{type(exc).__name__}: {exc}",
                 wake_at=None,
                 waiting_signal=None,
                 completed_at=ts,
                 now=ts,
             )
+            if failed is None:
+                return await self._store.get_run(run_id)
             await self._wake_parent(failed)
             return failed
 
         ts = self._now()
-        completed = await self._store.update_status(
+        completed = await self._store.transition_status(
             run_id,
             "completed",
+            expected_statuses=("running",),
             result=result,
             error=None,
             wake_at=None,
@@ -331,5 +348,7 @@ class WorkflowManager:
             completed_at=ts,
             now=ts,
         )
+        if completed is None:
+            return await self._store.get_run(run_id)
         await self._wake_parent(completed)
         return completed

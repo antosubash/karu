@@ -9,7 +9,6 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
-from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu.workflow.store_db import (
@@ -18,12 +17,14 @@ from karu.workflow.store_db import (
     workflows_migration,
 )
 from karu.workflow.types import (
+    _UNSET,
     TERMINAL_STATUSES,
     WorkflowError,
     WorkflowEvent,
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowStatus,
+    resolve_now,
 )
 
 __all__ = [
@@ -33,8 +34,6 @@ __all__ = [
     "create_workflow_tables",
     "workflows_migration",
 ]
-
-_UNSET: Any = object()
 
 
 @runtime_checkable
@@ -91,6 +90,8 @@ class WorkflowStore(Protocol):
 
     async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]: ...
 
+    async def has_pending_signal(self, run_id: str, name: str) -> bool: ...
+
     async def update_status(
         self,
         run_id: str,
@@ -103,6 +104,20 @@ class WorkflowStore(Protocol):
         completed_at: datetime | None = _UNSET,
         now: datetime | None = None,
     ) -> WorkflowRun: ...
+
+    async def transition_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        expected_statuses: Sequence[WorkflowStatus],
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun | None: ...
 
 
 class MemoryWorkflowStore:
@@ -118,11 +133,7 @@ class MemoryWorkflowStore:
         self._seq = 0
 
     def _now(self, override: datetime | None = None) -> datetime:
-        if override is not None:
-            return override
-        if self._clock is not None:
-            return self._clock.now()
-        return karu_date.now()
+        return resolve_now(self._clock, override)
 
     async def create_run(
         self,
@@ -251,6 +262,50 @@ class MemoryWorkflowStore:
             if not q:
                 self._signals.pop((run_id, name), None)
         return True, decode_json(raw)
+
+    async def has_pending_signal(self, run_id: str, name: str) -> bool:
+        async with self._lock:
+            return bool(self._signals.get((run_id, name)))
+
+    async def transition_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        expected_statuses: Sequence[WorkflowStatus],
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun | None:
+        allowed = frozenset(expected_statuses)
+        if not allowed:
+            return None
+        ts = self._now(now)
+        encoded_result = _UNSET if result is _UNSET else decode_json(encode_json_str(result))
+        async with self._lock:
+            run = self._runs.get(run_id)
+            if run is None or run.status not in allowed:
+                return None
+            new_completed = run.completed_at
+            if completed_at is not _UNSET:
+                new_completed = completed_at
+            elif status in TERMINAL_STATUSES:
+                new_completed = ts
+            updated = replace(
+                run,
+                status=status,
+                result=run.result if encoded_result is _UNSET else encoded_result,
+                error=run.error if error is _UNSET else error,
+                wake_at=run.wake_at if wake_at is _UNSET else wake_at,
+                waiting_signal=run.waiting_signal if waiting_signal is _UNSET else waiting_signal,
+                updated_at=ts,
+                completed_at=new_completed,
+            )
+            self._runs[run_id] = updated
+            return updated
 
     async def update_status(
         self,

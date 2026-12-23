@@ -10,11 +10,14 @@ from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu.workflow.types import (
+    _UNSET,
     TERMINAL_STATUSES,
+    WorkflowError,
     WorkflowEvent,
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowStatus,
+    resolve_now,
 )
 
 __all__ = [
@@ -23,16 +26,13 @@ __all__ = [
     "workflows_migration",
 ]
 
-_UNSET: Any = object()
-
 
 def _parse_dt(value: Any) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    dt = datetime.fromisoformat(str(value))
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    return karu_date.parse(str(value))
 
 
 def _row_to_run(row: Mapping[str, Any]) -> WorkflowRun:
@@ -177,11 +177,7 @@ class DatabaseWorkflowStore:
         self._clock = clock
 
     def _now(self, override: datetime | None = None) -> datetime:
-        if override is not None:
-            return override
-        if self._clock is not None:
-            return self._clock.now()
-        return karu_date.now()
+        return resolve_now(self._clock, override)
 
     def _db_dt(self, value: datetime | None) -> Any:
         if value is None:
@@ -216,7 +212,12 @@ class DatabaseWorkflowStore:
             "updated_at": ts,
             "completed_at": None,
         }
-        await self._db.table(self._runs_table).insert(record)
+        from karu.db.errors import UniqueViolationError
+
+        try:
+            await self._db.table(self._runs_table).insert(record)
+        except UniqueViolationError as exc:
+            raise WorkflowError(f"Workflow run {run_id!r} already exists.") from exc
         return _row_to_run(record)
 
     async def get_run(self, run_id: str) -> WorkflowRun | None:
@@ -361,18 +362,30 @@ class DatabaseWorkflowStore:
             return False, None
         return True, decode_json(str(res.rows[0]["payload_json"]))
 
-    async def update_status(
+    async def has_pending_signal(self, run_id: str, name: str) -> bool:
+        row: dict[str, Any] | None = await (
+            self._db.table(self._signals_table)
+            .where("run_id", run_id)
+            .where("name", name)
+            .where_null("consumed_at")
+            .use_writer()
+            .first()
+        )
+        return row is not None
+
+    async def _apply_status_update(
         self,
         run_id: str,
         status: WorkflowStatus,
         *,
+        expected_statuses: Sequence[WorkflowStatus] | None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
         waiting_signal: str | None = _UNSET,
         completed_at: datetime | None = _UNSET,
         now: datetime | None = None,
-    ) -> WorkflowRun:
+    ) -> WorkflowRun | None:
         ts = self._now(now)
         sets = ["status = :status", "updated_at = :updated_at"]
         params: dict[str, Any] = {"id": run_id, "status": status, "updated_at": self._db_dt(ts)}
@@ -395,8 +408,72 @@ class DatabaseWorkflowStore:
             sets.append("completed_at = :completed_at")
             params["completed_at"] = self._db_dt(ts)
 
-        sql = f"UPDATE {self._runs_table} SET {', '.join(sets)} WHERE id = :id RETURNING *"  # noqa: S608
+        where_sql = "id = :id"
+        if expected_statuses is not None:
+            statuses = tuple(expected_statuses)
+            if not statuses:
+                return None
+            placeholders: list[str] = []
+            for idx, st in enumerate(statuses):
+                key = f"exp_st_{idx}"
+                placeholders.append(f":{key}")
+                params[key] = st
+            where_sql = f"id = :id AND status IN ({', '.join(placeholders)})"
+
+        sql = f"UPDATE {self._runs_table} SET {', '.join(sets)} WHERE {where_sql} RETURNING *"  # noqa: S608
         res = await self._db.exec(sql, params)
         if not res.rows:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            return None
         return _row_to_run(res.rows[0])
+
+    async def transition_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        expected_statuses: Sequence[WorkflowStatus],
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun | None:
+        return await self._apply_status_update(
+            run_id,
+            status,
+            expected_statuses=expected_statuses,
+            result=result,
+            error=error,
+            wake_at=wake_at,
+            waiting_signal=waiting_signal,
+            completed_at=completed_at,
+            now=now,
+        )
+
+    async def update_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun:
+        updated = await self._apply_status_update(
+            run_id,
+            status,
+            expected_statuses=None,
+            result=result,
+            error=error,
+            wake_at=wake_at,
+            waiting_signal=waiting_signal,
+            completed_at=completed_at,
+            now=now,
+        )
+        if updated is None:
+            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+        return updated

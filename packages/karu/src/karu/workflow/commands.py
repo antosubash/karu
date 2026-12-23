@@ -8,7 +8,13 @@ from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
-from karu.workflow.types import WorkflowError, WorkflowNotFoundError, WorkflowStatus
+from karu.workflow.types import (
+    ACTIVE_STATUSES,
+    TERMINAL_STATUSES,
+    WorkflowError,
+    WorkflowNotFoundError,
+    WorkflowStatus,
+)
 
 __all__ = [
     "WorkflowCancelCommand",
@@ -17,7 +23,7 @@ __all__ = [
     "WorkflowRetryCommand",
 ]
 
-_VALID_STATUSES = frozenset({"pending", "running", "waiting", "completed", "failed", "cancelled"})
+_VALID_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 
 
 def _get_manager(c: ConsoleContext) -> Any:

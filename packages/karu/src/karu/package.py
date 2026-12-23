@@ -256,13 +256,13 @@ class Registrar:
 
     def workflow(self, *workflows: type[Any]) -> None:
         """Register one or more durable Workflow classes on this App's WorkflowManager."""
+        from karu.workflow.types import validate_workflow_class
+
         for wf_cls in workflows:
-            if not isinstance(wf_cls, type) or not callable(getattr(wf_cls, "run", None)):
-                self.problems.append(
-                    TypeError(
-                        f"workflow() expects Workflow classes implementing run(), got {wf_cls!r}."
-                    )
-                )
+            try:
+                validate_workflow_class(wf_cls, context="workflow()")
+            except TypeError as exc:
+                self.problems.append(exc)
                 continue
             self.workflow_items.append(wf_cls)
 

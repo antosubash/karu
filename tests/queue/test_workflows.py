@@ -64,7 +64,6 @@ async def _make_workflow_app(
                 workflows=base_app.workflows.registered_workflows(),
                 queue_resolver=lambda: base_app.queue,
                 clock=AppClockProxy(base_app),
-                app=base_app,
             )
         )
         return base_app, mem_driver
@@ -453,5 +452,166 @@ async def test_workflow_cancel_wakes_waiting_parent() -> None:
                 parent_done = await karu.workflow.status(parent_id)
                 assert parent_done.status == "completed"
                 assert parent_done.result == "child_cancelled"
+    finally:
+        await app.close()
+
+
+async def test_workflow_repeated_signal_name_without_explicit_key(tmp_path: Path) -> None:
+    class TwoStageApproval(Workflow):
+        name = "approval.two_stage"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            first = await ctx.wait_for_signal("step")
+            second = await ctx.wait_for_signal("step")
+            return {"first": first, "second": second}
+
+    app, mem_drv = await _make_workflow_app(tmp_path, "memory", (TwoStageApproval,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                run_id = await karu.workflow.start(TwoStageApproval)
+                await _drain_worker(app)
+                assert (await karu.workflow.status(run_id)).status == "waiting"
+
+                await karu.workflow.signal(run_id, "step", {"n": 1})
+                await _drain_worker(app)
+                mid = await karu.workflow.status(run_id)
+                assert mid.status == "waiting"
+                assert mid.waiting_signal == "step"
+
+                await karu.workflow.signal(run_id, "step", {"n": 2})
+                await _drain_worker(app)
+                done = await karu.workflow.status(run_id)
+                assert done.status == "completed"
+                assert done.result == {"first": {"n": 1}, "second": {"n": 2}}
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("with_timeout", [False, True])
+async def test_workflow_signal_race_during_suspension_wakes_immediately(
+    tmp_path: Path, with_timeout: bool
+) -> None:
+    class WaitSig(Workflow):
+        name = "race.wait_sig"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            val = await ctx.wait_for_signal(
+                "go", timeout=timedelta(minutes=30) if with_timeout else None
+            )
+            return {"got": val}
+
+    app, mem_drv = await _make_workflow_app(tmp_path, "memory", (WaitSig,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                store = app.workflows.store
+                orig_consume = store.consume_signal
+                injected = False
+
+                async def _racing_consume(run_id: str, name: str) -> tuple[bool, Any]:
+                    nonlocal injected
+                    found, val = await orig_consume(run_id, name)
+                    if not found and not injected:
+                        injected = True
+                        # Signal arrives after consume_signal returns False while run is "running"
+                        await karu.workflow.signal(run_id, name, {"raced": True})
+                    return found, val
+
+                store.consume_signal = _racing_consume  # type: ignore[method-assign]
+                run_id = await karu.workflow.start(WaitSig)
+                await _drain_worker(app)
+
+                done = await karu.workflow.status(run_id)
+                assert done.status == "completed"
+                assert done.result == {"got": {"raced": True}}
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("suspend_after_cancel", [False, True])
+async def test_workflow_cancel_in_flight_not_overwritten(
+    tmp_path: Path, suspend_after_cancel: bool
+) -> None:
+    class InFlightCancel(Workflow):
+        name = "race.inflight_cancel"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            async def _cancel_self() -> str:
+                await karu.workflow.cancel(ctx.run_id)
+                return "done"
+
+            await ctx.step("self_cancel", _cancel_self)
+            if suspend_after_cancel:
+                await ctx.sleep(timedelta(seconds=30))
+            return {"should": "not_overwrite"}
+
+    app, mem_drv = await _make_workflow_app(tmp_path, "memory", (InFlightCancel,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                run_id = await karu.workflow.start(InFlightCancel)
+                await _drain_worker(app)
+
+                final = await karu.workflow.status(run_id)
+                assert final.status == "cancelled"
+                assert final.result is None
+                assert await mem_drv.size("default") == 0
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("failure_mode", ["init", "non_json_result"])
+async def test_workflow_init_and_serialization_errors_mark_failed_and_wake_parent(
+    tmp_path: Path, failure_mode: str
+) -> None:
+    class BadInitChild(Workflow):
+        name = "bad.init"
+
+        def __init__(self) -> None:
+            raise RuntimeError("boom in __init__")
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            return "never"
+
+    class NonJsonChild(Workflow):
+        name = "bad.json"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            return object()
+
+    child_cls = BadInitChild if failure_mode == "init" else NonJsonChild
+
+    class Parent(Workflow):
+        name = "bad.parent"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            try:
+                await ctx.child(child_cls)
+            except WorkflowError as exc:
+                return {"caught": str(exc)}
+            return {"caught": None}
+
+    app, mem_drv = await _make_workflow_app(
+        tmp_path, "memory", (BadInitChild, NonJsonChild, Parent)
+    )
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                parent_id = await karu.workflow.start(Parent)
+                await _drain_worker(app)
+
+                parent_done = await karu.workflow.status(parent_id)
+                assert parent_done.status == "completed"
+                assert parent_done.result["caught"] is not None
+
+                runs = await karu.workflow.list_runs()
+                child_run = next(r for r in runs if r.parent_run_id == parent_id)
+                assert child_run.status == "failed"
+                assert child_run.error is not None
     finally:
         await app.close()

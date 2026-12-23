@@ -6,9 +6,10 @@ import inspect
 import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
+from karu import date as karu_date
 from karu.workflow.types import (
     WorkflowCancelledError,
     WorkflowError,
@@ -30,8 +31,7 @@ def _duration_seconds(duration: timedelta | float, *, label: str) -> float:
 
 
 def _parse_iso(raw: str) -> datetime:
-    dt = datetime.fromisoformat(raw)
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    return karu_date.parse(raw)
 
 
 class WorkflowContext:
@@ -122,7 +122,7 @@ class WorkflowContext:
         sig_name = name.strip()
         if not sig_name:
             raise ValueError("Workflow signal name must be a non-empty string.")
-        event_key = self._next_key("signal", key if key is not None else sig_name)
+        event_key = self._next_key(f"signal:{sig_name}", key)
 
         cached = self._history.get(("signal", event_key))
         if cached is not None:

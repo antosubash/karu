@@ -11,14 +11,14 @@ from typing import Any
 from karu._internal.json import SecretStr, decode_json, encode_json, encode_json_str
 from karu._internal.outbound import outbound_http_client, unwrap_secret, validate_https_url
 from karu._internal.protocols import Clock
-from karu._internal.sigv4 import sign_aws_v4
+from karu._internal.sigv4 import sign_aws_v4, validate_aws_region
 from karu.httpclient.client import Client
 from karu.httpclient.errors import HttpClientError, HttpConnectionError
 from karu.queue.contracts import JobEnvelope, QueueError, now_ts
 
 __all__ = ["SQSDriver"]
 
-_AWS_REGION_RE = re.compile(r"^[a-z0-9-]+$")
+_SQS_QUEUE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}(?:\.fifo)?$")
 _SQS_CONTENT_TYPE = "application/x-amz-json-1.0"
 _MAX_DELAY_SECONDS = 900
 _MAX_VISIBILITY_TIMEOUT = 43200
@@ -97,10 +97,8 @@ class SQSDriver:
     allow_http_for_testing: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
-        self.region = self.region.strip()
+        self.region = validate_aws_region(self.region, label="SQSDriver")
         self.access_key_id = self.access_key_id.strip()
-        if not self.region or not _AWS_REGION_RE.fullmatch(self.region):
-            raise ValueError(f"SQSDriver requires a valid AWS region (got {self.region!r}).")
         self.wait_time_seconds = _validate_int_range(
             self.wait_time_seconds, name="wait_time_seconds", lo=0, hi=_MAX_WAIT_TIME_SECONDS
         )
@@ -145,8 +143,8 @@ class SQSDriver:
     def resolve_queue_url(self, queue: str) -> str:
         """Resolve a logical Karu queue name to its full SQS QueueUrl."""
         cleaned = queue.strip()
-        if not cleaned:
-            raise QueueError("SQS queue name must be non-empty.")
+        if not cleaned or not _SQS_QUEUE_NAME_RE.fullmatch(cleaned):
+            raise QueueError(f"Invalid SQS queue name: {queue!r}.")
         if self.queue_prefix is not None:
             return f"{self.queue_prefix}/{cleaned}"
         if self.queue_url is not None:
@@ -154,8 +152,52 @@ class SQSDriver:
         base = self.endpoint_url or ""
         return f"{base.rstrip('/')}/{cleaned}"
 
+    def _validate_receipt_queue_url(self, queue_url: str) -> str:
+        try:
+            validated = validate_https_url(
+                queue_url,
+                label="SQSDriver receipt queue_url",
+                allow_http=self.allow_http_for_testing,
+            )
+        except ValueError as exc:
+            raise QueueError(f"Invalid SQS receipt queue_url: {exc}") from exc
+
+        if self.queue_prefix is not None:
+            prefix = f"{self.queue_prefix}/"
+            if not validated.startswith(prefix):
+                raise QueueError(
+                    f"SQS receipt queue_url {validated!r} does not match configured queue_prefix."
+                )
+            suffix = validated[len(prefix) :]
+            if not _SQS_QUEUE_NAME_RE.fullmatch(suffix):
+                raise QueueError(f"SQS receipt queue_url has invalid queue name: {suffix!r}.")
+            return validated
+
+        if self.queue_url is not None:
+            if validated != self.queue_url:
+                raise QueueError(
+                    f"SQS receipt queue_url {validated!r} does not match configured queue_url."
+                )
+            return validated
+
+        base = (self.endpoint_url or "").rstrip("/")
+        prefix = f"{base}/"
+        if not validated.startswith(prefix):
+            raise QueueError(
+                f"SQS receipt queue_url {validated!r} does not match configured endpoint_url."
+            )
+        suffix = validated[len(prefix) :]
+        if not _SQS_QUEUE_NAME_RE.fullmatch(suffix):
+            raise QueueError(f"SQS receipt queue_url has invalid queue name: {suffix!r}.")
+        return validated
+
     async def _request(
-        self, action: str, payload: Mapping[str, Any], *, queue_url: str
+        self,
+        action: str,
+        payload: Mapping[str, Any],
+        *,
+        queue_url: str,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         secret = unwrap_secret(self.secret_access_key)
         if not self.access_key_id or not secret.strip():
@@ -180,7 +222,8 @@ class SQSDriver:
             now=now_dt,
         )
 
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as client:
+        effective_timeout = self.timeout if timeout is None else timeout
+        async with outbound_http_client(self.http_client, timeout=effective_timeout) as client:
             try:
                 response = await client.post(
                     target_url,
@@ -267,6 +310,7 @@ class SQSDriver:
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
         for queue_name in queues:
             queue_url = self.resolve_queue_url(queue_name)
+            poll_timeout = max(self.timeout, float(self.wait_time_seconds) + 5.0)
             data = await self._request(
                 "ReceiveMessage",
                 {
@@ -277,6 +321,7 @@ class SQSDriver:
                     "MessageSystemAttributeNames": ["ApproximateReceiveCount"],
                 },
                 queue_url=queue_url,
+                timeout=poll_timeout,
             )
             messages = data.get("Messages")
             if not messages:
@@ -301,7 +346,8 @@ class SQSDriver:
         return None
 
     async def ack(self, receipt_id: str) -> None:
-        queue_url, receipt_handle = _decode_receipt(receipt_id)
+        raw_queue_url, receipt_handle = _decode_receipt(receipt_id)
+        queue_url = self._validate_receipt_queue_url(raw_queue_url)
         await self._request(
             "DeleteMessage",
             {"QueueUrl": queue_url, "ReceiptHandle": receipt_handle},
@@ -310,7 +356,8 @@ class SQSDriver:
 
     async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
         _ = envelope
-        queue_url, receipt_handle = _decode_receipt(receipt_id)
+        raw_queue_url, receipt_handle = _decode_receipt(receipt_id)
+        queue_url = self._validate_receipt_queue_url(raw_queue_url)
         await self._request(
             "ChangeMessageVisibility",
             {

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -13,12 +15,17 @@ from karu.slack import (
     LogSlackDriver,
     MemorySlackDriver,
     SlackError,
+    SlackInteraction,
+    SlackInteractionRouter,
     SlackMessage,
+    SlackOAuthInstall,
     VerifySlackSignature,
     WebhookSlackDriver,
+    authorize_url,
     context_block,
     divider_block,
     header_block,
+    install,
     section_block,
     sign_slack_request,
 )
@@ -256,3 +263,127 @@ async def test_slack_fake_and_module_helper() -> None:
                     fake.assert_sent_to("#random")
     finally:
         await app.close()
+
+
+async def test_slack_oauth_authorize_url_and_install() -> None:
+    url = authorize_url(
+        "12345.67890",
+        scopes=("chat:write", "commands"),
+        redirect_uri="https://app.example.test/slack/callback",
+        state="csrf-state-123",
+        user_scopes=("users:read",),
+    )
+    parsed = urlparse(url)
+    assert parsed.scheme == "https"
+    assert parsed.netloc == "slack.com"
+    assert parsed.path == "/oauth/v2/authorize"
+    qs = parse_qs(parsed.query)
+    assert qs["client_id"] == ["12345.67890"]
+    assert qs["scope"] == ["chat:write,commands"]
+    assert qs["user_scope"] == ["users:read"]
+    assert qs["redirect_uri"] == ["https://app.example.test/slack/callback"]
+    assert qs["state"] == ["csrf-state-123"]
+
+    with HttpFake() as http:
+        http.fake(
+            "https://slack.com/api/oauth.v2.access",
+            HttpFake.response(
+                {
+                    "ok": True,
+                    "access_token": "xoxb-oauth-secret-token",
+                    "scope": "chat:write,commands",
+                    "bot_user_id": "U_BOT_1",
+                    "team": {"id": "T123", "name": "Karu HQ"},
+                },
+                status=200,
+            ),
+        )
+        res = await install(
+            "12345.67890",
+            "client-secret-xyz",
+            "auth-code-999",
+            redirect_uri="https://app.example.test/slack/callback",
+        )
+        assert isinstance(res, SlackOAuthInstall)
+        assert res.access_token.get_secret_value() == "xoxb-oauth-secret-token"
+        assert "xoxb-oauth-secret-token" not in repr(res)
+        assert res.team_id == "T123"
+        assert res.team_name == "Karu HQ"
+        assert res.bot_user_id == "U_BOT_1"
+        assert res.scope == "chat:write,commands"
+
+    with HttpFake() as http:
+        http.fake(
+            "https://slack.com/api/oauth.v2.access",
+            HttpFake.response({"ok": False, "error": "invalid_code"}, status=200),
+        )
+        with pytest.raises(SlackError, match="invalid_code"):
+            await install("12345.67890", "client-secret-xyz", "bad-code")
+
+
+async def test_slack_interaction_parsing_ssrf_guard_and_router() -> None:
+    raw = json.dumps(
+        {
+            "type": "block_actions",
+            "trigger_id": "trig-1",
+            "user": {"id": "U42"},
+            "channel": {"id": "C99"},
+            "team": {"id": "T77"},
+            "response_url": "https://hooks.slack.com/actions/T77/123/abc",
+            "actions": [{"action_id": "approve_deploy", "value": "release-42"}],
+        }
+    )
+    interaction = SlackInteraction.from_form_payload(raw)
+    assert interaction.type == "block_actions"
+    assert interaction.action_id == "approve_deploy"
+    assert interaction.trigger_id == "trig-1"
+    assert interaction.user_id == "U42"
+    assert interaction.channel_id == "C99"
+    assert interaction.team_id == "T77"
+    assert interaction.response_url == "https://hooks.slack.com/actions/T77/123/abc"
+    assert interaction.value == "release-42"
+
+    # SSRF guard rejects non-HTTPS response_url
+    bad_raw = json.dumps(
+        {
+            "type": "block_actions",
+            "response_url": "http://169.254.169.254/latest/meta-data",
+            "actions": [{"action_id": "approve_deploy"}],
+        }
+    )
+    with pytest.raises(ValueError, match="https://"):
+        SlackInteraction.from_form_payload(bad_raw)
+
+    # Inline and SlackAction protocol dispatch
+    seen: list[str] = []
+
+    class ApproveAction:
+        action_id = "approve_deploy"
+
+        async def handle(self, item: SlackInteraction) -> dict[str, Any]:
+            seen.append(f"{item.user_id}:{item.value}")
+            return {"approved": item.value}
+
+    router = SlackInteractionRouter()
+    router.register(ApproveAction())
+    out = await router.dispatch(interaction)
+    assert out == {"approved": "release-42"}
+    assert seen == ["U42:release-42"]
+
+    # Queued dispatch via app.queue (sync driver executes job immediately)
+    app = App(Options())
+    try:
+        queued_router = SlackInteractionRouter(app)
+        queued_router.register(ApproveAction())
+        async with app.scope():
+            await queued_router.dispatch(interaction, queued=True)
+        assert seen == ["U42:release-42", "U42:release-42"]
+    finally:
+        await app.close()
+
+    with pytest.raises(SlackError, match="No Slack interaction handler"):
+        await router.dispatch(
+            SlackInteraction.from_form_payload(
+                {"type": "block_actions", "actions": [{"action_id": "unknown_btn"}]}
+            )
+        )

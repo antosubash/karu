@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 
-__all__ = ["docs_dir", "list_docs", "read_doc"]
+__all__ = ["DocSearchHit", "docs_dir", "list_docs", "read_doc", "search_docs"]
+
+
+@dataclass(frozen=True, slots=True)
+class DocSearchHit:
+    """Single ranked search match inside a bundled Karu Markdown guide."""
+
+    doc: str
+    line_number: int
+    heading: str
+    snippet: str
 
 
 def docs_dir() -> Traversable:
@@ -42,3 +53,59 @@ def read_doc(name: str) -> str:
     if not target.is_file():
         raise FileNotFoundError(f"Documentation file not found: {name!r}.")
     return target.read_text(encoding="utf-8")
+
+
+def _truncate_snippet(line: str, max_len: int = 160) -> str:
+    clean = " ".join(line.strip().split())
+    if len(clean) <= max_len:
+        return clean
+    return f"{clean[: max_len - 1].rstrip()}…"
+
+
+def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
+    """Case-insensitively search all bundled docs and return ranked ``DocSearchHit`` matches."""
+    phrase = " ".join(query.strip().lower().split())
+    if not phrase or limit <= 0:
+        return []
+    terms = phrase.split()
+    scored: list[tuple[int, str, int, DocSearchHit]] = []
+
+    for doc_name in list_docs():
+        text = read_doc(doc_name)
+        current_heading = ""
+        for lineno, raw_line in enumerate(text.splitlines(), start=1):
+            stripped = raw_line.strip()
+            is_heading = stripped.startswith("#")
+            if is_heading:
+                current_heading = stripped.lstrip("#").strip()
+            if not stripped:
+                continue
+
+            lower_line = stripped.lower()
+            lower_heading = current_heading.lower()
+            score = 0
+            if phrase in lower_line:
+                score += 10 if is_heading else 6
+            matched_line_terms = sum(1 for t in terms if t in lower_line)
+            if matched_line_terms == len(terms):
+                score += 4
+            elif matched_line_terms > 0:
+                score += matched_line_terms
+            elif lower_heading and all(t in lower_heading for t in terms) and not is_heading:
+                continue
+
+            if score <= 0:
+                continue
+            if not is_heading and phrase in lower_heading:
+                score += 2
+
+            hit = DocSearchHit(
+                doc=doc_name,
+                line_number=lineno,
+                heading=current_heading,
+                snippet=_truncate_snippet(raw_line),
+            )
+            scored.append((score, doc_name, lineno, hit))
+
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [item[3] for item in scored[:limit]]

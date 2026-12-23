@@ -17,6 +17,7 @@ from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 
 __all__ = [
+    "DocsSearchCommand",
     "HelpCommand",
     "InfoCommand",
     "KeyGenerateCommand",
@@ -229,6 +230,59 @@ class ServeCommand:
         return 0
 
 
+class DocsSearchCommand:
+    """Search bundled Karu Markdown documentation from the CLI."""
+
+    name = "docs:search"
+    with_startup_hooks = False
+    description = "Search bundled Karu documentation by keyword or phrase."
+    usage = "docs:search <query> [--limit=<n>]"
+
+    async def handle(self, c: ConsoleContext) -> int:
+        from karu.docs import search_docs
+
+        limit = 10
+        raw_limit = flag_value(c.args, "--limit")
+        if raw_limit is not None:
+            try:
+                limit = int(raw_limit)
+            except ValueError:
+                c.error(f"Invalid --limit value: {raw_limit!r}")
+                return 1
+            if limit <= 0:
+                c.error("--limit must be a positive integer.")
+                return 1
+
+        terms: list[str] = []
+        skip_next = False
+        for arg in c.args:
+            if skip_next:
+                skip_next = False
+                continue
+            if arg == "--limit":
+                skip_next = True
+                continue
+            if arg.startswith("--limit="):
+                continue
+            if arg.startswith("-"):
+                continue
+            terms.append(arg)
+        query = " ".join(terms).strip()
+        if not query:
+            c.error(f"Usage: {self.usage}")
+            return 1
+
+        hits = search_docs(query, limit=limit)
+        if not hits:
+            c.info(f"No documentation matches for {query!r}.")
+            return 0
+
+        for hit in hits:
+            heading_part = f" [{hit.heading}]" if hit.heading else ""
+            c.echo(f"{hit.doc}:{hit.line_number}{heading_part} — {hit.snippet}")
+        return 0
+
+
 def standalone_commands() -> tuple[Command, ...]:
     """Return built-in commands that execute without an App instance."""
     from karu.scaffold.commands import NewCommand
@@ -238,6 +292,7 @@ def standalone_commands() -> tuple[Command, ...]:
         ListCommand(),
         InfoCommand(),
         KeyGenerateCommand(),
+        DocsSearchCommand(),
         NewCommand(),
     )
 

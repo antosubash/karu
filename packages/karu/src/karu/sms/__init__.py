@@ -6,20 +6,30 @@ from collections.abc import Mapping
 from typing import Any
 
 from karu._internal.scope import require_app
-from karu.sms.drivers import LogSmsDriver, MemorySmsDriver, TwilioSmsDriver, VonageSmsDriver
-from karu.sms.manager import SmsManager
+from karu.sms.drivers import (
+    LogSmsDriver,
+    MemorySmsDriver,
+    TelnyxSmsDriver,
+    TwilioSmsDriver,
+    VonageSmsDriver,
+)
+from karu.sms.manager import PendingSms, SmsManager
+from karu.sms.phone import normalize
 from karu.sms.types import SmsDriver, SmsError, SmsMessage, SmsReceipt
 
 __all__ = [
     "LogSmsDriver",
     "MemorySmsDriver",
+    "PendingSms",
     "SmsDriver",
     "SmsError",
     "SmsManager",
     "SmsMessage",
     "SmsReceipt",
+    "TelnyxSmsDriver",
     "TwilioSmsDriver",
     "VonageSmsDriver",
+    "normalize",
     "send",
 ]
 

@@ -10,6 +10,11 @@ from typing import Any, get_type_hints
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, merge_meta
 from karu.openapi.decorator import get_handler_openapi
+from karu.openapi.introspect import (
+    InferredValidation,
+    infer_handler_validation,
+    inspect_route_middleware,
+)
 from karu.openapi.schema import SchemaRegistry, is_schema_candidate, path_param_schema
 from karu.web.request import Request
 from karu.web.response import Response, status_phrase
@@ -196,6 +201,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     registry = SchemaRegistry()
     excluded = _excluded_paths(app)
     used_op_ids: set[str] = set()
+    used_bearer_auth = False
     paths_map: dict[str, dict[str, dict[str, Any]]] = {}
 
     router = getattr(app, "_router", None)
@@ -226,7 +232,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             doc_summary, doc_desc = None, None
         param_types: Mapping[str, str] = getattr(route, "param_types", {})
         path_param_names = frozenset(route.pattern.param_names)
-        query_params = registry.query_parameters_for(meta.query)
+        mw_hints = inspect_route_middleware(app, route)
 
         needs_inferred_body = meta.request_body is None and any(m in _BODY_METHODS for m in methods)
         inferred_body = (
@@ -234,8 +240,27 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             if needs_inferred_body
             else None
         )
+        need_ast = meta.query is None or (needs_inferred_body and inferred_body is None)
+        ast_validation = (
+            infer_handler_validation(route.handler) if need_ast else InferredValidation()
+        )
+        if needs_inferred_body and inferred_body is None:
+            inferred_body = ast_validation.body
+
+        effective_query = meta.query if meta.query is not None else ast_validation.query
+        query_params = registry.query_parameters_for(effective_query)
+
         inferred_return = _infer_return_type(hints)
         responses = _build_responses(meta, inferred_return, registry)
+        if mw_hints.requires_auth and "401" not in responses:
+            responses["401"] = {"description": status_phrase(401)}
+        if mw_hints.throttled and "429" not in responses:
+            responses["429"] = {"description": status_phrase(429)}
+        if (
+            mw_hints.precognitive or inferred_body is not None or ast_validation.query is not None
+        ) and "422" not in responses:
+            responses["422"] = {"description": status_phrase(422)}
+        responses = {code: responses[code] for code in sorted(responses)}
 
         for variant_segments in variants:
             oa_path = _openapi_path(variant_segments)
@@ -284,6 +309,9 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     op["security"] = [
                         {k: list(v) for k, v in item.items()} for item in meta.security
                     ]
+                elif mw_hints.requires_auth:
+                    op["security"] = [{"bearerAuth": []}]
+                    used_bearer_auth = True
                 if all_params:
                     op["parameters"] = [dict(p) for p in all_params]
 
@@ -331,9 +359,16 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     schemas = registry.schemas
     if schemas:
         components["schemas"] = schemas
-    if cfg.security_schemes:
+    security_schemes: dict[str, dict[str, Any]] = (
+        {name: dict(cfg.security_schemes[name]) for name in sorted(cfg.security_schemes)}
+        if cfg.security_schemes
+        else {}
+    )
+    if used_bearer_auth and "bearerAuth" not in security_schemes:
+        security_schemes["bearerAuth"] = {"type": "http", "scheme": "bearer"}
+    if security_schemes:
         components["securitySchemes"] = {
-            name: dict(cfg.security_schemes[name]) for name in sorted(cfg.security_schemes)
+            name: security_schemes[name] for name in sorted(security_schemes)
         }
     if components:
         doc["components"] = components

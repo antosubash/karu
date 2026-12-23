@@ -14,15 +14,25 @@ from karu.scaffold._make_base import (
     write_new_file,
 )
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
+from karu.scaffold.make_extras import (
+    MakeMailCommand,
+    MakeNotificationCommand,
+    MakePolicyCommand,
+    MakeWorkflowCommand,
+)
 
 __all__ = [
     "MakeCommandCommand",
     "MakeHandlerCommand",
     "MakeListenerCommand",
+    "MakeMailCommand",
     "MakeMigrationCommand",
     "MakeModelCommand",
+    "MakeNotificationCommand",
+    "MakePolicyCommand",
     "MakeSeederCommand",
     "MakeTestCommand",
+    "MakeWorkflowCommand",
     "make_commands",
 ]
 
@@ -189,4 +199,8 @@ def make_commands() -> tuple[Command, ...]:
         MakeListenerCommand(),
         MakeCommandCommand(),
         MakeSeederCommand(),
+        MakeNotificationCommand(),
+        MakeWorkflowCommand(),
+        MakeMailCommand(),
+        MakePolicyCommand(),
     )

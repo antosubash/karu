@@ -28,6 +28,7 @@ class SlackManager:
             if isinstance(default_channel, str) and default_channel.strip()
             else None
         )
+        self._interaction_router: Any = None
 
     @property
     def driver(self) -> SlackDriver:
@@ -36,6 +37,14 @@ class SlackManager:
     @property
     def default_channel(self) -> str | None:
         return self._default_channel
+
+    @property
+    def interaction_router(self) -> Any:
+        return self._interaction_router
+
+    def set_interaction_router(self, router: Any) -> None:
+        """Bind a per-App ``SlackInteractionRouter`` for queued interaction jobs."""
+        self._interaction_router = router
 
     def swap_driver(self, driver: SlackDriver) -> SlackDriver:
         """Replace the active SlackDriver and return the previous one."""

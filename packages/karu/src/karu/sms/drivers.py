@@ -17,6 +17,7 @@ from karu.sms.types import SmsError, SmsMessage, SmsReceipt
 __all__ = [
     "LogSmsDriver",
     "MemorySmsDriver",
+    "TelnyxSmsDriver",
     "TwilioSmsDriver",
     "VonageSmsDriver",
 ]
@@ -215,5 +216,83 @@ class VonageSmsDriver:
             message_id=str(first.get("message-id", "")),
             to=message.to,
             status="sent",
+            raw=data,
+        )
+
+
+@dataclass(slots=True)
+class TelnyxSmsDriver:
+    """Telnyx Messaging v2 API SMS driver using Bearer auth over ``karu.httpclient``."""
+
+    api_key: str | SecretStr = field(repr=False)
+    from_number: str = ""
+    messaging_profile_id: str | None = field(default=None, kw_only=True)
+    endpoint_url: str = field(default="https://api.telnyx.com/v2/messages", kw_only=True)
+    http_client: Client | None = field(default=None, kw_only=True, repr=False)
+    timeout: float = field(default=15.0, kw_only=True)
+    allow_http_for_testing: bool = field(default=False, kw_only=True)
+    _endpoint: str = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.from_number = self.from_number.strip()
+        if self.messaging_profile_id is not None:
+            cleaned = self.messaging_profile_id.strip()
+            self.messaging_profile_id = cleaned or None
+        self._endpoint = validate_https_url(
+            self.endpoint_url, label="TelnyxSmsDriver", allow_http=self.allow_http_for_testing
+        )
+
+    @property
+    def endpoint(self) -> str:
+        return self._endpoint
+
+    async def send(self, message: SmsMessage) -> SmsReceipt:
+        token = unwrap_secret(self.api_key).strip()
+        if not token:
+            raise SmsError("TelnyxSmsDriver requires a non-empty api_key.")
+        sender = (message.from_ or self.from_number).strip()
+        if not sender:
+            raise SmsError("TelnyxSmsDriver requires a non-empty from_number or message.from_.")
+
+        payload: dict[str, Any] = {
+            "from": sender,
+            "to": message.to,
+            "text": message.body,
+        }
+        if self.messaging_profile_id:
+            payload["messaging_profile_id"] = self.messaging_profile_id
+
+        async with outbound_http_client(self.http_client, timeout=self.timeout) as base_client:
+            req_client = base_client.with_token(token).accept_json()
+            try:
+                response = await req_client.post(self._endpoint, json=payload)
+            except (HttpClientError, HttpConnectionError) as exc:
+                raise SmsError(f"Telnyx API request failed: {exc}") from exc
+
+        if response.status < 200 or response.status >= 300:
+            raise SmsError(f"Telnyx API rejected SMS with HTTP {response.status}.")
+
+        try:
+            raw_data = response.json() if response.body.strip() else {}
+        except ValueError as exc:
+            raise SmsError("Telnyx API returned invalid JSON.") from exc
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        raw_inner = data.get("data")
+        inner: dict[str, Any] = raw_inner if isinstance(raw_inner, dict) else data
+        status = "queued"
+        to_entries = inner.get("to")
+        if isinstance(to_entries, list) and to_entries and isinstance(to_entries[0], dict):
+            raw_status = to_entries[0].get("status")
+            if isinstance(raw_status, str) and raw_status.strip():
+                status = raw_status.strip()
+        else:
+            direct_status = inner.get("status")
+            if isinstance(direct_status, str) and direct_status.strip():
+                status = direct_status.strip()
+        return SmsReceipt(
+            provider="telnyx",
+            message_id=str(inner.get("id", "")),
+            to=message.to,
+            status=status,
             raw=data,
         )

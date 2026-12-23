@@ -1,0 +1,162 @@
+"""Tests for OpenAPI runtime AST validation inference and route middleware introspection."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from karu import App, OpenAPIConfig, Options, Routes
+from karu.auth import Authenticate, via
+from karu.openapi import generate_openapi, openapi
+from karu.rate import Throttle
+from karu.routing import Router
+from karu.validation import HandlePrecognition
+from karu.web import Request, Response
+from karu.web import json as json_response
+
+
+class ArticleCreate(BaseModel):
+    title: str
+    body: str
+
+
+class ArticleFilter(BaseModel):
+    tag: str | None = None
+    page: int = 1
+
+
+class ExplicitBody(BaseModel):
+    custom: str
+
+
+async def _dummy_user(r: Request) -> dict[str, int]:
+    del r
+    return {"id": 1}
+
+
+async def test_openapi_infers_in_body_validate_and_validate_query_models() -> None:
+    class LocalQuery(BaseModel):
+        q: str
+
+    async def create_article(r: Request) -> Response:
+        data = await r.validate(ArticleCreate)
+        return json_response({"title": data.title}, status=201)
+
+    async def search_articles(r: Request) -> Response:
+        query = await r.validate_query(ArticleFilter)
+        return json_response({"page": query.page})
+
+    async def local_search(r: Request) -> Response:
+        query = await r.validate_query(LocalQuery)
+        return json_response({"q": query.q})
+
+    async def non_pydantic_validate(r: Request) -> Response:
+        # Must not crash or emit a schema when the argument is not a BaseModel subclass
+        data = await r.validate(dict)  # type: ignore[arg-type]
+        return json_response({"ok": bool(data)})
+
+    def _api(router: Router) -> None:
+        router.post("/articles", create_article)
+        router.get("/articles", search_articles)
+        router.get("/local-search", local_search)
+        router.post("/raw", non_pydantic_validate)
+
+    app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig(title="Introspect API")))
+    try:
+        spec = generate_openapi(app)
+        paths = spec["paths"]
+
+        post_op = paths["/api/articles"]["post"]
+        assert post_op["requestBody"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ArticleCreate"
+        }
+        assert "422" in post_op["responses"]
+        assert "ArticleCreate" in spec["components"]["schemas"]
+
+        get_op = paths["/api/articles"]["get"]
+        param_names = {p["name"] for p in get_op["parameters"]}
+        assert param_names == {"tag", "page"}
+        assert "422" in get_op["responses"]
+
+        local_op = paths["/api/local-search"]["get"]
+        assert [p["name"] for p in local_op["parameters"]] == ["q"]
+        assert "422" in local_op["responses"]
+
+        raw_op = paths["/api/raw"]["post"]
+        assert "requestBody" not in raw_op
+    finally:
+        await app.close()
+
+
+async def test_openapi_middleware_introspection_and_explicit_override_precedence() -> None:
+    async def protected_handler(r: Request) -> Response:
+        del r
+        return json_response({"ok": True})
+
+    async def via_protected(r: Request) -> Response:
+        del r
+        return json_response({"ok": True})
+
+    async def via_optional(r: Request) -> Response:
+        del r
+        return json_response({"ok": True})
+
+    async def throttled_precog(r: Request) -> Response:
+        del r
+        return json_response({"ok": True})
+
+    @openapi(
+        request_body=ExplicitBody,
+        security=(),
+        responses={401: {"description": "Custom 401"}},
+    )
+    async def overridden_handler(r: Request) -> Response:
+        data = await r.validate(ArticleCreate)
+        return json_response({"title": data.title})
+
+    def _api(router: Router) -> None:
+        router.get("/protected", protected_handler).middleware(Authenticate())
+        router.get("/via-auth", via_protected).middleware(via(_dummy_user))
+        router.get("/via-opt", via_optional).middleware(via(_dummy_user).optional())
+        router.post("/limited", throttled_precog).middleware(
+            Throttle(60, 60),
+            HandlePrecognition(),
+        )
+        router.post("/override", overridden_handler).middleware(Authenticate())
+
+    app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig(title="Middleware API")))
+    try:
+        spec = generate_openapi(app)
+        paths = spec["paths"]
+
+        # Authenticate attaches bearerAuth security, components.securitySchemes.bearerAuth, and 401
+        prot = paths["/api/protected"]["get"]
+        assert prot["security"] == [{"bearerAuth": []}]
+        assert "401" in prot["responses"]
+        assert spec["components"]["securitySchemes"]["bearerAuth"] == {
+            "type": "http",
+            "scheme": "bearer",
+        }
+
+        # Required ViaGuard also attaches bearerAuth and 401; optional ViaGuard does not
+        via_op = paths["/api/via-auth"]["get"]
+        assert via_op["security"] == [{"bearerAuth": []}]
+        assert "401" in via_op["responses"]
+
+        opt_op = paths["/api/via-opt"]["get"]
+        assert "security" not in opt_op
+        assert "401" not in opt_op["responses"]
+
+        # Throttle adds 429; HandlePrecognition adds 422
+        lim_op = paths["/api/limited"]["post"]
+        assert "429" in lim_op["responses"]
+        assert "422" in lim_op["responses"]
+
+        # Explicit @openapi(...) takes precedence over AST and middleware defaults
+        ov_op = paths["/api/override"]["post"]
+        assert ov_op["requestBody"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ExplicitBody"
+        }
+        assert ov_op["security"] == []
+        assert ov_op["responses"]["401"] == {"description": "Custom 401"}
+    finally:
+        await app.close()

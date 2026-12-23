@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from karu.str.inflect import singular
+
 __all__ = ["decode_redis_text", "escape_redis_glob", "simple_singularize"]
 
 
@@ -31,11 +33,4 @@ def simple_singularize(word: str, *, normalize_segment: bool = False) -> str:
     min_len = 2 if normalize_segment else 1
     if len(cleaned) <= min_len:
         return cleaned
-    if cleaned.endswith("ies") and len(cleaned) > 3:
-        return cleaned[:-3] + "y"
-    min_es_len = 2 if normalize_segment else 4
-    if cleaned.endswith(("ses", "xes", "zes", "ches", "shes")) and len(cleaned) > min_es_len:
-        return cleaned[:-2]
-    if cleaned.endswith("s") and not cleaned.endswith("ss"):
-        return cleaned[:-1]
-    return cleaned
+    return singular(cleaned)

@@ -1,6 +1,6 @@
-# Karu Codebase & Gap Audit (`v0.0.2`)
+# Karu Codebase & Gap Audit (`v0.1.0`)
 
-Baseline audit of the Karu repository as of `v0.0.2` (`c5d2b76`).
+Baseline audit of the Karu repository updated for `v0.1.0`.
 
 ## 1. Current Inventory
 
@@ -70,8 +70,7 @@ Missing driver contract suites:
 
 Per `docs/implementation-plan.md` and `README.md`:
 
-- `mysql` (`aiomysql`) database dialect
 - `sqs` queue driver and durable `workflow` engine (Phase 5b)
 - `inertia.live()` (Phase 7)
 - `karu.notification`, `karu.sms`, `karu.slack` (Phase 6 extensions)
-- `karu.feature` flags, external `karu.search` (`meilisearch`/`typesense`/`turbopuffer`), and full `karu.tracing` (Phase 7)
+- `karu.feature` flags and external `karu.search` (`meilisearch`/`typesense`/`turbopuffer`) (Phase 7)

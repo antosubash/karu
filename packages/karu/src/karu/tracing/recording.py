@@ -9,6 +9,8 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any
 
+from karu.tracing.context import current_trace_context
+
 __all__ = ["RecordedSpan", "RecordingTracer"]
 
 
@@ -22,6 +24,8 @@ class RecordedSpan:
     started_at: float = field(default_factory=time.perf_counter)
     ended_at: float | None = None
     parent_name: str | None = None
+    trace_id: str | None = None
+    parent_span_id: str | None = None
 
     def set_attribute(self, key: str, value: Any) -> None:
         self.attributes[key] = value
@@ -52,10 +56,17 @@ class RecordingTracer:
         attributes: dict[str, Any] | None = None,
     ) -> AsyncGenerator[RecordedSpan]:
         parent = self._active_span.get()
+        incoming = current_trace_context() if parent is None else None
         span = RecordedSpan(
             name=name,
             attributes=dict(attributes) if attributes else {},
             parent_name=parent.name if parent is not None else None,
+            trace_id=(
+                parent.trace_id
+                if parent is not None
+                else (incoming.trace_id if incoming is not None else None)
+            ),
+            parent_span_id=(incoming.span_id if parent is None and incoming is not None else None),
         )
         self.spans.append(span)
         token = self._active_span.set(span)

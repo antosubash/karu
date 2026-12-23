@@ -13,6 +13,7 @@ from karu.str.case import (
     studly,
 )
 from karu.str.ids import password, random, ulid, uuid4, uuid7
+from karu.str.inflect import plural, singular
 
 __all__ = [
     "camel",
@@ -21,8 +22,10 @@ __all__ = [
     "limit",
     "mask",
     "password",
+    "plural",
     "random",
     "resembles",
+    "singular",
     "slug",
     "snake",
     "squish",

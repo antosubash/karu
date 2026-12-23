@@ -3,22 +3,33 @@
 from __future__ import annotations
 
 import re
+import sys
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
 from karu._internal.protocols import NoOpTracer, TelemetrySpan, TelemetryTracer
-from karu._internal.scope import current_app
+from karu._internal.scope import current_app, current_unit
 
 __all__ = [
+    "TraceContext",
+    "active_traceparent",
     "active_tracer",
+    "current_trace_context",
     "extract_sql_operation",
     "extract_url_span_attrs",
+    "parse_traceparent",
     "resolve_app_tracer",
+    "set_trace_context",
     "start",
 ]
 
 _NOOP_TRACER = NoOpTracer()
+_TRACE_CONTEXT_KEY = "_karu_trace_context"
+_TRACEPARENT_RE = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+_ZERO_TRACE_ID = "0" * 32
+_ZERO_SPAN_ID = "0" * 16
 _SQL_LEADING_COMMENT_RE = re.compile(
     r"^(?:\s+|--[^\n]*(?:\n|$)|/\*.*?\*/)+",
     re.DOTALL,
@@ -58,6 +69,73 @@ _KNOWN_SQL_VERBS = frozenset(
         "WITH",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TraceContext:
+    """Lightweight W3C Trace Context extracted from a ``traceparent`` header."""
+
+    trace_id: str
+    span_id: str
+    trace_flags: str = "01"
+    version: str = "00"
+
+    def to_traceparent(self) -> str:
+        """Format as a W3C ``traceparent`` header value."""
+        return f"{self.version}-{self.trace_id}-{self.span_id}-{self.trace_flags}"
+
+
+def parse_traceparent(header: str | None) -> TraceContext | None:
+    """Parse and validate a W3C ``traceparent`` header, returning None if invalid."""
+    if not header:
+        return None
+    match = _TRACEPARENT_RE.match(header.strip().lower())
+    if match is None:
+        return None
+    version, trace_id, span_id, trace_flags = match.groups()
+    if version == "ff" or trace_id == _ZERO_TRACE_ID or span_id == _ZERO_SPAN_ID:
+        return None
+    return TraceContext(
+        trace_id=trace_id,
+        span_id=span_id,
+        trace_flags=trace_flags,
+        version=version,
+    )
+
+
+def current_trace_context() -> TraceContext | None:
+    """Return the incoming/active ``TraceContext`` stored on the current UnitScope, if any."""
+    unit = current_unit()
+    if unit is None:
+        return None
+    ctx = unit.get_extra(_TRACE_CONTEXT_KEY)
+    return ctx if isinstance(ctx, TraceContext) else None
+
+
+def set_trace_context(ctx: TraceContext | None) -> None:
+    """Store (or clear) the active ``TraceContext`` on the current UnitScope."""
+    unit = current_unit()
+    if unit is not None:
+        unit.set_extra(_TRACE_CONTEXT_KEY, ctx)
+
+
+def active_traceparent() -> str | None:
+    """Return a W3C ``traceparent`` for the active OTel span or UnitScope trace context."""
+    otel_trace = sys.modules.get("opentelemetry.trace")
+    if otel_trace is not None:
+        get_current = getattr(otel_trace, "get_current_span", None)
+        if callable(get_current):
+            raw_span = get_current()
+            get_ctx = getattr(raw_span, "get_span_context", None)
+            if callable(get_ctx):
+                span_ctx: Any = get_ctx()
+                if span_ctx is not None and getattr(span_ctx, "is_valid", False):
+                    trace_id = int(span_ctx.trace_id)
+                    span_id = int(span_ctx.span_id)
+                    flags = int(getattr(span_ctx, "trace_flags", 0))
+                    return f"00-{trace_id:032x}-{span_id:016x}-{flags:02x}"
+    ctx = current_trace_context()
+    return ctx.to_traceparent() if ctx is not None else None
 
 
 def resolve_app_tracer(app: Any) -> TelemetryTracer:

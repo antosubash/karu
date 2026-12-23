@@ -33,10 +33,12 @@ from karu.openapi import OpenAPIConfig
 from karu.options import Options, Routes
 from karu.package import Package, Registrar, builder
 from karu.runner import run
+from karu.tracing import OTelConfig
 
 __all__ = [
     "App",
     "MetricsConfig",
+    "OTelConfig",
     "OpenAPIConfig",
     "Options",
     "Package",

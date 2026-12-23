@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from karu._internal.protocols import TelemetrySpan
+from karu.tracing.context import TraceContext, current_trace_context
 
 __all__ = ["OTelConfig", "OTelTracer"]
 
@@ -116,6 +117,25 @@ def _build_otel_provider(config: OTelConfig) -> Any:
     return provider
 
 
+def _build_otel_parent_context(incoming: TraceContext) -> Any | None:
+    """Build an OpenTelemetry Context carrying ``incoming`` as a remote parent span."""
+    try:
+        trace_api = importlib.import_module("opentelemetry.trace")
+    except ImportError:
+        return None
+    current_span = trace_api.get_current_span()
+    current_ctx = current_span.get_span_context() if current_span is not None else None
+    if current_ctx is not None and getattr(current_ctx, "is_valid", False):
+        return None
+    remote_ctx = trace_api.SpanContext(
+        trace_id=int(incoming.trace_id, 16),
+        span_id=int(incoming.span_id, 16),
+        is_remote=True,
+        trace_flags=trace_api.TraceFlags(int(incoming.trace_flags, 16)),
+    )
+    return trace_api.set_span_in_context(trace_api.NonRecordingSpan(remote_ctx))
+
+
 class OTelTracer:
     """Per-App OpenTelemetry TelemetryTracer adapter with graceful flush and shutdown.
 
@@ -163,13 +183,17 @@ class OTelTracer:
         attributes: dict[str, Any] | None = None,
     ) -> AsyncGenerator[TelemetrySpan]:
         filtered = _filter_attributes(attributes)
+        incoming = current_trace_context()
+        parent_ctx = _build_otel_parent_context(incoming) if incoming is not None else None
+        kwargs: dict[str, Any] = {
+            "attributes": filtered,
+            "record_exception": False,
+            "set_status_on_exception": False,
+        }
+        if parent_ctx is not None:
+            kwargs["context"] = parent_ctx
         try:
-            cm = self._tracer.start_as_current_span(
-                name,
-                attributes=filtered,
-                record_exception=False,
-                set_status_on_exception=False,
-            )
+            cm = self._tracer.start_as_current_span(name, **kwargs)
         except TypeError:
             cm = self._tracer.start_as_current_span(name, attributes=filtered)
         with cm as raw_span:

@@ -20,7 +20,7 @@ from karu.httpclient._helpers import (
 )
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
 from karu.httpclient.response import HttpResponse
-from karu.tracing.context import active_tracer, extract_url_span_attrs
+from karu.tracing.context import active_traceparent, active_tracer, extract_url_span_attrs
 
 __all__ = ["DEFAULT_RETRY_STATUSES", "IDEMPOTENT_HTTP_METHODS", "Client", "JsonValue"]
 
@@ -173,6 +173,17 @@ class Client:
         )
         return target, prepared
 
+    def _inject_traceparent(self, kwargs: dict[str, Any]) -> None:
+        tp = active_traceparent()
+        if tp is None:
+            return
+        headers = kwargs.get("headers")
+        if headers is None:
+            kwargs["headers"] = {"traceparent": tp}
+            return
+        if not any(k.lower() == "traceparent" for k in headers):
+            headers["traceparent"] = tp
+
     async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
         target, kwargs = self._prepare(url, req_kwargs)
         upper = method.upper()
@@ -186,6 +197,7 @@ class Client:
                 else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
             )
             async with span_cm as span:
+                self._inject_traceparent(kwargs)
                 try:
                     resp = await send_with_retry(
                         client,
@@ -227,6 +239,7 @@ class Client:
                 else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
             )
             async with span_cm as span:
+                self._inject_traceparent(kwargs)
                 try:
                     async with stream_with_retry(
                         client,

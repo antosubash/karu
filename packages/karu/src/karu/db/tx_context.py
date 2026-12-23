@@ -130,7 +130,12 @@ def is_writer_forced(db_identity: str) -> bool:
     if _ALL_WRITERS_KEY in override or db_identity in override:
         return True
     unit = current_unit()
-    return bool(unit is not None and unit.get_extra(f"{_STICKY_PREFIX}{db_identity}", False))
+    if unit is None:
+        return False
+    return bool(
+        unit.get_extra(f"{_STICKY_PREFIX}{_ALL_WRITERS_KEY}", False)
+        or unit.get_extra(f"{_STICKY_PREFIX}{db_identity}", False)
+    )
 
 
 @contextlib.contextmanager

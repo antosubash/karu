@@ -13,7 +13,7 @@ Karu pairs a cohesive, zero-global-state application spine with best-in-class Py
 - **Explicit wiring** — `bootstrap.py` returns an `Options` object declaring routes, middleware, drivers, migrations, seeders, commands, schedule, listeners, jobs, ticks, packages, and services. Startup collects every configuration and registration error at once into a single `StartupError` and fails fast.
 - **Strict hybrid ecosystem boundary** — Rather than rewriting low-level plumbing from scratch or leaking framework globals, Karu builds its spine over carefully bounded engines:
   - **HTTP / ASGI / WebSockets:** Pure ASGI 3.0 `Kernel` (with full `lifespan`), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is restricted strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`. Built-in `serve` uses `uvicorn[standard]` with `proxy_headers=False` (Granian can be used as an external ASGI deployment server).
-  - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` *(never SQLAlchemy ORM or global `alembic.op`)* with `psycopg` and `aiosqlite` (`aiomysql` planned for `v0.2.0+`).
+  - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` *(never SQLAlchemy ORM or global `alembic.op`)* with `psycopg` and `aiosqlite`.
   - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) with single-pass JSON transforms, `Sometimes[T]`, and `html_safe_json_dumps()`.
   - **Views, HTTP client, logs, crypto, storage, CLI:** Jinja2 (sync `enable_async=False`), `httpx`, per-`App` `structlog.wrap_logger()`, `cryptography` (HKDF-SHA256 + AES-256-GCM with AAD), bounded-pool `argon2-cffi`, `obstore`, `click`, `rich`.
 - **Stateless `@dataclass` ORM & forward-only migrations** — Plain dataclass models with optional lightweight `model.Model` loaded-relation/connection state, immutable query builder, fluent `schema.Blueprint` with SQLite table-rebuild emulation, and read/write replica routing with sticky writes.
@@ -76,15 +76,14 @@ uv run pytest
 
 ## Status
 
-**Experimental — `v0.0.1` initial release** — Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a (`event`, `task`/`Tick`, `queue` `sync`/`memory`/`database`/`redis`/`discard`, `schedule`), 6 core (`storage` local/public/memory/S3 with HTTP `Range`, `httpclient`, `process` with `pipe`/`pool`, `mail` log/discard/memory/smtp/resend), ASGI WebSocket routing with in-process `karu.reverb.ChannelHub`, and 8 (bundled `karu.docs`, starter `.agents/skills/`, wheel packaging checks, and release metadata).
+**Experimental — `v0.1.0`** — Full-stack core spine, pure ASGI 3.0 HTTP/WebSocket kernel with `/up` liveness and `/ready` readiness probes, `openapi` 3.1 generation (`openapi:export` + Swagger/Scalar UI), per-`App` Prometheus `metrics` (`/metrics`), `tracing` (`RecordingTracer`, per-`App` `OTelTracer`, W3C `traceparent` propagation), SQLAlchemy Core DB (`sqlite`/`postgres`, replicas, sticky writes), migrations with concurrency lock, stateless `@model.dataclass` ORM, Pydantic v2 validation + Precognition, auth/sessions/cache/rate limiting, Jinja2 + Vite + Inertia v3 (+ SSR), events/queues/scheduler/tasks, storage/httpclient/process/mail, `karu.reverb` (`ChannelHub`, `reverb:start`) + `karu.broadcast`, 7 test fakes + full `karu.testing.contracts` suites, bundled `karu.docs`, and starter `.agents/skills/`.
 
 ### Deferred to `v0.2.0+` Packages
 
-- `mysql` (`aiomysql`) database dialect
-- `sqs` queue driver and durable `workflow` engine (Phase 5b)
-- Multi-node distributed `reverb` + `inertia.live()` (Phase 7; single-process `karu.reverb.ChannelHub` and ASGI WebSocket routing are included in `v0.1.0`)
-- `notification`, `sms`, and `slack` integrations (Phase 6 extensions)
-- `feature` flags, external `search` engines, and full OpenTelemetry `tracing` (Phase 7)
+- `sqs` queue driver and durable `workflow` engine
+- `inertia.live()` (single-node and Redis-backed `karu.reverb` + `reverb:start` + ASGI WebSocket routing are included in `v0.1.0`)
+- `notification`, `sms`, and `slack` integrations
+- `feature` flags and external `search` engines
 
 ## License
 

@@ -27,7 +27,7 @@ app = App(options)
 
 Key `Options` fields (`karu.options.Options`):
 
-- Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer`, `cors`, `errors`, `openapi` (`OpenAPIConfig | None`).
+- Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer` (`TelemetryTracer | OTelConfig | None`), `metrics` (`MetricsConfig | None`), `cors`, `errors`, `openapi` (`OpenAPIConfig | None`).
 - Logging: `logger`, `log_handler` (single handler or sequence).
 - Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`.
@@ -37,12 +37,13 @@ Key `Options` fields (`karu.options.Options`):
 
 **Where `.env` comes from.** With `env=None`, `App` reads `<base_path>/.env` (overlaid with `os.environ`). `base_path` defaults to `find_root()` from the current directory, but `karu.run()` sets it to the entry script's project (the nearest directory with a `pyproject.toml` or `.env` above `main.py`), so `python path/to/app/main.py migrate` from cron or another directory uses the app's `.env`, not the caller's. Scaffolded apps pass `base_path=APP_ROOT` explicitly. Relative SQLite paths in `DB_URL` (including the default `storage/karu.db`) resolve against the same root. `Env.dotenv_path` records the file that was loaded (`None` when none was), and `python main.py info` prints it together with the database URL (password masked) and the cache/queue/session drivers.
 
-`Routes` configures the three route stacks plus the health probe:
+`Routes` configures the three route stacks plus liveness and readiness probes:
 
 - `web`: session/browser routes.
 - `api`: prefixed by `api_prefix` (default `"/api"`).
 - `bare`: routes without web/api stack middleware.
-- `health`: default `"/up"` (set `None` to disable).
+- `health`: liveness probe path, default `"/up"` (set `None` to disable).
+- `ready`: opt-in readiness probe path (default `None`; e.g. `"/ready"` checks DB/Redis and returns `503` during graceful shutdown).
 
 ## Modular Packages: `Package`, `Registrar`, and `builder`
 
@@ -125,14 +126,14 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 - `default() -> Config`
 - `current() -> Config` (active `UnitScope`'s `Config`)
 
-`karu.config` re-exports `AppConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `HashingConfig`, `LogConfig`, `QueueConfig`, `BroadcastConfig`, `ServerConfig`, `SessionConfig`, and `TracingConfig`. Additional config dataclasses (`FilesystemsConfig`, `InertiaConfig`, `MailConfig`, `RedisConfig`, `ViewsConfig`) live in `karu.config.models`.
+`karu.config` re-exports all config dataclasses: `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `QueueConfig`, `RedisConfig`, `ServerConfig`, `SessionConfig`, `TracingConfig`, and `ViewsConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`.
 
 > Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
 
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
 | `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |
-| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`"*"`, warns in `production` — set explicit proxy IPs/CIDRs or `""`), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`) |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`) |
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`) |
@@ -157,6 +158,13 @@ Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic 
 - Scope attributes: `with_`, `without`, `with_hidden`, `without_hidden`, `hidden`, `attrs`, `value`.
 - Setup: `create_logger`, `wrap`, `LogHandler`.
 
+## Metrics and Tracing (`karu.metrics`, `karu.tracing`)
+
+Both observability subsystems are strictly per-`App` with zero global state:
+
+- **Prometheus `/metrics` (`karu.metrics`):** Opt in with `Options(metrics=MetricsConfig(path="/metrics", auth_token=...))`. Automatically tracks `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB pool gauges, and queue dispatch/process/failure/depth counters. Access `app.metrics` (`MetricsRegistry`) to register custom counters, gauges, and histograms.
+- **Tracing (`karu.tracing`):** Pass `Options(tracer=OTelConfig(service_name="billing", otlp_endpoint="http://127.0.0.1:4318/v1/traces"))` (requires `karu[otel]`), or set `TRACING_ENABLED=true`, `TRACING_SERVICE_NAME`, and `TRACING_ENDPOINT` in `.env` for automatic `OTelTracer` setup when `Options.tracer` is omitted. In tests, pass `Options(tracer=RecordingTracer())`. Use `async with karu.tracing.start("op", key="val"):` for custom spans; HTTP, DB, `httpclient`, and queue spans are created automatically. `Kernel` extracts incoming W3C `traceparent` headers onto `UnitScope` unless `TRACING_IGNORE_INCOMING_HEADERS=true`, and `karu.httpclient` propagates `traceparent` on outbound requests.
+
 ## Encryption (`karu.crypt`)
 
 HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotation via `APP_PREVIOUS_KEYS`:
@@ -171,7 +179,7 @@ HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotat
 | Module | Exports |
 | --- | --- |
 | `karu.date` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
-| `karu.str` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
+| `karu.str` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `plural`, `singular`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
 | `karu.number` | `format`, `currency`, `cents`, `percentage`, `abbreviate`, `file_size`, `ordinal`, `clamp` |
 | `karu.numeric` | `Decimal`, `from_db`, `from_int`, `parse`, `quantize`, `to_json_str`, `zero` |
 

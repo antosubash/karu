@@ -98,11 +98,14 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
             proxies = parse_proxies(*cfg.server.trusted_proxies) if cfg is not None else Proxies()
         headers, ip, is_secure, host, hostname = resolve_websocket_proxy_context(proxies, scope)
         middleware = getattr(app, "_middleware", None)
-        web_stack: tuple[Any, ...] | None = None
+        reverb_stack: tuple[Any, ...] | None = None
         if middleware is not None:
-            web_stack = tuple(middleware.for_name("web").items())
+            custom_reverb = tuple(middleware.for_name("reverb").items())
+            reverb_stack = (
+                custom_reverb if custom_reverb else tuple(middleware.for_name("web").items())
+            )
             if not check_websocket_hosts(middleware.global_.items(), hostname) or (
-                not check_websocket_hosts(web_stack, hostname)
+                not check_websocket_hosts(reverb_stack, hostname)
             ):
                 await send({"type": "websocket.close", "code": 1008})
                 return
@@ -125,7 +128,7 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
             ip=ip,
             is_secure=is_secure,
             host=host,
-            middleware_stack=web_stack,
+            middleware_stack=reverb_stack,
         )
         reporter = resolve_reporter(app)
         try:

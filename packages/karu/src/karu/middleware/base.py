@@ -114,12 +114,13 @@ class MiddlewareStack:
 
 @dataclass(slots=True)
 class MiddlewareStacks:
-    """Standard Karu middleware stacks (reverb stack is deferred to Phase 7)."""
+    """Standard Karu middleware stacks (global, web, api, bare, and reverb)."""
 
     global_: MiddlewareStack = field(default_factory=MiddlewareStack)
     web: MiddlewareStack = field(default_factory=MiddlewareStack)
     api: MiddlewareStack = field(default_factory=MiddlewareStack)
     bare: MiddlewareStack = field(default_factory=MiddlewareStack)
+    reverb: MiddlewareStack = field(default_factory=MiddlewareStack)
 
     def for_name(self, name: str) -> MiddlewareStack:
         normalized = name.strip().lower()
@@ -131,6 +132,8 @@ class MiddlewareStacks:
             return self.api
         if normalized == "bare":
             return self.bare
+        if normalized == "reverb":
+            return self.reverb
         raise ValueError(f"Unknown middleware stack: {name!r}.")
 
 

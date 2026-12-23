@@ -15,6 +15,7 @@ from karu.middleware.input import DEFAULT_TRIM_EXCEPT, ConvertEmptyStrings, Trim
 from karu.middleware.security import SecurityHeaders, TrustHosts
 from karu.middleware.signature import ValidateSignature
 from karu.middleware.spoofing import ALLOWED_SPOOF_METHODS, PEEK_LIMIT, SpoofMethods
+from karu.middleware.stale_reads import PreventStaleDatabaseReads
 
 __all__ = [
     "ALLOWED_SPOOF_METHODS",
@@ -28,6 +29,7 @@ __all__ = [
     "MiddlewareStack",
     "MiddlewareStacks",
     "Next",
+    "PreventStaleDatabaseReads",
     "SecurityHeaders",
     "SpoofMethods",
     "TrimStrings",

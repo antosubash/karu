@@ -160,6 +160,11 @@ def register_and_validate_routes(
 
         router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path...}", _serve_vendor_asset))
 
+    if options.openapi is not None and options.openapi.enabled:
+        from karu.openapi.ui import mount_openapi_routes
+
+        mount_openapi_routes(router, options.openapi, app_name=cfg.app.name)
+
     compiled, route_errors = validate_routes(
         router.routes, health_path=options.routes.health, ready_path=options.routes.ready
     )

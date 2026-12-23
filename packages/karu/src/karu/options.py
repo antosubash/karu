@@ -17,6 +17,7 @@ from karu.routing.router import Router
 from karu.web.errors import Errors
 
 if TYPE_CHECKING:
+    from karu.feature.types import FeatureResolver, FeatureStore
     from karu.metrics.config import MetricsConfig
     from karu.openapi.config import OpenAPIConfig
     from karu.tracing.otel import OTelConfig
@@ -117,3 +118,5 @@ class Options:
     configure_views: ViewsHook | None = None
     openapi: OpenAPIConfig | None = None
     metrics: MetricsConfig | None = None
+    features: Mapping[str, FeatureResolver | bool] | None = None
+    feature_store: FeatureStore | None = None

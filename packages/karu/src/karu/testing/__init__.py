@@ -6,6 +6,7 @@ from karu.testing.broadcast import BroadcastFake, fake_broadcast
 from karu.testing.client import TestClient, fake_file, fake_image
 from karu.testing.command import CommandResult, CommandTester
 from karu.testing.event import EventFake
+from karu.testing.feature import FeatureFake, fake_features
 from karu.testing.httpclient import HttpFake
 from karu.testing.live import LiveServer, live_server
 from karu.testing.mail import MailFake
@@ -26,6 +27,7 @@ __all__ = [
     "CommandResult",
     "CommandTester",
     "EventFake",
+    "FeatureFake",
     "HttpFake",
     "LiveServer",
     "MailFake",
@@ -43,6 +45,7 @@ __all__ = [
     "WebSocketSession",
     "call_asgi",
     "fake_broadcast",
+    "fake_features",
     "fake_file",
     "fake_image",
     "live_server",

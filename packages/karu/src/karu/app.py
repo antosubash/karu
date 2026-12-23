@@ -20,6 +20,7 @@ from karu.config.env import Env, read_env
 from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
 from karu.event.dispatcher import Dispatcher
+from karu.feature.manager import FeatureManager
 from karu.middleware.base import MiddlewareStacks
 from karu.options import Options
 from karu.package import Registrar
@@ -93,6 +94,7 @@ class App(
         )
         seeders, morphs = _boot.validate_seeders_and_morphs(opts, registrar, errors)
         jobs, ticks, queue_conns = _boot.validate_jobs_and_schedule(opts, registrar, errors)
+        feature_defs = _boot.validate_features(opts, registrar, errors)
 
         app_logger, encrypter, proxies = _boot_runtime.init_core_services(
             opts, self.config, self.env, registrar, errors
@@ -170,6 +172,10 @@ class App(
         self.events: Dispatcher = Dispatcher()
         for reg in listeners:
             self.events.add(reg)
+        self._features: FeatureManager = FeatureManager(
+            store=opts.feature_store,
+            definitions=feature_defs,
+        )
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
         _boot_broadcast.init_broadcast_state(self, registrar)
@@ -247,6 +253,16 @@ class App(
         if self._social is None:
             self._social = _boot_runtime.build_social(self)
         return self._social
+
+    @property
+    def features(self) -> FeatureManager:
+        return self._features
+
+    def swap_features(self, manager: FeatureManager) -> FeatureManager:
+        """Replace this App's FeatureManager and return the previous one."""
+        previous = self._features
+        self._features = manager
+        return previous
 
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""

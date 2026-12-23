@@ -17,6 +17,7 @@ from karu.testing.contracts.db_schema import (
     contract_postgres_concurrent_index,
     contract_schema_and_migrations,
 )
+from karu.testing.contracts.feature import contract_feature_store
 from karu.testing.contracts.hash import contract_hasher
 from karu.testing.contracts.mail import contract_mail_transport
 from karu.testing.contracts.model import (
@@ -43,6 +44,7 @@ __all__ = [
     "contract_cross_node_shared_state",
     "contract_crud_and_query_builder",
     "contract_disk_operations",
+    "contract_feature_store",
     "contract_hasher",
     "contract_json_decimal_and_listeners",
     "contract_mail_transport",

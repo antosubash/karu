@@ -1,0 +1,71 @@
+"""Reusable backend-agnostic contract suite for Karu feature stores."""
+
+from __future__ import annotations
+
+from contextlib import suppress
+from typing import Any
+
+from karu.testing.contracts._helpers import require_capability as check
+
+__all__ = ["contract_feature_store"]
+
+
+async def contract_feature_store(store: Any) -> None:
+    """Exercise ``FeatureStore``: missing lookup, set/get/upsert, rich values, delete, purge."""
+    flag_a = "__karu_contract_flag_a__"
+    flag_b = "__karu_contract_flag_b__"
+    scope_1 = "User:1"
+    scope_2 = "User:2"
+
+    try:
+        # Missing entry returns (False, None)
+        found, val = await store.get(flag_a, scope_1)
+        check(found is False and val is None, f"missing get() returned {(found, val)!r}")
+
+        # Set and get boolean value
+        await store.set(flag_a, scope_1, True)
+        found, val = await store.get(flag_a, scope_1)
+        check(found is True and val is True, f"expected (True, True), got {(found, val)!r}")
+
+        # Storing False is distinct from missing
+        await store.set(flag_a, scope_2, False)
+        found, val = await store.get(flag_a, scope_2)
+        check(found is True and val is False, f"expected (True, False), got {(found, val)!r}")
+
+        # Upsert overwrites existing entry with rich JSON-serializable variant value
+        variant = {"plan": "pro", "limits": [10, 20], "enabled": True}
+        await store.set(flag_a, scope_1, variant)
+        found, val = await store.get(flag_a, scope_1)
+        check(found is True and val == variant, f"upsert mismatch: got {(found, val)!r}")
+
+        # Second feature flag
+        await store.set(flag_b, scope_1, "variant-b")
+        names = await store.stored_names()
+        check(flag_a in names and flag_b in names, f"stored_names() missing flags: {names!r}")
+
+        # Delete removes only the targeted (name, scope) pair
+        await store.delete(flag_a, scope_2)
+        found, val = await store.get(flag_a, scope_2)
+        check(found is False and val is None, "deleted scope must return (False, None)")
+        found, val = await store.get(flag_a, scope_1)
+        check(found is True and val == variant, "sibling scope must remain intact after delete()")
+
+        # Purge specific names removes only matching features
+        removed_named = await store.purge([flag_a])
+        check(removed_named == 1, f"expected purge([flag_a]) to remove 1 row, got {removed_named}")
+        found, _ = await store.get(flag_a, scope_1)
+        check(found is False, "purged feature must not be found")
+        found, val = await store.get(flag_b, scope_1)
+        check(found is True and val == "variant-b", "unpurged feature must remain")
+
+        # Purge empty list is a no-op
+        check(await store.purge([]) == 0, "purge([]) must return 0")
+
+        # Purge all removes remaining entries
+        removed_all = await store.purge()
+        check(removed_all >= 1, f"expected purge() to remove >= 1 row, got {removed_all}")
+        found, _ = await store.get(flag_b, scope_1)
+        check(found is False, "purge() must remove all stored features")
+    finally:
+        with suppress(Exception):
+            await store.purge([flag_a, flag_b])

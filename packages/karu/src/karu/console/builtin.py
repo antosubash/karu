@@ -248,6 +248,7 @@ def default_commands() -> tuple[Command, ...]:
 
     from karu.cache.commands import CacheClearCommand, CachePruneCommand
     from karu.event.commands import EventListCommand
+    from karu.feature.commands import FeaturePurgeCommand
     from karu.openapi.commands import OpenAPIExportCommand
     from karu.queue.commands import (
         MakeJobCommand,
@@ -287,6 +288,7 @@ def default_commands() -> tuple[Command, ...]:
         ScheduleListCommand(),
         CacheClearCommand(),
         CachePruneCommand(),
+        FeaturePurgeCommand(),
         *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:

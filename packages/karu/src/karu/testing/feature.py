@@ -1,0 +1,176 @@
+"""FeatureFake: swap an App's FeatureManager for an in-memory recording fake in tests."""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any, Self
+
+from karu.feature.manager import FeatureManager
+from karu.feature.scope import serialize_scope
+from karu.feature.store import MemoryFeatureStore
+from karu.feature.types import FeatureDefinition
+
+__all__ = ["FeatureFake", "fake_features"]
+
+_UNSET: Any = object()
+
+
+class FeatureFake:
+    """Swap ``app.features`` with a fresh in-memory recording ``FeatureManager`` (sync or async)."""
+
+    def __init__(self, app_or_client: Any) -> None:
+        self._app = getattr(app_or_client, "app", app_or_client)
+        self._store = MemoryFeatureStore()
+        self.checked: list[tuple[str, str, Any]] = []
+        existing_defs = self._app.features.definitions_snapshot()
+        self._manager = FeatureManager(
+            store=self._store,
+            definitions=existing_defs,
+            on_check=self._record_check,
+        )
+        self._previous: FeatureManager | None = None
+        self._active = False
+
+    def _record_check(self, name: str, scope_key: str, value: Any) -> None:
+        self.checked.append((name, scope_key, value))
+
+    @property
+    def manager(self) -> FeatureManager:
+        return self._manager
+
+    def __enter__(self) -> Self:
+        self._previous = self._app.swap_features(self._manager)
+        self._active = True
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._active:
+            if self._previous is not None:
+                self._app.swap_features(self._previous)
+            self._previous = None
+            self._active = False
+
+    async def __aenter__(self) -> Self:
+        return self.__enter__()
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.__exit__(exc_type, exc, tb)
+
+    def define(
+        self,
+        name: str,
+        resolver: FeatureDefinition,
+        *,
+        overwrite: bool = True,
+    ) -> Self:
+        """Define or override a feature resolver on this fake."""
+        self._manager.define(name, resolver, overwrite=overwrite)
+        return self
+
+    def activate(self, name: str, scope: Any = None, value: Any = True) -> Self:
+        """Activate ``name`` with ``value`` (default ``True``) for ``scope``."""
+        scope_key = serialize_scope(scope)
+        self._store.set_sync(name, scope_key, value)
+        self._manager._set_memo(name, scope_key, value)
+        return self
+
+    def deactivate(self, name: str, scope: Any = None) -> Self:
+        """Deactivate ``name`` (set to ``False``) for ``scope``."""
+        return self.activate(name, scope=scope, value=False)
+
+    def set_value(self, name: str, value: Any, scope: Any = None) -> Self:
+        """Set a rich variant value for ``(name, scope)``."""
+        return self.activate(name, scope=scope, value=value)
+
+    def forget(self, name: str, scope: Any = None) -> Self:
+        """Remove any stored value for ``(name, scope)``."""
+        scope_key = serialize_scope(scope)
+        self._store.delete_sync(name, scope_key)
+        self._manager._drop_memo(name, scope_key)
+        return self
+
+    def _resolve_sync_value(self, name: str, scope: Any) -> tuple[str, Any]:
+        scope_key = serialize_scope(scope)
+        found, stored = self._store.peek(name, scope_key)
+        if found:
+            return scope_key, stored
+        defs = self._manager.definitions_snapshot()
+        if name not in defs:
+            return scope_key, False
+        defn = defs[name]
+        if isinstance(defn, bool):
+            return scope_key, defn
+        if inspect.iscoroutinefunction(defn):
+            raise AssertionError(
+                f"Feature {name!r} uses an async resolver and has not been evaluated "
+                f"for scope {scope_key!r} yet."
+            )
+        raw = defn(scope)
+        if inspect.isawaitable(raw):
+            close_fn = getattr(raw, "close", None)
+            if callable(close_fn):
+                close_fn()
+            raise AssertionError(
+                f"Feature {name!r} returned an awaitable and has not been evaluated "
+                f"for scope {scope_key!r} yet."
+            )
+        return scope_key, raw
+
+    def assert_checked(
+        self,
+        name: str,
+        *,
+        scope: Any = _UNSET,
+        times: int | None = None,
+    ) -> list[tuple[str, str, Any]]:
+        """Assert ``name`` was evaluated (optionally for ``scope`` and exact ``times``)."""
+        wanted_scope = None if scope is _UNSET else serialize_scope(scope)
+        matches = [
+            entry
+            for entry in self.checked
+            if entry[0] == name and (wanted_scope is None or entry[1] == wanted_scope)
+        ]
+        scope_msg = f" for scope {wanted_scope!r}" if wanted_scope is not None else ""
+        if times is None and not matches:
+            raise AssertionError(
+                f"Expected feature {name!r}{scope_msg} to be checked; recorded: {self.checked!r}"
+            )
+        if times is not None and len(matches) != times:
+            raise AssertionError(
+                f"Expected feature {name!r}{scope_msg} to be checked {times} time(s), "
+                f"got {len(matches)}."
+            )
+        return matches
+
+    def assert_not_checked(self, name: str, *, scope: Any = _UNSET) -> None:
+        """Assert ``name`` was not evaluated (optionally for ``scope``)."""
+        wanted_scope = None if scope is _UNSET else serialize_scope(scope)
+        matches = [
+            entry
+            for entry in self.checked
+            if entry[0] == name and (wanted_scope is None or entry[1] == wanted_scope)
+        ]
+        if matches:
+            scope_msg = f" for scope {wanted_scope!r}" if wanted_scope is not None else ""
+            raise AssertionError(f"Unexpected check of feature {name!r}{scope_msg}: {matches!r}")
+
+    def assert_active(self, name: str, scope: Any = None) -> None:
+        """Assert ``name`` is active (truthy) for ``scope``."""
+        scope_key, val = self._resolve_sync_value(name, scope)
+        if not bool(val):
+            raise AssertionError(
+                f"Expected feature {name!r} for scope {scope_key!r} to be active, got {val!r}."
+            )
+
+    def assert_inactive(self, name: str, scope: Any = None) -> None:
+        """Assert ``name`` is inactive (falsy) for ``scope``."""
+        scope_key, val = self._resolve_sync_value(name, scope)
+        if bool(val):
+            raise AssertionError(
+                f"Expected feature {name!r} for scope {scope_key!r} to be inactive, got {val!r}."
+            )
+
+
+def fake_features(app_or_client: Any) -> FeatureFake:
+    """Return a FeatureFake for an App or TestClient (use as ``with``/``async with``)."""
+    return FeatureFake(app_or_client)

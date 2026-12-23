@@ -8,6 +8,7 @@ from typing import Any
 
 from karu.testing.broadcast import BroadcastFake
 from karu.testing.event import EventFake
+from karu.testing.feature import FeatureFake
 from karu.testing.httpclient import HttpFake
 from karu.testing.mail import MailFake
 from karu.testing.process import ProcessFake
@@ -45,6 +46,14 @@ class ClientFakesMixin:
     def fake_broadcast(self) -> BroadcastFake:
         """Record this App's broadcasts instead of publishing them (``with``/``async with``)."""
         return BroadcastFake(self._app.broadcaster)
+
+    def features(self) -> FeatureFake:
+        """Swap this App's FeatureManager for a recording fake (``with``/``async with``)."""
+        return FeatureFake(self._app)
+
+    def fake_features(self) -> FeatureFake:
+        """Alias for ``client.features()``."""
+        return self.features()
 
     def websocket(
         self,

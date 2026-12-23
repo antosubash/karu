@@ -20,7 +20,7 @@ Baseline audit of the Karu repository updated for `v0.1.0`.
 | Data & ORM | `db` (`sqlite`, `postgres`, replicas, sticky writes), `schema`, `migrate`, `model` (10 relation types), `pagination`, `factory`, `seed` | Shipped |
 | Security & State | `validation` (Pydantic v2, Precognition), `session` (5 stores, CSRF), `cache` (6 stores, `flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, `auth.social`) | Shipped |
 | Frontend & CLI | `view`, `vite`, `head`, `inertia` v3 (+ SSR), `scaffold` (`karu new`, `make:*`), `console`, `cli` | Shipped |
-| Async & I/O | `event`, `task`/`Tick`, `queue` (5 drivers, unique jobs, chains/batches, `Worker`), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (5 transports) | Shipped |
+| Async & I/O | `event`, `task`/`Tick`, `queue` (5 drivers, unique jobs, chains/batches, `Worker`), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (5 transports), `feature` (scoped feature flags) | Shipped |
 | Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 7 fakes, 10 contract modules), `docs` (10 guides) | Shipped |
 
 ---
@@ -73,4 +73,4 @@ Per `docs/implementation-plan.md` and `README.md`:
 - `sqs` queue driver and durable `workflow` engine (Phase 5b)
 - `inertia.live()` (Phase 7)
 - `karu.notification`, `karu.sms`, `karu.slack` (Phase 6 extensions)
-- `karu.feature` flags and external `karu.search` (`meilisearch`/`typesense`/`turbopuffer`) (Phase 7)
+- External `karu.search` (`meilisearch`/`typesense`/`turbopuffer`) (Phase 7) — `karu.feature` scoped feature flags shipped

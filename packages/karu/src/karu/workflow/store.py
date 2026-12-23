@@ -1,0 +1,289 @@
+"""WorkflowStore protocol and pure-stdlib MemoryWorkflowStore."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
+
+from karu import date as karu_date
+from karu._internal.json import decode_json, encode_json_str
+from karu._internal.protocols import Clock
+from karu.workflow.store_db import (
+    DatabaseWorkflowStore,
+    create_workflow_tables,
+    workflows_migration,
+)
+from karu.workflow.types import (
+    TERMINAL_STATUSES,
+    WorkflowError,
+    WorkflowEvent,
+    WorkflowNotFoundError,
+    WorkflowRun,
+    WorkflowStatus,
+)
+
+__all__ = [
+    "DatabaseWorkflowStore",
+    "MemoryWorkflowStore",
+    "WorkflowStore",
+    "create_workflow_tables",
+    "workflows_migration",
+]
+
+_UNSET: Any = object()
+
+
+@runtime_checkable
+class WorkflowStore(Protocol):
+    """Durable persistence contract for workflow runs, replay history, and signals."""
+
+    async def create_run(
+        self,
+        *,
+        run_id: str,
+        name: str,
+        payload: Mapping[str, Any],
+        parent_run_id: str | None = None,
+        now: datetime | None = None,
+    ) -> WorkflowRun: ...
+
+    async def get_run(self, run_id: str) -> WorkflowRun | None: ...
+
+    async def list_runs(
+        self,
+        *,
+        status: WorkflowStatus | None = None,
+        limit: int = 50,
+    ) -> list[WorkflowRun]: ...
+
+    async def claim_run(
+        self,
+        run_id: str,
+        *,
+        expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
+        now: datetime | None = None,
+    ) -> WorkflowRun | None: ...
+
+    async def record_event(
+        self,
+        run_id: str,
+        kind: str,
+        key: str,
+        payload: Any,
+        *,
+        now: datetime | None = None,
+    ) -> WorkflowEvent: ...
+
+    async def list_events(self, run_id: str) -> list[WorkflowEvent]: ...
+
+    async def record_signal(
+        self,
+        run_id: str,
+        name: str,
+        payload: Any = None,
+        *,
+        now: datetime | None = None,
+    ) -> None: ...
+
+    async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]: ...
+
+    async def update_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun: ...
+
+
+class MemoryWorkflowStore:
+    """Pure-stdlib, per-instance in-memory WorkflowStore guarded by an asyncio.Lock."""
+
+    def __init__(self, *, clock: Clock | None = None) -> None:
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._runs: dict[str, WorkflowRun] = {}
+        self._events: dict[str, list[WorkflowEvent]] = {}
+        self._event_index: dict[tuple[str, str, str], WorkflowEvent] = {}
+        self._signals: dict[tuple[str, str], deque[str]] = {}
+        self._seq = 0
+
+    def _now(self, override: datetime | None = None) -> datetime:
+        if override is not None:
+            return override
+        if self._clock is not None:
+            return self._clock.now()
+        return karu_date.now()
+
+    async def create_run(
+        self,
+        *,
+        run_id: str,
+        name: str,
+        payload: Mapping[str, Any],
+        parent_run_id: str | None = None,
+        now: datetime | None = None,
+    ) -> WorkflowRun:
+        ts = self._now(now)
+        payload_copy = decode_json(encode_json_str(dict(payload)))
+        async with self._lock:
+            if run_id in self._runs:
+                raise WorkflowError(f"Workflow run {run_id!r} already exists.")
+            run = WorkflowRun(
+                id=run_id,
+                name=name,
+                status="pending",
+                payload=payload_copy,
+                parent_run_id=parent_run_id,
+                created_at=ts,
+                updated_at=ts,
+            )
+            self._runs[run_id] = run
+            self._events[run_id] = []
+            return run
+
+    async def get_run(self, run_id: str) -> WorkflowRun | None:
+        async with self._lock:
+            return self._runs.get(run_id)
+
+    async def list_runs(
+        self,
+        *,
+        status: WorkflowStatus | None = None,
+        limit: int = 50,
+    ) -> list[WorkflowRun]:
+        cap = max(0, int(limit))
+        async with self._lock:
+            items = list(self._runs.values())
+        if status is not None:
+            items = [r for r in items if r.status == status]
+        items.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+        return items[:cap]
+
+    async def claim_run(
+        self,
+        run_id: str,
+        *,
+        expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
+        now: datetime | None = None,
+    ) -> WorkflowRun | None:
+        allowed = frozenset(expected_statuses)
+        ts = self._now(now)
+        async with self._lock:
+            run = self._runs.get(run_id)
+            if run is None or run.status not in allowed:
+                return None
+            claimed = replace(
+                run,
+                status="running",
+                wake_at=None,
+                waiting_signal=None,
+                updated_at=ts,
+            )
+            self._runs[run_id] = claimed
+            return claimed
+
+    async def record_event(
+        self,
+        run_id: str,
+        kind: str,
+        key: str,
+        payload: Any,
+        *,
+        now: datetime | None = None,
+    ) -> WorkflowEvent:
+        ts = self._now(now)
+        encoded = encode_json_str(payload)
+        idx_key = (run_id, kind, key)
+        async with self._lock:
+            if run_id not in self._runs:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            existing = self._event_index.get(idx_key)
+            if existing is not None:
+                return existing
+            self._seq += 1
+            event = WorkflowEvent(
+                seq=self._seq,
+                run_id=run_id,
+                kind=kind,
+                key=key,
+                payload_json=encoded,
+                created_at=ts,
+            )
+            self._event_index[idx_key] = event
+            self._events.setdefault(run_id, []).append(event)
+            return event
+
+    async def list_events(self, run_id: str) -> list[WorkflowEvent]:
+        async with self._lock:
+            return list(self._events.get(run_id, ()))
+
+    async def record_signal(
+        self,
+        run_id: str,
+        name: str,
+        payload: Any = None,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        _ = now
+        encoded = encode_json_str(payload)
+        async with self._lock:
+            if run_id not in self._runs:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            self._signals.setdefault((run_id, name), deque()).append(encoded)
+
+    async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]:
+        async with self._lock:
+            q = self._signals.get((run_id, name))
+            if not q:
+                return False, None
+            raw = q.popleft()
+            if not q:
+                self._signals.pop((run_id, name), None)
+        return True, decode_json(raw)
+
+    async def update_status(
+        self,
+        run_id: str,
+        status: WorkflowStatus,
+        *,
+        result: Any = _UNSET,
+        error: str | None = _UNSET,
+        wake_at: datetime | None = _UNSET,
+        waiting_signal: str | None = _UNSET,
+        completed_at: datetime | None = _UNSET,
+        now: datetime | None = None,
+    ) -> WorkflowRun:
+        ts = self._now(now)
+        encoded_result = _UNSET if result is _UNSET else decode_json(encode_json_str(result))
+        async with self._lock:
+            run = self._runs.get(run_id)
+            if run is None:
+                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            new_completed = run.completed_at
+            if completed_at is not _UNSET:
+                new_completed = completed_at
+            elif status in TERMINAL_STATUSES:
+                new_completed = ts
+            updated = replace(
+                run,
+                status=status,
+                result=run.result if encoded_result is _UNSET else encoded_result,
+                error=run.error if error is _UNSET else error,
+                wake_at=run.wake_at if wake_at is _UNSET else wake_at,
+                waiting_signal=run.waiting_signal if waiting_signal is _UNSET else waiting_signal,
+                updated_at=ts,
+                completed_at=new_completed,
+            )
+            self._runs[run_id] = updated
+            return updated

@@ -46,6 +46,7 @@ class Registrar:
         self.mailer_items: dict[str, Any] = {}
         self.notification_channel_items: dict[str, Any] = {}
         self.searchable_items: list[type[Any]] = []
+        self.workflow_items: list[type[Any]] = []
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
@@ -252,6 +253,18 @@ class Registrar:
                 )
                 continue
             self.searchable_items.append(model_cls)
+
+    def workflow(self, *workflows: type[Any]) -> None:
+        """Register one or more durable Workflow classes on this App's WorkflowManager."""
+        for wf_cls in workflows:
+            if not isinstance(wf_cls, type) or not callable(getattr(wf_cls, "run", None)):
+                self.problems.append(
+                    TypeError(
+                        f"workflow() expects Workflow classes implementing run(), got {wf_cls!r}."
+                    )
+                )
+                continue
+            self.workflow_items.append(wf_cls)
 
     def rate_limiter(self, name: str, fn: Callable[..., Any]) -> None:
         """Register a named rate limiter resolved by ``Throttle.named(name)`` on this App.

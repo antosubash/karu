@@ -300,6 +300,25 @@ def validate_jobs_and_schedule(
     _check_unique_names(all_ticks, "Tick", errors)
     queue_conns: dict[str, Any] = dict(registrar.queue_connection_items)
     queue_conns.update(options.queue_connections)
+    all_workflows = (*registrar.workflow_items, *(options.workflows or ()))
+    if all_workflows:
+        from karu.workflow.types import workflow_name_of
+
+        seen_workflows: dict[str, type[Any]] = {}
+        for wf_cls in all_workflows:
+            if not isinstance(wf_cls, type) or not callable(getattr(wf_cls, "run", None)):
+                errors.append(
+                    TypeError(
+                        f"Workflow registration must be a class implementing run(), got {wf_cls!r}."
+                    )
+                )
+                continue
+            wf_name = workflow_name_of(wf_cls)
+            existing_wf = seen_workflows.get(wf_name)
+            if existing_wf is not None and existing_wf is not wf_cls:
+                errors.append(ValueError(f"Duplicate workflow name: {wf_name!r}."))
+            else:
+                seen_workflows[wf_name] = wf_cls
     return all_jobs, all_ticks, MappingProxyType(queue_conns)
 
 

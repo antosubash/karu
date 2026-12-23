@@ -12,9 +12,9 @@
 4. [Models and Factories](models-and-factories.md) — `model` (`@model.dataclass`, `Model`, `ModelQuery`, soft deletes, 10 relationship types, eager loading, `morphs`), `pagination`, `factory`, `seed`, and `RefreshDatabase`.
 5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `Sometimes[T]`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
 6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
-7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `schedule`, and `console`.
+7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue` (including `SQSDriver`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
 8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail` (including `SESTransport`), `sms`, `slack`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI).
-9. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
+9. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 13 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 
@@ -99,6 +99,6 @@ karu info
 | Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `@model.dataclass`, 10 relations, `pagination`, `factory`, `seed` | — |
 | Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | — |
 | Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), ASGI WebSockets, `karu.reverb` hub (`reverb:start`, bounded outboxes, socket ids, channel protocol) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | — |
-| Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `schedule` | `sqs` queue driver, durable `workflow` engine |
+| Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `sqs`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | — |
 | Integrations | `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk`), `httpclient`, `process`, `mail` (`log`, `discard`, `memory`, `smtp`, `resend`, `ses`), `sms`, `slack`, `notification`, `feature` (scoped feature flags, `feature:purge`), `search` (`Null`, `Memory`, `Database`, `PgVector`, `Meilisearch`, `Typesense`, `Turbopuffer`, `search:*`) | — |
-| Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 12 fakes (including `FeatureFake`, `SmsFake`, `SlackFake`, `NotificationFake`, `SearchFake`), `RecordingTracer`, `karu.testing.contracts` | — |
+| Testing | `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, 13 fakes (including `FeatureFake`, `SmsFake`, `SlackFake`, `NotificationFake`, `SearchFake`, `WorkflowFake`), `RecordingTracer`, `karu.testing.contracts` | — |

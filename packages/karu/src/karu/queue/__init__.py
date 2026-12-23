@@ -56,6 +56,7 @@ from karu.queue.job import (
 from karu.queue.manager import QueueInterceptorFn, QueueManager
 from karu.queue.middleware import RateLimited, WithoutOverlapping
 from karu.queue.redis_driver import RedisDriver
+from karu.queue.sqs import SQSDriver
 from karu.queue.worker import Worker, execute_envelope
 
 if TYPE_CHECKING:
@@ -120,6 +121,7 @@ __all__ = [
     "RedisBatchStore",
     "RedisDriver",
     "RedisQueueConnection",
+    "SQSDriver",
     "Sizer",
     "SyncDriver",
     "UnknownJobError",

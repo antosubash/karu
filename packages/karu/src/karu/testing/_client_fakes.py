@@ -19,6 +19,7 @@ from karu.testing.slack import SlackFake
 from karu.testing.sms import SmsFake
 from karu.testing.storage import StorageFake
 from karu.testing.websocket import WebSocketSession
+from karu.testing.workflow import WorkflowFake
 
 __all__ = ["ClientFakesMixin"]
 
@@ -74,6 +75,10 @@ class ClientFakesMixin:
     def fake_search(self) -> SearchFake:
         """Swap this App's SearchManager for a recording fake (``with``/``async with``)."""
         return SearchFake(self._app)
+
+    def fake_workflows(self) -> WorkflowFake:
+        """Swap this App's WorkflowManager for a recording fake (``with``/``async with``)."""
+        return WorkflowFake(self._app)
 
     def websocket(
         self,

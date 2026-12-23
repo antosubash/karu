@@ -123,6 +123,7 @@ Drivers exported by `karu.queue`:
 - `MemoryDriver`
 - `DatabaseDriver` (with `create_queue_tables`, `DatabaseBatchStore`) — call `await create_queue_tables(schema)` in a migration to create the `jobs`, `failed_jobs`, and `job_batches` tables. Setting `QUEUE_DRIVER=database` registers `DatabaseDriver` when no custom `"database"` driver is pre-registered in `options.queue_connections` (preserving any supplied driver) and always attaches `DatabaseBatchStore`.
 - `RedisDriver` (requires `karu[redis]`). Keys are prefixed with `QUEUE_PREFIX` (default `karu_q:`, validated at boot: 1-64 chars of letters, digits and `_ - . : { }`) so several apps can share one Redis. `QUEUE_DRIVER=redis` also attaches `RedisBatchStore` (same client and prefix), so batches work on Redis. Extra Redis connections are declared by Redis connection *name*: `r.queue_connection("audit", driver="redis", redis="default", prefix="audit_q:")` (also `retry_after=`; or `Options(queue_connections={"audit": RedisQueueConnection(redis="default", prefix=...)})`). They use the app's bounded pool (`REDIS_MAX_CONNECTIONS`), are validated at boot, and close with the App; `prefix` defaults to `QUEUE_PREFIX`. Passing a ready `Driver` instance still works.
+- `SQSDriver` — AWS SQS queue driver using the SQS JSON 1.0 protocol signed with AWS SigV4 over `karu.httpclient` (zero `boto3` dependency). Supports `queue_url`, `queue_prefix`, `endpoint_url` (ElasticMQ/LocalStack), `region`, `access_key_id`, `secret_access_key`, `session_token`, `wait_time_seconds`, `visibility_timeout`, and batched `bulk()` in chunks of 10 (`SendMessageBatch`). Register via `Options(queue_connections={"sqs": SQSDriver(...)})` or `r.queue_connection("sqs", SQSDriver(...))`.
 - `DiscardDriver`
 
 `QueueManager` (`app.queue`) supports:
@@ -159,6 +160,33 @@ Queue console commands:
 | `queue:flush` | `[--connection=<name>]` | Flush all failed queue jobs |
 | `queue:clear` | `[--queue=<name>] [--connection=<name>]` | Delete all jobs from a queue |
 | `make:job` | `<ClassName> [--dir=<path>]` | Scaffold a JSON-serializable job class |
+
+## Durable Workflows (`karu.workflow`)
+
+Build deterministic, replayable multi-step workflows backed by `karu.queue` workers and either `MemoryWorkflowStore` (default) or `DatabaseWorkflowStore` (with `workflows_migration()` / `create_workflow_tables(schema)`):
+
+```python
+from datetime import timedelta
+from typing import Any
+
+from karu.workflow import Workflow, WorkflowContext
+
+
+class OrderWorkflow(Workflow):
+    name = "orders.fulfill"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        trace_id = await ctx.uuid()
+        receipt = await ctx.step("charge", lambda: {"amount": payload["amount"]})
+        await ctx.sleep(timedelta(minutes=5))
+        approval = await ctx.wait_for_signal("approved", timeout=timedelta(hours=1))
+        return {"trace_id": trace_id, "receipt": receipt, "approval": approval}
+```
+
+- Register workflows via `Options(workflows=[OrderWorkflow], workflow_store=...)` or `registrar.workflow(OrderWorkflow)`.
+- `WorkflowContext` primitives: `await ctx.step(name, fn)` (side effect runs once and replays cached JSON), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
+- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `history`.
+- CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`.
 
 ## Scheduler (`karu.schedule`)
 
@@ -236,7 +264,7 @@ Commands implement the `Command` protocol (`name: str`, `description: str`, `asy
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=...]` (see [Frontend and Inertia](frontend-and-inertia.md#scaffolding-new-apps-karu-new)).
 
-`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `route:list [--json] [-v]` (`-v` lists middleware names; `--json` rows include `middleware_names`), `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve [--host=<host>] [--port=<port>]` (defaults: `SERVER_HOST`/`SERVER_PORT`), `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]` (standalone Reverb WebSocket server, defaults: `SERVER_HOST`, port `8080`, path `/ws`), `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, `cache:clear`, `cache:prune`, `feature:purge [names...]`, `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`, the `make:*` generators below, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `schema:dump`, `db:seed [--seeder=<name>] [--mute-events] [--force]` (`--class` is an alias of `--seeder`).
+`app.commands` holds only explicitly registered commands; `Console(app=app, commands=app.commands)` merges `default_commands()`: `route:list [--json] [-v]` (`-v` lists middleware names; `--json` rows include `middleware_names`), `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve [--host=<host>] [--port=<port>]` (defaults: `SERVER_HOST`/`SERVER_PORT`), `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]` (standalone Reverb WebSocket server, defaults: `SERVER_HOST`, port `8080`, path `/ws`), `vendor:publish`, `event:list`, `queue:*`, `make:job`, `schedule:*`, `cache:clear`, `cache:prune`, `feature:purge [names...]`, `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`, `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`, the `make:*` generators below, and (when the DB extra / `sqlalchemy` is installed) `migrate`, `migrate:fresh`, `migrate:status`, `schema:dump`, `db:seed [--seeder=<name>] [--mute-events] [--force]` (`--class` is an alias of `--seeder`).
 
 ### Generators (`make:*`)
 

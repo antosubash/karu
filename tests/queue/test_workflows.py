@@ -1,0 +1,457 @@
+"""Tests for karu.workflow: durable replay, timers, signals, children, fakes, CLI."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import karu
+from karu import App, Options
+from karu._internal.errors import StartupError
+from karu.config.env import read_testing_env
+from karu.queue import MemoryDriver, Worker
+from karu.testing import TestClient
+from karu.testing.contracts import contract_workflow_store
+from karu.workflow import (
+    DatabaseWorkflowStore,
+    MemoryWorkflowStore,
+    Workflow,
+    WorkflowCancelledError,
+    WorkflowContext,
+    WorkflowError,
+    WorkflowTimeoutError,
+    workflows_migration,
+)
+
+
+async def _make_workflow_app(
+    tmp_path: Path,
+    store_kind: str,
+    workflows: tuple[type[Any], ...],
+    *,
+    register_hook: Any = None,
+) -> tuple[App, MemoryDriver]:
+    db_path = tmp_path / f"wf_{store_kind}.db"
+    env = read_testing_env(
+        {
+            "DB_URL": f"sqlite+aiosqlite:///{db_path}",
+            "QUEUE_DRIVER": "memory",
+        }
+    )
+    mem_driver = MemoryDriver()
+    if store_kind == "database":
+        base_app = App(
+            Options(
+                env=env,
+                migrations=(workflows_migration(),),
+                workflows=workflows,
+                queue_connections={"memory": mem_driver},
+                register=register_hook,
+            )
+        )
+        await base_app.migrator().run()
+        # Bind DatabaseWorkflowStore backed by the migrated DB and app clock
+        from karu._boot_runtime import AppClockProxy
+        from karu.workflow import WorkflowManager
+
+        db_store = DatabaseWorkflowStore(base_app.db, clock=AppClockProxy(base_app))
+        base_app.swap_workflows(
+            WorkflowManager(
+                store=db_store,
+                workflows=base_app.workflows.registered_workflows(),
+                queue_resolver=lambda: base_app.queue,
+                clock=AppClockProxy(base_app),
+                app=base_app,
+            )
+        )
+        return base_app, mem_driver
+
+    app = App(
+        Options(
+            env=env,
+            workflows=workflows,
+            queue_connections={"memory": mem_driver},
+            register=register_hook,
+        )
+    )
+    return app, mem_driver
+
+
+async def _drain_worker(app: App, *, queues: tuple[str, ...] = ("default",)) -> int:
+    worker = Worker(app.queue, queues=queues, stop_when_empty=True, log_jobs=False)
+    return await worker.run()
+
+
+async def test_workflow_store_contract_memory() -> None:
+    await contract_workflow_store(MemoryWorkflowStore())
+
+
+async def test_workflow_store_contract_database_sqlite(tmp_path: Path) -> None:
+    db_path = tmp_path / "wf_contract.db"
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": f"sqlite+aiosqlite:///{db_path}"}),
+            migrations=(workflows_migration(),),
+        )
+    )
+    try:
+        await app.migrator().run()
+        await contract_workflow_store(DatabaseWorkflowStore(app.db))
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("store_kind", ["memory", "database"])
+async def test_workflow_deterministic_replay_after_crash(tmp_path: Path, store_kind: str) -> None:
+    charge_calls = 0
+    ship_attempts = 0
+    seen_timestamps: list[str] = []
+    seen_uuids: list[str] = []
+
+    class OrderWorkflow(Workflow):
+        name = "orders.fulfill"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            nonlocal charge_calls, ship_attempts
+            started_at = await ctx.now()
+            trace_id = await ctx.uuid()
+            seen_timestamps.append(started_at.isoformat())
+            seen_uuids.append(trace_id)
+
+            async def _charge() -> dict[str, Any]:
+                nonlocal charge_calls
+                charge_calls += 1
+                return {"charged": payload["amount"], "tx": f"tx-{charge_calls}"}
+
+            receipt = await ctx.step("charge", _charge)
+
+            async def _ship() -> dict[str, Any]:
+                nonlocal ship_attempts
+                ship_attempts += 1
+                if ship_attempts == 1:
+                    raise RuntimeError("carrier outage")
+                return {"tracking": "TRK-999"}
+
+            shipment = await ctx.step("ship", _ship)
+            return {
+                "tx": receipt["tx"],
+                "tracking": shipment["tracking"],
+                "trace_id": trace_id,
+                "started_at": started_at.isoformat(),
+            }
+
+    app, mem_drv = await _make_workflow_app(tmp_path, store_kind, (OrderWorkflow,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                run_id = await karu.workflow.start(OrderWorkflow, {"amount": 99})
+                await _drain_worker(app)
+
+                failed = await karu.workflow.status(run_id)
+                assert failed.status == "failed"
+                assert "carrier outage" in (failed.error or "")
+                assert charge_calls == 1
+                assert ship_attempts == 1
+
+                # Advance clock to prove ctx.now() replays original timestamp, not new clock
+                client.travel(timedelta(hours=2))
+
+                await karu.workflow.retry(run_id)
+                await _drain_worker(app)
+
+                done = await karu.workflow.status(run_id)
+                assert done.status == "completed"
+                assert charge_calls == 1  # side effect was NOT re-executed
+                assert ship_attempts == 2
+                assert len(seen_timestamps) == 2
+                assert seen_timestamps[0] == seen_timestamps[1]
+                assert len(seen_uuids) == 2
+                assert seen_uuids[0] == seen_uuids[1]
+                assert done.result == {
+                    "tx": "tx-1",
+                    "tracking": "TRK-999",
+                    "trace_id": seen_uuids[0],
+                    "started_at": seen_timestamps[0],
+                }
+                events = await karu.workflow.history(run_id)
+                assert [(e.kind, e.key) for e in events] == [
+                    ("now", "now:1"),
+                    ("uuid", "uuid:1"),
+                    ("step", "charge"),
+                    ("step", "ship"),
+                ]
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("store_kind", ["memory", "database"])
+async def test_workflow_sleep_suspends_and_resumes_after_clock_travel(
+    tmp_path: Path, store_kind: str
+) -> None:
+    before_calls = 0
+    after_calls = 0
+
+    class ReminderWorkflow(Workflow):
+        name = "reminders.send"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            nonlocal before_calls, after_calls
+
+            def _before() -> str:
+                nonlocal before_calls
+                before_calls += 1
+                return f"queued:{payload['user']}"
+
+            tag = await ctx.step("before", _before)
+            await ctx.sleep(timedelta(minutes=10))
+
+            def _after() -> str:
+                nonlocal after_calls
+                after_calls += 1
+                return f"sent:{tag}"
+
+            return await ctx.step("after", _after)
+
+    app, mem_drv = await _make_workflow_app(tmp_path, store_kind, (ReminderWorkflow,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                run_id = await karu.workflow.start(ReminderWorkflow, {"user": "ana"})
+                await _drain_worker(app)
+
+                waiting = await karu.workflow.status(run_id)
+                assert waiting.status == "waiting"
+                assert waiting.wake_at is not None
+                assert before_calls == 1
+                assert after_calls == 0
+
+                client.travel(timedelta(minutes=5))
+                await _drain_worker(app)
+                still_waiting = await karu.workflow.status(run_id)
+                assert still_waiting.status == "waiting"
+                assert after_calls == 0
+
+                client.travel(timedelta(minutes=6))
+                await _drain_worker(app)
+                completed = await karu.workflow.status(run_id)
+                assert completed.status == "completed"
+                assert completed.result == "sent:queued:ana"
+                assert before_calls == 1
+                assert after_calls == 1
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("store_kind", ["memory", "database"])
+async def test_workflow_wait_for_signal_and_timeout(tmp_path: Path, store_kind: str) -> None:
+    class ApprovalWorkflow(Workflow):
+        name = "approvals.review"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            try:
+                decision = await ctx.wait_for_signal("decision", timeout=timedelta(minutes=5))
+            except WorkflowTimeoutError:
+                return {"doc": payload["doc"], "outcome": "timed_out"}
+            return {"doc": payload["doc"], "outcome": decision["status"]}
+
+    app, mem_drv = await _make_workflow_app(tmp_path, store_kind, (ApprovalWorkflow,))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                # 1. Signal received before timeout
+                rid_ok = await karu.workflow.start(ApprovalWorkflow, {"doc": "d1"})
+                await _drain_worker(app)
+                waiting = await karu.workflow.status(rid_ok)
+                assert waiting.status == "waiting"
+                assert waiting.waiting_signal == "decision"
+
+                await karu.workflow.signal(rid_ok, "decision", {"status": "approved"})
+                await _drain_worker(app)
+                done_ok = await karu.workflow.status(rid_ok)
+                assert done_ok.status == "completed"
+                assert done_ok.result == {"doc": "d1", "outcome": "approved"}
+
+                # 2. Signal times out after clock travel
+                rid_to = await karu.workflow.start(ApprovalWorkflow, {"doc": "d2"})
+                await _drain_worker(app)
+                assert (await karu.workflow.status(rid_to)).status == "waiting"
+
+                client.travel(timedelta(minutes=6))
+                await _drain_worker(app)
+                done_to = await karu.workflow.status(rid_to)
+                assert done_to.status == "completed"
+                assert done_to.result == {"doc": "d2", "outcome": "timed_out"}
+    finally:
+        await app.close()
+
+
+@pytest.mark.parametrize("store_kind", ["memory", "database"])
+async def test_workflow_child_and_parent_wakeup(tmp_path: Path, store_kind: str) -> None:
+    class DoubleWorkflow(Workflow):
+        name = "math.double"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            if payload.get("fail"):
+                raise ValueError("child boom")
+            return await ctx.step("calc", lambda: int(payload["n"]) * 2)
+
+    class ParentWorkflow(Workflow):
+        name = "math.parent"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            doubled = await ctx.child(
+                DoubleWorkflow, {"n": payload["n"], "fail": payload.get("fail", False)}
+            )
+            return {"answer": doubled + 1}
+
+    app, mem_drv = await _make_workflow_app(tmp_path, store_kind, (DoubleWorkflow, ParentWorkflow))
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                parent_id = await karu.workflow.start(ParentWorkflow, {"n": 21})
+                await _drain_worker(app)
+                parent_run = await karu.workflow.status(parent_id)
+                assert parent_run.status == "completed"
+                assert parent_run.result == {"answer": 43}
+
+                # Child failure wakes parent and fails parent with WorkflowError
+                bad_parent_id = await karu.workflow.start(ParentWorkflow, {"n": 5, "fail": True})
+                await _drain_worker(app)
+                bad_parent = await karu.workflow.status(bad_parent_id)
+                assert bad_parent.status == "failed"
+                assert "child boom" in (bad_parent.error or "")
+    finally:
+        await app.close()
+
+
+async def test_workflow_registrar_cancel_fake_and_cli_commands(tmp_path: Path) -> None:
+    class WaitWorkflow(Workflow):
+        name = "ops.wait"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            _ = payload
+            val = await ctx.wait_for_signal("go")
+            return {"got": val}
+
+    class OtherWorkflow(Workflow):
+        name = "ops.other"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            return payload
+
+    # Duplicate workflow names fail fast at boot
+    class DupWait(Workflow):
+        name = "ops.wait"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            return payload
+
+    with pytest.raises(StartupError, match="Duplicate workflow name"):
+        App(Options(env=read_testing_env(), workflows=(WaitWorkflow, DupWait)))
+
+    app, mem_drv = await _make_workflow_app(
+        tmp_path,
+        "memory",
+        (),
+        register_hook=lambda r: r.workflow(WaitWorkflow, OtherWorkflow),
+    )
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+
+            # WorkflowFake assertions
+            with client.fake_workflows() as wf_fake:
+                async with client.scope():
+                    fake_id = await karu.workflow.start(WaitWorkflow, {"k": "v"})
+                    await karu.workflow.signal(fake_id, "go", {"ok": True})
+                    await karu.workflow.cancel(fake_id)
+
+                wf_fake.assert_count(1)
+                wf_fake.assert_started(WaitWorkflow, predicate=lambda p: p["k"] == "v", times=1)
+                wf_fake.assert_not_started(OtherWorkflow)
+                wf_fake.assert_signaled(fake_id, "go", predicate=lambda p: p["ok"] is True)
+                wf_fake.assert_cancelled(fake_id)
+
+            # Real run + CLI commands: list, inspect, cancel, retry
+            async with client.scope():
+                run_id = await karu.workflow.start(WaitWorkflow, {"job": 1})
+                await _drain_worker(app)
+
+            cmd = client.command()
+            res_list = await cmd.run("workflow:list", "--status=waiting", "--limit=10")
+            assert res_list.exit_code == 0, res_list.output
+            assert run_id in res_list.output
+            assert "ops.wait" in res_list.output
+
+            res_inspect = await cmd.run("workflow:inspect", run_id)
+            assert res_inspect.exit_code == 0, res_inspect.output
+            assert run_id in res_inspect.output
+            assert "waiting" in res_inspect.output
+
+            res_cancel = await cmd.run("workflow:cancel", run_id)
+            assert res_cancel.exit_code == 0, res_cancel.output
+            assert "cancelled" in res_cancel.output
+
+            res_retry = await cmd.run("workflow:retry", run_id)
+            assert res_retry.exit_code == 0, res_retry.output
+            assert "re-queued" in res_retry.output
+
+            # Error path for missing run
+            res_missing = await cmd.run("workflow:inspect", "does-not-exist")
+            assert res_missing.exit_code == 1
+    finally:
+        await app.close()
+
+
+async def test_workflow_cancel_wakes_waiting_parent() -> None:
+    class SlowChild(Workflow):
+        name = "child.slow"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            return await ctx.wait_for_signal("never")
+
+    class WaitParent(Workflow):
+        name = "parent.wait"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            try:
+                await ctx.child(SlowChild)
+            except WorkflowCancelledError:
+                return "child_cancelled"
+            except WorkflowError:
+                return "child_failed"
+            return "ok"
+
+    mem_drv = MemoryDriver()
+    app = App(
+        Options(
+            env=read_testing_env({"QUEUE_DRIVER": "memory"}),
+            workflows=(SlowChild, WaitParent),
+            queue_connections={"memory": mem_drv},
+        )
+    )
+    try:
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                parent_id = await karu.workflow.start(WaitParent)
+                await _drain_worker(app)
+                assert (await karu.workflow.status(parent_id)).status == "waiting"
+
+                runs = await karu.workflow.list_runs()
+                child_run = next(r for r in runs if r.parent_run_id == parent_id)
+                await karu.workflow.cancel(child_run.id)
+                await _drain_worker(app)
+
+                parent_done = await karu.workflow.status(parent_id)
+                assert parent_done.status == "completed"
+                assert parent_done.result == "child_cancelled"
+    finally:
+        await app.close()

@@ -36,6 +36,7 @@ from karu.testing.contracts.slack import contract_slack_driver
 from karu.testing.contracts.sms import contract_sms_driver
 from karu.testing.contracts.storage import contract_disk_operations
 from karu.testing.contracts.two_node import contract_cross_node_shared_state
+from karu.testing.contracts.workflow import contract_workflow_store
 
 __all__ = [
     "contract_atomic_window_counter",
@@ -67,4 +68,5 @@ __all__ = [
     "contract_sms_driver",
     "contract_transactions_and_savepoints",
     "contract_users_provider",
+    "contract_workflow_store",
 ]

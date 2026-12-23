@@ -25,6 +25,7 @@ __all__ = [
     "Phase5AppMixin",
     "build_queue_manager",
     "build_schedule",
+    "build_workflows",
     "init_phase5_state",
     "shutdown_phase5",
     "start_phase5",
@@ -86,13 +87,18 @@ def init_phase5_state(
     sched_hooks = list(registrar.schedule_hooks)
     if app.options.schedule is not None:
         sched_hooks.append(app.options.schedule)
+    workflow_classes: list[type[Any]] = list(registrar.workflow_items)
+    if app.options.workflows:
+        workflow_classes.extend(app.options.workflows)
     app._jobs = jobs
     app._ticks = ticks
     app._schedule_hooks = tuple(sched_hooks)
     app._queue_connections = dict(queue_connections)
+    app._workflow_classes = tuple(workflow_classes)
     app._queue = None
     app._schedule = None
     app._tick_runner = None
+    app._workflows = None
     wire_queued_events(app)
 
 
@@ -103,6 +109,7 @@ def build_queue_manager(app: Any) -> Any:
     from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
     from karu.queue.job import JobRegistry
     from karu.queue.manager import QueueManager
+    from karu.workflow.manager import RunWorkflowJob
 
     driver_name = str(app.config.queue.driver).strip().lower()
     retry_after = float(app.config.queue.retry_after)
@@ -113,6 +120,7 @@ def build_queue_manager(app: Any) -> Any:
         registry.register(item)
     registry.register(QueuedEventJob)
     registry.register(BroadcastJob)
+    registry.register(RunWorkflowJob)
 
     from karu.queue.connections import resolve_queue_connections
 
@@ -191,6 +199,20 @@ def build_schedule(app: Any) -> Any:
     return sched
 
 
+def build_workflows(app: Any) -> Any:
+    """Create the per-App WorkflowManager lazily from Options and registered workflows."""
+    from karu._boot_runtime import AppClockProxy
+    from karu.workflow.manager import WorkflowManager
+
+    return WorkflowManager(
+        store=app.options.workflow_store,
+        workflows=app._workflow_classes,
+        queue_resolver=lambda: app.queue,
+        clock=AppClockProxy(app),
+        app=app,
+    )
+
+
 def start_phase5(app: Any, process: str | None = None) -> None:
     """Start the per-App TickRunner for the ticks placed in ``process`` (all when ``None``)."""
     ticks = tuple(t for t in app._ticks if t.runs_in(process))
@@ -214,6 +236,8 @@ async def shutdown_phase5(app: Any) -> None:
             _logger.exception("Error stopping TickRunner during shutdown.")
     with contextlib.suppress(Exception):
         app._queue = None
+    with contextlib.suppress(Exception):
+        app._workflows = None
 
 
 class Phase5AppMixin:
@@ -222,6 +246,7 @@ class Phase5AppMixin:
     _queue: Any
     _schedule: Any
     _tick_runner: Any
+    _workflows: Any
 
     @property
     def queue(self) -> Any:
@@ -234,6 +259,18 @@ class Phase5AppMixin:
         if self._schedule is None:
             self._schedule = build_schedule(self)
         return self._schedule
+
+    @property
+    def workflows(self) -> Any:
+        if self._workflows is None:
+            self._workflows = build_workflows(self)
+        return self._workflows
+
+    def swap_workflows(self, manager: Any) -> Any:
+        """Replace this App's WorkflowManager and return the previous one."""
+        previous = self.workflows
+        self._workflows = manager
+        return previous
 
     @property
     def ticks(self) -> tuple[Any, ...]:

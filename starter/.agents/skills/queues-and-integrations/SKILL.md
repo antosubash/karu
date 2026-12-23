@@ -39,10 +39,11 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
-- Drivers: `SyncDriver` (default), `MemoryDriver`, `DatabaseDriver` (`create_queue_tables`, `DatabaseBatchStore`), `RedisDriver` (requires `karu[redis]`), `DiscardDriver`. (`sqs` is deferred to `v0.2.0+`.)
+- Drivers: `SyncDriver` (default), `MemoryDriver`, `DatabaseDriver` (`create_queue_tables`, `DatabaseBatchStore`), `RedisDriver` (requires `karu[redis]`), `SQSDriver` (AWS SQS JSON 1.0 + SigV4 over `karu.httpclient`, zero `boto3`), `DiscardDriver`.
 - `QueueManager` (`app.queue`): `dispatch`, `dispatch_sync`, `bulk`, `chain` / `dispatch_chain`, `batch` / `dispatch_batch` (`then_fn`, `catch_fn`, `finally_fn`; batch/chain callbacks must be functions listed in `Options.jobs` / `app.queue.register_callback(fn)` or instances of registered jobs, so any worker process can run them; each callback is claimed by one worker, at-most-once if that worker is killed mid-callback), unique jobs (`DEFAULT_UNIQUE_FOR_SECONDS`; `unique=True` with shared queue drivers requires a shared cache store), and middleware (`WithoutOverlapping`, `RateLimited`).
 - `@job(...)` arguments always win over (inherited) class attributes. Job middleware can also be a `def middleware(self) -> list` method (runs after decorator middleware). `unique_id()` sets the unique key. Releases (`RateLimited`, `WithoutOverlapping`) do not use up `tries`. Look up a batch with `await app.queue.batches.find(batch_id)`. React to failures with a `JobFailed` listener.
 - Worker: `Worker` (`run()`, `stop()`, `stop_event`) or CLI `queue:work [--queue=high,default] [--quiet]` (logs `queue.job.processing`/`processed` with `duration_ms` at info), `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`.
+- **Durable workflows (`app.workflows` / `karu.workflow`):** Deterministic replayable workflows (`Workflow`, `WorkflowContext` with `step`, `sleep`, `wait_for_signal`, `child`, `now`, `uuid`) registered via `Options(workflows=..., workflow_store=...)` or `Registrar.workflow(...)`, backed by `MemoryWorkflowStore` or `DatabaseWorkflowStore` (`workflows_migration()`), driven by `karu.queue` workers, with CLI `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`.
 
 ## Scheduler (`karu.schedule`)
 

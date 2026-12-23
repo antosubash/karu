@@ -272,6 +272,12 @@ def default_commands() -> tuple[Command, ...]:
         SearchStatusCommand,
     )
     from karu.view.commands import VendorPublishCommand
+    from karu.workflow.commands import (
+        WorkflowCancelCommand,
+        WorkflowInspectCommand,
+        WorkflowListCommand,
+        WorkflowRetryCommand,
+    )
 
     cmds: list[Command] = [
         *standalone_commands(),
@@ -297,6 +303,10 @@ def default_commands() -> tuple[Command, ...]:
         SearchImportCommand(),
         SearchFlushCommand(),
         SearchStatusCommand(),
+        WorkflowListCommand(),
+        WorkflowInspectCommand(),
+        WorkflowCancelCommand(),
+        WorkflowRetryCommand(),
         *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:

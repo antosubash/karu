@@ -20,8 +20,8 @@ Baseline audit of the Karu repository updated for `v0.1.0`.
 | Data & ORM | `db` (`sqlite`, `postgres`, replicas, sticky writes), `schema`, `migrate`, `model` (10 relation types), `pagination`, `factory`, `seed` | Shipped |
 | Security & State | `validation` (Pydantic v2, Precognition), `session` (5 stores, CSRF), `cache` (6 stores, `flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, `auth.social`) | Shipped |
 | Frontend & CLI | `view`, `vite`, `head`, `inertia` v3 (+ SSR), `scaffold` (`karu new`, `make:*`), `console`, `cli` | Shipped |
-| Async & I/O | `event`, `task`/`Tick`, `queue` (5 drivers, unique jobs, chains/batches, `Worker`), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (6 transports including `SESTransport`), `feature` (scoped feature flags), `sms` (`Memory`/`Log`/`Twilio`/`Vonage`), `slack` (`Memory`/`Log`/`Webhook`/`Api`, `VerifySlackSignature`), `notification` (`mail`/`database`/`broadcast`/`sms`/`slack`, `ShouldQueue`), `search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) | Shipped |
-| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 12 fakes, 21 contract modules), `docs` (10 guides) | Shipped |
+| Async & I/O | `event`, `task`/`Tick`, `queue` (6 drivers including `SQSDriver`, unique jobs, chains/batches, `Worker`), `workflow` (durable replayable workflows, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, `workflow:*` CLI), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (6 transports including `SESTransport`), `feature` (scoped feature flags), `sms` (`Memory`/`Log`/`Twilio`/`Vonage`), `slack` (`Memory`/`Log`/`Webhook`/`Api`, `VerifySlackSignature`), `notification` (`mail`/`database`/`broadcast`/`sms`/`slack`, `ShouldQueue`), `search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) | Shipped |
+| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 13 fakes, 22 contract modules), `docs` (10 guides) | Shipped |
 
 ---
 
@@ -66,9 +66,12 @@ Missing driver contract suites:
 
 ---
 
-## 5. Intentional `v0.2.0+` Deferred Packages
+## 5. `v0.2.0` Packages — All Shipped
 
-Per `docs/implementation-plan.md` and `README.md`:
+All planned `v0.2.0` packages from `docs/implementation-plan.md` are now implemented:
 
-- `sqs` queue driver and durable `workflow` engine (Phase 5b)
-- Shipped since `v0.1.0`: `karu.feature`, `karu.notification`, `karu.sms`, `karu.slack`, `SESTransport`, `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`) + `Query.where_full_text` / `Query.order_by_vector_distance`, and `karu.inertia.live()` / `broadcast_live()` + `useLiveProps`
+- [x] `karu.feature` (scoped feature flags, `MemoryFeatureStore`/`DatabaseFeatureStore`, `feature:purge`)
+- [x] `karu.sms`, `karu.slack`, `karu.notification` (`mail`/`database`/`broadcast`/`sms`/`slack`, `ShouldQueue`), and `SESTransport`
+- [x] `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) + `Query.where_full_text` / `Query.order_by_vector_distance`
+- [x] `karu.inertia.live()` / `broadcast_live()` + `useLiveProps`
+- [x] `SQSDriver` (`karu.queue.SQSDriver`, AWS SQS JSON 1.0 + SigV4 over `karu.httpclient`) and durable `karu.workflow` (`Workflow`, `WorkflowContext`, `WorkflowManager`, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, `workflow:*` CLI, `WorkflowFake`, `contract_workflow_store`)

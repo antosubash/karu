@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from karu.sms.types import SmsDriver
     from karu.tracing.otel import OTelConfig
     from karu.view.engine import ViewEngine
+    from karu.workflow.store import WorkflowStore
 
 type RouteHook = Callable[[Router, Config], Any] | Callable[[Router], Any]
 type ConfigureHook = Callable[[Config, Env], Config | None]
@@ -129,3 +130,5 @@ class Options:
     notification_channels: Mapping[str, NotificationChannel] = field(default_factory=dict)
     search_engine: SearchEngine | None = None
     searchable_models: Sequence[type[Any]] | None = None
+    workflows: Sequence[type[Any]] | None = None
+    workflow_store: WorkflowStore | None = None

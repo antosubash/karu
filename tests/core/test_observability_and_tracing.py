@@ -726,11 +726,15 @@ async def test_otel_span_error_status_no_duplicate_exc_and_single_flush() -> Non
         assert statuses == []
 
         assert (await client.get("/boom500")).status_code == 500
-        assert statuses == [("ERROR", "exact failure reason")]
+        assert [(getattr(code, "name", code), desc) for code, desc in statuses] == [
+            ("ERROR", "exact failure reason")
+        ]
 
         statuses.clear()
         assert (await client.get("/fail500")).status_code == 500
-        assert statuses == [("ERROR", "HTTP 500")]
+        assert [(getattr(code, "name", code), desc) for code, desc in statuses] == [
+            ("ERROR", "HTTP 500")
+        ]
     assert flushes == 1
 
 

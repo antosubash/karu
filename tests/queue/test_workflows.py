@@ -103,6 +103,92 @@ async def test_workflow_store_contract_database_sqlite(tmp_path: Path) -> None:
         await app.close()
 
 
+@pytest.mark.integration
+async def test_workflow_store_contract_database_postgres(pg_schema_url: str) -> None:
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": pg_schema_url}),
+            migrations=(workflows_migration(),),
+        )
+    )
+    try:
+        await app.migrator().run()
+        await contract_workflow_store(DatabaseWorkflowStore(app.db))
+    finally:
+        await app.close()
+
+
+@pytest.mark.integration
+async def test_workflow_replay_signal_and_cancel_postgres(pg_schema_url: str) -> None:
+    step_calls = 0
+
+    class ApprovalOrderWorkflow(Workflow):
+        name = "pg.approval_order"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            nonlocal step_calls
+
+            def _reserve() -> str:
+                nonlocal step_calls
+                step_calls += 1
+                return f"res-{payload['order_id']}-{step_calls}"
+
+            reservation = await ctx.step("reserve", _reserve)
+            decision = await ctx.wait_for_signal("decision")
+            return {"reservation": reservation, "decision": decision}
+
+    mem_drv = MemoryDriver()
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": pg_schema_url, "QUEUE_DRIVER": "memory"}),
+            migrations=(workflows_migration(),),
+            workflows=(ApprovalOrderWorkflow,),
+            queue_connections={"memory": mem_drv},
+        )
+    )
+    try:
+        await app.migrator().run()
+        from karu._boot_runtime import AppClockProxy
+        from karu.workflow import WorkflowManager
+
+        db_store = DatabaseWorkflowStore(app.db, clock=AppClockProxy(app))
+        app.swap_workflows(
+            WorkflowManager(
+                store=db_store,
+                workflows=app.workflows.registered_workflows(),
+                queue_resolver=lambda: app.queue,
+                clock=AppClockProxy(app),
+            )
+        )
+        async with TestClient(app) as client:
+            mem_drv._clock = app.clock
+            async with client.scope():
+                # 1. Replay + signal path on Postgres (ON CONFLICT DO NOTHING & UPDATE RETURNING)
+                run_id = await karu.workflow.start(ApprovalOrderWorkflow, {"order_id": 7})
+                await _drain_worker(app)
+                waiting = await karu.workflow.status(run_id)
+                assert waiting.status == "waiting"
+                assert waiting.waiting_signal == "decision"
+                assert step_calls == 1
+
+                await karu.workflow.signal(run_id, "decision", {"approved": True})
+                await _drain_worker(app)
+                done = await karu.workflow.status(run_id)
+                assert done.status == "completed"
+                assert step_calls == 1  # replayed from Postgres event log
+                assert done.result == {"reservation": "res-7-1", "decision": {"approved": True}}
+
+                # 2. Cancel path on Postgres
+                cancel_id = await karu.workflow.start(ApprovalOrderWorkflow, {"order_id": 8})
+                await _drain_worker(app)
+                assert (await karu.workflow.status(cancel_id)).status == "waiting"
+                await karu.workflow.cancel(cancel_id)
+                cancelled = await karu.workflow.status(cancel_id)
+                assert cancelled.status == "cancelled"
+    finally:
+        await app.close()
+
+
 @pytest.mark.parametrize("store_kind", ["memory", "database"])
 async def test_workflow_deterministic_replay_after_crash(tmp_path: Path, store_kind: str) -> None:
     charge_calls = 0

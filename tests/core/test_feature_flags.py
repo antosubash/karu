@@ -78,6 +78,23 @@ async def test_database_feature_store_contract(tmp_path: Path) -> None:
         await app.close()
 
 
+@pytest.mark.integration
+async def test_database_feature_store_contract_postgres(pg_schema_url: str) -> None:
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": pg_schema_url}),
+            migrations=(features_migration(),),
+        )
+    )
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            store = DatabaseFeatureStore(app.db)
+            await contract_feature_store(store)
+    finally:
+        await app.close()
+
+
 async def test_database_feature_store_missing_table_hint(tmp_path: Path) -> None:
     from karu.db.errors import DBError
 

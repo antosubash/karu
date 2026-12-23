@@ -87,8 +87,10 @@ def _make_app(
     )
 
 
-def test_no_live_export_and_config_from_env() -> None:
-    assert not hasattr(inertia_mod, "live")
+def test_live_export_and_config_from_env() -> None:
+    assert hasattr(inertia_mod, "live")
+    assert hasattr(inertia_mod, "broadcast_live")
+    assert hasattr(inertia_mod, "LiveProp")
     env = Env(
         {
             "VIEWS_PATH": "templates",

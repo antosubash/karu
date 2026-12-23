@@ -180,6 +180,35 @@ class AssertableInertia:
             raise AssertionError(f"Expected prop {key!r} in mergeProps/deepMergeProps: {merged!r}.")
         return self
 
+    def has_live(
+        self,
+        key: str,
+        *,
+        channel: str | None = None,
+        event: str | None = None,
+    ) -> Self:
+        live = self._page.get("liveProps")
+        if not isinstance(live, Mapping) or key not in live:
+            raise AssertionError(f"Expected live prop {key!r} in liveProps; got {live!r}.")
+        entry = live[key]
+        if not isinstance(entry, Mapping):
+            raise AssertionError(f"Expected mapping for liveProps[{key!r}]; got {entry!r}.")
+        if channel is not None:
+            channels = entry.get("channels", ())
+            if (
+                isinstance(channels, (str, bytes, bytearray))
+                or not isinstance(channels, Sequence)
+                or channel not in channels
+            ):
+                raise AssertionError(
+                    f"Expected live prop {key!r} on channel {channel!r}; got {channels!r}."
+                )
+        if event is not None and entry.get("event") != event:
+            raise AssertionError(
+                f"Expected live prop {key!r} event {event!r}; got {entry.get('event')!r}."
+            )
+        return self
+
     def encrypted_history(self, flag: bool = True) -> Self:
         actual = bool(self._page.get("encryptHistory", False))
         if actual != flag:

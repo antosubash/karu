@@ -21,7 +21,7 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 - **Lean handlers:** Keep handlers as thin `async def handler(r: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
 - **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`.
 - **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers. Gate feature-flagged routes with `karu.feature.RequireFeature(*features, scope=..., status=404)`.
-- **No optional imports at core import time:** Optional extras (`sqlite`, `postgres`, `redis`, `storage`, `mail`, `schedule`, `bcrypt`, `testing`) are imported lazily.
+- **No optional imports at core import time:** Optional extras (`db`, `sqlite`, `postgres`, `redis`, `storage`, `mail`, `schedule`, `bcrypt`, `otel`, `testing`) are imported lazily.
 
 ## Starter Layout
 

@@ -114,7 +114,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - Test-fake swap methods: `app.swap_features(manager)`, `app.swap_sms(manager)`, `app.swap_slack(manager)`, `app.swap_notifications(manager)`, `app.swap_search(manager)`, `app.swap_workflows(manager)`.
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
-- Runtime observability attributes: `app.metrics` (`MetricsRegistry`), `app.tracer` (`TelemetryTracer`).
+- Runtime observability attributes: `app.metrics` (`MetricsRegistry | None`, set when `Options(metrics=MetricsConfig(...))` is enabled), `app.tracer` (`TelemetryTracer`).
 - Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.sms`, `app.slack`, `app.notifications`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
@@ -176,7 +176,7 @@ Per-`App` `structlog` wrapper with copy-on-write scope attributes and automatic 
 Both observability subsystems are strictly per-`App` with zero global state:
 
 - **Prometheus `/metrics` (`karu.metrics`):** Opt in with `Options(metrics=MetricsConfig(path="/metrics", auth_token=...))`. Automatically tracks `karu_http_requests_total`, `karu_http_request_duration_seconds`, `karu_http_requests_in_flight`, DB pool gauges, and queue dispatch/process/failure/depth counters. Access `app.metrics` (`MetricsRegistry`) to register custom counters, gauges, and histograms.
-- **Tracing (`karu.tracing`):** Pass `Options(tracer=OTelConfig(service_name="billing", otlp_endpoint="http://127.0.0.1:4318/v1/traces"))` (requires `karu[otel]`), or set `TRACING_ENABLED=true`, `TRACING_SERVICE_NAME`, and `TRACING_ENDPOINT` in `.env` for automatic `OTelTracer` setup when `Options.tracer` is omitted. In tests, pass `Options(tracer=RecordingTracer())`. Use `async with karu.tracing.start("op", key="val"):` for custom spans; HTTP, DB, `httpclient`, and queue spans are created automatically. `Kernel` extracts incoming W3C `traceparent` headers onto `UnitScope` unless `TRACING_IGNORE_INCOMING_HEADERS=true`, and `karu.httpclient` propagates `traceparent` on outbound requests.
+- **Tracing (`karu.tracing`):** Pass `Options(tracer=OTelConfig(service_name="billing", otlp_endpoint="http://127.0.0.1:4318/v1/traces"))` (requires `karu[otel]`), or set `TRACING_ENABLED=true`, `TRACING_SERVICE_NAME`, and `TRACING_ENDPOINT` in `.env` for automatic `OTelTracer` setup when `Options.tracer` is omitted. In tests, pass `Options(tracer=RecordingTracer())`. Use `async with karu.tracing.start("op", key="val"):` for custom spans; HTTP, DB, `httpclient`, queue, and workflow spans are created automatically. `Kernel` extracts incoming W3C `traceparent` headers onto `UnitScope` unless `TRACING_IGNORE_INCOMING_HEADERS=true`, and `karu.httpclient` propagates `traceparent` on outbound requests.
 
 ## Encryption (`karu.crypt`)
 

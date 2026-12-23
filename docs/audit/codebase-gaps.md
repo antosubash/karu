@@ -4,10 +4,10 @@ Baseline audit of the Karu repository updated for `v0.2.0`.
 
 ## 1. Current Inventory
 
-- **`packages/karu/src/karu/`:** 412 `.py` files, 57,749 LOC (+ 19 frontend/skill template files in `_starter_template/`, 10 bundled `.md` guides in `docs/`, `py.typed`)
+- **`packages/karu/src/karu/`:** 492 `.py` files, 72,637 LOC (+ 43 template files in `_starter_template/`, 10 bundled `.md` guides in `docs/`, `py.typed`)
 - **`starter/`:** 17 `.py` files, 487 LOC
-- **`tests/`:** 110 `test_*.py` files (+ `conftest.py`), 939 test functions, 36,191 LOC
-- **File size limit:** Raised to **600 LOC** (`MAX_FILE_LINES = 600` in `tests/test_maintainability_invariants.py`, `AGENTS.md`).
+- **`tests/`:** 139 `test_*.py` files (+ `conftest.py`), 47,495 LOC
+- **File size limit:** Raised to **600 LOC** (`MAX_FILE_LINES = 600` in `tests/quality/test_maintainability_invariants.py`, `AGENTS.md`).
 
 ### Shipped Subsystems
 

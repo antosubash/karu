@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-__all__ = ["Authenticatable", "MustVerifyEmail", "authenticatable_type_error"]
+__all__ = ["Authenticatable", "MustVerifyEmail", "Users", "authenticatable_type_error"]
 
 _AUTHENTICATABLE_METHODS: tuple[str, ...] = (
     "auth_id",
@@ -57,3 +57,18 @@ class MustVerifyEmail(Protocol):
     def mark_email_as_verified(self) -> None:
         """Mark the user's email address as verified."""
         ...
+
+
+@runtime_checkable
+class Users[U](Protocol):
+    """Repository protocol abstracting user lookup and credential updates."""
+
+    async def find_by_id(self, user_id: int | str) -> U | None: ...
+
+    async def find_by_email(self, email: str) -> U | None: ...
+
+    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> U | None: ...
+
+    async def update_remember_token(self, user: U, raw_token: str | None) -> None: ...
+
+    async def update_password(self, user: U, hashed_password: str) -> None: ...

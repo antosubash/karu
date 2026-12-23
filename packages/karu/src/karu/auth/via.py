@@ -8,6 +8,11 @@ import logging
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from typing import Any, overload
 
+from karu._internal.auth_cookies import (
+    AUTH_PENDING_COOKIES_KEY,
+    apply_pending_auth_cookies,
+    queue_auth_cookie,
+)
 from karu._internal.errors import ScopeError, UnauthorizedError
 from karu._internal.scope import current_unit
 from karu.middleware.base import Next
@@ -18,7 +23,6 @@ type AuthResolver = Callable[[Request], Awaitable[Any] | Any]
 
 AUTH_USER_SCOPE_KEY = "karu_auth_user"
 AUTH_VIA_REMEMBER_SCOPE_KEY = "karu_auth_via_remember"
-AUTH_PENDING_COOKIES_KEY = "karu_auth_pending_cookies"
 _logger = logging.getLogger("karu.auth")
 
 __all__ = [
@@ -109,32 +113,6 @@ def set_current_user(u: Any | None, *, remember: bool | None = None) -> None:
         unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, False)
     elif remember is not None:
         unit.set_extra(AUTH_VIA_REMEMBER_SCOPE_KEY, remember)
-
-
-def queue_auth_cookie(cookie: Any) -> None:
-    """Queue an auth Set-Cookie on the active UnitScope for middleware to attach."""
-    unit = current_unit()
-    if unit is None:
-        return
-    existing = unit.get_extra(AUTH_PENDING_COOKIES_KEY)
-    cookies = list(existing) if isinstance(existing, list) else []
-    cookies.append(cookie)
-    unit.set_extra(AUTH_PENDING_COOKIES_KEY, cookies)
-
-
-def apply_pending_auth_cookies(resp: Response) -> Response:
-    """Drain and attach any queued auth cookies from the active UnitScope onto resp."""
-    unit = current_unit()
-    if unit is None:
-        return resp
-    pending = unit.get_extra(AUTH_PENDING_COOKIES_KEY)
-    if not isinstance(pending, list) or not pending:
-        return resp
-    unit.set_extra(AUTH_PENDING_COOKIES_KEY, [])
-    updated = resp
-    for cookie in pending:
-        updated = updated.with_cookie(cookie)
-    return updated
 
 
 @contextlib.contextmanager

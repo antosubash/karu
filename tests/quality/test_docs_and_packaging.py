@@ -88,6 +88,123 @@ def test_package_license_and_pypi_metadata() -> None:
         assert project["urls"][key].startswith("https://")
 
 
+_OPTIONAL_EXTRA_ROOTS: tuple[str, ...] = (
+    "sqlalchemy",
+    "alembic",
+    "psycopg",
+    "aiosqlite",
+    "aiomysql",
+    "redis",
+    "aiosmtplib",
+    "obstore",
+    "websockets",
+    "opentelemetry",
+    "faker",
+    "croniter",
+    "bcrypt",
+)
+
+
+def test_base_import_does_not_pull_optional_extras() -> None:
+    """Importing base karu packages and CLI must succeed without optional extras."""
+    import subprocess
+    import sys
+
+    script = (
+        "import sys, karu, karu.app, karu.auth, karu.auth.via, karu.console.builtin, "
+        "karu.middleware, karu.pagination, karu.session, karu.session.middleware, karu.web; "
+        "from karu.cli import main; "
+        f"loaded = sorted(m for m in {_OPTIONAL_EXTRA_ROOTS!r} if m in sys.modules); "
+        "assert not loaded, f'Optional extras eagerly imported: {loaded}'"
+    )
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_base_runtime_works_with_optional_extras_blocked() -> None:
+    """Base App, session/auth middleware, req.user(), and default_commands work without extras."""
+    import subprocess
+    import sys
+
+    script = f"""
+import asyncio, sys
+from importlib.abc import MetaPathFinder
+
+BLOCKED = frozenset({_OPTIONAL_EXTRA_ROOTS!r})
+
+class BlockOptionalExtras(MetaPathFinder):
+    def __init__(self, inner):
+        self._inner = inner
+
+    def find_spec(self, fullname, path, target=None):
+        if fullname.split(".", 1)[0] in BLOCKED:
+            return None
+        for finder in self._inner:
+            find_spec = getattr(finder, "find_spec", None)
+            if find_spec is not None:
+                spec = find_spec(fullname, path, target)
+                if spec is not None:
+                    return spec
+        return None
+
+sys.meta_path[:] = [BlockOptionalExtras(list(sys.meta_path))]
+
+import karu
+from karu.auth.via import via
+from karu.config.models import AppConfig, Config
+from karu.console.builtin import default_commands
+from karu.crypt import generate_key
+from karu.options import Options, Routes
+from karu.session import EncryptCookies, MemorySessionStore, StartSession, ValidateCSRFToken
+from karu.testing import TestClient
+from karu.web import Request, json as json_response
+
+async def main() -> None:
+    def web_routes(router):
+        async def whoami(req: Request):
+            return json_response({{"user": req.user()}})
+
+        router.get("/whoami", whoami)
+
+    def setup_mw(stacks):
+        stacks.web.append(
+            EncryptCookies(),
+            StartSession(MemorySessionStore()),
+            ValidateCSRFToken(),
+            via(lambda _req: {{"id": 1}}),
+        )
+
+    app = karu.App(
+        Options(
+            config=Config(
+                app=AppConfig(env="testing", debug=True, key=karu.SecretStr(generate_key())),
+            ),
+            routes=Routes(web=web_routes),
+            middleware=setup_mw,
+        )
+    )
+    assert len(default_commands()) > 0
+    async with TestClient(app) as client:
+        resp = await client.get("/whoami")
+        assert resp.status_code == 200, (resp.status_code, resp.text)
+        assert resp.json() == {{"user": {{"id": 1}}}}
+
+asyncio.run(main())
+"""
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
 def test_bundled_docs_complete_and_linked() -> None:
     root = docs_dir()
     assert root.is_dir()

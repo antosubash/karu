@@ -9,9 +9,8 @@ from typing import Any
 
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.scope import current_unit
-from karu.auth.contracts import Authenticatable, authenticatable_type_error
+from karu.auth.contracts import Authenticatable, Users, authenticatable_type_error
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
-from karu.auth.users import Users
 from karu.auth.via import AUTH_USER_SCOPE_KEY, queue_auth_cookie, set_current_user, user
 from karu.cookie import Cookie
 from karu.cookie import forget as forget_cookie

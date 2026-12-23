@@ -5,11 +5,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
-from typing import Any, Protocol, get_args, runtime_checkable
+from typing import Any, get_args
 
 from karu import model
 from karu._internal.scope import require_app
-from karu.auth.contracts import Authenticatable, authenticatable_type_error
+from karu.auth.contracts import Authenticatable, Users, authenticatable_type_error
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 
@@ -19,21 +19,6 @@ __all__ = ["ModelUsers", "Users", "hash_remember_token"]
 def hash_remember_token(raw_token: str) -> str:
     """Return the SHA-256 hex digest of a raw remember-me token."""
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-
-@runtime_checkable
-class Users[U](Protocol):
-    """Repository protocol abstracting user lookup and credential updates."""
-
-    async def find_by_id(self, user_id: int | str) -> U | None: ...
-
-    async def find_by_email(self, email: str) -> U | None: ...
-
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> U | None: ...
-
-    async def update_remember_token(self, user: U, raw_token: str | None) -> None: ...
-
-    async def update_password(self, user: U, hashed_password: str) -> None: ...
 
 
 class ModelUsers[U]:

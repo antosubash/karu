@@ -12,8 +12,6 @@ from typing import Any
 from uuid import UUID
 
 from karu._internal.json import decode_json, encode_json
-from karu.db.dialect import validate_identifier
-from karu.db.query_clauses import coerce_dialect_value
 
 __all__ = [
     "Cursor",
@@ -162,6 +160,8 @@ def _clear_orders(query: Any) -> Any:
 
 
 def _quote_ident(name: str) -> str:
+    from karu.db.dialect import validate_identifier
+
     validate_identifier(name)
     return ".".join(f'"{part}"' for part in name.split("."))
 
@@ -182,6 +182,9 @@ async def cursor_paginate_query[T](
     norm_dir = direction.strip().lower()
     if norm_dir not in {"asc", "desc"}:
         raise ValueError(f"Invalid cursor sort direction: {direction!r}.")
+
+    from karu.db.dialect import validate_identifier
+    from karu.db.query_clauses import coerce_dialect_value
 
     validate_identifier(order_column)
     col_key = order_column.split(".")[-1]

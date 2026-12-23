@@ -72,6 +72,7 @@ uv run pytest
 - **Bundled guides:** `packages/karu/src/karu/docs/` (start at [`documentation.md`](packages/karu/src/karu/docs/documentation.md)), also accessible programmatically via `karu.docs`.
 - **Starter agent skills:** `starter/.agents/skills/` (mirrored into `packages/karu/src/karu/_starter_template/.agents/skills/` and copied by `karu new`).
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md).
+- **Principles:** [`docs/principles.md`](docs/principles.md) covers what Karu carries over from Laravel for Go and where it differs.
 - **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the Laravel for Go baseline, hybrid ecosystem boundaries, security invariants, dialect capability matrix, subsystem mapping, and tiered roadmap.
 
 ## Status

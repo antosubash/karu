@@ -27,21 +27,6 @@ from karu.workflow import (
 )
 
 
-def _bind_database_workflow_store(app: App) -> None:
-    from karu._boot_runtime import AppClockProxy
-    from karu.workflow import WorkflowManager
-
-    db_store = DatabaseWorkflowStore(app.db, clock=AppClockProxy(app))
-    app.swap_workflows(
-        WorkflowManager(
-            store=db_store,
-            workflows=app.workflows.registered_workflows(),
-            queue_resolver=lambda: app.queue,
-            clock=AppClockProxy(app),
-        )
-    )
-
-
 async def _make_workflow_app(
     tmp_path: Path,
     store_kind: str,
@@ -50,36 +35,23 @@ async def _make_workflow_app(
     register_hook: Any = None,
 ) -> tuple[App, MemoryDriver]:
     db_path = tmp_path / f"wf_{store_kind}.db"
-    env = read_testing_env(
-        {
-            "DB_URL": f"sqlite+aiosqlite:///{db_path}",
-            "QUEUE_DRIVER": "memory",
-        }
-    )
+    env_overrides = {
+        "DB_URL": f"sqlite+aiosqlite:///{db_path}",
+        "QUEUE_DRIVER": "memory",
+        "WORKFLOW_STORE": store_kind,
+    }
     mem_driver = MemoryDriver()
-    if store_kind == "database":
-        base_app = App(
-            Options(
-                env=env,
-                migrations=(workflows_migration(),),
-                workflows=workflows,
-                queue_connections={"memory": mem_driver},
-                register=register_hook,
-            )
-        )
-        await base_app.migrator().run()
-        # Bind DatabaseWorkflowStore backed by the migrated DB and app clock
-        _bind_database_workflow_store(base_app)
-        return base_app, mem_driver
-
     app = App(
         Options(
-            env=env,
+            env=read_testing_env(env_overrides),
+            migrations=(workflows_migration(),) if store_kind == "database" else (),
             workflows=workflows,
             queue_connections={"memory": mem_driver},
             register=register_hook,
         )
     )
+    if store_kind == "database":
+        await app.migrator().run()
     return app, mem_driver
 
 
@@ -144,7 +116,13 @@ async def test_workflow_replay_signal_and_cancel_postgres(pg_schema_url: str) ->
     mem_drv = MemoryDriver()
     app = App(
         Options(
-            env=read_testing_env({"DB_URL": pg_schema_url, "QUEUE_DRIVER": "memory"}),
+            env=read_testing_env(
+                {
+                    "DB_URL": pg_schema_url,
+                    "QUEUE_DRIVER": "memory",
+                    "WORKFLOW_STORE": "database",
+                }
+            ),
             migrations=(workflows_migration(),),
             workflows=(ApprovalOrderWorkflow,),
             queue_connections={"memory": mem_drv},
@@ -152,7 +130,6 @@ async def test_workflow_replay_signal_and_cancel_postgres(pg_schema_url: str) ->
     )
     try:
         await app.migrator().run()
-        _bind_database_workflow_store(app)
         async with TestClient(app) as client:
             mem_drv._clock = app.clock
             async with client.scope():

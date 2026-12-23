@@ -287,9 +287,17 @@ async def test_pgvector_search_engine_live_postgres(pg_schema_url: str) -> None:
     db = open_db(DatabaseConfig(url=SecretStr(pg_schema_url)))
     try:
         try:
-            await db.exec("CREATE EXTENSION IF NOT EXISTS vector")
+            await db.exec("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
         except DBError as exc:
             pytest.skip(f"pgvector extension unavailable on Postgres server: {exc}")
+
+        ext_schema = await db.scalar(
+            "SELECT n.nspname "
+            "FROM pg_extension e "
+            "JOIN pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'vector'"
+        )
+        assert ext_schema == "public"
 
         await create_pgvector_documents_table(Schema(db), dimensions=3)
         engine = PgVectorSearchEngine(db, metric="cosine")

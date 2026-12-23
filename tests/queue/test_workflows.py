@@ -27,6 +27,21 @@ from karu.workflow import (
 )
 
 
+def _bind_database_workflow_store(app: App) -> None:
+    from karu._boot_runtime import AppClockProxy
+    from karu.workflow import WorkflowManager
+
+    db_store = DatabaseWorkflowStore(app.db, clock=AppClockProxy(app))
+    app.swap_workflows(
+        WorkflowManager(
+            store=db_store,
+            workflows=app.workflows.registered_workflows(),
+            queue_resolver=lambda: app.queue,
+            clock=AppClockProxy(app),
+        )
+    )
+
+
 async def _make_workflow_app(
     tmp_path: Path,
     store_kind: str,
@@ -54,18 +69,7 @@ async def _make_workflow_app(
         )
         await base_app.migrator().run()
         # Bind DatabaseWorkflowStore backed by the migrated DB and app clock
-        from karu._boot_runtime import AppClockProxy
-        from karu.workflow import WorkflowManager
-
-        db_store = DatabaseWorkflowStore(base_app.db, clock=AppClockProxy(base_app))
-        base_app.swap_workflows(
-            WorkflowManager(
-                store=db_store,
-                workflows=base_app.workflows.registered_workflows(),
-                queue_resolver=lambda: base_app.queue,
-                clock=AppClockProxy(base_app),
-            )
-        )
+        _bind_database_workflow_store(base_app)
         return base_app, mem_driver
 
     app = App(
@@ -148,18 +152,7 @@ async def test_workflow_replay_signal_and_cancel_postgres(pg_schema_url: str) ->
     )
     try:
         await app.migrator().run()
-        from karu._boot_runtime import AppClockProxy
-        from karu.workflow import WorkflowManager
-
-        db_store = DatabaseWorkflowStore(app.db, clock=AppClockProxy(app))
-        app.swap_workflows(
-            WorkflowManager(
-                store=db_store,
-                workflows=app.workflows.registered_workflows(),
-                queue_resolver=lambda: app.queue,
-                clock=AppClockProxy(app),
-            )
-        )
+        _bind_database_workflow_store(app)
         async with TestClient(app) as client:
             mem_drv._clock = app.clock
             async with client.scope():

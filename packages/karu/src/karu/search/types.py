@@ -165,8 +165,21 @@ def resolve_index_name(index_or_model: str | type[Any] | Searchable) -> str:
     )
 
 
+def without_private_fields(model_cls: type[Any], document: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy ``document`` without ``model_cls``'s hidden and encrypted fields (or their columns)."""
+    spec = getattr(model_cls, "__karu_model_spec__", None)
+    if spec is None:
+        return dict(document)
+    fields = spec.hidden_fields | spec.encrypted_fields
+    private = fields | {spec.field_to_column[name] for name in fields}
+    return {key: value for key, value in document.items() if key not in private}
+
+
 def extract_document(item: Searchable | Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
-    """Normalize a ``Searchable`` or mapping into ``(doc_id, document_dict)``."""
+    """Normalize a ``Searchable`` or mapping into ``(doc_id, document_dict)``.
+
+    A model's ``model.hidden()`` and ``model.encrypted()`` fields are dropped from its document.
+    """
     if isinstance(item, Searchable):
         doc_id = str(item.search_key()).strip()
         if not doc_id:
@@ -176,7 +189,7 @@ def extract_document(item: Searchable | Mapping[str, Any]) -> tuple[str, dict[st
             raise TypeError(
                 f"{type(item).__qualname__}.to_searchable_array() must return a mapping."
             )
-        doc = dict(raw)
+        doc = without_private_fields(type(item), raw)
         doc.setdefault("id", doc_id)
         return doc_id, doc
     if isinstance(item, Mapping):

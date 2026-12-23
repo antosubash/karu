@@ -20,6 +20,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 
 ### Changed & Hardened
 
+- **Search index no longer receives hidden or encrypted columns:** `search:import` indexed raw database rows, so `model.hidden()` columns such as password hashes reached the search engine. It now hydrates models (skipping soft-deleted rows, and using the model's own table) and indexes `to_searchable_array()`. Automatic sync, `search.index()` and `search:import` all drop a model's own `hidden()` and `encrypted()` fields from its document. If you indexed models with a pre-release build, run `search:flush` and then `search:import`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and added a `pytest` verification gate to `release.yml`.
 

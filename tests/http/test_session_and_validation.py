@@ -857,7 +857,7 @@ async def test_browser_validation_redirect_scrubs_secrets_and_flashes_bag() -> N
 
 
 # ---------------------------------------------------------------------------
-# 6. Laravel Precognition end-to-end tests + TestClient helpers
+# 6. Precognition end-to-end tests + TestClient helpers
 # ---------------------------------------------------------------------------
 
 

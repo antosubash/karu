@@ -190,7 +190,7 @@ class Generator:
         """Build an absolute URL for path with optional query parameters.
 
         Already-absolute URLs (``https://...``, ``mailto:...``, ``//cdn...``) are returned
-        unchanged (plus ``query``), like Laravel's ``url()->to()``; route helpers such as
+        unchanged (plus ``query``); route helpers such as
         ``route()`` and ``signed_route()`` already return absolute URLs.
         """
         if _is_absolute_url(path):

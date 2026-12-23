@@ -1,14 +1,14 @@
 # Karu Principles
 
-Karu is a learning experiment: how far can [Laravel for Go](https://github.com/laravel/go-framework) be carried into Python, and how good can the result be? Laravel for Go is the reference for what Karu does, how it is organized, and how it should feel to use. This document records the principles Karu takes from it, how each one reads in Python, and where Karu deliberately differs.
+Karu is a learning experiment: how far can the design of the framework that inspired it be carried into Python, and how good can the result be? That framework, linked in the [README](../README.md) and called "the reference" here, is the model for what Karu does, how it is organized, and how it should feel to use. This document records the principles Karu takes from it, how each one reads in Python, and where Karu deliberately differs.
 
 Use it to settle design questions. `AGENTS.md` holds the binding engineering rules, and [`implementation-plan.md`](implementation-plan.md) holds the original subsystem mapping.
 
-Reference baseline: `go-framework` and `go` at `v0.5.0` (2026-12-22). The implementation plan was written against `v0.4.0`.
+Reference baseline: `v0.5.0` (2026-12-22). The implementation plan was written against `v0.4.0`.
 
 ## How to use the reference
 
-1. Before designing or changing a feature, read the matching guide in [`go-framework/docs`](https://github.com/laravel/go-framework/tree/0.x/docs) and its Go source. Do not work from memory of Laravel for PHP.
+1. Before designing or changing a feature, read the matching guide in the reference's bundled docs and its Go source. Do not work from memory of its PHP counterpart.
 2. Keep the concept, the vocabulary, the defaults, and the failure behavior. Translate the syntax into idiomatic Python.
 3. Where Python calls for something different, choose the Python way and record it under [Deliberate differences](#deliberate-differences).
 
@@ -40,9 +40,9 @@ Reference baseline: `go-framework` and `go` at `v0.5.0` (2026-12-22). The implem
 
 ## Application structure
 
-Laravel for Go keeps one kind of code in each package at the root of the application. Karu targets the same names inside an `app` package, which prevents clashes with other Python modules.
+The reference keeps one kind of code in each package at the root of the application. Karu targets the same names inside an `app` package, which prevents clashes with other Python modules.
 
-| Laravel for Go | Karu target | Holds |
+| Reference | Karu target | Holds |
 | --- | --- | --- |
 | `main.go` | `main.py` | Entry point |
 | `bootstrap/app.go` | `app/bootstrap.py` | All wiring |
@@ -63,7 +63,7 @@ Added when an app needs them: `actions/`, `workflows/`, `mails/`, `notifications
 
 ## Deliberate differences
 
-| Topic | Laravel for Go | Karu | Why |
+| Topic | Reference | Karu | Why |
 | --- | --- | --- | --- |
 | Foundations | Mostly the standard library | Own spine over established Python engines | Python's strength is its ecosystem |
 | Context | `ctx` is the first argument | A `ContextVar` scope for each unit of work | Idiomatic in async Python, with the same isolation |
@@ -74,4 +74,4 @@ Added when an app needs them: `actions/`, `workflows/`, `mails/`, `notifications
 
 ## Credit
 
-These principles are adapted from the documentation and application guidelines of [Laravel for Go](https://github.com/laravel/go), copyright Laravel Holdings Inc., released under the MIT license. Karu is an independent project and is not affiliated with Laravel.
+These principles are adapted from the documentation and application guidelines of the framework linked in the [README](../README.md), which is released under the MIT license. Karu is an independent project and is not affiliated with it.

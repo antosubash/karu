@@ -177,7 +177,7 @@ class TooManyAttemptsError(HttpError):
 
 
 class CSRFTokenMismatchError(HttpError):
-    """CSRF check failed: HTTP 419 (Laravel parity) with ``X-CSRF-Error: token-mismatch``."""
+    """CSRF check failed: HTTP 419 with ``X-CSRF-Error: token-mismatch``."""
 
     reason = "csrf-token-mismatch"
     status_code = 419

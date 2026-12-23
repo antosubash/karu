@@ -50,7 +50,7 @@ class JsonAssertions:
         return self
 
     def assert_json_fragment(self, fragment: Mapping[str, Any]) -> Self:
-        """Assert some object anywhere in the body contains ``fragment`` (Laravel-style)."""
+        """Assert some object anywhere in the body contains ``fragment``."""
         body = self.json()
         if not contains_fragment(fragment, body):
             raise AssertionError(f"Expected JSON fragment {fragment!r} somewhere in {body!r}.")

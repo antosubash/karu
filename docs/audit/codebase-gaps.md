@@ -52,7 +52,7 @@ Missing driver contract suites:
 - [x] **`karu.session` contract:** `Store` read/write/destroy/expiry behavior across `cookie`, `memory`, `file`, `database`, and `redis`.
 - [x] **`karu.queue` driver contract:** Full `Driver` push/pop/ack/release/retry/failer behavior across `memory`, `database`, and `redis` (currently only `contract_batch_repository` exists).
 - [x] **`karu.mail` & `karu.hash` contracts:** `Transport` contract (`memory`, `log`) and `Hasher` contract (`argon2`, `bcrypt`).
-- [ ] **`karu.auth` `Users` contract & live `smtp` mail contract:** Reusable `Users` provider contract and live Mailpit/SMTP transport contract run.
+- [x] **`karu.auth` `Users` contract & live `smtp` mail contract:** Reusable `Users` provider contract and live Mailpit/SMTP transport contract run.
 
 ---
 
@@ -62,7 +62,7 @@ Missing driver contract suites:
 - [x] **Readiness vs Liveness Probes:** `/up` in `web/kernel.py` short-circuits to static `200 "ok"` before middleware/DB/lifespan state; add a readiness endpoint checking DB/Redis connectivity and returning `503` during graceful shutdown drain.
 - [x] **Migration Concurrency Lock:** `Migrator.run()` lacks an advisory/cache lock to prevent concurrent deploys from racing migrations.
 - [ ] **Observability & OpenTelemetry:** Prometheus `/metrics` (HTTP latency, DB pool saturation, queue depth) and an actual OTel `TracerProvider` adapter + DB/queue/HTTP client span instrumentation.
-- [ ] **Fail-Closed `TRUSTED_PROXIES` Default:** `ServerConfig.trusted_proxies` defaults to `("*",)` (only logging a warning in `production`); consider failing closed or defaulting to `()`/`("127.0.0.1", "::1")`.
+- [x] **Fail-Closed `TRUSTED_PROXIES` Default:** `ServerConfig.trusted_proxies` defaults to `("*",)` (only logging a warning in `production`); consider failing closed or defaulting to `()`/`("127.0.0.1", "::1")`.
 
 ---
 

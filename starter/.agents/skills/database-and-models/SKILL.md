@@ -3,7 +3,7 @@ name: database-and-models
 description: Use karu.db, karu.schema, forward-only karu.migrate, @model.dataclass models, relations, pagination, factories, seeders, and RefreshDatabase.
 ---
 
-# Database and Models (`v0.1.0`)
+# Database and Models (`v0.2.0`)
 
 Locate the bundled guides for full details:
 

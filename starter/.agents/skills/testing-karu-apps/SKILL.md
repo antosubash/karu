@@ -3,7 +3,7 @@ name: testing-karu-apps
 description: Test Karu apps across 3 HTTP tiers, assert Inertia pages, isolate DB tests with RefreshDatabase, use all 13 fakes, and run contract suites.
 ---
 
-# Testing Karu Apps (`v0.1.0`)
+# Testing Karu Apps (`v0.2.0`)
 
 Locate the bundled guide for complete reference:
 
@@ -39,7 +39,7 @@ async with TestClient(app) as client:
 - Body/JSON: `assert_see`, `assert_dont_see`, `assert_see_text`, `assert_dont_see_text`, `assert_see_text_in_order`, `assert_json` (exact), `assert_json_subset`, `assert_json_fragment`, `assert_json_path`, `assert_json_missing_path`, `assert_json_count`. Paths are dotted (`"data.0.id"`), with `\.` escapes (`r"errors.lines\.1"`) or a list (`["errors", "lines.1.id"]`) for keys containing dots.
 - Validation/session: `assert_successful_precognition`, `assert_validation_errors(fields, response_key="errors")` (`response_key="error.fields"` for custom envelopes), `assert_session_has`.
 - Failed status assertions print `X-Karu-Reason` (e.g. `csrf-token-mismatch`), `Location` and a body excerpt: read them first.
-- **Inertia:** `resp.assert_inertia(component=None)` is a method on `TestResponse` (not a top-level import) supporting `.where(...)`, `.flash(...)`, `.props`, and `.page`.
+- **Inertia:** `resp.assert_inertia(component=None)` is a method on `TestResponse` (not a top-level import) supporting `.where(...)`, `.flash(...)`, `.has_live(key, *, channel=None, event=None)`, `.props`, and `.page`.
 
 ## `RefreshDatabase`
 

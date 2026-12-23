@@ -306,6 +306,18 @@ async def test_metrics_and_openapi_env_wiring_and_secret_redaction() -> None:
     with pytest.raises(ValueError, match="auth_token"):
         MetricsConfig(auth_token=SecretStr("   "))
 
+    with pytest.raises(StartupError, match="auth_token"):
+        App(
+            Options(
+                env=read_testing_env(
+                    {
+                        "METRICS_ENABLED": "true",
+                        "METRICS_AUTH_TOKEN": "   ",
+                    }
+                )
+            )
+        )
+
     env = read_testing_env(
         {
             "METRICS_ENABLED": "true",
@@ -374,11 +386,24 @@ async def test_workflow_per_run_queue_preserved_across_resume_paths(
         name = "test.queue_persist"
 
         async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> dict[str, Any]:
-            if payload.get("fail_once") and not await ctx.step("check", lambda: False):
-                raise RuntimeError("transient")
+            del payload
             await ctx.sleep(timedelta(seconds=30))
             sig = await ctx.wait_for_signal("approved")
             return {"approved": sig}
+
+    class _ChildWorkflow(Workflow):
+        name = "test.queue_persist_child"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> dict[str, Any]:
+            del ctx
+            return {"child_echo": payload.get("v")}
+
+    class _ParentWorkflow(Workflow):
+        name = "test.queue_persist_parent"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> dict[str, Any]:
+            res = await ctx.child(_ChildWorkflow, {"v": payload.get("v")}, queue="child_q")
+            return {"from_child": res}
 
     class _FailOnceWorkflow(Workflow):
         name = "test.queue_persist_retry"
@@ -399,7 +424,6 @@ async def test_workflow_per_run_queue_preserved_across_resume_paths(
         "WORKFLOW_QUEUE": "workflows",
     }
     migrations: tuple[Any, ...] = ()
-    wf_store: Any = None
     if store_mode == "database":
         db_path = tmp_path / "wf_queue.db"
         env_overrides["DB_URL"] = f"sqlite+aiosqlite:///{db_path}"
@@ -411,8 +435,12 @@ async def test_workflow_per_run_queue_preserved_across_resume_paths(
             env=read_testing_env(env_overrides),
             migrations=migrations,
             queue_connections={"memory": mem_queue},
-            workflow_store=wf_store,
-            workflows=(_SleepAndSignalWorkflow, _FailOnceWorkflow),
+            workflows=(
+                _SleepAndSignalWorkflow,
+                _ChildWorkflow,
+                _ParentWorkflow,
+                _FailOnceWorkflow,
+            ),
         )
     )
     app.set_clock(clock)
@@ -471,6 +499,34 @@ async def test_workflow_per_run_queue_preserved_across_resume_paths(
             await app.workflows.retry(rid_fail)
             assert await mem_queue.size("vip") == 1
             assert await mem_queue.size("workflows") == 0
+
+            # Parent/child wakeup preserves parent's per-run queue
+            parent_id = await app.workflows.start(_ParentWorkflow, {"v": 7}, queue="parent_q")
+            popped_p1 = await mem_queue.pop(("parent_q",))
+            assert popped_p1 is not None
+            await mem_queue.ack(popped_p1[0])
+            await app.workflows.run_once(parent_id)
+            assert (await app.workflows.status(parent_id)).status == "waiting"
+            assert await mem_queue.size("child_q") == 1
+            assert await mem_queue.size("parent_q") == 0
+
+            popped_c = await mem_queue.pop(("child_q",))
+            assert popped_c is not None
+            await mem_queue.ack(popped_c[0])
+            child_rid = popped_c[1].payload["run_id"]
+            child_done = await app.workflows.run_once(child_rid)
+            assert child_done is not None
+            assert child_done.status == "completed"
+            assert await mem_queue.size("parent_q") == 1
+            assert await mem_queue.size("workflows") == 0
+
+            popped_p2 = await mem_queue.pop(("parent_q",))
+            assert popped_p2 is not None
+            await mem_queue.ack(popped_p2[0])
+            parent_done = await app.workflows.run_once(parent_id)
+            assert parent_done is not None
+            assert parent_done.status == "completed"
+            assert parent_done.result == {"from_child": {"child_echo": 7}}
     finally:
         await app.close()
 
@@ -555,10 +611,10 @@ async def test_database_search_sql_pagination_pushdown_and_split_exports(tmp_pat
             await engine.upsert(
                 "articles",
                 [
-                    {"id": "1", "title": "Alpha"},
-                    {"id": "2", "title": "Beta"},
-                    {"id": "3", "title": "Gamma"},
-                    {"id": "4", "title": "Delta"},
+                    {"id": "1", "title": "Alpha", "tag": "news", "updated_at": "2024-01-01"},
+                    {"id": "2", "title": "Beta", "tag": "news", "updated_at": "2025-01-01"},
+                    {"id": "3", "title": "Gamma", "tag": "news", "updated_at": "2023-01-01"},
+                    {"id": "4", "title": "Delta", "tag": "news", "updated_at": "2026-01-01"},
                 ],
             )
             executed_sql.clear()
@@ -567,25 +623,31 @@ async def test_database_search_sql_pagination_pushdown_and_split_exports(tmp_pat
                     "articles",
                     limit=2,
                     page=2,
-                    order_by=(("doc_id", "desc"),),
                 )
             )
-            assert [h.id for h in res.hits] == ["2", "1"]
+            assert [h.id for h in res.hits] == ["3", "4"]
             assert res.total == 4
             assert any("LIMIT" in sql.upper() and "OFFSET" in sql.upper() for sql in executed_sql)
-            assert any("DESC" in sql.upper() for sql in executed_sql)
 
-            executed_sql.clear()
-            res_updated = await engine.search(
+            # Custom order_by (e.g. document-field updated_at) must sort by payload consistently
+            res_unfiltered = await engine.search(
                 SearchQuery(
                     "articles",
-                    limit=2,
+                    limit=4,
                     page=1,
-                    order_by=(("updated_at", "asc"),),
+                    order_by=(("updated_at", "desc"),),
                 )
             )
-            assert len(res_updated.hits) == 2
-            assert res_updated.total == 4
-            assert any("LIMIT" in sql.upper() and "OFFSET" in sql.upper() for sql in executed_sql)
+            res_filtered = await engine.search(
+                SearchQuery(
+                    "articles",
+                    limit=4,
+                    page=1,
+                    filters={"tag": "news"},
+                    order_by=(("updated_at", "desc"),),
+                )
+            )
+            assert [h.id for h in res_unfiltered.hits] == ["4", "2", "1", "3"]
+            assert [h.id for h in res_filtered.hits] == ["4", "2", "1", "3"]
     finally:
         await app.close()

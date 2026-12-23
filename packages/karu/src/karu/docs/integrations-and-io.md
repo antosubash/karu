@@ -205,7 +205,7 @@ await slack.send(
 ```
 
 - **Drivers:** `LogSlackDriver` (default), `MemorySlackDriver`, `WebhookSlackDriver(webhook_url, ...)`, `ApiSlackDriver(bot_token, default_channel=None, ...)`.
-- **Webhook verification:** `VerifySlackSignature(signing_secret, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, failing closed with `401`.
+- **Webhook verification:** `VerifySlackSignature(signing_secret=None, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, falling back to `app.config.slack.signing_secret` (`SLACK_SIGNING_SECRET`) when `signing_secret` is omitted, and failing closed with `401`.
 
 ## Notifications (`karu.notification`)
 

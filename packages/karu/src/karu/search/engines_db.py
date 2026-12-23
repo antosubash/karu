@@ -27,8 +27,6 @@ __all__ = [
     "search_documents_migration",
 ]
 
-_SQL_SORTABLE_COLUMNS = frozenset({"doc_id", "updated_at"})
-
 
 async def create_search_documents_table(schema: Any, *, table: str = "search_documents") -> None:
     """Create the ``search_documents`` table for ``DatabaseSearchEngine``."""
@@ -137,23 +135,11 @@ class DatabaseSearchEngine(_SqlSearchEngineBase):
         if query.query.strip():
             q = q.where_full_text("body_text", query.query.strip(), language=self._language)
 
-        can_push_pagination = (
-            not query.filters
-            and not query.facets
-            and all(col in _SQL_SORTABLE_COLUMNS for col, _ in query.order_by)
-        )
+        can_push_pagination = not query.filters and not query.facets and not query.order_by
         if can_push_pagination:
             total = await q.count()
             offset = (query.page - 1) * query.limit
-            ordered_q = q
-            if query.order_by:
-                for col, direction in query.order_by:
-                    ordered_q = ordered_q.order_by(col, direction)
-                if not any(col == "doc_id" for col, _ in query.order_by):
-                    ordered_q = ordered_q.order_by("doc_id", "asc")
-            else:
-                ordered_q = ordered_q.order_by("doc_id", "asc")
-            rows = await ordered_q.limit(query.limit).offset(offset).get()
+            rows = await q.order_by("doc_id", "asc").limit(query.limit).offset(offset).get()
             hits = tuple(
                 SearchHit(
                     id=str(row["doc_id"]),

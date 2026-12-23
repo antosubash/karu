@@ -7,7 +7,7 @@ import hmac
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from karu._internal.json import SecretStr
+from karu._internal.outbound import unwrap_secret
 from karu._internal.routepattern import normalize_uri
 from karu.metrics.config import MetricsConfig
 from karu.metrics.registry import (
@@ -231,11 +231,7 @@ def record_queue_job(app: Any, queue: str, status: str, count: int = 1) -> None:
 def mount_metrics_route(router: Router, config: MetricsConfig) -> None:
     """Mount the Prometheus /metrics endpoint on the bare stack (excluded from OpenAPI)."""
     metrics_path = normalize_uri(config.path)
-    expected_token = (
-        config.auth_token.get_secret_value()
-        if isinstance(config.auth_token, SecretStr)
-        else config.auth_token
-    )
+    expected_token = unwrap_secret(config.auth_token) if config.auth_token is not None else None
 
     async def _serve_metrics(r: Request) -> Response:
         if expected_token is not None:

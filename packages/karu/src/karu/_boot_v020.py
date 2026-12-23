@@ -40,7 +40,7 @@ def resolve_metrics_config(opts: Any, cfg: Any) -> Any:
     return MetricsConfig(
         path=mcfg.path,
         enabled=True,
-        auth_token=mcfg.auth_token if raw_token.strip() else None,
+        auth_token=mcfg.auth_token if raw_token != "" else None,
     )
 
 

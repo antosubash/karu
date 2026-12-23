@@ -70,7 +70,7 @@ class VerifySlackSignature:
             cfg = getattr(app, "config", None)
             slack_cfg = getattr(cfg, "slack", None)
             raw = getattr(slack_cfg, "signing_secret", None)
-            return unwrap_secret(raw).strip() if raw is not None else ""
+            return unwrap_secret(raw).strip()
         if isinstance(secret, (str, SecretStr)):
             return unwrap_secret(secret).strip()
         return unwrap_secret(secret(r)).strip()

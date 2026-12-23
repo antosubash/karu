@@ -26,14 +26,17 @@ async def contract_workflow_store(store: Any) -> None:
         run_id=run_id,
         name="contract.order",
         payload={"order_id": 42, "items": ["a", "b"]},
+        queue="priority",
         now=base_time,
     )
     check(created.id == run_id, "create_run() must preserve run_id")
     check(created.status == "pending", f"initial status must be pending, got {created.status!r}")
     check(created.payload == {"order_id": 42, "items": ["a", "b"]}, "payload mismatch")
+    check(created.queue == "priority", f"create_run() must preserve queue, got {created.queue!r}")
 
     fetched = await store.get_run(run_id)
     check(fetched is not None and fetched.id == run_id, "get_run() must return created run")
+    check(fetched is not None and fetched.queue == "priority", "get_run() must preserve queue")
 
     # Duplicate create_run raises WorkflowError
     try:

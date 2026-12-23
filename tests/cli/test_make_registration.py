@@ -76,6 +76,20 @@ def test_unsupported_registries_are_left_alone(text: str) -> None:
     assert _append(text, "Second") is None
 
 
+def test_names_bound_to_something_else_are_left_alone() -> None:
+    other = "from vendor.second import Second\n\nITEMS = (Second(),)\n"
+    assert _append(other, "Second", call=True) is None
+    assert _append("class Second: ...\n\n\nITEMS = ()\n", "Second") is None
+    imported = "from .second import Second\n\nITEMS = ()\n"
+    assert _append(imported, "Second") == "from .second import Second\n\nITEMS = (Second,)\n"
+
+
+def test_unusual_line_separators_do_not_shift_the_edit() -> None:
+    updated = _append('\x0c\nITEMS = (\n    A("é\u2028é"),  # x\n)\n', "Second")
+    assert updated is not None
+    assert '    A("é\u2028é"),  # x\n    Second,\n)' in updated
+
+
 def test_folders_are_chosen_per_kind(tmp_path: Path) -> None:
     (tmp_path / "migrations").mkdir()
     (tmp_path / "database").mkdir()
@@ -107,21 +121,30 @@ def test_keyword_module_names_are_rejected(tmp_path: Path) -> None:
 
 def test_clashing_names_are_refused_and_the_app_still_starts(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
-    for args, clash in (
-        (("make:command", "SendMail"), ("make:command", "SendMailCommand")),
-        (("make:seeder", "Post"), ("make:seeder", "PostSeeder")),
+    for args, clash, rel in (
+        (
+            ("make:command", "SendMail"),
+            ("make:command", "SendMailCommand"),
+            "commands/send_mail.py",
+        ),
+        (("make:seeder", "Post"), ("make:seeder", "PostSeeder"), "database/seeders/post.py"),
     ):
         first = _cli(target, *args)
         assert first.returncode == 0, first.stdout + first.stderr
         refused = _cli(target, *clash)
         assert refused.returncode == 1
         assert "already registered" in refused.stdout + refused.stderr
+        elsewhere = _cli(target, *clash, "--dir=lib")
+        assert elsewhere.returncode == 0, elsewhere.stdout + elsewhere.stderr
+        single = target / "app" / rel
+        single.write_text(single.read_text("utf-8").replace('"', "'"), encoding="utf-8")
         again = _cli(target, *args, "--force")
         assert again.returncode == 0, again.stdout + again.stderr
     keyword = _cli(target, "make:command", "Import")
     assert keyword.returncode == 1
     assert "keyword" in keyword.stdout + keyword.stderr
     assert not (target / "app" / "commands" / "import.py").exists()
+    assert _cli(target, "make:test", "Import").returncode == 0
     listed = _cli(target, "list")
     assert listed.returncode == 0, listed.stdout + listed.stderr
     assert "app:send-mail" in listed.stdout

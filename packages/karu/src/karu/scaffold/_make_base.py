@@ -39,8 +39,11 @@ def pluralize(word: str) -> str:
     return plural(word)
 
 
-def class_name(c: ConsoleContext, usage: str) -> str | None:
-    """The validated ``<Name>`` positional argument (prints usage/error and returns None)."""
+def class_name(c: ConsoleContext, usage: str, *, prefix: str = "") -> str | None:
+    """The validated ``<Name>`` positional argument (prints usage/error and returns None).
+
+    ``prefix`` is what the generator puts before the name in the module it writes.
+    """
     pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
     if not pos:
         c.error(f"Usage: {usage}")
@@ -50,7 +53,7 @@ def class_name(c: ConsoleContext, usage: str) -> str | None:
     if not CLASS_NAME_RE.fullmatch(name):
         c.error(f"Invalid name {raw!r}: use letters, digits and underscores (e.g. BlogPost).")
         return None
-    if keyword.iskeyword(name) or keyword.iskeyword(snake_case(name)):
+    if any(keyword.iskeyword(prefix + word) for word in (name, snake_case(name))):
         c.error(f"Invalid name {raw!r}: it is a Python keyword, so it cannot name a module.")
         return None
     return name

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,15 @@ class MakeModelCommand:
         return 0
 
 
+def _mentions(path: Path, value: str) -> bool:
+    """Whether the Python file at ``path`` contains the string literal ``value``."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return False
+    return any(isinstance(n, ast.Constant) and n.value == value for n in ast.walk(tree))
+
+
 class _SimpleMake:
     """Base for one-file generators: ``<Name>`` -> ``<dir>/<snake>.py``."""
 
@@ -82,6 +92,7 @@ class _SimpleMake:
     package = True
     registry: str | None = None
     registers_instance = False
+    module_prefix = ""
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         raise NotImplementedError
@@ -99,9 +110,11 @@ class _SimpleMake:
     def name_is_free(self, c: ConsoleContext, path: Path, snake: str) -> bool:
         """Report a clash that would stop the app from booting, before writing anything."""
         wanted = self.runtime_name(c, snake)
+        if path.parent.resolve() != self.default_dir(resolve_app_root(c.app)).resolve():
+            return True  # not registered automatically
         if wanted is None or all(item.name != wanted for item in self.registered(c)):
             return True
-        if path.is_file() and f'"{wanted}"' in path.read_text(encoding="utf-8"):
+        if path.is_file() and _mentions(path, wanted):
             return True  # regenerating the file that owns the name
         c.error(f"The name {wanted!r} is already registered in this app; choose another one.")
         return False
@@ -136,7 +149,7 @@ class _SimpleMake:
         return True
 
     async def handle(self, c: ConsoleContext) -> int:
-        name = class_name(c, self.usage)
+        name = class_name(c, self.usage, prefix=self.module_prefix)
         if name is None:
             return 1
         snake = snake_case(name)
@@ -175,6 +188,7 @@ class MakeTestCommand(_SimpleMake):
     usage = "make:test <Name> [--dir=<path>]"
     directory = "tests/feature"
     package = False
+    module_prefix = "test_"
 
     def default_dir(self, app_root: Path) -> Path:
         return app_root / ("tests" if uses_flat_layout(app_root / "app") else self.directory)

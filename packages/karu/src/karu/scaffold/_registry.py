@@ -35,9 +35,34 @@ def _find_tuple(tree: ast.Module, registry: str) -> tuple[ast.stmt, ast.Tuple] |
     return None
 
 
+def _lines(text: str) -> list[str]:
+    """Lines as the parser counts them (``str.splitlines`` also splits on form feeds etc.)."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
+def _origins(tree: ast.Module, package: str, name: str) -> set[str | None]:
+    """Modules ``name`` is imported from as itself; ``None`` stands for any other binding."""
+    origins: set[str | None] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            source = f"{package}.{node.module}" if node.level == 1 else node.module
+            for item in node.names:
+                if (item.asname or item.name) == name:
+                    origins.add(source if item.name == name else None)
+        elif isinstance(node, ast.Import):
+            if any((item.asname or item.name.split(".")[0]) == name for item in node.names):
+                origins.add(None)
+        elif (
+            isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+            and node.name == name
+        ) or (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == name):
+            origins.add(None)
+    return origins
+
+
 def _offset(text: str, line: int, column: int) -> int:
     """Index in ``text`` of an ``ast`` position (1-based line, UTF-8 byte column)."""
-    lines = text.splitlines(keepends=True)
+    lines = _lines(text)
     prefix = lines[line - 1].encode("utf-8")[:column].decode("utf-8")
     return sum(map(len, lines[: line - 1])) + len(prefix)
 
@@ -45,7 +70,7 @@ def _offset(text: str, line: int, column: int) -> int:
 def _insert_import(text: str, package: str, module: str, statement: str, registry: str) -> str:
     """Place ``statement`` among the package's own imports, keeping them sorted."""
     tree = ast.parse(text)
-    lines = text.splitlines(keepends=True)
+    lines = _lines(text)
     own = [
         (node.module, node.lineno - 1, node.end_lineno or node.lineno)
         for node in tree.body
@@ -100,15 +125,17 @@ def append_entry(
 ) -> str | None:
     """Return ``text`` with ``name`` imported and appended to the ``registry`` tuple.
 
-    Returns ``None`` when ``text`` has no such tuple or cannot be edited safely. An entry that
-    is already listed is left as it is. ``call`` appends an instance (``Name()``) instead of
-    the class.
+    Returns ``None`` when ``text`` has no such tuple, already uses the name for something else,
+    or cannot be edited safely. An entry that is already listed is left as it is. ``call``
+    appends an instance (``Name()``) instead of the class.
     """
     try:
-        found = _find_tuple(ast.parse(text), registry)
+        tree = ast.parse(text)
     except SyntaxError:
         return None
-    if found is None:
+    found = _find_tuple(tree, registry)
+    origins = _origins(tree, package, name) if alias is None else set()
+    if found is None or origins - {module}:
         return None
     value = found[1]
     item = f"{alias or name}()" if call else (alias or name)
@@ -119,9 +146,9 @@ def append_entry(
     if updated is None:
         return None
     try:
-        updated = _insert_import(
-            updated, package, module, _import_statement(module, name, alias), registry
-        )
+        if not origins:
+            statement = _import_statement(module, name, alias)
+            updated = _insert_import(updated, package, module, statement, registry)
         check = _find_tuple(ast.parse(updated), registry)
     except SyntaxError:
         return None

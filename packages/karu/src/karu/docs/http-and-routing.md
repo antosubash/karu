@@ -95,7 +95,7 @@ Key `Router` methods:
 
 ## OpenAPI 3.1 (`karu.openapi`)
 
-Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`:
+Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`, or by setting `OPENAPI_ENABLED=true` (plus optional `OPENAPI_TITLE`, `OPENAPI_VERSION`, `OPENAPI_PATH`, `OPENAPI_DOCS_PATH`, `OPENAPI_SCALAR_PATH`) in `.env` when `Options.openapi` is omitted:
 
 ```python
 from karu import App, OpenAPIConfig, Options, Routes

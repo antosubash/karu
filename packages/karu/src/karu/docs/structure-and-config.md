@@ -134,7 +134,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 - `default() -> Config`
 - `current() -> Config` (active `UnitScope`'s `Config`)
 
-`karu.config` re-exports all config dataclasses: `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FeaturesConfig`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `QueueConfig`, `RedisConfig`, `SMSConfig`, `SearchConfig`, `ServerConfig`, `SessionConfig`, `SlackConfig`, `TracingConfig`, `ViewsConfig`, and `WorkflowConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`.
+`karu.config` re-exports all config dataclasses: `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FeaturesConfig`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `QueueConfig`, `RedisConfig`, `SMSConfig`, `SearchConfig`, `ServerConfig`, `SessionConfig`, `SlackConfig`, `TracingConfig`, `ViewsConfig`, and `WorkflowConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`.
 
 > Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
 

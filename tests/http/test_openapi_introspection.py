@@ -54,11 +54,17 @@ async def test_openapi_infers_in_body_validate_and_validate_query_models() -> No
         data = await r.validate(dict)  # type: ignore[arg-type]
         return json_response({"ok": bool(data)})
 
+    async def multi_validate(r: Request) -> Response:
+        first = await r.validate(ArticleCreate)
+        _second = await r.validate(ExplicitBody)
+        return json_response({"title": first.title})
+
     def _api(router: Router) -> None:
         router.post("/articles", create_article)
         router.get("/articles", search_articles)
         router.get("/local-search", local_search)
         router.post("/raw", non_pydantic_validate)
+        router.post("/multi", multi_validate)
 
     app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig(title="Introspect API")))
     try:
@@ -83,6 +89,11 @@ async def test_openapi_infers_in_body_validate_and_validate_query_models() -> No
 
         raw_op = paths["/api/raw"]["post"]
         assert "requestBody" not in raw_op
+
+        multi_op = paths["/api/multi"]["post"]
+        assert multi_op["requestBody"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ArticleCreate"
+        }
     finally:
         await app.close()
 

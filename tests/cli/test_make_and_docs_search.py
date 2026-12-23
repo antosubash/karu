@@ -51,6 +51,7 @@ async def test_docs_search_helper_and_cli_command() -> None:
     assert hits
     assert len(hits) <= 5
     assert all(hit.doc.endswith(".md") and hit.line_number >= 1 and hit.snippet for hit in hits)
+    assert all("Inside an active UnitScope" not in hit.heading for hit in hits)
 
     assert search_docs("   ") == []
     assert search_docs("UnitScope", limit=0) == []

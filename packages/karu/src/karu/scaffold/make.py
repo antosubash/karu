@@ -7,6 +7,7 @@ from karu.console.command import Command, ConsoleContext
 from karu.date import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._make_base import (
+    SimpleMake,
     class_name,
     pluralize,
     snake_case,
@@ -73,41 +74,7 @@ class MakeModelCommand:
         return 0
 
 
-class _SimpleMake:
-    """Base for one-file generators: ``<Name>`` -> ``<dir>/<snake>.py``."""
-
-    name = ""
-    with_startup_hooks = False
-    description = ""
-    usage = ""
-    directory = ""
-    package = True
-
-    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        raise NotImplementedError
-
-    def filename(self, snake: str) -> str:
-        return f"{snake}.py"
-
-    def hint(self, name: str, snake: str) -> str | None:
-        del name, snake
-        return None
-
-    async def handle(self, c: ConsoleContext) -> int:
-        name = class_name(c, self.usage)
-        if name is None:
-            return 1
-        snake = snake_case(name)
-        path = target_dir(c, self.directory) / self.filename(snake)
-        if not write_new_file(c, path, self.render(c, name, snake), package=self.package):
-            return 1
-        hint = self.hint(name, snake)
-        if hint:
-            c.info(hint)
-        return 0
-
-
-class MakeHandlerCommand(_SimpleMake):
+class MakeHandlerCommand(SimpleMake):
     """Generate an HTTP handler module."""
 
     name = "make:handler"
@@ -120,7 +87,7 @@ class MakeHandlerCommand(_SimpleMake):
         return _stubs.HANDLER.format(name=name, module=snake, slug=snake.replace("_", "-"))
 
 
-class MakeTestCommand(_SimpleMake):
+class MakeTestCommand(SimpleMake):
     """Generate a pytest module."""
 
     name = "make:test"
@@ -141,7 +108,7 @@ class MakeTestCommand(_SimpleMake):
         return "Run it with: uv run pytest"
 
 
-class MakeListenerCommand(_SimpleMake):
+class MakeListenerCommand(SimpleMake):
     """Generate an event listener."""
 
     name = "make:listener"
@@ -154,7 +121,7 @@ class MakeListenerCommand(_SimpleMake):
         return _stubs.LISTENER.format(name=name, func=snake, event=event)
 
 
-class MakeCommandCommand(_SimpleMake):
+class MakeCommandCommand(SimpleMake):
     """Generate a console command class."""
 
     name = "make:command"
@@ -173,7 +140,7 @@ class MakeCommandCommand(_SimpleMake):
         )
 
 
-class MakeSeederCommand(_SimpleMake):
+class MakeSeederCommand(SimpleMake):
     """Generate a database seeder."""
 
     name = "make:seeder"

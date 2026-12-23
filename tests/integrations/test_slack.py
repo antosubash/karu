@@ -284,6 +284,22 @@ async def test_slack_oauth_authorize_url_and_install() -> None:
     assert qs["redirect_uri"] == ["https://app.example.test/slack/callback"]
     assert qs["state"] == ["csrf-state-123"]
 
+    with pytest.raises(TypeError, match="sequence of scope strings"):
+        authorize_url(
+            "12345.67890",
+            scopes="chat:write",  # type: ignore[arg-type]
+            redirect_uri="https://app.example.test/slack/callback",
+            state="csrf-state-123",
+        )
+    with pytest.raises(TypeError, match="sequence of scope strings"):
+        authorize_url(
+            "12345.67890",
+            scopes=("chat:write",),
+            user_scopes="users:read",  # type: ignore[arg-type]
+            redirect_uri="https://app.example.test/slack/callback",
+            state="csrf-state-123",
+        )
+
     with HttpFake() as http:
         http.fake(
             "https://slack.com/api/oauth.v2.access",
@@ -387,3 +403,48 @@ async def test_slack_interaction_parsing_ssrf_guard_and_router() -> None:
                 {"type": "block_actions", "actions": [{"action_id": "unknown_btn"}]}
             )
         )
+
+    # view_submission extracts action_id from view.callback_id
+    view_seen: list[str] = []
+    view_interaction = SlackInteraction.from_form_payload(
+        {
+            "type": "view_submission",
+            "trigger_id": "trig-view",
+            "user": {"id": "U77"},
+            "team": {"id": "T77"},
+            "view": {"callback_id": "deploy_modal"},
+        }
+    )
+    assert view_interaction.action_id == "deploy_modal"
+    router.register("deploy_modal", lambda item: view_seen.append(item.user_id))
+    await router.dispatch(view_interaction)
+    assert view_seen == ["U77"]
+
+    # Non-sync worker app deserializes SlackInteractionJob via boot-time registry
+    from karu.config.env import read_testing_env
+    from karu.queue import MemoryDriver, Worker
+
+    shared_driver = MemoryDriver()
+    env = read_testing_env({"QUEUE_DRIVER": "memory"})
+    producer_app = App(Options(env=env, queue_connections={"memory": shared_driver}))
+    worker_app = App(Options(env=env, queue_connections={"memory": shared_driver}))
+    worker_seen: list[str] = []
+    try:
+        producer_router = SlackInteractionRouter(producer_app)
+        producer_router.register("approve_deploy", lambda _item: None)
+
+        worker_router = SlackInteractionRouter(worker_app)
+        worker_router.register("approve_deploy", lambda item: worker_seen.append(item.user_id))
+
+        async with producer_app.scope():
+            await producer_router.dispatch(interaction, queued=True)
+
+        assert worker_seen == []
+        processed = await Worker(
+            worker_app.queue, connection="memory", once=True, log_jobs=False
+        ).run()
+        assert processed == 1
+        assert worker_seen == ["U42"]
+    finally:
+        await producer_app.close()
+        await worker_app.close()

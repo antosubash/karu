@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from karu.console.command import ConsoleContext
-from karu.scaffold._make_base import class_name, snake_case, target_dir, write_new_file
+from karu.scaffold._make_base import SimpleMake
 
 __all__ = [
     "MakeMailCommand",
@@ -107,37 +107,7 @@ class {name}:
 '''
 
 
-class _ExtraMakeBase:
-    """Shared handler for one-file generators under ``app/<subdir>``."""
-
-    name = ""
-    with_startup_hooks = False
-    description = ""
-    usage = ""
-    directory = ""
-
-    def render(self, name: str, snake: str) -> str:
-        raise NotImplementedError
-
-    def hint(self, name: str, snake: str) -> str | None:
-        del name, snake
-        return None
-
-    async def handle(self, c: ConsoleContext) -> int:
-        name = class_name(c, self.usage)
-        if name is None:
-            return 1
-        snake = snake_case(name)
-        path = target_dir(c, self.directory) / f"{snake}.py"
-        if not write_new_file(c, path, self.render(name, snake), package=True):
-            return 1
-        hint = self.hint(name, snake)
-        if hint:
-            c.info(hint)
-        return 0
-
-
-class MakeNotificationCommand(_ExtraMakeBase):
+class MakeNotificationCommand(SimpleMake):
     """Generate a multi-channel Notification class under app/notifications."""
 
     name = "make:notification"
@@ -145,12 +115,13 @@ class MakeNotificationCommand(_ExtraMakeBase):
     usage = "make:notification <Name> [--dir=<path>]"
     directory = "app/notifications"
 
-    def render(self, name: str, snake: str) -> str:
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        del c
         title = snake.replace("_", " ").title()
         return _NOTIFICATION_STUB.format(name=name, snake=snake, title=title)
 
 
-class MakeWorkflowCommand(_ExtraMakeBase):
+class MakeWorkflowCommand(SimpleMake):
     """Generate a durable Workflow class under app/workflows."""
 
     name = "make:workflow"
@@ -158,7 +129,8 @@ class MakeWorkflowCommand(_ExtraMakeBase):
     usage = "make:workflow <Name> [--dir=<path>]"
     directory = "app/workflows"
 
-    def render(self, name: str, snake: str) -> str:
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        del c
         return _WORKFLOW_STUB.format(name=name, snake=snake.removesuffix("_workflow") or snake)
 
     def hint(self, name: str, snake: str) -> str | None:
@@ -167,7 +139,7 @@ class MakeWorkflowCommand(_ExtraMakeBase):
         )
 
 
-class MakeMailCommand(_ExtraMakeBase):
+class MakeMailCommand(SimpleMake):
     """Generate a Mailable class under app/mail."""
 
     name = "make:mail"
@@ -175,12 +147,13 @@ class MakeMailCommand(_ExtraMakeBase):
     usage = "make:mail <Name> [--dir=<path>]"
     directory = "app/mail"
 
-    def render(self, name: str, snake: str) -> str:
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        del c
         title = snake.replace("_", " ").title()
         return _MAIL_STUB.format(name=name, title=title)
 
 
-class MakePolicyCommand(_ExtraMakeBase):
+class MakePolicyCommand(SimpleMake):
     """Generate an authorization Policy class under app/policies."""
 
     name = "make:policy"
@@ -188,6 +161,7 @@ class MakePolicyCommand(_ExtraMakeBase):
     usage = "make:policy <Name> [--dir=<path>]"
     directory = "app/policies"
 
-    def render(self, name: str, snake: str) -> str:
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        del c
         resource = snake.removesuffix("_policy").replace("_", " ") or snake
         return _POLICY_STUB.format(name=name, resource=resource)

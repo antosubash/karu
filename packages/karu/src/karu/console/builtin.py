@@ -10,7 +10,7 @@ from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.config._paths import display_db_url
-from karu.console._args import flag_value, has_flag
+from karu.console._args import flag_value, has_flag, positional_args
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
@@ -253,20 +253,7 @@ class DocsSearchCommand:
                 c.error("--limit must be a positive integer.")
                 return 1
 
-        terms: list[str] = []
-        skip_next = False
-        for arg in c.args:
-            if skip_next:
-                skip_next = False
-                continue
-            if arg == "--limit":
-                skip_next = True
-                continue
-            if arg.startswith("--limit="):
-                continue
-            if arg.startswith("-"):
-                continue
-            terms.append(arg)
+        terms = positional_args(c.args, value_flags=("--limit",))
         query = " ".join(terms).strip()
         if not query:
             c.error(f"Usage: {self.usage}")

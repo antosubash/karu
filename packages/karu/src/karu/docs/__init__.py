@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 
 __all__ = ["DocSearchHit", "docs_dir", "list_docs", "read_doc", "search_docs"]
+
+_ATX_HEADING_RE = re.compile(r"^#{1,6}(?:\s|$)")
+_FENCE_RE = re.compile(r"^(?:```|~~~)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +74,17 @@ def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
     terms = phrase.split()
     scored: list[tuple[int, str, int, DocSearchHit]] = []
 
+    base_dir = docs_dir()
     for doc_name in list_docs():
-        text = read_doc(doc_name)
+        text = base_dir.joinpath(doc_name).read_text(encoding="utf-8")
         current_heading = ""
+        in_fence = False
         for lineno, raw_line in enumerate(text.splitlines(), start=1):
             stripped = raw_line.strip()
-            is_heading = stripped.startswith("#")
+            if _FENCE_RE.match(stripped):
+                in_fence = not in_fence
+                continue
+            is_heading = (not in_fence) and bool(_ATX_HEADING_RE.match(stripped))
             if is_heading:
                 current_heading = stripped.lstrip("#").strip()
             if not stripped:

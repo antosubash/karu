@@ -73,7 +73,12 @@ class SlackInteraction:
         if isinstance(actions, list) and actions and isinstance(actions[0], Mapping):
             first_action = actions[0]
 
-        action_id = str(first_action.get("action_id") or parsed.get("callback_id") or "").strip()
+        action_id = str(
+            first_action.get("action_id")
+            or parsed.get("callback_id")
+            or _nested_str(parsed, "view", "callback_id")
+            or ""
+        ).strip()
         raw_value = first_action.get("value")
         value = str(raw_value) if raw_value is not None else None
 

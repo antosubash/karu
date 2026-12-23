@@ -36,6 +36,10 @@ class SlackOAuthInstall:
 
 
 def _normalize_scopes(scopes: Sequence[str], *, label: str) -> str:
+    if isinstance(scopes, (str, bytes, bytearray)):
+        raise TypeError(
+            f"{label} must be a sequence of scope strings, not {type(scopes).__name__}."
+        )
     cleaned = [s.strip() for s in scopes if isinstance(s, str) and s.strip()]
     if not cleaned:
         raise ValueError(f"{label} must contain at least one non-empty scope.")

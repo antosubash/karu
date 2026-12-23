@@ -7,8 +7,8 @@ import re
 __all__ = ["normalize"]
 
 _STRIP_CHARS_RE = re.compile(r"[\s\-().]+")
-_E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
-_COUNTRY_CODE_RE = re.compile(r"^[1-9]\d{0,2}$")
+_E164_RE = re.compile(r"^\+[1-9][0-9]{6,14}$")
+_COUNTRY_CODE_RE = re.compile(r"^[1-9][0-9]{0,2}$")
 
 
 def normalize(phone: str, *, default_country_code: str | None = None) -> str:

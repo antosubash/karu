@@ -70,7 +70,7 @@ def _extract_model_arg(call: ast.Call) -> ast.AST | None:
 def _walk_own_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
     """Return AST nodes inside ``fn_node`` without descending into nested defs/classes."""
     nodes: list[ast.AST] = []
-    stack: list[ast.AST] = list(fn_node.body)
+    stack: list[ast.AST] = list(reversed(fn_node.body))
     while stack:
         current = stack.pop()
         if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):

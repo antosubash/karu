@@ -272,9 +272,21 @@ def test_sms_normalize_e164_valid_and_invalid() -> None:
     assert normalize("(555) 234-5678", default_country_code="1") == "+15552345678"
     assert normalize("0660-123-4567", default_country_code="+43") == "+436601234567"
 
-    for bad in ("", "   ", "555-1234", "+0123456789", "+123", "+1234567890123456", "+1-abc-4567"):
+    for bad in (
+        "",
+        "   ",
+        "555-1234",
+        "+0123456789",
+        "+123",
+        "+1234567890123456",
+        "+1-abc-4567",
+        "+1\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660",
+    ):
         with pytest.raises(ValueError):
             normalize(bad)
+
+    with pytest.raises(ValueError):
+        normalize("6601234567", default_country_code="4\u0663")
 
 
 async def test_sms_manager_fluent_to_and_use_helpers() -> None:

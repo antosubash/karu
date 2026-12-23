@@ -29,13 +29,18 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 main.py                    # CLI / uvicorn entrypoint
 app/
   bootstrap.py             # create_options(env: Env | None = None) -> Options
-  middleware.py            # middleware stack hook (scaffolded apps)
-  routes.py                # web(router, cfg) and api(router, cfg)
-  handlers/                # thin route handlers
-  models/                  # @model.dataclass models
-  migrations/              # forward-only Migration instances
-  factories.py             # Factory definitions (starter/)
-  seeders.py               # Seeder definitions (starter/)
+  routes/                  # web.py, api.py, channels.py: one register() function each
+  handlers/                # one module per resource (index, show, store, ...)
+  models/                  # @model.dataclass models and their policies
+  services.py              # shared clients, built once: Services.build(env), services()
+  middleware.py            # props shared with every Inertia page (scaffolded apps)
+  commands/                # COMMANDS tuple, plus schedule.py
+  jobs/                    # JOBS tuple
+  events/, listeners/      # event dataclasses; LISTENERS tuple of (Event, listener)
+  database/
+    migrations/            # MIGRATIONS tuple, forward-only
+    seeders/               # SEEDERS tuple
+    factories/             # Factory definitions
 resources/
   views/app.html           # Jinja2 root shell
   js/app.tsx, pages/       # React + Inertia v3 frontend
@@ -43,9 +48,11 @@ resources/
   js/hooks/useLiveProps.ts # Realtime Inertia live-prop hook
   css/app.css              # Tailwind CSS entry
 public/build/              # Vite build manifest & assets
-tests/                     # App test suite (scaffolded apps)
+tests/                     # conftest.py (client fixture) and feature/ (scaffolded apps)
 vite.config.ts             # React + Tailwind + karuHotFilePlugin()
 ```
+
+Every class the app runs must be listed in its tuple; nothing is discovered by scanning. `make:command`, `make:job`, `make:seeder` and `make:migration` list new classes for you; add listeners to `LISTENERS` yourself. When an operation does not fit the standard handler actions, add a sub-resource module (`published_posts.store`) instead of a new verb. Put reusable multi-step operations in plain functions under `app/actions/`.
 
 Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...})`; do not mutate `os.environ`.
 

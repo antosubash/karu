@@ -1,10 +1,11 @@
-"""Shared template snippets for Karu scaffolds (pyproject, .env, migrations registry)."""
+"""Shared template snippets for Karu scaffolds (pyproject, .env, registries, test setup)."""
 
 from __future__ import annotations
 
 __all__ = [
     "DB_CHOICES",
     "MIGRATIONS_INIT",
+    "TESTS_CONFTEST",
     "env_file_content",
     "karu_extras",
     "render_pyproject",
@@ -28,6 +29,24 @@ MIGRATIONS_INIT = (
     "from karu.migrate import Migration\n\n"
     "MIGRATIONS: tuple[Migration, ...] = ()\n\n"
     '__all__ = ["MIGRATIONS"]\n'
+)
+
+
+TESTS_CONFTEST = (
+    '"""Shared test setup for {{app_name}}: every test builds its own application."""\n\n'
+    "from __future__ import annotations\n\n"
+    "from collections.abc import AsyncGenerator\n\n"
+    "import pytest\n"
+    "from karu.config import read_testing_env\n"
+    "from karu.crypt import generate_key\n"
+    "from karu.testing import TestClient\n\n"
+    "from app.bootstrap import create_options\n\n\n"
+    "@pytest.fixture\n"
+    "async def client() -> AsyncGenerator[TestClient]:\n"
+    '    """A client for the real application, configured for testing."""\n'
+    '    env = read_testing_env({"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"})\n'
+    "    async with TestClient(create_options(env)) as test_client:\n"
+    "        yield test_client\n"
 )
 
 

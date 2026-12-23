@@ -22,7 +22,7 @@ uv run karu key:generate --show
 ## Endpoints
 
 - `GET /` — Welcome Inertia page (`home`)
-- `GET /notes`, `POST /notes` — Notes Inertia page and form submission (`notes.page`, `notes.store_web`)
+- `GET /notes`, `POST /notes` — Notes Inertia page and form submission (`notes.index`, `notes.store`)
 - `GET /api/ping` — JSON health payload (`api.ping`)
 - `GET /api/notes`, `GET /api/notes/{note}`, `POST /api/notes` — Notes JSON API (`api.notes.*`)
 - `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — Session auth JSON API (`api.auth.*`)
@@ -30,4 +30,4 @@ uv run karu key:generate --show
 
 ## Authentication Wiring
 
-`app/bootstrap.py` wires `Options(users=auth.user_provider())` as the single user-provider declaration used by `Authenticate()` (`r.app.session_guard`) and WebSocket auth. `StartSession()` in `app/routes.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/migrations/`).
+`app/bootstrap.py` wires `Options(users=auth.user_provider())` as the single user-provider declaration used by `Authenticate()` (`r.app.session_guard`) and WebSocket auth. `StartSession()` in `app/routes/api.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/database/migrations/`).

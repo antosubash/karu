@@ -13,6 +13,7 @@ __all__ = [
     "MODEL",
     "SEEDER",
     "TEST",
+    "TEST_WITH_CLIENT",
 ]
 
 MODEL = '''"""{name} model."""
@@ -114,7 +115,7 @@ MIGRATION = Migration(name="{full_name}", up=up)
 
 HANDLER = '''"""{name} HTTP handlers.
 
-Register in app/routes.py, e.g.::
+Register in app/routes/web.py or app/routes/api.py, e.g.::
 
     router.get("/{slug}", {module}.index).name("{slug}.index")
     router.get("/{slug}/{{id}}", {module}.show).name("{slug}.show")
@@ -152,11 +153,23 @@ async def test_{snake}() -> None:
         response.assert_ok()
 '''
 
+TEST_WITH_CLIENT = '''"""Feature tests for {name}."""
+
+from __future__ import annotations
+
+from karu.testing import TestClient
+
+
+async def test_{snake}(client: TestClient) -> None:
+    response = await client.get("/up")
+    response.assert_ok()
+'''
+
 LISTENER = '''"""{name} event listener.
 
-Register it in app/bootstrap.py::
+Add it to ``LISTENERS`` in app/listeners/__init__.py::
 
-    Options(listeners=[({event}, {func})])
+    ({event}, {func})
     # or, from a register hook: registrar.listen({event}, {func}, queued=True)
 """
 
@@ -178,7 +191,7 @@ from karu.console import ConsoleContext
 
 
 class {name}:
-    """Register it in app/bootstrap.py: ``Options(commands=({name}(),))``."""
+    """Describe what {command} does; ``COMMANDS`` in app/commands lists it."""
 
     name = "{command}"
     description = "Describe what {command} does."

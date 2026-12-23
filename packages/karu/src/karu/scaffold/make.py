@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from karu._internal.fs import resolve_app_root
 from karu.console._args import flag_value, has_flag
 from karu.console.command import Command, ConsoleContext
 from karu.date import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._make_base import (
     class_name,
+    database_dir,
+    display_path,
     pluralize,
     snake_case,
     target_dir,
+    uses_flat_layout,
     write_new_file,
 )
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
+from karu.scaffold._registry import register_class
 
 __all__ = [
     "MakeCommandCommand",
@@ -51,14 +58,14 @@ class MakeModelCommand:
         c.info(f"Export it from app/models/__init__.py: from {module} import {name}")
         if has_flag(c.args, "-f") or has_flag(c.args, "--factory"):
             factory = _stubs.FACTORY.format(name=name, model_module=module)
-            factory_path = app_dir / "factories" / f"{snake}_factory.py"
+            factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
             if not write_new_file(c, factory_path, factory):
                 return 1
         if has_flag(c.args, "-m") or has_flag(c.args, "--migration"):
             clock = getattr(c.app, "clock", None)
             now = clock.now() if clock is not None else date_now()
             columns = '    t.string("name", 255)\n'
-            directory = app_dir / "migrations"
+            directory = database_dir(app_dir, "migrations")
             return generate_migration(c, directory, f"create_{table}", now, columns=columns)
         return 0
 
@@ -72,6 +79,8 @@ class _SimpleMake:
     usage = ""
     directory = ""
     package = True
+    registry: str | None = None
+    registers_instance = False
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         raise NotImplementedError
@@ -79,18 +88,43 @@ class _SimpleMake:
     def filename(self, snake: str) -> str:
         return f"{snake}.py"
 
+    def default_dir(self, app_root: Path) -> Path:
+        return app_root / self.directory
+
     def hint(self, name: str, snake: str) -> str | None:
+        """What to do next when the generated class was not registered automatically."""
         del name, snake
         return None
+
+    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
+        """List the new class in its package's registry tuple, when the app has one."""
+        package_dir = self.default_dir(resolve_app_root(c.app))
+        if self.registry is None or path.parent.resolve() != package_dir.resolve():
+            return False
+        package = ".".join(package_dir.relative_to(resolve_app_root(c.app)).parts)
+        if not register_class(
+            path.parent,
+            self.registry,
+            package=package,
+            stem=path.stem,
+            name=name,
+            call=self.registers_instance,
+        ):
+            return False
+        c.info(f"Registered it in {display_path(path.parent / '__init__.py', c)}")
+        return True
 
     async def handle(self, c: ConsoleContext) -> int:
         name = class_name(c, self.usage)
         if name is None:
             return 1
         snake = snake_case(name)
-        path = target_dir(c, self.directory) / self.filename(snake)
+        directory = target_dir(c, self.default_dir(resolve_app_root(c.app)))
+        path = directory / self.filename(snake)
         if not write_new_file(c, path, self.render(c, name, snake), package=self.package):
             return 1
+        if self.register(c, path, name):
+            return 0
         hint = self.hint(name, snake)
         if hint:
             c.info(hint)
@@ -114,17 +148,24 @@ class MakeTestCommand(_SimpleMake):
     """Generate a pytest module."""
 
     name = "make:test"
-    description = "Create a pytest module using TestClient under tests/."
+    description = "Create a pytest module using TestClient under tests/feature/."
     usage = "make:test <Name> [--dir=<path>]"
-    directory = "tests"
+    directory = "tests/feature"
     package = False
+
+    def default_dir(self, app_root: Path) -> Path:
+        return app_root / ("tests" if uses_flat_layout(app_root / "app") else self.directory)
 
     def filename(self, snake: str) -> str:
         return f"test_{snake.removeprefix('test_')}.py"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        del c
-        return _stubs.TEST.format(name=name, snake=snake.removeprefix("test_"))
+        conftest = resolve_app_root(c.app) / "tests" / "conftest.py"
+        shared = conftest.is_file() and "def client(" in conftest.read_text(encoding="utf-8")
+        stub = (
+            _stubs.TEST_WITH_CLIENT if shared and not flag_value(c.args, "--dir") else _stubs.TEST
+        )
+        return stub.format(name=name, snake=snake.removeprefix("test_"))
 
     def hint(self, name: str, snake: str) -> str | None:
         del name, snake
@@ -143,6 +184,10 @@ class MakeListenerCommand(_SimpleMake):
         event = flag_value(c.args, "--event") or "SomeEvent"
         return _stubs.LISTENER.format(name=name, func=snake, event=event)
 
+    def hint(self, name: str, snake: str) -> str | None:
+        del name
+        return f"Add (<Event>, {snake}) to LISTENERS in app/listeners/__init__.py"
+
 
 class MakeCommandCommand(_SimpleMake):
     """Generate a console command class."""
@@ -151,6 +196,8 @@ class MakeCommandCommand(_SimpleMake):
     description = "Create a console command class under app/commands."
     usage = "make:command <Name> [--command=<app:name>] [--dir=<path>]"
     directory = "app/commands"
+    registry = "COMMANDS"
+    registers_instance = True
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         base = snake.removesuffix("_command").replace("_", "-") or snake
@@ -167,16 +214,22 @@ class MakeSeederCommand(_SimpleMake):
     """Generate a database seeder."""
 
     name = "make:seeder"
-    description = "Create a database seeder under app/seeders."
+    description = "Create a database seeder under app/database/seeders."
     usage = "make:seeder <Name> [--dir=<path>]"
-    directory = "app/seeders"
+    directory = "app/database/seeders"
+    registry = "SEEDERS"
+
+    def default_dir(self, app_root: Path) -> Path:
+        return database_dir(app_root / "app", "seeders")
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c
         return _stubs.SEEDER.format(name=name, snake=snake.removesuffix("_seeder"))
 
     def hint(self, name: str, snake: str) -> str | None:
-        return f"Register it: Options(seeders=({name},)) (from app.seeders.{snake} import {name})"
+        return (
+            f"Register it: Options(seeders=({name},)) (import {name} from the new {snake} module)"
+        )
 
 
 def make_commands() -> tuple[Command, ...]:

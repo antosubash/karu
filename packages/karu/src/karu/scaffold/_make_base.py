@@ -14,11 +14,13 @@ from karu.str.inflect import plural
 __all__ = [
     "CLASS_NAME_RE",
     "class_name",
+    "database_dir",
     "display_path",
     "ensure_package",
     "pluralize",
     "snake_case",
     "target_dir",
+    "uses_flat_layout",
     "write_new_file",
 ]
 
@@ -51,10 +53,20 @@ def class_name(c: ConsoleContext, usage: str) -> str | None:
     return name
 
 
-def target_dir(c: ConsoleContext, default: str) -> Path:
+def target_dir(c: ConsoleContext, default: str | Path) -> Path:
     """``--dir`` when given, else ``<app root>/<default>``."""
     raw = flag_value(c.args, "--dir")
     return Path(raw) if raw else resolve_app_root(c.app) / default
+
+
+def uses_flat_layout(app_dir: Path) -> bool:
+    """Whether an app keeps ``migrations`` directly in ``app/``, as before ``app/database``."""
+    return (app_dir / "migrations").is_dir() and not (app_dir / "database").is_dir()
+
+
+def database_dir(app_dir: Path, kind: str) -> Path:
+    """Where ``app_dir`` keeps its migrations, seeders or factories."""
+    return app_dir / kind if uses_flat_layout(app_dir) else app_dir / "database" / kind
 
 
 def display_path(path: Path, c: ConsoleContext) -> str:
@@ -71,6 +83,8 @@ def display_path(path: Path, c: ConsoleContext) -> str:
 def ensure_package(directory: Path) -> None:
     """Create ``directory`` (and an empty ``__init__.py`` under ``app/``-style packages)."""
     directory.mkdir(parents=True, exist_ok=True)
+    if directory.parent.name == "database":
+        ensure_package(directory.parent)
     init = directory / "__init__.py"
     if not init.exists():
         init.write_text("", encoding="utf-8")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karu.scaffold._common import MIGRATIONS_INIT
+from karu.scaffold._common import MIGRATIONS_INIT, TESTS_CONFTEST
 
 __all__ = ["SSR_TEMPLATE_FILES"]
 
@@ -59,20 +59,25 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         'if __name__ == "__main__":\n'
         "    raise SystemExit(karu.run(create_options()))\n"
     ),
-    "app/migrations/__init__.py": MIGRATIONS_INIT,
+    "app/database/migrations/__init__.py": MIGRATIONS_INIT,
     "app/__init__.py": '"""{{app_name}} Jinja2 SSR package."""\n',
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} Jinja2 SSR app."""\n\n'
         "from __future__ import annotations\n\n"
         "from pathlib import Path\n\n"
-        "from karu import Options, Routes\n"
+        "from karu import Options, Registrar, Routes\n"
         "from karu.config import Config, Env\n"
         "from karu.head import HeadConfig\n"
         "from karu.middleware import MiddlewareStacks\n"
         "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
         "from karu.view import ViewEngine\n\n"
-        "from app.migrations import MIGRATIONS\n"
-        "from app.routes import register_bare, register_web\n\n"
+        "from app.commands import COMMANDS, schedule\n"
+        "from app.database.migrations import MIGRATIONS\n"
+        "from app.database.seeders import SEEDERS\n"
+        "from app.jobs import JOBS\n"
+        "from app.listeners import LISTENERS\n"
+        "from app.routes import channels, web\n"
+        "from app.services import Services\n\n"
         '__all__ = ["APP_ROOT", "create_options"]\n\n'
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
@@ -80,44 +85,61 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())\n\n\n"
         "def _configure_views(engine: ViewEngine) -> None:\n"
         "    del engine\n\n\n"
+        "def register(registrar: Registrar) -> None:\n"
+        '    """Add shared services and broadcast channels after all packages have registered."""\n'
+        "    registrar.services(Services.build(registrar.env))\n"
+        "    channels.register(registrar)\n\n\n"
         "def create_options(env: Env | None = None) -> Options:\n"
         '    """Build Karu Options (tests pass a testing ``env``; otherwise APP_ROOT/.env)."""\n'
         "    return Options(\n"
         "        env=env,\n"
         "        base_path=APP_ROOT,\n"
         "        migrations=MIGRATIONS,\n"
-        "        routes=Routes(web=register_web, bare=register_bare),\n"
+        "        seeders=SEEDERS,\n"
+        "        commands=COMMANDS,\n"
+        "        schedule=schedule.register,\n"
+        "        listeners=LISTENERS,\n"
+        "        jobs=JOBS,\n"
+        "        routes=Routes(web=web.register, bare=web.register_bare),\n"
+        "        register=register,\n"
         "        middleware=_configure_middleware,\n"
         "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
         "        configure_views=_configure_views,\n"
         "    )\n"
     ),
-    "app/routes.py": (
-        '"""Web route definitions for {{app_name}}."""\n\n'
+    "app/routes/web.py": (
+        '"""Browser-facing web routes for {{app_name}}."""\n\n'
         "from __future__ import annotations\n\n"
         "from karu.config import Config\n"
         "from karu.routing import Router\n"
-        "from karu.view import view\n"
-        "from karu.web import Request, Response, public_asset_handler, redirect\n\n"
-        '__all__ = ["register_bare", "register_web"]\n\n\n'
-        "async def home(r: Request) -> Response:\n"
-        '    """Render the welcome page."""\n'
-        "    del r\n"
-        '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
-        "async def submit(r: Request) -> Response:\n"
-        '    """Handle the sample CSRF-protected form submission."""\n'
-        "    del r\n"
-        '    return redirect("/", status=303)\n\n\n'
-        "def register_web(router: Router, cfg: Config) -> None:\n"
+        "from karu.web import public_asset_handler\n\n"
+        "from app.handlers import home\n\n\n"
+        "def register(router: Router, cfg: Config) -> None:\n"
         '    """Register Jinja2 SSR web routes."""\n'
         "    del cfg\n"
-        '    router.get("/", home).name("home")\n'
-        '    router.post("/", submit).name("home.submit")\n\n\n'
+        '    router.get("/", home.index).name("home")\n'
+        '    router.post("/", home.store).name("home.store")\n\n\n'
         "def register_bare(router: Router, cfg: Config) -> None:\n"
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
         '    router.get("/static/{path...}", public_asset_handler("public"))\n'
     ),
+    "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
+    "app/handlers/home.py": (
+        '"""Home page handlers."""\n\n'
+        "from __future__ import annotations\n\n"
+        "from karu.view import view\n"
+        "from karu.web import Request, Response, redirect\n\n\n"
+        "async def index(r: Request) -> Response:\n"
+        '    """Render the welcome page."""\n'
+        "    del r\n"
+        '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
+        "async def store(r: Request) -> Response:\n"
+        '    """Handle the sample CSRF-protected form submission."""\n'
+        "    del r\n"
+        '    return redirect("/", status=303)\n'
+    ),
+    "tests/conftest.py": TESTS_CONFTEST,
     "public/css/app.css": (
         "body {\n"
         "  font-family: system-ui, sans-serif;\n"
@@ -156,22 +178,20 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "  </form>\n"
         "{% endblock %}\n"
     ),
-    "tests/test_smoke.py": (
-        '"""Smoke tests for the {{app_name}} Jinja2 SSR app."""\n\n'
+    "tests/feature/test_home.py": (
+        '"""Feature tests for the {{app_name}} home page."""\n\n'
         "from __future__ import annotations\n\n"
-        "from karu.crypt import generate_key\n"
-        "from karu.testing import TestClient\n\n"
-        "from app.bootstrap import create_options\n\n\n"
-        "async def test_ssr_smoke() -> None:\n"
-        '    async with TestClient(create_options(), env={"APP_KEY": generate_key()}) as client:\n'
-        '        (await client.get("/up")).assert_ok()\n'
-        '        home = await client.get("/", headers={"Accept": "text/html"})\n'
-        "        home.assert_ok()\n"
-        '        home.assert_see("Welcome to {{app_name}}")\n'
-        "        home.assert_see('name=\"_token\"')\n"
-        '        home.assert_dont_see(\'name="_token" value=""\')\n'
-        '        css = await client.get("/static/css/app.css")\n'
-        "        css.assert_ok()\n"
-        '        assert "text/css" in css.headers.get("content-type", "")\n'
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_home_renders_a_csrf_protected_form(client: TestClient) -> None:\n"
+        '    (await client.get("/up")).assert_ok()\n'
+        '    home = await client.get("/", headers={"Accept": "text/html"})\n'
+        "    home.assert_ok()\n"
+        '    home.assert_see("Welcome to {{app_name}}")\n'
+        "    home.assert_see('name=\"_token\"')\n"
+        '    home.assert_dont_see(\'name="_token" value=""\')\n\n\n'
+        "async def test_stylesheet_is_served(client: TestClient) -> None:\n"
+        '    css = await client.get("/static/css/app.css")\n'
+        "    css.assert_ok()\n"
+        '    assert "text/css" in css.headers.get("content-type", "")\n'
     ),
 }

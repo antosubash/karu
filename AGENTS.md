@@ -19,7 +19,7 @@ Laravel for Go is the reference for features, structure, vocabulary, and default
 - `packages/karu/src/karu/` — Core `karu` framework package and CLI entrypoint.
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
-- `docs/principles.md` — Principles carried over from Laravel for Go, target app structure, and deliberate differences.
+- `docs/principles.md` — Principles carried over from Laravel for Go, app structure, and deliberate differences.
 - `docs/implementation-plan.md` — Master architecture, security invariants, subsystem mapping, and tiered roadmap.
 
 ## Commands

@@ -120,7 +120,8 @@ async def test_migrator_schema_dump_bootstrap_and_cli_commands(tmp_path: Path) -
 
         make_res = await client.command().run("make:migration", "CreateAuditLogs")
         assert make_res.exit_code == 0
-        created_path = tmp_path / "app" / "migrations" / "m20260501093000_create_audit_logs.py"
+        migrations_dir = tmp_path / "app" / "database" / "migrations"
+        created_path = migrations_dir / "m20260501093000_create_audit_logs.py"
         assert created_path.is_file()
         assert "MIGRATION = Migration(" in created_path.read_text(encoding="utf-8")
 

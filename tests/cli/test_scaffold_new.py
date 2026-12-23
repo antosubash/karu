@@ -140,7 +140,7 @@ def test_click_new_accepts_source_db_and_redis(tmp_path: Path) -> None:
 @pytest.mark.parametrize("kind", KINDS)
 def test_scaffold_has_migrations_registry_and_base_path(tmp_path: Path, kind: str) -> None:
     target = _scaffold(kind, tmp_path)
-    init = (target / "app" / "migrations" / "__init__.py").read_text(encoding="utf-8")
+    init = (target / "app" / "database" / "migrations" / "__init__.py").read_text(encoding="utf-8")
     assert "MIGRATIONS" in init
     bootstrap = (target / "app" / "bootstrap.py").read_text(encoding="utf-8")
     assert "migrations=MIGRATIONS" in bootstrap
@@ -150,9 +150,23 @@ def test_scaffold_has_migrations_registry_and_base_path(tmp_path: Path, kind: st
     assert "database.sqlite3" not in example
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_scaffold_uses_the_laravel_for_go_folders(tmp_path: Path, kind: str) -> None:
+    app = _scaffold(kind, tmp_path) / "app"
+    route_files = {"api": {"api"}, "ssr": {"web"}, "inertia": {"api", "web"}}[kind]
+    for route_file in ("channels", *route_files):
+        assert (app / "routes" / f"{route_file}.py").is_file()
+    for package in ("commands", "events", "handlers", "jobs", "listeners", "routes"):
+        assert (app / package / "__init__.py").is_file(), package
+    for package in ("migrations", "seeders", "factories"):
+        assert (app / "database" / package / "__init__.py").is_file(), package
+        assert not (app / package).exists(), package
+    assert (app / "services.py").is_file()
+
+
 def test_inertia_scaffold_is_wired_for_sessions_csrf_auth_and_errors(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path)
-    routes = (target / "app" / "routes.py").read_text(encoding="utf-8")
+    routes = (target / "app" / "routes" / "web.py").read_text(encoding="utf-8")
     for needle in (
         "EncryptCookies()",
         "StartSession()",
@@ -162,9 +176,13 @@ def test_inertia_scaffold_is_wired_for_sessions_csrf_auth_and_errors(tmp_path: P
         assert needle in routes
     assert "share_request" in (target / "app" / "middleware.py").read_text(encoding="utf-8")
     assert (target / "resources" / "js" / "pages" / "Error.tsx").is_file()
-    migrations = (target / "app" / "migrations" / "__init__.py").read_text(encoding="utf-8")
+    migrations = (target / "app" / "database" / "migrations" / "__init__.py").read_text(
+        encoding="utf-8"
+    )
     assert "create_users" in migrations
     assert (target / "app" / "models" / "user.py").is_file()
+    assert "# demo" in (target / "AGENTS.md").read_text(encoding="utf-8")
+    assert (target / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
 
 
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:

@@ -7,19 +7,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from karu._internal.fs import resolve_app_root
-from karu.console._args import positional_args
+from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
 from karu.date import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._common import MIGRATIONS_INIT
-from karu.scaffold._make_base import display_path, snake_case, target_dir
+from karu.scaffold._make_base import (
+    database_dir,
+    display_path,
+    ensure_package,
+    snake_case,
+)
+from karu.scaffold._registry import append_entry
 
 __all__ = ["MakeMigrationCommand", "create_migration_file", "register_migration"]
 
 _MIGRATION_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+$")
 _CREATE_RE = re.compile(r"^create_(\w+?)(?:_table)?$")
 _ALTER_RE = re.compile(r"^add_(\w+?)_to_(\w+?)(?:_table)?$")
-_TUPLE_RE = re.compile(r"^(MIGRATIONS\b[^=\n]*=\s*\()(.*?)(\))", re.MULTILINE | re.DOTALL)
 _USAGE = "make:migration <name> [--dir=<path>]"
 
 
@@ -89,32 +94,26 @@ def register_migration(
     Returns ``False`` when the registry does not have the generated shape (edit it by hand).
     """
     init = directory / "__init__.py"
+    if directory.parent.name == "database":
+        ensure_package(directory.parent)
     if not init.exists():
         init.write_text(MIGRATIONS_INIT, encoding="utf-8")
     text = init.read_text(encoding="utf-8")
-    match = _TUPLE_RE.search(text)
-    if match is None:
-        return False
-    alias = snake.upper()
-    items = [i.strip() for i in match.group(2).replace("\n", " ").split(",") if i.strip()]
-    if alias in items:
-        alias = f"{alias}_{full_name[1:15]}"
-    items.append(alias)
-    body = "".join(f"\n    {item}," for item in items) + "\n"
-    text = text[: match.start(2)] + body + text[match.end(2) :]
     package = _package_of(directory, root)
-    line = f"from {package}.{full_name} import MIGRATION as {alias}\n"
-    if len(line) > 101:  # keep within the scaffold's 100-column ruff limit
-        line = f"from {package}.{full_name} import (\n    MIGRATION as {alias},\n)\n"
-    import_re = rf"^from {re.escape(package)}\.m\d+\S* import (?:\([^)]*\)\n|.*\n)"
-    imports = list(re.finditer(import_re, text, re.M))
-    if imports:
-        pos = imports[-1].end()
-    else:
-        anchor = re.search(r"^MIGRATIONS\b", text, re.M)
-        pos = anchor.start() if anchor is not None else len(text)
-        line = f"{line}\n"
-    init.write_text(text[:pos] + line + text[pos:], encoding="utf-8")
+    alias = snake.upper()
+    if re.search(rf"\bas {alias}\b", text):
+        alias = f"{alias}_{full_name[1:15]}"
+    updated = append_entry(
+        text,
+        "MIGRATIONS",
+        package=package,
+        module=f"{package}.{full_name}",
+        name="MIGRATION",
+        alias=alias,
+    )
+    if updated is None:
+        return False
+    init.write_text(updated, encoding="utf-8")
     return True
 
 
@@ -138,7 +137,10 @@ class MakeMigrationCommand:
             return 1
         clock = getattr(c.app, "clock", None)
         now = clock.now() if clock is not None else date_now()
-        return generate_migration(c, target_dir(c, "app/migrations"), snake, now)
+        raw_dir = flag_value(c.args, "--dir")
+        app_dir = resolve_app_root(c.app) / "app"
+        directory = Path(raw_dir) if raw_dir else database_dir(app_dir, "migrations")
+        return generate_migration(c, directory, snake, now)
 
 
 def generate_migration(

@@ -19,6 +19,19 @@ __all__ = ["APP_NAME_RE", "scaffold_app"]
 
 APP_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
 
+# Folders every kind of app starts with, copied from the full-stack template.
+_SHARED_APP_PATHS = (
+    "commands",
+    "database/__init__.py",
+    "database/factories",
+    "database/seeders",
+    "events",
+    "jobs",
+    "listeners",
+    "routes/__init__.py",
+    "routes/channels.py",
+    "services.py",
+)
 _SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".ruff_cache", ".pytest_cache"})
 _SKIP_SUFFIXES = (".pyc", ".pyo")
 
@@ -46,6 +59,19 @@ def _write_env_file(env_path: Path, content: str, *, force: bool) -> None:
         handle.write(content)
 
 
+def _copy_file(src: Traversable, dst: Path, replacements: dict[str, str]) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    raw = src.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        dst.write_bytes(raw)
+        return
+    for token, value in replacements.items():
+        text = text.replace(token, value)
+    dst.write_text(text, encoding="utf-8")
+
+
 def _copy_tree(
     src: Traversable,
     dst: Path,
@@ -59,16 +85,17 @@ def _copy_tree(
         target_path = dst / entry_name
         if entry.is_dir():
             _copy_tree(entry, target_path, replacements)
-            continue
-        raw = entry.read_bytes()
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            target_path.write_bytes(raw)
-            continue
-        for token, value in replacements.items():
-            text = text.replace(token, value)
-        target_path.write_text(text, encoding="utf-8")
+        else:
+            _copy_file(entry, target_path, replacements)
+
+
+def _copy_shared_app(template_root: Traversable, app_dir: Path, tokens: dict[str, str]) -> None:
+    for rel_path in _SHARED_APP_PATHS:
+        source = template_root.joinpath("app", *rel_path.split("/"))
+        if source.is_dir():
+            _copy_tree(source, app_dir / rel_path, tokens)
+        else:
+            _copy_file(source, app_dir / rel_path, tokens)
 
 
 def _write_template_files(
@@ -125,6 +152,11 @@ def scaffold_app(
         "{{app_slug}}": slug,
         "{{app_name_kebab}}": kebab,
     }
+    template_root = files("karu").joinpath("_starter_template")
+    if not template_root.is_dir():
+        raise FileNotFoundError("Bundled Karu starter template not found in package data.")
+    if api or ssr:
+        _copy_shared_app(template_root, target / "app", replacements)
     if api:
         _write_template_files(target, API_TEMPLATE_FILES, replacements)
         description = "{{app_name}} JSON API built with Karu"
@@ -132,9 +164,6 @@ def scaffold_app(
         _write_template_files(target, SSR_TEMPLATE_FILES, replacements)
         description = "{{app_name}} Jinja2 SSR app built with Karu"
     else:
-        template_root = files("karu").joinpath("_starter_template")
-        if not template_root.is_dir():
-            raise FileNotFoundError("Bundled Karu starter template not found in package data.")
         _copy_tree(template_root, target, replacements)
         description = "{{app_name}} built with Karu"
     pyproject = render_pyproject(description, extras=extras, sources=source_toml(source, target))

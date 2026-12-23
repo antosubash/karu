@@ -92,7 +92,10 @@ def _sort_scored_rows(
         result.sort(key=lambda r: r[0])
         for field_name, direction in reversed(order_by):
             reverse = direction == "desc"
-            result.sort(key=lambda r, f=field_name: _sort_key_value(r[1].get(f)), reverse=reverse)
+            non_null = [r for r in result if r[1].get(field_name) is not None]
+            nulls = [r for r in result if r[1].get(field_name) is None]
+            non_null.sort(key=lambda r, f=field_name: _sort_key_value(r[1].get(f)), reverse=reverse)
+            result = non_null + nulls
         return result
     if has_score:
         return sorted(
@@ -516,7 +519,7 @@ class PgVectorSearchEngine(_SqlSearchEngineBase):
                 )
             vec = await self._embedder(query.query.strip())
 
-        if not query.filters and not query.facets:
+        if not query.filters and not query.facets and not query.order_by:
             total = await self._db().table(self._table).where("index_name", query.index).count()
             rows = await self.build_search_query(query, vec, paginate=True).get()
             hits = tuple(
@@ -528,18 +531,25 @@ class PgVectorSearchEngine(_SqlSearchEngineBase):
             return SearchResult(hits=hits, total=total, page=query.page, per_page=query.limit)
 
         rows = await self.build_search_query(query, vec, paginate=False).get()
-        matched: list[tuple[str, dict[str, Any]]] = []
+        matched: list[tuple[str, dict[str, Any], float | None]] = []
         for row in rows:
             doc = dict(decode_json(str(row["payload_json"])))
             if query.filters and not _matches_filters(doc, query.filters):
                 continue
-            matched.append((str(row["doc_id"]), doc))
+            matched.append((str(row["doc_id"]), doc, None))
 
-        facets = _compute_facets([doc for _, doc in matched], query.facets) if query.facets else {}
-        total = len(matched)
+        facets = (
+            _compute_facets([doc for _, doc, _ in matched], query.facets) if query.facets else {}
+        )
+        ordered = (
+            _sort_scored_rows(matched, query.order_by, has_score=False)
+            if query.order_by
+            else matched
+        )
+        total = len(ordered)
         start = (query.page - 1) * query.limit
-        page_rows = matched[start : start + query.limit]
-        hits = tuple(SearchHit(id=doc_id, document=doc) for doc_id, doc in page_rows)
+        page_rows = ordered[start : start + query.limit]
+        hits = tuple(SearchHit(id=doc_id, document=doc) for doc_id, doc, _ in page_rows)
         return SearchResult(
             hits=hits,
             total=total,

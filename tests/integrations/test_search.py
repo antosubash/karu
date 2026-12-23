@@ -382,9 +382,11 @@ async def test_memory_search_unicode_punctuation_and_heterogeneous_sort() -> Non
     res_punct = await engine.search(SearchQuery(index="docs", query="!!!"))
     assert res_punct.total == 0 and res_punct.hits == ()
 
-    # Heterogeneous sort types do not raise TypeError
-    sorted_res = await engine.search(SearchQuery(index="docs", order_by=(("rank", "asc"),)))
-    assert [h.id for h in sorted_res.hits] == ["4", "1", "2", "3"]
+    # Heterogeneous sort types do not raise TypeError, and None sorts last in both asc and desc
+    sorted_asc = await engine.search(SearchQuery(index="docs", order_by=(("rank", "asc"),)))
+    assert [h.id for h in sorted_asc.hits] == ["4", "1", "2", "3"]
+    sorted_desc = await engine.search(SearchQuery(index="docs", order_by=(("rank", "desc"),)))
+    assert [h.id for h in sorted_desc.hits] == ["2", "1", "4", "3"]
 
 
 async def test_http_engines_security_injection_traversal_and_import_errors() -> None:
@@ -411,15 +413,37 @@ async def test_http_engines_security_injection_traversal_and_import_errors() -> 
             )
         with pytest.raises(ValueError, match="must be finite"):
             await meili.search(SearchQuery(index="posts", filters={"score": float("nan")}))
+        with pytest.raises(ValueError, match="Invalid search filter field name"):
+            await meili.search(SearchQuery(index="posts", order_by=(("views:desc,secret", "asc"),)))
+        with pytest.raises(ValueError, match="Invalid search filter field name"):
+            await meili.search(SearchQuery(index="posts", facets=("tag,secret",)))
         assert fake.recorded() == []
 
-    # Typesense filter key injection & non-finite float rejected before HTTP call
+    # Typesense filter/order_by/facets injection & non-finite float rejected before HTTP call
     with HttpFake() as fake:
         with pytest.raises(ValueError, match="Invalid search filter field name"):
             await ts.search(SearchQuery(index="books", filters={"id:!=0 || secret": "x"}))
         with pytest.raises(ValueError, match="must be finite"):
             await ts.search(SearchQuery(index="books", filters={"price": float("inf")}))
+        with pytest.raises(ValueError, match="Invalid search filter field name"):
+            await ts.search(
+                SearchQuery(index="books", order_by=(("views:desc,_eval(secret:true)", "asc"),))
+            )
+        with pytest.raises(ValueError, match="Invalid search filter field name"):
+            await ts.search(SearchQuery(index="books", facets=("genre,secret",)))
         assert fake.recorded() == []
+
+    # Typesense vector_query k scales with page * limit for pagination
+    with HttpFake() as fake:
+        fake.fake(
+            "https://ts.example.test/collections/books/documents/search*",
+            HttpFake.response({"found": 0, "hits": []}),
+        )
+        await ts.search(SearchQuery(index="books", vector=(1.0, 0.0), limit=5, page=3))
+        from urllib.parse import parse_qs, urlparse
+
+        vec_qs = parse_qs(urlparse(str(fake.recorded()[0][0].url)).query)
+        assert vec_qs["vector_query"] == ["embedding:([1.0,0.0], k:15)"]
 
     # Typesense filter backslash+backtick escaping and delete ID quoting
     with HttpFake() as fake:

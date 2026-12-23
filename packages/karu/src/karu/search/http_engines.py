@@ -204,9 +204,11 @@ class MeilisearchEngine:
         if query.filters:
             payload["filter"] = _format_meili_filter(query.filters)
         if query.order_by:
-            payload["sort"] = [f"{col}:{direction}" for col, direction in query.order_by]
+            payload["sort"] = [
+                f"{_validate_filter_field(col)}:{direction}" for col, direction in query.order_by
+            ]
         if query.facets:
-            payload["facets"] = list(query.facets)
+            payload["facets"] = [_validate_filter_field(f) for f in query.facets]
         if query.vector is not None:
             payload["vector"] = list(query.vector)
 
@@ -357,12 +359,15 @@ class TypesenseEngine:
         if query.filters:
             params["filter_by"] = _format_typesense_filter(query.filters)
         if query.order_by:
-            params["sort_by"] = ",".join(f"{col}:{direction}" for col, direction in query.order_by)
+            params["sort_by"] = ",".join(
+                f"{_validate_filter_field(col)}:{direction}" for col, direction in query.order_by
+            )
         if query.facets:
-            params["facet_by"] = ",".join(query.facets)
+            params["facet_by"] = ",".join(_validate_filter_field(f) for f in query.facets)
         if query.vector is not None:
             vec_csv = ",".join(repr(v) for v in query.vector)
-            params["vector_query"] = f"embedding:([{vec_csv}], k:{query.limit})"
+            k = query.page * query.limit
+            params["vector_query"] = f"embedding:([{vec_csv}], k:{k})"
 
         data = await _http_json(
             self.http_client,

@@ -259,3 +259,22 @@ async def test_pgvector_search_engine_filters_facets_and_pagination() -> None:
     unfiltered = await engine.search(SearchQuery(index="articles", vector=(1.0, 0.0), limit=2))
     assert unfiltered.total == 5
     assert [h.id for h in unfiltered.hits] == ["1", "2"]
+
+    # order_by is honored both without and with filters
+    ordered_only = await engine.search(
+        SearchQuery(index="articles", vector=(1.0, 0.0), order_by=(("n", "desc"),), limit=2)
+    )
+    assert ordered_only.total == 5
+    assert [h.id for h in ordered_only.hits] == ["5", "4"]
+
+    ordered_filtered = await engine.search(
+        SearchQuery(
+            index="articles",
+            vector=(1.0, 0.0),
+            filters={"tag": "pub"},
+            order_by=(("n", "desc"),),
+            limit=2,
+        )
+    )
+    assert ordered_filtered.total == 3
+    assert [h.id for h in ordered_filtered.hits] == ["5", "4"]

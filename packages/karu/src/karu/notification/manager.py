@@ -47,14 +47,16 @@ class SendNotificationJob:
 
     __karu_job_name__ = "karu.notification.send"
     queue = "default"
-    tries = 3
-    backoff = (1.0, 5.0, 30.0)
-    timeout = 60.0
     after_commit = True
 
     channel: str
     notification_type: str
     payload: dict[str, Any]
+    tries: int = field(default=3, kw_only=True, repr=False, compare=False)
+    backoff: float | tuple[float, ...] = field(
+        default=(1.0, 5.0, 30.0), kw_only=True, repr=False, compare=False
+    )
+    timeout: float = field(default=60.0, kw_only=True, repr=False, compare=False)
     notifiable: Any = field(default=None, kw_only=True, repr=False, compare=False)
     notification: Any = field(default=None, kw_only=True, repr=False, compare=False)
 
@@ -118,9 +120,11 @@ class NotificationManager:
         return tuple(self._channels)
 
     def _resolve_channels(
-        self, notifiable: Any, notification: Notification, override: Sequence[str] | None
+        self, notifiable: Any, notification: Notification, override: Sequence[str] | str | None
     ) -> tuple[str, ...]:
         raw = notification.via(notifiable) if override is None else override
+        if isinstance(raw, str):
+            raw = (raw,)
         return tuple(dict.fromkeys(str(c).strip() for c in raw if str(c).strip()))
 
     async def send_now(
@@ -128,7 +132,7 @@ class NotificationManager:
         notifiables: Any,
         notification: Notification,
         *,
-        channels: Sequence[str] | None = None,
+        channels: Sequence[str] | str | None = None,
     ) -> None:
         """Send ``notification`` immediately to every notifiable (ignoring ``ShouldQueue``)."""
         for notifiable in _normalize_notifiables(notifiables):
@@ -191,6 +195,9 @@ class NotificationManager:
                     channel=ch_name,
                     notification_type=notification.database_type(),
                     payload=payload,
+                    tries=int(getattr(notification, "tries", 3)),
+                    backoff=getattr(notification, "backoff", (1.0, 5.0, 30.0)),
+                    timeout=float(getattr(notification, "timeout", 60.0)),
                     notifiable=notifiable,
                     notification=notification,
                 )
@@ -205,11 +212,11 @@ class NotificationManager:
         self, channel_name: str, notification_type: str, payload: Mapping[str, Any]
     ) -> Any:
         """Deliver a previously serialized queued notification payload on ``channel_name``."""
-        _ = notification_type
         ch = self.channel(channel_name)
         deliver_fn = getattr(ch, "send_queued", None)
         if not callable(deliver_fn):
             raise NotificationError(
-                f"Channel {channel_name!r} does not implement send_queued() for queued delivery."
+                f"Channel {channel_name!r} does not implement send_queued() for queued delivery "
+                f"of {notification_type!r}."
             )
         return await deliver_fn(payload)

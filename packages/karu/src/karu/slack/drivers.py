@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
 
 from karu._internal.json import SecretStr
+from karu._internal.outbound import outbound_http_client, unwrap_secret, validate_https_url
 from karu.httpclient.client import Client
 from karu.httpclient.errors import HttpClientError, HttpConnectionError
 from karu.slack.types import SlackError, SlackMessage, SlackReceipt
@@ -18,14 +18,6 @@ __all__ = [
     "MemorySlackDriver",
     "WebhookSlackDriver",
 ]
-
-
-def _validate_slack_endpoint(url: str, driver_name: str, allow_http: bool) -> str:
-    cleaned = url.strip()
-    scheme = urlsplit(cleaned).scheme.lower()
-    if scheme != "https" and not (allow_http and scheme == "http"):
-        raise ValueError(f"{driver_name} requires an https:// URL (got {url!r}).")
-    return cleaned
 
 
 class MemorySlackDriver:
@@ -94,12 +86,10 @@ class WebhookSlackDriver:
     allow_http_for_testing: bool = field(default=False, kw_only=True)
 
     def _resolved_url(self) -> str:
-        raw = (
-            self.webhook_url.get_secret_value()
-            if isinstance(self.webhook_url, SecretStr)
-            else self.webhook_url
+        raw = unwrap_secret(self.webhook_url)
+        return validate_https_url(
+            raw, label="WebhookSlackDriver", allow_http=self.allow_http_for_testing
         )
-        return _validate_slack_endpoint(raw, "WebhookSlackDriver", self.allow_http_for_testing)
 
     def __post_init__(self) -> None:
         self._resolved_url()
@@ -107,17 +97,11 @@ class WebhookSlackDriver:
     async def send(self, message: SlackMessage) -> SlackReceipt:
         url = self._resolved_url()
         payload = message.to_payload()
-        client = (
-            self.http_client if self.http_client is not None else Client().timeout(self.timeout)
-        )
-        owns_client = self.http_client is None
-        try:
-            response = await client.post(url, json=payload)
-        except (HttpClientError, HttpConnectionError) as exc:
-            raise SlackError(f"Slack webhook request failed: {exc}") from exc
-        finally:
-            if owns_client:
-                await client.close()
+        async with outbound_http_client(self.http_client, timeout=self.timeout) as client:
+            try:
+                response = await client.post(url, json=payload)
+            except (HttpClientError, HttpConnectionError) as exc:
+                raise SlackError(f"Slack webhook request failed: {exc}") from exc
 
         if response.status < 200 or response.status >= 300:
             raise SlackError(f"Slack webhook rejected message with HTTP {response.status}.")
@@ -146,8 +130,8 @@ class ApiSlackDriver:
         if self.default_channel is not None:
             cleaned = self.default_channel.strip()
             self.default_channel = cleaned or None
-        self._endpoint = _validate_slack_endpoint(
-            self.endpoint_url, "ApiSlackDriver", self.allow_http_for_testing
+        self._endpoint = validate_https_url(
+            self.endpoint_url, label="ApiSlackDriver", allow_http=self.allow_http_for_testing
         )
 
     @property
@@ -155,11 +139,7 @@ class ApiSlackDriver:
         return self._endpoint
 
     async def send(self, message: SlackMessage) -> SlackReceipt:
-        token = (
-            self.bot_token.get_secret_value()
-            if isinstance(self.bot_token, SecretStr)
-            else self.bot_token
-        ).strip()
+        token = unwrap_secret(self.bot_token).strip()
         if not token:
             raise SlackError("ApiSlackDriver requires a non-empty bot_token.")
         channel = message.channel or self.default_channel
@@ -167,23 +147,20 @@ class ApiSlackDriver:
             raise SlackError("ApiSlackDriver requires a message channel or default_channel.")
 
         payload = message.to_payload(default_channel=channel)
-        base_client = (
-            self.http_client if self.http_client is not None else Client().timeout(self.timeout)
-        )
-        owns_client = self.http_client is None
-        req_client = base_client.with_token(token).accept_json()
-        try:
-            response = await req_client.post(self._endpoint, json=payload)
-        except (HttpClientError, HttpConnectionError) as exc:
-            raise SlackError(f"Slack Web API request failed: {exc}") from exc
-        finally:
-            if owns_client:
-                await base_client.close()
+        async with outbound_http_client(self.http_client, timeout=self.timeout) as base_client:
+            req_client = base_client.with_token(token).accept_json()
+            try:
+                response = await req_client.post(self._endpoint, json=payload)
+            except (HttpClientError, HttpConnectionError) as exc:
+                raise SlackError(f"Slack Web API request failed: {exc}") from exc
 
         if response.status < 200 or response.status >= 300:
             raise SlackError(f"Slack Web API rejected message with HTTP {response.status}.")
 
-        raw_data = response.json() if response.body.strip() else {}
+        try:
+            raw_data = response.json() if response.body.strip() else {}
+        except ValueError as exc:
+            raise SlackError("Slack Web API returned invalid JSON.") from exc
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
         if data.get("ok") is not True:
             err = str(data.get("error") or "unknown_error")

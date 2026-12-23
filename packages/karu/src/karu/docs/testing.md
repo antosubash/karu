@@ -133,7 +133,7 @@ To read what a mail contained (for example a link to follow), use `sent()`: `[ma
 
 `MailFake` predicates (`assert_sent(pred)`, `assert_queued(Cls, pred)`, …) receive a view of the *built* message: `m.subject`, `m.to`, `m.cc`, `m.html`, `m.has_to(email)`, … come from the resolved `Message` (so `lambda m: m.subject == "Welcome"` works for a plain `Email()`), while attributes the message lacks fall through to your `Mailable` (`m.order`), and `isinstance(m, MyMailable)` still holds.
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, and `features()` / `fake_features()` (also `async with`) are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, and `fake_notifications()` (also `async with`) are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

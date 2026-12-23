@@ -1,4 +1,5 @@
-"""Lazy Phase 6 runtime builders, shutdown hook, and App mixin (storage, http, mail)."""
+"""Lazy Phase 6 runtime builders, shutdown hook, and App mixin
+(storage, http, mail, sms, slack, notifications)."""
 
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ __all__ = [
     "build_slack",
     "build_sms",
     "build_storage",
-    "ensure_mail_job_registered",
+    "ensure_phase6_jobs_registered",
     "init_phase6_state",
     "shutdown_phase6",
     "validate_phase6_config",
@@ -67,20 +68,27 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
         and not cfg.mail.resend_api_key.get_secret_value().strip()
     ):
         errors.append(ValueError("MAIL_MAILER is 'resend' but RESEND_API_KEY is not configured."))
-    elif (
-        mailer == "ses"
-        and "ses" not in custom_mailers
-        and (
+    elif mailer == "ses" and "ses" not in custom_mailers:
+        if (
             not cfg.mail.ses_access_key_id.strip()
             or not cfg.mail.ses_secret_access_key.get_secret_value().strip()
-        )
-    ):
-        errors.append(
-            ValueError(
-                "MAIL_MAILER is 'ses' but AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY "
-                "are not configured."
+        ):
+            errors.append(
+                ValueError(
+                    "MAIL_MAILER is 'ses' but AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY "
+                    "are not configured."
+                )
             )
-        )
+        from karu.mail.ses import _resolve_ses_endpoint
+
+        try:
+            _resolve_ses_endpoint(
+                cfg.mail.ses_region,
+                cfg.mail.ses_endpoint_url.strip() or None,
+                allow_http=False,
+            )
+        except ValueError as exc:
+            errors.append(exc)
 
     custom_disks = set(registrar.disk_items) | set(opts.disks or ())
     disk = _resolve_backend_name(
@@ -114,7 +122,7 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     app._http = app.options.http_client
 
 
-def ensure_mail_job_registered(registry: Any) -> None:
+def ensure_phase6_jobs_registered(registry: Any) -> None:
     """Register allowlisted JSON mail and notification jobs on a QueueManager registry once."""
     from karu.mail.manager import SendMailJob
     from karu.notification.manager import SendNotificationJob
@@ -234,7 +242,7 @@ def build_mail(app: Any) -> Any:
         )
     transports.update(app._mailers)
 
-    ensure_mail_job_registered(app.queue.registry)
+    ensure_phase6_jobs_registered(app.queue.registry)
     default_mailer = _resolve_backend_name(str(cfg.mailer), set(app._mailers), _BUILTIN_MAILERS)
     return Mailer(
         transports,
@@ -263,7 +271,7 @@ def build_notifications(app: Any) -> Any:
     """Create the per-App NotificationManager lazily with built-in and custom channels."""
     from karu.notification.manager import NotificationManager
 
-    ensure_mail_job_registered(app.queue.registry)
+    ensure_phase6_jobs_registered(app.queue.registry)
     return NotificationManager(
         app,
         channels=app._notification_channels,
@@ -272,8 +280,11 @@ def build_notifications(app: Any) -> Any:
 
 
 async def shutdown_phase6(app: Any) -> None:
-    """Close lazy Phase 6 resources (app.http) and reset mail cleanly on shutdown."""
+    """Close lazy Phase 6 resources (app.http) and reset Phase 6 managers on shutdown."""
     app._mail = None
+    app._sms = None
+    app._slack = None
+    app._notifications = None
     http_client = getattr(app, "_http", None)
     if http_client is not None:
         app._http = None
@@ -356,5 +367,5 @@ class Phase6AppMixin:
             from karu._boot_phase5 import build_queue_manager
 
             self._queue = build_queue_manager(self)
-        ensure_mail_job_registered(self._queue.registry)
+        ensure_phase6_jobs_registered(self._queue.registry)
         return self._queue

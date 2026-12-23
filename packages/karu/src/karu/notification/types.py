@@ -69,7 +69,8 @@ def resolve_route(notifiable: Any, channel: str) -> Any:
             return route_key()
         return getattr(notifiable, "id", None)
     if channel == "broadcast":
-        uid = getattr(notifiable, "id", None)
+        route_key = getattr(notifiable, "route_key", None)
+        uid = route_key() if callable(route_key) else getattr(notifiable, "id", None)
         return f"private-users.{uid}" if uid is not None else None
     return None
 

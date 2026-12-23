@@ -69,7 +69,7 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `SlackFake` | `with client.fake_slack() as fake:` | `sent()`, `assert_sent`, `assert_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `NotificationFake` | `with client.fake_notifications() as fake:` | `sent(Cls=None)`, `assert_sent_to`, `assert_not_sent_to`, `assert_nothing_sent`, `assert_count` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, and `features()` / `fake_features()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, and `fake_notifications()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

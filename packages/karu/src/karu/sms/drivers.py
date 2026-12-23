@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote
 
 from karu._internal.json import SecretStr
+from karu._internal.outbound import outbound_http_client, unwrap_secret, validate_https_url
 from karu.httpclient.client import Client
 from karu.httpclient.errors import HttpClientError, HttpConnectionError
 from karu.sms.types import SmsError, SmsMessage, SmsReceipt
@@ -19,17 +21,7 @@ __all__ = [
     "VonageSmsDriver",
 ]
 
-
-def _unwrap_secret(value: str | SecretStr) -> str:
-    return value.get_secret_value() if isinstance(value, SecretStr) else str(value)
-
-
-def _check_https_url(url: str, *, label: str, allow_http: bool) -> str:
-    cleaned = url.strip()
-    scheme = urlsplit(cleaned).scheme.lower()
-    if scheme != "https" and not (allow_http and scheme == "http"):
-        raise ValueError(f"{label} requires an https:// endpoint (got {url!r}).")
-    return cleaned
+_TWILIO_SID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 class MemorySmsDriver:
@@ -98,14 +90,17 @@ class TwilioSmsDriver:
     def __post_init__(self) -> None:
         self.account_sid = self.account_sid.strip()
         self.from_number = self.from_number.strip()
-        if not self.account_sid:
-            raise ValueError("TwilioSmsDriver requires a non-empty account_sid.")
+        if not self.account_sid or not _TWILIO_SID_RE.fullmatch(self.account_sid):
+            raise ValueError(
+                f"TwilioSmsDriver requires a valid account_sid (got {self.account_sid!r})."
+            )
+        encoded_sid = quote(self.account_sid, safe="")
         raw_url = (
             self.endpoint_url
             if self.endpoint_url is not None and self.endpoint_url.strip()
-            else f"https://api.twilio.com/2010-04-01/Accounts/{self.account_sid}/Messages.json"
+            else f"https://api.twilio.com/2010-04-01/Accounts/{encoded_sid}/Messages.json"
         )
-        self._endpoint = _check_https_url(
+        self._endpoint = validate_https_url(
             raw_url, label="TwilioSmsDriver", allow_http=self.allow_http_for_testing
         )
 
@@ -114,33 +109,32 @@ class TwilioSmsDriver:
         return self._endpoint
 
     async def send(self, message: SmsMessage) -> SmsReceipt:
-        token = _unwrap_secret(self.auth_token).strip()
+        token = unwrap_secret(self.auth_token).strip()
         if not token:
             raise SmsError("TwilioSmsDriver requires a non-empty auth_token.")
         sender = (message.from_ or self.from_number).strip()
         if not sender:
             raise SmsError("TwilioSmsDriver requires a non-empty from_number or message.from_.")
 
-        base_client = (
-            self.http_client if self.http_client is not None else Client().timeout(self.timeout)
-        )
-        owns_client = self.http_client is None
-        req_client = base_client.with_basic_auth(self.account_sid, token).as_form().accept_json()
-        try:
-            response = await req_client.post(
-                self._endpoint,
-                data={"To": message.to, "From": sender, "Body": message.body},
+        async with outbound_http_client(self.http_client, timeout=self.timeout) as base_client:
+            req_client = (
+                base_client.with_basic_auth(self.account_sid, token).as_form().accept_json()
             )
-        except (HttpClientError, HttpConnectionError) as exc:
-            raise SmsError(f"Twilio API request failed: {exc}") from exc
-        finally:
-            if owns_client:
-                await base_client.close()
+            try:
+                response = await req_client.post(
+                    self._endpoint,
+                    data={"To": message.to, "From": sender, "Body": message.body},
+                )
+            except (HttpClientError, HttpConnectionError) as exc:
+                raise SmsError(f"Twilio API request failed: {exc}") from exc
 
         if response.status < 200 or response.status >= 300:
             raise SmsError(f"Twilio API rejected SMS with HTTP {response.status}.")
 
-        raw_data = response.json() if response.body.strip() else {}
+        try:
+            raw_data = response.json() if response.body.strip() else {}
+        except ValueError as exc:
+            raise SmsError("Twilio API returned invalid JSON.") from exc
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
         return SmsReceipt(
             provider="twilio",
@@ -169,7 +163,7 @@ class VonageSmsDriver:
         self.from_number = self.from_number.strip()
         if not self.api_key:
             raise ValueError("VonageSmsDriver requires a non-empty api_key.")
-        self._endpoint = _check_https_url(
+        self._endpoint = validate_https_url(
             self.endpoint_url, label="VonageSmsDriver", allow_http=self.allow_http_for_testing
         )
 
@@ -178,7 +172,7 @@ class VonageSmsDriver:
         return self._endpoint
 
     async def send(self, message: SmsMessage) -> SmsReceipt:
-        secret = _unwrap_secret(self.api_secret).strip()
+        secret = unwrap_secret(self.api_secret).strip()
         if not secret:
             raise SmsError("VonageSmsDriver requires a non-empty api_secret.")
         sender = (message.from_ or self.from_number).strip()
@@ -192,30 +186,27 @@ class VonageSmsDriver:
             "to": message.to,
             "text": message.body,
         }
-        base_client = (
-            self.http_client if self.http_client is not None else Client().timeout(self.timeout)
-        )
-        owns_client = self.http_client is None
-        try:
-            response = await base_client.accept_json().post(self._endpoint, json=payload)
-        except (HttpClientError, HttpConnectionError) as exc:
-            raise SmsError(f"Vonage API request failed: {exc}") from exc
-        finally:
-            if owns_client:
-                await base_client.close()
+        async with outbound_http_client(self.http_client, timeout=self.timeout) as base_client:
+            try:
+                response = await base_client.accept_json().post(self._endpoint, json=payload)
+            except (HttpClientError, HttpConnectionError) as exc:
+                raise SmsError(f"Vonage API request failed: {exc}") from exc
 
         if response.status < 200 or response.status >= 300:
             raise SmsError(f"Vonage API rejected SMS with HTTP {response.status}.")
 
-        raw_data = response.json() if response.body.strip() else {}
+        try:
+            raw_data = response.json() if response.body.strip() else {}
+        except ValueError as exc:
+            raise SmsError("Vonage API returned invalid JSON.") from exc
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
         messages = data.get("messages")
-        first: dict[str, Any] = (
-            messages[0]
-            if isinstance(messages, list) and messages and isinstance(messages[0], dict)
-            else {}
-        )
-        status_code = str(first.get("status", "0"))
+        if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict):
+            raise SmsError("Vonage API returned an empty or malformed messages payload.")
+        first = messages[0]
+        if "status" not in first:
+            raise SmsError("Vonage API response is missing message status.")
+        status_code = str(first["status"])
         if status_code != "0":
             err_text = str(first.get("error-text") or f"status {status_code}")
             raise SmsError(f"Vonage API rejected SMS: {err_text}")

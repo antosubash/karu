@@ -1,4 +1,4 @@
-"""Mail transport protocol and implementations (log, discard, memory, SMTP, Resend)."""
+"""Mail transport protocol and implementations (log, discard, memory, SMTP, Resend, SES)."""
 
 from __future__ import annotations
 

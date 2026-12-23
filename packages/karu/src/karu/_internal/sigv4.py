@@ -10,18 +10,20 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 from karu import date as karu_date
 from karu._internal.json import SecretStr
+from karu._internal.outbound import unwrap_secret
 
 __all__ = ["sign_aws_v4"]
 
 _ALGORITHM = "AWS4-HMAC-SHA256"
-
-
-def _unwrap(value: str | SecretStr | None) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, SecretStr):
-        return value.get_secret_value()
-    return str(value)
+_RESERVED_HEADERS = frozenset(
+    {
+        "authorization",
+        "host",
+        "x-amz-date",
+        "x-amz-content-sha256",
+        "x-amz-security-token",
+    }
+)
 
 
 def _hmac_sha256(key: bytes, msg: str) -> bytes:
@@ -44,7 +46,7 @@ def _canonical_query(query: str) -> str:
 
 
 def _canonical_host(scheme: str, netloc: str) -> str:
-    host = netloc.strip()
+    host = netloc.strip().lower()
     if scheme == "https" and host.endswith(":443"):
         return host[:-4]
     if scheme == "http" and host.endswith(":80"):
@@ -84,8 +86,8 @@ def sign_aws_v4(
     svc = service.strip()
     reg = region.strip()
     key_id = access_key_id.strip()
-    secret = _unwrap(secret_access_key).strip()
-    token = _unwrap(session_token).strip()
+    secret = unwrap_secret(secret_access_key).strip()
+    token = unwrap_secret(session_token).strip()
     if not svc or not reg:
         raise ValueError("AWS SigV4 signing requires non-empty service and region.")
     if not key_id or not secret:
@@ -103,13 +105,18 @@ def sign_aws_v4(
     host = _canonical_host(parsed.scheme.lower(), parsed.netloc)
 
     out_headers: dict[str, str] = {}
+    out_header_keys: dict[str, str] = {}
     canonical_map: dict[str, str] = {}
     if headers:
         for name, val in headers.items():
             lower = name.strip().lower()
-            if not lower or lower == "authorization":
+            if not lower or lower in _RESERVED_HEADERS:
                 continue
+            prev_key = out_header_keys.get(lower)
+            if prev_key is not None and prev_key != name:
+                out_headers.pop(prev_key, None)
             out_headers[name] = val
+            out_header_keys[lower] = name
             canonical_map[lower] = _normalize_header_value(val)
 
     canonical_map["host"] = host

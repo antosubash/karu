@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
 
 from karu._internal.json import SecretStr, encode_json
+from karu._internal.outbound import outbound_http_client, unwrap_secret, validate_https_url
 from karu._internal.sigv4 import sign_aws_v4
 from karu.httpclient.client import Client
 from karu.httpclient.errors import HttpClientError, HttpConnectionError
@@ -16,18 +17,19 @@ from karu.mail.message import MailError, Message
 __all__ = ["SESTransport"]
 
 _SES_V2_PATH = "/v2/email/outbound-emails"
+_AWS_REGION_RE = re.compile(r"^[a-z0-9-]+$")
 
 
 def _resolve_ses_endpoint(region: str, endpoint_url: str | None, allow_http: bool) -> str:
+    cleaned_region = region.strip()
+    if not cleaned_region or not _AWS_REGION_RE.fullmatch(cleaned_region):
+        raise ValueError(f"SESTransport requires a valid AWS region (got {region!r}).")
     if endpoint_url is not None and endpoint_url.strip():
         base = endpoint_url.strip().rstrip("/")
         url = base if base.endswith(_SES_V2_PATH) else f"{base}{_SES_V2_PATH}"
     else:
-        url = f"https://email.{region}.amazonaws.com{_SES_V2_PATH}"
-    scheme = urlsplit(url).scheme.lower()
-    if scheme != "https" and not (allow_http and scheme == "http"):
-        raise ValueError(f"SESTransport requires an https:// endpoint (got {url!r}).")
-    return url
+        url = f"https://email.{cleaned_region}.amazonaws.com{_SES_V2_PATH}"
+    return validate_https_url(url, label="SESTransport", allow_http=allow_http)
 
 
 @dataclass(slots=True)
@@ -80,11 +82,7 @@ class SESTransport:
     async def send(self, message: Message) -> None:
         if not message.all_recipients():
             raise MailError("Cannot send email with no recipients.")
-        secret = (
-            self.secret_access_key.get_secret_value()
-            if isinstance(self.secret_access_key, SecretStr)
-            else self.secret_access_key
-        )
+        secret = unwrap_secret(self.secret_access_key)
         if not self.access_key_id or not secret.strip():
             raise MailError("SESTransport requires non-empty AWS credentials.")
 
@@ -104,21 +102,15 @@ class SESTransport:
             body=body_bytes,
         )
 
-        client = (
-            self.http_client if self.http_client is not None else Client().timeout(self.timeout)
-        )
-        owns_client = self.http_client is None
-        try:
-            response = await client.post(
-                self._endpoint,
-                content=body_bytes,
-                headers=signed_headers,
-            )
-        except (HttpClientError, HttpConnectionError) as exc:
-            raise MailError(f"SES API request failed: {exc}") from exc
-        finally:
-            if owns_client:
-                await client.close()
+        async with outbound_http_client(self.http_client, timeout=self.timeout) as client:
+            try:
+                response = await client.post(
+                    self._endpoint,
+                    content=body_bytes,
+                    headers=signed_headers,
+                )
+            except (HttpClientError, HttpConnectionError) as exc:
+                raise MailError(f"SES API request failed: {exc}") from exc
 
         if response.status < 200 or response.status >= 300:
             raise MailError(f"SES API rejected message with HTTP {response.status}.")

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 from collections.abc import Callable
 
 from karu import date as karu_date
 from karu._internal.json import SecretStr
+from karu._internal.outbound import unwrap_secret
 from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response
@@ -27,11 +29,7 @@ def sign_slack_request(
     body: bytes | str,
 ) -> str:
     """Compute a Slack ``v0=<hmac-sha256>`` request signature."""
-    secret = (
-        signing_secret.get_secret_value()
-        if isinstance(signing_secret, SecretStr)
-        else str(signing_secret)
-    )
+    secret = unwrap_secret(signing_secret)
     raw_body = body.encode("utf-8") if isinstance(body, str) else bytes(body)
     basestring = f"{_SIGNATURE_VERSION}:{timestamp}:".encode() + raw_body
     digest = hmac.new(secret.encode("utf-8"), basestring, hashlib.sha256).hexdigest()
@@ -58,18 +56,18 @@ class VerifySlackSignature:
         *,
         tolerance: float = 300.0,
     ) -> None:
-        if tolerance < 0:
-            raise ValueError("VerifySlackSignature tolerance must be >= 0 seconds.")
+        if not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("VerifySlackSignature tolerance must be a finite number >= 0 seconds.")
         self._signing_secret = signing_secret
         self._tolerance = float(tolerance)
 
     def _resolve_secret(self, r: Request) -> str:
-        raw = self._signing_secret(r) if callable(self._signing_secret) else self._signing_secret
-        if raw is None:
+        secret = self._signing_secret
+        if secret is None:
             return ""
-        if isinstance(raw, SecretStr):
-            return raw.get_secret_value().strip()
-        return str(raw).strip()
+        if isinstance(secret, (str, SecretStr)):
+            return unwrap_secret(secret).strip()
+        return unwrap_secret(secret(r)).strip()
 
     async def handle(self, r: Request, next: Next) -> Response:
         secret = self._resolve_secret(r)

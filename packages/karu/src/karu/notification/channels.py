@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -13,6 +14,8 @@ from karu.mail.message import Message
 from karu.notification.types import Notification, NotificationError, resolve_route
 from karu.slack.types import SlackMessage
 from karu.sms.types import SmsMessage
+
+_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 __all__ = [
     "BroadcastNotificationChannel",
@@ -105,6 +108,9 @@ class DatabaseNotificationChannel:
     """Persist notifications to the SQL ``notifications`` table (lazy ``karu.db`` import)."""
 
     def __init__(self, app: Any, *, table: str = "notifications") -> None:
+        # Validate without importing karu.db.dialect (keeps base install free of SQLAlchemy).
+        if not _SQL_IDENT_RE.fullmatch(table):
+            raise ValueError(f"Invalid notifications table identifier: {table!r}.")
         self._app = app
         self._table = table
 
@@ -131,12 +137,9 @@ class DatabaseNotificationChannel:
         return await self.send_queued(row)
 
     async def send_queued(self, payload: Mapping[str, Any]) -> str:
-        from karu.db.dialect import validate_identifier
-
-        tbl = validate_identifier(self._table)
         now = karu_date.now()
         notif_id = str(payload.get("id") or uuid.uuid4())
-        await self._app.db.table(tbl).insert(
+        await self._app.db.table(self._table).insert(
             {
                 "id": notif_id,
                 "type": str(payload["type"]),
@@ -157,7 +160,9 @@ class BroadcastNotificationChannel:
     def __init__(self, app: Any) -> None:
         self._app = app
 
-    def prepare_queued(self, notifiable: Any, notification: Notification) -> dict[str, Any]:
+    def _resolve_broadcast(
+        self, notifiable: Any, notification: Notification
+    ) -> tuple[list[str], str, dict[str, Any]]:
         raw = notification.to_broadcast(notifiable)
         if not isinstance(raw, Mapping):
             raise NotificationError("to_broadcast() must return a mapping.")
@@ -168,22 +173,23 @@ class BroadcastNotificationChannel:
                 "has no broadcast route."
             )
         channels = (
-            [str(route)]
-            if isinstance(route, str)
-            else [str(c) for c in route]
-            if isinstance(route, Sequence) and not isinstance(route, (bytes, bytearray))
+            [str(c) for c in route]
+            if isinstance(route, Sequence) and not isinstance(route, (str, bytes, bytearray))
             else [str(route)]
         )
-        safe_data = decode_json(encode_json_str(dict(raw)))
+        return channels, notification.broadcast_as(), dict(raw)
+
+    def prepare_queued(self, notifiable: Any, notification: Notification) -> dict[str, Any]:
+        channels, event, raw_data = self._resolve_broadcast(notifiable, notification)
         return {
             "channels": channels,
-            "event": notification.broadcast_as(),
-            "data": safe_data,
+            "event": event,
+            "data": decode_json(encode_json_str(raw_data)),
         }
 
     async def send(self, notifiable: Any, notification: Notification) -> Any:
-        prepared = self.prepare_queued(notifiable, notification)
-        return await self.send_queued(prepared)
+        channels, event, raw_data = self._resolve_broadcast(notifiable, notification)
+        return await self._app.broadcaster.publish(channels, event, raw_data)
 
     async def send_queued(self, payload: Mapping[str, Any]) -> Any:
         channels = list(payload.get("channels", ()))

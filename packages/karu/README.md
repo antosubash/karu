@@ -27,7 +27,6 @@ Optional extras:
 | `karu[schedule]` | Cron schedule expressions (`croniter`) |
 | `karu[bcrypt]` | bcrypt password hashing driver (`bcrypt`) |
 | `karu[testing]` | Faker helpers in `karu.factory` (`faker`) |
-| `karu[websockets]` | WebSocket transport support (`websockets`) |
 | `karu[otel]` | OpenTelemetry exporter dependencies |
 
 ## Quickstart

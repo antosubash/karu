@@ -65,13 +65,16 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` | `assert_broadcast`, `assert_broadcast_on`, `assert_not_broadcast`, `assert_nothing_broadcast` |
 | `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to`; read mails back with `sent(Cls)` / `queued(Cls)` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, and `fake_broadcast()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, and `fake_broadcast()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
 
 ## Contract Suites (`karu.testing.contracts`)
 
-Verify parity across SQLite, PostgreSQL, storage backends, models, and fakes with reusable suites:
+Verify parity across SQLite, PostgreSQL, Redis, storage, mail, queue, auth, and broadcast backends with reusable suites:
 
 - DB: `contract_crud_and_query_builder`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`
 - Schema & migrations: `contract_schema_and_migrations`, `contract_postgres_concurrent_index`
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`
-- Storage: `contract_disk_operations`
+- Cache, session & rate: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_atomic_window_counter`
+- Queue & batches: `contract_queue_driver`, `contract_batch_repository`
+- Storage, mail, hash & auth: `contract_disk_operations`, `contract_mail_transport`, `contract_hasher`, `contract_users_provider`
+- Broadcast & multi-node: `contract_broadcast_driver`, `contract_broadcast_presence`, `contract_broadcast_history`, `contract_cross_node_shared_state`

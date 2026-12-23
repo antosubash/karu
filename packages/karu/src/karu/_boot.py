@@ -117,7 +117,7 @@ def build_middleware_stacks(
             invoke_hook(hook, stacks, cfg)
         except Exception as exc:
             errors.append(exc)
-    for stack in (stacks.global_, stacks.web, stacks.api, stacks.bare):
+    for stack in (stacks.global_, stacks.web, stacks.api, stacks.bare, stacks.reverb):
         _validate_cors_items(stack.items(), errors)
     return stacks
 

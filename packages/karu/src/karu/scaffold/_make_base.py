@@ -9,6 +9,7 @@ from pathlib import Path
 from karu._internal.fs import resolve_app_root
 from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
+from karu.str.inflect import plural
 
 __all__ = [
     "CLASS_NAME_RE",
@@ -32,12 +33,8 @@ def snake_case(raw: str) -> str:
 
 
 def pluralize(word: str) -> str:
-    """Naive English plural for table names (``category`` -> ``categories``)."""
-    if re.search(r"[^aeiou]y$", word):
-        return word[:-1] + "ies"
-    if re.search(r"(s|x|z|ch|sh)$", word):
-        return word + "es"
-    return word + "s"
+    """English plural for table names (``category`` -> ``categories``)."""
+    return plural(word)
 
 
 def class_name(c: ConsoleContext, usage: str) -> str | None:

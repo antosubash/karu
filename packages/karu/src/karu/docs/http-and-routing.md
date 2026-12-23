@@ -93,6 +93,30 @@ Key `Router` methods:
 - **Inspection & validation:** `router.routes` (property returning `tuple[Route, ...]`), `compile(health_path="/up")`, plus helpers `register_resource`, `register_singleton`, `compile_router`, `validate_routes`, `singularize`.
 - **Liveness and readiness probes (`Routes`):** `Routes(health="/up")` (default) serves a lightweight `200 "ok"` liveness response on `GET`/`HEAD` before middleware; set `health=None` to disable. Opt into a readiness probe with `Routes(ready="/ready")`: it returns `503 {"status": "shutting_down", "checks": {}}` once graceful shutdown begins (`app.stop_event`), otherwise runs short-timeout reachability checks against configured `db` (`SELECT 1`) and `redis` (`PING`) connections, returning `200 {"status": "ok", "checks": {...}}` or `503 {"status": "degraded", "checks": {...}}` without leaking raw error details.
 
+## OpenAPI 3.1 (`karu.openapi`)
+
+Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`:
+
+```python
+from karu import App, OpenAPIConfig, Options, Routes
+
+app = App(
+    Options(
+        routes=Routes(api=api_routes),
+        openapi=OpenAPIConfig(
+            title="Billing API",
+            version="1.0.0",
+            swagger_path="/docs",
+            scalar_path="/scalar",
+        ),
+    )
+)
+```
+
+- Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas, and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
+
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)
 
 Every `App` owns one in-process hub at `app.reverb` (`ChannelHub`) and one `app.broadcaster`. The hub delivers to sockets in *this* process; `BROADCAST_DRIVER` decides how a broadcast reaches every process.
@@ -212,6 +236,7 @@ Default global stack configured during `App` boot:
 Other exports in `karu.middleware`:
 
 - `CacheHeaders`
+- `PreventStaleDatabaseReads` (pins subsequent client reads to the primary DB for a short cookie-tracked window after a write)
 - `ValidateSignature`
 - `Middleware`, `MiddlewareFn`, `MiddlewareStack`, `MiddlewareStacks`, `Next`, `compose`, `middleware_func`, `PEEK_LIMIT`
 
@@ -219,11 +244,11 @@ Other exports in `karu.middleware`:
 >
 > **`TrustHosts` environment behavior:** `TrustHosts` skips `Host` header checks when `APP_ENV` is `local` or `testing`. To verify `400 Bad Request` enforcement for untrusted hosts locally or in tests, test with `APP_ENV=production` or register `TrustHosts(hosts=..., env="production")` explicitly.
 >
-> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `("*",)` for backwards compatibility, which lets any direct TCP peer supply `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers (and emits a `karu.runtime` `security.trusted_proxies_wildcard` warning when `APP_ENV=production`). In production, always set `TRUSTED_PROXIES` explicitly to your reverse proxy IPs/CIDRs (e.g. `127.0.0.1,::1`) or `""` when serving clients directly.
+> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `()` (fail-closed), so untrusted `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are stripped by default. Behind a reverse proxy, set `TRUSTED_PROXIES` explicitly to your proxy IPs/CIDRs (e.g. `127.0.0.1,::1`). Wildcard `*` emits a `karu.runtime` `security.trusted_proxies_wildcard` warning in `production`.
 >
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 
-Customize `global_`, `web`, `api`, and `bare` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. The hook is `hook(stacks)` or `hook(stacks, cfg)`; the two-argument form receives the loaded `Config`, e.g. `stacks.global_.replace(TrustHosts, TrustHosts(("api.example.com",), app_url=cfg.app.url, env=cfg.app.env))`.
+Customize `global_`, `web`, `api`, `bare`, and `reverb` stacks via `Options(middleware=hook)` or `registrar.middleware(hook)`. The hook is `hook(stacks)` or `hook(stacks, cfg)`; the two-argument form receives the loaded `Config`, e.g. `stacks.global_.replace(TrustHosts, TrustHosts(("api.example.com",), app_url=cfg.app.url, env=cfg.app.env))`. Standalone `reverb:start` uses `stacks.reverb` when populated and falls back to `stacks.web` otherwise.
 
 `Throttle` adds `X-RateLimit-Limit` / `X-RateLimit-Remaining` to every response that consumed a hit, including error responses raised downstream (`422`, `403`, ...).
 

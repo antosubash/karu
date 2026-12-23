@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-import re
 import sys
 import typing
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ from typing import Any, ClassVar, cast, get_args, get_origin, get_type_hints
 
 from karu.model._helpers import contains_wrapper, strip_optional, unwrap_annotated
 from karu.str.case import snake
+from karu.str.inflect import plural
 
 __all__ = [
     "MODEL_INTERNAL_SLOTS",
@@ -67,9 +67,6 @@ def inject_internal_slots[M](target: type[M]) -> type[M]:
         else (*target.__bases__, _KaruInternalSlots)
     )
     return cast(type[M], type(target.__name__, bases, ns))
-
-
-_CONSONANT_Y_RE = re.compile(r"[^aeiou]y$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,22 +131,12 @@ def soft_delete_col(*, name: str | None = None) -> Column:
     return Column(name=name, deleted_at=True)
 
 
-def _pluralize(word: str) -> str:
-    if not word:
-        return word
-    if _CONSONANT_Y_RE.search(word):
-        return word[:-1] + "ies"
-    if word.endswith(("s", "x", "z", "ch", "sh")):
-        return word + "zes" if word.endswith("z") and not word.endswith("zz") else word + "es"
-    return word + "s"
-
-
 def infer_table_name(cls: type[Any]) -> str:
     """Return explicit __table__ or pluralized snake_case class name."""
     explicit = getattr(cls, "__table__", None)
     if isinstance(explicit, str) and explicit:
         return explicit
-    return _pluralize(snake(cls.__name__))
+    return plural(snake(cls.__name__))
 
 
 def merge_column_meta(items: tuple[Any, ...]) -> tuple[Column, Any | None]:

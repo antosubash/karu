@@ -28,6 +28,7 @@ from karu._internal.scope import (
 from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import MiddlewareStacks, compose
 from karu.routing.matcher import CompiledRoute, CompiledRouter
+from karu.tracing.context import parse_traceparent, set_trace_context
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web._handler_guard import check_unawaited, guard_handler
 from karu.web._readiness import build_readiness_response
@@ -243,11 +244,16 @@ class Kernel:
             req.set_route_info(name="", pattern="", path_params={}, json_only=True)
         reporter = resolve_reporter(self._app)
         tracer = resolve_tracer(self._app)
+        tracing_cfg = getattr(getattr(self._app, "config", None), "tracing", None)
+        ignore_incoming = bool(getattr(tracing_cfg, "ignore_incoming_headers", False))
+        incoming_trace = None if ignore_incoming else parse_traceparent(headers.get("traceparent"))
         status = 500
         duration_ms = 0.0
 
         try:
             async with enter_unit(self._app, request=req, reporter=reporter) as unit:
+                if incoming_trace is not None:
+                    set_trace_context(incoming_trace)
                 set_log_attrs(
                     merge_cow_attrs(
                         get_log_attrs(),

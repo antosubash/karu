@@ -81,6 +81,10 @@ class DB:
         self.read_engines = ()
         return self
 
+    def use_write_pdo(self) -> None:
+        """Pin subsequent reads in the active UnitScope to the primary (writer) engine."""
+        mark_sticky(self.identity)
+
     def on_query(self, listener: QueryListener) -> None:
         self._listeners.append(listener)
 

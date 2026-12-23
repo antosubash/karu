@@ -221,6 +221,11 @@ Read time with `karu.date.now()` (the scope's controllable clock; always an awar
 
 Outside an app scope the default timezone is UTC. Changing `APP_TIMEZONE` from `UTC` changes what `today()`/`is_today()`/`start_of_day()`/`end_of_day()` return.
 
+## Observability (`karu.metrics`, `karu.tracing`)
+
+- **Metrics:** Opt in via `Options(metrics=MetricsConfig(path="/metrics", auth_token=...))`. Exposes per-`App` Prometheus text exposition for HTTP requests/latency/in-flight, DB pool gauges, and queue depth/job outcomes (excluded from OpenAPI specs).
+- **Tracing:** Pass `Options(tracer=OTelConfig(...))` / `RecordingTracer()` or enable via `TRACING_ENABLED=true` (`karu[otel]`). Spans automatically cover `http.request`, `db.query`, `http.client`, `queue.dispatch`, and `queue.process`; use `async with karu.tracing.start("my.span"):` for custom spans. Incoming W3C `traceparent` headers are extracted (unless `TRACING_IGNORE_INCOMING_HEADERS=true`) and propagated by `karu.httpclient`.
+
 ## Console (`karu.console`)
 
 Commands implement the `Command` protocol (`name: str`, `description: str`, `async def handle(self, c: ConsoleContext) -> int`). `ConsoleContext` includes injectable prompt helpers (`ask()`, `confirm()`, `confirm_to_proceed()`, `search()`) and Rich output helpers (`echo()`, `info()`, `warning()`, `error()`, `table()`).

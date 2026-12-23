@@ -115,6 +115,18 @@ class App(
                     errors.append(exc)
             else:
                 resolved_tracer = opts.tracer
+        elif self.config.tracing.enabled:
+            from karu.tracing.otel import OTelConfig
+
+            env_otel = OTelConfig(
+                service_name=self.config.tracing.service_name,
+                otlp_endpoint=self.config.tracing.endpoint or None,
+            )
+            try:
+                env_otel.validate()
+                otel_config = env_otel
+            except ValueError as exc:
+                errors.append(exc)
 
         errors.extend(self.env.errors[drained:])
         if errors:

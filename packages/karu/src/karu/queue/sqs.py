@@ -34,16 +34,10 @@ def _validate_int_range(value: int, *, name: str, lo: int, hi: int) -> int:
     return value
 
 
-def _clamp_delay(seconds: float) -> int:
+def _clamp_seconds(seconds: float, maximum: int) -> int:
     if math.isnan(seconds) or math.isinf(seconds) or seconds <= 0.0:
         return 0
-    return min(_MAX_DELAY_SECONDS, int(seconds + 1e-6))
-
-
-def _clamp_visibility(seconds: float) -> int:
-    if math.isnan(seconds) or math.isinf(seconds) or seconds <= 0.0:
-        return 0
-    return min(_MAX_VISIBILITY_TIMEOUT, int(seconds + 1e-6))
+    return min(maximum, int(seconds + 1e-6))
 
 
 def _encode_receipt(queue_url: str, receipt_handle: str) -> str:
@@ -212,7 +206,9 @@ class SQSDriver:
 
     async def push(self, envelope: JobEnvelope) -> str:
         queue_url = self.resolve_queue_url(envelope.queue)
-        delay_seconds = _clamp_delay(envelope.available_at - now_ts(self.clock))
+        delay_seconds = _clamp_seconds(
+            envelope.available_at - now_ts(self.clock), _MAX_DELAY_SECONDS
+        )
         payload: dict[str, Any] = {
             "QueueUrl": queue_url,
             "MessageBody": envelope.to_json(),
@@ -244,7 +240,7 @@ class SQSDriver:
                         "Id": entry_id,
                         "MessageBody": env.to_json(),
                     }
-                    delay_seconds = _clamp_delay(env.available_at - now)
+                    delay_seconds = _clamp_seconds(env.available_at - now, _MAX_DELAY_SECONDS)
                     if delay_seconds > 0:
                         entry["DelaySeconds"] = delay_seconds
                     entries.append(entry)
@@ -320,7 +316,7 @@ class SQSDriver:
             {
                 "QueueUrl": queue_url,
                 "ReceiptHandle": receipt_handle,
-                "VisibilityTimeout": _clamp_visibility(float(delay)),
+                "VisibilityTimeout": _clamp_seconds(float(delay), _MAX_VISIBILITY_TIMEOUT),
             },
             queue_url=queue_url,
         )

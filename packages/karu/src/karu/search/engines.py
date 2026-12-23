@@ -71,14 +71,12 @@ def _compute_facets(
     return out
 
 
-def _sort_key_value(val: Any) -> tuple[int, int, Any]:
-    if val is None:
-        return (1, 0, "")
+def _sort_key_value(val: Any) -> tuple[int, Any]:
     if isinstance(val, bool):
-        return (0, 0, float(int(val)))
+        return (0, float(int(val)))
     if isinstance(val, (int, float)):
-        return (0, 0, float(val))
-    return (0, 1, str(val).lower())
+        return (0, float(val))
+    return (1, str(val).lower())
 
 
 def _sort_scored_rows(

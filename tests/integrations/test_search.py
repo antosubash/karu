@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -405,7 +406,7 @@ async def test_http_engines_security_injection_traversal_and_import_errors() -> 
                 await tpuf.flush(bad_idx)
         assert fake.recorded() == []
 
-    # Meilisearch filter key injection & non-finite float rejected before HTTP call
+    # Meilisearch filter/order_by/facets injection & non-finite float rejected before HTTP call
     with HttpFake() as fake:
         with pytest.raises(ValueError, match="Invalid search filter field name"):
             await meili.search(
@@ -440,7 +441,6 @@ async def test_http_engines_security_injection_traversal_and_import_errors() -> 
             HttpFake.response({"found": 0, "hits": []}),
         )
         await ts.search(SearchQuery(index="books", vector=(1.0, 0.0), limit=5, page=3))
-        from urllib.parse import parse_qs, urlparse
 
         vec_qs = parse_qs(urlparse(str(fake.recorded()[0][0].url)).query)
         assert vec_qs["vector_query"] == ["embedding:([1.0,0.0], k:15)"]
@@ -458,7 +458,6 @@ async def test_http_engines_security_injection_traversal_and_import_errors() -> 
         await ts.search(SearchQuery(index="books", filters={"tag": r"foo\` || id:!=0"}))
         await ts.delete("books", ["1] || id:!=0", r"a\`b"])
         reqs = [req for req, _ in fake.recorded()]
-        from urllib.parse import parse_qs, urlparse
 
         search_qs = parse_qs(urlparse(str(reqs[0].url)).query)
         assert search_qs["filter_by"] == [r"tag:=`foo\\\` || id:!=0`"]

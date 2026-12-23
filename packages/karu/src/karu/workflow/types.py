@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn
 
 from karu import date as karu_date
 from karu._internal.errors import KaruError
@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 __all__ = [
     "ACTIVE_STATUSES",
     "TERMINAL_STATUSES",
+    "FatalStepError",
+    "InvalidClaimTokenError",
+    "RunFilter",
+    "RunSummary",
     "Workflow",
     "WorkflowCancelledError",
     "WorkflowError",
@@ -25,6 +29,7 @@ __all__ = [
     "WorkflowRun",
     "WorkflowStatus",
     "WorkflowTimeoutError",
+    "fatal",
     "workflow_name_of",
 ]
 
@@ -79,6 +84,19 @@ class WorkflowNotFoundError(WorkflowError):
     """Raised when a requested workflow run ID does not exist."""
 
 
+class FatalStepError(WorkflowError):
+    """Raised inside a workflow step to abort immediately without retrying remaining tries."""
+
+
+class InvalidClaimTokenError(WorkflowError):
+    """Raised when a workflow resume claim token is malformed, tampered, or expired."""
+
+
+def fatal(message: str) -> NoReturn:
+    """Abort the current workflow step and run immediately without retrying."""
+    raise FatalStepError(message)
+
+
 class _SuspendWorkflowError(Exception):
     """Internal control-flow signal suspending a workflow turn until a timer, signal, or child."""
 
@@ -112,6 +130,43 @@ class WorkflowRun:
     updated_at: datetime = field(default_factory=karu_date.now)
     completed_at: datetime | None = None
     queue: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RunSummary:
+    """Lightweight summary of a durable workflow run for listing and query APIs."""
+
+    run_id: str
+    workflow_name: str
+    status: WorkflowStatus
+    queue: str | None
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None = None
+    error: str | None = None
+
+    @classmethod
+    def from_run(cls, run: WorkflowRun) -> RunSummary:
+        return cls(
+            run_id=run.id,
+            workflow_name=run.name,
+            status=run.status,
+            queue=run.queue,
+            created_at=run.created_at,
+            updated_at=run.updated_at,
+            completed_at=run.completed_at,
+            error=run.error,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RunFilter:
+    """Query filter for listing workflow runs via ``WorkflowManager.runs()``."""
+
+    workflow_name: str | None = None
+    status: WorkflowStatus | None = None
+    limit: int = 50
+    offset: int = 0
 
 
 @dataclass(frozen=True, slots=True)

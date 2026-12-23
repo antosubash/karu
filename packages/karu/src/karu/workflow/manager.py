@@ -15,9 +15,16 @@ from karu._internal.scope import require_app
 from karu.tracing.context import active_tracer, resolve_app_tracer
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.store import MemoryWorkflowStore, WorkflowStore
+from karu.workflow.tokens import (
+    ClaimTokenPayload,
+    resolve_claim_sign_keys,
+    verify_claim_token_raw,
+)
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
+    RunFilter,
+    RunSummary,
     WorkflowCancelledError,
     WorkflowError,
     WorkflowEvent,
@@ -63,6 +70,7 @@ class WorkflowManager:
         clock: Clock | None = None,
         default_queue: str = "default",
         app: Any = None,
+        encrypter: Any = None,
     ) -> None:
         self._store: WorkflowStore = (
             store if store is not None else MemoryWorkflowStore(clock=clock)
@@ -71,9 +79,13 @@ class WorkflowManager:
         self._clock = clock
         self._default_queue: str = default_queue.strip() if default_queue.strip() else "default"
         self._app = app
+        self._encrypter = encrypter
         self._registry: dict[str, type[Any]] = {}
         for wf_cls in workflows:
             self.register(wf_cls)
+
+    def _claim_sign_keys(self) -> tuple[bytes, ...]:
+        return resolve_claim_sign_keys(self._app, self._encrypter)
 
     def _tracer(self) -> Any:
         if self._app is not None:
@@ -242,14 +254,40 @@ class WorkflowManager:
             raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
         return run
 
+    def verify_claim_token(self, token: str) -> ClaimTokenPayload:
+        """Verify a signed workflow resume claim token against APP_KEY and current clock."""
+        keys = self._claim_sign_keys()
+        return verify_claim_token_raw(token, keys, now=self._now())
+
+    async def resume_with_token(self, token: str, payload: Any = None) -> WorkflowRun:
+        """Verify ``token``, deliver the bound signal with ``payload``, and return the run."""
+        claims = self.verify_claim_token(token)
+        await self.signal(claims.run_id, claims.signal_name, payload)
+        return await self.status(claims.run_id)
+
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]:
-        """List workflow runs ordered newest-first, optionally filtered by status."""
-        return await self._store.list_runs(status=status, limit=limit)
+        """List workflow runs ordered newest-first, optionally filtered by name/status."""
+        return await self._store.list_runs(
+            workflow_name=workflow_name, status=status, limit=limit, offset=offset
+        )
+
+    async def runs(self, filter: RunFilter | None = None) -> list[RunSummary]:
+        """Query workflow runs as lightweight ``RunSummary`` snapshots."""
+        f = filter if filter is not None else RunFilter()
+        items = await self._store.list_runs(
+            workflow_name=f.workflow_name,
+            status=f.status,
+            limit=f.limit,
+            offset=f.offset,
+        )
+        return [RunSummary.from_run(r) for r in items]
 
     async def history(self, run_id: str) -> list[WorkflowEvent]:
         """Return recorded deterministic replay events for ``run_id``."""

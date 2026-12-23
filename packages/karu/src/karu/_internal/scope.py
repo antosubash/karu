@@ -19,7 +19,12 @@ if TYPE_CHECKING:
 
 type LogAttrs = tuple[tuple[str, Any], ...]
 
+DB_STICKY_PREFIX = "karu_db_sticky:"
+DB_STICKY_ALL_KEY = "*"
+
 __all__ = [
+    "DB_STICKY_ALL_KEY",
+    "DB_STICKY_PREFIX",
     "FinishCallback",
     "Finisher",
     "FrozenClock",

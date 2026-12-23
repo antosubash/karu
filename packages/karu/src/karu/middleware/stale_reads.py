@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from karu import cookie, date
-from karu._internal.scope import UnitScope, current_unit
+from karu._internal.scope import DB_STICKY_ALL_KEY, DB_STICKY_PREFIX, UnitScope, current_unit
 from karu.cookie import SameSite
 from karu.middleware.base import Next
 from karu.web.request import Request
@@ -15,9 +15,8 @@ __all__ = ["DEFAULT_STICKY_COOKIE", "DEFAULT_STICKY_WINDOW", "PreventStaleDataba
 
 DEFAULT_STICKY_COOKIE = "karu_db_sticky"
 DEFAULT_STICKY_WINDOW = 5.0
-_STICKY_PREFIX = "karu_db_sticky:"
-_STICKY_ALL_KEY = f"{_STICKY_PREFIX}*"
-_DEFAULT_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_STICKY_ALL_EXTRA_KEY = f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}"
+_DEFAULT_WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
 
 
 def _parse_timestamp(raw: str | None) -> float | None:
@@ -34,7 +33,7 @@ def _unit_recorded_db_write(unit: UnitScope | None) -> bool:
     if unit is None or not unit.extras:
         return False
     return any(
-        k.startswith(_STICKY_PREFIX) and k != _STICKY_ALL_KEY and bool(v)
+        k.startswith(DB_STICKY_PREFIX) and k != _STICKY_ALL_EXTRA_KEY and bool(v)
         for k, v in unit.extras.items()
     )
 
@@ -53,7 +52,7 @@ class PreventStaleDatabaseReads:
         *,
         window: float = DEFAULT_STICKY_WINDOW,
         cookie_name: str = DEFAULT_STICKY_COOKIE,
-        write_methods: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE"),
+        write_methods: tuple[str, ...] = _DEFAULT_WRITE_METHODS,
         secure: bool | None = None,
         same_site: SameSite = "lax",
         path: str = "/",
@@ -78,7 +77,7 @@ class PreventStaleDatabaseReads:
             and recorded_ts is not None
             and 0.0 <= (now_ts - recorded_ts) <= self._window
         ):
-            unit.set_extra(_STICKY_ALL_KEY, True)
+            unit.set_extra(_STICKY_ALL_EXTRA_KEY, True)
 
         resp = await next(r)
 
@@ -86,7 +85,7 @@ class PreventStaleDatabaseReads:
             r.method.upper() in self._write_methods and resp.status < 500
         )
         if did_write:
-            write_ts = date.now().timestamp()
+            write_ts = math.floor(date.now().timestamp() * 1000) / 1000
             secure = r.is_secure if self._secure is None else self._secure
             resp = resp.with_cookie(
                 cookie.new(

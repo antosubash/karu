@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import tomllib
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -338,7 +338,9 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
         )
 
         async with TestClient(app) as client:
-            client.freeze_time()
+            # Freeze at a sub-millisecond timestamp >= 500us so rounding upward would
+            # place the cookie timestamp in the future relative to immediate reads.
+            client.freeze_time(datetime(2026, 1, 1, 0, 0, 0, 900, tzinfo=UTC))
 
             # Before any write, GET routes to the replica.
             r0 = await client.get("/item")
@@ -356,6 +358,10 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
             w = await client.post("/item")
             assert w.status_code == 200
             assert "karu_db_sticky" in w.cookies
+
+            # Immediate follow-up GET at t=0 (same frozen timestamp) reads from primary.
+            r_immediate = await client.get("/item")
+            assert r_immediate.json() == {"source": "from-primary"}
 
             # Subsequent GET within the 5s window reads from primary.
             client.travel(timedelta(seconds=3))
@@ -388,6 +394,16 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
         ("match", "matches"),
         ("dish", "dishes"),
         ("address", "addresses"),
+        ("alias", "aliases"),
+        ("bonus", "bonuses"),
+        ("virus", "viruses"),
+        ("database", "databases"),
+        ("response", "responses"),
+        ("course", "courses"),
+        ("case", "cases"),
+        ("house", "houses"),
+        ("size", "sizes"),
+        ("prize", "prizes"),
         ("status", "statuses"),
         ("person", "people"),
         ("child", "children"),

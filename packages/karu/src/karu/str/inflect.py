@@ -32,7 +32,9 @@ _UNCOUNTABLE = frozenset(
 )
 
 _IRREGULAR_PLURALS: dict[str, str] = {
+    "alias": "aliases",
     "analysis": "analyses",
+    "bonus": "bonuses",
     "bus": "buses",
     "cactus": "cacti",
     "calf": "calves",
@@ -67,6 +69,7 @@ _IRREGULAR_PLURALS: dict[str, str] = {
     "thesis": "theses",
     "tooth": "teeth",
     "vertex": "vertices",
+    "virus": "viruses",
     "wife": "wives",
     "wolf": "wolves",
     "woman": "women",
@@ -117,7 +120,7 @@ def _singularize_word(word: str) -> str:
         return word
     if low.endswith("ies") and len(low) > 3:
         return _match_case(word, low[:-3] + "y")
-    if low.endswith(("ses", "xes", "zes", "ches", "shes")) and len(low) > 4:
+    if low.endswith(("sses", "xes", "zzes", "ches", "shes")) and len(low) > 4:
         return _match_case(word, low[:-2])
     if low.endswith("s") and not low.endswith(("ss", "us", "is")):
         return _match_case(word, low[:-1])

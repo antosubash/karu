@@ -11,7 +11,15 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from karu._internal.scope import bind_tx, current_tx, current_unit, is_tx_suppressed, reset_tx
+from karu._internal.scope import (
+    DB_STICKY_ALL_KEY,
+    DB_STICKY_PREFIX,
+    bind_tx,
+    current_tx,
+    current_unit,
+    is_tx_suppressed,
+    reset_tx,
+)
 
 __all__ = [
     "bind_db_tx",
@@ -29,9 +37,6 @@ __all__ = [
     "run_pinned",
     "writer",
 ]
-
-_STICKY_PREFIX = "karu_db_sticky:"
-_ALL_WRITERS_KEY = "*"
 
 _writer_override: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
     "karu_db_writer_override", default=frozenset()
@@ -121,20 +126,20 @@ def mark_sticky(db_identity: str) -> None:
     """Pin subsequent reads in the active UnitScope to the primary engine."""
     unit = current_unit()
     if unit is not None:
-        unit.set_extra(f"{_STICKY_PREFIX}{db_identity}", True)
+        unit.set_extra(f"{DB_STICKY_PREFIX}{db_identity}", True)
 
 
 def is_writer_forced(db_identity: str) -> bool:
     """Return True if reads for db_identity must route to the primary engine."""
     override = _writer_override.get()
-    if _ALL_WRITERS_KEY in override or db_identity in override:
+    if DB_STICKY_ALL_KEY in override or db_identity in override:
         return True
     unit = current_unit()
     if unit is None:
         return False
     return bool(
-        unit.get_extra(f"{_STICKY_PREFIX}{_ALL_WRITERS_KEY}", False)
-        or unit.get_extra(f"{_STICKY_PREFIX}{db_identity}", False)
+        unit.get_extra(f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}", False)
+        or unit.get_extra(f"{DB_STICKY_PREFIX}{db_identity}", False)
     )
 
 
@@ -142,7 +147,7 @@ def is_writer_forced(db_identity: str) -> bool:
 def writer(db: Any = None) -> Generator[None]:
     """Force reads inside this block to route to the primary (writer) engine."""
     current = _writer_override.get()
-    key = _ALL_WRITERS_KEY if db is None else str(db.identity)
+    key = DB_STICKY_ALL_KEY if db is None else str(db.identity)
     token = _writer_override.set(current | {key})
     try:
         yield

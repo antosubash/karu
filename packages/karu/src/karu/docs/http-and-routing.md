@@ -103,13 +103,18 @@ from karu import App, OpenAPIConfig, Options, Routes
 app = App(
     Options(
         routes=Routes(api=api_routes),
-        openapi=OpenAPIConfig(title="Billing API", version="1.0.0", ui="scalar"),
+        openapi=OpenAPIConfig(
+            title="Billing API",
+            version="1.0.0",
+            swagger_path="/docs",
+            scalar_path="/scalar",
+        ),
     )
 )
 ```
 
-- Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`docs_path="/docs"`, `ui="swagger" | "scalar" | None`).
-- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas, and per-route `.openapi(summary=..., tags=..., request=..., responses=..., include_in_schema=...)` metadata.
+- Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas, and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
 - Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)

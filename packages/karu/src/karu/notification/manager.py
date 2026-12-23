@@ -1,0 +1,215 @@
+"""Per-App NotificationManager, SendNotificationJob, and custom channel registration."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from karu._internal.scope import require_app
+from karu.notification.channels import (
+    BroadcastNotificationChannel,
+    DatabaseNotificationChannel,
+    MailNotificationChannel,
+    SlackNotificationChannel,
+    SmsNotificationChannel,
+)
+from karu.notification.types import (
+    Notification,
+    NotificationChannel,
+    NotificationError,
+    SentNotification,
+    ShouldQueue,
+)
+
+type NotificationInterceptorFn = Callable[[SentNotification], Any]
+
+__all__ = [
+    "NotificationInterceptorFn",
+    "NotificationManager",
+    "SendNotificationJob",
+]
+
+
+def _normalize_notifiables(notifiables: Any) -> list[Any]:
+    if notifiables is None:
+        return []
+    if isinstance(notifiables, (str, bytes, bytearray, Mapping)):
+        return [notifiables]
+    if isinstance(notifiables, Iterable):
+        return list(notifiables)
+    return [notifiables]
+
+
+@dataclass(slots=True)
+class SendNotificationJob:
+    """Allowlisted JSON-only queue job delivering a queued notification channel."""
+
+    __karu_job_name__ = "karu.notification.send"
+    queue = "default"
+    tries = 3
+    backoff = (1.0, 5.0, 30.0)
+    timeout = 60.0
+    after_commit = True
+
+    channel: str
+    notification_type: str
+    payload: dict[str, Any]
+    notifiable: Any = field(default=None, kw_only=True, repr=False, compare=False)
+    notification: Any = field(default=None, kw_only=True, repr=False, compare=False)
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "channel": self.channel,
+            "notification_type": self.notification_type,
+            "payload": dict(self.payload),
+        }
+
+    async def handle(self) -> None:
+        app = require_app("karu.notification.send")
+        await app.notifications.deliver_queued(self.channel, self.notification_type, self.payload)
+
+
+class NotificationManager:
+    """Per-application multi-channel notification dispatcher (zero global state)."""
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        channels: Mapping[str, NotificationChannel] | None = None,
+        queue_resolver: Callable[[], Any] | None = None,
+    ) -> None:
+        self._app = app
+        self._queue_resolver = queue_resolver
+        self._channels: dict[str, NotificationChannel] = {
+            "mail": MailNotificationChannel(app),
+            "database": DatabaseNotificationChannel(app),
+            "broadcast": BroadcastNotificationChannel(app),
+            "sms": SmsNotificationChannel(app),
+            "slack": SlackNotificationChannel(app),
+        }
+        if channels:
+            for name, ch in channels.items():
+                self.register_channel(name, ch)
+        self.interceptor: NotificationInterceptorFn | None = None
+
+    def set_interceptor(self, fn: NotificationInterceptorFn | None) -> None:
+        """Install or clear an instance-scoped interceptor (used by NotificationFake)."""
+        self.interceptor = fn
+
+    def register_channel(self, name: str, channel: NotificationChannel) -> None:
+        cleaned = name.strip()
+        if not cleaned:
+            raise NotificationError("Notification channel name must be non-empty.")
+        if not isinstance(channel, NotificationChannel):
+            raise TypeError(
+                f"Notification channel {cleaned!r} must implement NotificationChannel.send()."
+            )
+        self._channels[cleaned] = channel
+
+    def channel(self, name: str) -> NotificationChannel:
+        found = self._channels.get(name)
+        if found is None:
+            raise NotificationError(f"Notification channel {name!r} is not registered.")
+        return found
+
+    def channel_names(self) -> tuple[str, ...]:
+        return tuple(self._channels)
+
+    def _resolve_channels(
+        self, notifiable: Any, notification: Notification, override: Sequence[str] | None
+    ) -> tuple[str, ...]:
+        raw = notification.via(notifiable) if override is None else override
+        return tuple(dict.fromkeys(str(c).strip() for c in raw if str(c).strip()))
+
+    async def send_now(
+        self,
+        notifiables: Any,
+        notification: Notification,
+        *,
+        channels: Sequence[str] | None = None,
+    ) -> None:
+        """Send ``notification`` immediately to every notifiable (ignoring ``ShouldQueue``)."""
+        for notifiable in _normalize_notifiables(notifiables):
+            target_channels = self._resolve_channels(notifiable, notification, channels)
+            if not target_channels:
+                continue
+            if self.interceptor is not None:
+                self.interceptor(
+                    SentNotification(
+                        notifiable=notifiable,
+                        notification=notification,
+                        channels=target_channels,
+                        queued=False,
+                    )
+                )
+                continue
+            for ch_name in target_channels:
+                ch = self.channel(ch_name)
+                await ch.send(notifiable, notification)
+
+    async def send(
+        self,
+        notifiables: Any,
+        notification: Notification,
+    ) -> None:
+        """Send ``notification``, queueing via ``karu.queue`` if it implements ``ShouldQueue``."""
+        should_queue = isinstance(notification, ShouldQueue)
+        queue_mgr = self._queue_resolver() if self._queue_resolver is not None else None
+        if not should_queue or queue_mgr is None:
+            await self.send_now(notifiables, notification)
+            return
+
+        if not queue_mgr.registry.is_registered(SendNotificationJob.__karu_job_name__):
+            queue_mgr.register_job(SendNotificationJob)
+
+        for notifiable in _normalize_notifiables(notifiables):
+            target_channels = self._resolve_channels(notifiable, notification, None)
+            if not target_channels:
+                continue
+            if self.interceptor is not None:
+                self.interceptor(
+                    SentNotification(
+                        notifiable=notifiable,
+                        notification=notification,
+                        channels=target_channels,
+                        queued=True,
+                    )
+                )
+                continue
+            for ch_name in target_channels:
+                ch = self.channel(ch_name)
+                prepare_fn = getattr(ch, "prepare_queued", None)
+                if not callable(prepare_fn):
+                    raise NotificationError(
+                        f"Channel {ch_name!r} does not support queued delivery "
+                        "(implement prepare_queued() and send_queued())."
+                    )
+                payload = prepare_fn(notifiable, notification)
+                job_obj = SendNotificationJob(
+                    channel=ch_name,
+                    notification_type=notification.database_type(),
+                    payload=payload,
+                    notifiable=notifiable,
+                    notification=notification,
+                )
+                await queue_mgr.dispatch(
+                    job_obj,
+                    queue=getattr(notification, "queue", None),
+                    connection=getattr(notification, "connection", None),
+                    after_commit=bool(getattr(notification, "after_commit", True)),
+                )
+
+    async def deliver_queued(
+        self, channel_name: str, notification_type: str, payload: Mapping[str, Any]
+    ) -> Any:
+        """Deliver a previously serialized queued notification payload on ``channel_name``."""
+        _ = notification_type
+        ch = self.channel(channel_name)
+        deliver_fn = getattr(ch, "send_queued", None)
+        if not callable(deliver_fn):
+            raise NotificationError(
+                f"Channel {channel_name!r} does not implement send_queued() for queued delivery."
+            )
+        return await deliver_fn(payload)

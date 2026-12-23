@@ -19,7 +19,10 @@ from karu.web.errors import Errors
 if TYPE_CHECKING:
     from karu.feature.types import FeatureDefinition, FeatureStore
     from karu.metrics.config import MetricsConfig
+    from karu.notification.types import NotificationChannel
     from karu.openapi.config import OpenAPIConfig
+    from karu.slack.types import SlackDriver
+    from karu.sms.types import SmsDriver
     from karu.tracing.otel import OTelConfig
     from karu.view.engine import ViewEngine
 
@@ -120,3 +123,6 @@ class Options:
     metrics: MetricsConfig | None = None
     features: Mapping[str, FeatureDefinition] | None = None
     feature_store: FeatureStore | None = None
+    sms_driver: SmsDriver | None = None
+    slack_driver: SlackDriver | None = None
+    notification_channels: Mapping[str, NotificationChannel] = field(default_factory=dict)

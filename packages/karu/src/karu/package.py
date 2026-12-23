@@ -44,6 +44,7 @@ class Registrar:
         self.vendor_asset_dirs: dict[str, Path] = {}
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
+        self.notification_channel_items: dict[str, Any] = {}
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
@@ -231,6 +232,15 @@ class Registrar:
             self.problems.append(ValueError("Mailer name must be a non-empty string."))
             return
         self.mailer_items[name] = transport
+
+    def notification_channel(self, name: str, channel: Any) -> None:
+        """Register a custom notification channel on this App's NotificationManager."""
+        if not name or not name.strip():
+            self.problems.append(
+                ValueError("Notification channel name must be a non-empty string.")
+            )
+            return
+        self.notification_channel_items[name.strip()] = channel
 
     def rate_limiter(self, name: str, fn: Callable[..., Any]) -> None:
         """Register a named rate limiter resolved by ``Throttle.named(name)`` on this App.

@@ -10,10 +10,13 @@ from karu.testing.feature import FeatureFake, fake_features
 from karu.testing.httpclient import HttpFake
 from karu.testing.live import LiveServer, live_server
 from karu.testing.mail import MailFake
+from karu.testing.notification import NotificationFake, fake_notifications
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
 from karu.testing.services import require_postgres, require_redis, service_reachable
+from karu.testing.slack import SlackFake, fake_slack
+from karu.testing.sms import SmsFake, fake_sms
 from karu.testing.storage import StorageFake
 from karu.testing.two_apps import AppPair, two_apps
 from karu.testing.web import TestResponse
@@ -31,12 +34,15 @@ __all__ = [
     "HttpFake",
     "LiveServer",
     "MailFake",
+    "NotificationFake",
     "ProcessFake",
     "QueueFake",
     "RecordedSpan",
     "RecordingTracer",
     "RefreshDatabase",
     "ServerSentEvent",
+    "SlackFake",
+    "SmsFake",
     "StorageFake",
     "StreamingTestResponse",
     "TestClient",
@@ -48,6 +54,9 @@ __all__ = [
     "fake_features",
     "fake_file",
     "fake_image",
+    "fake_notifications",
+    "fake_slack",
+    "fake_sms",
     "live_server",
     "require_postgres",
     "require_redis",

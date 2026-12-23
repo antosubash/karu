@@ -1,9 +1,9 @@
 ---
 name: writing-karu-apps
-description: Build and structure Karu v0.1.0 apps with explicit Options, zero global state, lean handlers, bundled docs lookup, and CLI commands.
+description: Build and structure Karu v0.2.0 apps with explicit Options, zero global state, lean handlers, bundled docs lookup, and CLI commands.
 ---
 
-# Writing Karu Apps (`v0.1.0`)
+# Writing Karu Apps (`v0.2.0`)
 
 Always consult the bundled, version-matched documentation before inventing APIs:
 
@@ -20,7 +20,7 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 - **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, morphs, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
 - **Lean handlers:** Keep handlers as thin `async def handler(r: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
 - **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`.
-- **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers.
+- **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers. Gate feature-flagged routes with `karu.feature.RequireFeature(*features, scope=..., status=404)`.
 - **No optional imports at core import time:** Optional extras (`sqlite`, `postgres`, `redis`, `storage`, `mail`, `schedule`, `bcrypt`, `testing`) are imported lazily.
 
 ## Starter Layout
@@ -29,17 +29,21 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 main.py                    # CLI / uvicorn entrypoint
 app/
   bootstrap.py             # create_options(env: Env | None = None) -> Options
+  middleware.py            # middleware stack hook (scaffolded apps)
   routes.py                # web(router, cfg) and api(router, cfg)
   handlers/                # thin route handlers
-  models/                  # @model.dataclass models (starter/)
-  migrations/              # forward-only Migration instances (starter/)
+  models/                  # @model.dataclass models
+  migrations/              # forward-only Migration instances
   factories.py             # Factory definitions (starter/)
   seeders.py               # Seeder definitions (starter/)
 resources/
   views/app.html           # Jinja2 root shell
   js/app.tsx, pages/       # React + Inertia v3 frontend
+  js/global.d.ts           # Inertia TypeScript type augmentations
+  js/hooks/useLiveProps.ts # Realtime Inertia live-prop hook
   css/app.css              # Tailwind CSS entry
 public/build/              # Vite build manifest & assets
+tests/                     # App test suite (scaffolded apps)
 vite.config.ts             # React + Tailwind + karuHotFilePlugin()
 ```
 
@@ -55,9 +59,9 @@ Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...
 
 **App commands (via `python main.py <cmd>` / `App` console):**
 
-- Core & frontend: `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `feature:purge [names...]`
+- Core & frontend: `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
 - Database & cache (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`, `cache:clear [store]`, `cache:prune [store]`
-- Queues & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `schedule:list`, `schedule:run`, `schedule:work`
+- Queues, workflows & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `schedule:list`, `schedule:run`, `schedule:work`
 
 - Generators: `make:model <Name> [-m] [-f]`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder` (app-relative output, `--force` to overwrite)
 

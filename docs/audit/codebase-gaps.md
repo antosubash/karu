@@ -1,6 +1,6 @@
-# Karu Codebase & Gap Audit (`v0.1.0`)
+# Karu Codebase & Gap Audit (`v0.2.0`)
 
-Baseline audit of the Karu repository updated for `v0.1.0`.
+Baseline audit of the Karu repository updated for `v0.2.0`.
 
 ## 1. Current Inventory
 
@@ -32,11 +32,9 @@ Baseline audit of the Karu repository updated for `v0.1.0`.
 - [x] **Bound `Worker.run()` graceful shutdown wait**
   - `packages/karu/src/karu/queue/worker.py` awaits `asyncio.gather(*in_flight)` unboundedly on shutdown. One hung job blocks worker exit indefinitely; add a configurable `shutdown_timeout` that cancels hung in-flight tasks and requeues/fails them cleanly.
 - [x] **Fix stale documentation metadata**
-  - `packages/karu/src/karu/docs/documentation.md` still references `v0.1.0` in its title/intro/Scope table and says `"all 7 fakes"` on line 17 vs `"6 fakes"` on line 106.
-  - `packages/karu/src/karu/docs/http-and-routing.md` (lines 25 and 221) and `packages/karu/src/karu/docs/validation-and-security.md` (line 155) still reference `v0.1.0`.
-  - `README.md` still references `v0.0.1 initial release` (line 79) and `included in v0.1.0` (line 85) despite `v0.0.2`.
+  - Updated `packages/karu/src/karu/docs/`, `README.md`, `starter/README.md`, `CHANGELOG.md`, and `.agents/skills/` for `v0.2.0` (eliminating earlier `v0.0.1`/`v0.0.2`/`v0.1.0` drift).
 - [x] **Reconcile unwired optional extras in `packages/karu/pyproject.toml`**
-  - `mysql`, `otel`, and `websockets` are declared as installable extras with 0 runtime imports in `packages/karu/src/karu/` (`karu.web` uses `starlette.websockets`, `karu.db` raises `DialectCapabilityError` for MySQL, and `Kernel` uses `NoOpTracer`). Document clearly or wire/remove as appropriate.
+  - Wired `karu[otel]` (`OTelTracer` + `TRACING_*`), added `otel` to dev extras, and dropped dead `mysql` and `websockets` extras (PostgreSQL + SQLite only).
 - [x] **Add `reverb:start` CLI command**
   - `reverb` and `broadcast` ship, but there is no standalone `reverb:start` command yet (`docs/implementation-plan.md` specifies `reverb:start`).
 
@@ -75,3 +73,4 @@ All planned `v0.2.0` packages from `docs/implementation-plan.md` are now impleme
 - [x] `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) + `Query.where_full_text` / `Query.order_by_vector_distance`
 - [x] `karu.inertia.live()` / `broadcast_live()` + `useLiveProps`
 - [x] `SQSDriver` (`karu.queue.SQSDriver`, AWS SQS JSON 1.0 + SigV4 over `karu.httpclient`) and durable `karu.workflow` (`Workflow`, `WorkflowContext`, `WorkflowManager`, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, `workflow:*` CLI, `WorkflowFake`, `contract_workflow_store`)
+- [x] Full `.env`/`Config` wiring & `Callable[[App], ...]` store/engine factories (`FeaturesConfig`, `SMSConfig`, `SlackConfig`, `SearchConfig`, `WorkflowConfig`, `SQS_*`, `AWS_SES_*`, `S3_FORCE_PATH_STYLE`, `LOG_FORMAT`, `LOG_ACCESS_LEVEL`, `TRACING_SAMPLE_RATIO`, `TRACING_HEADERS`), `RequireFeature`, `workflow.run`/`workflow.step` tracing spans, and CI/release hardening (`pgvector/pgvector:pg17`, live Postgres/pgvector coverage, optional-extra isolation tests, `release.yml` pytest gate)

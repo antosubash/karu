@@ -1,5 +1,5 @@
-"""TestClient mixin: per-App fakes (events, queue, disks, HTTP, processes, mail, broadcasts)
-and the in-process WebSocket driver."""
+"""TestClient mixin: per-App fakes (events, queue, disks, HTTP, processes, mail, broadcasts,
+features) and the in-process WebSocket driver."""
 
 from __future__ import annotations
 

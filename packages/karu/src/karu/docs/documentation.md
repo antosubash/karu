@@ -13,8 +13,8 @@
 5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `Sometimes[T]`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
 6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
 7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `schedule`, and `console`.
-8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, and `mail`.
-9. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 7 fakes, and `karu.testing.contracts`.
+8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, and `feature` (scoped feature flags, `feature:purge`).
+9. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 8 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 

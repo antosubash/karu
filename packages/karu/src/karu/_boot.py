@@ -307,21 +307,17 @@ def validate_features(
     options: Options, registrar: Registrar, errors: list[Exception]
 ) -> dict[str, Any]:
     """Validate and merge package-registered and Options-declared feature flags."""
+    from karu.feature.types import validate_feature_definition
+
     merged: dict[str, Any] = dict(registrar.feature_items)
     if options.features is None:
         return merged
     for raw_name, resolver in options.features.items():
-        if not isinstance(raw_name, str) or not raw_name.strip():
-            errors.append(ValueError(f"Feature name must be a non-empty string, got {raw_name!r}."))
+        try:
+            key = validate_feature_definition(raw_name, resolver)
+        except (ValueError, TypeError) as exc:
+            errors.append(exc)
             continue
-        if not isinstance(resolver, bool) and not callable(resolver):
-            errors.append(
-                TypeError(
-                    f"Feature {raw_name!r} resolver must be a bool or callable, got {resolver!r}."
-                )
-            )
-            continue
-        key = raw_name.strip()
         if key in merged:
             errors.append(ValueError(f"Duplicate feature flag name: {key!r}."))
             continue

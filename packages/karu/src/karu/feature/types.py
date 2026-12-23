@@ -13,7 +13,24 @@ __all__ = [
     "FeatureResolver",
     "FeatureScope",
     "FeatureStore",
+    "validate_feature_definition",
+    "validate_feature_name",
 ]
+
+
+def validate_feature_name(name: str) -> str:
+    """Validate and normalize a feature flag name."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"Feature name must be a non-empty string, got {name!r}.")
+    return name.strip()
+
+
+def validate_feature_definition(name: str, resolver: Any) -> str:
+    """Validate a feature name and resolver (bool or callable) and return the normalized name."""
+    key = validate_feature_name(name)
+    if not isinstance(resolver, bool) and not callable(resolver):
+        raise TypeError(f"Feature {name!r} resolver must be a bool or callable, got {resolver!r}.")
+    return key
 
 
 @runtime_checkable

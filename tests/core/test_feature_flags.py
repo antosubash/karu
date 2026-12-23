@@ -469,3 +469,271 @@ async def test_feature_fake_and_swap_features() -> None:
 def test_karu_exports_feature_module() -> None:
     assert hasattr(karu, "feature")
     assert karu.feature is feature
+
+
+# ---------------------------------------------------------------------------
+# 8. Review regression & boundary tests
+# ---------------------------------------------------------------------------
+
+
+async def test_sequential_feature_fakes_in_same_unit_scope_do_not_leak_memo() -> None:
+    import gc
+
+    app = App(Options(env=read_testing_env(), features={"beta": False}))
+    try:
+        async with TestClient(app) as client, app.scope():
+            with client.features() as fake1:
+                fake1.activate("beta")
+                assert await feature.active("beta") is True
+            del fake1
+            gc.collect()
+
+            with client.features() as fake2:
+                assert await feature.active("beta") is False
+                fake2.assert_checked("beta", times=1)
+    finally:
+        await app.close()
+
+
+async def test_db_transaction_and_savepoint_rollback_invalidates_feature_memo(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "tx_features.db"
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": f"sqlite+aiosqlite:///{db_path}"}),
+            migrations=(features_migration(),),
+            features={"beta": False, "gamma": True},
+        )
+    )
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            store = DatabaseFeatureStore(app.db)
+            mgr = FeatureManager(store=store, definitions={"beta": False, "gamma": True})
+            app.swap_features(mgr)
+
+            # Seed baseline state
+            await feature.activate("gamma", value="v1")
+            assert await feature.value("gamma") == "v1"
+
+            # Root transaction rollback: activate + forget must revert memo
+            with pytest.raises(RuntimeError, match="boom"):
+                async with app.db.transaction():
+                    await feature.activate("beta")
+                    await feature.forget("gamma")
+                    assert await feature.active("beta") is True
+                    raise RuntimeError("boom")
+
+            assert await feature.active("beta") is False
+            assert await feature.value("gamma") == "v1"
+
+            # Nested savepoint rollback inside an outer transaction
+            async with app.db.transaction():
+                await feature.activate("beta", value="outer")
+                with pytest.raises(RuntimeError, match="inner"):
+                    async with app.db.transaction():
+                        await feature.activate("beta", value="inner")
+                        assert await feature.value("beta") == "inner"
+                        raise RuntimeError("inner")
+                assert await feature.value("beta") == "outer"
+    finally:
+        await app.close()
+
+
+def test_serialize_scope_edge_cases_and_unsaved_model() -> None:
+    from uuid import UUID
+
+    from karu import model
+
+    @model.dataclass(table="feature_scope_items")
+    class _ScopeItem(model.Model):
+        id: int | None = None
+        name: str = ""
+
+    class _UuidId:
+        def __init__(self, uid: UUID) -> None:
+            self.id = uid
+
+    class _UuidRouteKey:
+        def __init__(self, uid: UUID) -> None:
+            self._uid = uid
+
+        def route_key(self) -> UUID:
+            return self._uid
+
+    class _BadRouteKeyable:
+        def __init__(self, val: Any) -> None:
+            self._val = val
+
+        def route_key(self) -> Any:
+            return self._val
+
+        def route_key_name(self) -> str:
+            return "id"
+
+    class _EmptyId:
+        id = ""
+
+    class _NonStrFeatureScope:
+        def feature_scope_id(self) -> Any:
+            return 123
+
+    uid = UUID("12345678-1234-5678-1234-567812345678")
+    assert serialize_scope(_UuidId(uid)).endswith(f":{uid}")
+    assert serialize_scope(_UuidRouteKey(uid)).endswith(f":{uid}")
+
+    # Unsaved karu.model.Model (PK is None) raises TypeError (wrapping ValueError)
+    with pytest.raises(TypeError):
+        serialize_scope(_ScopeItem(id=None, name="unsaved"))
+
+    # RouteKeyable returning object(), "", None, or bool -> TypeError
+    for bad in (object(), "", None, True, {"k": "v"}):
+        with pytest.raises(TypeError):
+            serialize_scope(_BadRouteKeyable(bad))
+
+    with pytest.raises(TypeError):
+        serialize_scope(_EmptyId())
+
+    with pytest.raises(TypeError):
+        serialize_scope(_NonStrFeatureScope())
+
+
+async def test_purge_rejects_bare_string_or_bytes(tmp_path: Path) -> None:
+    mem = MemoryFeatureStore()
+    mgr = FeatureManager(store=mem)
+    with pytest.raises(TypeError, match="sequence"):
+        await mem.purge("beta")
+    with pytest.raises(TypeError, match="sequence"):
+        await mgr.purge("beta")
+    bad_bytes: Any = b"beta"
+    with pytest.raises(TypeError, match="sequence"):
+        await mgr.purge(bad_bytes)
+
+    db_path = tmp_path / "purge_str.db"
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": f"sqlite+aiosqlite:///{db_path}"}),
+            migrations=(features_migration(),),
+        )
+    )
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            db_store = DatabaseFeatureStore(app.db)
+            with pytest.raises(TypeError, match="sequence"):
+                await db_store.purge("beta")
+    finally:
+        await app.close()
+
+
+async def test_memo_clones_mutable_variant_values() -> None:
+    app = App(
+        Options(
+            env=read_testing_env(),
+            features={"config": lambda _s: {"plan": "pro", "limits": [1, 2]}},
+        )
+    )
+    try:
+        async with app.scope():
+            first = await feature.value("config")
+            first["plan"] = "mutated"
+            first["limits"].append(99)
+            second = await feature.value("config")
+            assert second == {"plan": "pro", "limits": [1, 2]}
+    finally:
+        await app.close()
+
+
+async def test_name_normalization_validation_and_undefined_memo() -> None:
+    class _CountingStore(MemoryFeatureStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.gets = 0
+
+        async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
+            self.gets += 1
+            return await super().get(name, scope_key)
+
+    store = _CountingStore()
+    app = App(Options(env=read_testing_env(), feature_store=store, features={" beta ": True}))
+    try:
+        async with app.scope():
+            # Whitespace-padded names normalize consistently
+            assert await feature.active("beta") is True
+            assert await feature.active(" beta ") is True
+
+            # Undefined flag is memoized per UnitScope (only 1 store.get call)
+            gets_before = store.gets
+            assert await feature.active("unknown-flag") is False
+            assert await feature.active("unknown-flag") is False
+            assert store.gets == gets_before + 1
+
+            # Runtime define() invalidates stale memo for that name
+            app.features.define("unknown-flag", True)
+            assert await feature.active("unknown-flag") is True
+
+            # overwrite=False rejects duplicate; overwrite=True replaces
+            with pytest.raises(ValueError, match="Duplicate"):
+                app.features.define("unknown-flag", False, overwrite=False)
+            app.features.define("unknown-flag", False, overwrite=True)
+            await feature.forget("unknown-flag")
+            assert await feature.active("unknown-flag") is False
+
+            # Blank / invalid names fail loudly
+            for bad_name in ("", "   "):
+                with pytest.raises(ValueError):
+                    await feature.active(bad_name)
+                with pytest.raises(ValueError):
+                    await feature.activate(bad_name)
+                with pytest.raises(ValueError):
+                    await feature.forget(bad_name)
+                with pytest.raises(ValueError):
+                    await feature.purge([bad_name])
+
+            bad_resolver: Any = 123
+            with pytest.raises(TypeError):
+                app.features.define("bad-resolver", bad_resolver)
+
+            # flush_cache() forces re-read from store
+            await store.set("beta", "__global__", False)
+            assert await feature.active("beta") is True  # still memoized
+            feature.flush_cache()
+            assert await feature.active("beta") is False
+
+            # when() with when_inactive=None returns None when inactive
+            assert await feature.when("beta", lambda: "yes") is None
+    finally:
+        await app.close()
+
+
+async def test_feature_fake_and_command_additional_surface() -> None:
+    from karu.console.command import ConsoleContext
+    from karu.feature.commands import FeaturePurgeCommand
+    from karu.testing import fake_features
+
+    # FeaturePurgeCommand without an app returns exit code 1
+    ctx = ConsoleContext(app=None, args=())
+    assert await FeaturePurgeCommand().handle(ctx) == 1
+
+    async def _async_flag(_scope: Any) -> bool:
+        return True
+
+    app = App(Options(env=read_testing_env(), features={"async-flag": _async_flag}))
+    try:
+        async with TestClient(app) as client:
+            async with client.fake_features() as fake:
+                with pytest.raises(AssertionError, match="async resolver"):
+                    fake.assert_active("async-flag")
+                fake.define("dynamic", lambda _s: True)
+                fake.assert_active("dynamic")
+                fake.activate("dynamic", value=False)
+                fake.assert_inactive("dynamic")
+                fake.forget("dynamic")
+                fake.assert_active("dynamic")
+
+            with fake_features(app) as app_fake:
+                app_fake.activate("async-flag")
+                app_fake.assert_active("async-flag")
+    finally:
+        await app.close()

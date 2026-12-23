@@ -5,12 +5,25 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from karu._internal.protocols import RouteKeyable
 from karu.feature.types import FeatureScope
 
 GLOBAL_SCOPE_KEY = "__global__"
 
 __all__ = ["GLOBAL_SCOPE_KEY", "serialize_scope"]
+
+
+def _format_object_key(scope: Any, key: Any, source: str) -> str:
+    if isinstance(key, (str, int, UUID)) and not isinstance(key, bool):
+        if isinstance(key, str) and not key:
+            raise TypeError(
+                f"Cannot serialize feature scope {type(scope).__qualname__!r}: "
+                f"{source} must be non-empty, got {key!r}."
+            )
+        return f"{type(scope).__qualname__}:{key}"
+    raise TypeError(
+        f"Cannot serialize feature scope {type(scope).__qualname__!r}: "
+        f"{source} must be a non-empty str, int, or UUID, got {key!r}."
+    )
 
 
 def serialize_scope(scope: Any) -> str:
@@ -49,33 +62,18 @@ def serialize_scope(scope: Any) -> str:
     if isinstance(scope, int):
         return f"int:{scope}"
 
-    if isinstance(scope, RouteKeyable):
-        key = scope.route_key()
-        if key is None or isinstance(key, bool):
-            raise TypeError(
-                f"Cannot serialize feature scope {type(scope).__qualname__!r}: "
-                f"route_key() returned {key!r}."
-            )
-        return f"{type(scope).__qualname__}:{key}"
-
     route_key_fn = getattr(scope, "route_key", None)
     if callable(route_key_fn):
-        key = route_key_fn()
-        if isinstance(key, (str, int, UUID)) and not isinstance(key, bool):
-            return f"{type(scope).__qualname__}:{key}"
-        raise TypeError(
-            f"Cannot serialize feature scope {type(scope).__qualname__!r}: "
-            f"route_key() returned unsupported key {key!r}."
-        )
+        try:
+            key = route_key_fn()
+        except ValueError as exc:
+            raise TypeError(
+                f"Cannot serialize feature scope {type(scope).__qualname__!r}: {exc}"
+            ) from exc
+        return _format_object_key(scope, key, "route_key()")
 
     if hasattr(scope, "id"):
-        obj_id = scope.id
-        if isinstance(obj_id, (str, int, UUID)) and not isinstance(obj_id, bool):
-            return f"{type(scope).__qualname__}:{obj_id}"
-        raise TypeError(
-            f"Cannot serialize feature scope {type(scope).__qualname__!r}: "
-            f"id attribute must be str, int, or UUID, got {obj_id!r}."
-        )
+        return _format_object_key(scope, scope.id, "id attribute")
 
     raise TypeError(
         f"Cannot serialize feature scope of type {type(scope).__qualname__!r}. "

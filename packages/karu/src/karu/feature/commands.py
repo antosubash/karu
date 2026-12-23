@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karu._internal.scope import get_attr_without_masking
+from karu.console._args import positional_args
 from karu.console.command import ConsoleContext
 
 __all__ = ["FeaturePurgeCommand"]
@@ -20,7 +21,7 @@ class FeaturePurgeCommand:
         if features is None:
             c.error("Feature manager is not configured on this app.")
             return 1
-        names = [arg for arg in c.args if not arg.startswith("-")]
+        names = positional_args(c.args)
         if names:
             count = await features.purge(names)
             c.info(f"Purged {count} stored feature value(s) for: {', '.join(names)}.")

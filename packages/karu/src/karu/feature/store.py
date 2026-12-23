@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import re
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -19,13 +18,15 @@ __all__ = [
     "features_migration",
 ]
 
-_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-
-def _check_table_name(table: str) -> str:
-    if not isinstance(table, str) or not _IDENT_RE.fullmatch(table):
-        raise ValueError(f"Invalid SQL table identifier: {table!r}")
-    return table
+def _normalize_purge_names(names: Sequence[str] | None) -> list[str] | None:
+    if names is None:
+        return None
+    if isinstance(names, (str, bytes)):
+        raise TypeError(
+            "purge() expects a sequence of feature names (e.g. ['beta']), not a bare str/bytes."
+        )
+    return list(names)
 
 
 class MemoryFeatureStore:
@@ -61,11 +62,12 @@ class MemoryFeatureStore:
         self.delete_sync(name, scope_key)
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
-        if names is None:
+        name_list = _normalize_purge_names(names)
+        if name_list is None:
             count = len(self._data)
             self._data.clear()
             return count
-        target = set(names)
+        target = set(name_list)
         if not target:
             return 0
         to_delete = [k for k in self._data if k[0] in target]
@@ -102,9 +104,10 @@ def features_migration(
     table: str = "features",
 ) -> Any:
     """Return a forward-only ``Migration`` that creates the ``features`` table."""
+    from karu.db.dialect import validate_identifier
     from karu.migrate import Migration
 
-    tbl = _check_table_name(table)
+    tbl = validate_identifier(table)
 
     async def _up(schema: Any) -> None:
         await create_features_table(schema, table=tbl)
@@ -126,8 +129,10 @@ class DatabaseFeatureStore:
         table: str = "features",
         clock: Clock | None = None,
     ) -> None:
+        from karu.db.dialect import validate_identifier
+
         self._db = db
-        self._table = _check_table_name(table)
+        self._table = validate_identifier(table)
         self._clock = clock
 
     def _now(self) -> datetime:
@@ -188,10 +193,10 @@ class DatabaseFeatureStore:
         )
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
-        if names is None:
+        name_list = _normalize_purge_names(names)
+        if name_list is None:
             deleted: int = await self._hint(self._db.table(self._table).delete())
             return max(0, int(deleted))
-        name_list = list(names)
         if not name_list:
             return 0
         deleted_named: int = await self._hint(

@@ -2,20 +2,59 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
+import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from karu._internal.scope import current_unit
+from karu._internal.scope import current_tx, current_unit
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
-from karu.feature.types import FeatureDefinition, FeatureStore
+from karu.feature.types import (
+    FeatureDefinition,
+    FeatureStore,
+    validate_feature_definition,
+    validate_feature_name,
+)
 
 __all__ = ["FeatureManager", "ScopedFeatures"]
 
 _FEATURE_MEMO_KEY = "karu.feature.memo"
+_FEATURE_TX_KEY = "karu.feature.tx_observers"
 
 type CheckObserver = Callable[[str, str, Any], None]
+
+
+def _clone_value(val: Any) -> Any:
+    if val is None or type(val) in (bool, int, float, str):
+        return val
+    return copy.deepcopy(val)
+
+
+class _RollbackFlushObserver:
+    """Flush a FeatureManager's UnitScope memo if an active DB transaction rolls back."""
+
+    __slots__ = ("_manager", "_tx_id", "_watched")
+
+    def __init__(self, manager: FeatureManager, tx_id: int, watched: set[int]) -> None:
+        self._manager = manager
+        self._tx_id = tx_id
+        self._watched = watched
+
+    def on_savepoint(self) -> None:
+        return None
+
+    def on_release(self) -> None:
+        return None
+
+    def on_commit(self) -> None:
+        self._watched.discard(self._tx_id)
+
+    def on_rollback(self) -> None:
+        self._manager.flush_cache()
+        if current_tx() is None:
+            self._watched.discard(self._tx_id)
 
 
 async def _invoke_callback(fn: Callable[..., Any], value: Any, *, pass_value: bool) -> Any:
@@ -126,35 +165,59 @@ class FeatureManager:
         overwrite: bool = False,
     ) -> None:
         """Register a feature flag resolver or static boolean."""
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError(f"Feature name must be a non-empty string, got {name!r}.")
-        if not isinstance(resolver, bool) and not callable(resolver):
-            raise TypeError(
-                f"Feature {name!r} resolver must be a bool or callable, got {resolver!r}."
-            )
-        key = name.strip()
+        key = validate_feature_definition(name, resolver)
         if not overwrite and key in self._definitions:
             raise ValueError(f"Duplicate feature flag name: {key!r}.")
         self._definitions[key] = resolver
+        memo = self._memo(create=False)
+        if memo is not None:
+            for cache_key in [k for k in memo if k[0] == key]:
+                del memo[cache_key]
 
     def _memo(self, *, create: bool = True) -> dict[tuple[str, str], Any] | None:
         unit = current_unit()
         if unit is None:
             return None
-        by_mgr: dict[int, dict[tuple[str, str], Any]] | None = unit.get_extra(_FEATURE_MEMO_KEY)
+        by_mgr: weakref.WeakKeyDictionary[FeatureManager, dict[tuple[str, str], Any]] | None = (
+            unit.get_extra(_FEATURE_MEMO_KEY)
+        )
         if by_mgr is None:
             if not create:
                 return None
-            by_mgr = {}
+            by_mgr = weakref.WeakKeyDictionary()
             unit.set_extra(_FEATURE_MEMO_KEY, by_mgr)
-        mgr_id = id(self)
-        memo = by_mgr.get(mgr_id)
+        memo = by_mgr.get(self)
         if memo is None:
             if not create:
                 return None
             memo = {}
-            by_mgr[mgr_id] = memo
+            by_mgr[self] = memo
         return memo
+
+    def _watch_tx_rollback(self) -> None:
+        tx = current_tx()
+        if tx is None:
+            return
+        add_observer = getattr(tx, "add_observer", None)
+        if not callable(add_observer):
+            return
+        unit = current_unit()
+        if unit is None:
+            return
+        by_mgr: weakref.WeakKeyDictionary[FeatureManager, set[int]] | None = unit.get_extra(
+            _FEATURE_TX_KEY
+        )
+        if by_mgr is None:
+            by_mgr = weakref.WeakKeyDictionary()
+            unit.set_extra(_FEATURE_TX_KEY, by_mgr)
+        watched = by_mgr.get(self)
+        if watched is None:
+            watched = set()
+            by_mgr[self] = watched
+        tx_id = id(tx)
+        if tx_id not in watched:
+            watched.add(tx_id)
+            add_observer(_RollbackFlushObserver(self, tx_id, watched))
 
     def _record_check(self, name: str, scope_key: str, value: Any) -> None:
         if self._on_check is not None:
@@ -163,7 +226,7 @@ class FeatureManager:
     def _set_memo(self, name: str, scope_key: str, value: Any) -> None:
         memo = self._memo(create=True)
         if memo is not None:
-            memo[(name, scope_key)] = value
+            memo[(name, scope_key)] = _clone_value(value)
 
     def _drop_memo(self, name: str, scope_key: str) -> None:
         memo = self._memo(create=False)
@@ -175,43 +238,49 @@ class FeatureManager:
         unit = current_unit()
         if unit is None:
             return
-        by_mgr: dict[int, dict[tuple[str, str], Any]] | None = unit.get_extra(_FEATURE_MEMO_KEY)
+        by_mgr: weakref.WeakKeyDictionary[FeatureManager, dict[tuple[str, str], Any]] | None = (
+            unit.get_extra(_FEATURE_MEMO_KEY)
+        )
         if by_mgr is not None:
-            by_mgr.pop(id(self), None)
+            by_mgr.pop(self, None)
 
     async def value(self, name: str, scope: Any = None) -> Any:
         """Return the resolved value for ``name`` and ``scope`` (memoized per UnitScope)."""
+        key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
         memo = self._memo(create=True)
-        cache_key = (name, scope_key)
+        cache_key = (key, scope_key)
         if memo is not None and cache_key in memo:
-            val = memo[cache_key]
-            self._record_check(name, scope_key, val)
+            val = _clone_value(memo[cache_key])
+            self._record_check(key, scope_key, val)
             return val
 
-        found, stored_val = await self._store.get(name, scope_key)
+        found, stored_val = await self._store.get(key, scope_key)
         if found:
             if memo is not None:
-                memo[cache_key] = stored_val
-            self._record_check(name, scope_key, stored_val)
+                memo[cache_key] = _clone_value(stored_val)
+            self._record_check(key, scope_key, stored_val)
             return stored_val
 
-        if name not in self._definitions:
-            self._record_check(name, scope_key, False)
+        if key not in self._definitions:
+            if memo is not None:
+                memo[cache_key] = False
+            self._record_check(key, scope_key, False)
             return False
 
-        defn = self._definitions[name]
+        defn = self._definitions[key]
         if isinstance(defn, bool):
             resolved: Any = defn
         else:
             raw = defn(scope)
             resolved = await raw if inspect.isawaitable(raw) else raw
 
-        await self._store.set(name, scope_key, resolved)
+        await self._store.set(key, scope_key, resolved)
+        self._watch_tx_rollback()
         if memo is not None:
-            memo[cache_key] = resolved
-        self._record_check(name, scope_key, resolved)
-        return resolved
+            memo[cache_key] = _clone_value(resolved)
+        self._record_check(key, scope_key, resolved)
+        return _clone_value(resolved)
 
     async def values(self, names: Iterable[str], scope: Any = None) -> dict[str, Any]:
         """Return a mapping of feature names to their resolved values for ``scope``."""
@@ -261,9 +330,11 @@ class FeatureManager:
 
     async def activate(self, name: str, scope: Any = None, value: Any = True) -> None:
         """Persist ``value`` (default ``True``) for ``(name, scope)`` and update memo."""
+        key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        await self._store.set(name, scope_key, value)
-        self._set_memo(name, scope_key, value)
+        await self._store.set(key, scope_key, value)
+        self._watch_tx_rollback()
+        self._set_memo(key, scope_key, value)
 
     async def deactivate(self, name: str, scope: Any = None) -> None:
         """Persist ``False`` for ``(name, scope)`` and update memo."""
@@ -271,19 +342,31 @@ class FeatureManager:
 
     async def forget(self, name: str, scope: Any = None) -> None:
         """Delete stored state for ``(name, scope)`` and invalidate memo."""
+        key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        await self._store.delete(name, scope_key)
-        self._drop_memo(name, scope_key)
+        await self._store.delete(key, scope_key)
+        self._watch_tx_rollback()
+        self._drop_memo(key, scope_key)
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
         """Purge stored values for ``names`` (or all features when ``None``) and invalidate memo."""
-        removed = await self._store.purge(names)
-        if names is None:
+        if names is not None:
+            if isinstance(names, (str, bytes)):
+                raise TypeError(
+                    "purge() expects a sequence of feature names (e.g. ['beta']), "
+                    "not a bare str/bytes."
+                )
+            normalized: list[str] | None = [validate_feature_name(n) for n in names]
+        else:
+            normalized = None
+        removed = await self._store.purge(normalized)
+        self._watch_tx_rollback()
+        if normalized is None:
             self.flush_cache()
         else:
             memo = self._memo(create=False)
             if memo is not None:
-                target = set(names)
+                target = set(normalized)
                 for key in [k for k in memo if k[0] in target]:
                     del memo[key]
         return removed

@@ -253,17 +253,13 @@ class Registrar:
         """Register a named feature flag resolver or static boolean on this App.
 
         Feature names must be unique across packages and application options."""
-        if not isinstance(name, str) or not name.strip():
-            self.problems.append(ValueError("Feature name must be a non-empty string."))
+        from karu.feature.types import validate_feature_definition
+
+        try:
+            key = validate_feature_definition(name, resolver)
+        except (ValueError, TypeError) as exc:
+            self.problems.append(exc)
             return
-        if not isinstance(resolver, bool) and not callable(resolver):
-            self.problems.append(
-                TypeError(
-                    f"Feature {name!r} resolver must be a bool or callable, got {resolver!r}."
-                )
-            )
-            return
-        key = name.strip()
         if key in self.feature_items:
             self.problems.append(ValueError(f"Duplicate feature flag name: {key!r}."))
             return

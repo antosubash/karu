@@ -8,7 +8,7 @@ from typing import Any, Self
 from karu.feature.manager import FeatureManager
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
-from karu.feature.types import FeatureDefinition
+from karu.feature.types import FeatureDefinition, validate_feature_name
 
 __all__ = ["FeatureFake", "fake_features"]
 
@@ -45,6 +45,7 @@ class FeatureFake:
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         if self._active:
+            self._manager.flush_cache()
             if self._previous is not None:
                 self._app.swap_features(self._previous)
             self._previous = None
@@ -69,9 +70,10 @@ class FeatureFake:
 
     def activate(self, name: str, scope: Any = None, value: Any = True) -> Self:
         """Activate ``name`` with ``value`` (default ``True``) for ``scope``."""
+        key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        self._store.set_sync(name, scope_key, value)
-        self._manager._set_memo(name, scope_key, value)
+        self._store.set_sync(key, scope_key, value)
+        self._manager._set_memo(key, scope_key, value)
         return self
 
     def deactivate(self, name: str, scope: Any = None) -> Self:
@@ -84,25 +86,27 @@ class FeatureFake:
 
     def forget(self, name: str, scope: Any = None) -> Self:
         """Remove any stored value for ``(name, scope)``."""
+        key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        self._store.delete_sync(name, scope_key)
-        self._manager._drop_memo(name, scope_key)
+        self._store.delete_sync(key, scope_key)
+        self._manager._drop_memo(key, scope_key)
         return self
 
     def _resolve_sync_value(self, name: str, scope: Any) -> tuple[str, Any]:
+        key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
-        found, stored = self._store.peek(name, scope_key)
+        found, stored = self._store.peek(key, scope_key)
         if found:
             return scope_key, stored
         defs = self._manager.definitions_snapshot()
-        if name not in defs:
+        if key not in defs:
             return scope_key, False
-        defn = defs[name]
+        defn = defs[key]
         if isinstance(defn, bool):
             return scope_key, defn
         if inspect.iscoroutinefunction(defn):
             raise AssertionError(
-                f"Feature {name!r} uses an async resolver and has not been evaluated "
+                f"Feature {key!r} uses an async resolver and has not been evaluated "
                 f"for scope {scope_key!r} yet."
             )
         raw = defn(scope)
@@ -111,10 +115,22 @@ class FeatureFake:
             if callable(close_fn):
                 close_fn()
             raise AssertionError(
-                f"Feature {name!r} returned an awaitable and has not been evaluated "
+                f"Feature {key!r} returned an awaitable and has not been evaluated "
                 f"for scope {scope_key!r} yet."
             )
         return scope_key, raw
+
+    def _matching_checks(
+        self, name: str, scope: Any = _UNSET
+    ) -> tuple[str, str | None, list[tuple[str, str, Any]]]:
+        key = validate_feature_name(name)
+        wanted_scope = None if scope is _UNSET else serialize_scope(scope)
+        matches = [
+            entry
+            for entry in self.checked
+            if entry[0] == key and (wanted_scope is None or entry[1] == wanted_scope)
+        ]
+        return key, wanted_scope, matches
 
     def assert_checked(
         self,
@@ -124,35 +140,25 @@ class FeatureFake:
         times: int | None = None,
     ) -> list[tuple[str, str, Any]]:
         """Assert ``name`` was evaluated (optionally for ``scope`` and exact ``times``)."""
-        wanted_scope = None if scope is _UNSET else serialize_scope(scope)
-        matches = [
-            entry
-            for entry in self.checked
-            if entry[0] == name and (wanted_scope is None or entry[1] == wanted_scope)
-        ]
+        key, wanted_scope, matches = self._matching_checks(name, scope)
         scope_msg = f" for scope {wanted_scope!r}" if wanted_scope is not None else ""
         if times is None and not matches:
             raise AssertionError(
-                f"Expected feature {name!r}{scope_msg} to be checked; recorded: {self.checked!r}"
+                f"Expected feature {key!r}{scope_msg} to be checked; recorded: {self.checked!r}"
             )
         if times is not None and len(matches) != times:
             raise AssertionError(
-                f"Expected feature {name!r}{scope_msg} to be checked {times} time(s), "
+                f"Expected feature {key!r}{scope_msg} to be checked {times} time(s), "
                 f"got {len(matches)}."
             )
         return matches
 
     def assert_not_checked(self, name: str, *, scope: Any = _UNSET) -> None:
         """Assert ``name`` was not evaluated (optionally for ``scope``)."""
-        wanted_scope = None if scope is _UNSET else serialize_scope(scope)
-        matches = [
-            entry
-            for entry in self.checked
-            if entry[0] == name and (wanted_scope is None or entry[1] == wanted_scope)
-        ]
+        key, wanted_scope, matches = self._matching_checks(name, scope)
         if matches:
             scope_msg = f" for scope {wanted_scope!r}" if wanted_scope is not None else ""
-            raise AssertionError(f"Unexpected check of feature {name!r}{scope_msg}: {matches!r}")
+            raise AssertionError(f"Unexpected check of feature {key!r}{scope_msg}: {matches!r}")
 
     def assert_active(self, name: str, scope: Any = None) -> None:
         """Assert ``name`` is active (truthy) for ``scope``."""

@@ -282,5 +282,5 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 | `make:job <Name>` | `app/jobs/<snake>.py` queue job (see Queues above) |
 | `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass |
-| `make:mail <Name>` | `app/mail/<snake>.py` `Mailable` subclass |
+| `make:mail <Name>` | `app/mail/<snake>.py` `Mailable` class |
 | `make:policy <Name>` | `app/policies/<snake>.py` authorization policy class |

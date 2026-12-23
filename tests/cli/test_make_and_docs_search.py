@@ -99,3 +99,23 @@ async def test_docs_search_helper_and_cli_command() -> None:
     for bad_limit in ("--limit=0", "--limit=-1", "--limit=abc"):
         bad_code, _ = await _run_console(["docs:search", "UnitScope", bad_limit], standalone=True)
         assert bad_code == 1
+
+
+def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> None:
+    from click.testing import CliRunner
+
+    from karu.cli import main
+
+    expected = {cmd.name for cmd in standalone_commands()}
+    assert expected <= set(main.commands), (
+        f"Missing standalone CLI commands: {expected - set(main.commands)}"
+    )
+
+    runner = CliRunner()
+    res = runner.invoke(main, ["docs:search", "workflow", "--limit=3"])
+    assert res.exit_code == 0, res.output
+    hit_lines = [line for line in res.output.splitlines() if ".md:" in line]
+    assert 1 <= len(hit_lines) <= 3
+
+    bad_res = runner.invoke(main, ["docs:search", "workflow", "--limit=0"])
+    assert bad_res.exit_code == 1

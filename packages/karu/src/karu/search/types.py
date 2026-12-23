@@ -6,6 +6,7 @@ import inspect
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from karu._internal.errors import KaruError
@@ -205,7 +206,7 @@ def flatten_searchable_text(
             if stripped:
                 parts.append(stripped)
             return
-        if isinstance(val, (int, float)):
+        if isinstance(val, (int, float, Decimal)):
             parts.append(str(val))
             return
         if isinstance(val, Mapping):

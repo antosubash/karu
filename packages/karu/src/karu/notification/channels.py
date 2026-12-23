@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -10,12 +9,11 @@ from typing import Any
 
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
+from karu._internal.strings import validate_sql_identifier
 from karu.mail.message import Message
 from karu.notification.types import Notification, NotificationError, resolve_route
 from karu.slack.types import SlackMessage
 from karu.sms.types import SmsMessage
-
-_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 __all__ = [
     "BroadcastNotificationChannel",
@@ -108,11 +106,8 @@ class DatabaseNotificationChannel:
     """Persist notifications to the SQL ``notifications`` table (lazy ``karu.db`` import)."""
 
     def __init__(self, app: Any, *, table: str = "notifications") -> None:
-        # Validate without importing karu.db.dialect (keeps base install free of SQLAlchemy).
-        if not _SQL_IDENT_RE.fullmatch(table):
-            raise ValueError(f"Invalid notifications table identifier: {table!r}.")
         self._app = app
-        self._table = table
+        self._table = validate_sql_identifier(table, label="notifications table identifier")
 
     def prepare_queued(self, notifiable: Any, notification: Notification) -> dict[str, Any]:
         data = notification.to_database(notifiable)

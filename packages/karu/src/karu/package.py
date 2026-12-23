@@ -44,6 +44,8 @@ class Registrar:
         self.vendor_asset_dirs: dict[str, Path] = {}
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
+        self.sms_driver_item: Any = None
+        self.slack_driver_item: Any = None
         self.notification_channel_items: dict[str, Any] = {}
         self.searchable_items: list[type[Any]] = []
         self.workflow_items: list[type[Any]] = []
@@ -234,6 +236,20 @@ class Registrar:
             self.problems.append(ValueError("Mailer name must be a non-empty string."))
             return
         self.mailer_items[name] = transport
+
+    def sms_driver(self, driver: Any) -> None:
+        """Register an SMS driver on this App's SmsManager."""
+        if driver is None:
+            self.problems.append(ValueError("sms_driver() requires a non-None driver instance."))
+            return
+        self.sms_driver_item = driver
+
+    def slack_driver(self, driver: Any) -> None:
+        """Register a Slack driver on this App's SlackManager."""
+        if driver is None:
+            self.problems.append(ValueError("slack_driver() requires a non-None driver instance."))
+            return
+        self.slack_driver_item = driver
 
     def notification_channel(self, name: str, channel: Any) -> None:
         """Register a custom notification channel on this App's NotificationManager."""

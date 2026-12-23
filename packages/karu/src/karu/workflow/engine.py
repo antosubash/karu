@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import math
 import uuid
@@ -10,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from karu import date as karu_date
+from karu._internal.protocols import NoOpTracer
 from karu.workflow.types import (
     WorkflowCancelledError,
     WorkflowError,
@@ -92,8 +94,27 @@ class WorkflowContext:
         if cached is not None:
             res: T = cached.decode_payload()
             return res
-        raw = fn()
-        value = await raw if inspect.isawaitable(raw) else raw
+        tracer = self._manager._tracer()
+        span_cm: Any = (
+            contextlib.nullcontext(None)
+            if isinstance(tracer, NoOpTracer)
+            else tracer.start_span(
+                "workflow.step",
+                {
+                    "karu.workflow.name": self._run.name,
+                    "karu.workflow.run_id": self._run.id,
+                    "karu.workflow.step": step_name,
+                },
+            )
+        )
+        async with span_cm as span:
+            try:
+                raw = fn()
+                value = await raw if inspect.isawaitable(raw) else raw
+            except BaseException as exc:
+                if span is not None:
+                    span.record_exception(exc)
+                raise
         event = await self._record("step", step_name, value)
         decoded: T = event.decode_payload()
         return decoded

@@ -101,6 +101,10 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
     elif disk == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip():
         errors.append(ValueError("FILESYSTEM_DISK is 's3' but S3_BUCKET is not configured."))
 
+    from karu._boot_v020 import validate_v020_config
+
+    validate_v020_config(opts, cfg, registrar, errors)
+
 
 def init_phase6_state(app: Any, registrar: Any) -> None:
     """Attach lazy Phase 6 runtime state onto App without importing optional extras."""
@@ -118,6 +122,8 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
         searchable_models.extend(app.options.searchable_models)
     app._disks = disks
     app._mailers = mailers
+    app._sms_driver = registrar.sms_driver_item
+    app._slack_driver = registrar.slack_driver_item
     app._notification_channels = notif_channels
     app._searchable_models = tuple(searchable_models)
     app._storage = None
@@ -127,17 +133,24 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     app._notifications = None
     app._search = None
     app._http = app.options.http_client
+    if app._searchable_models:
+        from karu.search.sync import wire_searchable_models
+
+        wire_searchable_models(app)
 
 
 def ensure_phase6_jobs_registered(registry: Any) -> None:
-    """Register allowlisted JSON mail and notification jobs on a QueueManager registry once."""
+    """Register allowlisted JSON mail, notification, and search sync jobs once."""
     from karu.mail.manager import SendMailJob
     from karu.notification.manager import SendNotificationJob
+    from karu.search.sync import SearchSyncJob
 
     if not registry.is_registered(SendMailJob.__karu_job_name__):
         registry.register(SendMailJob)
     if not registry.is_registered(SendNotificationJob.__karu_job_name__):
         registry.register(SendNotificationJob)
+    if not registry.is_registered(SearchSyncJob.__karu_job_name__):
+        registry.register(SearchSyncJob)
 
 
 def build_storage(app: Any) -> Any:
@@ -261,17 +274,27 @@ def build_mail(app: Any) -> Any:
 
 
 def build_sms(app: Any) -> Any:
-    """Create the per-App SmsManager lazily from Options.sms_driver or LogSmsDriver."""
+    """Create the per-App SmsManager lazily from Options, Registrar, or SMSConfig."""
+    from karu._boot_v020 import build_sms_driver
     from karu.sms.manager import SmsManager
 
-    return SmsManager(driver=app.options.sms_driver, logger=app.logger)
+    return SmsManager(
+        driver=build_sms_driver(app),
+        default_from=app.config.sms.from_number.strip() or None,
+        logger=app.logger,
+    )
 
 
 def build_slack(app: Any) -> Any:
-    """Create the per-App SlackManager lazily from Options.slack_driver or LogSlackDriver."""
+    """Create the per-App SlackManager lazily from Options, Registrar, or SlackConfig."""
+    from karu._boot_v020 import build_slack_driver
     from karu.slack.manager import SlackManager
 
-    return SlackManager(driver=app.options.slack_driver, logger=app.logger)
+    return SlackManager(
+        driver=build_slack_driver(app),
+        default_channel=app.config.slack.default_channel.strip() or None,
+        logger=app.logger,
+    )
 
 
 def build_notifications(app: Any) -> Any:
@@ -287,11 +310,12 @@ def build_notifications(app: Any) -> Any:
 
 
 def build_search(app: Any) -> Any:
-    """Create the per-App SearchManager lazily from Options.search_engine and registered models."""
+    """Create the per-App SearchManager lazily from Options, SearchConfig, and models."""
+    from karu._boot_v020 import build_search_engine
     from karu.search.manager import SearchManager
 
     return SearchManager(
-        engine=app.options.search_engine,
+        engine=build_search_engine(app),
         models=app._searchable_models,
     )
 

@@ -878,6 +878,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
     { name = "jinja2" },
+    { name = "markupsafe" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
@@ -941,6 +942,7 @@ requires-dist = [
     { name = "faker", marker = "extra == 'testing'", specifier = ">=33.0" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jinja2", specifier = ">=3.1" },
+    { name = "markupsafe", specifier = ">=2.1" },
     { name = "obstore", marker = "extra == 'storage'", specifier = ">=0.5" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.29" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.29" },
@@ -978,7 +980,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "karu", extra = ["bcrypt", "mail", "postgres", "redis", "schedule", "sqlite", "storage", "testing"] },
+    { name = "karu", extra = ["bcrypt", "mail", "otel", "postgres", "redis", "schedule", "sqlite", "storage", "testing"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -993,7 +995,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "testing"], editable = "packages/karu" },
+    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "testing"], editable = "packages/karu" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },
     { name = "pytest-cov", specifier = ">=6.0" },

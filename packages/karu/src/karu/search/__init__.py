@@ -20,10 +20,12 @@ from karu.search.manager import (
     flush,
     index,
     is_syncing_disabled,
+    query,
     remove,
     search,
     without_syncing_to_search,
 )
+from karu.search.sync import SearchSyncJob
 from karu.search.types import (
     Searchable,
     SearchEngine,
@@ -49,6 +51,7 @@ __all__ = [
     "SearchQueryBuilder",
     "SearchResult",
     "SearchStatusCommand",
+    "SearchSyncJob",
     "Searchable",
     "TurbopufferEngine",
     "TypesenseEngine",
@@ -58,6 +61,7 @@ __all__ = [
     "index",
     "is_syncing_disabled",
     "pgvector_documents_migration",
+    "query",
     "remove",
     "search",
     "search_documents_migration",

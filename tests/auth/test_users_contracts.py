@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
+import pytest
+
 from karu import model
 from karu._internal.json import SecretStr
 from karu.auth import ModelUsers, hash_remember_token
@@ -201,3 +203,33 @@ async def test_users_contract_memory_reference() -> None:
         existing_email="carol@example.test",
         missing_id=404,
     )
+
+
+@pytest.mark.integration
+async def test_users_contract_model_users_postgres(pg_schema_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(pg_schema_url)))
+    try:
+        schema = Schema(db)
+        await schema.create(
+            "contract_users",
+            lambda t: (
+                t.id(),
+                t.string("email").unique(),
+                t.string("password"),
+                t.string("remember_token_value").nullable(),
+            ),
+        )
+        created = await model.create(
+            _ContractUser,
+            {"email": "alice-pg@example.test", "password": "$argon2id$initial-pg-hash"},
+            db=db,
+        )
+        provider = ModelUsers(_ContractUser, remember_token_col="remember_token_value", db=db)
+        await contract_users_provider(
+            provider,
+            existing_user=created,
+            existing_email="alice-pg@example.test",
+            missing_id=999_999,
+        )
+    finally:
+        await db.close()

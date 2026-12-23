@@ -8,6 +8,7 @@ from typing import Any
 from karu._internal.scope import require_app
 from karu.feature.commands import FeaturePurgeCommand
 from karu.feature.manager import FeatureManager, ScopedFeatures
+from karu.feature.middleware import RequireFeature
 from karu.feature.scope import GLOBAL_SCOPE_KEY, serialize_scope
 from karu.feature.store import (
     DatabaseFeatureStore,
@@ -32,6 +33,7 @@ __all__ = [
     "FeatureScope",
     "FeatureStore",
     "MemoryFeatureStore",
+    "RequireFeature",
     "ScopedFeatures",
     "activate",
     "active",

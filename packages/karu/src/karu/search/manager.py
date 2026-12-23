@@ -23,6 +23,7 @@ __all__ = [
     "flush",
     "index",
     "is_syncing_disabled",
+    "query",
     "remove",
     "search",
     "without_syncing_to_search",
@@ -86,6 +87,10 @@ class SearchQueryBuilder:
         merged = dict(self._filters)
         merged[field_name] = value
         return replace(self, _filters=merged)
+
+    def where_eq_if(self, field_name: str, value: Any) -> SearchQueryBuilder:
+        """Add an exact-equality filter condition when ``value`` is not ``None``."""
+        return self if value is None else self.where(field_name, value)
 
     def limit(self, n: int) -> SearchQueryBuilder:
         """Set the maximum number of hits per page."""
@@ -325,6 +330,14 @@ async def remove(
 async def flush(index_or_model: str | type[Any] | Searchable) -> None:
     """Flush an index using the active App's ``SearchManager``."""
     await require_app("karu.search.flush").search.flush(index_or_model)
+
+
+def query(
+    index_or_model: str | type[Any] | Searchable,
+    term: str = "",
+) -> SearchQueryBuilder:
+    """Start a fluent ``SearchQueryBuilder`` on the active App's ``SearchManager``."""
+    return require_app("karu.search.query").search.query(index_or_model, term)
 
 
 def without_syncing_to_search() -> _WithoutSyncingContext:

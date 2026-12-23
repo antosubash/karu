@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -9,8 +10,9 @@ from datetime import datetime
 from typing import Any
 
 from karu._internal.json import encode_json_str
-from karu._internal.protocols import Clock
+from karu._internal.protocols import Clock, NoOpTracer
 from karu._internal.scope import require_app
+from karu.tracing.context import active_tracer, resolve_app_tracer
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.store import MemoryWorkflowStore, WorkflowStore
 from karu.workflow.types import (
@@ -59,15 +61,24 @@ class WorkflowManager:
         workflows: Sequence[type[Any]] = (),
         queue_resolver: Callable[[], Any] | None = None,
         clock: Clock | None = None,
+        default_queue: str = "default",
+        app: Any = None,
     ) -> None:
         self._store: WorkflowStore = (
             store if store is not None else MemoryWorkflowStore(clock=clock)
         )
         self._queue_resolver = queue_resolver
         self._clock = clock
+        self._default_queue: str = default_queue.strip() if default_queue.strip() else "default"
+        self._app = app
         self._registry: dict[str, type[Any]] = {}
         for wf_cls in workflows:
             self.register(wf_cls)
+
+    def _tracer(self) -> Any:
+        if self._app is not None:
+            return resolve_app_tracer(self._app)
+        return active_tracer()
 
     @property
     def store(self) -> WorkflowStore:
@@ -104,10 +115,10 @@ class WorkflowManager:
             return override.strip()
         wf_cls = self._registry.get(workflow_name)
         if wf_cls is not None:
-            q = getattr(wf_cls, "queue", "default")
-            if isinstance(q, str) and q.strip():
+            q = getattr(wf_cls, "queue", None)
+            if isinstance(q, str) and q.strip() and q.strip() != "default":
                 return q.strip()
-        return "default"
+        return self._default_queue
 
     async def _enqueue(
         self,
@@ -291,39 +302,63 @@ class WorkflowManager:
         events = await self._store.list_events(run_id)
         ctx = WorkflowContext(claimed, self, events)
 
-        try:
-            wf_instance = wf_cls()
-            result = await wf_instance.run(ctx, dict(claimed.payload))
-            encode_json_str(result)
-        except _SuspendWorkflowError as susp:
-            updated = await self._store.transition_status(
-                run_id,
-                "waiting",
-                expected_statuses=("running",),
-                wake_at=susp.wake_at,
-                waiting_signal=susp.waiting_signal,
-                now=self._now(),
+        tracer = self._tracer()
+        span_cm: Any = (
+            contextlib.nullcontext(None)
+            if isinstance(tracer, NoOpTracer)
+            else tracer.start_span(
+                "workflow.run",
+                {
+                    "karu.workflow.name": claimed.name,
+                    "karu.workflow.run_id": claimed.id,
+                },
             )
-            if updated is None:
-                return await self._store.get_run(run_id)
-            requeued_immediately = False
-            if susp.waiting_signal is not None and await self._store.has_pending_signal(
-                run_id, susp.waiting_signal
-            ):
-                await self._enqueue(run_id, workflow_name=claimed.name)
-                requeued_immediately = True
-            if susp.waiting_child_id is not None:
-                child_run = await self._store.get_run(susp.waiting_child_id)
-                if child_run is not None and child_run.status in TERMINAL_STATUSES:
+        )
+        async with span_cm as span:
+            try:
+                wf_instance = wf_cls()
+                result = await wf_instance.run(ctx, dict(claimed.payload))
+                encode_json_str(result)
+            except _SuspendWorkflowError as susp:
+                if span is not None:
+                    span.set_attribute("karu.workflow.status", "waiting")
+                updated = await self._store.transition_status(
+                    run_id,
+                    "waiting",
+                    expected_statuses=("running",),
+                    wake_at=susp.wake_at,
+                    waiting_signal=susp.waiting_signal,
+                    now=self._now(),
+                )
+                if updated is None:
+                    return await self._store.get_run(run_id)
+                requeued_immediately = False
+                if susp.waiting_signal is not None and await self._store.has_pending_signal(
+                    run_id, susp.waiting_signal
+                ):
                     await self._enqueue(run_id, workflow_name=claimed.name)
                     requeued_immediately = True
-            if susp.wake_at is not None and not requeued_immediately:
-                delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
-                await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
-            return updated
-        except WorkflowCancelledError as exc:
-            return await self._finish_turn(run_id, "cancelled", error=str(exc) or None)
-        except Exception as exc:
-            return await self._finish_turn(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
+                if susp.waiting_child_id is not None:
+                    child_run = await self._store.get_run(susp.waiting_child_id)
+                    if child_run is not None and child_run.status in TERMINAL_STATUSES:
+                        await self._enqueue(run_id, workflow_name=claimed.name)
+                        requeued_immediately = True
+                if susp.wake_at is not None and not requeued_immediately:
+                    delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
+                    await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
+                return updated
+            except WorkflowCancelledError as exc:
+                if span is not None:
+                    span.set_attribute("karu.workflow.status", "cancelled")
+                return await self._finish_turn(run_id, "cancelled", error=str(exc) or None)
+            except Exception as exc:
+                if span is not None:
+                    span.set_attribute("karu.workflow.status", "failed")
+                    span.record_exception(exc)
+                return await self._finish_turn(
+                    run_id, "failed", error=f"{type(exc).__name__}: {exc}"
+                )
 
-        return await self._finish_turn(run_id, "completed", result=result, error=None)
+            if span is not None:
+                span.set_attribute("karu.workflow.status", "completed")
+            return await self._finish_turn(run_id, "completed", result=result, error=None)

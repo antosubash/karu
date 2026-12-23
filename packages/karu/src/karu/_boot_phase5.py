@@ -74,6 +74,44 @@ def validate_queue_config(
                     "(set REDIS_URL or pass options.redis_urls or options.queue_connections)."
                 )
             )
+    elif driver == "sqs" and "sqs" not in queue_connections:
+        _validate_sqs_queue_config(cfg.queue, errors)
+
+
+def _build_sqs_driver_from_config(qcfg: Any, *, clock: Any = None) -> Any:
+    from karu.queue.sqs import SQSDriver
+
+    kwargs: dict[str, Any] = {
+        "region": qcfg.sqs_region,
+        "access_key_id": qcfg.sqs_access_key_id,
+        "secret_access_key": qcfg.sqs_secret_access_key,
+        "queue_url": qcfg.sqs_queue_url.strip() or None,
+        "queue_prefix": qcfg.sqs_queue_prefix.strip() or None,
+        "session_token": qcfg.sqs_session_token.get_secret_value().strip() or None,
+        "endpoint_url": qcfg.sqs_endpoint.strip() or None,
+        "wait_time_seconds": qcfg.sqs_wait_time_seconds,
+        "visibility_timeout": qcfg.sqs_visibility_timeout,
+    }
+    if clock is not None:
+        kwargs["clock"] = clock
+    return SQSDriver(**kwargs)
+
+
+def _validate_sqs_queue_config(qcfg: Any, errors: list[Exception]) -> None:
+    if (
+        not qcfg.sqs_access_key_id.strip()
+        or not qcfg.sqs_secret_access_key.get_secret_value().strip()
+    ):
+        errors.append(
+            ValueError(
+                "QUEUE_DRIVER is 'sqs' but SQS_ACCESS_KEY_ID / SQS_SECRET_ACCESS_KEY "
+                "(or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) are not configured."
+            )
+        )
+    try:
+        _build_sqs_driver_from_config(qcfg)
+    except ValueError as exc:
+        errors.append(exc)
 
 
 def init_phase5_state(
@@ -170,6 +208,11 @@ def build_queue_manager(app: Any) -> Any:
                 clock=clock_proxy,
             ),
         )
+    elif driver_name == "sqs" and "sqs" not in drivers:
+        manager.register_driver(
+            "sqs",
+            _build_sqs_driver_from_config(app.config.queue, clock=clock_proxy),
+        )
     elif driver_name not in _BUILTIN_QUEUE_DRIVERS and driver_name not in drivers:
         raise ValueError(f"Unsupported QUEUE_DRIVER: {driver_name!r}.")
     if driver_name == "redis":
@@ -200,15 +243,18 @@ def build_schedule(app: Any) -> Any:
 
 
 def build_workflows(app: Any) -> Any:
-    """Create the per-App WorkflowManager lazily from Options and registered workflows."""
+    """Create the per-App WorkflowManager lazily from Options, WorkflowConfig, and registrations."""
     from karu._boot_runtime import AppClockProxy
+    from karu._boot_v020 import build_workflow_store
     from karu.workflow.manager import WorkflowManager
 
     return WorkflowManager(
-        store=app.options.workflow_store,
+        store=build_workflow_store(app),
         workflows=app._workflow_classes,
         queue_resolver=lambda: app.queue,
         clock=AppClockProxy(app),
+        default_queue=app.config.workflow.queue.strip() or "default",
+        app=app,
     )
 
 

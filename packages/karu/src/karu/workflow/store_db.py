@@ -9,6 +9,7 @@ from typing import Any
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
+from karu._internal.strings import validate_sql_identifier
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
@@ -156,7 +157,8 @@ def workflows_migration(
 class DatabaseWorkflowStore:
     """SQLite/PostgreSQL durable workflow store with atomic claims and idempotent history.
 
-    Lazily imports ``karu.db`` inside methods so base ``import karu`` never loads SQLAlchemy.
+    Accepts either a ``DB`` instance or a Karu ``App`` (resolving ``app.db`` on demand) and
+    lazily imports ``karu.db`` inside methods so base ``import karu`` never loads SQLAlchemy.
     """
 
     def __init__(
@@ -168,13 +170,16 @@ class DatabaseWorkflowStore:
         signals_table: str = "workflow_signals",
         clock: Clock | None = None,
     ) -> None:
-        from karu.db.dialect import validate_identifier
-
-        self._db = db
-        self._runs_table = validate_identifier(runs_table)
-        self._history_table = validate_identifier(history_table)
-        self._signals_table = validate_identifier(signals_table)
+        for tbl in (runs_table, history_table, signals_table):
+            validate_sql_identifier(tbl, label="workflow table identifier")
+        self._db_or_app = db
+        self._runs_table = runs_table
+        self._history_table = history_table
+        self._signals_table = signals_table
         self._clock = clock
+
+    def _resolve_db(self) -> Any:
+        return getattr(self._db_or_app, "db", self._db_or_app)
 
     def _now(self, override: datetime | None = None) -> datetime:
         return resolve_now(self._clock, override)
@@ -182,7 +187,7 @@ class DatabaseWorkflowStore:
     def _db_dt(self, value: datetime | None) -> Any:
         if value is None:
             return None
-        if self._db.dialect.name == "sqlite":
+        if self._resolve_db().dialect.name == "sqlite":
             dt = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
             return dt.astimezone(UTC).isoformat()
         return value
@@ -215,14 +220,14 @@ class DatabaseWorkflowStore:
         from karu.db.errors import UniqueViolationError
 
         try:
-            await self._db.table(self._runs_table).insert(record)
+            await self._resolve_db().table(self._runs_table).insert(record)
         except UniqueViolationError as exc:
             raise WorkflowError(f"Workflow run {run_id!r} already exists.") from exc
         return _row_to_run(record)
 
     async def get_run(self, run_id: str) -> WorkflowRun | None:
         row: dict[str, Any] | None = await (
-            self._db.table(self._runs_table).where("id", run_id).use_writer().first()
+            self._resolve_db().table(self._runs_table).where("id", run_id).use_writer().first()
         )
         return None if row is None else _row_to_run(row)
 
@@ -235,7 +240,7 @@ class DatabaseWorkflowStore:
         cap = max(0, int(limit))
         if cap == 0:
             return []
-        query = self._db.table(self._runs_table).use_writer()
+        query = self._resolve_db().table(self._runs_table).use_writer()
         if status is not None:
             query = query.where("status", status)
         rows: list[dict[str, Any]] = await (
@@ -279,7 +284,7 @@ class DatabaseWorkflowStore:
             "VALUES (:run_id, :kind, :event_key, :payload_json, :created_at) "
             "ON CONFLICT (run_id, kind, event_key) DO NOTHING"
         )
-        await self._db.exec(
+        await self._resolve_db().exec(
             sql,
             {
                 "run_id": run_id,
@@ -290,7 +295,8 @@ class DatabaseWorkflowStore:
             },
         )
         row: dict[str, Any] | None = await (
-            self._db.table(self._history_table)
+            self._resolve_db()
+            .table(self._history_table)
             .where("run_id", run_id)
             .where("kind", kind)
             .where("event_key", key)
@@ -305,7 +311,8 @@ class DatabaseWorkflowStore:
 
     async def list_events(self, run_id: str) -> list[WorkflowEvent]:
         rows: list[dict[str, Any]] = await (
-            self._db.table(self._history_table)
+            self._resolve_db()
+            .table(self._history_table)
             .where("run_id", run_id)
             .order_by("seq", "asc")
             .use_writer()
@@ -325,14 +332,18 @@ class DatabaseWorkflowStore:
         if existing_run is None:
             raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
         ts = self._now(now)
-        await self._db.table(self._signals_table).insert(
-            {
-                "run_id": run_id,
-                "name": name,
-                "payload_json": encode_json_str(payload),
-                "consumed_at": None,
-                "created_at": ts,
-            }
+        await (
+            self._resolve_db()
+            .table(self._signals_table)
+            .insert(
+                {
+                    "run_id": run_id,
+                    "name": name,
+                    "payload_json": encode_json_str(payload),
+                    "consumed_at": None,
+                    "created_at": ts,
+                }
+            )
         )
 
     async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]:
@@ -345,14 +356,17 @@ class DatabaseWorkflowStore:
             f"AND consumed_at IS NULL ORDER BY id ASC LIMIT 1"
             f") AND consumed_at IS NULL RETURNING payload_json"
         )
-        res = await self._db.exec(sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name})
+        res = await self._resolve_db().exec(
+            sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
+        )
         if not res.rows:
             return False, None
         return True, decode_json(str(res.rows[0]["payload_json"]))
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         row: dict[str, Any] | None = await (
-            self._db.table(self._signals_table)
+            self._resolve_db()
+            .table(self._signals_table)
             .where("run_id", run_id)
             .where("name", name)
             .where_null("consumed_at")
@@ -409,7 +423,7 @@ class DatabaseWorkflowStore:
             where_sql = f"id = :id AND status IN ({', '.join(placeholders)})"
 
         sql = f"UPDATE {self._runs_table} SET {', '.join(sets)} WHERE {where_sql} RETURNING *"  # noqa: S608
-        res = await self._db.exec(sql, params)
+        res = await self._resolve_db().exec(sql, params)
         if not res.rows:
             return None
         return _row_to_run(res.rows[0])

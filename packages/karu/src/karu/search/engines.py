@@ -5,10 +5,12 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Literal
 
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
+from karu._internal.strings import validate_sql_identifier
 from karu.search.types import (
     SearchError,
     SearchHit,
@@ -29,14 +31,11 @@ __all__ = [
     "search_documents_migration",
 ]
 
-_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
 def _validate_table_name(table: str) -> str:
-    if not isinstance(table, str) or not _SQL_IDENT_RE.fullmatch(table):
-        raise ValueError(f"Invalid search table identifier: {table!r}.")
-    return table
+    return validate_sql_identifier(table, label="search table identifier")
 
 
 def _matches_filters(doc: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
@@ -74,7 +73,7 @@ def _compute_facets(
 def _sort_key_value(val: Any) -> tuple[int, Any]:
     if isinstance(val, bool):
         return (0, float(int(val)))
-    if isinstance(val, (int, float)):
+    if isinstance(val, (int, float, Decimal)):
         return (0, float(val))
     return (1, str(val).lower())
 

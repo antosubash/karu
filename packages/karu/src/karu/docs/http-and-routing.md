@@ -217,6 +217,7 @@ When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced
 | `precognition-success` / `precognition-validation-failed` | Precognition 204 / 422 |
 | `bad-request`, `not-found`, `method-not-allowed`, `request-timeout`, `payload-too-large` | the matching `HttpError` subclasses |
 | `invalid-signature`, `expired-signature` | signed-URL checks (403) |
+| `feature-inactive` | `RequireFeature` when a required feature flag is inactive (default 404) |
 
 JSON vs redirect is decided by `r.expects_json()` (`Accept: application/json`, `X-Requested-With`, API prefix/`json_only` routes, Inertia XHR); send `Accept: application/json` from scripts and agents to get status codes instead of redirects.
 
@@ -252,4 +253,4 @@ Customize `global_`, `web`, `api`, `bare`, and `reverb` stacks via `Options(midd
 
 `Throttle` adds `X-RateLimit-Limit` / `X-RateLimit-Remaining` to every response that consumed a hit, including error responses raised downstream (`422`, `403`, ...).
 
-`app.route_entries()` returns `RouteTableEntry` frozen dataclasses (the `route:list` rows): `methods` (tuple), `uri`, `name` (`""` when unnamed), `domain` (`""` when none), `stack` (`"web"`, `"api"`, `"bare"`), `middleware_count` (route middleware), `stack_middleware_count`, `global_middleware_count`. Serialize with `dataclasses.asdict(entry)`. There are no request/response schemas in it. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), and `InertiaMiddleware` (`karu.inertia`).
+`app.route_entries()` returns `RouteTableEntry` frozen dataclasses (the `route:list` rows): `methods` (tuple), `uri`, `name` (`""` when unnamed), `domain` (`""` when none), `stack` (`"web"`, `"api"`, `"bare"`), `middleware_count` (route middleware), `stack_middleware_count`, `global_middleware_count`. Serialize with `dataclasses.asdict(entry)`. There are no request/response schemas in it. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), `InertiaMiddleware` (`karu.inertia`), `RequireFeature(*features, scope=None, status=404, on_inactive=None)` (`karu.feature` — gates routes on active feature flags using `r.user()` or a custom `scope(request)`), and `VerifySlackSignature` (`karu.slack`).

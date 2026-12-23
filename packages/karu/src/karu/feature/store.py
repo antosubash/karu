@@ -10,6 +10,7 @@ from typing import Any
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
+from karu._internal.strings import validate_sql_identifier
 from karu.feature.types import normalize_feature_names
 
 __all__ = [
@@ -115,8 +116,8 @@ def features_migration(
 class DatabaseFeatureStore:
     """SQLite/PostgreSQL feature store backed by a ``features`` table.
 
-    Lazily imports ``karu.db`` inside methods so importing ``karu.feature`` never pulls
-    optional SQLAlchemy dependencies.
+    Accepts either a ``DB`` instance or a Karu ``App`` (resolving ``app.db`` on demand) and
+    lazily imports ``karu.db`` inside async methods so base imports never load SQLAlchemy.
     """
 
     def __init__(
@@ -126,11 +127,12 @@ class DatabaseFeatureStore:
         table: str = "features",
         clock: Clock | None = None,
     ) -> None:
-        from karu.db.dialect import validate_identifier
-
-        self._db = db
-        self._table = validate_identifier(table)
+        self._db_or_app = db
+        self._table = validate_sql_identifier(table)
         self._clock = clock
+
+    def _resolve_db(self) -> Any:
+        return getattr(self._db_or_app, "db", self._db_or_app)
 
     def _now(self) -> datetime:
         if self._clock is not None:
@@ -156,7 +158,8 @@ class DatabaseFeatureStore:
 
     async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
         row: dict[str, Any] | None = await self._hint(
-            self._db.table(self._table)
+            self._resolve_db()
+            .table(self._table)
             .select("value_json")
             .where("name", name)
             .where("scope", scope_key)
@@ -177,7 +180,9 @@ class DatabaseFeatureStore:
             "updated_at": now,
         }
         await self._hint(
-            self._db.table(self._table).upsert(
+            self._resolve_db()
+            .table(self._table)
+            .upsert(
                 [record],
                 ["name", "scope"],
                 ["value_json", "updated_at"],
@@ -186,23 +191,27 @@ class DatabaseFeatureStore:
 
     async def delete(self, name: str, scope_key: str) -> None:
         await self._hint(
-            self._db.table(self._table).where("name", name).where("scope", scope_key).delete()
+            self._resolve_db()
+            .table(self._table)
+            .where("name", name)
+            .where("scope", scope_key)
+            .delete()
         )
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
         name_list = _normalize_purge_names(names)
         if name_list is None:
-            deleted: int = await self._hint(self._db.table(self._table).delete())
+            deleted: int = await self._hint(self._resolve_db().table(self._table).delete())
             return max(0, int(deleted))
         if not name_list:
             return 0
         deleted_named: int = await self._hint(
-            self._db.table(self._table).where_in("name", name_list).delete()
+            self._resolve_db().table(self._table).where_in("name", name_list).delete()
         )
         return max(0, int(deleted_named))
 
     async def stored_names(self) -> list[str]:
         rows: list[dict[str, Any]] = await self._hint(
-            self._db.table(self._table).select("name").distinct().use_writer().get()
+            self._resolve_db().table(self._table).select("name").distinct().use_writer().get()
         )
         return sorted({str(r["name"]) for r in rows})

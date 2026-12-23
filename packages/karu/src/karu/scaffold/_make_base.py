@@ -47,8 +47,11 @@ def class_name(c: ConsoleContext, usage: str) -> str | None:
         return None
     raw = pos[0]
     name = raw[:1].upper() + raw[1:]
-    if not CLASS_NAME_RE.fullmatch(name) or keyword.iskeyword(raw):
+    if not CLASS_NAME_RE.fullmatch(name):
         c.error(f"Invalid name {raw!r}: use letters, digits and underscores (e.g. BlogPost).")
+        return None
+    if keyword.iskeyword(name) or keyword.iskeyword(snake_case(name)):
+        c.error(f"Invalid name {raw!r}: it is a Python keyword, so it cannot name a module.")
         return None
     return name
 
@@ -61,12 +64,16 @@ def target_dir(c: ConsoleContext, default: str | Path) -> Path:
 
 def uses_flat_layout(app_dir: Path) -> bool:
     """Whether an app keeps ``migrations`` directly in ``app/``, as before ``app/database``."""
-    return (app_dir / "migrations").is_dir() and not (app_dir / "database").is_dir()
+    return (app_dir / "migrations").is_dir() and not (app_dir / "database" / "migrations").is_dir()
 
 
 def database_dir(app_dir: Path, kind: str) -> Path:
     """Where ``app_dir`` keeps its migrations, seeders or factories."""
-    return app_dir / kind if uses_flat_layout(app_dir) else app_dir / "database" / kind
+    nested = app_dir / "database" / kind
+    if nested.is_dir():
+        return nested
+    flat = app_dir / kind
+    return flat if flat.is_dir() or uses_flat_layout(app_dir) else nested
 
 
 def display_path(path: Path, c: ConsoleContext) -> str:

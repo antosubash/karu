@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from karu._internal.fs import resolve_app_root
 from karu.console._args import flag_value, has_flag
@@ -85,6 +86,26 @@ class _SimpleMake:
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         raise NotImplementedError
 
+    def runtime_name(self, c: ConsoleContext, snake: str) -> str | None:
+        """The unique name the generated object registers under, when it has one."""
+        del c, snake
+        return None
+
+    def registered(self, c: ConsoleContext) -> tuple[Any, ...]:
+        """The app's objects whose names must not clash with ``runtime_name``."""
+        del c
+        return ()
+
+    def name_is_free(self, c: ConsoleContext, path: Path, snake: str) -> bool:
+        """Report a clash that would stop the app from booting, before writing anything."""
+        wanted = self.runtime_name(c, snake)
+        if wanted is None or all(item.name != wanted for item in self.registered(c)):
+            return True
+        if path.is_file() and f'"{wanted}"' in path.read_text(encoding="utf-8"):
+            return True  # regenerating the file that owns the name
+        c.error(f"The name {wanted!r} is already registered in this app; choose another one.")
+        return False
+
     def filename(self, snake: str) -> str:
         return f"{snake}.py"
 
@@ -121,6 +142,8 @@ class _SimpleMake:
         snake = snake_case(name)
         directory = target_dir(c, self.default_dir(resolve_app_root(c.app)))
         path = directory / self.filename(snake)
+        if not self.name_is_free(c, path, snake):
+            return 1
         if not write_new_file(c, path, self.render(c, name, snake), package=self.package):
             return 1
         if self.register(c, path, name):
@@ -199,10 +222,15 @@ class MakeCommandCommand(_SimpleMake):
     registry = "COMMANDS"
     registers_instance = True
 
-    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+    def runtime_name(self, c: ConsoleContext, snake: str) -> str:
         base = snake.removesuffix("_command").replace("_", "-") or snake
-        command = flag_value(c.args, "--command") or f"app:{base}"
-        return _stubs.COMMAND.format(name=name, command=command)
+        return flag_value(c.args, "--command") or f"app:{base}"
+
+    def registered(self, c: ConsoleContext) -> tuple[Any, ...]:
+        return tuple(getattr(c.app, "commands", ()))
+
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        return _stubs.COMMAND.format(name=name, command=self.runtime_name(c, snake))
 
     def hint(self, name: str, snake: str) -> str | None:
         return (
@@ -222,9 +250,15 @@ class MakeSeederCommand(_SimpleMake):
     def default_dir(self, app_root: Path) -> Path:
         return database_dir(app_root / "app", "seeders")
 
-    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+    def runtime_name(self, c: ConsoleContext, snake: str) -> str:
         del c
-        return _stubs.SEEDER.format(name=name, snake=snake.removesuffix("_seeder"))
+        return snake.removesuffix("_seeder")
+
+    def registered(self, c: ConsoleContext) -> tuple[Any, ...]:
+        return tuple(getattr(c.app, "seeders", ()))
+
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        return _stubs.SEEDER.format(name=name, snake=self.runtime_name(c, snake))
 
     def hint(self, name: str, snake: str) -> str | None:
         return (

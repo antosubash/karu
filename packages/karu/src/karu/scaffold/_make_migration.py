@@ -101,7 +101,7 @@ def register_migration(
     text = init.read_text(encoding="utf-8")
     package = _package_of(directory, root)
     alias = snake.upper()
-    if re.search(rf"\bas {alias}\b", text):
+    if re.search(rf"\b{alias}\b", text):  # imported, defined or listed under that name
         alias = f"{alias}_{full_name[1:15]}"
     updated = append_entry(
         text,

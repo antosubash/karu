@@ -7,8 +7,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from karu.broadcast.channels import Channel
-from karu.reverb._authorize import is_valid_channel_name
+from karu.broadcast.channels import Channel, channel_name
 
 __all__ = [
     "LIVE_EVENT_NAME",
@@ -17,7 +16,7 @@ __all__ = [
     "live",
 ]
 
-LIVE_EVENT_NAME = "karu:inertia:live"
+LIVE_EVENT_NAME = "inertia:live"
 
 
 def _normalize_channels(channel: str | Channel | Sequence[str | Channel]) -> tuple[str, ...]:
@@ -36,17 +35,11 @@ def _normalize_channels(channel: str | Channel | Sequence[str | Channel]) -> tup
 
     normalized: list[str] = []
     for item in raw:
-        if isinstance(item, Channel):
-            name = str(item)
-        elif isinstance(item, str):
-            name = item
-        else:
+        if not isinstance(item, (str, Channel)):
             raise TypeError(
                 f"Live prop channel entries must be str or Channel, got {type(item).__name__}."
             )
-        if not is_valid_channel_name(name):
-            raise ValueError(f"Invalid live prop channel name: {name!r}.")
-        normalized.append(name)
+        normalized.append(channel_name(item))
 
     return tuple(dict.fromkeys(normalized))
 

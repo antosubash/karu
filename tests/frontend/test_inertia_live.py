@@ -85,23 +85,22 @@ def _make_app(
     *,
     register_hook: Any = None,
     users: Any = None,
-    middleware_hook: Any = None,
+    env_extra: dict[str, str] | None = None,
 ) -> App:
     _write_root_view(tmp_path / "resources" / "views")
     (tmp_path / "public").mkdir(parents=True, exist_ok=True)
-    env = read_testing_env(
-        {
-            "APP_KEY": generate_key(),
-            "APP_ENV": "testing",
-            "SESSION_SECURE_COOKIE": "false",
-        },
-        root=tmp_path,
-    )
+    env_values = {
+        "APP_KEY": generate_key(),
+        "APP_ENV": "testing",
+        "SESSION_SECURE_COOKIE": "false",
+    }
+    if env_extra:
+        env_values.update(env_extra)
+    env = read_testing_env(env_values, root=tmp_path)
     return App(
         Options(
             env=env,
             routes=Routes(web=routes_web),
-            middleware=middleware_hook,
             register=register_hook,
             users=users,
             inertia_version="v1",
@@ -312,7 +311,7 @@ async def test_broadcast_live_delivers_over_reverb_ws_with_private_auth(tmp_path
             assert sub_err["event"] == "karu:subscription_error"
             assert sub_err["channel"] == "private-orders.2"
 
-            # Authorized private channel receives karu:inertia:live payload.
+            # Authorized private channel receives inertia:live payload.
             auth_resp = await client.post(
                 "/broadcasting/auth",
                 json={"socket_id": socket_id, "channel_name": "private-orders.1"},
@@ -428,6 +427,65 @@ async def test_live_props_multi_app_isolation(tmp_path: Path) -> None:
         (await client_a.post("/trigger")).assert_ok()
         fake_a.assert_broadcast(LIVE_EVENT_NAME, on="feed.a", times=1)
         fake_b.assert_nothing_broadcast()
+
+
+async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: Path) -> None:
+    def web(router: Router) -> None:
+        async def push(_r: Request) -> Response:
+            await broadcast_live("orders", props=["orders"])
+            return json({"ok": True})
+
+        async def ws_endpoint(ws: WebSocket) -> None:
+            await serve(ws)
+
+        router.post("/push", push)
+        router.websocket("/app", ws_endpoint)
+
+    app = _make_app(tmp_path, web, env_extra={"BROADCAST_HISTORY": "10"})
+    async with TestClient(app) as client:
+        async with client.websocket("/app") as ws1:
+            established1 = await ws1.receive_json()
+            assert established1["event"] == "karu:connection_established"
+
+            await ws1.send_json({"event": "karu:subscribe", "data": {"channel": "orders"}})
+            sub1 = await ws1.receive_json()
+            assert sub1["event"] == "karu_internal:subscription_succeeded"
+
+            (await client.post("/push")).assert_ok()
+            delivered = await ws1.receive_json()
+            assert delivered["event"] == LIVE_EVENT_NAME
+            assert delivered["channel"] == "orders"
+            assert delivered["data"] == {"props": ["orders"]}
+            assert isinstance(delivered.get("seq"), int)
+            assert delivered["seq"] >= 1
+
+        async with client.websocket("/app") as ws2:
+            established2 = await ws2.receive_json()
+            assert established2["event"] == "karu:connection_established"
+
+            await ws2.send_json(
+                {"event": "karu:subscribe", "data": {"channel": "orders", "since_seq": 0}}
+            )
+            sub2 = await ws2.receive_json()
+            assert sub2["event"] == "karu_internal:subscription_succeeded"
+
+            replayed = await ws2.receive_json()
+            assert replayed["event"] == LIVE_EVENT_NAME
+            assert replayed["channel"] == "orders"
+            assert replayed["data"] == {"props": ["orders"]}
+            assert replayed["seq"] == delivered["seq"]
+
+
+def test_assertable_inertia_has_live_rejects_string_channels() -> None:
+    from karu.testing._inertia import AssertableInertia
+
+    page = {
+        "component": "Orders",
+        "props": {},
+        "liveProps": {"orders": {"channels": "orders.42", "event": LIVE_EVENT_NAME}},
+    }
+    with pytest.raises(AssertionError):
+        AssertableInertia(page).has_live("orders", channel="orders")
 
 
 def test_use_live_props_hook_identical_in_starter_and_template() -> None:

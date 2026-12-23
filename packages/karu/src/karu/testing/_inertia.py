@@ -195,7 +195,11 @@ class AssertableInertia:
             raise AssertionError(f"Expected mapping for liveProps[{key!r}]; got {entry!r}.")
         if channel is not None:
             channels = entry.get("channels", ())
-            if not isinstance(channels, Sequence) or channel not in channels:
+            if (
+                isinstance(channels, (str, bytes, bytearray))
+                or not isinstance(channels, Sequence)
+                or channel not in channels
+            ):
                 raise AssertionError(
                     f"Expected live prop {key!r} on channel {channel!r}; got {channels!r}."
                 )

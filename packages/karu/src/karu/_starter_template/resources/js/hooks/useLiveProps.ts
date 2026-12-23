@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { router, usePage } from "@inertiajs/react";
 
-export const LIVE_EVENT_NAME = "karu:inertia:live";
+export const LIVE_EVENT_NAME = "inertia:live";
 
 export interface LivePropConfig {
   channels: string[];
@@ -29,6 +29,8 @@ interface ReverbFrame {
 }
 
 const RESTRICTED_PREFIXES = ["private-", "presence-"] as const;
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 
 function resolveWebSocketUrl(url: string): string {
   if (url.startsWith("ws://") || url.startsWith("wss://")) {
@@ -73,6 +75,49 @@ async function authorizeChannel(
   return (await response.json()) as { auth?: string; channel_data?: string };
 }
 
+function parseReverbFrame(raw: unknown): ReverbFrame | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as ReverbFrame) : null;
+  } catch {
+    return null;
+  }
+}
+
+function matchLivePropsByDelay(
+  entries: [string, LivePropConfig][],
+  frame: ReverbFrame,
+): Map<number, string[]> {
+  const grouped = new Map<number, string[]>();
+  if (!frame.channel || !frame.event) {
+    return grouped;
+  }
+  const rawProps = frame.data?.props;
+  const targetProps = Array.isArray(rawProps)
+    ? new Set(rawProps.filter((p): p is string => typeof p === "string"))
+    : null;
+
+  for (const [propKey, cfg] of entries) {
+    if (cfg.event !== frame.event || !cfg.channels.includes(frame.channel)) {
+      continue;
+    }
+    if (targetProps !== null && !targetProps.has(propKey)) {
+      continue;
+    }
+    const delay = Math.max(0, Number(cfg.throttleMs) || 0);
+    const list = grouped.get(delay);
+    if (list) {
+      list.push(propKey);
+    } else {
+      grouped.set(delay, [propKey]);
+    }
+  }
+  return grouped;
+}
+
 /**
  * Subscribe the current Inertia page to Karu Reverb live-prop invalidations
  * emitted by `karu.inertia.live()` / `karu.inertia.broadcast_live()`.
@@ -99,27 +144,27 @@ export function useLiveProps(options: UseLivePropsOptions = {}): void {
 
     const parsed = JSON.parse(serializedSpec) as LivePropsMap;
     const entries = Object.entries(parsed);
-    if (entries.length === 0) {
-      return;
-    }
-
     const channels = Array.from(
       new Set(entries.flatMap(([, cfg]) => cfg.channels)),
     );
-    if (channels.length === 0) {
+    if (entries.length === 0 || channels.length === 0) {
       return;
     }
 
     let disposed = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
+    let hasConnectedOnce = false;
     const subscribedChannels = new Set<string>();
     const pendingByDelay = new Map<number, Set<string>>();
     const timersByDelay = new Map<number, number>();
+    const allPropKeys = entries.map(([propKey]) => propKey);
 
     const triggerReload = (propKeys: string[]): void => {
-      if (disposed || propKeys.length === 0) {
-        return;
+      if (!disposed && propKeys.length > 0) {
+        router.reload({ only: propKeys });
       }
-      router.reload({ only: propKeys });
     };
 
     const scheduleReload = (propKeys: string[], throttleMs: number): void => {
@@ -146,37 +191,30 @@ export function useLiveProps(options: UseLivePropsOptions = {}): void {
       }
     };
 
-    const socket = new WebSocket(resolveWebSocketUrl(url));
-
-    const sendFrame = (payload: Record<string, unknown>): void => {
-      if (!disposed && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify(payload));
+    const sendFrame = (ws: WebSocket, payload: Record<string, unknown>): void => {
+      if (!disposed && ws === socket && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
       }
     };
 
-    const subscribeAll = async (socketId: string): Promise<void> => {
+    const subscribeAll = async (ws: WebSocket, socketId: string): Promise<void> => {
+      subscribedChannels.clear();
       for (const channel of channels) {
-        if (disposed) {
+        if (disposed || ws !== socket) {
           return;
         }
         if (isRestrictedChannel(channel)) {
           try {
-            const authPayload = await authorizeChannel(
-              authEndpoint,
-              socketId,
-              channel,
-            );
-            if (!authPayload || disposed) {
+            const auth = await authorizeChannel(authEndpoint, socketId, channel);
+            if (!auth || disposed || ws !== socket) {
               continue;
             }
-            sendFrame({
+            sendFrame(ws, {
               event: "karu:subscribe",
               data: {
                 channel,
-                ...(authPayload.auth ? { auth: authPayload.auth } : {}),
-                ...(authPayload.channel_data
-                  ? { channel_data: authPayload.channel_data }
-                  : {}),
+                ...(auth.auth ? { auth: auth.auth } : {}),
+                ...(auth.channel_data ? { channel_data: auth.channel_data } : {}),
               },
             });
             subscribedChannels.add(channel);
@@ -184,86 +222,83 @@ export function useLiveProps(options: UseLivePropsOptions = {}): void {
             // Authorization failed or network error; skip restricted channel.
           }
         } else {
-          sendFrame({ event: "karu:subscribe", data: { channel } });
+          sendFrame(ws, { event: "karu:subscribe", data: { channel } });
           subscribedChannels.add(channel);
         }
       }
     };
 
-    socket.addEventListener("message", (event: MessageEvent<string>) => {
-      if (disposed || typeof event.data !== "string") {
+    const connect = (): void => {
+      if (disposed) {
         return;
       }
-      let frame: ReverbFrame;
-      try {
-        frame = JSON.parse(event.data) as ReverbFrame;
-      } catch {
-        return;
-      }
+      const ws = new WebSocket(resolveWebSocketUrl(url));
+      socket = ws;
 
-      if (frame.event === "karu:connection_established") {
-        const socketId =
-          typeof frame.data?.socket_id === "string"
-            ? frame.data.socket_id
-            : "";
-        if (socketId) {
-          onConnectedRef.current?.(socketId);
-          void subscribeAll(socketId);
+      ws.addEventListener("message", (event: MessageEvent<string>) => {
+        if (disposed || ws !== socket) {
+          return;
         }
-        return;
-      }
-
-      if (!frame.channel || !frame.event) {
-        return;
-      }
-
-      const rawTargetProps = frame.data?.props;
-      const targetProps = Array.isArray(rawTargetProps)
-        ? new Set(
-            rawTargetProps.filter((p): p is string => typeof p === "string"),
-          )
-        : null;
-
-      const grouped = new Map<number, string[]>();
-      for (const [propKey, cfg] of entries) {
-        if (
-          cfg.event !== frame.event ||
-          !cfg.channels.includes(frame.channel)
-        ) {
-          continue;
+        const frame = parseReverbFrame(event.data);
+        if (!frame) {
+          return;
         }
-        if (targetProps !== null && !targetProps.has(propKey)) {
-          continue;
+        if (frame.event === "karu:connection_established") {
+          const socketId =
+            typeof frame.data?.socket_id === "string" ? frame.data.socket_id : "";
+          if (socketId) {
+            const isReconnect = hasConnectedOnce;
+            hasConnectedOnce = true;
+            reconnectAttempt = 0;
+            onConnectedRef.current?.(socketId);
+            void subscribeAll(ws, socketId);
+            if (isReconnect) {
+              triggerReload(allPropKeys);
+            }
+          }
+          return;
         }
-        const delay = Math.max(0, Number(cfg.throttleMs) || 0);
-        const list = grouped.get(delay);
-        if (list) {
-          list.push(propKey);
-        } else {
-          grouped.set(delay, [propKey]);
+        for (const [delay, keys] of matchLivePropsByDelay(entries, frame)) {
+          scheduleReload(keys, delay);
         }
-      }
+      });
 
-      for (const [delay, keys] of grouped.entries()) {
-        scheduleReload(keys, delay);
-      }
-    });
+      ws.addEventListener("close", () => {
+        if (disposed || ws !== socket) {
+          return;
+        }
+        subscribedChannels.clear();
+        const delay = Math.min(RECONNECT_BASE_MS * 2 ** reconnectAttempt, RECONNECT_MAX_MS);
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, delay);
+      });
+    };
+
+    connect();
 
     return () => {
       disposed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       for (const timerId of timersByDelay.values()) {
         window.clearTimeout(timerId);
       }
       timersByDelay.clear();
       pendingByDelay.clear();
-      if (socket.readyState === WebSocket.OPEN) {
-        for (const channel of subscribedChannels) {
-          socket.send(
-            JSON.stringify({ event: "karu:unsubscribe", data: { channel } }),
-          );
+      if (socket) {
+        if (socket.readyState === WebSocket.OPEN) {
+          for (const channel of subscribedChannels) {
+            socket.send(JSON.stringify({ event: "karu:unsubscribe", data: { channel } }));
+          }
         }
+        socket.close();
+        socket = null;
       }
-      socket.close();
     };
   }, [url, authEndpoint, enabled, serializedSpec]);
 }

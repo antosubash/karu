@@ -163,7 +163,7 @@ export function useLiveProps(options: UseLivePropsOptions = {}): void {
 
     const triggerReload = (propKeys: string[]): void => {
       if (!disposed && propKeys.length > 0) {
-        router.reload({ only: propKeys });
+        router.reload({ only: propKeys, preserveErrors: true });
       }
     };
 

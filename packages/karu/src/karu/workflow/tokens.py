@@ -8,10 +8,11 @@ import hashlib
 import hmac
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from karu import date as karu_date
+from karu._internal.clock import ensure_utc
 from karu._internal.json import decode_json, encode_json_str
 from karu.workflow.types import InvalidClaimTokenError, WorkflowError
 
@@ -72,10 +73,6 @@ def resolve_claim_sign_keys(app: Any, encrypter: Any = None) -> tuple[bytes, ...
     return keys
 
 
-def _ensure_utc(value: datetime) -> datetime:
-    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
 def sign_claim_token(
     run_id: str,
     signal_name: str,
@@ -85,7 +82,7 @@ def sign_claim_token(
     """Sign ``(run_id, signal_name, expires_at)`` using the primary HKDF-derived subkey."""
     if not keys:
         raise WorkflowError("No signing keys available for workflow claim tokens.")
-    expires_utc = _ensure_utc(expires_at)
+    expires_utc = ensure_utc(expires_at)
     payload_bytes = encode_json_str(
         {
             "r": run_id,
@@ -152,7 +149,7 @@ def verify_claim_token_raw(
     except ValueError as exc:
         raise InvalidClaimTokenError("Invalid expiry timestamp in workflow claim token.") from exc
 
-    if _ensure_utc(now) >= expires_at:
+    if ensure_utc(now) >= expires_at:
         raise InvalidClaimTokenError("Workflow claim token has expired.")
 
     return ClaimTokenPayload(run_id=run_id, signal_name=signal_name, expires_at=expires_at)

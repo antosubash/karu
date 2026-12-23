@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
-from karu._internal.json import SecretStr, encode_json_str
+from karu._internal.json import SecretStr, decode_json, encode_json_str
 from karu._internal.outbound import outbound_http_client, unwrap_secret, validate_https_url
 from karu.httpclient.client import Client
 from karu.httpclient.errors import HttpClientError, HttpConnectionError
@@ -21,6 +22,28 @@ __all__ = [
 ]
 
 _REGION_RE = re.compile(r"^[a-z0-9-]+$")
+_FILTER_FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+
+
+def _validate_filter_field(key: str) -> str:
+    if not isinstance(key, str) or not _FILTER_FIELD_RE.fullmatch(key):
+        raise ValueError(f"Invalid search filter field name: {key!r}.")
+    return key
+
+
+def _validate_http_index(index: str) -> str:
+    if not isinstance(index, str):
+        raise ValueError(f"Invalid search index name: {index!r}.")
+    cleaned = index.strip()
+    if (
+        not cleaned
+        or cleaned in (".", "..")
+        or "/" in cleaned
+        or "\\" in cleaned
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
+    ):
+        raise ValueError(f"Invalid search index name for HTTP endpoint: {index!r}.")
+    return quote(cleaned, safe="")
 
 
 def _parse_json_response(response: Any, *, provider: str) -> Any:
@@ -34,30 +57,73 @@ def _parse_json_response(response: Any, *, provider: str) -> Any:
         raise SearchError(f"{provider} returned invalid JSON.") from exc
 
 
+def _escape_typesense_str(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("`", "\\`")
+
+
 def _format_meili_filter(filters: Mapping[str, Any]) -> list[str]:
     clauses: list[str] = []
     for key, val in filters.items():
+        field_name = _validate_filter_field(key)
         if isinstance(val, bool):
-            clauses.append(f"{key} = {'true' if val else 'false'}")
+            clauses.append(f"{field_name} = {'true' if val else 'false'}")
         elif isinstance(val, (int, float)):
-            clauses.append(f"{key} = {val}")
+            if not math.isfinite(val):
+                raise ValueError(f"Search filter value for {field_name!r} must be finite.")
+            clauses.append(f"{field_name} = {val}")
         else:
             escaped = str(val).replace("\\", "\\\\").replace('"', '\\"')
-            clauses.append(f'{key} = "{escaped}"')
+            clauses.append(f'{field_name} = "{escaped}"')
     return clauses
 
 
 def _format_typesense_filter(filters: Mapping[str, Any]) -> str:
     parts: list[str] = []
     for key, val in filters.items():
+        field_name = _validate_filter_field(key)
         if isinstance(val, bool):
-            parts.append(f"{key}:={'true' if val else 'false'}")
+            parts.append(f"{field_name}:={'true' if val else 'false'}")
         elif isinstance(val, (int, float)):
-            parts.append(f"{key}:={val}")
+            if not math.isfinite(val):
+                raise ValueError(f"Search filter value for {field_name!r} must be finite.")
+            parts.append(f"{field_name}:={val}")
         else:
-            escaped = str(val).replace("`", "\\`")
-            parts.append(f"{key}:=`{escaped}`")
+            parts.append(f"{field_name}:=`{_escape_typesense_str(str(val))}`")
     return " && ".join(parts)
+
+
+async def _http_request(
+    http_client: Client | None,
+    *,
+    timeout: float,
+    configure: Callable[[Client], Client],
+    action: str,
+    send: Callable[[Client], Awaitable[Any]],
+) -> Any:
+    async with outbound_http_client(http_client, timeout=timeout) as base:
+        try:
+            return await send(configure(base))
+        except (HttpClientError, HttpConnectionError) as exc:
+            raise SearchError(f"{action} failed: {exc}") from exc
+
+
+async def _http_json(
+    http_client: Client | None,
+    *,
+    timeout: float,
+    configure: Callable[[Client], Client],
+    provider: str,
+    action: str,
+    send: Callable[[Client], Awaitable[Any]],
+) -> Any:
+    response = await _http_request(
+        http_client,
+        timeout=timeout,
+        configure=configure,
+        action=f"{provider} {action}",
+        send=send,
+    )
+    return _parse_json_response(response, provider=provider)
 
 
 @dataclass(slots=True)
@@ -93,37 +159,43 @@ class MeilisearchEngine:
         if not documents:
             return
         docs = [extract_document(doc)[1] for doc in documents]
-        url = f"{self._base_url}/indexes/{quote(index, safe='')}/documents"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).post(url, json=docs)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Meilisearch upsert failed: {exc}") from exc
-        _parse_json_response(response, provider="Meilisearch")
+        url = f"{self._base_url}/indexes/{_validate_http_index(index)}/documents"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Meilisearch",
+            action="upsert",
+            send=lambda c: c.post(url, json=docs),
+        )
 
     async def delete(self, index: str, ids: Sequence[str]) -> None:
         id_list = [str(i) for i in ids]
         if not id_list:
             return
-        url = f"{self._base_url}/indexes/{quote(index, safe='')}/documents/delete-batch"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).post(url, json=id_list)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Meilisearch delete failed: {exc}") from exc
-        _parse_json_response(response, provider="Meilisearch")
+        url = f"{self._base_url}/indexes/{_validate_http_index(index)}/documents/delete-batch"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Meilisearch",
+            action="delete",
+            send=lambda c: c.post(url, json=id_list),
+        )
 
     async def flush(self, index: str) -> None:
-        url = f"{self._base_url}/indexes/{quote(index, safe='')}/documents"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).delete(url)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Meilisearch flush failed: {exc}") from exc
-        _parse_json_response(response, provider="Meilisearch")
+        url = f"{self._base_url}/indexes/{_validate_http_index(index)}/documents"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Meilisearch",
+            action="flush",
+            send=lambda c: c.delete(url),
+        )
 
     async def search(self, query: SearchQuery) -> SearchResult:
-        url = f"{self._base_url}/indexes/{quote(query.index, safe='')}/search"
+        url = f"{self._base_url}/indexes/{_validate_http_index(query.index)}/search"
         payload: dict[str, Any] = {
             "q": query.query,
             "limit": query.limit,
@@ -138,13 +210,14 @@ class MeilisearchEngine:
         if query.vector is not None:
             payload["vector"] = list(query.vector)
 
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).post(url, json=payload)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Meilisearch search failed: {exc}") from exc
-
-        data = _parse_json_response(response, provider="Meilisearch")
+        data = await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Meilisearch",
+            action="search",
+            send=lambda c: c.post(url, json=payload),
+        )
         if not isinstance(data, dict):
             raise SearchError("Meilisearch returned an unexpected search payload.")
         raw_hits = data.get("hits") or []
@@ -174,12 +247,14 @@ class MeilisearchEngine:
 
     async def status(self) -> dict[str, Any]:
         url = f"{self._base_url}/health"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).get(url)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Meilisearch health check failed: {exc}") from exc
-        data = _parse_json_response(response, provider="Meilisearch")
+        data = await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Meilisearch",
+            action="health check",
+            send=lambda c: c.get(url),
+        )
         healthy = isinstance(data, Mapping) and data.get("status") == "available"
         return {"engine": "meilisearch", "healthy": healthy, "raw": data}
 
@@ -218,44 +293,61 @@ class TypesenseEngine:
             return
         lines = [encode_json_str(extract_document(doc)[1]) for doc in documents]
         body = "\n".join(lines).encode("utf-8")
-        url = f"{self._base_url}/collections/{quote(index, safe='')}/documents/import"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                client = self._configure_client(base).with_headers({"Content-Type": "text/plain"})
-                response = await client.post(url, params={"action": "upsert"}, content=body)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Typesense upsert failed: {exc}") from exc
+        url = f"{self._base_url}/collections/{_validate_http_index(index)}/documents/import"
+        response = await _http_request(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            action="Typesense upsert",
+            send=lambda c: c.with_headers({"Content-Type": "text/plain"}).post(
+                url, params={"action": "upsert"}, content=body
+            ),
+        )
         if response.status < 200 or response.status >= 300:
             raise SearchError(f"Typesense request failed with HTTP {response.status}.")
+        for raw_line in response.body.splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                entry = decode_json(stripped)
+            except ValueError as exc:
+                raise SearchError("Typesense import returned invalid JSONL.") from exc
+            if not isinstance(entry, Mapping):
+                raise SearchError("Typesense import returned an unexpected JSONL entry.")
+            if entry.get("success") is False:
+                err = entry.get("error", "unknown import error")
+                raise SearchError(f"Typesense upsert failed: {err}")
 
     async def delete(self, index: str, ids: Sequence[str]) -> None:
         id_list = [str(i) for i in ids]
         if not id_list:
             return
-        url = f"{self._base_url}/collections/{quote(index, safe='')}/documents"
-        filter_by = f"id:=[{','.join(id_list)}]"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).delete(
-                    url, params={"filter_by": filter_by}
-                )
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Typesense delete failed: {exc}") from exc
-        _parse_json_response(response, provider="Typesense")
+        url = f"{self._base_url}/collections/{_validate_http_index(index)}/documents"
+        escaped_ids = ",".join(f"`{_escape_typesense_str(item)}`" for item in id_list)
+        filter_by = f"id:=[{escaped_ids}]"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Typesense",
+            action="delete",
+            send=lambda c: c.delete(url, params={"filter_by": filter_by}),
+        )
 
     async def flush(self, index: str) -> None:
-        url = f"{self._base_url}/collections/{quote(index, safe='')}/documents"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).delete(
-                    url, params={"filter_by": "id:!=__karu_none__"}
-                )
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Typesense flush failed: {exc}") from exc
-        _parse_json_response(response, provider="Typesense")
+        url = f"{self._base_url}/collections/{_validate_http_index(index)}/documents"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Typesense",
+            action="flush",
+            send=lambda c: c.delete(url, params={"filter_by": "id:!=__karu_none__"}),
+        )
 
     async def search(self, query: SearchQuery) -> SearchResult:
-        url = f"{self._base_url}/collections/{quote(query.index, safe='')}/documents/search"
+        url = f"{self._base_url}/collections/{_validate_http_index(query.index)}/documents/search"
         params: dict[str, Any] = {
             "q": query.query.strip() or "*",
             "query_by": self.default_query_by,
@@ -272,13 +364,14 @@ class TypesenseEngine:
             vec_csv = ",".join(repr(v) for v in query.vector)
             params["vector_query"] = f"embedding:([{vec_csv}], k:{query.limit})"
 
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).get(url, params=params)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Typesense search failed: {exc}") from exc
-
-        data = _parse_json_response(response, provider="Typesense")
+        data = await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Typesense",
+            action="search",
+            send=lambda c: c.get(url, params=params),
+        )
         if not isinstance(data, dict):
             raise SearchError("Typesense returned an unexpected search payload.")
         hits: list[SearchHit] = []
@@ -314,12 +407,14 @@ class TypesenseEngine:
 
     async def status(self) -> dict[str, Any]:
         url = f"{self._base_url}/health"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).get(url)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Typesense health check failed: {exc}") from exc
-        data = _parse_json_response(response, provider="Typesense")
+        data = await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Typesense",
+            action="health check",
+            send=lambda c: c.get(url),
+        )
         healthy = isinstance(data, Mapping) and bool(data.get("ok"))
         return {"engine": "typesense", "healthy": healthy, "raw": data}
 
@@ -365,38 +460,44 @@ class TurbopufferEngine:
         if not documents:
             return
         rows = [extract_document(doc)[1] for doc in documents]
-        url = f"{self._endpoint}/v2/namespaces/{quote(index, safe='')}"
+        url = f"{self._endpoint}/v2/namespaces/{_validate_http_index(index)}"
         payload = {"upsert_rows": rows, "distance_metric": self.distance_metric}
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).post(url, json=payload)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Turbopuffer upsert failed: {exc}") from exc
-        _parse_json_response(response, provider="Turbopuffer")
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Turbopuffer",
+            action="upsert",
+            send=lambda c: c.post(url, json=payload),
+        )
 
     async def delete(self, index: str, ids: Sequence[str]) -> None:
         id_list = [str(i) for i in ids]
         if not id_list:
             return
-        url = f"{self._endpoint}/v2/namespaces/{quote(index, safe='')}"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).post(url, json={"deletes": id_list})
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Turbopuffer delete failed: {exc}") from exc
-        _parse_json_response(response, provider="Turbopuffer")
+        url = f"{self._endpoint}/v2/namespaces/{_validate_http_index(index)}"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Turbopuffer",
+            action="delete",
+            send=lambda c: c.post(url, json={"deletes": id_list}),
+        )
 
     async def flush(self, index: str) -> None:
-        url = f"{self._endpoint}/v2/namespaces/{quote(index, safe='')}"
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).delete(url)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Turbopuffer flush failed: {exc}") from exc
-        _parse_json_response(response, provider="Turbopuffer")
+        url = f"{self._endpoint}/v2/namespaces/{_validate_http_index(index)}"
+        await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Turbopuffer",
+            action="flush",
+            send=lambda c: c.delete(url),
+        )
 
     async def search(self, query: SearchQuery) -> SearchResult:
-        url = f"{self._endpoint}/v2/namespaces/{quote(query.index, safe='')}/query"
+        url = f"{self._endpoint}/v2/namespaces/{_validate_http_index(query.index)}/query"
         payload: dict[str, Any] = {
             "top_k": query.limit,
             "include_attributes": True,
@@ -411,13 +512,14 @@ class TurbopufferEngine:
                 filter_items[0] if len(filter_items) == 1 else ["And", filter_items]
             )
 
-        async with outbound_http_client(self.http_client, timeout=self.timeout) as base:
-            try:
-                response = await self._configure_client(base).post(url, json=payload)
-            except (HttpClientError, HttpConnectionError) as exc:
-                raise SearchError(f"Turbopuffer search failed: {exc}") from exc
-
-        data = _parse_json_response(response, provider="Turbopuffer")
+        data = await _http_json(
+            self.http_client,
+            timeout=self.timeout,
+            configure=self._configure_client,
+            provider="Turbopuffer",
+            action="search",
+            send=lambda c: c.post(url, json=payload),
+        )
         raw_rows = (
             data.get("rows", data.get("results", ()))
             if isinstance(data, Mapping)

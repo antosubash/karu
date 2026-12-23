@@ -28,7 +28,7 @@ from karu.db.query_clauses import (
 )
 from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, query_has_raw_expr
 from karu.db.query_write import QueryWriteMixin, exec_chunk
-from karu.db.types import RawExpr, raw
+from karu.db.types import RawExpr, Vector, raw
 
 __all__ = ["Query"]
 
@@ -187,7 +187,7 @@ class Query(QueryWriteMixin):
     def order_by_vector_distance(
         self,
         column: str,
-        vector: Sequence[float],
+        vector: Sequence[float] | Vector,
         *,
         metric: Literal["cosine", "l2", "inner_product"] = "cosine",
     ) -> Query:

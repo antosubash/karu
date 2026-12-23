@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 from karu import SecretStr
 from karu.config.models import DatabaseConfig
-from karu.db import DialectCapabilityError, InvalidIdentifierError, open_db
+from karu.db import DialectCapabilityError, InvalidIdentifierError, Vector, open_db
 from karu.db.dialect import PostgresDialect
 from karu.db.query import Query
 from karu.db.registry import TableRegistry
@@ -170,3 +170,92 @@ async def test_pgvector_search_engine_sql_compilation_and_guards() -> None:
 
     # Migration helper exists and validates table identifier
     assert callable(create_pgvector_documents_table)
+
+
+def test_order_by_vector_distance_accepts_vector_instance() -> None:
+    pg_db = _StubPostgresDB()
+    stmt = (
+        pg_db.table("embeddings")
+        .order_by_vector_distance("embedding", Vector((0.1, 0.2, 0.3)), metric="cosine")
+        .to_select()
+    )
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    assert "embeddings.embedding <=> CAST(" in str(compiled)
+    assert "[0.1,0.2,0.3]" in compiled.params.values()
+
+
+async def test_pgvector_search_engine_filters_facets_and_pagination() -> None:
+    import json
+
+    ordered_rows = [
+        {"doc_id": "1", "payload_json": json.dumps({"id": "1", "tag": "draft", "n": 1})},
+        {"doc_id": "2", "payload_json": json.dumps({"id": "2", "tag": "pub", "n": 2})},
+        {"doc_id": "3", "payload_json": json.dumps({"id": "3", "tag": "draft", "n": 3})},
+        {"doc_id": "4", "payload_json": json.dumps({"id": "4", "tag": "pub", "n": 4})},
+        {"doc_id": "5", "payload_json": json.dumps({"id": "5", "tag": "pub", "n": 5})},
+    ]
+
+    class _FakeQuery:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = rows
+            self._limit: int | None = None
+            self._offset: int = 0
+
+        def where(self, *_args: Any, **_kwargs: Any) -> _FakeQuery:
+            return self
+
+        def order_by_vector_distance(self, *_args: Any, **_kwargs: Any) -> _FakeQuery:
+            return self
+
+        def limit(self, n: int) -> _FakeQuery:
+            self._limit = n
+            return self
+
+        def offset(self, n: int) -> _FakeQuery:
+            self._offset = n
+            return self
+
+        async def count(self) -> int:
+            return len(self._rows)
+
+        async def get(self) -> list[dict[str, Any]]:
+            end = None if self._limit is None else self._offset + self._limit
+            return self._rows[self._offset : end]
+
+    class _FakeDB:
+        def table(self, _name: str) -> _FakeQuery:
+            return _FakeQuery(ordered_rows)
+
+    engine = PgVectorSearchEngine(_FakeDB())
+
+    # Filtered + faceted + paginated: nearest row ("1", draft) is skipped without shrinking page
+    res = await engine.search(
+        SearchQuery(
+            index="articles",
+            vector=(1.0, 0.0),
+            filters={"tag": "pub"},
+            facets=("tag",),
+            limit=2,
+            page=1,
+        )
+    )
+    assert res.total == 3
+    assert [h.id for h in res.hits] == ["2", "4"]
+    assert res.facets == {"tag": {"pub": 3}}
+
+    page2 = await engine.search(
+        SearchQuery(
+            index="articles",
+            vector=(1.0, 0.0),
+            filters={"tag": "pub"},
+            limit=2,
+            page=2,
+        )
+    )
+    assert page2.total == 3
+    assert [h.id for h in page2.hits] == ["5"]
+
+    # Unfiltered query uses SQL pagination and accurate count()
+    unfiltered = await engine.search(SearchQuery(index="articles", vector=(1.0, 0.0), limit=2))
+    assert unfiltered.total == 5
+    assert [h.id for h in unfiltered.hits] == ["1", "2"]

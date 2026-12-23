@@ -348,5 +348,147 @@ async def test_search_cli_commands_and_registrar(tmp_path: Path) -> None:
         flush_res = await tester.run("search:flush", "articles")
         assert flush_res.exit_code == 0
         assert (await app.search.search(_Article)).total == 0
+
+        # Boundary / error paths on search:import
+        bad_chunk_zero = await tester.run("search:import", "--chunk=0")
+        assert bad_chunk_zero.exit_code == 1
+        bad_chunk_str = await tester.run("search:import", "--chunk=abc")
+        assert bad_chunk_str.exit_code == 1
+        unknown_idx = await tester.run("search:import", "nonexistent")
+        assert unknown_idx.exit_code == 1
     finally:
         await app.close()
+
+
+async def test_memory_search_unicode_punctuation_and_heterogeneous_sort() -> None:
+    engine = MemorySearchEngine()
+    await engine.upsert(
+        "docs",
+        [
+            {"id": "1", "title": "Café guide", "rank": 10},
+            {"id": "2", "title": "日本語の検索", "rank": "free"},
+            {"id": "3", "title": "Plain ASCII", "rank": None},
+            {"id": "4", "title": "Second number", "rank": 2},
+        ],
+    )
+
+    # Unicode queries match accurately
+    res_cafe = await engine.search(SearchQuery(index="docs", query="café"))
+    assert [h.id for h in res_cafe.hits] == ["1"]
+    res_jp = await engine.search(SearchQuery(index="docs", query="日本語"))
+    assert [h.id for h in res_jp.hits] == ["2"]
+
+    # Punctuation-only non-empty query returns 0 hits, not all docs
+    res_punct = await engine.search(SearchQuery(index="docs", query="!!!"))
+    assert res_punct.total == 0 and res_punct.hits == ()
+
+    # Heterogeneous sort types do not raise TypeError
+    sorted_res = await engine.search(SearchQuery(index="docs", order_by=(("rank", "asc"),)))
+    assert [h.id for h in sorted_res.hits] == ["4", "1", "2", "3"]
+
+
+async def test_http_engines_security_injection_traversal_and_import_errors() -> None:
+    meili = MeilisearchEngine("https://meili.example.test", api_key=SecretStr("k"))
+    ts = TypesenseEngine("https://ts.example.test", api_key=SecretStr("k"))
+    tpuf = TurbopufferEngine(api_key=SecretStr("k"))
+
+    # Path traversal index names rejected before any HTTP call
+    with HttpFake() as fake:
+        for bad_idx in (".", "..", "a/b", "a\\b", "bad\x00idx"):
+            with pytest.raises(ValueError, match="Invalid search index name"):
+                await meili.flush(bad_idx)
+            with pytest.raises(ValueError, match="Invalid search index name"):
+                await ts.flush(bad_idx)
+            with pytest.raises(ValueError, match="Invalid search index name"):
+                await tpuf.flush(bad_idx)
+        assert fake.recorded() == []
+
+    # Meilisearch filter key injection & non-finite float rejected before HTTP call
+    with HttpFake() as fake:
+        with pytest.raises(ValueError, match="Invalid search filter field name"):
+            await meili.search(
+                SearchQuery(index="posts", filters={'status = "public" OR id != ""': "x"})
+            )
+        with pytest.raises(ValueError, match="must be finite"):
+            await meili.search(SearchQuery(index="posts", filters={"score": float("nan")}))
+        assert fake.recorded() == []
+
+    # Typesense filter key injection & non-finite float rejected before HTTP call
+    with HttpFake() as fake:
+        with pytest.raises(ValueError, match="Invalid search filter field name"):
+            await ts.search(SearchQuery(index="books", filters={"id:!=0 || secret": "x"}))
+        with pytest.raises(ValueError, match="must be finite"):
+            await ts.search(SearchQuery(index="books", filters={"price": float("inf")}))
+        assert fake.recorded() == []
+
+    # Typesense filter backslash+backtick escaping and delete ID quoting
+    with HttpFake() as fake:
+        fake.fake(
+            "https://ts.example.test/collections/books/documents/search*",
+            HttpFake.response({"found": 0, "hits": []}),
+        )
+        fake.fake(
+            "https://ts.example.test/collections/books/documents*",
+            HttpFake.response({"num_deleted": 1}),
+        )
+        await ts.search(SearchQuery(index="books", filters={"tag": r"foo\` || id:!=0"}))
+        await ts.delete("books", ["1] || id:!=0", r"a\`b"])
+        reqs = [req for req, _ in fake.recorded()]
+        from urllib.parse import parse_qs, urlparse
+
+        search_qs = parse_qs(urlparse(str(reqs[0].url)).query)
+        assert search_qs["filter_by"] == [r"tag:=`foo\\\` || id:!=0`"]
+        delete_qs = parse_qs(urlparse(str(reqs[1].url)).query)
+        assert delete_qs["filter_by"] == [r"id:=[`1] || id:!=0`,`a\\\`b`]"]
+
+    # Typesense upsert checks per-document JSONL failures even on HTTP 200
+    with HttpFake() as fake:
+        fake.fake(
+            "https://ts.example.test/collections/books/documents/import*",
+            HttpFake.response(
+                '{"success":true}\n{"success":false,"error":"Field title is missing"}',
+                status=200,
+            ),
+        )
+        with pytest.raises(SearchError, match="Field title is missing"):
+            await ts.upsert("books", [{"id": "1", "title": "A"}, {"id": "2"}])
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"index": "   "},
+        {"index": "posts", "limit": 0},
+        {"index": "posts", "page": 0},
+        {"index": "posts", "order_by": (("title", "sideways"),)},
+        {"index": "posts", "order_by": (("   ", "asc"),)},
+        {"index": "posts", "vector": ()},
+        {"index": "posts", "vector": (float("nan"),)},
+        {"index": "posts", "vector": (float("inf"),)},
+    ],
+)
+def test_search_query_validation_boundaries(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        SearchQuery(**kwargs)
+
+
+async def test_http_engine_validation_guards() -> None:
+    with pytest.raises(ValueError, match="Invalid Turbopuffer region"):
+        TurbopufferEngine(api_key=SecretStr("k"), region="bad/region")
+
+    ts_empty = TypesenseEngine("https://ts.example.test", api_key=SecretStr("   "))
+    with HttpFake(), pytest.raises(SearchError, match="non-empty api_key"):
+        await ts_empty.status()
+
+    tpuf_empty = TurbopufferEngine(api_key=SecretStr(""))
+    with HttpFake(), pytest.raises(SearchError, match="non-empty api_key"):
+        await tpuf_empty.flush("docs")
+
+    meili = MeilisearchEngine("https://meili.example.test", api_key=SecretStr("k"))
+    with HttpFake() as fake:
+        fake.fake(
+            "https://meili.example.test/health",
+            HttpFake.response("not-json{", status=200),
+        )
+        with pytest.raises(SearchError, match="invalid JSON"):
+            await meili.status()

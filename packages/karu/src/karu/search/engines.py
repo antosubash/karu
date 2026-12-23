@@ -30,7 +30,7 @@ __all__ = [
 ]
 
 _SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
 def _validate_table_name(table: str) -> str:
@@ -71,14 +71,14 @@ def _compute_facets(
     return out
 
 
-def _sort_key_value(val: Any) -> tuple[int, Any]:
+def _sort_key_value(val: Any) -> tuple[int, int, Any]:
     if val is None:
-        return (1, "")
+        return (1, 0, "")
     if isinstance(val, bool):
-        return (0, int(val))
+        return (0, 0, float(int(val)))
     if isinstance(val, (int, float)):
-        return (0, float(val))
-    return (0, str(val).lower())
+        return (0, 0, float(val))
+    return (0, 1, str(val).lower())
 
 
 def _sort_scored_rows(
@@ -180,7 +180,10 @@ class MemorySearchEngine:
 
     async def search(self, query: SearchQuery) -> SearchResult:
         bucket = self._indexes.get(query.index, {})
-        tokens = _TOKEN_RE.findall(query.query.lower()) if query.query.strip() else []
+        raw_text = query.query.strip()
+        tokens = _TOKEN_RE.findall(raw_text.lower()) if raw_text else []
+        if raw_text and not tokens:
+            return SearchResult(hits=(), total=0, page=query.page, per_page=query.limit)
         matched: list[tuple[str, dict[str, Any], float | None]] = []
 
         for doc_id, doc in bucket.items():
@@ -267,7 +270,33 @@ def search_documents_migration(
     return Migration(name=name, up=_up)
 
 
-class DatabaseSearchEngine:
+class _SqlSearchEngineBase:
+    """Shared SQL table-operation base for DatabaseSearchEngine and PgVectorSearchEngine."""
+
+    def __init__(self, db_or_app: Any, *, table: str) -> None:
+        self._db_or_app = db_or_app
+        self._table = _validate_table_name(table)
+
+    def _db(self) -> Any:
+        return getattr(self._db_or_app, "db", self._db_or_app)
+
+    async def delete(self, index: str, ids: Sequence[str]) -> None:
+        id_list = [str(i) for i in ids]
+        if not id_list:
+            return
+        await (
+            self._db()
+            .table(self._table)
+            .where("index_name", index)
+            .where_in("doc_id", id_list)
+            .delete()
+        )
+
+    async def flush(self, index: str) -> None:
+        await self._db().table(self._table).where("index_name", index).delete()
+
+
+class DatabaseSearchEngine(_SqlSearchEngineBase):
     """SQL-backed search engine using ``Query.where_full_text`` (lazy ``karu.db`` import)."""
 
     def __init__(
@@ -277,12 +306,8 @@ class DatabaseSearchEngine:
         table: str = "search_documents",
         language: str = "english",
     ) -> None:
-        self._db_or_app = db_or_app
-        self._table = _validate_table_name(table)
+        super().__init__(db_or_app, table=table)
         self._language = language
-
-    def _db(self) -> Any:
-        return getattr(self._db_or_app, "db", self._db_or_app)
 
     async def upsert(self, index: str, documents: Sequence[Mapping[str, Any]]) -> None:
         if not documents:
@@ -309,21 +334,6 @@ class DatabaseSearchEngine:
                 ("body_text", "payload_json", "updated_at"),
             )
         )
-
-    async def delete(self, index: str, ids: Sequence[str]) -> None:
-        id_list = [str(i) for i in ids]
-        if not id_list:
-            return
-        await (
-            self._db()
-            .table(self._table)
-            .where("index_name", index)
-            .where_in("doc_id", id_list)
-            .delete()
-        )
-
-    async def flush(self, index: str) -> None:
-        await self._db().table(self._table).where("index_name", index).delete()
 
     async def search(self, query: SearchQuery) -> SearchResult:
         q = self._db().table(self._table).where("index_name", query.index)
@@ -422,7 +432,7 @@ def pgvector_documents_migration(
 type Embedder = Callable[[str], Awaitable[Sequence[float]]]
 
 
-class PgVectorSearchEngine:
+class PgVectorSearchEngine(_SqlSearchEngineBase):
     """PostgreSQL pgvector search engine using ``Query.order_by_vector_distance``."""
 
     def __init__(
@@ -434,26 +444,29 @@ class PgVectorSearchEngine:
         metric: Literal["cosine", "l2", "inner_product"] = "cosine",
         vector_field: str = "embedding",
     ) -> None:
-        self._db_or_app = db_or_app
-        self._table = _validate_table_name(table)
+        super().__init__(db_or_app, table=table)
         self._embedder = embedder
         self._metric = metric
         self._vector_field = vector_field
 
-    def _db(self) -> Any:
-        return getattr(self._db_or_app, "db", self._db_or_app)
-
-    def build_search_query(self, query: SearchQuery, vector: Sequence[float]) -> Any:
+    def build_search_query(
+        self,
+        query: SearchQuery,
+        vector: Sequence[float],
+        *,
+        paginate: bool = True,
+    ) -> Any:
         """Build the underlying ``karu.db.Query`` ordered by pgvector distance."""
-        offset = (query.page - 1) * query.limit
-        return (
+        q = (
             self._db()
             .table(self._table)
             .where("index_name", query.index)
             .order_by_vector_distance("embedding", vector, metric=self._metric)
-            .limit(query.limit)
-            .offset(offset)
         )
+        if paginate:
+            offset = (query.page - 1) * query.limit
+            q = q.limit(query.limit).offset(offset)
+        return q
 
     async def upsert(self, index: str, documents: Sequence[Mapping[str, Any]]) -> None:
         if not documents:
@@ -494,21 +507,6 @@ class PgVectorSearchEngine:
             )
         )
 
-    async def delete(self, index: str, ids: Sequence[str]) -> None:
-        id_list = [str(i) for i in ids]
-        if not id_list:
-            return
-        await (
-            self._db()
-            .table(self._table)
-            .where("index_name", index)
-            .where_in("doc_id", id_list)
-            .delete()
-        )
-
-    async def flush(self, index: str) -> None:
-        await self._db().table(self._table).where("index_name", index).delete()
-
     async def search(self, query: SearchQuery) -> SearchResult:
         vec: Sequence[float] | None = query.vector
         if vec is None:
@@ -517,19 +515,37 @@ class PgVectorSearchEngine:
                     "PgVectorSearchEngine.search requires query.vector or an embedder with query."
                 )
             vec = await self._embedder(query.query.strip())
-        stmt_q = self.build_search_query(query, vec)
-        rows = await stmt_q.get()
-        hits: list[SearchHit] = []
+
+        if not query.filters and not query.facets:
+            total = await self._db().table(self._table).where("index_name", query.index).count()
+            rows = await self.build_search_query(query, vec, paginate=True).get()
+            hits = tuple(
+                SearchHit(
+                    id=str(row["doc_id"]), document=dict(decode_json(str(row["payload_json"])))
+                )
+                for row in rows
+            )
+            return SearchResult(hits=hits, total=total, page=query.page, per_page=query.limit)
+
+        rows = await self.build_search_query(query, vec, paginate=False).get()
+        matched: list[tuple[str, dict[str, Any]]] = []
         for row in rows:
             doc = dict(decode_json(str(row["payload_json"])))
             if query.filters and not _matches_filters(doc, query.filters):
                 continue
-            hits.append(SearchHit(id=str(row["doc_id"]), document=doc))
+            matched.append((str(row["doc_id"]), doc))
+
+        facets = _compute_facets([doc for _, doc in matched], query.facets) if query.facets else {}
+        total = len(matched)
+        start = (query.page - 1) * query.limit
+        page_rows = matched[start : start + query.limit]
+        hits = tuple(SearchHit(id=doc_id, document=doc) for doc_id, doc in page_rows)
         return SearchResult(
-            hits=tuple(hits),
-            total=len(hits),
+            hits=hits,
+            total=total,
             page=query.page,
             per_page=query.limit,
+            facets=facets,
         )
 
     async def status(self) -> dict[str, Any]:

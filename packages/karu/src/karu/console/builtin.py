@@ -266,6 +266,11 @@ def default_commands() -> tuple[Command, ...]:
         ScheduleRunCommand,
         ScheduleWorkCommand,
     )
+    from karu.search.commands import (
+        SearchFlushCommand,
+        SearchImportCommand,
+        SearchStatusCommand,
+    )
     from karu.view.commands import VendorPublishCommand
 
     cmds: list[Command] = [
@@ -289,6 +294,9 @@ def default_commands() -> tuple[Command, ...]:
         CacheClearCommand(),
         CachePruneCommand(),
         FeaturePurgeCommand(),
+        SearchImportCommand(),
+        SearchFlushCommand(),
+        SearchStatusCommand(),
         *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:

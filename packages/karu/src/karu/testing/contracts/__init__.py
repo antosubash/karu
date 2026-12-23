@@ -30,6 +30,7 @@ from karu.testing.contracts.notification import contract_notification_channel
 from karu.testing.contracts.queue import contract_queue_driver
 from karu.testing.contracts.queue_batches import contract_batch_repository
 from karu.testing.contracts.rate import contract_atomic_window_counter
+from karu.testing.contracts.search import contract_search_engine
 from karu.testing.contracts.session import contract_session_store
 from karu.testing.contracts.slack import contract_slack_driver
 from karu.testing.contracts.sms import contract_sms_driver
@@ -60,6 +61,7 @@ __all__ = [
     "contract_queue_driver",
     "contract_replicas_and_sticky",
     "contract_schema_and_migrations",
+    "contract_search_engine",
     "contract_session_store",
     "contract_slack_driver",
     "contract_sms_driver",

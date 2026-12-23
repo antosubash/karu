@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from karu.httpclient.client import Client
     from karu.mail.manager import Mailer
     from karu.notification.manager import NotificationManager
+    from karu.search.manager import SearchManager
     from karu.slack.manager import SlackManager
     from karu.sms.manager import SmsManager
     from karu.storage.manager import StorageManager
@@ -26,6 +27,7 @@ __all__ = [
     "build_http_client",
     "build_mail",
     "build_notifications",
+    "build_search",
     "build_slack",
     "build_sms",
     "build_storage",
@@ -111,14 +113,19 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     notif_channels: dict[str, Any] = dict(registrar.notification_channel_items)
     if app.options.notification_channels:
         notif_channels.update(app.options.notification_channels)
+    searchable_models: list[type[Any]] = list(registrar.searchable_items)
+    if app.options.searchable_models:
+        searchable_models.extend(app.options.searchable_models)
     app._disks = disks
     app._mailers = mailers
     app._notification_channels = notif_channels
+    app._searchable_models = tuple(searchable_models)
     app._storage = None
     app._mail = None
     app._sms = None
     app._slack = None
     app._notifications = None
+    app._search = None
     app._http = app.options.http_client
 
 
@@ -279,12 +286,23 @@ def build_notifications(app: Any) -> Any:
     )
 
 
+def build_search(app: Any) -> Any:
+    """Create the per-App SearchManager lazily from Options.search_engine and registered models."""
+    from karu.search.manager import SearchManager
+
+    return SearchManager(
+        engine=app.options.search_engine,
+        models=app._searchable_models,
+    )
+
+
 async def shutdown_phase6(app: Any) -> None:
     """Close lazy Phase 6 resources (app.http) and reset Phase 6 managers on shutdown."""
     app._mail = None
     app._sms = None
     app._slack = None
     app._notifications = None
+    app._search = None
     http_client = getattr(app, "_http", None)
     if http_client is not None:
         app._http = None
@@ -305,6 +323,7 @@ class Phase6AppMixin:
     _sms: Any
     _slack: Any
     _notifications: Any
+    _search: Any
     _queue: Any
 
     @property
@@ -359,6 +378,18 @@ class Phase6AppMixin:
         """Replace this App's NotificationManager and return the previous one."""
         previous = self.notifications
         self._notifications = manager
+        return previous
+
+    @property
+    def search(self) -> SearchManager:
+        if self._search is None:
+            self._search = build_search(self)
+        return self._search
+
+    def swap_search(self, manager: SearchManager) -> SearchManager:
+        """Replace this App's SearchManager and return the previous one."""
+        previous = self.search
+        self._search = manager
         return previous
 
     @property

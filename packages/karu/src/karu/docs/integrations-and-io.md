@@ -237,3 +237,23 @@ class OrderShipped(Notification, ShouldQueue):
 - **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`, `sms`, `slack`.
 - **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`.
 - **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.
+
+## Search (`karu.search`)
+
+Per-`App` unified model and engine search (`app.search` / `karu.search`) configured via `Options(search_engine=..., searchable_models=...)` or `Registrar.searchable(...)`:
+
+```python
+from karu import App, Options, search
+from karu.search import MemorySearchEngine
+
+app = App(Options(search_engine=MemorySearchEngine()))
+
+# Inside an active UnitScope:
+await search.index({"id": "1", "title": "Async Python", "tag": "guide"}, index="articles")
+result = await app.search.query("articles", "python").where("tag", "guide").facets("tag").get()
+```
+
+- **Protocol & Types:** `Searchable` (`searchable_as()`, `search_key()`, `to_searchable_array()`), `SearchEngine`, `SearchQuery`, `SearchHit`, `SearchResult`, `SearchError`, `SearchManager`, `SearchQueryBuilder`.
+- **Local & DB Engines:** `NullSearchEngine` (default), `MemorySearchEngine` (full-text token scoring, exact filters, sorting, pagination, facets, cosine vector similarity), `DatabaseSearchEngine` (lazy `karu.db`, `search_documents_migration()`, uses `Query.where_full_text()`), `PgVectorSearchEngine` (lazy `karu.db`, `pgvector_documents_migration()`, pluggable `embedder`, uses `Query.order_by_vector_distance()`).
+- **External HTTP Engines:** `MeilisearchEngine(host, api_key=None, ...)`, `TypesenseEngine(host, api_key, ...)`, `TurbopufferEngine(api_key, region="gcp-us-central1", ...)` — all built on `karu.httpclient` with HTTPS enforcement and redacted `api_key`.
+- **Sync suppression & CLI:** `with search.without_syncing_to_search():` (or `async with`) suppresses indexing in the active `UnitScope` only (zero global state). Built-in CLI commands: `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`.

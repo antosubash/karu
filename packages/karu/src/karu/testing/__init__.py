@@ -14,6 +14,7 @@ from karu.testing.notification import NotificationFake, fake_notifications
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.refresh import RefreshDatabase, seed_once
+from karu.testing.search import SearchFake, fake_search
 from karu.testing.services import require_postgres, require_redis, service_reachable
 from karu.testing.slack import SlackFake, fake_slack
 from karu.testing.sms import SmsFake, fake_sms
@@ -40,6 +41,7 @@ __all__ = [
     "RecordedSpan",
     "RecordingTracer",
     "RefreshDatabase",
+    "SearchFake",
     "ServerSentEvent",
     "SlackFake",
     "SmsFake",
@@ -55,6 +57,7 @@ __all__ = [
     "fake_file",
     "fake_image",
     "fake_notifications",
+    "fake_search",
     "fake_slack",
     "fake_sms",
     "live_server",

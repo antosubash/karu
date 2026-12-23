@@ -45,6 +45,7 @@ class Registrar:
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
         self.notification_channel_items: dict[str, Any] = {}
+        self.searchable_items: list[type[Any]] = []
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
@@ -241,6 +242,16 @@ class Registrar:
             )
             return
         self.notification_channel_items[name.strip()] = channel
+
+    def searchable(self, *models: type[Any]) -> None:
+        """Register one or more searchable model classes on this App's SearchManager."""
+        for model_cls in models:
+            if not isinstance(model_cls, type):
+                self.problems.append(
+                    TypeError(f"searchable() expects model classes, got {model_cls!r}.")
+                )
+                continue
+            self.searchable_items.append(model_cls)
 
     def rate_limiter(self, name: str, fn: Callable[..., Any]) -> None:
         """Register a named rate limiter resolved by ``Throttle.named(name)`` on this App.

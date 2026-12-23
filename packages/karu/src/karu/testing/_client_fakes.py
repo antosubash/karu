@@ -14,6 +14,7 @@ from karu.testing.mail import MailFake
 from karu.testing.notification import NotificationFake
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
+from karu.testing.search import SearchFake
 from karu.testing.slack import SlackFake
 from karu.testing.sms import SmsFake
 from karu.testing.storage import StorageFake
@@ -69,6 +70,10 @@ class ClientFakesMixin:
     def fake_notifications(self) -> NotificationFake:
         """Record this App's notifications instead of delivering them (``with``/``async with``)."""
         return NotificationFake(self._app)
+
+    def fake_search(self) -> SearchFake:
+        """Swap this App's SearchManager for a recording fake (``with``/``async with``)."""
+        return SearchFake(self._app)
 
     def websocket(
         self,

@@ -146,6 +146,31 @@ def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> N
     limit_override_res = runner.invoke(main, ["docs:search", "--limit=3", "--", "--limit=0"])
     assert limit_override_res.exit_code == 0, limit_override_res.output
 
+    limit_only_after_sep = runner.invoke(main, ["docs:search", "--", "--limit=0"])
+    assert limit_only_after_sep.exit_code == 0, limit_only_after_sep.output
+
+    isolated_after_sep = runner.invoke(main, ["docs:search", "--", "--isolated=bad"])
+    assert isolated_after_sep.exit_code == 0, isolated_after_sep.output
+
+    force_after_sep = runner.invoke(main, ["docs:search", "--", "--force"])
+    assert force_after_sep.exit_code == 0, force_after_sep.output
+    assert "--force" in force_after_sep.output
+
     help_query_res = runner.invoke(main, ["docs:search", "--", "--help"])
     assert help_query_res.exit_code == 0, help_query_res.output
     assert "Usage: docs:search" not in help_query_res.output
+
+
+def test_console_args_helpers_honor_end_of_options_separator() -> None:
+    from karu.console._args import flag_value, has_flag, positional_args
+
+    assert has_flag(["--", "--force"], "--force") is False
+    assert has_flag(["--force", "--"], "--force") is True
+    assert flag_value(["--", "--limit=5"], "--limit") is None
+    assert flag_value(["--limit=5", "--", "--limit=0"], "--limit") == "5"
+    assert positional_args(
+        ["--limit", "3", "--", "--force", "--limit=0"], value_flags=("--limit",)
+    ) == [
+        "--force",
+        "--limit=0",
+    ]

@@ -271,6 +271,9 @@ def test_sms_normalize_e164_valid_and_invalid() -> None:
     assert normalize("0043 660 123 4567") == "+436601234567"
     assert normalize("(555) 234-5678", default_country_code="1") == "+15552345678"
     assert normalize("0660-123-4567", default_country_code="+43") == "+436601234567"
+    # Exact E.164 length boundaries: 7 digits min, 15 digits max
+    assert normalize("+1234567") == "+1234567"
+    assert normalize("+123456789012345") == "+123456789012345"
 
     for bad in (
         "",
@@ -278,6 +281,7 @@ def test_sms_normalize_e164_valid_and_invalid() -> None:
         "555-1234",
         "+0123456789",
         "+123",
+        "+123456",
         "+1234567890123456",
         "+1-abc-4567",
         "+1\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660",
@@ -285,28 +289,36 @@ def test_sms_normalize_e164_valid_and_invalid() -> None:
         with pytest.raises(ValueError):
             normalize(bad)
 
-    with pytest.raises(ValueError):
-        normalize("6601234567", default_country_code="4\u0663")
+    for bad_cc in ("4\u0663", "++43"):
+        with pytest.raises(ValueError):
+            normalize("6601234567", default_country_code=bad_cc)
 
 
 async def test_sms_manager_fluent_to_and_use_helpers() -> None:
     primary = MemorySmsDriver()
     secondary = MemorySmsDriver()
-    manager = SmsManager(primary, default_from="+15550000001", drivers={"backup": secondary})
+    tertiary = MemorySmsDriver()
+    manager = SmsManager(primary, default_from="+15550000001", drivers={"Backup": secondary})
+    manager.register_driver("TelnyxUS", tertiary)
 
     pending = manager.to("+15551112222")
     assert isinstance(pending, PendingSms)
-    receipt = await pending.from_("+15559998888").send("Hello fluent")
+    receipt = await pending.from_("+15559998888").with_metadata({"tag": "otp"}).send("Hello fluent")
     assert receipt.provider == "memory"
     assert len(primary.messages) == 1
     assert primary.messages[0].to == "+15551112222"
     assert primary.messages[0].from_ == "+15559998888"
     assert primary.messages[0].body == "Hello fluent"
+    assert primary.messages[0].metadata == {"tag": "otp"}
 
-    await manager.use("backup").to("+15553334444").send("Via backup")
+    # Case-insensitive and whitespace-trimmed lookups work for both __init__ and register_driver
+    await manager.use("  backup ").to("+15553334444").send("Via backup")
     assert len(secondary.messages) == 1
     assert secondary.messages[0].from_ == "+15550000001"
     assert secondary.messages[0].body == "Via backup"
+
+    await manager.use("telnyxus").to("+15554445555").send("Via tertiary")
+    assert len(tertiary.messages) == 1
 
     adhoc = MemorySmsDriver()
     await manager.use(adhoc).to("+15556667777").send("Via adhoc")

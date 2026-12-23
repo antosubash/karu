@@ -291,14 +291,15 @@ async def test_slack_oauth_authorize_url_and_install() -> None:
             redirect_uri="https://app.example.test/slack/callback",
             state="csrf-state-123",
         )
-    with pytest.raises(TypeError, match="sequence of scope strings"):
-        authorize_url(
-            "12345.67890",
-            scopes=("chat:write",),
-            user_scopes="users:read",  # type: ignore[arg-type]
-            redirect_uri="https://app.example.test/slack/callback",
-            state="csrf-state-123",
-        )
+    for bad_user_scopes in ("users:read", ""):
+        with pytest.raises(TypeError, match="sequence of scope strings"):
+            authorize_url(
+                "12345.67890",
+                scopes=("chat:write",),
+                user_scopes=bad_user_scopes,  # type: ignore[arg-type]
+                redirect_uri="https://app.example.test/slack/callback",
+                state="csrf-state-123",
+            )
 
     with HttpFake() as http:
         http.fake(

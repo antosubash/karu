@@ -1,4 +1,4 @@
-"""``make:*`` code generators (model, handler, test, listener, command, seeder)."""
+"""Built-in ``make:*`` code generators (model, handler, test, listener, command, seeder, extras)."""
 
 from __future__ import annotations
 

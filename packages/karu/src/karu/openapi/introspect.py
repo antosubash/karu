@@ -142,9 +142,9 @@ def resolve_route_middleware(app: Any, route: Any) -> tuple[Any, ...]:
     global_items: tuple[Any, ...] = ()
     stack_items: tuple[Any, ...] = ()
     if mw_stacks is not None:
-        global_items = tuple(mw_stacks.global_.items())
-        stack_items = tuple(
-            mw_stacks.for_name(route.stack).without(getattr(route, "without_middleware", ()))
+        global_items = mw_stacks.global_.items()
+        stack_items = mw_stacks.for_name(route.stack).without(
+            getattr(route, "without_middleware", ())
         )
     route_items = tuple(getattr(route, "middleware", ()))
     return (*global_items, *stack_items, *route_items)

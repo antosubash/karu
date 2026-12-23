@@ -54,7 +54,10 @@ class SmsManager:
         self._default_from: str | None = (
             default_from.strip() if isinstance(default_from, str) and default_from.strip() else None
         )
-        self._drivers: dict[str, SmsDriver] = dict(drivers) if drivers is not None else {}
+        self._drivers: dict[str, SmsDriver] = {}
+        if drivers is not None:
+            for drv_name, drv in drivers.items():
+                self.register_driver(drv_name, drv)
 
     @property
     def driver(self) -> SmsDriver:
@@ -66,7 +69,7 @@ class SmsManager:
 
     def register_driver(self, name: str, driver: SmsDriver) -> None:
         """Register a named SmsDriver for ``use(name)`` lookups."""
-        cleaned = name.strip()
+        cleaned = name.strip().lower()
         if not cleaned:
             raise ValueError("SMS driver name must be non-empty.")
         if not isinstance(driver, SmsDriver):
@@ -76,7 +79,7 @@ class SmsManager:
     def use(self, driver: str | SmsDriver) -> SmsManager:
         """Return a scoped SmsManager view bound to a named or explicit SmsDriver."""
         if isinstance(driver, str):
-            resolved = self._drivers.get(driver) or self._drivers.get(driver.strip().lower())
+            resolved = self._drivers.get(driver.strip().lower())
             if resolved is None:
                 raise SmsError(f"SMS driver {driver!r} is not registered.")
         elif isinstance(driver, SmsDriver):

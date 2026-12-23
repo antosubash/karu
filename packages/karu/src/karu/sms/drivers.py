@@ -1,4 +1,4 @@
-"""SMS delivery drivers: Memory, Log, Twilio, and Vonage (over karu.httpclient)."""
+"""SMS delivery drivers: Memory, Log, Twilio, Vonage, and Telnyx (over karu.httpclient)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,16 @@ __all__ = [
 ]
 
 _TWILIO_SID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _decode_json_response(response: Any, provider_label: str) -> dict[str, Any]:
+    if response.status < 200 or response.status >= 300:
+        raise SmsError(f"{provider_label} rejected SMS with HTTP {response.status}.")
+    try:
+        raw_data = response.json() if response.body.strip() else {}
+    except ValueError as exc:
+        raise SmsError(f"{provider_label} returned invalid JSON.") from exc
+    return raw_data if isinstance(raw_data, dict) else {}
 
 
 class MemorySmsDriver:
@@ -129,14 +139,7 @@ class TwilioSmsDriver:
             except (HttpClientError, HttpConnectionError) as exc:
                 raise SmsError(f"Twilio API request failed: {exc}") from exc
 
-        if response.status < 200 or response.status >= 300:
-            raise SmsError(f"Twilio API rejected SMS with HTTP {response.status}.")
-
-        try:
-            raw_data = response.json() if response.body.strip() else {}
-        except ValueError as exc:
-            raise SmsError("Twilio API returned invalid JSON.") from exc
-        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        data = _decode_json_response(response, "Twilio API")
         return SmsReceipt(
             provider="twilio",
             message_id=str(data.get("sid", "")),
@@ -193,14 +196,7 @@ class VonageSmsDriver:
             except (HttpClientError, HttpConnectionError) as exc:
                 raise SmsError(f"Vonage API request failed: {exc}") from exc
 
-        if response.status < 200 or response.status >= 300:
-            raise SmsError(f"Vonage API rejected SMS with HTTP {response.status}.")
-
-        try:
-            raw_data = response.json() if response.body.strip() else {}
-        except ValueError as exc:
-            raise SmsError("Vonage API returned invalid JSON.") from exc
-        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        data = _decode_json_response(response, "Vonage API")
         messages = data.get("messages")
         if not isinstance(messages, list) or not messages or not isinstance(messages[0], dict):
             raise SmsError("Vonage API returned an empty or malformed messages payload.")
@@ -269,14 +265,7 @@ class TelnyxSmsDriver:
             except (HttpClientError, HttpConnectionError) as exc:
                 raise SmsError(f"Telnyx API request failed: {exc}") from exc
 
-        if response.status < 200 or response.status >= 300:
-            raise SmsError(f"Telnyx API rejected SMS with HTTP {response.status}.")
-
-        try:
-            raw_data = response.json() if response.body.strip() else {}
-        except ValueError as exc:
-            raise SmsError("Telnyx API returned invalid JSON.") from exc
-        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        data = _decode_json_response(response, "Telnyx API")
         raw_inner = data.get("data")
         inner: dict[str, Any] = raw_inner if isinstance(raw_inner, dict) else data
         status = "queued"

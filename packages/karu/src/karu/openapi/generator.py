@@ -256,9 +256,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             responses["401"] = {"description": status_phrase(401)}
         if mw_hints.throttled and "429" not in responses:
             responses["429"] = {"description": status_phrase(429)}
-        if (
-            mw_hints.precognitive or inferred_body is not None or ast_validation.query is not None
-        ) and "422" not in responses:
+        if (mw_hints.precognitive or ast_validation.query is not None) and "422" not in responses:
             responses["422"] = {"description": status_phrase(422)}
         responses = {code: responses[code] for code in sorted(responses)}
 
@@ -325,7 +323,15 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                         "content": {content_type: {"schema": registry.schema_for(body_spec)}},
                     }
 
-                op["responses"] = {code: dict(val) for code, val in responses.items()}
+                op_responses = {code: dict(val) for code, val in responses.items()}
+                if (
+                    method in _BODY_METHODS
+                    and inferred_body is not None
+                    and "422" not in op_responses
+                ):
+                    op_responses["422"] = {"description": status_phrase(422)}
+                    op_responses = {code: op_responses[code] for code in sorted(op_responses)}
+                op["responses"] = op_responses
                 path_item[m_lower] = op
 
     sorted_paths: dict[str, dict[str, dict[str, Any]]] = {}
@@ -360,7 +366,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     if schemas:
         components["schemas"] = schemas
     security_schemes: dict[str, dict[str, Any]] = (
-        {name: dict(cfg.security_schemes[name]) for name in sorted(cfg.security_schemes)}
+        {name: dict(spec) for name, spec in cfg.security_schemes.items()}
         if cfg.security_schemes
         else {}
     )

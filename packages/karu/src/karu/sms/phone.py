@@ -30,7 +30,7 @@ def normalize(phone: str, *, default_country_code: str | None = None) -> str:
     elif cleaned.startswith("00"):
         candidate = f"+{cleaned[2:]}"
     elif default_country_code is not None:
-        cc = _STRIP_CHARS_RE.sub("", default_country_code.strip()).lstrip("+")
+        cc = _STRIP_CHARS_RE.sub("", default_country_code.strip()).removeprefix("+")
         if not _COUNTRY_CODE_RE.fullmatch(cc):
             raise ValueError(f"Invalid default_country_code: {default_country_code!r}.")
         national = cleaned[1:] if cleaned.startswith("0") else cleaned

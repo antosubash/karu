@@ -65,6 +65,7 @@ async def test_openapi_infers_in_body_validate_and_validate_query_models() -> No
         router.get("/local-search", local_search)
         router.post("/raw", non_pydantic_validate)
         router.post("/multi", multi_validate)
+        router.match(("GET", "POST"), "/dual", create_article)
 
     app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig(title="Introspect API")))
     try:
@@ -94,6 +95,10 @@ async def test_openapi_infers_in_body_validate_and_validate_query_models() -> No
         assert multi_op["requestBody"]["content"]["application/json"]["schema"] == {
             "$ref": "#/components/schemas/ArticleCreate"
         }
+
+        # Multi-method route with body validation only emits 422 on body methods
+        assert "422" in paths["/api/dual"]["post"]["responses"]
+        assert "422" not in paths["/api/dual"]["get"]["responses"]
     finally:
         await app.close()
 

@@ -73,8 +73,14 @@ def authorize_url(
         "redirect_uri": ruri,
         "state": st,
     }
-    if user_scopes is not None and len(user_scopes) > 0:
-        params["user_scope"] = _normalize_scopes(user_scopes, label="user_scopes")
+    if user_scopes is not None:
+        if isinstance(user_scopes, (str, bytes, bytearray)):
+            raise TypeError(
+                "user_scopes must be a sequence of scope strings, "
+                f"not {type(user_scopes).__name__}."
+            )
+        if len(user_scopes) > 0:
+            params["user_scope"] = _normalize_scopes(user_scopes, label="user_scopes")
     return f"{endpoint}?{urlencode(params)}"
 
 

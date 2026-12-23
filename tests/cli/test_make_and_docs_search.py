@@ -70,3 +70,7 @@ async def test_docs_search_helper_and_cli_command() -> None:
     )
     assert code_none == 0
     assert "No documentation matches" in output_none
+
+    for bad_limit in ("--limit=0", "--limit=-1", "--limit=abc"):
+        bad_code, _ = await _run_console(["docs:search", "UnitScope", bad_limit], standalone=True)
+        assert bad_code == 1

@@ -10,6 +10,7 @@ from typing import Any
 from karu import date as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
+from karu.feature.types import normalize_feature_names
 
 __all__ = [
     "DatabaseFeatureStore",
@@ -22,11 +23,7 @@ __all__ = [
 def _normalize_purge_names(names: Sequence[str] | None) -> list[str] | None:
     if names is None:
         return None
-    if isinstance(names, (str, bytes)):
-        raise TypeError(
-            "purge() expects a sequence of feature names (e.g. ['beta']), not a bare str/bytes."
-        )
-    return list(names)
+    return normalize_feature_names(names, caller="purge", validate=False)
 
 
 class MemoryFeatureStore:

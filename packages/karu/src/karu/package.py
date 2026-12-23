@@ -253,17 +253,9 @@ class Registrar:
         """Register a named feature flag resolver or static boolean on this App.
 
         Feature names must be unique across packages and application options."""
-        from karu.feature.types import validate_feature_definition
+        from karu.feature.types import register_feature_definition
 
-        try:
-            key = validate_feature_definition(name, resolver)
-        except (ValueError, TypeError) as exc:
-            self.problems.append(exc)
-            return
-        if key in self.feature_items:
-            self.problems.append(ValueError(f"Duplicate feature flag name: {key!r}."))
-            return
-        self.feature_items[key] = resolver
+        register_feature_definition(self.feature_items, name, resolver, self.problems)
 
     def channel(self, pattern: str, fn: Callable[..., Any]) -> None:
         """Register a broadcast channel authorizer on the App hub (``app.reverb.authorize``)."""

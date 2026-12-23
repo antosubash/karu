@@ -73,7 +73,7 @@ class FeatureFake:
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
         self._store.set_sync(key, scope_key, value)
-        self._manager._set_memo(key, scope_key, value)
+        self._manager.set_memo(key, scope_key, value)
         return self
 
     def deactivate(self, name: str, scope: Any = None) -> Self:
@@ -89,21 +89,21 @@ class FeatureFake:
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
         self._store.delete_sync(key, scope_key)
-        self._manager._drop_memo(key, scope_key)
+        self._manager.drop_memo(key, scope_key)
         return self
 
-    def _resolve_sync_value(self, name: str, scope: Any) -> tuple[str, Any]:
+    def _resolve_sync_value(self, name: str, scope: Any) -> tuple[str, str, Any]:
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
         found, stored = self._store.peek(key, scope_key)
         if found:
-            return scope_key, stored
+            return key, scope_key, stored
         defs = self._manager.definitions_snapshot()
         if key not in defs:
-            return scope_key, False
+            return key, scope_key, False
         defn = defs[key]
         if isinstance(defn, bool):
-            return scope_key, defn
+            return key, scope_key, defn
         if inspect.iscoroutinefunction(defn):
             raise AssertionError(
                 f"Feature {key!r} uses an async resolver and has not been evaluated "
@@ -118,7 +118,7 @@ class FeatureFake:
                 f"Feature {key!r} returned an awaitable and has not been evaluated "
                 f"for scope {scope_key!r} yet."
             )
-        return scope_key, raw
+        return key, scope_key, raw
 
     def _matching_checks(
         self, name: str, scope: Any = _UNSET
@@ -162,18 +162,18 @@ class FeatureFake:
 
     def assert_active(self, name: str, scope: Any = None) -> None:
         """Assert ``name`` is active (truthy) for ``scope``."""
-        scope_key, val = self._resolve_sync_value(name, scope)
+        key, scope_key, val = self._resolve_sync_value(name, scope)
         if not bool(val):
             raise AssertionError(
-                f"Expected feature {name!r} for scope {scope_key!r} to be active, got {val!r}."
+                f"Expected feature {key!r} for scope {scope_key!r} to be active, got {val!r}."
             )
 
     def assert_inactive(self, name: str, scope: Any = None) -> None:
         """Assert ``name`` is inactive (falsy) for ``scope``."""
-        scope_key, val = self._resolve_sync_value(name, scope)
+        key, scope_key, val = self._resolve_sync_value(name, scope)
         if bool(val):
             raise AssertionError(
-                f"Expected feature {name!r} for scope {scope_key!r} to be inactive, got {val!r}."
+                f"Expected feature {key!r} for scope {scope_key!r} to be inactive, got {val!r}."
             )
 
 

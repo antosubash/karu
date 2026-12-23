@@ -599,16 +599,21 @@ def test_serialize_scope_edge_cases_and_unsaved_model() -> None:
         serialize_scope(_NonStrFeatureScope())
 
 
-async def test_purge_rejects_bare_string_or_bytes(tmp_path: Path) -> None:
+async def test_purge_and_batch_reads_reject_bare_string_or_bytes(tmp_path: Path) -> None:
     mem = MemoryFeatureStore()
-    mgr = FeatureManager(store=mem)
-    with pytest.raises(TypeError, match="sequence"):
-        await mem.purge("beta")
-    with pytest.raises(TypeError, match="sequence"):
-        await mgr.purge("beta")
-    bad_bytes: Any = b"beta"
-    with pytest.raises(TypeError, match="sequence"):
-        await mgr.purge(bad_bytes)
+    mgr = FeatureManager(store=mem, definitions={"beta": True})
+    for bad in ("beta", b"beta"):
+        bad_arg: Any = bad
+        with pytest.raises(TypeError, match="iterable"):
+            await mem.purge(bad_arg)
+        with pytest.raises(TypeError, match="iterable"):
+            await mgr.purge(bad_arg)
+        with pytest.raises(TypeError, match="iterable"):
+            await mgr.values(bad_arg)
+        with pytest.raises(TypeError, match="iterable"):
+            await mgr.all_active(bad_arg)
+        with pytest.raises(TypeError, match="iterable"):
+            await mgr.some_active(bad_arg)
 
     db_path = tmp_path / "purge_str.db"
     app = App(
@@ -621,26 +626,50 @@ async def test_purge_rejects_bare_string_or_bytes(tmp_path: Path) -> None:
         async with app.scope():
             await app.migrator().run()
             db_store = DatabaseFeatureStore(app.db)
-            with pytest.raises(TypeError, match="sequence"):
+            with pytest.raises(TypeError, match="iterable"):
                 await db_store.purge("beta")
     finally:
         await app.close()
 
 
-async def test_memo_clones_mutable_variant_values() -> None:
+async def test_memo_and_recorded_checks_clone_mutable_variant_values() -> None:
+    shared_payload = {"plan": "pro", "limits": [1, 2]}
+
+    class _SharedRefStore(MemoryFeatureStore):
+        async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
+            if name == "stored":
+                return True, shared_payload
+            return await super().get(name, scope_key)
+
     app = App(
         Options(
             env=read_testing_env(),
+            feature_store=_SharedRefStore(),
             features={"config": lambda _s: {"plan": "pro", "limits": [1, 2]}},
         )
     )
     try:
         async with app.scope():
+            # Resolver path
             first = await feature.value("config")
             first["plan"] = "mutated"
             first["limits"].append(99)
             second = await feature.value("config")
             assert second == {"plan": "pro", "limits": [1, 2]}
+
+            # Store-hit path: mutating returned dict must not mutate store's shared reference
+            hit = await feature.value("stored")
+            hit["limits"].append(42)
+            assert shared_payload == {"plan": "pro", "limits": [1, 2]}
+
+        # FeatureFake.checked must also be isolated from caller mutation
+        async with TestClient(app) as client, app.scope():
+            with client.features() as fake:
+                fake.activate("cfg", value={"k": [1]})
+                got = await feature.value("cfg")
+                got["k"].append(2)
+                assert fake.checked[-1][2] == {"k": [1]}
+                assert await feature.value("cfg") == {"k": [1]}
     finally:
         await app.close()
 

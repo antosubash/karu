@@ -14,6 +14,7 @@ from karu.feature.store import MemoryFeatureStore
 from karu.feature.types import (
     FeatureDefinition,
     FeatureStore,
+    normalize_feature_names,
     validate_feature_definition,
     validate_feature_name,
 )
@@ -174,25 +175,32 @@ class FeatureManager:
             for cache_key in [k for k in memo if k[0] == key]:
                 del memo[cache_key]
 
-    def _memo(self, *, create: bool = True) -> dict[tuple[str, str], Any] | None:
+    def _unit_bucket[T](
+        self,
+        key: str,
+        factory: Callable[[], T],
+        *,
+        create: bool = True,
+    ) -> T | None:
         unit = current_unit()
         if unit is None:
             return None
-        by_mgr: weakref.WeakKeyDictionary[FeatureManager, dict[tuple[str, str], Any]] | None = (
-            unit.get_extra(_FEATURE_MEMO_KEY)
-        )
+        by_mgr: weakref.WeakKeyDictionary[FeatureManager, T] | None = unit.get_extra(key)
         if by_mgr is None:
             if not create:
                 return None
             by_mgr = weakref.WeakKeyDictionary()
-            unit.set_extra(_FEATURE_MEMO_KEY, by_mgr)
-        memo = by_mgr.get(self)
-        if memo is None:
+            unit.set_extra(key, by_mgr)
+        bucket = by_mgr.get(self)
+        if bucket is None:
             if not create:
                 return None
-            memo = {}
-            by_mgr[self] = memo
-        return memo
+            bucket = factory()
+            by_mgr[self] = bucket
+        return bucket
+
+    def _memo(self, *, create: bool = True) -> dict[tuple[str, str], Any] | None:
+        return self._unit_bucket(_FEATURE_MEMO_KEY, dict, create=create)
 
     def _watch_tx_rollback(self) -> None:
         tx = current_tx()
@@ -201,19 +209,9 @@ class FeatureManager:
         add_observer = getattr(tx, "add_observer", None)
         if not callable(add_observer):
             return
-        unit = current_unit()
-        if unit is None:
-            return
-        by_mgr: weakref.WeakKeyDictionary[FeatureManager, set[int]] | None = unit.get_extra(
-            _FEATURE_TX_KEY
-        )
-        if by_mgr is None:
-            by_mgr = weakref.WeakKeyDictionary()
-            unit.set_extra(_FEATURE_TX_KEY, by_mgr)
-        watched = by_mgr.get(self)
+        watched = self._unit_bucket(_FEATURE_TX_KEY, set, create=True)
         if watched is None:
-            watched = set()
-            by_mgr[self] = watched
+            return
         tx_id = id(tx)
         if tx_id not in watched:
             watched.add(tx_id)
@@ -221,14 +219,16 @@ class FeatureManager:
 
     def _record_check(self, name: str, scope_key: str, value: Any) -> None:
         if self._on_check is not None:
-            self._on_check(name, scope_key, value)
+            self._on_check(name, scope_key, _clone_value(value))
 
-    def _set_memo(self, name: str, scope_key: str, value: Any) -> None:
+    def set_memo(self, name: str, scope_key: str, value: Any) -> None:
+        """Write ``value`` into the active UnitScope's memo for ``(name, scope_key)``."""
         memo = self._memo(create=True)
         if memo is not None:
             memo[(name, scope_key)] = _clone_value(value)
 
-    def _drop_memo(self, name: str, scope_key: str) -> None:
+    def drop_memo(self, name: str, scope_key: str) -> None:
+        """Remove ``(name, scope_key)`` from the active UnitScope's memo."""
         memo = self._memo(create=False)
         if memo is not None:
             memo.pop((name, scope_key), None)
@@ -259,8 +259,9 @@ class FeatureManager:
         if found:
             if memo is not None:
                 memo[cache_key] = _clone_value(stored_val)
-            self._record_check(key, scope_key, stored_val)
-            return stored_val
+            out = _clone_value(stored_val)
+            self._record_check(key, scope_key, out)
+            return out
 
         if key not in self._definitions:
             if memo is not None:
@@ -284,7 +285,8 @@ class FeatureManager:
 
     async def values(self, names: Iterable[str], scope: Any = None) -> dict[str, Any]:
         """Return a mapping of feature names to their resolved values for ``scope``."""
-        return {name: await self.value(name, scope=scope) for name in names}
+        name_list = normalize_feature_names(names, caller="values")
+        return {name: await self.value(name, scope=scope) for name in name_list}
 
     async def active(self, name: str, scope: Any = None) -> bool:
         """Return ``True`` if ``name`` resolves to a truthy value for ``scope``."""
@@ -296,14 +298,14 @@ class FeatureManager:
 
     async def all_active(self, names: Iterable[str], scope: Any = None) -> bool:
         """Return ``True`` if every feature in ``names`` is active for ``scope``."""
-        for name in names:
+        for name in normalize_feature_names(names, caller="all_active"):
             if not await self.active(name, scope=scope):
                 return False
         return True
 
     async def some_active(self, names: Iterable[str], scope: Any = None) -> bool:
         """Return ``True`` if at least one feature in ``names`` is active for ``scope``."""
-        for name in names:
+        for name in normalize_feature_names(names, caller="some_active"):
             if await self.active(name, scope=scope):
                 return True
         return False
@@ -334,7 +336,7 @@ class FeatureManager:
         scope_key = serialize_scope(scope)
         await self._store.set(key, scope_key, value)
         self._watch_tx_rollback()
-        self._set_memo(key, scope_key, value)
+        self.set_memo(key, scope_key, value)
 
     async def deactivate(self, name: str, scope: Any = None) -> None:
         """Persist ``False`` for ``(name, scope)`` and update memo."""
@@ -346,19 +348,13 @@ class FeatureManager:
         scope_key = serialize_scope(scope)
         await self._store.delete(key, scope_key)
         self._watch_tx_rollback()
-        self._drop_memo(key, scope_key)
+        self.drop_memo(key, scope_key)
 
     async def purge(self, names: Sequence[str] | None = None) -> int:
         """Purge stored values for ``names`` (or all features when ``None``) and invalidate memo."""
-        if names is not None:
-            if isinstance(names, (str, bytes)):
-                raise TypeError(
-                    "purge() expects a sequence of feature names (e.g. ['beta']), "
-                    "not a bare str/bytes."
-                )
-            normalized: list[str] | None = [validate_feature_name(n) for n in names]
-        else:
-            normalized = None
+        normalized: list[str] | None = (
+            normalize_feature_names(names, caller="purge") if names is not None else None
+        )
         removed = await self._store.purge(normalized)
         self._watch_tx_rollback()
         if normalized is None:

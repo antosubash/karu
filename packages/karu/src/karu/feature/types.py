@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 type FeatureResolver = Callable[[Any], Any]
@@ -13,6 +13,8 @@ __all__ = [
     "FeatureResolver",
     "FeatureScope",
     "FeatureStore",
+    "normalize_feature_names",
+    "register_feature_definition",
     "validate_feature_definition",
     "validate_feature_name",
 ]
@@ -31,6 +33,41 @@ def validate_feature_definition(name: str, resolver: Any) -> str:
     if not isinstance(resolver, bool) and not callable(resolver):
         raise TypeError(f"Feature {name!r} resolver must be a bool or callable, got {resolver!r}.")
     return key
+
+
+def register_feature_definition(
+    target: dict[str, Any],
+    name: str,
+    resolver: Any,
+    errors: list[Exception],
+) -> None:
+    """Validate and insert a feature definition into ``target``, appending errors."""
+    try:
+        key = validate_feature_definition(name, resolver)
+    except (ValueError, TypeError) as exc:
+        errors.append(exc)
+        return
+    if key in target:
+        errors.append(ValueError(f"Duplicate feature flag name: {key!r}."))
+        return
+    target[key] = resolver
+
+
+def normalize_feature_names(
+    names: Iterable[str],
+    *,
+    caller: str,
+    validate: bool = True,
+) -> list[str]:
+    """Validate an iterable of feature names, rejecting bare ``str`` or ``bytes``."""
+    if isinstance(names, (str, bytes)):
+        raise TypeError(
+            f"{caller}() expects an iterable of feature names (e.g. ['beta']), "
+            "not a bare str/bytes."
+        )
+    if validate:
+        return [validate_feature_name(n) for n in names]
+    return list(names)
 
 
 @runtime_checkable

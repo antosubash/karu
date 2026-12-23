@@ -307,19 +307,11 @@ def validate_features(
     options: Options, registrar: Registrar, errors: list[Exception]
 ) -> dict[str, Any]:
     """Validate and merge package-registered and Options-declared feature flags."""
-    from karu.feature.types import validate_feature_definition
+    from karu.feature.types import register_feature_definition
 
     merged: dict[str, Any] = dict(registrar.feature_items)
     if options.features is None:
         return merged
     for raw_name, resolver in options.features.items():
-        try:
-            key = validate_feature_definition(raw_name, resolver)
-        except (ValueError, TypeError) as exc:
-            errors.append(exc)
-            continue
-        if key in merged:
-            errors.append(ValueError(f"Duplicate feature flag name: {key!r}."))
-            continue
-        merged[key] = resolver
+        register_feature_definition(merged, raw_name, resolver, errors)
     return merged

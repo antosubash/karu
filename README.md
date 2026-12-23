@@ -76,14 +76,14 @@ uv run pytest
 
 ## Status
 
-**Experimental — `v0.1.0`** — Full-stack core spine, pure ASGI 3.0 HTTP/WebSocket kernel with `/up` liveness and `/ready` readiness probes, `openapi` 3.1 generation (`openapi:export` + Swagger/Scalar UI), per-`App` Prometheus `metrics` (`/metrics`), `tracing` (`RecordingTracer`, per-`App` `OTelTracer`, W3C `traceparent` propagation), SQLAlchemy Core DB (`sqlite`/`postgres`, replicas, sticky writes), migrations with concurrency lock, stateless `@model.dataclass` ORM, Pydantic v2 validation + Precognition, auth/sessions/cache/rate limiting, Jinja2 + Vite + Inertia v3 (+ SSR), events/queues/scheduler/tasks, storage/httpclient/process/mail, `karu.reverb` (`ChannelHub`, `reverb:start`) + `karu.broadcast`, 7 test fakes + full `karu.testing.contracts` suites, bundled `karu.docs`, and starter `.agents/skills/`.
+**Experimental — `v0.1.0`** — Full-stack core spine, pure ASGI 3.0 HTTP/WebSocket kernel with `/up` liveness and `/ready` readiness probes, `openapi` 3.1 generation (`openapi:export` + Swagger/Scalar UI), per-`App` Prometheus `metrics` (`/metrics`), `tracing` (`RecordingTracer`, per-`App` `OTelTracer`, W3C `traceparent` propagation), SQLAlchemy Core DB (`sqlite`/`postgres`, replicas, sticky writes), migrations with concurrency lock, stateless `@model.dataclass` ORM, Pydantic v2 validation + Precognition, auth/sessions/cache/rate limiting, Jinja2 + Vite + Inertia v3 (+ SSR), events/queues/scheduler/tasks, storage/httpclient/process/mail, `karu.feature` scoped feature flags (`feature:purge`), `karu.reverb` (`ChannelHub`, `reverb:start`) + `karu.broadcast`, 8 test fakes + full `karu.testing.contracts` suites, bundled `karu.docs`, and starter `.agents/skills/`.
 
 ### Deferred to `v0.2.0+` Packages
 
 - `sqs` queue driver and durable `workflow` engine
 - `inertia.live()` (single-node and Redis-backed `karu.reverb` + `reverb:start` + ASGI WebSocket routing are included in `v0.1.0`)
 - `notification`, `sms`, and `slack` integrations
-- `feature` flags and external `search` engines
+- External `search` engines
 
 ## License
 

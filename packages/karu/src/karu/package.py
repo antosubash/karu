@@ -45,6 +45,7 @@ class Registrar:
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
+        self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
         self.startup_hooks: list[Callable[[], Any]] = []
         self.shutdown_hooks: list[Callable[[], Any]] = []
@@ -247,6 +248,14 @@ class Registrar:
             self.problems.append(ValueError(f"Duplicate rate limiter name {key!r}."))
             return
         self.rate_limiter_items[key] = fn
+
+    def feature(self, name: str, resolver: Any) -> None:
+        """Register a named feature flag resolver or static boolean on this App.
+
+        Feature names must be unique across packages and application options."""
+        from karu.feature.types import register_feature_definition
+
+        register_feature_definition(self.feature_items, name, resolver, self.problems)
 
     def channel(self, pattern: str, fn: Callable[..., Any]) -> None:
         """Register a broadcast channel authorizer on the App hub (``app.reverb.authorize``)."""

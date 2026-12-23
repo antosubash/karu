@@ -33,7 +33,7 @@ Key `Options` fields (`karu.options.Options`):
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`.
 - Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
 - Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`.
-- Integrations: `disks`, `mailers`, `http_client`.
+- Integrations: `disks`, `mailers`, `http_client`, `features`, `feature_store`.
 
 **Where `.env` comes from.** With `env=None`, `App` reads `<base_path>/.env` (overlaid with `os.environ`). `base_path` defaults to `find_root()` from the current directory, but `karu.run()` sets it to the entry script's project (the nearest directory with a `pyproject.toml` or `.env` above `main.py`), so `python path/to/app/main.py migrate` from cron or another directory uses the app's `.env`, not the caller's. Scaffolded apps pass `base_path=APP_ROOT` explicitly. Relative SQLite paths in `DB_URL` (including the default `storage/karu.db`) resolve against the same root. `Env.dotenv_path` records the file that was loaded (`None` when none was), and `python main.py info` prints it together with the database URL (password masked) and the cache/queue/session drivers.
 
@@ -73,6 +73,7 @@ class BillingPackage:
         r.disk("invoices", invoices_disk)
         r.mailer("transactional", smtp_transport)
         r.rate_limiter("billing-api", lambda req: Limit.per_minute(60, key=req.ip))
+        r.feature("billing-v2", lambda user: bool(getattr(user, "is_beta", False)))
         r.channel("private-invoices.{id}", can_view_invoice)
         r.on_startup(warm_billing_caches)
         r.on_shutdown(close_billing_resources)
@@ -104,10 +105,10 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `app.ticks` is a read-only tuple of the registered `Tick` definitions (Options + packages); use `[t.name for t in app.ticks]` to list them and `await app.run_tick(name)` to run one.
 - `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks (`wait_background` also awaits `cache.flexible()` stale-while-revalidate refreshes).
 - `await app.close()` shuts down pools, ticks, and resources cleanly.
-- `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
+- `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`); `app.swap_features(manager)` swaps `app.features` (used by `FeatureFake`).
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
-- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.reverb` (channel hub), `app.broadcaster`.
+- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
 ## JSON encoding (`karu.json`)

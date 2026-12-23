@@ -26,6 +26,7 @@ __all__ = [
     "normalize_log_handlers",
     "register_and_validate_routes",
     "validate_commands_and_services",
+    "validate_features",
     "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
     "validate_seeders_and_morphs",
@@ -300,3 +301,17 @@ def validate_jobs_and_schedule(
     queue_conns: dict[str, Any] = dict(registrar.queue_connection_items)
     queue_conns.update(options.queue_connections)
     return all_jobs, all_ticks, MappingProxyType(queue_conns)
+
+
+def validate_features(
+    options: Options, registrar: Registrar, errors: list[Exception]
+) -> dict[str, Any]:
+    """Validate and merge package-registered and Options-declared feature flags."""
+    from karu.feature.types import register_feature_definition
+
+    merged: dict[str, Any] = dict(registrar.feature_items)
+    if options.features is None:
+        return merged
+    for raw_name, resolver in options.features.items():
+        register_feature_definition(merged, raw_name, resolver, errors)
+    return merged

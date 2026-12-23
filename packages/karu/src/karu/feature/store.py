@@ -1,0 +1,208 @@
+"""Feature flag stores (pure-stdlib MemoryFeatureStore and lazy-DB DatabaseFeatureStore)."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+
+from karu import date as karu_date
+from karu._internal.json import decode_json, encode_json_str
+from karu._internal.protocols import Clock
+from karu.feature.types import normalize_feature_names
+
+__all__ = [
+    "DatabaseFeatureStore",
+    "MemoryFeatureStore",
+    "create_features_table",
+    "features_migration",
+]
+
+
+def _normalize_purge_names(names: Sequence[str] | None) -> list[str] | None:
+    if names is None:
+        return None
+    return normalize_feature_names(names, caller="purge", validate=False)
+
+
+class MemoryFeatureStore:
+    """In-memory feature store with zero optional dependencies."""
+
+    __slots__ = ("_data",)
+
+    def __init__(self) -> None:
+        self._data: dict[tuple[str, str], Any] = {}
+
+    def peek(self, name: str, scope_key: str) -> tuple[bool, Any]:
+        """Synchronously inspect a stored value (used by FeatureFake)."""
+        key = (name, scope_key)
+        if key not in self._data:
+            return False, None
+        return True, copy.deepcopy(self._data[key])
+
+    def set_sync(self, name: str, scope_key: str, value: Any) -> None:
+        """Synchronously write a stored value (used by FeatureFake)."""
+        self._data[(name, scope_key)] = copy.deepcopy(value)
+
+    def delete_sync(self, name: str, scope_key: str) -> None:
+        """Synchronously delete a stored value (used by FeatureFake)."""
+        self._data.pop((name, scope_key), None)
+
+    async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
+        return self.peek(name, scope_key)
+
+    async def set(self, name: str, scope_key: str, value: Any) -> None:
+        self.set_sync(name, scope_key, value)
+
+    async def delete(self, name: str, scope_key: str) -> None:
+        self.delete_sync(name, scope_key)
+
+    async def purge(self, names: Sequence[str] | None = None) -> int:
+        name_list = _normalize_purge_names(names)
+        if name_list is None:
+            count = len(self._data)
+            self._data.clear()
+            return count
+        target = set(name_list)
+        if not target:
+            return 0
+        to_delete = [k for k in self._data if k[0] in target]
+        for k in to_delete:
+            del self._data[k]
+        return len(to_delete)
+
+    async def stored_names(self) -> list[str]:
+        return sorted({name for name, _ in self._data})
+
+
+async def create_features_table(schema: Any, *, table: str = "features") -> None:
+    """Create the ``features`` table with a unique ``(name, scope)`` constraint."""
+    from karu.db.dialect import validate_identifier
+
+    tbl = validate_identifier(table)
+    if await schema.has_table(tbl):
+        return
+
+    def _features_bp(bp: Any) -> None:
+        bp.id()
+        bp.string("name", 255)
+        bp.string("scope", 255)
+        bp.text("value_json")
+        bp.timestamps_tz()
+        bp.unique(("name", "scope"))
+
+    await schema.create(tbl, _features_bp)
+
+
+def features_migration(
+    *,
+    name: str = "0000_create_features_table",
+    table: str = "features",
+) -> Any:
+    """Return a forward-only ``Migration`` that creates the ``features`` table."""
+    from karu.db.dialect import validate_identifier
+    from karu.migrate import Migration
+
+    tbl = validate_identifier(table)
+
+    async def _up(schema: Any) -> None:
+        await create_features_table(schema, table=tbl)
+
+    return Migration(name=name, up=_up)
+
+
+class DatabaseFeatureStore:
+    """SQLite/PostgreSQL feature store backed by a ``features`` table.
+
+    Lazily imports ``karu.db`` inside methods so importing ``karu.feature`` never pulls
+    optional SQLAlchemy dependencies.
+    """
+
+    def __init__(
+        self,
+        db: Any,
+        *,
+        table: str = "features",
+        clock: Clock | None = None,
+    ) -> None:
+        from karu.db.dialect import validate_identifier
+
+        self._db = db
+        self._table = validate_identifier(table)
+        self._clock = clock
+
+    def _now(self) -> datetime:
+        if self._clock is not None:
+            return self._clock.now()
+        return karu_date.now()
+
+    async def _hint[T](self, op: Any) -> T:
+        from karu.db.errors import DBError
+
+        try:
+            result: T = await op
+            return result
+        except DBError as exc:
+            msg = str(exc).lower()
+            if ("no such table" in msg or "does not exist" in msg) and self._table.lower() in msg:
+                raise DBError(
+                    f"Features table missing ({self._table}); "
+                    "add `features_migration()` to Options.migrations or call "
+                    "`await create_features_table(schema)` in a migration. "
+                    f"Original error: {exc}"
+                ) from exc
+            raise
+
+    async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
+        row: dict[str, Any] | None = await self._hint(
+            self._db.table(self._table)
+            .select("value_json")
+            .where("name", name)
+            .where("scope", scope_key)
+            .use_writer()
+            .first()
+        )
+        if row is None:
+            return False, None
+        return True, decode_json(str(row["value_json"]))
+
+    async def set(self, name: str, scope_key: str, value: Any) -> None:
+        now = self._now()
+        record = {
+            "name": name,
+            "scope": scope_key,
+            "value_json": encode_json_str(value),
+            "created_at": now,
+            "updated_at": now,
+        }
+        await self._hint(
+            self._db.table(self._table).upsert(
+                [record],
+                ["name", "scope"],
+                ["value_json", "updated_at"],
+            )
+        )
+
+    async def delete(self, name: str, scope_key: str) -> None:
+        await self._hint(
+            self._db.table(self._table).where("name", name).where("scope", scope_key).delete()
+        )
+
+    async def purge(self, names: Sequence[str] | None = None) -> int:
+        name_list = _normalize_purge_names(names)
+        if name_list is None:
+            deleted: int = await self._hint(self._db.table(self._table).delete())
+            return max(0, int(deleted))
+        if not name_list:
+            return 0
+        deleted_named: int = await self._hint(
+            self._db.table(self._table).where_in("name", name_list).delete()
+        )
+        return max(0, int(deleted_named))
+
+    async def stored_names(self) -> list[str]:
+        rows: list[dict[str, Any]] = await self._hint(
+            self._db.table(self._table).select("name").distinct().use_writer().get()
+        )
+        return sorted({str(r["name"]) for r in rows})

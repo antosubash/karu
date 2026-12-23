@@ -285,11 +285,13 @@ async def test_previous_url_preserves_percent_encoding() -> None:
 
 
 def test_dataclass_positional_field_order_preserved() -> None:
-    assert [f.name for f in dataclasses.fields(Options)][-5:] == [
+    assert [f.name for f in dataclasses.fields(Options)][-7:] == [
         "log_secret_keys",
         "log_extra_processors",
         "configure_views",
         "openapi",
         "metrics",
+        "features",
+        "feature_store",
     ]
     assert [f.name for f in dataclasses.fields(FilesystemsConfig)][-1] == "s3_force_path_style"

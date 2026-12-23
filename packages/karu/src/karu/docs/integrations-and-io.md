@@ -142,3 +142,29 @@ Queued mail & auth bridge:
 - `make_password_reset_sender(mailer, subject="Reset Password", template=None)` plugs into `PasswordBroker.on_send_reset`.
 - `make_verification_sender(mailer, ...)` plugs into email verification flows.
 - Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.
+
+## Feature Flags (`karu.feature`)
+
+Scoped, per-`App` feature flags with `UnitScope`-isolated memoization (no global state):
+
+```python
+from karu import App, Options, feature
+
+app = App(
+    Options(
+        features={
+            "beta-ui": lambda user: user is not None and user.id % 2 == 0,
+            "new-checkout": True,
+        }
+    )
+)
+
+# Inside an active UnitScope (request, job, command, or app.scope()):
+if await feature.active("beta-ui", scope=current_user):
+    ...
+variant = await feature.for_scope(current_user).value("pricing-tier")
+```
+
+- **Stores:** defaults to zero-dependency `MemoryFeatureStore`; pass `Options(feature_store=DatabaseFeatureStore(db))` with `features_migration()` (or `await create_features_table(schema)`) for SQLite/PostgreSQL persistence.
+- **Scopes:** accepts `None` (`__global__`), `FeatureScope` (`feature_scope_id()`), `str`, `int` (not `bool`), or `RouteKeyable`/model objects with `route_key()` or `.id`.
+- **Operations:** `active`, `inactive`, `all_active`, `some_active`, `value`, `values`, `when`, `for_scope`, `activate`, `deactivate`, `forget`, `purge`, `flush_cache`, plus the built-in `feature:purge [names...]` console command and `Registrar.feature(name, resolver)` for packages.

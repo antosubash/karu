@@ -25,7 +25,7 @@ A full-stack Karu application with an Inertia, React, TypeScript and Tailwind fr
 
 ## Conventions
 
-- Read the installed framework docs before using an API. `uv run python -c "from karu.docs import docs_dir; print(docs_dir())"` prints where they are. Do not guess from Laravel or other Python frameworks.
+- Read the installed framework docs before using an API. `uv run python -c "from karu.docs import docs_dir; print(docs_dir())"` prints where they are. Do not guess from other frameworks.
 - Check sibling files first and follow the patterns already in the app.
 - Keep handlers thin: validate, authorize, act, respond. Use `index`, `create`, `store`, `show`, `edit`, `update` and `destroy`. When an operation does not fit, add a sub-resource module instead of a new verb.
 - Put reusable multi-step operations in plain async functions under `app/actions/`.

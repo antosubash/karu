@@ -1,9 +1,9 @@
 # Karu (கரு)
 
 > [!WARNING]
-> **Experimental project:** Karu is an active experiment exploring a Laravel-for-Go-inspired full-stack web framework architecture in Python. APIs and internals may change without notice, and it is **not** intended for production use.
+> **Experimental project:** Karu is an active experiment exploring a full-stack web framework architecture in Python. APIs and internals may change without notice, and it is **not** intended for production use.
 
-**Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first Python 3.12+ web framework inspired by [Laravel for Go](https://github.com/laravel/go-framework).
+**Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first Python 3.12+ web framework.
 
 Karu pairs a cohesive, zero-global-state application spine with best-in-class Python engines so you get a unified full-stack developer experience without reinventing battle-tested infrastructure.
 

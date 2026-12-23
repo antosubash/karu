@@ -1,9 +1,9 @@
 # Karu (கரு)
 
 > [!WARNING]
-> **Experimental project:** Karu is an active experiment exploring a Laravel-for-Go-inspired full-stack web framework architecture in Python. APIs and internals may change without notice, and it is **not** intended for production use.
+> **Experimental project:** Karu is an active experiment exploring a full-stack web framework architecture in Python. APIs and internals may change without notice, and it is **not** intended for production use.
 
-**Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first Python web framework inspired by [Laravel for Go](https://github.com/laravel/go-framework).
+**Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first Python web framework inspired by [Laravel](https://github.com/laravel/go-framework).
 
 Karu pairs a cohesive, zero-global-state application spine with best-in-class Python engines so you get a unified full-stack developer experience without reinventing battle-tested infrastructure.
 
@@ -72,8 +72,8 @@ uv run pytest
 - **Bundled guides:** `packages/karu/src/karu/docs/` (start at [`documentation.md`](packages/karu/src/karu/docs/documentation.md)), also accessible programmatically via `karu.docs`.
 - **Starter agent skills:** `starter/.agents/skills/` (mirrored into `packages/karu/src/karu/_starter_template/.agents/skills/` and copied by `karu new`).
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md).
-- **Principles:** [`docs/principles.md`](docs/principles.md) covers what Karu carries over from Laravel for Go and where it differs.
-- **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the Laravel for Go baseline, hybrid ecosystem boundaries, security invariants, dialect capability matrix, subsystem mapping, and tiered roadmap.
+- **Principles:** [`docs/principles.md`](docs/principles.md) covers the design principles, the app structure, and where Karu differs from its inspiration.
+- **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the reference baseline, hybrid ecosystem boundaries, security invariants, dialect capability matrix, subsystem mapping, and tiered roadmap.
 
 ## Status
 

@@ -241,7 +241,7 @@ _ABORT_REASONS: dict[int, str] = {
 
 
 def abort(status: int, detail: str | None = None, *, reason: str | None = None) -> NoReturn:
-    """Raise an ``HttpError`` (Laravel's ``abort()``): it always stops the handler.
+    """Raise an ``HttpError``: it always stops the handler.
 
     The error goes through ``Errors(render=...)`` and the default renderer like any raised
     ``HttpError``, so all error responses share one envelope. ``return abort(...)`` still

@@ -151,7 +151,7 @@ def test_scaffold_has_migrations_registry_and_base_path(tmp_path: Path, kind: st
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_scaffold_uses_the_laravel_for_go_folders(tmp_path: Path, kind: str) -> None:
+def test_scaffold_uses_the_standard_folders(tmp_path: Path, kind: str) -> None:
     app = _scaffold(kind, tmp_path) / "app"
     route_files = {"api": {"api"}, "ssr": {"web"}, "inertia": {"api", "web"}}[kind]
     for route_file in ("channels", *route_files):

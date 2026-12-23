@@ -27,9 +27,8 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
           </h1>
           <p className="mt-3 text-lg font-medium text-slate-200">{app_name}</p>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-400">
-            An async-first, batteries-included Python web framework inspired by
-            Laravel — powered by Inertia v3, React, TypeScript, Tailwind CSS,
-            and Vite.
+            An async-first, batteries-included Python web framework powered by
+            Inertia v3, React, TypeScript, Tailwind CSS, and Vite.
           </p>
 
           <div className="mt-10 grid gap-4 sm:grid-cols-3">

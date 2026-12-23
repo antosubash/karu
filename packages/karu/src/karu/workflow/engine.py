@@ -16,10 +16,12 @@ from karu.workflow.types import (
     WorkflowCancelledError,
     WorkflowError,
     WorkflowEvent,
+    WorkflowLeaseLostError,
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowTimeoutError,
     _SuspendWorkflowError,
+    _TurnLostError,
 )
 
 __all__ = ["WorkflowContext"]
@@ -51,6 +53,7 @@ class WorkflowContext:
             (ev.kind, ev.key): ev for ev in events
         }
         self._counters: dict[str, int] = {}
+        self._used: set[tuple[str, str]] = set()
 
     @property
     def run(self) -> WorkflowRun:
@@ -63,6 +66,15 @@ class WorkflowContext:
     @property
     def workflow_name(self) -> str:
         return self._run.name
+
+    def _use_once(self, kind: str, key: str) -> None:
+        """Reject a second operation under ``key``, which would silently replay the first one."""
+        if (kind, key) in self._used:
+            raise WorkflowError(
+                f"Workflow {kind} {key!r} is used twice in {self._run.name!r}: give each {kind} "
+                "its own name (in a loop, include the index)."
+            )
+        self._used.add((kind, key))
 
     def _next_key(self, prefix: str, explicit: str | None) -> str:
         if explicit is not None:
@@ -79,21 +91,41 @@ class WorkflowContext:
         return ts
 
     async def _record(self, kind: str, key: str, payload: Any) -> WorkflowEvent:
-        event: WorkflowEvent = await self._manager.store.record_event(
-            self._run.id, kind, key, payload, now=self._now_dt()
-        )
+        try:
+            event: WorkflowEvent = await self._manager.store.record_event(
+                self._run.id,
+                kind,
+                key,
+                payload,
+                lease_token=self._run.lease_token,
+                now=self._now_dt(),
+            )
+        except WorkflowLeaseLostError as exc:
+            raise _TurnLostError(str(exc)) from exc
         self._history[(kind, key)] = event
         return event
 
     async def step[T](self, name: str, fn: Callable[[], Any]) -> T:
-        """Execute ``fn`` once and replay its cached JSON result on subsequent turns."""
+        """Execute ``fn`` once and replay its cached JSON result on subsequent turns.
+
+        Each step needs its own ``name``; a step that raised may be tried again under the same one.
+        ``fn`` runs again if the worker dies before its result is saved, so make it safe to repeat.
+        """
         step_name = name.strip()
         if not step_name:
             raise ValueError("Workflow step name must be a non-empty string.")
+        self._use_once("step", step_name)
+        try:
+            result: T = await self._run_step(step_name, fn)
+        except BaseException:
+            self._used.discard(("step", step_name))
+            raise
+        return result
+
+    async def _run_step(self, step_name: str, fn: Callable[[], Any]) -> Any:
         cached = self._history.get(("step", step_name))
         if cached is not None:
-            res: T = cached.decode_payload()
-            return res
+            return cached.decode_payload()
         tracer = self._manager._tracer()
         span_cm: Any = (
             contextlib.nullcontext(None)
@@ -116,12 +148,12 @@ class WorkflowContext:
                     span.record_exception(exc)
                 raise
         event = await self._record("step", step_name, value)
-        decoded: T = event.decode_payload()
-        return decoded
+        return event.decode_payload()
 
     async def sleep(self, duration: timedelta | float, *, key: str | None = None) -> None:
         """Suspend the workflow durably until ``duration`` has elapsed on the app clock."""
         step_key = self._next_key("sleep", key)
+        self._use_once("sleep", step_key)
         cached = self._history.get(("sleep", step_key))
         if cached is not None:
             wake_at = _parse_iso(str(cached.decode_payload()["wake_at"]))
@@ -145,6 +177,7 @@ class WorkflowContext:
             raise ValueError("Workflow signal name must be a non-empty string.")
         event_key = self._next_key(f"signal:{sig_name}", key)
 
+        self._use_once("signal", event_key)
         cached = self._history.get(("signal", event_key))
         if cached is not None:
             data = cached.decode_payload()
@@ -162,12 +195,14 @@ class WorkflowContext:
                 deadline = self._now_dt() + timedelta(seconds=seconds)
                 await self._record("signal_deadline", event_key, {"deadline": deadline.isoformat()})
 
-        found, payload = await self._manager.store.consume_signal(self._run.id, sig_name)
-        if found:
-            recorded = await self._record(
-                "signal", event_key, {"timed_out": False, "payload": payload}
+        try:
+            found, payload = await self._manager.store.consume_signal(
+                self._run.id, sig_name, event_key=event_key, lease_token=self._run.lease_token
             )
-            return recorded.decode_payload().get("payload")
+        except WorkflowLeaseLostError as exc:
+            raise _TurnLostError(str(exc)) from exc
+        if found:
+            return payload
 
         if deadline is not None and self._now_dt() >= deadline:
             await self._record("signal", event_key, {"timed_out": True, "payload": None})
@@ -185,15 +220,15 @@ class WorkflowContext:
     ) -> Any:
         """Start a durable child workflow and suspend until it reaches a terminal state."""
         child_key = self._next_key("child", key)
+        self._use_once("child", child_key)
         cached = self._history.get(("child", child_key))
         if cached is not None:
             child_run_id = str(cached.decode_payload()["child_run_id"])
         else:
-            child_run_id = await self._manager.start(
-                workflow_cls,
-                payload,
-                parent_run_id=self._run.id,
-                queue=queue,
+            # A fixed id, so a turn repeated after a crash finds the child it already started.
+            child_run_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{self._run.id}:{child_key}").hex
+            await self._manager._start_child(
+                workflow_cls, payload, run_id=child_run_id, parent_run_id=self._run.id, queue=queue
             )
             await self._record("child", child_key, {"child_run_id": child_run_id})
 
@@ -216,6 +251,7 @@ class WorkflowContext:
     async def now(self, *, key: str | None = None) -> datetime:
         """Return a deterministic timestamp recorded in history on first invocation."""
         now_key = self._next_key("now", key)
+        self._use_once("now", now_key)
         cached = self._history.get(("now", now_key))
         if cached is not None:
             return _parse_iso(str(cached.decode_payload()))
@@ -226,6 +262,7 @@ class WorkflowContext:
     async def uuid(self, *, key: str | None = None) -> str:
         """Return a deterministic UUID4 string recorded in history on first invocation."""
         uuid_key = self._next_key("uuid", key)
+        self._use_once("uuid", uuid_key)
         cached = self._history.get(("uuid", uuid_key))
         if cached is not None:
             return str(cached.decode_payload())

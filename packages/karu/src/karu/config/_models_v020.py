@@ -70,7 +70,7 @@ class SearchConfig:
 class WorkflowConfig:
     """Configuration for durable workflow persistence and default queue."""
 
-    store: str = "memory"
+    store: str = "database"
     queue: str = ""
 
 

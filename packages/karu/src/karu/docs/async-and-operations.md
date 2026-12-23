@@ -163,7 +163,7 @@ Queue console commands:
 
 ## Durable Workflows (`karu.workflow`)
 
-Build deterministic, replayable multi-step workflows backed by `karu.queue` workers and either `MemoryWorkflowStore` (default) or `DatabaseWorkflowStore` (with `workflows_migration()` / `create_workflow_tables(schema)`):
+Build deterministic, replayable multi-step workflows backed by `karu.queue` workers and `DatabaseWorkflowStore` (the default; add `workflows_migration()` to `Options(migrations=...)`, or call `create_workflow_tables(schema)` in a migration of your own). `MemoryWorkflowStore` loses every run when the process exits and is not shared between processes, so it is only the default in tests (`read_testing_env()`); select it with `WORKFLOW_STORE=memory`:
 
 ```python
 from datetime import timedelta
@@ -184,7 +184,10 @@ class OrderWorkflow(Workflow):
 ```
 
 - Register workflows via `Options(workflows=[OrderWorkflow], workflow_store=...)` or `registrar.workflow(OrderWorkflow)`.
-- `WorkflowContext` primitives: `await ctx.step(name, fn)` (side effect runs once and replays cached JSON), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
+- `WorkflowContext` primitives: `await ctx.step(name, fn)` (saves the result and replays it as JSON on later turns), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
+- **Give each step its own name.** A result is saved under its step's name, so using a name twice in one run fails the run; in a loop, include the index (`f"remind:{day}"`). The same goes for an explicit `key=` on `sleep`, `wait_for_signal`, `child`, `now` and `uuid`. A step that raised may be tried again under the same name.
+- **Make steps safe to repeat.** If a worker dies after a step's work but before its result is saved, the step runs again. Await slow I/O instead of blocking the event loop, so the worker can keep its hold on the run.
+- **When a worker dies:** a worker holds a run for 60 seconds and renews that while it works. Once the hold expires, the run continues from its last completed step as soon as the queue redelivers the job (`QUEUE_RETRY_AFTER`). If the job is gone too, for example because the queue was cleared, `workflow:retry <run_id>` puts the run back on the queue. It accepts any run that hasn't completed and that no live worker holds.
 - Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `history`.
 - CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`.
 

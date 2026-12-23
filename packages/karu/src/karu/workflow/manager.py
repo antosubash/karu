@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import logging
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -12,11 +14,13 @@ from typing import Any
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock, NoOpTracer
 from karu._internal.scope import require_app
+from karu.queue.contracts import JobReleasedError
 from karu.tracing.context import active_tracer, resolve_app_tracer
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.store import MemoryWorkflowStore, WorkflowStore
 from karu.workflow.types import (
     _UNSET,
+    DEFAULT_LEASE_SECONDS,
     TERMINAL_STATUSES,
     WorkflowCancelledError,
     WorkflowError,
@@ -25,12 +29,15 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowStatus,
     _SuspendWorkflowError,
+    _TurnLostError,
     resolve_now,
     validate_workflow_class,
     workflow_name_of,
 )
 
 __all__ = ["RunWorkflowJob", "WorkflowManager"]
+
+_logger = logging.getLogger("karu.workflow")
 
 
 @dataclass(slots=True)
@@ -40,6 +47,9 @@ class RunWorkflowJob:
     __karu_job_name__ = "karu.workflow.run"
     queue = "default"
     after_commit = True
+    # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
+    # dead worker.
+    timeout = 3600.0
 
     run_id: str
 
@@ -48,7 +58,14 @@ class RunWorkflowJob:
 
     async def handle(self) -> None:
         app = require_app("karu.workflow.run")
-        await app.workflows.run_once(self.run_id)
+        run = await app.workflows.run_once(self.run_id)
+        if run is not None and run.status == "running":
+            # Keep this wake-up until the lease is up: if the worker holding the run is dead, it is
+            # the only one left.
+            raise JobReleasedError(
+                delay=app.workflows._seconds_until_free(run),
+                reason=f"Workflow run {self.run_id} is held.",
+            )
 
 
 class WorkflowManager:
@@ -63,6 +80,7 @@ class WorkflowManager:
         clock: Clock | None = None,
         default_queue: str = "default",
         app: Any = None,
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
     ) -> None:
         self._store: WorkflowStore = (
             store if store is not None else MemoryWorkflowStore(clock=clock)
@@ -71,6 +89,7 @@ class WorkflowManager:
         self._clock = clock
         self._default_queue: str = default_queue.strip() if default_queue.strip() else "default"
         self._app = app
+        self._lease_seconds = float(lease_seconds)
         self._registry: dict[str, type[Any]] = {}
         for wf_cls in workflows:
             self.register(wf_cls)
@@ -176,6 +195,28 @@ class WorkflowManager:
         await self._enqueue(rid, workflow_name=name, queue=queue)
         return rid
 
+    async def _start_child(
+        self,
+        workflow_cls_or_name: type[Any] | str,
+        payload: Mapping[str, Any] | None,
+        *,
+        run_id: str,
+        parent_run_id: str,
+        queue: str | None,
+    ) -> None:
+        """Start a child under its fixed id, or requeue one left by a turn that died halfway."""
+        existing = await self._store.get_run(run_id)
+        if existing is None:
+            await self.start(
+                workflow_cls_or_name,
+                payload,
+                run_id=run_id,
+                parent_run_id=parent_run_id,
+                queue=queue,
+            )
+        elif existing.status == "pending":
+            await self._enqueue(run_id, workflow_name=existing.name, queue=queue)
+
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
         """Deliver an external signal to ``run_id`` and wake it if waiting."""
         sig_name = name.strip()
@@ -211,11 +252,20 @@ class WorkflowManager:
         return updated
 
     async def retry(self, run_id: str) -> WorkflowRun:
-        """Reset a failed or cancelled workflow run back to pending and re-enqueue it."""
+        """Reset a run back to pending and re-enqueue it, keeping its completed steps.
+
+        Accepts failed and cancelled runs, and stranded ones: a pending or waiting run whose job
+        was lost, or a running one whose worker died.
+        """
+        existing = await self.status(run_id)
+        abandoned = existing.is_abandoned(self._now())
         updated = await self._store.transition_status(
             run_id,
             "pending",
-            expected_statuses=("failed", "cancelled"),
+            expected_statuses=(
+                ("running",) if abandoned else ("failed", "cancelled", "pending", "waiting")
+            ),
+            lease_token=existing.lease_token if abandoned else None,
             error=None,
             wake_at=None,
             waiting_signal=None,
@@ -223,12 +273,13 @@ class WorkflowManager:
             now=self._now(),
         )
         if updated is None:
-            existing = await self._store.get_run(run_id)
-            if existing is None:
-                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+            current = await self.status(run_id)
+            if current.status == "running":
+                raise WorkflowError(
+                    f"Workflow run {run_id!r} can't be retried while another worker is running it."
+                )
             raise WorkflowError(
-                "Only failed or cancelled workflows can be retried "
-                f"(run {run_id!r} is {existing.status!r})."
+                f"Workflow run {run_id!r} is {current.status!r} and can't be retried."
             )
         await self._enqueue(run_id, workflow_name=updated.name)
         return updated
@@ -256,9 +307,49 @@ class WorkflowManager:
             raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
         return await self._store.list_events(run_id)
 
+    def _seconds_until_free(self, run: WorkflowRun) -> float:
+        if run.leased_until is None:
+            return 1.0
+        return max(1.0, (run.leased_until - self._now()).total_seconds())
+
+    async def _renew_lease(self, run: WorkflowRun) -> bool:
+        return run.lease_token is not None and await self._store.renew_lease(
+            run.id, run.lease_token, lease_seconds=self._lease_seconds, now=self._now()
+        )
+
+    async def _renew_until_cancelled(self, run: WorkflowRun) -> None:
+        while True:
+            await asyncio.sleep(self._lease_seconds / 3)
+            try:
+                if not await self._renew_lease(run):
+                    return
+            except Exception:
+                _logger.exception("Could not renew the lease of workflow run %s.", run.id)
+
+    @contextlib.asynccontextmanager
+    async def _holding(self, run: WorkflowRun) -> AsyncGenerator[None]:
+        """Keep ``run`` leased for the block, and hand it back if the block is cancelled."""
+        renewal = asyncio.create_task(self._renew_until_cancelled(run))
+        try:
+            yield
+        except asyncio.CancelledError:
+            # Worker shutdown or job timeout. If this fails too, the lease expires on its own.
+            with contextlib.suppress(Exception):
+                await self._store.transition_status(
+                    run.id,
+                    "pending",
+                    expected_statuses=("running",),
+                    lease_token=run.lease_token,
+                    now=self._now(),
+                )
+            raise
+        finally:
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
+
     async def _finish_turn(
         self,
-        run_id: str,
+        claimed: WorkflowRun,
         status: WorkflowStatus,
         *,
         result: Any = _UNSET,
@@ -266,9 +357,10 @@ class WorkflowManager:
     ) -> WorkflowRun | None:
         ts = self._now()
         updated = await self._store.transition_status(
-            run_id,
+            claimed.id,
             status,
             expected_statuses=("running",),
+            lease_token=claimed.lease_token,
             result=result,
             error=error,
             wake_at=None,
@@ -277,24 +369,37 @@ class WorkflowManager:
             now=ts,
         )
         if updated is None:
-            return await self._store.get_run(run_id)
+            return await self._store.get_run(claimed.id)
         await self._wake_parent(updated)
         return updated
 
     async def run_once(self, run_id: str) -> WorkflowRun | None:
-        """Atomically claim and execute one deterministic turn of ``run_id``."""
+        """Atomically claim and execute one deterministic turn of ``run_id``.
+
+        Returns the run's current state without executing it when it has ended or another worker
+        holds it (``status == "running"``).
+        """
         claimed = await self._store.claim_run(
             run_id,
             expected_statuses=("pending", "waiting"),
+            lease_seconds=self._lease_seconds,
             now=self._now(),
         )
         if claimed is None:
-            return await self._store.get_run(run_id)
+            current = await self._store.get_run(run_id)
+            if current is not None and current.status in TERMINAL_STATUSES:
+                # The worker that finished this run may have died before waking its parent.
+                await self._wake_parent(current)
+            return current
+        async with self._holding(claimed):
+            return await self._execute_turn(claimed)
 
+    async def _execute_turn(self, claimed: WorkflowRun) -> WorkflowRun | None:
+        run_id = claimed.id
         wf_cls = self._registry.get(claimed.name)
         if wf_cls is None:
             return await self._finish_turn(
-                run_id,
+                claimed,
                 "failed",
                 error=f"WorkflowError: Workflow {claimed.name!r} is not registered.",
             )
@@ -326,6 +431,7 @@ class WorkflowManager:
                     run_id,
                     "waiting",
                     expected_statuses=("running",),
+                    lease_token=claimed.lease_token,
                     wake_at=susp.wake_at,
                     waiting_signal=susp.waiting_signal,
                     now=self._now(),
@@ -347,18 +453,20 @@ class WorkflowManager:
                     delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
                     await self._enqueue(run_id, workflow_name=claimed.name, delay=delay)
                 return updated
+            except _TurnLostError:
+                return await self._store.get_run(run_id)
             except WorkflowCancelledError as exc:
                 if span is not None:
                     span.set_attribute("karu.workflow.status", "cancelled")
-                return await self._finish_turn(run_id, "cancelled", error=str(exc) or None)
+                return await self._finish_turn(claimed, "cancelled", error=str(exc) or None)
             except Exception as exc:
                 if span is not None:
                     span.set_attribute("karu.workflow.status", "failed")
                     span.record_exception(exc)
                 return await self._finish_turn(
-                    run_id, "failed", error=f"{type(exc).__name__}: {exc}"
+                    claimed, "failed", error=f"{type(exc).__name__}: {exc}"
                 )
 
             if span is not None:
                 span.set_attribute("karu.workflow.status", "completed")
-            return await self._finish_turn(run_id, "completed", result=result, error=None)
+            return await self._finish_turn(claimed, "completed", result=result, error=None)

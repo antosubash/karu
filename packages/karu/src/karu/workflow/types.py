@@ -16,11 +16,13 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ACTIVE_STATUSES",
+    "DEFAULT_LEASE_SECONDS",
     "TERMINAL_STATUSES",
     "Workflow",
     "WorkflowCancelledError",
     "WorkflowError",
     "WorkflowEvent",
+    "WorkflowLeaseLostError",
     "WorkflowNotFoundError",
     "WorkflowRun",
     "WorkflowStatus",
@@ -39,6 +41,8 @@ type WorkflowStatus = Literal[
 
 ACTIVE_STATUSES: frozenset[str] = frozenset({"pending", "running", "waiting"})
 TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
+#: How long a claimed run belongs to one worker unless that worker renews its lease.
+DEFAULT_LEASE_SECONDS = 60.0
 _UNSET: Any = object()
 
 
@@ -79,6 +83,18 @@ class WorkflowNotFoundError(WorkflowError):
     """Raised when a requested workflow run ID does not exist."""
 
 
+class WorkflowLeaseLostError(WorkflowError):
+    """Raised when a worker writes to a run that another worker has taken over."""
+
+
+class _TurnLostError(BaseException):
+    """Internal control-flow signal ending a turn whose run another worker has taken over.
+
+    A ``BaseException``, like ``asyncio.CancelledError``, so a workflow's own error handling does
+    not mistake it for a failed step or child.
+    """
+
+
 class _SuspendWorkflowError(Exception):
     """Internal control-flow signal suspending a workflow turn until a timer, signal, or child."""
 
@@ -111,6 +127,12 @@ class WorkflowRun:
     created_at: datetime = field(default_factory=karu_date.now)
     updated_at: datetime = field(default_factory=karu_date.now)
     completed_at: datetime | None = None
+    lease_token: str | None = field(default=None, repr=False)
+    leased_until: datetime | None = None
+
+    def is_abandoned(self, now: datetime) -> bool:
+        """Whether the run is still marked running although its worker stopped renewing it."""
+        return self.status == "running" and (self.leased_until is None or self.leased_until <= now)
 
 
 @dataclass(frozen=True, slots=True)

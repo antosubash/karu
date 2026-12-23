@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
 
 from karu._internal.json import decode_json, encode_json_str
@@ -18,9 +19,11 @@ from karu.workflow.store_db import (
 )
 from karu.workflow.types import (
     _UNSET,
+    DEFAULT_LEASE_SECONDS,
     TERMINAL_STATUSES,
     WorkflowError,
     WorkflowEvent,
+    WorkflowLeaseLostError,
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowStatus,
@@ -64,8 +67,26 @@ class WorkflowStore(Protocol):
         run_id: str,
         *,
         expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
-    ) -> WorkflowRun | None: ...
+    ) -> WorkflowRun | None:
+        """Atomically mark a run running under a fresh ``lease_token``, or return ``None``.
+
+        Claims a run in one of ``expected_statuses``, and a running one whose lease has expired
+        because its worker died.
+        """
+        ...
+
+    async def renew_lease(
+        self,
+        run_id: str,
+        lease_token: str,
+        *,
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
+        now: datetime | None = None,
+    ) -> bool:
+        """Extend the lease; ``False`` when ``lease_token`` no longer holds the run."""
+        ...
 
     async def record_event(
         self,
@@ -74,6 +95,7 @@ class WorkflowStore(Protocol):
         key: str,
         payload: Any,
         *,
+        lease_token: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowEvent: ...
 
@@ -88,7 +110,20 @@ class WorkflowStore(Protocol):
         now: datetime | None = None,
     ) -> None: ...
 
-    async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]: ...
+    async def consume_signal(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> tuple[bool, Any]:
+        """Take the oldest unread signal, if any.
+
+        With ``event_key``, its ``signal`` history event is recorded atomically, so a worker that
+        dies cannot take a signal without leaving a trace of it.
+        """
+        ...
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool: ...
 
@@ -111,6 +146,7 @@ class WorkflowStore(Protocol):
         status: WorkflowStatus,
         *,
         expected_statuses: Sequence[WorkflowStatus],
+        lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
@@ -185,16 +221,41 @@ class MemoryWorkflowStore:
         run_id: str,
         *,
         expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
     ) -> WorkflowRun | None:
-        return await self._apply_status_update(
-            run_id,
-            "running",
-            expected_statuses=expected_statuses,
-            wake_at=None,
-            waiting_signal=None,
-            now=now,
-        )
+        ts = self._now(now)
+        async with self._lock:
+            run = self._runs.get(run_id)
+            if run is None or not (run.status in expected_statuses or run.is_abandoned(ts)):
+                return None
+            claimed = replace(
+                run,
+                status="running",
+                wake_at=None,
+                waiting_signal=None,
+                lease_token=uuid.uuid4().hex,
+                leased_until=ts + timedelta(seconds=lease_seconds),
+                updated_at=ts,
+            )
+            self._runs[run_id] = claimed
+            return claimed
+
+    async def renew_lease(
+        self,
+        run_id: str,
+        lease_token: str,
+        *,
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
+        now: datetime | None = None,
+    ) -> bool:
+        until = self._now(now) + timedelta(seconds=lease_seconds)
+        async with self._lock:
+            run = self._runs.get(run_id)
+            if run is None or run.lease_token != lease_token:
+                return False
+            self._runs[run_id] = replace(run, leased_until=until)
+            return True
 
     async def record_event(
         self,
@@ -203,29 +264,40 @@ class MemoryWorkflowStore:
         key: str,
         payload: Any,
         *,
+        lease_token: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowEvent:
         ts = self._now(now)
         encoded = encode_json_str(payload)
-        idx_key = (run_id, kind, key)
         async with self._lock:
-            if run_id not in self._runs:
-                raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-            existing = self._event_index.get(idx_key)
-            if existing is not None:
-                return existing
-            self._seq += 1
-            event = WorkflowEvent(
-                seq=self._seq,
-                run_id=run_id,
-                kind=kind,
-                key=key,
-                payload_json=encoded,
-                created_at=ts,
-            )
-            self._event_index[idx_key] = event
-            self._events.setdefault(run_id, []).append(event)
-            return event
+            self._check_lease(run_id, lease_token)
+            return self._append_event(run_id, kind, key, encoded, ts)
+
+    def _check_lease(self, run_id: str, lease_token: str | None) -> None:
+        run = self._runs.get(run_id)
+        if run is None:
+            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+        if lease_token is not None and run.lease_token != lease_token:
+            raise WorkflowLeaseLostError(f"Another worker took over workflow run {run_id!r}.")
+
+    def _append_event(
+        self, run_id: str, kind: str, key: str, encoded: str, ts: datetime
+    ) -> WorkflowEvent:
+        existing = self._event_index.get((run_id, kind, key))
+        if existing is not None:
+            return existing
+        self._seq += 1
+        event = WorkflowEvent(
+            seq=self._seq,
+            run_id=run_id,
+            kind=kind,
+            key=key,
+            payload_json=encoded,
+            created_at=ts,
+        )
+        self._event_index[(run_id, kind, key)] = event
+        self._events.setdefault(run_id, []).append(event)
+        return event
 
     async def list_events(self, run_id: str) -> list[WorkflowEvent]:
         async with self._lock:
@@ -246,15 +318,27 @@ class MemoryWorkflowStore:
                 raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
             self._signals.setdefault((run_id, name), deque()).append(encoded)
 
-    async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]:
+    async def consume_signal(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> tuple[bool, Any]:
         async with self._lock:
+            self._check_lease(run_id, lease_token)
             q = self._signals.get((run_id, name))
             if not q:
                 return False, None
             raw = q.popleft()
             if not q:
                 self._signals.pop((run_id, name), None)
-        return True, decode_json(raw)
+            payload = decode_json(raw)
+            if event_key is not None:
+                encoded = encode_json_str({"timed_out": False, "payload": payload})
+                self._append_event(run_id, "signal", event_key, encoded, self._now())
+        return True, payload
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         async with self._lock:
@@ -266,6 +350,7 @@ class MemoryWorkflowStore:
         status: WorkflowStatus,
         *,
         expected_statuses: Sequence[WorkflowStatus] | None,
+        lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
@@ -282,6 +367,8 @@ class MemoryWorkflowStore:
             run = self._runs.get(run_id)
             if run is None or (allowed is not None and run.status not in allowed):
                 return None
+            if lease_token is not None and run.lease_token != lease_token:
+                return None
             new_completed = run.completed_at
             if completed_at is not _UNSET:
                 new_completed = completed_at
@@ -296,6 +383,10 @@ class MemoryWorkflowStore:
                 waiting_signal=run.waiting_signal if waiting_signal is _UNSET else waiting_signal,
                 updated_at=ts,
                 completed_at=new_completed,
+                # A finished or cancelled run keeps its token, so a step still in flight can save
+                # its result; one that is up for grabs again does not.
+                lease_token=None if status in ("pending", "waiting") else run.lease_token,
+                leased_until=run.leased_until if status == "running" else None,
             )
             self._runs[run_id] = updated
             return updated
@@ -306,6 +397,7 @@ class MemoryWorkflowStore:
         status: WorkflowStatus,
         *,
         expected_statuses: Sequence[WorkflowStatus],
+        lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
@@ -317,6 +409,7 @@ class MemoryWorkflowStore:
             run_id,
             status,
             expected_statuses=expected_statuses,
+            lease_token=lease_token,
             result=result,
             error=error,
             wake_at=wake_at,

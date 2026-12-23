@@ -91,8 +91,6 @@ def search_docs(query: str, *, limit: int = 10) -> list[DocSearchHit]:
                 score += 4
             elif matched_line_terms > 0:
                 score += matched_line_terms
-            elif lower_heading and all(t in lower_heading for t in terms) and not is_heading:
-                continue
 
             if score <= 0:
                 continue

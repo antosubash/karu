@@ -35,11 +35,18 @@ class SlackOAuthInstall:
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
 
-def _normalize_scopes(scopes: Sequence[str], *, label: str) -> str:
+def _normalize_scopes(
+    scopes: Sequence[str],
+    *,
+    label: str,
+    allow_empty: bool = False,
+) -> str:
     if isinstance(scopes, (str, bytes, bytearray)):
         raise TypeError(
             f"{label} must be a sequence of scope strings, not {type(scopes).__name__}."
         )
+    if allow_empty and len(scopes) == 0:
+        return ""
     cleaned = [s.strip() for s in scopes if isinstance(s, str) and s.strip()]
     if not cleaned:
         raise ValueError(f"{label} must contain at least one non-empty scope.")
@@ -74,13 +81,11 @@ def authorize_url(
         "state": st,
     }
     if user_scopes is not None:
-        if isinstance(user_scopes, (str, bytes, bytearray)):
-            raise TypeError(
-                "user_scopes must be a sequence of scope strings, "
-                f"not {type(user_scopes).__name__}."
-            )
-        if len(user_scopes) > 0:
-            params["user_scope"] = _normalize_scopes(user_scopes, label="user_scopes")
+        normalized_user_scopes = _normalize_scopes(
+            user_scopes, label="user_scopes", allow_empty=True
+        )
+        if normalized_user_scopes:
+            params["user_scope"] = normalized_user_scopes
     return f"{endpoint}?{urlencode(params)}"
 
 

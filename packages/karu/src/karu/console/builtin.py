@@ -1,4 +1,4 @@
-"""Built-in Karu console commands (help, list, info, key:generate, route:list, serve)."""
+"""Built-in console commands (help, list, info, key:generate, route:list, serve, docs:search)."""
 
 from __future__ import annotations
 

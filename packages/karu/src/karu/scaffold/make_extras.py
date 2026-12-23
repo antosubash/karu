@@ -82,28 +82,31 @@ from __future__ import annotations
 
 from typing import Any
 
-from karu.auth import Decision, allow, deny
+from karu.auth import Ability, Decision, allow, deny
+
+
+def _owns_{resource_slug}(user: Any, resource: Any) -> Decision:
+    owner_id = getattr(resource, "user_id", None)
+    user_id = getattr(user, "id", None)
+    if owner_id is not None and owner_id == user_id:
+        return allow()
+    return deny("You do not own this {resource}.")
+
+
+def _can_create_{resource_slug}(user: Any) -> Decision:
+    return allow() if user is not None else deny()
 
 
 class {name}:
-    """Fail-closed authorization checks for {resource}."""
+    """Fail-closed authorization abilities for {resource}.
 
-    def view(self, user: Any, resource: Any) -> Decision:
-        del user, resource
-        return allow()
+    Usage: ``await karu.auth.authorize({name}.update, resource)``.
+    """
 
-    def create(self, user: Any) -> Decision:
-        return allow() if user is not None else deny()
-
-    def update(self, user: Any, resource: Any) -> Decision:
-        owner_id = getattr(resource, "user_id", None)
-        user_id = getattr(user, "id", None)
-        if owner_id is not None and owner_id == user_id:
-            return allow()
-        return deny("You do not own this {resource}.")
-
-    def delete(self, user: Any, resource: Any) -> Decision:
-        return self.update(user, resource)
+    view = Ability(_owns_{resource_slug}, name="{resource_slug}.view")
+    create = Ability(_can_create_{resource_slug}, name="{resource_slug}.create")
+    update = Ability(_owns_{resource_slug}, name="{resource_slug}.update")
+    delete = Ability(_owns_{resource_slug}, name="{resource_slug}.delete")
 '''
 
 
@@ -163,5 +166,6 @@ class MakePolicyCommand(SimpleMake):
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c
-        resource = snake.removesuffix("_policy").replace("_", " ") or snake
-        return _POLICY_STUB.format(name=name, resource=resource)
+        resource_slug = snake.removesuffix("_policy") or snake
+        resource = resource_slug.replace("_", " ")
+        return _POLICY_STUB.format(name=name, resource=resource, resource_slug=resource_slug)

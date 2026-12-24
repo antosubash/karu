@@ -8,8 +8,8 @@ from karu._internal.errors import KaruError
 from karu._internal.fs import resolve_app_root
 from karu.console._args import positional_args
 from karu.console.command import ConsoleContext
-from karu.i18n._check import check_app, collect, update_file
-from karu.i18n.catalog import Translations, find_locales, normalize_locale
+from karu.i18n._check import check_app, collect, package_texts, update_file
+from karu.i18n.catalog import MESSAGES_DOMAIN, Translations, find_locales, normalize_locale
 
 __all__ = ["I18nCheckCommand", "I18nExtractCommand"]
 
@@ -47,9 +47,11 @@ class I18nExtractCommand:
                 c.error("Name a language to add, such as: i18n:extract es")
                 return 1
             domains, problems = collect(resolve_app_root(c.app), c.app.views)
+            overrides = package_texts(c.app.translations)
             for locale in locales:
                 for domain, messages in domains.items():
-                    result = update_file(root, locale, domain, messages)
+                    keep = overrides if domain == MESSAGES_DOMAIN else ()
+                    result = update_file(root, locale, domain, messages, keep=keep)
                     if result is not None:
                         c.info(
                             f"{result.path}: {result.total} messages, {result.added} new, "

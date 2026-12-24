@@ -10,7 +10,7 @@ Install the extra, which adds [Babel](https://babel.pocoo.org) to read and write
 uv add "karu[i18n]"
 ```
 
-Point `Options` at a folder, and add `SetLocale()` after the session and authentication middleware. `karu new` and `karu new --ssr` do both for you.
+Point `Options` at a folder, and add `SetLocale()` after the session and authentication middleware, and before the others so that their errors are translated too. `karu new` and `karu new --ssr` do both for you.
 
 ```python
 from karu import Options
@@ -20,7 +20,7 @@ from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
 
 def register(router: Router, cfg) -> None:
-    stack = (EncryptCookies(), StartSession(), ValidateCSRFToken(), SetLocale())
+    stack = (EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())
     router.middleware(*stack).group(pages)
 
 
@@ -43,7 +43,7 @@ locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Kar
 
 Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
 
-`APP_LOCALE` (`"en"`) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add an empty `locales/en/LC_MESSAGES/` folder.
+`APP_LOCALE` (`"en"`) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add a `locales/en/LC_MESSAGES/` folder with only a `.gitkeep` file, because Git doesn't store empty folders.
 
 ## Translating text
 
@@ -97,7 +97,7 @@ async def update(r: Request) -> Response:
 
 `inertia.location()` reloads the whole page, so `<html lang>` changes too. If your users have a `preferred_locale`, save the choice there as well, because it comes first.
 
-URLs that match no route skip the web middleware. To translate your 404 page, also add `SetLocale()` to the global stack; it then uses the browser's language there.
+URLs that match no route skip the web middleware. The fallback handler in new apps therefore runs `SetLocale()` itself, which uses the browser's language there.
 
 `current_locale()` returns the current language, and `set_locale("es")` changes it for the rest of the request, job or command. `use_locale("es")` changes it inside a `with` block only, without affecting other tasks of the same request. It ignores `None` and languages the app doesn't have, so you can pass a saved preference as it is.
 
@@ -147,7 +147,7 @@ Use the browser's `Intl` for dates, numbers and currencies. Everything in `front
 
 ## Packages
 
-A `Package` can bring its own translations with `registrar.translations(path)`, where `path` is a folder like `locales/` that holds `messages.po` files. The app's own translations win, and a package never adds a language to the app.
+A `Package` can bring its own translations with `registrar.translations(path)`, where `path` is a folder like `locales/` that holds `messages.po` files. The app's own translations win: add an entry with the same text to your `messages.po` to override one. A package never adds a language to the app.
 
 ## Testing
 

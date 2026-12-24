@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 
 from app.bootstrap import STARTER_ROOT, create_options
-from karu import App, Options
+from karu import App, Options, Registrar
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient, assert_translations_complete
@@ -168,3 +169,76 @@ def test_the_starter_and_new_apps_share_the_same_hook() -> None:
     template = STARTER_ROOT.parent / "packages/karu/src/karu/_starter_template"
     hook = Path("resources/js/hooks/useI18n.ts")
     assert (template / hook).read_text() == (STARTER_ROOT / hook).read_text()
+
+
+def _write(path: Path, *pairs: tuple[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n\n'
+    body = "".join(f'msgid "{msgid}"\nmsgstr "{msgstr}"\n\n' for msgid, msgstr in pairs)
+    path.write_text(header + body, encoding="utf-8")
+
+
+async def test_a_regional_language_only_needs_what_differs(root: Path) -> None:
+    await _run(root, "i18n:extract", "es")
+    _translate_all(root)
+    _write(root / "locales/es_MX/LC_MESSAGES/messages.po", ("Paid", "Liquidado"))
+    code, output = await _run(root, "i18n:check")
+    assert code == 0, output
+    assert _app(root).translations.catalog("es-MX").gettext("Paid") == "Liquidado"
+
+
+async def test_english_needs_no_translation(root: Path) -> None:
+    folder = root / "locales" / "en" / "LC_MESSAGES"
+    folder.mkdir(parents=True)
+    assert (await _run(root, "i18n:check"))[0] == 0
+    await _run(root, "i18n:extract", "en")
+    code, output = await _run(root, "i18n:check")
+    assert code == 0, output
+
+
+async def test_a_translation_waiting_for_review_never_returns_as_finished(root: Path) -> None:
+    await _run(root, "i18n:extract", "es")
+    path = _file(root)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace('msgid "Paid"\nmsgstr ""', '#, fuzzy\nmsgid "Paid"\nmsgstr "WRONG"'),
+        encoding="utf-8",
+    )
+    handler = root / "app" / "handlers.py"
+    handler.write_text("")
+    await _run(root, "i18n:extract")
+    handler.write_text(HANDLER)
+    await _run(root, "i18n:extract")
+    assert _app(root).translations.catalog("es").gettext("Paid") == "Paid"
+
+
+async def test_extract_keeps_overrides_of_package_translations(root: Path, tmp_path: Path) -> None:
+    package = tmp_path / "storage" / "package"
+    _write(package / "es/LC_MESSAGES/messages.po", ("Invoice", "Factura"))
+
+    class Billing:
+        name = "billing"
+
+        def register(self, r: Registrar) -> None:
+            r.translations(package)
+
+    _write(_file(root), ("Invoice", "Recibo"), ("Gone", "Ido"))
+    options = dataclasses.replace(_app(root).options, packages=[Billing()])
+    async with TestClient(options) as client:
+        assert (await client.command().run("i18n:extract")).exit_code == 0
+    app = App(options)
+    assert app.translations.catalog("es").gettext("Invoice") == "Recibo"
+    assert '#~ msgid "Gone"' in _file(root).read_text(encoding="utf-8")
+
+
+async def test_scan_reports_unreadable_files_and_skips_only_top_level_output(root: Path) -> None:
+    (root / "app" / ".#handlers.py").symlink_to(root / "nowhere")
+    for folder in ("public", "app/public"):
+        (root / folder).mkdir()
+        (root / folder / "page.py").write_text(f'def f():\n    return _("In {folder}")\n')
+    code, output = await _run(root, "i18n:extract", "es")
+    assert code == 0, output
+    assert "app/.#handlers.py" in output
+    messages = _file(root).read_text(encoding="utf-8")
+    assert "In app/public" in messages
+    assert '"In public"' not in messages

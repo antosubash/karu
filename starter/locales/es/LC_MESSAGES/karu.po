@@ -486,6 +486,9 @@ msgstr "Tu código para restablecer la contraseña es: {token}"
 msgid "Your response was sent. If this was already decided, the first answer counts."
 msgstr "Tu respuesta se ha enviado. Si ya había una decisión, cuenta la primera respuesta."
 
+msgid "more"
+msgstr "más"
+
 #, python-brace-format
 msgid "{field_type} should have at least {min_length} item after validation, not {actual_length}"
 msgid_plural "{field_type} should have at least {min_length} items after validation, not {actual_length}"

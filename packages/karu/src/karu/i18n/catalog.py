@@ -32,6 +32,7 @@ __all__ = [
     "catalog_path",
     "find_locales",
     "normalize_locale",
+    "parents",
 ]
 
 MESSAGES_DOMAIN: Final = "messages"
@@ -58,7 +59,7 @@ def normalize_locale(raw: str) -> str:
     return "-".join(parts)
 
 
-def _parents(locale: str) -> list[str]:
+def parents(locale: str) -> list[str]:
     """Return ``locale`` and its less specific forms: ``zh-Hant-TW``, ``zh-Hant``, ``zh``."""
     parts = locale.split("-")
     return ["-".join(parts[:end]) for end in range(len(parts), 0, -1)]
@@ -113,7 +114,7 @@ class Translations:
     ) -> None:
         self.path = path
         self.default = normalize_locale(default)
-        self._package_paths = tuple(package_paths)
+        self.package_paths = tuple(package_paths)
         self._auto_reload = auto_reload
         self._loaded = self._load()
 
@@ -128,7 +129,7 @@ class Translations:
         return self._loaded.locales
 
     def _files(self) -> list[Path]:
-        roots = [r for r in (self.path, *self._package_paths) if r is not None]
+        roots = [r for r in (self.path, *self.package_paths) if r is not None]
         return sorted(p for root in roots for p in root.glob("*/LC_MESSAGES/*.po"))
 
     def _signature(self) -> tuple[tuple[str, int, int], ...]:
@@ -138,7 +139,7 @@ class Translations:
     def _load(self) -> _Loaded:
         signature = self._signature()
         own = find_locales(self.path) if self.path is not None else {}
-        packages = [find_locales(root) for root in self._package_paths]
+        packages = [find_locales(root) for root in self.package_paths]
         others = sorted(set(own) - {self.default})
         loaded = _Loaded(locales=(self.default, *others), signature=signature)
         problems: list[str] = []
@@ -158,7 +159,7 @@ class Translations:
                 if path.stem not in _DOMAINS:
                     problems.append(f"{path}: unknown file; expected one of {', '.join(_DOMAINS)}")
         for locale in loaded.locales:
-            names = _parents(locale)
+            names = parents(locale)
             for domain in (MESSAGES_DOMAIN, FRAMEWORK_DOMAIN):
                 sources = [own, *packages] if domain == MESSAGES_DOMAIN else [own]
                 paths = [
@@ -202,7 +203,7 @@ class Translations:
             wanted = normalize_locale(locale)
         except ValueError:
             return None
-        for candidate in _parents(wanted):
+        for candidate in parents(wanted):
             if candidate in self.locales:
                 return candidate
         if "-" not in wanted:

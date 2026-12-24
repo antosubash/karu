@@ -24,12 +24,12 @@ _FUNCTIONS: Final[dict[str, int]] = {
     "pgettext": 2,
     "npgettext": 3,
 }
-_SKIPPED_DIRS: Final = frozenset(
-    {"__pycache__", "build", "dist", "locales", "node_modules", "public", "storage", "tests"}
-)
+_SKIPPED_ANYWHERE: Final = frozenset({"__pycache__", "node_modules"})
+# Only at the top of the app: inside it, these are ordinary names.
+_SKIPPED_AT_ROOT: Final = frozenset({"build", "dist", "locales", "public", "storage", "tests"})
 _SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte")
 _SCRIPT_CALL_RE: Final = re.compile(
-    r"(?<![\w$.])(_|gettext_noop|gettext|ngettext|pgettext|npgettext)\s*\("
+    r"(?<![\w$])(_|gettext_noop|gettext|ngettext|pgettext|npgettext)\s*\("
 )
 _SCRIPT_STRING_RE: Final = re.compile(
     r"""\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)\s*([,)])""",
@@ -133,7 +133,7 @@ def _module_level_calls(tree: ast.AST) -> set[int]:
 def _scan_python(path: Path, where: str, out: Extraction) -> None:
     try:
         tree = ast.parse(path.read_bytes())
-    except (SyntaxError, ValueError) as exc:
+    except (OSError, SyntaxError, ValueError) as exc:
         out.problems.append(f"{where}: {exc}")
         return
     too_early = _module_level_calls(tree)
@@ -149,7 +149,7 @@ def _scan_python(path: Path, where: str, out: Extraction) -> None:
 def _scan_template(env: jinja2.Environment, path: Path, where: str, out: Extraction) -> None:
     try:
         tree = env.parse(path.read_text(encoding="utf-8"))
-    except (jinja2.TemplateSyntaxError, UnicodeDecodeError) as exc:
+    except (OSError, jinja2.TemplateSyntaxError, UnicodeDecodeError) as exc:
         out.problems.append(f"{where}: {exc}")
         return
     for line, name, raw in extract_from_ast(tree, tuple(_FUNCTIONS)):
@@ -197,7 +197,7 @@ def scan_script(source: str) -> Iterator[Call]:
 def _scan_script_file(path: Path, where: str, out: Extraction) -> None:
     try:
         source = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         out.problems.append(f"{where}: {exc}")
         return
     for line, name, strings in scan_script(source):
@@ -209,10 +209,13 @@ def _scan_script_file(path: Path, where: str, out: Extraction) -> None:
 
 def _walk(root: Path) -> Iterable[Path]:
     for folder, subfolders, files in os.walk(root):
+        skipped = _SKIPPED_ANYWHERE
+        if Path(folder) == root:
+            skipped |= _SKIPPED_AT_ROOT
         subfolders[:] = sorted(
             d
             for d in subfolders
-            if d not in _SKIPPED_DIRS
+            if d not in skipped
             and not d.startswith(".")
             and not (Path(folder) / d / "pyvenv.cfg").exists()
         )

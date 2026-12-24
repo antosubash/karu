@@ -18,8 +18,8 @@ def register(router: Router, cfg: Config) -> None:
         EncryptCookies(),
         StartSession(),
         InertiaMiddleware(render_errors=True),
-        ValidateCSRFToken(),
         SetLocale(),
+        ValidateCSRFToken(),
     )
     router.middleware(*web_mw).group(_inertia_routes)
     router.fallback(welcome.not_found)

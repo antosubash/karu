@@ -12,6 +12,7 @@ from typing import Annotated, Any
 import pytest
 from pydantic import BaseModel, Field
 
+from app.bootstrap import STARTER_ROOT, create_options
 from karu import App, Options, Registrar, Routes, inertia, notification
 from karu.config import Config, read_testing_env
 from karu.crypt import generate_key
@@ -36,7 +37,7 @@ from karu.queue import MemoryDriver, Worker, job
 from karu.routing import Router
 from karu.session import StartSession
 from karu.testing import TestClient
-from karu.validation import Contains, FieldRule
+from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
 from karu.web import NotFoundError, Request, Response, json, stream
 
@@ -400,3 +401,45 @@ async def test_a_package_brings_translations_the_app_can_override(
     async with App(opts) as app, app.scope():
         set_locale("es")
         assert [gettext("Invoice"), gettext("Hi")] == ["Factura", "Hola"]
+
+
+async def test_a_count_pydantic_leaves_out_is_not_shown_as_none(options: Options) -> None:
+    path = Path(str(options.locales_path)) / "es" / "LC_MESSAGES" / "karu.po"
+    text = (
+        "{field_type} should have at most {max_length} item%s after validation, not {actual_length}"
+    )
+    path.write_text(
+        HEADER
+        + pair("more", "más")
+        + f'msgid "{text % ""}"\nmsgid_plural "{text % "s"}"\n'
+        + 'msgstr[0] "Máximo {max_length}, no {actual_length}"\n'
+        + 'msgstr[1] "Máximo {max_length}, no {actual_length}"\n',
+        encoding="utf-8",
+    )
+
+    class Tagged(BaseModel):
+        tags: Annotated[set[str], Field(max_length=2)]
+
+    async with App(options) as app, app.scope():
+        set_locale("es")
+        with pytest.raises(ValidationError) as caught:
+            await validate(Tagged, {"tags": ["a", "b", "c"]})
+    assert caught.value.errors == {"tags": ["Máximo 2, no más"]}
+
+
+async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path) -> None:
+    env = read_testing_env(
+        {
+            "APP_KEY": generate_key(),
+            "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'starter.db'}",
+            "SESSION_SECURE_COOKIE": "false",
+        },
+        root=STARTER_ROOT,
+    )
+    async with TestClient(create_options(env)) as client:
+        missing = await client.get("/nope", headers=ES)
+        assert missing.inertia_page()["props"]["message"] == "Página no encontrada."
+        await client.get("/", headers=ES)
+        expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
+        assert expired.status_code == 419
+        assert expired.inertia_page()["props"]["message"] == "El token CSRF no coincide."

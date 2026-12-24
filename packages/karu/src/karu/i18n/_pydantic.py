@@ -57,6 +57,8 @@ def translate_pydantic(error_type: str, context: Mapping[str, Any] | None, messa
         return message  # A custom error type: its text belongs to the app.
     if known.message() != message:
         return tr(message)  # Worded for JSON input, or by a custom error reusing this type.
+    if "actual_length" in values and values["actual_length"] is None:
+        values["actual_length"] = tr("more")  # Pydantic stopped counting: "..., not more".
     template = known.message_template
     parts = _plural_parts(template)
     if parts is None:

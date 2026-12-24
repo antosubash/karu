@@ -199,7 +199,7 @@ def test_script_scanner_reads_quotes_escapes_and_line_breaks() -> None:
     _("Don't"); _('It\'s \u00e9'); _(
       `Plain`,
     ); ngettext("{n} a", "{n} b", count); pgettext("menu", "Open", { x });
-    _(variable); _(`Hi ${name}`); my_("no"); obj._("no"); ngettext("one", other, 2);
+    _(variable); _(`Hi ${name}`); my_("no"); i18n._("Save"); ngettext("one", other, 2);
     """
     calls = [(name, strings) for _, name, strings in scan_script(source)]
     assert calls == [
@@ -209,6 +209,7 @@ def test_script_scanner_reads_quotes_escapes_and_line_breaks() -> None:
         ("ngettext", ("{n} a", "{n} b")),
         ("pgettext", ("menu", "Open")),
         ("_", None),
+        ("_", ("Save",)),
         ("ngettext", None),
     ]
 

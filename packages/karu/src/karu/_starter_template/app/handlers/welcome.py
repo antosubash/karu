@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from karu import __version__, config, inertia
+from karu.i18n import SetLocale
 from karu.vite import build_asset_handler
 from karu.web import Request, Response
 from karu.web import json as json_response
@@ -29,6 +30,11 @@ async def index(r: Request) -> Response:
 
 async def not_found(r: Request) -> Response:
     """JSON 404 for API/JSON requests, the Inertia Error page for browser routes."""
+    # No route matched, so the web middleware didn't run: choose the language here.
+    return await SetLocale().handle(r, _render_not_found)
+
+
+async def _render_not_found(r: Request) -> Response:
     is_inertia = r.headers.get("x-inertia", "").lower() == "true"
     accept = r.headers.get("accept", "").lower()
     if r.path.startswith("/api/") or (not is_inertia and "application/json" in accept):

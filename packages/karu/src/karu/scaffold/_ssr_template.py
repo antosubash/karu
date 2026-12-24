@@ -84,7 +84,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
         "    stacks.web.append("
-        "EncryptCookies(), StartSession(), ValidateCSRFToken(), SetLocale())\n\n\n"
+        "EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())\n\n\n"
         "def _configure_views(engine: ViewEngine) -> None:\n"
         "    del engine\n\n\n"
         "def register(registrar: Registrar) -> None:\n"

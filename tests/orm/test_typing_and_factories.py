@@ -16,6 +16,7 @@ from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import DB, JSON, open_db
 from karu.factory import Factory
+from karu.factory._faker import make_fake
 from karu.head.head import Head
 from karu.testing import TestClient
 from karu.testing.services import require_postgres
@@ -168,3 +169,12 @@ def test_head_global_usable_without_context(tmp_path: Path) -> None:
     assert engine.render("p", {}).startswith("[")  # no 500: the global acts as a default Head
     assert isinstance(engine.render("q", {}), str)  # head() still returns a fresh Head
     assert "Mine" in engine.render("p", {"head": Head().title("Mine")})  # context wins
+
+
+def test_unseeded_fakers_have_their_own_random_state() -> None:
+    first, second = make_fake(None), make_fake(None)
+    assert first.random is not second.random
+    before = second.random.getstate()
+    first.random_int(0, 1_000_000)
+    assert second.random.getstate() == before
+    assert make_fake(7).random_int(0, 1_000_000) == make_fake(7).random_int(0, 1_000_000)

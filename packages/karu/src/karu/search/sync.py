@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from karu._internal.models import is_mapped
 from karu._internal.scope import after_commit, require_app
 from karu.event.dispatcher import ListenerRegistration
 from karu.search._models import (
@@ -91,7 +90,7 @@ def wire_searchable_models(app: Any) -> None:
                 exc, phase="search.sync", model=type(record).__qualname__
             )
 
-    async def _sync(record: Any, model_cls: type[Any], *, deleted: bool) -> None:
+    async def _sync(record: Any, model_cls: type[Any]) -> None:
         index_name = resolve_index_name(model_cls)
         doc_id = str(model_cls.search_key(record)).strip()
         queue = app.config.search.queue.strip()
@@ -101,15 +100,8 @@ def wire_searchable_models(app: Any) -> None:
         job = SearchSyncJob(index_name, doc_id, record_key(record))
         if queue and db is app.db:
             write = partial(app.queue.dispatch, job, queue=queue)
-        elif is_mapped(model_cls) or (db is app.db and type(record) is not model_cls):
-            # Reads the row as the registered class, like search:import, and with the relations
-            # that a SQLAlchemy model always loads.
+        else:  # reads the row as the registered class, like search:import
             write = partial(job.run, app, db)
-        elif deleted:
-            write = partial(app.search.engine.delete, index_name, [doc_id])
-        else:  # built now, before anything else changes the record
-            document = extract_document(record, model_cls=model_cls)
-            write = partial(app.search.engine.upsert, index_name, [document])
         pending = after_commit(lambda: _reported(record, write))
         if inspect.isawaitable(pending):
             await pending
@@ -118,9 +110,8 @@ def wire_searchable_models(app: Any) -> None:
         record = event.model
         if is_syncing_disabled() or not isinstance(record, Searchable):
             return
-        deleted = isinstance(event, Deleted)
         for model_cls in registered_classes(app, record):
-            await _reported(record, partial(_sync, record, model_cls, deleted=deleted))
+            await _reported(record, partial(_sync, record, model_cls))
 
     # after_commit=False runs the listeners at once, while without_syncing_to_search() still
     # applies. The engine write itself waits for the commit.

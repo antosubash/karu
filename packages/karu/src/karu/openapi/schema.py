@@ -68,11 +68,10 @@ class _KaruJsonSchemaGenerator(GenerateJsonSchema):
         out = super().dataclass_schema(schema)
         if self.mode == "serialization":  # Karu's encoder leaves these out of a model
             hidden = getattr(schema["cls"], "_karu_hidden_fields", frozenset())
-            unloaded = getattr(schema["cls"], "_karu_relation_fields", frozenset())
             for name in hidden:
                 out.get("properties", {}).pop(name, None)
             if required := out.pop("required", None):
-                required = [name for name in required if name not in hidden | unloaded]
+                required = [name for name in required if name not in hidden]
                 if required:
                     out["required"] = required
         return out

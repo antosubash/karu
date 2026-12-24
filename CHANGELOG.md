@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- `karu.model`, `Options(morphs=...)`, `registrar.morphs()`, `App.morphs` and the `contract_model_*` contract tests. There is no replacement for relations to several kinds of model.
+- `karu.model`, `Options(morphs=...)`, `registrar.morphs()`, `App.morphs` and the `contract_model_*` contract tests. There is no replacement for relations to several kinds of model. `Factory.create()` no longer saves a class that SQLAlchemy does not map.
 
 ## [0.2.0] - 2026-12-24
 

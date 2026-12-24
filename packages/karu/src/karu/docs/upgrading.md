@@ -27,10 +27,10 @@ Version 0.2.0 removes the `model` package of 0.1.0. Models are now SQLAlchemy cl
 | `await model.restore(post)` | `post.deleted_at = None` |
 | `await model.save(post)` | `session.add(post)` |
 | `await model.fresh(post)`, `model.refresh(post)` | `await session.refresh(post)` after `session.add(post)` |
-| `await model.upsert(...)`, `insert_many(...)` | `session.execute()` with SQLAlchemy's `insert()` for your database, or `db.table(...).upsert()` |
-| `first_or_create`, `update_or_create` | a `select()`, then `session.add(...)` if nothing was found |
+| `await model.upsert(...)`, `insert_many(...)` | `session.execute()` with SQLAlchemy's `insert(Post)` for your database. Not `db.table(...)`, which skips encryption and the model's defaults |
+| `first_or_create`, `update_or_create` | a `select()`, then `session.add(...)` if nothing was found. See below |
 | `model.key(post)` | `post.id` |
-| `model.is_same(a, b)` | `a.id == b.id` |
+| `model.is_same(a, b)` | `type(a) is type(b) and a.id is not None and a.id == b.id` |
 | `await model.load(post, "author")` | `await session.refresh(post, ["author"])`, or `selectinload` in the query |
 | `attach`, `detach`, `sync`, `toggle` | change the relationship's list |
 | `.with_count("comments")`, `.has("comments")` | `select(func.count())`, or `Post.comments.any()` |
@@ -60,3 +60,7 @@ Things that behave differently:
 - A job or queued event can't hold a model. Pass its `id`.
 - A Pydantic model with a field such as `post: Post` accepts a `Post` object, but doesn't build one from a dictionary.
 - Two objects for the same row are equal only inside one session. Compare their `id` instead.
+- Two requests can both find no row and both add one. The old helpers handled that. Now add inside `async with session.begin_nested():` with a unique index on the column, catch `sqlalchemy.exc.IntegrityError`, and `select()` again.
+- `is_same` also told databases apart. Compare rows of one database only.
+- A bulk `delete(Post)` statement raises for a model with `SoftDeletes`. Delete the objects one by one, or use `update(Post).values(deleted_at=karu.dates.now())`.
+- There is no replacement method for `HasOneThrough`, `HasManyThrough` and `HasOneOfMany` relations, or for `replicate`, `chunk`, `sole` and `increment`. Write them as SQLAlchemy queries and `update()` statements.

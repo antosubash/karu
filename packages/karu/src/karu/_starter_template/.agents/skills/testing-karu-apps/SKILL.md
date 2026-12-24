@@ -78,7 +78,7 @@ Verify parity across SQLite, PostgreSQL, Redis, storage, mail, queue, auth, and 
 
 - DB: `contract_crud_and_query_builder`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`
 - Schema & migrations: `contract_schema_and_migrations`, `contract_postgres_concurrent_index`
-- Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`
+- Models: `contract_orm_models`
 - Cache, session & rate: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_atomic_window_counter`
 - Queue & batches: `contract_queue_driver`, `contract_batch_repository`
 - Storage, mail, notification, hash, auth, features, search, workflows & AI: `contract_disk_operations`, `contract_mail_transport`, `contract_notification_channel`, `contract_hasher`, `contract_users_provider`, `contract_feature_store`, `contract_search_engine`, `contract_workflow_store`, `contract_conversation_store`

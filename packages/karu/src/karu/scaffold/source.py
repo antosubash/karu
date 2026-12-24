@@ -21,7 +21,7 @@ KARU_SOURCE_HELP = (
 )
 
 # The user in ``ssh://git@host/path`` is part of the URL; an ``@`` after the host starts the rev.
-_GIT_URL_RE = re.compile(r"(\w+://[^/]+/[^@]+)(?:@(.*))?")
+_GIT_URL_RE = re.compile(r"(\w+://[^/]*/[^@]+)(?:@(.*))?")
 
 type KaruSource = dict[str, str | bool]
 

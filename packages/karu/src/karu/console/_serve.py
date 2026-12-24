@@ -63,7 +63,7 @@ def _point_to_the_log() -> None:
 
 
 @contextlib.contextmanager
-def _redacted_last_resort() -> Generator[None]:
+def _redacted_last_resort(app: Any) -> Generator[None]:
     """Redact the startup errors that ``logging`` prints when nothing configured it.
 
     That is the case for an app with its own ``Options.logger``.
@@ -74,7 +74,8 @@ def _redacted_last_resort() -> Generator[None]:
         return
     handler = logging.StreamHandler()
     handler.setLevel(logging.WARNING)
-    handler.setFormatter(RedactingFormatter())
+    options = getattr(app, "options", None)
+    handler.setFormatter(RedactingFormatter(getattr(options, "log_secret_keys", ())))
     log.addHandler(handler)
     try:
         yield
@@ -102,7 +103,7 @@ class GracefulServer(uvicorn.Server):
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         try:
-            with _redacted_last_resort():
+            with _redacted_last_resort(self.config.app):
                 await super().startup(sockets=sockets)
         finally:
             if not self.started:

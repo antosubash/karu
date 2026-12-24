@@ -8,6 +8,7 @@ import enum
 import io
 import logging
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -101,6 +102,22 @@ async def test_cancelled_startup_runs_the_shutdown_hooks() -> None:
         await task
     assert calls == ["start", "stop"]
     assert app._started is False
+
+
+async def test_failed_startup_cleans_up_in_the_task_that_started() -> None:
+    tasks: list[Any] = []
+
+    def fail() -> None:
+        tasks.append(asyncio.current_task())
+        raise RuntimeError("boom")
+
+    def register(r: Registrar) -> None:
+        r.on_startup(fail)
+        r.on_shutdown(lambda: tasks.append(asyncio.current_task()))
+
+    with pytest.raises(StartupError, match="boom"):
+        await App(Options(env=read_testing_env(), register=register))._startup()
+    assert tasks == [asyncio.current_task()] * 2
 
 
 async def test_given_http_client_survives_a_restart() -> None:
@@ -230,9 +247,44 @@ def test_objects_are_redacted_too() -> None:
     assert "a@b.c" in shown
 
 
+def test_objects_that_mask_their_own_data_keep_doing_so() -> None:
+    @dataclasses.dataclass
+    class Card:
+        number: str
+
+        def __repr__(self) -> str:
+            return "Card(****)"
+
+    class Payment(pydantic.BaseModel):
+        number: str
+
+        def __repr__(self) -> str:
+            return "Payment(****)"
+
+    assert scrub_value([Card("4111"), Payment(number="4111")]) == ["Card(****)", "Payment(****)"]
+
+
+def test_objects_that_point_back_are_written_once() -> None:
+    @dataclasses.dataclass
+    class Node:
+        children: list[Any]
+        up: Any = None
+
+    root = Node([])
+    root.children = [Node([], up=root) for _ in range(100)]
+    assert scrub_value(root) == {"children": [{"children": [], "up": "..."}] * 100, "up": None}
+
+
+@pytest.mark.parametrize("text", ["postgres://a:" * 5000, "b" * 60_000, "a://b:" * 10_000])
+def test_long_text_is_redacted_in_linear_time(text: str) -> None:
+    started = time.perf_counter()
+    scrub_value(text)
+    assert time.perf_counter() - started < 1
+
+
 def test_database_password_with_url_characters_is_redacted() -> None:
-    shown = str(scrub_value("failed: postgresql://app:hun/ter?2#x@db/app"))
-    assert "ter" not in shown
+    shown = str(scrub_value("failed: postgresql://app:hun/t@er?2#x@db/app"))
+    assert "er?2" not in shown
     assert "@db/app" in shown
 
 
@@ -280,10 +332,12 @@ def test_a_failing_log_processor_does_not_print_secrets(
 
     env = read_testing_env({"LOG_CHANNEL": "stderr"})
     handler = StdlibLogHandler()
-    handler.apps.append(App(Options(env=env, log_extra_processors=(broken,))))
+    handler.apps.append(
+        App(Options(env=env, log_extra_processors=(broken,), log_secret_keys=("ssn",)))
+    )
     handler.handle(
         logging.LogRecord(
-            "lib", logging.ERROR, "", 0, "to %s", ("redis://user:hunter2@cache",), None
+            "lib", logging.ERROR, "", 0, "%s %s", ("redis://u:hunter2@c", {"ssn": "hunter2"}), None
         )
     )
     err = capsys.readouterr().err
@@ -384,6 +438,11 @@ def test_git_source_with_a_user_in_the_url() -> None:
     assert (source["git"], source["rev"]) == ("ssh://git@github.com/acme/karu.git", "v1")
     assert resolve_karu_source("git+https://github.com/acme/karu") == {
         "git": "https://github.com/acme/karu",
+        "subdirectory": "packages/karu",
+    }
+    assert resolve_karu_source("git+file:///srv/karu@v1") == {
+        "git": "file:///srv/karu",
+        "rev": "v1",
         "subdirectory": "packages/karu",
     }
     with pytest.raises(ValueError, match="Invalid --karu-source git URL"):

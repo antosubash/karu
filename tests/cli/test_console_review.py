@@ -48,16 +48,20 @@ def test_output_keeps_text_that_looks_like_an_emoji() -> None:
     assert out.getvalue() == "cache:key:100:x\nqueue :bug: done\n"
 
 
-async def test_info_does_not_show_a_password_in_the_database_query() -> None:
-    url = "postgresql://db/app?user=app&password=hunter2"
+@pytest.mark.parametrize(
+    "url",
+    ["postgresql://db/app?user=app&password=hunter2", "postgresql://u:hunter1@x hunter2@db/app"],
+)
+async def test_info_does_not_show_the_database_password(url: str) -> None:
     out = io.StringIO()
     cli = Console(
         app=App(Options(env=read_testing_env({"DB_URL": url}))),
         console=RichConsole(file=out, force_terminal=False, width=200),
     )
     assert await cli.arun(["info"]) == 0
-    assert "postgresql://db/app" in out.getvalue()
-    assert "hunter2" not in out.getvalue()
+    assert "db/app" in out.getvalue()
+    assert "hunter" not in out.getvalue()
+    assert "@x" not in out.getvalue()
 
 
 async def test_isolated_needs_a_cache_that_processes_share() -> None:
@@ -98,6 +102,10 @@ async def test_key_generate_asks_before_replacing_a_production_key(tmp_path: Pat
     ctx, _ = _context(args=args, force=True)
     assert await KeyGenerateCommand().handle(ctx) == 0
     assert "old" not in env_file.read_text()
+
+    env_file.write_text("APP_ENV=local\nAPP_KEY=base64:old\n")
+    ctx, _ = _context(args=args, input_fn=lambda _prompt: pytest.fail("asked"))
+    assert await KeyGenerateCommand().handle(ctx) == 0
 
     env_file.write_text("APP_KEY=\n")  # nothing to lose
     ctx, _ = _context(args=args, input_fn=lambda _prompt: pytest.fail("asked"))
@@ -144,6 +152,14 @@ async def test_headers_that_differ_in_case_are_sent_once() -> None:
         async with client.with_header("AUTHORIZATION", "Bearer newer") as newer:
             await newer.get("https://api.test/")
     assert seen == [["Bearer new"], ["Bearer newer"]]
+
+
+async def test_header_values_reach_the_transport_unchanged() -> None:
+    with HttpFake() as fake:
+        await httpclient.get("https://api.test/", headers={"X-A": b"abc"})
+        with pytest.raises(TypeError):
+            await httpclient.get("https://api.test/", headers={"X-A": None})
+    assert fake._recorded[0][0].headers["x-a"] == "abc"
 
 
 async def test_facade_json_calls_take_a_payload_like_the_client() -> None:

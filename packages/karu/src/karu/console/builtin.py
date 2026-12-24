@@ -16,7 +16,7 @@ from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
-from karu.log.scrubber import scrub_value
+from karu.log.scrubber import REDACTED, scrub_value
 
 __all__ = [
     "DocsSearchCommand",
@@ -31,6 +31,7 @@ __all__ = [
     "write_env_key",
 ]
 
+_DB_PASSWORD_RE = re.compile(r"(://[^:@/]*):.*@")
 _APP_KEY_LINE_RE = re.compile(r"^APP_KEY=.*$", re.MULTILINE)
 
 
@@ -101,6 +102,11 @@ def _probe_paths(app: object) -> tuple[str | None, str | None]:
     return routes_opts.health, routes_opts.ready
 
 
+def _shown_db_url(url: str) -> str:
+    """The URL without its password, even one with characters that should be escaped."""
+    return str(scrub_value(_DB_PASSWORD_RE.sub(rf"\1:{REDACTED}@", url)))
+
+
 class InfoCommand:
     """Display framework and application summary metadata."""
 
@@ -124,7 +130,7 @@ class InfoCommand:
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
             ("Env File", str(dotenv) if dotenv is not None else "(none loaded)"),
-            ("Database", str(scrub_value(cfg.database.url.get_secret_value()))),
+            ("Database", _shown_db_url(cfg.database.url.get_secret_value())),
             ("Cache", str(cfg.cache.driver)),
             ("Queue", str(cfg.queue.driver)),
             ("Session", str(cfg.session.driver)),
@@ -148,7 +154,10 @@ class KeyGenerateCommand:
             return 0
         env_file_arg = flag_value(c.args, "--env-file") or c.options.get("env_file")
         env_path = Path(str(env_file_arg)) if env_file_arg else resolve_app_root(c.app) / ".env"
-        if env_path.is_file() and dotenv_values(env_path).get("APP_KEY"):
+        current = dotenv_values(env_path) if env_path.is_file() else {}
+        if c.app is None:  # `karu key:generate`: the console doesn't know the environment
+            c.env_name = os.environ.get("APP_ENV") or current.get("APP_ENV") or c.env_name
+        if current.get("APP_KEY"):
             proceed = c.confirm_to_proceed(
                 f"{env_path} already has an APP_KEY. Data and sessions encrypted with it can't "
                 "be read again unless you move it to APP_PREVIOUS_KEYS. Replace it?"

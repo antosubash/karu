@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from typing import Any
 
@@ -72,7 +71,7 @@ async def start_app(app: Any, *, hooks: bool = True) -> None:
         if hooks:
             await run_startup_hooks(app)
     except BaseException as exc:  # also a cancelled startup, which nothing else cleans up
-        await asyncio.shield(app._shutdown())
+        await app._shutdown()
         if isinstance(exc, StartupError) or not isinstance(exc, Exception):
             raise
         raise StartupError([exc]) from exc

@@ -67,7 +67,8 @@ class Client:
         return self._clone(_url_params=tuple(merged.items()))
 
     def with_headers(self, mapping: Mapping[str, str]) -> Self:
-        return self._clone(_headers=tuple(merge_headers(dict(self._headers), mapping).items()))
+        new = {key: str(value) for key, value in mapping.items()}
+        return self._clone(_headers=tuple(merge_headers(dict(self._headers), new).items()))
 
     def with_header(self, key: str, value: str) -> Self:
         return self.with_headers({key: value})

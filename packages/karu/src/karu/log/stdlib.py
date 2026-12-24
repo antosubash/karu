@@ -6,7 +6,7 @@ import logging
 import sys
 import threading
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from karu._internal.scope import current_unit
@@ -60,21 +60,22 @@ class StdlibLogHandler(logging.Handler):
     def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
         """Print what went wrong, as ``logging`` does, but with secrets redacted."""
         if logging.raiseExceptions:
-            sys.stderr.write(
-                f"--- Logging error ---\n{redact(traceback.format_exc())}"
-                f"Message: {redact(repr(record.msg))}\nArguments: {redact(repr(record.args))}\n"
-            )
-
-
-def redact(text: str) -> str:
-    return str(scrub_value(text))
+            keys = self.current_app().options.log_secret_keys
+            details = scrub_value((record.msg, record.args), extra_secret_keys=keys)
+            text = f"{traceback.format_exc()}Message and arguments: {details!r}\n"
+            text = scrub_value(text, extra_secret_keys=keys)
+            sys.stderr.write(f"--- Logging error ---\n{text}")
 
 
 class RedactingFormatter(logging.Formatter):
     """The default format, with secrets redacted in the message and the traceback."""
 
+    def __init__(self, secret_keys: Collection[str] = ()) -> None:
+        super().__init__()
+        self._secret_keys = secret_keys
+
     def format(self, record: logging.LogRecord) -> str:
-        return redact(super().format(record))
+        return str(scrub_value(super().format(record), extra_secret_keys=self._secret_keys))
 
 
 def forward_stdlib_logs(app: Any) -> Callable[[], None]:

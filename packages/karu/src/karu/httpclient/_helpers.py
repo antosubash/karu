@@ -106,9 +106,9 @@ def resolve_url(url: str, base_url: str, url_params: tuple[tuple[str, str], ...]
 
 def merge_headers(headers: Mapping[str, str], new: Mapping[str, str]) -> dict[str, str]:
     """Return ``headers`` with ``new`` added; names match in any case, so none is sent twice."""
-    replaced = {name.lower() for name in new}
-    kept = {name: value for name, value in headers.items() if name.lower() not in replaced}
-    return {**kept, **{name: str(value) for name, value in new.items()}}
+    added = dict(new)
+    replaced = {name.lower() for name in added}
+    return {k: v for k, v in headers.items() if k.lower() not in replaced} | added
 
 
 def prepare_request_kwargs(

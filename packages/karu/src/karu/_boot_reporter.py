@@ -34,4 +34,5 @@ class AppErrorReporter:
             # Never suppress silently: fall back to a minimal line on stderr.
             with contextlib.suppress(Exception):
                 line = f"app.error {type(exc).__name__}: {exc} (reporter failed: {log_exc!r})\n"
-                sys.stderr.write(str(scrub_value(line)))
+                keys = self._app.options.log_secret_keys
+                sys.stderr.write(str(scrub_value(line, extra_secret_keys=keys)))

@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 from structlog.testing import LogCapture
 
+from karu import Options
 from karu._boot_runtime import AppErrorReporter
 from karu.queue import (
     Batch,
@@ -63,6 +64,8 @@ async def test_reporter_survives_reserved_context_keys() -> None:
 
 async def test_reporter_falls_back_to_stderr_when_logging_fails(capsys: Any) -> None:
     app = _App()
+
+    app.options = Options()
 
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("sink down")

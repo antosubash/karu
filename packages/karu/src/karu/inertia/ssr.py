@@ -47,10 +47,13 @@ class SSRClient:
         logger: Any = None,
     ) -> None:
         self._url = url
-        if transport is None:
-            limits = httpx.Limits(keepalive_expiry=_KEEPALIVE_SECONDS)
-            transport = httpx.AsyncHTTPTransport(limits=limits)
-        self._http = Client().timeout(timeout).connect_timeout(timeout).with_transport(transport)
+        self._http = (
+            Client()
+            .timeout(timeout)
+            .connect_timeout(timeout)
+            .keepalive(_KEEPALIVE_SECONDS)
+            .with_transport(transport)
+        )
         self._logger = logger
 
     @property

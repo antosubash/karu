@@ -226,7 +226,9 @@ async def test_head_tags_reach_the_client_on_every_visit(tmp_path: Path) -> None
 
     async with TestClient(_app(tmp_path, lambda router: router.get("/", show))) as client:
         tags = (await _visit(client))["props"]["head"]
+        partial = await _visit(client, **_partial(only="other"))
         html = (await client.get("/")).text
+    assert partial["props"]["head"] == tags
     assert tags[0] == '<title data-inertia="server-head-0">Notes</title>'
     assert any("All &lt;notes&gt;" in tag for tag in tags)
     for index, tag in enumerate(tags):

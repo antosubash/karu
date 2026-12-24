@@ -14,6 +14,7 @@ from karu._internal.scope import current_unit, require_unit
 from karu.head.head import Head, HeadConfig
 from karu.inertia.devtools import DevToolsRecorder
 from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict
+from karu.inertia.props import AlwaysProp
 from karu.inertia.ssr import SSRClient
 from karu.view.assets import VendorAssets
 from karu.view.engine import ViewEngine
@@ -230,7 +231,7 @@ class InertiaManager:
         page_dict = await resolve_page_dict(
             page,
             request,
-            shared_props={**shared, _HEAD_PROP: head_tags},
+            shared_props={**shared, _HEAD_PROP: AlwaysProp(head_tags)},
             default_version=self.version(),
             default_encrypt_history=self.cfg.encrypt_history,
         )

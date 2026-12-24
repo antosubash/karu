@@ -9,7 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Localization (`karu.i18n`):** Translate an app with gettext `.po` files (`Options(locales_path=...)` and the `karu[i18n]` extra, which installs Babel). `SetLocale` picks the language from the user's `preferred_locale`, the session, or the browser. Python code, Jinja templates, React pages (`useI18n`), validation and error messages, notifications, auth emails and queued jobs all follow it. `i18n:extract` collects the text, `i18n:check` and `assert_translations_complete()` find what is missing, and packages can bring their own translations. The starter app is in English and Spanish.
 - **AI agents (`karu.ai`, optional extra `karu[ai]`):** Pydantic AI agents get the app's model (`AI_MODEL`, `Options(ai_model=...)`), its API keys from `.env`, and its tracer through the `ai.Karu()` capability. `ai.chat()` streams answers in the Vercel AI SDK's format and saves the conversation, also when the client leaves halfway. Conversations are kept in SQLite or PostgreSQL (`ai.conversations_migration()`, `ai:prune`) and belong to one user. Tests use `client.fake_ai()` and `contract_conversation_store`. The starter app has a chat page.
+
+### Changed
+
+- Karu's own validation rules use the names from a model's `labels()`, as Pydantic's messages already did.
+- The app doesn't start when `APP_LOCALE` is not a language name such as `es` or `pt_BR`.
 
 ## [0.2.0] - 2026-12-24
 
@@ -75,6 +81,15 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Pagination:** Cursor pages include rows with no value in the sort column, and work on joins and on time, interval, binary and enum columns. A bad cursor is a `400` (`InvalidCursorError`), and a very large page number gives an empty page, instead of a server error. Later pages use an index on the sort columns where the database can.
 - **PostgreSQL comparisons with strings:** `where()`, `where_in()` and `where_between()` compare a string with a column of any type, such as `where("id", "5")` on a `bigint`, instead of failing.
 - **OpenAPI matches the app:** The document now covers `validate_request()` and dataclass forms, documents file uploads as `multipart/form-data`, describes responses by the keys that are sent, and gives routes behind `Authenticate` the session cookie scheme instead of a bearer token. `openapi:export` uses the `OPENAPI_*` settings. The docs pages load pinned scripts with an integrity hash.
+- **Cache stores are safe under concurrent use:** `FileStore` no longer loses increments or gives one lock or `add()` to several processes. `DatabaseStore` on SQLite waits instead of failing with "database is locked". Redis `touch()`, `increment()` and `compare_and_swap()` keep empty lists and large integers exact. Reading an expired key no longer deletes a newer value, `pull()` gives a value to one caller, and `MemoryStore` drops expired entries as it is written.
+- **Cache fixes:** Unreadable entries are a miss on every store, keys longer than 255 characters work on PostgreSQL, `remember()` uses the store's `default_ttl`, and `memo()` returns copies. `karu[redis]` needs `redis>=5.3`.
+- **Feature flags:** A first check no longer overwrites an `activate()` that ran at the same time, and concurrent first checks agree.
+- **Breaking: stricter cache and feature flag rules:**
+  - `remember()`, `flexible()` and `feature.value()` return the JSON form from the first call on.
+  - `FailoverStore` keeps locks on the primary unless you pass `failover_locks=True`.
+  - `Options.cache_stores` must include a `"default"` store, a lock needs a positive, finite duration, and an open Redis connection must be removed before its URL changes.
+  - A custom `FeatureStore` needs an `add()` method, and a cache store built on `BaseEnvelopeStore` needs `update_envelope()`. `put_envelope()` no longer takes a `ttl`, because the envelope has the expiry.
+  - `when()` and `RequireFeature(on_inactive=...)` no longer fill callback parameters that have a default.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.
 

@@ -27,6 +27,7 @@ Optional extras:
 | `karu[schedule]` | Cron schedule expressions (`croniter`) |
 | `karu[bcrypt]` | bcrypt password hashing driver (`bcrypt`) |
 | `karu[social]` | Social login with Google, GitHub and Microsoft (`authlib`, `joserfc`) |
+| `karu[i18n]` | Translations in `.po` files (`babel`) |
 | `karu[testing]` | Faker helpers in `karu.factory` (`faker`) |
 | `karu[ai]` | `karu.ai` agents and chat on Pydantic AI (`pydantic-ai-slim`) |
 | `karu[otel]` | OpenTelemetry exporter dependencies |

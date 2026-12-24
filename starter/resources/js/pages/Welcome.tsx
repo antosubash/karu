@@ -1,4 +1,6 @@
 import { Head, Link } from "@inertiajs/react";
+import LanguageSwitcher from "../components/LanguageSwitcher";
+import { useI18n } from "../hooks/useI18n";
 
 type WelcomeProps = {
   app_name: string;
@@ -7,6 +9,7 @@ type WelcomeProps = {
 };
 
 export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
+  const { _ } = useI18n();
   return (
     <>
       <Head title={`${app_name} — Karu`} />
@@ -17,9 +20,12 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
               Karu v{version}
             </span>
-            <span className="rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-xs font-medium text-slate-300">
-              env: {app_env}
-            </span>
+            <div className="flex items-center gap-2">
+              <LanguageSwitcher />
+              <span className="rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-xs font-medium text-slate-300">
+                env: {app_env}
+              </span>
+            </div>
           </div>
 
           <h1 className="mt-8 text-4xl font-semibold tracking-tight text-white sm:text-5xl">
@@ -27,8 +33,9 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
           </h1>
           <p className="mt-3 text-lg font-medium text-slate-200">{app_name}</p>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-400">
-            An async-first, batteries-included Python web framework powered by
-            Inertia v3, React, TypeScript, Tailwind CSS, and Vite.
+            {_(
+              "An async-first, batteries-included Python web framework powered by Inertia v3, React, TypeScript, Tailwind CSS, and Vite.",
+            )}
           </p>
 
           <div className="mt-10 grid gap-4 sm:grid-cols-2">
@@ -37,11 +44,12 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
               className="group rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 transition hover:border-emerald-400 hover:bg-emerald-500/15"
             >
               <div className="text-sm font-semibold text-emerald-300 group-hover:text-emerald-200">
-                Notes →
+                {_("Notes")} →
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                Create and browse notes via Inertia forms, CSRF protection, and
-                flash messages.
+                {_(
+                  "Create and browse notes via Inertia forms, CSRF protection, and flash messages.",
+                )}
               </p>
             </Link>
 
@@ -50,11 +58,10 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
               className="group rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 transition hover:border-emerald-400 hover:bg-emerald-500/15"
             >
               <div className="text-sm font-semibold text-emerald-300 group-hover:text-emerald-200">
-                Chat →
+                {_("Chat")} →
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                Talk to an AI agent, with streamed answers and saved
-                conversations.
+                {_("Talk to an AI agent, with streamed answers and saved conversations.")}
               </p>
             </Link>
 
@@ -63,10 +70,10 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
               className="group rounded-2xl border border-slate-800 bg-slate-950/60 p-5 transition hover:border-slate-600"
             >
               <div className="text-sm font-semibold text-white group-hover:text-emerald-300">
-                API Ping
+                {_("API Ping")}
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                Inspect the JSON health endpoint at{" "}
+                {_("Inspect the JSON health endpoint at")}{" "}
                 <code className="text-slate-300">/api/ping</code>.
               </p>
             </a>
@@ -76,10 +83,10 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
               className="group rounded-2xl border border-slate-800 bg-slate-950/60 p-5 transition hover:border-slate-600"
             >
               <div className="text-sm font-semibold text-white group-hover:text-emerald-300">
-                Health Check
+                {_("Health Check")}
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                Bare readiness probe served directly by the kernel at{" "}
+                {_("Bare readiness probe served directly by the kernel at")}{" "}
                 <code className="text-slate-300">/up</code>.
               </p>
             </a>

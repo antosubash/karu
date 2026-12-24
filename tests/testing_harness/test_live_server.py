@@ -121,3 +121,20 @@ async def test_a_quoted_cookie_header_survives_next_to_other_cookies() -> None:
             "/api/c", headers={"Cookie": 'k="a\\073b"; z=1'}, cookies={"q": "1"}
         )
     assert response.json() == {"k": "a;b", "z": "1", "q": "1"}
+
+
+async def test_a_file_is_sent_when_receive_only_repeats_the_empty_body(tmp_path: Path) -> None:
+    path = tmp_path / "a.txt"
+    path.write_text("hello")
+    messages: list[Any] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Any) -> None:
+        messages.append(message)
+
+    scope = {"type": "http", "method": "GET", "headers": []}
+    async with asyncio.timeout(5):
+        assert await send_file(scope, receive, send, file(path)) == 200
+    assert messages[-1]["body"] == b"hello"

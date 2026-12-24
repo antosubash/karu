@@ -14,8 +14,9 @@
 6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
 7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
 8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`, `search:*` CLI).
-9. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
-10. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
+9. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
+10. [AI Agents](ai.md) — `ai` (Pydantic AI agents with `ai.Karu()`, `ai.chat()` streaming, saved conversations, `ai:prune`).
+11. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 12 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 
@@ -25,7 +26,7 @@
   - **HTTP / ASGI:** Pure ASGI 3.0 `Kernel` (with lifespan), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is limited strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`.
   - **Database:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` — never SQLAlchemy ORM or global `alembic.op`.
   - **Templates & Validation:** Jinja2 with sync rendering (`enable_async=False`), Pydantic v2 (`pydantic-core`), per-`App` `structlog.wrap_logger()`, `cryptography`, and bounded-pool `argon2-cffi`.
-- **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `faker`, `pydantic-ai-slim`) are imported lazily when used.
+- **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `faker`, `babel`, `pydantic-ai-slim`) are imported lazily when used.
 
 ## Installation Extras
 
@@ -41,6 +42,7 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `py
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |
 | `karu[social]` | `authlib>=1.10`, `joserfc>=1.6.8` | `karu.auth.social` providers |
+| `karu[i18n]` | `babel>=2.16` | Reading and writing the `.po` files of `karu.i18n` |
 | `karu[testing]` | `faker>=33.0` | Faker helpers in `karu.factory` |
 | `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |
 | `karu[ai]` | `pydantic-ai-slim>=2.84` | `karu.ai` agents and chat (add your provider, e.g. `pydantic-ai-slim[anthropic]`) |

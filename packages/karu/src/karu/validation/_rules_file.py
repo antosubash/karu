@@ -10,6 +10,7 @@ from typing import Annotated, Any
 from pydantic import PlainValidator, WithJsonSchema
 from starlette.datastructures import UploadFile
 
+from karu.i18n._translate import tr, trn
 from karu.validation._mime import SNIFF_BYTES, sniff_mime
 from karu.validation.rule import ValidationContext
 
@@ -18,7 +19,7 @@ __all__ = ["FileRule", "ImageRule", "UploadFile", "UploadedFile", "sniff_mime"]
 
 def _ensure_upload(value: Any) -> UploadFile:
     if not isinstance(value, UploadFile):
-        raise ValueError("The value must be an uploaded file.")
+        raise ValueError(tr("The value must be an uploaded file."))
     return value
 
 
@@ -102,13 +103,19 @@ class FileRule:
         try:
             data, filename, total_size = await _read_upload(value, max_bytes=self._max_bytes)
         except TypeError:
-            return [self._message or f"The {ctx.field_path} must be a valid file."]
+            return [self._message or tr("The {field} must be a valid file.", field=ctx.label)]
         if not isinstance(value, (bytes, bytearray)) and filename == "" and total_size == 0:
             return []
         errors: list[str] = []
         if self._max_bytes is not None and total_size > self._max_bytes:
             errors.append(
-                self._message or f"The {ctx.field_path} must not exceed {self._max_bytes} bytes."
+                self._message
+                or trn(
+                    "The {field} must not exceed {n} byte.",
+                    "The {field} must not exceed {n} bytes.",
+                    self._max_bytes,
+                    field=ctx.label,
+                )
             )
         if self._mimes:
             text = any(m.startswith("text/") for m in self._mimes)
@@ -116,14 +123,22 @@ class FileRule:
             if not _mime_allowed(detected, self._mimes):
                 errors.append(
                     self._message
-                    or f"The {ctx.field_path} must be a file of type: {', '.join(self._mimes)}."
+                    or tr(
+                        "The {field} must be a file of type: {types}.",
+                        field=ctx.label,
+                        types=", ".join(self._mimes),
+                    )
                 )
         if self._extensions:
             ext = Path(filename).suffix.lower().lstrip(".") if filename else ""
             if ext not in self._extensions:
                 errors.append(
                     self._message
-                    or f"The {ctx.field_path} must have extension: {', '.join(self._extensions)}."
+                    or tr(
+                        "The {field} must have extension: {extensions}.",
+                        field=ctx.label,
+                        extensions=", ".join(self._extensions),
+                    )
                 )
         return errors
 

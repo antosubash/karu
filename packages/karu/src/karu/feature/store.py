@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
 from karu import dates as karu_date
-from karu._internal.json import decode_json, encode_json_str
+from karu._internal.json import copy_value, decode_json, encode_json_str
 from karu._internal.protocols import Clock
-from karu._internal.strings import validate_sql_identifier
+from karu._internal.strings import bounded_key, validate_sql_identifier
 from karu.feature.types import normalize_feature_names
 
 __all__ = [
@@ -40,11 +39,17 @@ class MemoryFeatureStore:
         key = (name, scope_key)
         if key not in self._data:
             return False, None
-        return True, copy.deepcopy(self._data[key])
+        return True, copy_value(self._data[key])
 
     def set_sync(self, name: str, scope_key: str, value: Any) -> None:
         """Synchronously write a stored value (used by FeatureFake)."""
-        self._data[(name, scope_key)] = copy.deepcopy(value)
+        self._data[(name, scope_key)] = copy_value(value)
+
+    async def add(self, name: str, scope_key: str, value: Any) -> bool:
+        if (name, scope_key) in self._data:
+            return False
+        self.set_sync(name, scope_key, value)
+        return True
 
     def delete_sync(self, name: str, scope_key: str) -> None:
         """Synchronously delete a stored value (used by FeatureFake)."""
@@ -60,7 +65,7 @@ class MemoryFeatureStore:
         """Synchronously overwrite every stored value of ``name`` (used by FeatureFake)."""
         keys = [k for k in self._data if k[0] == name]
         for key in keys:
-            self._data[key] = copy.deepcopy(value)
+            self._data[key] = copy_value(value)
         return len(keys)
 
     async def update_all(self, name: str, value: Any) -> int:
@@ -76,8 +81,6 @@ class MemoryFeatureStore:
             self._data.clear()
             return count
         target = set(name_list)
-        if not target:
-            return 0
         to_delete = [k for k in self._data if k[0] in target]
         for k in to_delete:
             del self._data[k]
@@ -167,7 +170,7 @@ class DatabaseFeatureStore:
             .table(self._table)
             .select("value_json")
             .where("name", name)
-            .where("scope", scope_key)
+            .where("scope", bounded_key(scope_key))
             .use_writer()
             .first()
         )
@@ -175,24 +178,34 @@ class DatabaseFeatureStore:
             return False, None
         return True, decode_json(str(row["value_json"]))
 
-    async def set(self, name: str, scope_key: str, value: Any) -> None:
+    def _record(self, name: str, scope_key: str, value: Any) -> dict[str, Any]:
         now = self._now()
-        record = {
+        return {
             "name": name,
-            "scope": scope_key,
+            "scope": bounded_key(scope_key),
             "value_json": encode_json_str(value),
             "created_at": now,
             "updated_at": now,
         }
+
+    async def set(self, name: str, scope_key: str, value: Any) -> None:
         await self._hint(
             self._resolve_db()
             .table(self._table)
             .upsert(
-                [record],
+                [self._record(name, scope_key, value)],
                 ["name", "scope"],
                 ["value_json", "updated_at"],
             )
         )
+
+    async def add(self, name: str, scope_key: str, value: Any) -> bool:
+        inserted = await self._hint(
+            self._resolve_db()
+            .table(self._table)
+            .upsert([self._record(name, scope_key, value)], ["name", "scope"])
+        )
+        return bool(inserted.rowcount == 1)
 
     async def update_all(self, name: str, value: Any) -> int:
         updated: int = await self._hint(
@@ -208,7 +221,7 @@ class DatabaseFeatureStore:
             self._resolve_db()
             .table(self._table)
             .where("name", name)
-            .where("scope", scope_key)
+            .where("scope", bounded_key(scope_key))
             .delete()
         )
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
+from karu.i18n._translate import tr
 from karu.validation._typed import UNRESOLVED, FieldTarget, locate_one
 
 __all__ = [
@@ -39,6 +40,17 @@ class ValidationContext:
     submitted: Any = _dc_field(default=UNRESOLVED, repr=False)
     parsed_items: dict[tuple[str, ...], Any] = _dc_field(default_factory=dict, repr=False)
     branches: dict[tuple[str, ...], Any] = _dc_field(default_factory=dict, repr=False)
+
+    @property
+    def label(self) -> str:
+        """The field's name for messages: its entry in the model's ``labels()``, or its path."""
+        return self.label_for(self.field_path)
+
+    def label_for(self, path: str) -> str:
+        """Return the model's label for another field, or its path."""
+        from karu.validation._format import field_label, model_labels
+
+        return field_label(model_labels(self.model), path)
 
     def _own_target(self) -> FieldTarget:
         return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
@@ -138,7 +150,7 @@ def normalize_rule_result(result: Any) -> list[str]:
     if result is None or result is True:
         return []
     if result is False:
-        return ["The field is invalid."]
+        return [tr("The field is invalid.")]
     if isinstance(result, str):
         return [result]
     if isinstance(result, Sequence):

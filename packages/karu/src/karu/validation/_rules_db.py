@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from karu._internal.scope import current_app, get_attr_without_masking
+from karu.i18n._translate import tr
 from karu.validation.rule import ValidationContext
 
 __all__ = ["Exists", "Unique"]
@@ -161,7 +162,7 @@ class Unique(_RowRule):
 
     def _outcome(self, found: bool, ctx: ValidationContext) -> str | None:
         if found:
-            return self._message or f"The {ctx.field_path} has already been taken."
+            return self._message or tr("The {field} has already been taken.", field=ctx.label)
         return None
 
 
@@ -170,5 +171,5 @@ class Exists(_RowRule):
 
     def _outcome(self, found: bool, ctx: ValidationContext) -> str | None:
         if not found:
-            return self._message or f"The selected {ctx.field_path} is invalid."
+            return self._message or tr("The selected {field} is invalid.", field=ctx.label)
         return None

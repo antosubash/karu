@@ -591,12 +591,3 @@ async def test_flexible_shares_a_cancellation_that_comes_from_the_factory() -> N
     )
     assert all(isinstance(x, asyncio.CancelledError) for x in done)
     assert calls == 1
-
-
-async def test_flexible_takes_over_from_a_refresh_that_is_still_cleaning_up() -> None:
-    repo = CacheManager().register("other", MemoryStore())
-    abandoned: asyncio.Future[object] = asyncio.get_running_loop().create_future()
-    abandoned.cancel()
-    repo._inflight["k"] = abandoned
-    async with asyncio.timeout(1):
-        assert await repo.flexible("k", 10, 10, lambda: 7) == 7

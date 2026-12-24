@@ -9,12 +9,16 @@ from typing import Any
 from pydantic import ValidationError as PydanticValidationError
 
 from karu._internal.errors import ForbiddenError
+from karu.i18n._pydantic import translate_pydantic
+from karu.i18n._translate import tr
 from karu.validation._typed import strip_union_labels
 from karu.validation.rule import FieldError, FieldRule
 
 __all__ = [
     "call_hook",
     "extract_pydantic_errors",
+    "field_label",
+    "model_labels",
     "model_rules",
     "path_has_failed",
     "run_phase_0",
@@ -54,6 +58,16 @@ def model_rules(cls: type[Any]) -> list[FieldRule]:
     raise TypeError(f"{cls.__name__}.rules() must return field(...) rules, got {result!r}.")
 
 
+def model_labels(cls: Any) -> Mapping[str, str]:
+    """Return the names that the model's ``labels()`` hook gives its fields."""
+    labels = call_hook(cls, "labels")
+    return labels if isinstance(labels, Mapping) else {}
+
+
+def field_label(labels: Mapping[str, str], path: str) -> str:
+    return labels.get(path, path)
+
+
 def _apply_overrides(
     field_path: str,
     err_type: str,
@@ -63,9 +77,9 @@ def _apply_overrides(
 ) -> str:
     for key in (f"{field_path}.{err_type}", field_path, err_type):
         if key in messages:
-            return messages[key].replace(":attribute", labels.get(field_path, field_path))
-    if field_path in labels:
-        return f"The {labels[field_path]} field: {default_msg}"
+            return messages[key].replace(":attribute", field_label(labels, field_path))
+    if (label := labels.get(field_path)) is not None:
+        return tr("The {field} field: {message}", field=label, message=default_msg)
     return default_msg
 
 
@@ -75,9 +89,8 @@ def extract_pydantic_errors(
 ) -> tuple[dict[str, list[str]], set[str]]:
     """Return messages by path, and the paths whose nested fields may not have been checked."""
     raw_messages = call_hook(cls, "messages")
-    raw_labels = call_hook(cls, "labels")
     messages = raw_messages if isinstance(raw_messages, Mapping) else {}
-    labels = raw_labels if isinstance(raw_labels, Mapping) else {}
+    labels = model_labels(cls)
     errors: dict[str, list[str]] = {}
     unchecked: set[str] = set()
     for err in exc.errors(include_url=False):
@@ -93,6 +106,8 @@ def extract_pydantic_errors(
             if raw_msg.startswith(prefix):
                 raw_msg = raw_msg[len(prefix) :]
                 break
+        else:
+            raw_msg = translate_pydantic(str(err.get("type", "")), err.get("ctx"), raw_msg)
         msg = _apply_overrides(
             path,
             str(err.get("type", "")),

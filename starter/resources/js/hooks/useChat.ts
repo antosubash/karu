@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { readXsrfToken } from "../lib/xsrf";
+import type { I18n } from "./useI18n";
+import { useI18n } from "./useI18n";
 
 type MessagePart = { type: string; text?: string };
 
@@ -25,17 +27,17 @@ export function messageText(message: ChatMessage): string {
     .join("\n\n");
 }
 
-function failureText(status: number): string {
+function failureText(status: number, _: I18n["_"]): string {
   if (status === 401) {
-    return "You are signed out. Sign in and try again.";
+    return _("You are signed out. Sign in and try again.");
   }
   if (status === 419) {
-    return "This page has expired. Reload it and try again.";
+    return _("This page has expired. Reload it and try again.");
   }
   if (status === 429) {
-    return "Too many messages. Wait a minute and try again.";
+    return _("Too many messages. Wait a minute and try again.");
   }
-  return "The message could not be sent. Please try again.";
+  return _("The message could not be sent. Please try again.");
 }
 
 /** Yield the events of a `text/event-stream` body, whatever way the network splits it. */
@@ -83,6 +85,7 @@ function addEvent(parts: MessagePart[], event: StreamEvent): MessagePart[] {
  * attachments, can use `useChat` from `@ai-sdk/react` with the same handler.
  */
 export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
+  const { _ } = useI18n();
   const [messages, setMessages] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -148,12 +151,12 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
           .get("Content-Type")
           ?.startsWith("text/event-stream");
         if (!response.ok || !response.body || !streams) {
-          return fail(failureText(response.status));
+          return fail(failureText(response.status, _));
         }
         let finished = false;
         for await (const event of readEvents(response.body)) {
           if (event.type === "error") {
-            return fail(event.errorText ?? failureText(500));
+            return fail(event.errorText ?? failureText(500, _));
           }
           finished ||= event.type === "finish";
           setMessages((all) =>
@@ -165,16 +168,16 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
           );
         }
         if (!finished) {
-          setError("The answer was cut off.");
+          setError(_("The answer was cut off."));
         }
         return true;
       } catch {
         if (!answered && !controller.signal.aborted) {
-          return fail("The server could not be reached. Please try again.");
+          return fail(_("The server could not be reached. Please try again."));
         }
         // The server saves an answer that was stopped or cut off.
         if (!controller.signal.aborted) {
-          setError("The connection was lost. Reload the page to see what was saved.");
+          setError(_("The connection was lost. Reload the page to see what was saved."));
         }
         return true;
       } finally {
@@ -184,7 +187,7 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
         }
       }
     },
-    [url, chatId],
+    [url, chatId, _],
   );
 
   const stop = useCallback(() => request.current?.abort(), []);

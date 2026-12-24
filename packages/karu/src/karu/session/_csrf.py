@@ -69,13 +69,18 @@ def _mismatch(request: Request) -> CSRFTokenMismatchError:
     cookie = str(getattr(cfg, "cookie", "karu_session"))
     if cookie in request.cookies:
         return CSRFTokenMismatchError()
-    hint = " Check that the client keeps cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
+    values, reason = {"cookie": cookie}, "csrf-session-missing"
     if bool(getattr(cfg, "secure", False)) and not request.is_secure:
-        hint = (
-            " SESSION_SECURE_COOKIE is true but this request is plain http, so the Secure "
-            "session cookie is never sent back; use https or SESSION_SECURE_COOKIE=false locally."
+        return CSRFTokenMismatchError(
+            "CSRF token mismatch. The request carried no session cookie ({cookie}). "
+            "SESSION_SECURE_COOKIE is true but this request is plain http, so the Secure "
+            "session cookie is never sent back; use https or SESSION_SECURE_COOKIE=false locally.",
+            values=values,
+            reason=reason,
         )
     return CSRFTokenMismatchError(
-        f"CSRF token mismatch. The request carried no session cookie ({cookie}).{hint}",
-        reason="csrf-session-missing",
+        "CSRF token mismatch. The request carried no session cookie ({cookie}). "
+        "Check that the client keeps cookies (SESSION_SECURE_COOKIE, SameSite, domain).",
+        values=values,
+        reason=reason,
     )

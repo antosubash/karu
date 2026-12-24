@@ -7,6 +7,7 @@ from typing import Any
 
 from karu._internal.scope import current_app, get_attr_without_masking
 from karu.hash.password_rule import PasswordRule
+from karu.i18n._translate import tr
 from karu.validation._rules_db import Exists, Unique
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
 from karu.validation.rule import ValidationContext, request_user, run_rule
@@ -59,7 +60,7 @@ class Password:
         if value is None:
             return []
         if not isinstance(value, str):
-            return ["The password must be a string."]
+            return [tr("The password must be a string.")]
         return self._rule.validate(value)
 
 
@@ -71,7 +72,7 @@ class CurrentPassword:
 
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if not isinstance(value, str):
-            return self._message or "The password is incorrect."
+            return self._message or tr("The password is incorrect.")
         hasher = ctx.hasher
         if hasher is None:
             hasher = get_attr_without_masking(ctx.app or current_app(), "hasher")
@@ -81,7 +82,7 @@ class CurrentPassword:
         if user is None:
             user = request_user(ctx.request)
         if user is None:
-            return self._message or "The password is incorrect."
+            return self._message or tr("The password is incorrect.")
         from karu.auth.contracts import Authenticatable
 
         if isinstance(user, Authenticatable):
@@ -91,7 +92,7 @@ class CurrentPassword:
         else:
             hashed = getattr(user, "password", None) or getattr(user, "password_hash", None)
         if not isinstance(hashed, str) or not await hasher.check(value, hashed):
-            return self._message or "The password is incorrect."
+            return self._message or tr("The password is incorrect.")
         return None
 
 
@@ -103,7 +104,11 @@ class Contains:
         if value is None:
             return None
         if not isinstance(value, str) or any(n not in value for n in self._needles):
-            return f"The {ctx.field_path} must contain {', '.join(self._needles)}."
+            return tr(
+                "The {field} must contain {values}.",
+                field=ctx.label,
+                values=", ".join(self._needles),
+            )
         return None
 
 
@@ -112,7 +117,7 @@ class Distinct:
         if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
             return None
         if len({_hashable(item) for item in value}) < len(value):
-            return f"The {ctx.field_path} field has a duplicate value."
+            return tr("The {field} field has a duplicate value.", field=ctx.label)
         return None
 
 
@@ -124,7 +129,7 @@ class In:
         if value is None:
             return None
         if value not in self._values and ctx.final(value) not in self._values:
-            return f"The selected {ctx.field_path} is invalid."
+            return tr("The selected {field} is invalid.", field=ctx.label)
         return None
 
 
@@ -134,7 +139,7 @@ class NotIn:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if value in self._values or ctx.final(value) in self._values:
-            return f"The selected {ctx.field_path} is invalid."
+            return tr("The selected {field} is invalid.", field=ctx.label)
         return None
 
 
@@ -144,7 +149,7 @@ class MinLen:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if hasattr(value, "__len__") and len(value) < self._min:
-            return f"The {ctx.field_path} must be at least {self._min}."
+            return tr("The {field} must be at least {min}.", field=ctx.label, min=self._min)
         return None
 
 
@@ -154,7 +159,7 @@ class MaxLen:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if hasattr(value, "__len__") and len(value) > self._max:
-            return f"The {ctx.field_path} must not be greater than {self._max}."
+            return tr("The {field} must not be greater than {max}.", field=ctx.label, max=self._max)
         return None
 
 
@@ -165,7 +170,12 @@ class RequiredIf:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if self._expected in ctx.other(self._other) and _is_blank(value):
-            return f"The {ctx.field_path} field is required when {self._other} is {self._expected}."
+            return tr(
+                "The {field} field is required when {other} is {value}.",
+                field=ctx.label,
+                other=ctx.label_for(self._other),
+                value=self._expected,
+            )
         return None
 
 
@@ -176,7 +186,11 @@ class RequiredWithout:
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         other, _ = ctx.other(self._other)
         if _is_blank(other) and _is_blank(value):
-            return f"The {ctx.field_path} field is required when {self._other} is not present."
+            return tr(
+                "The {field} field is required when {other} is not present.",
+                field=ctx.label,
+                other=ctx.label_for(self._other),
+            )
         return None
 
 
@@ -194,7 +208,7 @@ class Confirmed:
                 sent_as = ctx.field_path.rpartition(".")[2]
                 confirmation, _ = ctx.other((*parents, f"{sent_as}_confirmation"))
         if confirmation != value:
-            return f"The {ctx.field_path} confirmation does not match."
+            return tr("The {field} confirmation does not match.", field=ctx.label)
         return None
 
 

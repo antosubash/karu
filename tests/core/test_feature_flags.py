@@ -22,8 +22,7 @@ from karu.feature import (
 )
 from karu.testing import CommandTester, FeatureFake, TestClient, two_apps
 from karu.testing.contracts import contract_feature_store
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
 @dataclass

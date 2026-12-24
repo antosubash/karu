@@ -47,8 +47,7 @@ from karu.storage import (
 from karu.storage.signing import sign_storage_request, verify_storage_request
 from karu.testing import StorageFake, TestClient
 from karu.view import ViewEngine, vendor_asset, view
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
 def _s3_disk_from_env(*, force_path_style: bool | None = None) -> tuple[S3Disk, str] | None:
@@ -296,7 +295,7 @@ async def test_view_propagates_attribute_error_and_register_filter(
 
 
 # ---------------------------------------------------------------------------
-# VAULT-004: ViaGuard.or_session() warns when r.session is None
+# VAULT-004: ViaGuard.or_session() warns when request.session is None
 # ---------------------------------------------------------------------------
 
 
@@ -326,11 +325,11 @@ async def test_via_or_session_warns_when_session_missing(
 ) -> None:
     guard = SessionGuard(_DummyUsers(), session_store=MemorySessionStore())
 
-    def resolve_token(r: Request) -> dict[str, str] | None:
-        return {"id": "tok"} if r.bearer_token() == "good" else None
+    def resolve_token(request: Request) -> dict[str, str] | None:
+        return {"id": "tok"} if request.bearer_token() == "good" else None
 
-    async def whoami(r: Request) -> Response:
-        return json_response({"user": r.user()})
+    async def whoami(request: Request) -> Response:
+        return json_response({"user": request.user()})
 
     def api(router: Router) -> None:
         router.middleware(via(resolve_token).or_session(guard)).group(

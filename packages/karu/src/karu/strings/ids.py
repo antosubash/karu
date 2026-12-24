@@ -6,7 +6,7 @@ import secrets
 import string
 import uuid
 
-from karu.date import now as date_now
+from karu.dates import now as date_now
 
 _ALNUM = string.ascii_letters + string.digits
 _SYMBOLS = "!@#$%^&*()-_=+[]{}|;:,.<>?"
@@ -76,7 +76,7 @@ def uuid4() -> str:
 
 
 def uuid7() -> str:
-    """Return an RFC 9562 UUIDv7 string timestamped via karu.date.now()."""
+    """Return an RFC 9562 UUIDv7 string timestamped via karu.dates.now()."""
     ts_ms = _timestamp_ms()
     rand_bytes = secrets.token_bytes(10)
     rand_a = int.from_bytes(rand_bytes[:2], "big") & _MASK_12
@@ -86,7 +86,7 @@ def uuid7() -> str:
 
 
 def ulid() -> str:
-    """Return a lowercase 26-character Crockford Base32 ULID via karu.date.now()."""
+    """Return a lowercase 26-character Crockford Base32 ULID via karu.dates.now()."""
     ts_ms = _timestamp_ms()
     rand_80 = int.from_bytes(secrets.token_bytes(10), "big")
     value = (ts_ms << 80) | rand_80

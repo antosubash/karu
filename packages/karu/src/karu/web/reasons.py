@@ -44,15 +44,15 @@ def diagnostics_enabled(*, debug: bool, env: str) -> bool:
     return bool(debug) or env.strip().lower() == "testing"
 
 
-def apply_reason(resp: Response, r: Request, *, debug: bool, env: str) -> Response:
+def apply_reason(resp: Response, request: Request, *, debug: bool, env: str) -> Response:
     """Attach ``X-Karu-Reason`` when diagnostics are enabled and a guard recorded a cause."""
     if not diagnostics_enabled(debug=debug, env=env):
         return resp
-    code = r.reason
+    code = request.reason
     if (
         resp.status in (204, 422)
-        and r.precognitive
-        and r.headers.get("precognition", "").strip().lower() == "true"
+        and request.precognitive
+        and request.headers.get("precognition", "").strip().lower() == "true"
     ):
         code = "precognition-success" if resp.status == 204 else "precognition-validation-failed"
     if code is None or REASON_HEADER.lower() in resp.headers:

@@ -28,14 +28,14 @@ def _app(tmp_path: Path, env: dict[str, str]) -> App:
     (views / "app.html").write_text("<html><body>{{ page | safe }}</body></html>")
     (tmp_path / "public").mkdir(exist_ok=True)
 
-    async def ok(r: Request) -> Response:
+    async def ok(request: Request) -> Response:
         return text("ok")
 
-    async def forbid(r: Request) -> Response:
+    async def forbid(request: Request) -> Response:
         raise ForbiddenError()
 
-    async def inertia(r: Request) -> Response:
-        return await r.app.inertia.render(r, "Page", {})
+    async def inertia(request: Request) -> Response:
+        return await request.app.inertia.render(request, "Page", {})
 
     def routes(router: Any) -> None:
         router.post("/submit", ok)
@@ -112,7 +112,7 @@ async def test_untrusted_host_reason() -> None:
 
     mw = TrustHosts(["example.com"], env="production")
 
-    async def nxt(r: Any) -> Any:
+    async def nxt(request: Any) -> Any:
         return text("ok")
 
     scope = {"type": "http", "method": "GET", "path": "/", "raw_path": b"/", "query_string": b""}
@@ -139,10 +139,10 @@ async def test_precognition_reason(tmp_path: Path) -> None:
     from karu._internal.errors import ValidationError
     from karu.validation import HandlePrecognition
 
-    async def bad(r: Request) -> Response:
+    async def bad(request: Request) -> Response:
         raise ValidationError({"name": ["required"]})
 
-    async def good(r: Request) -> Response:
+    async def good(request: Request) -> Response:
         from karu.validation.precognition import PrecognitionShortCircuit
 
         raise PrecognitionShortCircuit()

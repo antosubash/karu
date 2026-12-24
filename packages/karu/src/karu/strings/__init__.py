@@ -1,6 +1,6 @@
 """String manipulation and cryptographically secure identifier utilities."""
 
-from karu.str.case import (
+from karu.strings.case import (
     camel,
     is_match,
     kebab,
@@ -12,8 +12,8 @@ from karu.str.case import (
     squish,
     studly,
 )
-from karu.str.ids import password, random, ulid, uuid4, uuid7
-from karu.str.inflect import plural, singular
+from karu.strings.ids import password, random, ulid, uuid4, uuid7
+from karu.strings.inflect import plural, singular
 
 __all__ = [
     "camel",

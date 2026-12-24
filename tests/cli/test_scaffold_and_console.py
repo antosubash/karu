@@ -126,7 +126,7 @@ async def test_build_asset_handler_serves_and_blocks_escapes(tmp_path: Path) -> 
 
     def web(router: Router, cfg: Any) -> None:
         del cfg
-        router.get("/build/{path...}", handler).name("build.asset")
+        router.get("/build/{path:path}", handler).name("build.asset")
 
     opts = Options(
         env=read_testing_env({"APP_NAME": "ViteTest", "APP_KEY": generate_key()}),

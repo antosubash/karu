@@ -38,7 +38,7 @@ from karu.schedule import Schedule
 from karu.schedule.commands import ScheduleListCommand
 from karu.testing import HttpFake, RefreshDatabase, TestClient
 from karu.web import Request, Response
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 # ---------------------------------------------------------------------------
 # API-001: `karu new <name> --api` headless pure-Python scaffold
@@ -63,7 +63,7 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
     assert 'dependencies = ["karu[sqlite]"]' in pyproject
     assert 'pythonpath = ["."]' in pyproject
     assert "[tool.ruff]" in pyproject
-    assert '__all__ = ["APP_ROOT", "create_options"]' in (
+    assert '__all__ = ["APP_ROOT", "create_app", "create_options"]' in (
         target / "app" / "bootstrap.py"
     ).read_text(encoding="utf-8")
     api_routes = (target / "app" / "routes" / "api.py").read_text(encoding="utf-8")
@@ -86,15 +86,15 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
 
 async def test_unmatched_api_errors_return_json() -> None:
     def _api(router: Router) -> None:
-        async def ping(r: Request) -> Response:
-            del r
+        async def ping(request: Request) -> Response:
+            del request
             return json_response({"ok": True})
 
         router.get("/ping", ping).name("api.ping")
 
     def _web(router: Router) -> None:
-        async def home(r: Request) -> Response:
-            del r
+        async def home(request: Request) -> Response:
+            del request
             return json_response({"home": True})
 
         router.get("/", home).name("home")
@@ -198,8 +198,8 @@ async def test_log_format_and_access_level() -> None:
     logger = create_logger(cfg.log, env=cfg.app.env, stream=buf)
 
     def _api(router: Router) -> None:
-        async def ping(r: Request) -> Response:
-            del r
+        async def ping(request: Request) -> Response:
+            del request
             return json_response({"ok": True})
 
         router.get("/ping", ping)
@@ -417,8 +417,8 @@ def test_next_exported_from_middleware() -> None:
 
 async def test_route_and_schedule_list_no_truncation_and_json() -> None:
     def _api(router: Router) -> None:
-        async def ack(r: Request) -> Response:
-            del r
+        async def ack(request: Request) -> Response:
+            del request
             return json_response({"ok": True})
 
         router.post("/monitors/{id}/incidents/{incident_id}/acknowledge", ack).name(

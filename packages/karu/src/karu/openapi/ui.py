@@ -10,7 +10,7 @@ from karu._internal.routepattern import normalize_uri
 from karu.openapi.config import OpenAPIConfig
 from karu.openapi.generator import generate_openapi
 from karu.web.request import Request
-from karu.web.response import Response, html, json
+from karu.web.response import Response, html, json_response
 
 if TYPE_CHECKING:
     from karu.routing.router import Router
@@ -89,9 +89,9 @@ def mount_openapi_routes(
     spec_path = normalize_uri(config.spec_path)
     page_title = config.title or app_name or "Karu API"
 
-    async def _serve_spec(r: Request) -> Response:
-        spec = generate_openapi(r.app, config=config)
-        return json(spec, status=200)
+    async def _serve_spec(request: Request) -> Response:
+        spec = generate_openapi(request.app, config=config)
+        return json_response(spec, status=200)
 
     def _register(r: Router) -> None:
         r.get(spec_path, _serve_spec).openapi(include_in_schema=False)

@@ -103,7 +103,7 @@ class BillingPackage:
 
 All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`. Env errors are deduplicated (the same bad variable read twice is listed once) and prefixed with the declaring package (`[Package LedgerPackage] Invalid integer for LEDGER_PSP_RATE: 'abc'`).
 
-`StartupError` accepts a message, a single exception or a sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
+`StartupError` is an `ExceptionGroup`, so `except*` can handle one kind of error and a full traceback shows each of them; `errors` is the same tuple as `exceptions`. A subclass with its own arguments must override `__new__`, as for any `ExceptionGroup`. It accepts a message, a single exception or a non-empty sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
 
 ### Env access
 
@@ -115,9 +115,26 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 
 - `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate morph alias/rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
 - `r.on_startup(fn)` — sync or async, run in registration order inside an app `UnitScope` during lifespan/`async with app` startup, before ticks start and before the server accepts traffic or `queue:work` begins. Console commands run them too (a one-off command that dispatches a batch needs the callbacks you register there), except the schema/introspection built-ins — `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `make:job`, `schema:dump`, `route:list`, `openapi:export`, `event:list`, `schedule:list`, `vendor:publish` — which skip the startup hooks (and the matching `on_shutdown` hooks) so a hook may touch tables `migrate` has not created yet. Set `with_startup_hooks = False` (or `(ctx) -> bool`) on a custom command to opt out the same way. `async with app` and `TestClient` always run them. A raising hook aborts startup with a `StartupError` (the app is shut back down).
-- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice).
+- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice). If startup fails before it reaches a package's `on_startup` hooks, the shutdown hooks that package registered after them are skipped. Shutdown hooks registered before any `on_startup`, or in `Options.register`, always run. A package whose startup hook failed still runs its shutdown hooks, so write them to cope with a half-finished start.
 - `r.channel(pattern, fn)` — registers a broadcast channel authorizer on this App's hub (`app.reverb.authorize`); see Realtime in [HTTP and Routing](http-and-routing.md).
 - `r.rate_limiter(name, fn)` — registers a named limiter on `app.rate_limiter` for `Throttle.named(name)`; duplicate names fail startup.
+
+## Several server workers
+
+`python main.py serve` runs one process. For several, start uvicorn with the `create_app()` factory in `app/bootstrap.py`, and set `WEB_CONCURRENCY` so uvicorn and Karu's startup checks agree on the number:
+
+```bash
+WEB_CONCURRENCY=4 uv run uvicorn app.bootstrap:create_app --factory --no-proxy-headers --no-access-log \
+    --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30
+```
+
+Set `BROADCAST_DRIVER=redis` and `REDIS_URL` too: the default `local` driver only reaches sockets in its own process, so startup stops when there is more than one worker. Apps that don't broadcast can use `BROADCAST_DRIVER=null`. Set `CACHE_DRIVER=redis` or `database` as well: rate limits, login throttling included, are counted in the cache, and with the default `memory` driver each worker counts on its own, so the real limit is multiplied by the number of workers.
+
+uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-access-log` keeps tokens in URLs out of the logs; Karu has its own access log (`LOG_ACCESS_LEVEL`). `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
+
+## Standard library logging
+
+Records sent through Python's `logging`, by Karu, your app or a library, go to the app logger with a `logger` field when the process runs the app: any `main.py` command, or an ASGI server. The `karu` and `app` loggers follow `LOG_LEVEL`; other loggers keep Python's default, `WARNING`, because some libraries write full URLs at `INFO`. To see one, call `logging.getLogger("httpx").setLevel("INFO")`. Karu leaves logging alone if you configured it yourself before `karu.run()` or the server starts (the root logger has a handler) or passed `Options(logger=...)`. Later than that, for example in a command, `logging.basicConfig()` does nothing unless you pass `force=True`, because the root logger already has Karu's handler. If your own `log_handler` copies events to a stdlib logger, set `propagate = False` on that logger so they don't come back a second time.
 
 ## `App` Lifecycle & Runtime Accessors
 
@@ -134,9 +151,9 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.notifications`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
-## JSON encoding (`karu.json`)
+## JSON encoding (`karu.jsonlib`)
 
-`karu.json.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
+`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 
@@ -157,7 +174,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | Group | Key Env Vars (with defaults) |
 | --- | --- |
 | `app` | `APP_NAME` (`"Karu"`), `APP_ENV` (`"production"`), `APP_DEBUG` (`False`), `APP_URL` (`"http://localhost"`), `APP_KEY` (`""`), `APP_PREVIOUS_KEYS`, `APP_TIMEZONE` (`"UTC"`), `APP_LOCALE` (`"en"`) |
-| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`) |
+| `server` | `SERVER_HOST` (`"127.0.0.1"`), `SERVER_PORT` (`8000`), `SERVER_BODY_TIMEOUT` (`60s`), `SERVER_SHUTDOWN_TIMEOUT` (`30s`), `TRUSTED_PROXIES` (`()` fail-closed — set explicit proxy IPs/CIDRs behind a reverse proxy), `SERVER_MAX_BODY_BYTES` (10 MiB), `SERVER_MAX_UPLOAD_BYTES` (50 MiB), `SERVER_WORKERS` (`1`, falls back to `WEB_CONCURRENCY`; the number of server processes, checked against `BROADCAST_DRIVER=local`; see [Several server workers](#several-server-workers)) |
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`), `LOG_FORMAT` (`""`; `"json"` or `"console"`), `LOG_ACCESS_LEVEL` (`""`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`), `TRACING_SAMPLE_RATIO` (`1.0`), `TRACING_HEADERS` (comma-separated `key=value` OTLP headers) |
@@ -207,8 +224,8 @@ HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotat
 
 | Module | Exports |
 | --- | --- |
-| `karu.date` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
-| `karu.str` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `plural`, `singular`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
+| `karu.dates` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
+| `karu.strings` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `plural`, `singular`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
 | `karu.number` | `format`, `currency`, `cents`, `percentage`, `abbreviate`, `file_size`, `ordinal`, `clamp` |
 | `karu.numeric` | `Decimal`, `from_db`, `from_int`, `parse`, `quantize`, `to_json_str`, `zero` |
 

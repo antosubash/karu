@@ -27,8 +27,7 @@ from karu.testing.contracts._model_schema import (
     Video,
     create_contract_schema,
 )
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,8 +168,8 @@ async def test_load_missing_skips_loaded_none_and_dotted_children() -> None:
 
 async def test_app_morph_map_and_fallback_alias() -> None:
     def api(router: Router) -> None:
-        async def demo(r: Request) -> Response:
-            del r
+        async def demo(request: Request) -> Response:
+            del request
             a = await model.create(Author, {"name": "Ada"})
             post = await model.create(Post, {"author_id": a.id, "title": "Mapped"})
             video = await model.create(Video, {"title": "Clip"})

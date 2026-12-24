@@ -32,7 +32,7 @@ def _plaintext(value: Any, where: str) -> str:
     raise TypeError(
         f"Cannot store {type(plain).__name__} in encrypted column {where}: encrypted columns "
         "hold strings (str, SecretStr or Encrypted[str]). Serialize other values first "
-        "(e.g. karu.json.dumps(...))."
+        "(e.g. karu.jsonlib.dumps(...))."
     )
 
 

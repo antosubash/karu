@@ -52,7 +52,7 @@ from karu.schedule.commands import ScheduleListCommand, ScheduleRunCommand, Sche
 from karu.schema import Schema
 from karu.testing import TestClient
 from karu.web import Request, Response
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 
 def _console_ctx(
@@ -302,8 +302,8 @@ async def test_migrate_status_no_wrap_and_json(tmp_path: Path) -> None:
 
 async def test_route_list_json_middleware_count_int() -> None:
     def _api(router: Router) -> None:
-        async def ping(r: Request) -> Response:
-            del r
+        async def ping(request: Request) -> Response:
+            del request
             return json_response({"ok": True})
 
         router.get("/ping", ping).name("api.ping")

@@ -83,12 +83,12 @@ from karu import httpclient
 from karu.web import Request, Response, stream
 
 
-async def proxy_events(r: Request) -> Response:
+async def proxy_events(request: Request) -> Response:
     async def chunks() -> AsyncIterator[bytes]:
         client = httpclient.base_url("https://upstream.example").timeout(30.0)
         try:
             async with client.stream(
-                "GET", "/events", headers={"X-Request-Id": r.request_id}
+                "GET", "/events", headers={"X-Request-Id": request.request_id}
             ) as resp:
                 async for chunk in resp.aiter_bytes():
                     yield chunk

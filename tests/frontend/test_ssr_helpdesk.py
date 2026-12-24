@@ -290,8 +290,8 @@ def test_ssr_scaffold_env_mail_hints_and_smoke_assertion(tmp_path: Path) -> None
 
 async def test_info_route_count_matches_route_list() -> None:
     def _web(router: Router) -> None:
-        async def home(r: Request) -> Response:
-            del r
+        async def home(request: Request) -> Response:
+            del request
             return text_response("ok")
 
         router.get("/", home).name("home")

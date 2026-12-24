@@ -7,7 +7,7 @@ from typing import Any
 
 from karu.config._paths import anchor_sqlite_url
 from karu.config.models import DatabaseConfig
-from karu.web.response import Response, json
+from karu.web.response import Response, json_response
 
 __all__ = ["DEFAULT_READINESS_TIMEOUT", "build_readiness_response"]
 
@@ -75,7 +75,7 @@ async def build_readiness_response(
     """Build the JSON readiness probe response (200 ok, 503 shutting_down / degraded)."""
     stop_event = getattr(app, "stop_event", None)
     if stop_event is not None and stop_event.is_set():
-        return json({"status": "shutting_down", "checks": {}}, status=503)
+        return json_response({"status": "shutting_down", "checks": {}}, status=503)
 
     checks: dict[str, str] = {}
     if _has_configured_db(app):
@@ -84,5 +84,5 @@ async def build_readiness_response(
         checks["redis"] = await _check_redis(app, timeout)
 
     if all(state == "ok" for state in checks.values()):
-        return json({"status": "ok", "checks": checks}, status=200)
-    return json({"status": "degraded", "checks": checks}, status=503)
+        return json_response({"status": "ok", "checks": checks}, status=200)
+    return json_response({"status": "degraded", "checks": checks}, status=503)

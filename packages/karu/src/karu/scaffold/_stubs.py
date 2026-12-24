@@ -123,19 +123,18 @@ Register in app/routes/web.py or app/routes/api.py, e.g.::
 
 from __future__ import annotations
 
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
-async def index(r: Request) -> Response:
+async def index(request: Request) -> Response:
     """List {slug}."""
-    del r
+    del request
     return json_response({{"data": []}})
 
 
-async def show(r: Request) -> Response:
+async def show(request: Request) -> Response:
     """Show one item by its ``{{id}}`` route parameter."""
-    return json_response({{"id": r.path_params["id"]}})
+    return json_response({{"id": request.path_params["id"]}})
 '''
 
 TEST = '''"""Tests for {name}."""

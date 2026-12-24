@@ -12,7 +12,7 @@ from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 def register(router: Router, cfg: Config) -> None:
     """Register browser-facing web routes and static Vite asset serving."""
     del cfg
-    router.get("/build/{path...}", welcome.build_asset).name("build.asset")
+    router.get("/build/{path:path}", welcome.build_asset).name("build.asset")
     web_mw = (
         EncryptCookies(),
         StartSession(),

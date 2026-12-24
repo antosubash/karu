@@ -27,8 +27,7 @@ from karu.crypt import generate_key
 from karu.session import EncryptCookies, StartSession
 from karu.testing import TestClient
 from karu.testing.web import TestResponse
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 CONFIG = OAuthConfig("client-1", SecretStr("top-secret"), "https://app.example.com/callback")
 TOKEN = {"access_token": "tok"}
@@ -73,11 +72,11 @@ async def _login(
     transport = _transport(_token if id_token else token, profile, emails)
     provider = provider_cls(CONFIG, transport=transport, **options)
 
-    async def _start(r: Request) -> Response:
-        return provider.redirect(r)
+    async def _start(request: Request) -> Response:
+        return provider.redirect(request)
 
-    async def _callback(r: Request) -> Response:
-        user = await provider.user(r)
+    async def _callback(request: Request) -> Response:
+        user = await provider.user(request)
         return json_response(
             {"id": user.id, "email": user.email, "email_verified": user.email_verified}
         )
@@ -244,11 +243,11 @@ async def test_id_token_verifier() -> None:
 async def test_redirect_and_callback_need_a_session() -> None:
     provider = GoogleProvider(CONFIG)
 
-    async def _start(r: Request) -> Response:
-        return provider.redirect(r)
+    async def _start(request: Request) -> Response:
+        return provider.redirect(request)
 
-    async def _callback(r: Request) -> Response:
-        await provider.user(r)
+    async def _callback(request: Request) -> Response:
+        await provider.user(request)
         raise AssertionError("unreachable")
 
     routes = Routes(api=lambda r: (r.get("/start", _start), r.get("/callback", _callback)))

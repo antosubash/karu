@@ -30,7 +30,7 @@ A full-stack Karu application with an Inertia, React, TypeScript and Tailwind fr
 - Keep handlers thin: validate, authorize, act, respond. Use `index`, `create`, `store`, `show`, `edit`, `update` and `destroy`. When an operation does not fit, add a sub-resource module instead of a new verb.
 - Put reusable multi-step operations in plain async functions under `app/actions/`.
 - List each new command, job, listener, seeder and migration in its package's tuple. The app never scans folders.
-- Read the time with `karu.date.now()` so tests can control it, and read settings in `Services.build` or configuration rather than in handlers.
+- Read the time with `karu.dates.now()` so tests can control it, and read settings in `Services.build` or configuration rather than in handlers.
 - Test behavior through HTTP requests with the built-in fakes, and test jobs and listeners directly.
 
 ## Skills

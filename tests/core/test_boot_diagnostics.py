@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import pickle
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
-from typing import Annotated, assert_type
+from typing import Annotated, Any, assert_type
 
 import pytest
 
@@ -195,3 +196,27 @@ def test_counted_make_is_deprecated_in_favour_of_make_many() -> None:
     with pytest.warns(DeprecationWarning, match="make_many"):
         rows: object = factory.make()
     assert isinstance(rows, list) and len(rows) == 2
+
+
+def test_startup_error_is_an_exception_group() -> None:
+    def fail() -> None:
+        try:
+            raise KeyError("APP_KEY")
+        except KeyError as exc:
+            raise StartupError([ValueError("bad port"), exc]) from None
+
+    caught: list[ExceptionGroup[Any]] = []
+    try:
+        fail()
+    except* KeyError as group:
+        caught.append(group)
+    except* ValueError as group:
+        caught.append(group)
+    assert [type(g) for g in caught] == [StartupError, StartupError]
+    assert "(1 error)" in str(caught[0]) and "APP_KEY" in str(caught[0])
+
+    err = StartupError([ValueError("a"), ValueError("b")])
+    assert err.errors is err.exceptions
+    assert isinstance(err, karu.errors.KaruError)
+    again = pickle.loads(pickle.dumps(err))  # noqa: S301
+    assert type(again) is StartupError and str(again) == str(err)

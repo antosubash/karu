@@ -27,8 +27,9 @@ from karu.reverb import serve
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import TestClient, fake_broadcast
+from karu.web import json_response
 from karu.web.request import Request
-from karu.web.response import Response, json
+from karu.web.response import Response
 from karu.web.websocket import WebSocket
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -114,7 +115,7 @@ async def test_live_prop_initial_html_and_xhr_hydration_with_metadata(tmp_path: 
         return {"active": 7}
 
     def web(router: Router) -> None:
-        async def dashboard(r: Request) -> Response:
+        async def dashboard(request: Request) -> Response:
             return await render(
                 "Dashboard",
                 {
@@ -127,7 +128,7 @@ async def test_live_prop_initial_html_and_xhr_hydration_with_metadata(tmp_path: 
                     ),
                     "static_live": live("status", "green"),
                 },
-                r=r,
+                request=request,
             )
 
         router.middleware(InertiaMiddleware()).get("/dashboard", dashboard)
@@ -187,7 +188,7 @@ async def test_live_prop_partial_reload_only_evaluates_requested_props(tmp_path:
         return f"v{calls['summary']}"
 
     def web(router: Router) -> None:
-        async def dashboard(r: Request) -> Response:
+        async def dashboard(request: Request) -> Response:
             return await render(
                 "Dashboard",
                 {
@@ -195,7 +196,7 @@ async def test_live_prop_partial_reload_only_evaluates_requested_props(tmp_path:
                     "orders": live("orders", load_orders, throttle_ms=100),
                     "summary": load_summary,
                 },
-                r=r,
+                request=request,
             )
 
         router.middleware(InertiaMiddleware()).get("/dashboard", dashboard)
@@ -232,7 +233,7 @@ async def test_live_prop_partial_reload_only_evaluates_requested_props(tmp_path:
 
 async def test_broadcast_live_with_broadcast_fake(tmp_path: Path) -> None:
     def web(router: Router) -> None:
-        async def notify(r: Request) -> Response:
+        async def notify(request: Request) -> Response:
             await broadcast_live("orders.42", props=["orders", "totals"])
             with to_others():
                 await broadcast_live(
@@ -240,7 +241,7 @@ async def test_broadcast_live_with_broadcast_fake(tmp_path: Path) -> None:
                     event="orders.updated",
                 )
             await broadcast_live("orders.42", except_socket_id="123.456")
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         router.post("/notify", notify)
 
@@ -269,14 +270,14 @@ async def test_broadcast_live_delivers_over_reverb_ws_with_private_auth(tmp_path
 
     def web(router: Router) -> None:
         def group(g: Router) -> None:
-            async def login(r: Request) -> Response:
-                r.session.user_id = int(r.path_value("id"))
-                return json({"ok": True})
+            async def login(request: Request) -> Response:
+                request.session.user_id = int(request.path_value("id"))
+                return json_response({"ok": True})
 
-            async def push(r: Request) -> Response:
-                channel = r.path_value("channel")
+            async def push(request: Request) -> Response:
+                channel = request.path_value("channel")
                 await broadcast_live(channel, props=["orders"])
-                return json({"ok": True})
+                return json_response({"ok": True})
 
             async def ws_endpoint(ws: WebSocket) -> None:
                 await serve(ws)
@@ -373,7 +374,7 @@ def test_live_rejects_invalid_event_name(bad_event: str) -> None:
 async def test_broadcast_live_rejects_invalid_inputs(tmp_path: Path) -> None:
     def web(router: Router) -> None:
         async def ping(_r: Request) -> Response:
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         router.get("/ping", ping)
 
@@ -392,16 +393,16 @@ async def test_broadcast_live_rejects_invalid_inputs(tmp_path: Path) -> None:
 async def test_live_props_multi_app_isolation(tmp_path: Path) -> None:
     def make_routes(label: str) -> Any:
         def web(router: Router) -> None:
-            async def page(r: Request) -> Response:
+            async def page(request: Request) -> Response:
                 return await render(
                     "Home",
                     {"feed": live(f"feed.{label}", lambda: label)},
-                    r=r,
+                    request=request,
                 )
 
-            async def trigger(r: Request) -> Response:
+            async def trigger(request: Request) -> Response:
                 await broadcast_live(f"feed.{label}", props=["feed"])
-                return json({"app": label})
+                return json_response({"app": label})
 
             router.middleware(InertiaMiddleware()).get("/", page)
             router.post("/trigger", trigger)
@@ -433,7 +434,7 @@ async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: P
     def web(router: Router) -> None:
         async def push(_r: Request) -> Response:
             await broadcast_live("orders", props=["orders"])
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         async def ws_endpoint(ws: WebSocket) -> None:
             await serve(ws)

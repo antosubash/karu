@@ -16,7 +16,7 @@ from karu.factory._helpers import (
     _resolve_pk_name,
     _warn_counted,
 )
-from karu.str.case import snake
+from karu.strings.case import snake
 
 __all__ = ["Factory"]
 

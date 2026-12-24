@@ -72,9 +72,9 @@ async def test_once_prop_retains_metadata_when_skipped_via_except_header(tmp_pat
         calls += 1
         return {"theme": "dark"}
 
-    async def page(r: Request) -> Response:
-        return await r.app.inertia.render(
-            r,
+    async def page(request: Request) -> Response:
+        return await request.app.inertia.render(
+            request,
             "Settings",
             {"cfg": once(load_cfg, key="shared_cfg", expires=timedelta(minutes=5))},
         )
@@ -112,9 +112,9 @@ async def test_scroll_prop_emits_merge_and_prepend_props_and_honors_reset(tmp_pa
         has_more=True,
     )
 
-    async def feed(r: Request) -> Response:
-        return await r.app.inertia.render(
-            r,
+    async def feed(request: Request) -> Response:
+        return await request.app.inertia.render(
+            request,
             "Feed",
             {
                 "items": scroll(paginator, wrapper="data"),
@@ -189,12 +189,12 @@ async def test_ssr_full_inertia_body_emits_single_root(tmp_path: Path) -> None:
 async def test_named_error_bag_nested_and_default_flat(tmp_path: Path) -> None:
     store = MemorySessionStore()
 
-    async def form(r: Request) -> Response:
-        if r.query_params.get("bag") == "login":
-            r.session.flash_errors({"email": ["required"]}, bag="login")
-        elif r.query_params.get("bag") == "default":
-            r.session.flash_errors({"name": ["too short"]})
-        return await r.app.inertia.render(r, "Form", {})
+    async def form(request: Request) -> Response:
+        if request.query_params.get("bag") == "login":
+            request.session.flash_errors({"email": ["required"]}, bag="login")
+        elif request.query_params.get("bag") == "default":
+            request.session.flash_errors({"name": ["too short"]})
+        return await request.app.inertia.render(request, "Form", {})
 
     def mw(stacks: Any) -> None:
         stacks.web.append(StartSession(store))
@@ -252,11 +252,11 @@ def test_starter_template_routes_include_inertia_middleware() -> None:
 
 
 async def test_location_and_middleware_redirects_vary_on_x_inertia(tmp_path: Path) -> None:
-    async def go(r: Request) -> Response:
-        return r.app.inertia.location("https://example.com/auth", r=r)
+    async def go(request: Request) -> Response:
+        return request.app.inertia.location("https://example.com/auth", request=request)
 
-    async def plain_redirect(r: Request) -> Response:
-        del r
+    async def plain_redirect(request: Request) -> Response:
+        del request
         return redirect("/after", status=302)
 
     def routes(router: Any) -> None:

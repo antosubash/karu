@@ -53,8 +53,8 @@ def test_asyncpg_scheme_error_hint(scheme: str) -> None:
     assert "postgresql+psycopg://" in msg
 
 
-def test_other_unsupported_scheme_unchanged() -> None:
-    with pytest.raises(DialectCapabilityError, match=r"^Unsupported database URL scheme: 'mysql'$"):
+def test_other_unsupported_scheme_names_the_supported_ones() -> None:
+    with pytest.raises(DialectCapabilityError, match=r"scheme: 'mysql'\. Use sqlite:// or"):
         normalize_db_url("mysql://user:pass@127.0.0.1/db")
 
 
@@ -298,7 +298,7 @@ async def test_vary_header_deduplicated() -> None:
 
     def web(router: Router) -> None:
         async def external_docs(req: Request) -> Response:
-            return req.app.inertia.location("https://example.com/docs", r=req)
+            return req.app.inertia.location("https://example.com/docs", request=req)
 
         router.get("/external/docs", external_docs)
 

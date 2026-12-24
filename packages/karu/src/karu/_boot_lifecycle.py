@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import inspect
-import logging
 from typing import Any
 
 from karu._internal.errors import StartupError
 from karu.config.env import is_production_env
-
-_logger = logging.getLogger("karu.runtime")
 
 __all__ = ["log_app_warning", "run_startup_hooks", "run_tick", "start_app", "warn_wildcard_proxies"]
 
@@ -26,14 +23,21 @@ def log_app_warning(app_logger: Any, event: str, detail: str) -> None:
 
 async def run_startup_hooks(app: Any) -> None:
     """Run on_startup hooks in registration order inside one app UnitScope."""
-    hooks = tuple(getattr(app, "_startup_hooks", ()))
+    hooks = app._startup_hooks
     if not hooks:
         return
     async with app.scope():
-        for hook in hooks:
-            outcome = hook()
-            if inspect.isawaitable(outcome):
-                await outcome
+        for index, hook in enumerate(hooks):
+            try:
+                outcome = hook.fn()
+                if inspect.isawaitable(outcome):
+                    await outcome
+            except BaseException:
+                # An owned shutdown hook follows its package's startup hooks (see Hook.owner):
+                # keep it only if startup reached one of them.
+                reached = {None, *(h.owner for h in hooks[: index + 1])}
+                app._hooks_to_stop = tuple(h for h in app._hooks_to_stop if h.owner in reached)
+                raise
 
 
 def warn_wildcard_proxies(app: Any) -> None:
@@ -41,11 +45,10 @@ def warn_wildcard_proxies(app: Any) -> None:
     proxies = getattr(app, "_proxies", None)
     if proxies is not None and proxies.trust_all and is_production_env(app.config.app.env):
         msg = (
-            "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
+            "TRUSTED_PROXIES includes '*' in production; "
             "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
             "X-Forwarded-For spoofing."
         )
-        _logger.warning(msg)
         log_app_warning(getattr(app, "logger", None), "security.trusted_proxies_wildcard", msg)
 
 
@@ -58,11 +61,10 @@ async def start_app(app: Any, *, hooks: bool = True) -> None:
 
     app.stop_event.clear()
     app._background.reopen()
-    app._shutdown_hooks_armed = True
     app._exit_stack = AsyncExitStack()
     await app._exit_stack.__aenter__()
     app._started = True
-    app._startup_hooks_ran = hooks
+    app._hooks_to_stop = tuple(h for h in app._shutdown_hooks if hooks or h.framework)
     try:
         if hooks:
             await run_startup_hooks(app)

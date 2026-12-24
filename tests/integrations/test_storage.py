@@ -91,8 +91,8 @@ def _make_app(disk: Disk, *, max_upload_bytes: int = 50 * 1024 * 1024) -> App:
         async def _serve_download(req: Request) -> Response:
             return await disk_download(disk, req.path_value("name"), filename='evil\r\n"report.pdf')
 
-        router.get("/direct/file/{name...}", _serve_file)
-        router.get("/direct/download/{name...}", _serve_download)
+        router.get("/direct/file/{name:path}", _serve_file)
+        router.get("/direct/download/{name:path}", _serve_download)
 
     return App(Options(routes=Routes(api=_register, api_prefix="")))
 

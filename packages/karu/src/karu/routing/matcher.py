@@ -214,10 +214,10 @@ class CompiledRouter:
     ) -> None:
         ordered = sorted(
             routes,
-            key=lambda r: (
-                1 if r.domain else 0,
-                1 if r.domain and "*" not in r.domain else 0,
-                r.specificity,
+            key=lambda route: (
+                1 if route.domain else 0,
+                1 if route.domain and "*" not in route.domain else 0,
+                route.specificity,
             ),
             reverse=True,
         )

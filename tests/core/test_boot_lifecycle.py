@@ -152,7 +152,7 @@ async def test_wildcard_proxy_warning_not_emitted_by_cli_commands(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     env = read_testing_env({"APP_ENV": "production", "TRUSTED_PROXIES": "*"})
-    app = App(Options(env=env))
+    app = App(Options(env=env, logger=logging.getLogger("karu.runtime")))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         assert await Console(app).arun(["route:list"]) == 0
     assert not any("trusted_proxies_wildcard" in r.message for r in caplog.records)

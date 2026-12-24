@@ -13,7 +13,7 @@ from karu._internal.errors import InvalidSignatureError
 from karu._internal.protocols import Clock, EncrypterProtocol, RouteKeyable
 from karu._internal.routepattern import CompiledPattern, format_pattern, parse_pattern
 from karu.crypt.types import MissingKeyError
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.urls.signed import EXPIRES_PARAM, SIGNATURE_PARAM, sign_bytes
 from karu.urls.signed import verify as verify_signed
 

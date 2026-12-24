@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.storage._s3_helpers import (
     build_s3_store,
     extract_s3_content_type,

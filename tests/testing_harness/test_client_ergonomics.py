@@ -14,7 +14,7 @@ from karu.middleware import MiddlewareStacks
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
-from karu.web import Request, Response, event_stream, html, json
+from karu.web import Request, Response, event_stream, html, json_response
 from karu.web.sse import SSEEvent
 
 _TOKEN_RE = re.compile(r'name="_token" value="([^"]+)"')
@@ -136,7 +136,7 @@ def _sse_options() -> Options:
         return event_stream(gen())
 
     async def plain(req: Request) -> Response:
-        return json({"ok": True})
+        return json_response({"ok": True})
 
     def routes(r: Router) -> None:
         r.get("/events", events)
@@ -186,13 +186,13 @@ async def test_status_assertions_include_karu_reason() -> None:
 
 async def test_client_and_precognition_put_patch_delete_json_helpers() -> None:
     from karu.validation import HandlePrecognition
-    from karu.web import json as json_resp
+    from karu.web import json_response as json_resp
 
-    async def echo(r: Request) -> Response:
-        raw = await r.body()
-        body = await r.json() if raw else None
+    async def echo(request: Request) -> Response:
+        raw = await request.body()
+        body = await request.json() if raw else None
         return json_resp(
-            {"method": r.method, "body": body, "precog": r.headers.get("precognition")}
+            {"method": request.method, "body": body, "precog": request.headers.get("precognition")}
         )
 
     def routes(r: Router) -> None:

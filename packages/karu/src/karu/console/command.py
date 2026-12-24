@@ -50,10 +50,11 @@ class Command(Protocol):
 
     Options are validated before ``handle`` runs: the accepted ``--names`` are
     ``accepted_options`` (an iterable of names without dashes) when declared, else every
-    ``--flag`` / ``-f`` spelled in ``usage``. An unknown option fails with a did-you-mean
-    hint (exit 1). Commands with neither attribute accept any option; set
-    ``accepted_options = None`` explicitly to opt out. ``--force``, ``--isolated``,
-    ``--show`` and ``--help`` are always accepted.
+    ``--flag`` / ``-f`` spelled in ``usage``. Options that take a value are accepted too:
+    those shown with one in ``usage`` (``--limit=<n>``) or listed in ``value_options``.
+    An unknown option fails with a did-you-mean hint (exit 1). Commands with neither
+    ``accepted_options`` nor ``usage`` accept any option; set ``accepted_options = None`` to opt
+    out explicitly. ``--force``, ``--isolated``, ``--show`` and ``--help`` are always accepted.
     """
 
     name: str

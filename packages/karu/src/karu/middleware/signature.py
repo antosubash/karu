@@ -26,13 +26,15 @@ class ValidateSignature:
         self._generator = generator
         self._ignore: tuple[str, ...] = tuple(ignore)
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    async def handle(self, request: Request, next: Next) -> Response:
         gen = self._generator
         if gen is None:
-            app_urls = get_attr_without_masking(r.app, "urls") if r.app is not None else None
+            app_urls = (
+                get_attr_without_masking(request.app, "urls") if request.app is not None else None
+            )
             if isinstance(app_urls, Generator):
                 gen = app_urls
         if gen is None:
             raise InvalidSignatureError("No URL generator configured for signature verification.")
-        gen.verify_request(r, ignore=self._ignore)
-        return await next(r)
+        gen.verify_request(request, ignore=self._ignore)
+        return await next(request)

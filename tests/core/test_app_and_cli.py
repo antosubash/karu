@@ -37,7 +37,7 @@ from karu.crypt import generate_key
 from karu.middleware import HandleCORS
 from karu.routing import Router
 from karu.testing import CommandTester, TestClient
-from karu.web import Request, Response, created, html, json, no_content, redirect, text
+from karu.web import Request, Response, created, html, json_response, no_content, redirect, text
 
 
 class _Checks:
@@ -129,8 +129,8 @@ def test_startup_error_aggregates_all_boot_errors() -> None:
     bad_env = read_testing_env({"SERVER_PORT": "not-a-number", "APP_DEBUG": "maybe"})
 
     def bad_routes(router: Router) -> None:
-        async def h(r: Request) -> Response:
-            del r
+        async def h(request: Request) -> Response:
+            del request
             return text("ok")
 
         router.get("/items/{a}", h).name("items")
@@ -164,9 +164,9 @@ async def test_packages_dedup_order_builders_and_override() -> None:
     log: list[str] = []
 
     def web(router: Router) -> None:
-        async def check(r: Request) -> Response:
-            del r
-            return json({"items": services_of(_Checks).items})
+        async def check(request: Request) -> Response:
+            del request
+            return json_response({"items": services_of(_Checks).items})
 
         router.get("/checks", check)
 
@@ -211,8 +211,8 @@ async def test_once_finish_and_background_lifecycle() -> None:
         return f"user-{user_id}"
 
     def web(router: Router) -> None:
-        async def handler(r: Request) -> Response:
-            del r
+        async def handler(request: Request) -> Response:
+            del request
             t1, t2 = await asyncio.gather(compute_token(), compute_token())
             u1 = await fetch_user(1)
             u1b = await fetch_user(1)
@@ -227,7 +227,7 @@ async def test_once_finish_and_background_lifecycle() -> None:
                 bg_finished.set()
 
             background(bg_job)
-            return json({"tokens": [t1, t2], "users": [u1, u1b, u2]})
+            return json_response({"tokens": [t1, t2], "users": [u1, u1b, u2]})
 
         router.get("/work", handler)
 
@@ -268,36 +268,36 @@ async def test_once_finish_and_background_lifecycle() -> None:
 
 async def test_test_client_fluent_assertions_and_clock_cookie_expiry() -> None:
     def web(router: Router) -> None:
-        async def page(r: Request) -> Response:
-            del r
+        async def page(request: Request) -> Response:
+            del request
             return html("<h1>Hello <span>Karu</span></h1><p>First</p><p>Second</p>")
 
-        async def mk_created(r: Request) -> Response:
-            del r
+        async def mk_created(request: Request) -> Response:
+            del request
             return created({"id": 7, "tags": ["a", "b"]}, location="/items/7")
 
-        async def empty(r: Request) -> Response:
-            del r
+        async def empty(request: Request) -> Response:
+            del request
             return no_content()
 
-        async def redir(r: Request) -> Response:
-            del r
+        async def redir(request: Request) -> Response:
+            del request
             return redirect("/dest", status=302)
 
-        async def forbid(r: Request) -> Response:
-            del r
+        async def forbid(request: Request) -> Response:
+            del request
             raise ForbiddenError("no")
 
-        async def unauth(r: Request) -> Response:
-            del r
+        async def unauth(request: Request) -> Response:
+            del request
             raise UnauthorizedError("login")
 
-        async def set_cookie(r: Request) -> Response:
-            del r
+        async def set_cookie(request: Request) -> Response:
+            del request
             return text("set").with_cookie(new_cookie("ephem", "v1", max_age=60, secure=False))
 
-        async def read_cookie(r: Request) -> Response:
-            return json({"ephem": r.cookies.get("ephem")})
+        async def read_cookie(request: Request) -> Response:
+            return json_response({"ephem": request.cookies.get("ephem")})
 
         router.get("/page", page).name("page")
         router.post("/items", mk_created)
@@ -337,8 +337,8 @@ async def test_console_commands_and_click_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def web(router: Router) -> None:
-        async def home(r: Request) -> Response:
-            del r
+        async def home(request: Request) -> Response:
+            del request
             return text("home")
 
         router.get("/", home).name("home")

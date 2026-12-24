@@ -7,12 +7,21 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any, cast
 
-__all__ = ["GLOBAL_OPTIONS", "accepted_options", "unknown_command_message", "unknown_option"]
+from karu.console._args import is_value
+
+__all__ = [
+    "GLOBAL_OPTIONS",
+    "accepted_options",
+    "unknown_command_message",
+    "unknown_option",
+    "value_options",
+]
 
 GLOBAL_OPTIONS = frozenset({"force", "isolated", "show", "help", "h"})
 
 _USAGE_OPTION_RE = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]*)")
-_NUMBER_RE = re.compile(r"^-\d")
+# ``--limit=<n>`` or ``--limit <n>`` in a usage line: the option takes a value.
+_USAGE_VALUE_RE = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]*)(?:=| <)")
 _MISSING = object()
 
 # Commands known from other frameworks that Karu leaves out on purpose, with what to use.
@@ -32,19 +41,31 @@ def accepted_options(command: Any) -> frozenset[str] | None:
     if declared is None:
         return None
     if declared is not _MISSING:
-        return frozenset(str(name).lstrip("-") for name in cast("Iterable[Any]", declared))
-    usage = getattr(command, "usage", None)
-    if not usage:
+        names = frozenset(str(name).lstrip("-") for name in cast("Iterable[Any]", declared))
+        return names | value_options(command)
+    if not getattr(command, "usage", None):
         return None
+    return value_options(command) | _names_in_usage(command, _USAGE_OPTION_RE)
+
+
+def value_options(command: Any) -> frozenset[str]:
+    """Option names that take a value: shown so in ``usage`` or in ``command.value_options``."""
+    declared = getattr(command, "value_options", None) or ()
+    names = frozenset(str(name).lstrip("-") for name in declared)
+    return names | _names_in_usage(command, _USAGE_VALUE_RE)
+
+
+def _names_in_usage(command: Any, pattern: re.Pattern[str]) -> frozenset[str]:
+    usage = getattr(command, "usage", None) or ()
     lines: Iterable[str] = (usage,) if isinstance(usage, str) else usage
-    return frozenset(m.group(1) for line in lines for m in _USAGE_OPTION_RE.finditer(str(line)))
+    return frozenset(m.group(1) for line in lines for m in pattern.finditer(str(line)))
 
 
 def _option_tokens(args: Sequence[str]) -> Iterable[tuple[str, str]]:
     for arg in args:
         if arg == "--":
             return
-        if not arg.startswith("-") or arg == "-" or _NUMBER_RE.match(arg):
+        if is_value(arg):
             continue
         name = arg.lstrip("-").partition("=")[0]
         if name:

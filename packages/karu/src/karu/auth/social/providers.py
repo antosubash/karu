@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+import httpx2
+
 from karu.auth.social.oauth import (
     OAuthError,
     OAuthProvider,
@@ -42,11 +44,13 @@ class GitHubProvider(OAuthProvider):
 
     async def _fetch_userinfo(self, client: AsyncOAuth2Client) -> dict[str, Any]:
         profile = await super()._fetch_userinfo(client)
-        resp = await client.get(self.emails_url, headers={"Accept": "application/json"})
-        if resp.status_code != 200:
-            return profile
-        items = decode_provider_json(resp, "email")
-        if not isinstance(items, list):
+        try:
+            items = await self._fetch_emails(client)
+        except (OAuthError, httpx2.HTTPError):
+            if not profile.get("email"):
+                raise
+            return profile  # with an email that nothing says is verified
+        if items is None:
             return profile
         verified = [
             item
@@ -59,6 +63,14 @@ class GitHubProvider(OAuthProvider):
             profile["email"] = next((i["email"] for i in verified if i.get("primary")), None)
         profile["email_verified"] = any(i["email"] == profile["email"] for i in verified)
         return profile
+
+    async def _fetch_emails(self, client: AsyncOAuth2Client) -> list[Any] | None:
+        """Return the account's addresses, or None when the app may not read them."""
+        resp = await client.get(self.emails_url, headers={"Accept": "application/json"})
+        if resp.status_code != 200:
+            return None
+        items = decode_provider_json(resp, "email")
+        return items if isinstance(items, list) else None
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
         return self._build_user(

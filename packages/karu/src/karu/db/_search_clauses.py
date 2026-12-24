@@ -9,7 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
 
-from karu.db.dialect import Dialect, validate_identifier
+from karu.db.dialect import Dialect, VectorType, validate_identifier
 from karu.db.errors import DialectCapabilityError, InvalidIdentifierError
 from karu.db.registry import TableRegistry
 from karu.db.types import Vector
@@ -31,19 +31,6 @@ VECTOR_METRIC_OPS: dict[str, str] = {
     "l2": "<->",
     "inner_product": "<#>",
 }
-
-
-class _PgVectorType(sa.types.UserDefinedType[Any]):
-    """SQLAlchemy type stub emitting ``CAST(:param AS vector)`` for pgvector."""
-
-    cache_ok = True
-
-    def get_col_spec(self, **kw: Any) -> str:
-        del kw
-        return "vector"
-
-
-_PG_VECTOR_TYPE = _PgVectorType()
 
 
 def normalize_fts_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
@@ -86,7 +73,7 @@ def coerce_vector_literal(vector: Sequence[float] | Vector) -> str:
 
 def compile_full_text_clause(
     *,
-    registry: TableRegistry | None,
+    registry: TableRegistry,
     table_name: str,
     dialect: Dialect,
     columns: tuple[str, ...],
@@ -124,14 +111,7 @@ def compile_full_text_clause(
 
 
 def compile_vector_order(
-    *,
-    registry: TableRegistry | None,
-    table_name: str,
-    dialect: Dialect,
-    col: str,
-    vector_op: str,
-    vector_literal: str,
-    col_ref_fn: Any,
+    *, dialect: Dialect, col_expr: Any, vector_op: str, vector_literal: str
 ) -> Any:
     """Compile a pgvector distance ORDER BY clause or fail fast on unsupported dialects."""
     if not dialect.supports_vector:
@@ -139,4 +119,4 @@ def compile_vector_order(
             f"Vector distance ordering is not supported by dialect {dialect.name!r}."
         )
     bp = sa.bindparam("karu_vec", value=vector_literal, type_=sa.Text(), unique=True)
-    return col_ref_fn(registry, table_name, col).op(vector_op)(sa.cast(bp, _PG_VECTOR_TYPE)).asc()
+    return col_expr.op(vector_op)(sa.cast(bp, VectorType())).asc()

@@ -19,7 +19,7 @@ from karu.db._sqlite import (
     configure_sqlite_events,
     is_sqlite_memory,
 )
-from karu.db.dialect import ensure_sqlite_parent_dir, normalize_db_url
+from karu.db.dialect import VectorType, ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import ConnectionLostError, is_connection_lost, translate_db_error
 from karu.db.types import ExecResult, RawExpr
 
@@ -137,6 +137,8 @@ def create_async_db_engine(
         if password_provider is not None:
             kwargs["async_creator"] = _build_psycopg_async_creator(sa_url, password_provider)
         engine = create_async_engine(sa_url, **kwargs)
+        dialect: Any = engine.dialect
+        dialect.ischema_names = {**dialect.ischema_names, "vector": VectorType}
 
     _configure_idle_ping_events(engine, idle_ping_seconds=idle_ping_seconds)
     return engine, dialect_name
@@ -283,7 +285,12 @@ async def fetch_scalar(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) 
     return (await conn.execute(stmt, bound)).scalar_one_or_none()
 
 
-async def exec_stmt(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) -> ExecResult:
-    res = await conn.execute(stmt, bound)
+async def exec_stmt(
+    conn: AsyncConnection, stmt: Any, bound: dict[str, Any] | list[dict[str, Any]] | None = None
+) -> ExecResult:
+    """Run a write; a list of ``bound`` rows is sent in batches that fit the driver's limits."""
+    res = await conn.execute(stmt, bound, execution_options={"preserve_rowcount": True})
     rows = tuple(dict(r) for r in res.mappings().all()) if res.returns_rows else ()
-    return ExecResult(int(res.rowcount or 0), getattr(res, "lastrowid", None), rows)
+    # With RETURNING, SQLAlchemy counts the rows sent, not those ON CONFLICT DO NOTHING kept.
+    count = len(rows) if res.returns_rows else int(res.rowcount or 0)
+    return ExecResult(count, getattr(res, "lastrowid", None), rows)

@@ -1,0 +1,288 @@
+"""Schema changes keep rows, constraints, indexes and triggers, and dumps reload them."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncGenerator
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+import pytest
+
+from karu._internal.json import SecretStr
+from karu.config.models import DatabaseConfig
+from karu.db import (
+    DB,
+    DBError,
+    DialectCapabilityError,
+    ForeignKeyViolationError,
+    UniqueViolationError,
+    open_db,
+)
+from karu.factory import Factory
+from karu.migrate import Migration, Migrator
+from karu.schema import Schema, dump_schema, load_schema_dump
+from karu.testing.services import require_postgres
+
+
+def _open(url: str) -> DB:
+    return open_db(DatabaseConfig(url=SecretStr(url)))
+
+
+@pytest.fixture
+async def sqlite_db(tmp_path: Path) -> AsyncGenerator[DB]:
+    db = _open(f"sqlite:///{tmp_path / 's.db'}")
+    try:
+        yield db
+    finally:
+        await db.close()
+
+
+@pytest.fixture
+async def db(db_url: str) -> AsyncGenerator[DB]:
+    database = _open(db_url)
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+async def _autocommit(db: DB, sql: str) -> None:
+    async with db.primary_engine.connect() as conn:
+        autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        await autocommit.exec_driver_sql(sql)
+
+
+async def _parent_and_child(s: Schema) -> None:
+    await s.create("teams", lambda t: (t.id(), t.string("name")))
+    await s.create(
+        "members",
+        lambda t: (t.id(), t.foreign_id("team_id").constrained(on_delete="cascade")),
+    )
+    await s.db.table("teams").insert({"id": 1, "name": "a"})
+    await s.db.table("members").insert_many([{"id": 1, "team_id": 1}, {"id": 2, "team_id": 1}])
+
+
+async def test_adding_columns_in_a_transaction_keeps_child_rows(db: DB) -> None:
+    s = Schema(db)
+    await _parent_and_child(s)
+    async with db.transaction():
+        await s.alter(
+            "teams",
+            lambda t: (
+                t.integer("size").default(10),
+                t.boolean("open").default(True),
+                t.string("label").default("it's :new"),
+                t.integer("double").nullable().generated_as("id * 2", stored=False)
+                if db.dialect.name == "sqlite"
+                else t.integer("double").nullable().generated_as("id * 2"),
+            ),
+        )
+        await s.alter("teams", lambda t: t.rename_column("name", "title"))
+    row = await db.table("teams").sole()
+    assert (row["size"], bool(row["open"]), row["label"]) == (10, True, "it's :new")
+    assert (row["double"], row["title"]) == (2, "a")
+    assert await db.table("members").count() == 2
+
+
+async def test_rebuilding_a_referenced_table_in_a_transaction_is_refused(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    async with sqlite_db.transaction():
+        for change in (
+            lambda t: t.integer("n").nullable().generated_as("id * 2"),
+            lambda t: t.primary("id", "name"),
+            lambda t: t.drop_column("name"),
+        ):
+            with pytest.raises(DialectCapabilityError, match="Cannot safely rebuild"):
+                await s.alter("teams", change)
+    assert await sqlite_db.table("members").count() == 2
+
+
+async def test_foreign_key_columns_can_be_added_and_dropped(db: DB) -> None:
+    s = Schema(db)
+    await _parent_and_child(s)
+    await s.alter("members", lambda t: t.foreign_id("backup_id").nullable().constrained("teams"))
+    with pytest.raises(ForeignKeyViolationError):
+        await db.table("members").insert({"id": 3, "team_id": 1, "backup_id": 99})
+    await s.alter(
+        "members",
+        lambda t: (t.drop_foreign("fk_members_backup_id"), t.drop_foreign("fk_members_team_id")),
+    )
+    await db.table("members").insert({"id": 3, "team_id": 98, "backup_id": 99})
+    await db.table("members").where("team_id", 98).delete()
+    await s.alter(
+        "members", lambda t: t.foreign_id("team_id").constrained(on_delete="cascade").change()
+    )
+    assert [fk["referred_table"] for fk in await s.foreign_keys("members")] == ["teams"]
+
+
+async def test_rebuild_keeps_what_reflection_leaves_out(sqlite_db: DB) -> None:
+    db, s = sqlite_db, Schema(sqlite_db)
+    await s.create("log", lambda t: (t.id(), t.string("note")))
+    await s.create(
+        "notes",
+        lambda t: (
+            t.id(),
+            t.string("body"),
+            t.integer("n").default(1),
+            t.integer("twice").nullable().generated_as("n * 2"),
+            t.string("tag").default("a:b :new"),
+            t.string("extra").nullable().index(),
+            t.check("n < 100"),
+            t.check("body <> ':none'", name="ck_body"),
+            t.index("n", where="body <> ':x'"),
+        ),
+    )
+    await db.exec("CREATE UNIQUE INDEX notes_lower ON notes (lower(body))")
+    await db.exec(
+        "CREATE TRIGGER notes_ai AFTER INSERT ON notes "
+        "BEGIN INSERT INTO log (note) VALUES (new.body); SELECT 1; END"
+    )
+    await db.exec("CREATE VIEW short_notes AS SELECT id, body FROM notes")
+    await db.table("notes").insert({"body": "One", "n": 4})
+
+    await s.alter("notes", lambda t: (t.string("body", 60).change(), t.unique("n")))
+    await s.alter("notes", lambda t: t.drop_column("extra"))
+
+    await db.table("notes").insert({"body": "Two", "n": 5})
+    assert await db.table("notes").order_by("id").pluck("twice") == [8, 10]
+    assert await db.table("notes").pluck("tag") == ["a:b :new"] * 2
+    assert await db.table("log").pluck("note") == ["One", "Two"]
+    assert len(await db.select("SELECT * FROM short_notes")) == 2
+    with pytest.raises(UniqueViolationError):
+        await db.table("notes").insert({"body": "ONE", "n": 6})
+    for bad in ({"body": "big", "n": 100}, {"body": ":none", "n": 7}):
+        with pytest.raises(DBError, match="CHECK constraint failed"):
+            await db.table("notes").insert(bad)
+    rows = await db.select("SELECT name, sql FROM sqlite_master WHERE type = 'index'")
+    indexes = {row["name"]: row["sql"] for row in rows}
+    assert "notes_lower" in indexes
+    assert "body <> ':x'" in indexes["idx_notes_n"]
+    assert "idx_notes_extra" not in indexes
+    assert await db.scalar("PRAGMA legacy_alter_table") == 0
+
+
+async def test_alter_adds_primary_keys_and_several_unnamed_checks(db: DB) -> None:
+    s = Schema(db)
+    await s.create("pairs", lambda t: (t.integer("a"), t.integer("b")))
+    await s.alter("pairs", lambda t: t.primary("a", "b"))
+    await s.alter("pairs", lambda t: (t.check("a > 0"), t.check("b > 0")))
+    await s.alter("pairs", lambda t: (t.string("c"), t.unique("c")))
+    row = {"a": 1, "b": 1, "c": "x"}
+    await db.table("pairs").insert(row)
+    with pytest.raises(UniqueViolationError):
+        await db.table("pairs").insert({**row, "c": "y"})
+    for col in ("a", "b"):
+        with pytest.raises(DBError, match=r"(?i)check constraint"):
+            await db.table("pairs").insert({**row, col: 0, "c": "z"})
+
+
+async def test_inferred_names_follow_plural_rules(db: DB) -> None:
+    s = Schema(db)
+    await s.create("categories", lambda t: (t.id(), t.string("name")))
+    await s.create("items", lambda t: (t.id(), t.foreign_id("category_id").constrained()))
+    items = Factory.for_table("items", lambda _f: {})
+    categories = Factory.for_table("categories", lambda _f: {"name": "c"}).has(items, 2)
+    created = await categories.create(db=db)
+    assert await db.table("items").pluck("category_id") == [created["id"]] * 2
+
+
+async def test_new_columns_are_read_with_their_types(db: DB) -> None:
+    s = Schema(db)
+    await s.create("seen", lambda t: (t.id(), t.string("name")))
+    await db.table("seen").insert({"name": "a"})
+    await db.table("seen").get()
+    await s.alter("seen", lambda t: t.timestamp("at").nullable())
+    await db.table("seen").update({"at": datetime(2026, 1, 1)})
+    assert await db.table("seen").value("at") == datetime(2026, 1, 1)
+
+
+async def test_dump_reloads_everything_sqlite_has(sqlite_db: DB) -> None:
+    db, s = sqlite_db, Schema(sqlite_db)
+    await s.create("notes", lambda t: (t.id(), t.string("body").default("a;b"), t.integer("n")))
+    await db.exec("CREATE UNIQUE INDEX notes_lower ON notes (lower(body))")
+    await db.exec("CREATE VIEW a_view AS SELECT body FROM notes")
+    await db.exec(
+        "CREATE TRIGGER notes_ai AFTER INSERT ON notes "
+        "BEGIN UPDATE notes SET n = n + 1 WHERE id = new.id; SELECT ';'; END"
+    )
+    ddl = await dump_schema(db)
+    await db.exec("DROP VIEW a_view")
+    await s.drop_all_tables()
+    await load_schema_dump(db, ddl)
+    await db.table("notes").insert({"body": "x", "n": 1})
+    assert await db.table("notes").pluck("n") == [2]
+    assert await dump_schema(db) == ddl
+
+
+async def test_dump_reloads_postgres_vectors_and_percent_signs() -> None:
+    # A database of its own, as a dump covers every table that the connection can see.
+    server, name = require_postgres(), f"karu_dump_{uuid.uuid4().hex[:8]}"
+    admin = _open(server)
+    await _autocommit(admin, f"CREATE DATABASE {name}")
+    db = _open(urlunsplit(urlsplit(server)._replace(path=f"/{name}")))
+    s = Schema(db)
+    try:
+        try:
+            await s.ensure_vector_extension()
+        except DBError:
+            pytest.skip("pgvector is not installed on this server")
+        await s.create(
+            "docs",
+            lambda t: (
+                t.id(),
+                t.vector("embedding", 3),
+                t.string("rate").default("5%"),
+                t.index("rate", where="rate like '5%'"),
+            ),
+        )
+        ddl = await dump_schema(db)
+        await s.drop_all_tables()
+        await load_schema_dump(db, ddl)
+        await db.table("docs").insert({"embedding": "[1,2,3]"})
+        row = await db.table("docs").order_by_vector_distance("embedding", [1, 2, 3]).sole()
+        assert row["rate"] == "5%"
+        assert await dump_schema(db) == ddl
+    finally:
+        await db.close()
+        await _autocommit(admin, f"DROP DATABASE {name}")
+        await admin.close()
+
+
+async def test_a_dump_and_its_records_load_together(sqlite_db: DB) -> None:
+    async def never(_s: Schema) -> None:
+        raise AssertionError("already part of the dump")
+
+    dump = "-- karu-migration: m1\nCREATE TABLE a (id INTEGER);\nCREATE oops;"
+    migrator = Migrator(sqlite_db, [Migration("m1", never)], schema_dump=dump)
+    with pytest.raises(DBError):
+        await migrator.run()
+    assert not await Schema(sqlite_db).has_table("a")
+    fixed = Migrator(
+        sqlite_db, [Migration("m1", never)], schema_dump=dump.replace("CREATE oops;", "")
+    )
+    assert await fixed.run() == []
+    assert await Schema(sqlite_db).has_table("a")
+
+
+async def test_transactions_inside_the_foreign_key_free_block(db: DB) -> None:
+    s = Schema(db)
+    await _parent_and_child(s)
+    ran: list[str] = []
+    async with s.without_foreign_key_constraints():
+        await db.table("members").insert({"id": 10, "team_id": 77})
+        async with db.transaction() as tx:
+            tx.after_commit(lambda: ran.append("committed"))
+            await db.table("members").insert({"id": 11, "team_id": 78})
+        with pytest.raises(ZeroDivisionError):
+            async with db.transaction():
+                await db.table("members").insert({"id": 12, "team_id": 79})
+                raise ZeroDivisionError
+        async with db.table("members").order_by("id").cursor() as rows:
+            assert [row["id"] async for row in rows] == [1, 2, 10, 11]
+    assert ran == ["committed"]
+    assert await db.table("members").where("id", ">", 5).order_by("id").pluck("id") == [10, 11]
+    with pytest.raises(ForeignKeyViolationError):
+        await db.table("members").insert({"id": 13, "team_id": 80})

@@ -51,6 +51,14 @@ Available clauses and reads:
 - Execution: `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk(size, fn)`, `cursor()`, `to_select(...)`.
 - Writes: `insert`, `insert_many`, `upsert`, `update(data)`, `delete()`, `increment(col, amount=1, extra=None)` / `decrement(...)` (`amount` may be `int`, `float` or `Decimal`; the update is atomic `col = col + amount`, exact on Postgres `NUMERIC`). All return the affected-row count.
 
+How the builder treats a query:
+
+- Raw SQL works wherever a column does: `where(raw("length(title)"), ">", 80)`, `order_by(raw("lower(name)"))` and `having(raw("count(*)"), ">", 1)`. `where_raw()` fragments are put in parentheses, so an `OR` in one can't escape your other conditions.
+- `order_by()` and `having()` accept the name of a `raw("... as total")` column.
+- `count()`, `sum()`, `avg()`, `min()`, `max()` and `exists()` cover the rows of distinct, grouped and union queries. `order_by()`, `limit()` and `offset()` on a union apply to the whole union.
+- `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` on a query with a join, union, `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. To change the first rows only, use `where_in("id", query.select("id").order_by("id").limit(100))`.
+- On SQLite, datetimes with a time zone are stored and compared in UTC.
+
 `cursor()` is an **async context manager** that yields an async iterator (it holds a streaming connection until the block exits):
 
 ```python
@@ -62,7 +70,8 @@ async with db.table("events").order_by("id").cursor() as rows:
 ## Transactions & Sticky Replicas
 
 - `async with db.transaction() as tx:` opens a transaction (nested calls use savepoints).
-- `tx.after_commit(fn)` (also used by after-commit event listeners and queued jobs) defers `fn` until the outermost transaction commits; callbacks registered inside a rolled-back savepoint are discarded. The committed connection is returned to the pool **before** commit observers and `after_commit` callbacks run, so a callback that queries the database checks out a fresh connection (it runs outside any transaction) and cannot deadlock a saturated pool.
+- On SQLite, `db.transaction()` takes the write lock when it opens (`BEGIN IMMEDIATE`), so concurrent transactions wait for each other instead of failing with `database is locked`. Keep slow work, such as HTTP calls, outside the block.
+- `tx.after_commit(fn)` (also used by after-commit event listeners and queued jobs) defers `fn` until the outermost transaction commits; callbacks registered inside a rolled-back savepoint are discarded. The committed connection is returned to the pool **before** commit observers and `after_commit` callbacks run, so a callback that queries the database checks out a fresh connection (it runs outside any transaction) and cannot deadlock a saturated pool. If a callback fails, the others still run and the error is raised afterwards (several as an `ExceptionGroup`); the data is committed either way.
 - When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query, `db.writer()` to force the primary explicitly, or `db.use_write_pdo()` to pin all subsequent reads in the active `UnitScope` to the primary writer (also used by `PreventStaleDatabaseReads`).
 - Raw SQL uses bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions. Identifiers passed to query builders are checked with `validate_identifier()`.
 
@@ -98,9 +107,11 @@ async def up(s: Schema) -> None:
 - Structured & binary: `json`, `jsonb`, `binary`, `vector(name, dimensions)`.
 - Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_foreign`.
 
-On SQLite, schema alterations use Alembic `batch_alter_table` rebuilds so dropping/renaming columns and adding constraints work cleanly. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
+On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other changes, such as dropping a column or adding a constraint, rebuild the table with Alembic's `batch_alter_table` and keep its indexes, triggers, checks and generated columns. A rebuild of a table that others reference is refused inside a transaction, because it would delete their rows: set `no_transaction=True` on that migration. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
 
-Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
+Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes. `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
+
+Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. A SQLite dump holds everything in the database. A PostgreSQL dump holds tables and indexes, but not views, triggers or functions; use `pg_dump` for those. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
 
 ## Forward-Only Migrations (`karu.migrate`)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncGenerator, Generator
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
@@ -48,6 +49,14 @@ async def pg_schema_url() -> AsyncGenerator[str]:
                 await admin.exec(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE')
         finally:
             await admin.close()
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def db_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    """Return the URL of an empty database, once per supported dialect."""
+    if request.param == "postgresql":
+        return request.getfixturevalue("pg_schema_url")
+    return f"sqlite:///{tmp_path / 'test.db'}"
 
 
 @pytest.hookimpl(wrapper=True)

@@ -6,7 +6,7 @@ import contextlib
 import contextvars
 import inspect
 import time
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -29,12 +29,13 @@ __all__ = [
     "get_pinned_conn",
     "is_writer_forced",
     "mark_sticky",
+    "pinned_statement",
     "reset_db_tx",
     "reset_pinned_conn",
     "reset_test_tx",
     "run_after_commit",
-    "run_in_tx",
-    "run_pinned",
+    "run_bound",
+    "tx_statement",
     "writer",
 ]
 
@@ -156,14 +157,41 @@ def writer(db: Any = None) -> Generator[None]:
 
 
 async def run_after_commit(callbacks: Sequence[Callable[[], Awaitable[Any] | Any]]) -> None:
+    """Run every callback, then raise what failed: the data is committed either way."""
+    errors: list[Exception] = []
     for fn in callbacks:
-        result = fn()
-        if inspect.isawaitable(result):
-            await result
+        try:
+            result = fn()
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            errors.append(exc)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ExceptionGroup("Several after-commit callbacks failed", errors)
 
 
-async def run_in_tx[T](
-    tx: Any,
+@contextlib.asynccontextmanager
+async def tx_statement(tx: Any) -> AsyncGenerator[AsyncConnection]:
+    """Yield an active transaction's connection for one statement, guarded against overlap."""
+    async with tx.operation_guard():
+        if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
+            async with tx.conn.begin_nested():
+                yield tx.conn
+        else:
+            yield tx.conn
+
+
+@contextlib.asynccontextmanager
+async def pinned_statement(conn: AsyncConnection) -> AsyncGenerator[AsyncConnection]:
+    """Yield a pinned connection for one statement, committed on its own."""
+    async with conn.begin():
+        yield conn
+
+
+async def run_bound[T](
+    statement: contextlib.AbstractAsyncContextManager[AsyncConnection],
     fn: Callable[[AsyncConnection], Awaitable[T]],
     *,
     sql_hint: str,
@@ -172,36 +200,11 @@ async def run_in_tx[T](
     emit: Callable[..., None],
     raise_mapped: Callable[..., None],
 ) -> T:
-    """Execute fn on an active transaction connection with ownership and concurrency guards."""
+    """Execute fn on a connection that is already bound to the current context."""
     start, err = time.perf_counter(), None
     try:
-        async with tx.operation_guard():
-            if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
-                async with tx.conn.begin_nested():
-                    return await fn(tx.conn)
-            return await fn(tx.conn)
-    except BaseException as exc:
-        err = str(exc)
-        raise_mapped(exc, only_db=True)
-    finally:
-        emit(sql_hint, params_hint, start, is_write=is_write, is_replica=False, error=err)
-    raise AssertionError("unreachable")  # pragma: no cover
-
-
-async def run_pinned[T](
-    conn: AsyncConnection,
-    fn: Callable[[AsyncConnection], Awaitable[T]],
-    *,
-    sql_hint: str,
-    params_hint: Any,
-    is_write: bool,
-    emit: Callable[..., None],
-    raise_mapped: Callable[..., None],
-) -> T:
-    """Execute fn directly on a pinned connection without closing or opening a nested tx."""
-    start, err = time.perf_counter(), None
-    try:
-        return await fn(conn)
+        async with statement as conn:
+            return await fn(conn)
     except BaseException as exc:
         err = str(exc)
         raise_mapped(exc, only_db=True)

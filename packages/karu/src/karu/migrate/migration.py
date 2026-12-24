@@ -196,13 +196,12 @@ class Migrator:
         await self.ensure_table()
         applied = await self._applied_rows()
         if not applied and not user_tables and self.schema_dump:
-            await load_schema_dump(self.db, self.schema_dump)
-            baseline = parse_dump_migrations(self.schema_dump)
-            if baseline:
-                async with self.db.transaction():
-                    for name in baseline:
-                        await self._record(name, 0)
-                applied = await self._applied_rows()
+            # In one transaction: tables without their records would run every migration again.
+            async with self.db.transaction():
+                await load_schema_dump(self.db, self.schema_dump)
+                for name in parse_dump_migrations(self.schema_dump):
+                    await self._record(name, 0)
+            applied = await self._applied_rows()
 
         pending = [mig for mig in self.migrations if mig.name not in applied]
         if not pending:

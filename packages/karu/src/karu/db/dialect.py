@@ -5,10 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
@@ -21,6 +19,7 @@ __all__ = [
     "Dialect",
     "PostgresDialect",
     "SQLiteDialect",
+    "VectorType",
     "ensure_sqlite_parent_dir",
     "get_dialect",
     "normalize_db_url",
@@ -68,21 +67,18 @@ def normalize_db_url(raw_url: str) -> tuple[str, str]:
     raise DialectCapabilityError(f"Unsupported database URL {db_url_problem(raw_url) or 'value'}")
 
 
-def _infer_pg_array_type(vals: Sequence[Any]) -> sa.types.TypeEngine[Any]:
-    sample = next((v for v in vals if v is not None), None)
-    if sample is None:
-        return sa.Text()
-    if isinstance(sample, bool):
-        return sa.Boolean()
-    if isinstance(sample, int):
-        return sa.BigInteger()
-    if isinstance(sample, float):
-        return sa.Float()
-    if isinstance(sample, Decimal):
-        return sa.Numeric()
-    if isinstance(sample, UUID):
-        return postgresql.UUID(as_uuid=True)
-    return sa.Text()
+class VectorType(sa.types.UserDefinedType[Any]):
+    """pgvector column type: ``vector(N)``, or ``vector`` without dimensions."""
+
+    cache_ok = True
+
+    def __init__(self, dimensions: int | str | None = None) -> None:
+        self.dimensions = None if dimensions is None else int(dimensions)
+        if self.dimensions is not None and self.dimensions <= 0:
+            raise ValueError(f"vector dimensions must be positive, got {dimensions}.")
+
+    def get_col_spec(self, **_kw: Any) -> str:
+        return "vector" if self.dimensions is None else f"vector({self.dimensions})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,12 +111,21 @@ class Dialect:
     def build_upsert(
         self,
         table: sa.Table,
-        rows: Sequence[dict[str, Any]],
         conflict_cols: Sequence[str],
         update_cols: Sequence[str],
         returning_cols: Sequence[str],
     ) -> Any:
-        raise NotImplementedError
+        """Build INSERT ... ON CONFLICT; the rows are passed when it is executed."""
+        insert = postgresql.insert if self.name == "postgresql" else sqlite.insert
+        stmt: Any = insert(table)
+        if update_cols:
+            stmt = stmt.on_conflict_do_update(
+                index_elements=list(conflict_cols),
+                set_={col: stmt.excluded[col] for col in update_cols},
+            )
+        else:
+            stmt = stmt.on_conflict_do_nothing(index_elements=list(conflict_cols))
+        return stmt.returning(*(table.c[c] for c in returning_cols)) if returning_cols else stmt
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,26 +168,6 @@ class SQLiteDialect(Dialect):
         json_path = "$." + ".".join(parts)
         return sa.func.json_extract(col_expr, sa.bindparam("karu_jp", value=json_path, unique=True))
 
-    def build_upsert(
-        self,
-        table: sa.Table,
-        rows: Sequence[dict[str, Any]],
-        conflict_cols: Sequence[str],
-        update_cols: Sequence[str],
-        returning_cols: Sequence[str],
-    ) -> Any:
-        stmt = sqlite.insert(table).values(list(rows))
-        if update_cols:
-            stmt = stmt.on_conflict_do_update(
-                index_elements=list(conflict_cols),
-                set_={col: stmt.excluded[col] for col in update_cols},
-            )
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=list(conflict_cols))
-        if returning_cols:
-            stmt = stmt.returning(*(sa.column(c) for c in returning_cols))
-        return stmt
-
 
 @dataclass(frozen=True, slots=True)
 class PostgresDialect(Dialect):
@@ -211,8 +196,14 @@ class PostgresDialect(Dialect):
             return sa.false()
         if not non_null:
             return sa.false()
-        elem_type = _infer_pg_array_type(non_null)
-        bp = sa.bindparam("karu_any", value=non_null, unique=True, type_=sa.ARRAY(elem_type))
+        if len({type(v) for v in non_null}) > 1:  # an array has one element type
+            binds = [
+                sa.bindparam("karu_in", value=v, unique=True, type_=sa.types.NULLTYPE)
+                for v in non_null
+            ]
+            return col_expr.not_in(binds) if negate else col_expr.in_(binds)
+        # Untyped, so PostgreSQL reads the array as the column's type.
+        bp = sa.bindparam("karu_any", value=non_null, unique=True, type_=sa.types.NULLTYPE)
         pred = col_expr == sa.any_(bp)
         return sa.not_(pred) if negate else pred
 
@@ -223,26 +214,6 @@ class PostgresDialect(Dialect):
     ) -> ColumnElement[Any]:
         parts = _validate_json_path(path)
         return sa.func.jsonb_extract_path_text(sa.cast(col_expr, postgresql.JSONB), *parts)
-
-    def build_upsert(
-        self,
-        table: sa.Table,
-        rows: Sequence[dict[str, Any]],
-        conflict_cols: Sequence[str],
-        update_cols: Sequence[str],
-        returning_cols: Sequence[str],
-    ) -> Any:
-        stmt = postgresql.insert(table).values(list(rows))
-        if update_cols:
-            stmt = stmt.on_conflict_do_update(
-                index_elements=list(conflict_cols),
-                set_={col: stmt.excluded[col] for col in update_cols},
-            )
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=list(conflict_cols))
-        if returning_cols:
-            stmt = stmt.returning(*(sa.column(c) for c in returning_cols))
-        return stmt
 
 
 def get_dialect(name: str) -> Dialect:

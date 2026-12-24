@@ -6,11 +6,12 @@ import contextlib
 import itertools
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from karu._internal.protocols import NoOpTracer
+from karu.db._sqlite import SQLITE_BEGIN_OPTION
 from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
@@ -32,8 +33,9 @@ from karu.db.tx import (
     mark_sticky,
     open_root_tx,
     open_savepoint,
-    run_in_tx,
-    run_pinned,
+    pinned_statement,
+    run_bound,
+    tx_statement,
 )
 from karu.db.types import (
     ExecResult,
@@ -45,6 +47,10 @@ from karu.db.types import (
 from karu.tracing.context import active_tracer, extract_sql_operation
 
 __all__ = ["DB"]
+
+
+async def _keep_open() -> None:
+    """Leave a pinned connection to the block that pinned it."""
 
 
 class DB:
@@ -80,6 +86,10 @@ class DB:
         """Drop read replicas so all reads route to the primary connection."""
         self.read_engines = ()
         return self
+
+    def forget_column_types(self) -> None:
+        """Read declared column types again, after a schema change."""
+        self._declared_kinds.clear()
 
     def use_write_pdo(self) -> None:
         """Pin subsequent reads in the active UnitScope to the primary (writer) engine."""
@@ -123,9 +133,15 @@ class DB:
             async with open_savepoint(existing, self._raise_mapped) as tx:
                 yield tx
             return
-        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        pinned = get_pinned_conn(self.identity)
+        conn = pinned or await connect_with_retry(self.primary_engine, self.dialect.name)
         async with open_root_tx(
-            self, conn, tuple(self._observers), self._raise_mapped, translate_db_error
+            self,
+            await conn.execution_options(**{SQLITE_BEGIN_OPTION: "BEGIN IMMEDIATE"}),
+            tuple(self._observers),
+            self._raise_mapped,
+            translate_db_error,
+            release=_keep_open if pinned is not None else conn.close,
         ) as tx:
             yield tx
 
@@ -142,21 +158,10 @@ class DB:
     ) -> T:
         if is_write and self.sticky:
             mark_sticky(self.identity)
-        tx = self.active_tx()
-        if tx is not None:
-            return await run_in_tx(
-                tx,
-                fn,
-                sql_hint=sql_hint,
-                params_hint=params_hint,
-                is_write=is_write,
-                emit=self._emit,
-                raise_mapped=self._raise_mapped,
-            )
-        pinned = get_pinned_conn(self.identity)
-        if pinned is not None:
-            return await run_pinned(
-                pinned,
+        tx, pinned = self.active_tx(), get_pinned_conn(self.identity)
+        if tx is not None or pinned is not None:
+            return await run_bound(
+                tx_statement(tx) if tx is not None else pinned_statement(cast(Any, pinned)),
                 fn,
                 sql_hint=sql_hint,
                 params_hint=params_hint,

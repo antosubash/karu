@@ -7,6 +7,9 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from datetime import time as time_of_day
+from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
 from karu._internal.json import Sometimes, _UnsetType, decode_json, encode_json
@@ -20,8 +23,10 @@ __all__ = [
     "RawExpr",
     "TransactionObserver",
     "Vector",
+    "coerce_dialect_value",
     "emit_query_event",
     "raw",
+    "to_db_value",
     "values",
 ]
 
@@ -188,11 +193,30 @@ class BaseTransactionObserver:
         return None
 
 
-def _coerce_value(val: Any) -> Any:
+def to_db_value(val: Any) -> Any:
+    """Encode ``JSON`` and ``Vector`` wrappers as the text the database reads."""
     if isinstance(val, JSON):
         return val.to_db_value()
     if isinstance(val, Vector):
         return val.to_pg_literal()
+    return val
+
+
+def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
+    """Coerce datetime/date/Decimal values for untyped SQLite binds (Python 3.13 -Werror safe).
+
+    SQLite compares these as text, so aware datetimes are bound in UTC to sort correctly.
+    """
+    if dialect_name != "sqlite":
+        return val
+    if isinstance(val, datetime) and val.tzinfo is not None:
+        val = val.astimezone(UTC)
+    if isinstance(val, (datetime, date, time_of_day)):
+        return val.isoformat()
+    if isinstance(val, Decimal):
+        if not val.is_finite():
+            raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
+        return format(val, "f")
     return val
 
 
@@ -223,5 +247,5 @@ def values(obj: Any) -> dict[str, Any]:
             if not val.is_set:
                 continue
             val = val.value
-        out[key] = _coerce_value(val)
+        out[key] = to_db_value(val)
     return out

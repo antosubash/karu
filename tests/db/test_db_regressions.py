@@ -169,6 +169,9 @@ async def test_rollback_failure_resets_tx_context(tmp_path: Path) -> None:
         async def get_raw_connection(self) -> Any:
             return await self._real.get_raw_connection()
 
+        async def execution_options(self, **_opts: Any) -> Any:
+            return self
+
         async def begin(self) -> Any:
             return _BadTx(await self._real.begin())
 

@@ -17,6 +17,7 @@ from karu.factory._helpers import (
     _warn_counted,
 )
 from karu.strings.case import snake
+from karu.strings.inflect import singular
 
 __all__ = ["Factory"]
 
@@ -53,8 +54,7 @@ def _infer_fk(target: Any, relation: str | None = None) -> str:
         if target._model is not None:
             return f"{snake(target._model.__name__)}_id"
         if target._table is not None:
-            base = target._table.removesuffix("s") if target._table.endswith("s") else target._table
-            return f"{snake(base)}_id"
+            return f"{snake(singular(target._table))}_id"
     return f"{snake(type(target).__name__)}_id"
 
 

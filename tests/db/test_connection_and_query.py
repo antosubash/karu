@@ -438,6 +438,9 @@ async def test_lost_connection_retry_policy(tmp_path: Path) -> None:
             def __init__(self, real: Any) -> None:
                 self._real = real
 
+            async def execution_options(self, **_opts: Any) -> Any:
+                return self
+
             async def get_raw_connection(self) -> Any:
                 return await self._real.get_raw_connection()
 

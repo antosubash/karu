@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects import postgresql
 
-from karu.db.dialect import validate_identifier
+from karu.db.dialect import VectorType, validate_identifier
 from karu.db.errors import DialectCapabilityError
+from karu.strings.inflect import plural
 
 __all__ = [
     "CheckDef",
@@ -17,44 +18,20 @@ __all__ = [
     "ForeignKeyDef",
     "IndexDef",
     "VectorType",
-    "compile_server_default",
+    "escape_colons",
+    "sql_text",
 ]
 
 _MISSING: Any = object()
 
 
-class VectorType(sa.types.UserDefinedType[Any]):
-    """pgvector column type compiling to vector(N) on PostgreSQL."""
-
-    cache_ok = True
-
-    def __init__(self, dimensions: int) -> None:
-        if dimensions <= 0:
-            raise ValueError(f"vector dimensions must be positive, got {dimensions}.")
-        self.dimensions = dimensions
-
-    def get_col_spec(self, **_kw: Any) -> str:
-        return f"vector({self.dimensions})"
+def escape_colons(sql: str) -> str:
+    return sql.replace(":", "\\:")
 
 
-def compile_server_default(value: Any, dialect_name: str) -> Any:
-    """Compile a literal Python server default safely for the target dialect."""
-    if value is None:
-        return None
-    sa_dialect: Any = postgresql.dialect() if dialect_name == "postgresql" else sqlite.dialect()
-    if isinstance(value, bool):
-        return (
-            sa.text("true" if value else "false")
-            if dialect_name == "postgresql"
-            else sa.text("1" if value else "0")
-        )
-    if isinstance(value, (int, float)):
-        return sa.text(str(value))
-    compiled = sa.literal(value).compile(
-        dialect=sa_dialect,
-        compile_kwargs={"literal_binds": True},
-    )
-    return sa.text(str(compiled))
+def sql_text(sql: str) -> sa.TextClause:
+    """Return SQL that is sent as written: ``:name`` in it is no bind parameter."""
+    return sa.text(escape_colons(sql))
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,9 +162,12 @@ class ColumnDef:
                 raise ValueError(
                     f"Cannot infer referenced table from column {self.name!r}; pass table=."
                 )
-            stem = self.name[:-3]
-            table = stem if stem.endswith("s") else f"{stem}s"
+            table = plural(self.name[:-3])
         return self.references(table, column, on_delete=on_delete, on_update=on_update)
+
+    def server_default(self) -> sa.ColumnElement[Any] | None:
+        """Return the default as a literal, which SQLAlchemy quotes for each dialect."""
+        return None if self.default_value is None else sa.literal(self.default_value)
 
     def compile_type(self, dialect_name: str) -> sa.types.TypeEngine[Any]:
         is_pg = dialect_name == "postgresql"
@@ -241,7 +221,7 @@ class ColumnDef:
             return VectorType(self.dimensions)
         raise ValueError(f"Unknown column kind: {kind!r}")
 
-    def to_sa_column(self, dialect_name: str) -> sa.Column[Any]:
+    def to_sa_column(self, dialect_name: str, *, fk_name: str | None = None) -> sa.Column[Any]:
         col_type = self.compile_type(dialect_name)
         kwargs: dict[str, Any] = {
             "nullable": False if self.is_primary else self.is_nullable,
@@ -250,12 +230,14 @@ class ColumnDef:
         if self.is_autoincrement:
             kwargs["autoincrement"] = True
         if self.has_default and self.default_value is not _MISSING:
-            kwargs["server_default"] = compile_server_default(self.default_value, dialect_name)
+            kwargs["server_default"] = self.server_default()
         args: list[Any] = [self.name, col_type]
         if self.generated_expr is not None:
-            args.append(sa.Computed(self.generated_expr, persisted=self.generated_stored))
+            args.append(sa.Computed(sql_text(self.generated_expr), persisted=self.generated_stored))
         if self.fk_ref is not None and len(self.fk_ref.columns) == 1:
             fk = self.fk_ref
             target = f"{fk.ref_table}.{fk.ref_columns[0]}"
-            args.append(sa.ForeignKey(target, ondelete=fk.on_delete, onupdate=fk.on_update))
+            args.append(
+                sa.ForeignKey(target, name=fk_name, ondelete=fk.on_delete, onupdate=fk.on_update)
+            )
         return sa.Column(*args, **kwargs)

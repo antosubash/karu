@@ -2,45 +2,48 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time
-from decimal import Decimal
+from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.elements import ColumnElement, Grouping
 
 from karu.db._search_clauses import compile_full_text_clause, compile_vector_order
 from karu.db._where_in import compile_in
 from karu.db.dialect import Dialect, validate_identifier
 from karu.db.errors import InvalidIdentifierError
 from karu.db.registry import TableRegistry
-from karu.db.types import RawExpr
+from karu.db.types import RawExpr, coerce_dialect_value, to_db_value
 
 __all__ = [
     "ALLOWED_OPS",
+    "HavingClause",
     "JoinClause",
     "OrderClause",
     "WhereClause",
+    "bind_value",
     "build_select_stmt",
     "coerce_dialect_value",
     "col_ref",
     "escape_like",
+    "raw_condition",
     "validate_operator",
 ]
 
 
-def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
-    """Coerce datetime/date/Decimal values for untyped SQLite binds (Python 3.13 -Werror safe)."""
-    if dialect_name != "sqlite":
+def bind_value(val: Any, dialect_name: str) -> Any:
+    """Return ``val`` as a bind for a comparison.
+
+    PostgreSQL gets it without a type cast, so the column decides how text is read. SQLAlchemy
+    would otherwise cast strings to VARCHAR, which can't be compared with uuid or integer columns.
+    """
+    val = coerce_dialect_value(to_db_value(val), dialect_name)
+    if val is None or dialect_name != "postgresql":
         return val
-    if isinstance(val, (datetime, date, time)):
-        return val.isoformat()
-    if isinstance(val, Decimal):
-        if not val.is_finite():
-            raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
-        return format(val, "f")
-    return val
+    return sa.bindparam("karu_p", value=val, unique=True, type_=sa.types.NULLTYPE)
 
 
 ALLOWED_OPS: frozenset[str] = frozenset({"=", "!=", "<>", "<", "<=", ">", ">=", "like", "ilike"})
@@ -60,7 +63,7 @@ def escape_like(needle: str) -> str:
 
 
 def col_ref(
-    registry: TableRegistry | None,
+    registry: TableRegistry,
     table_name: str,
     name: str | RawExpr,
 ) -> Any:
@@ -73,10 +76,6 @@ def col_ref(
         tbl = name[:-2]
         validate_identifier(tbl)
         return sa.literal_column(f"{tbl}.*")
-    if registry is None:
-        validate_identifier(name)
-        bare = name.split(".")[-1]
-        return sa.column(bare)
     return registry.column(table_name, name)
 
 
@@ -104,6 +103,18 @@ class WhereClause:
     args: tuple[Any, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class HavingClause:
+    col: str | RawExpr
+    op: str | None = None
+    val: Any = None
+
+
+def raw_condition(expr: RawExpr) -> ColumnElement[Any]:
+    """Compile raw SQL in parentheses, so an OR inside it can't escape the other conditions."""
+    return Grouping(sa.text(expr.sql).bindparams(**expr.params))
+
+
 def _apply_binary_op(left: ColumnElement[Any], op: str, val: Any) -> ColumnElement[bool]:
     if op == "=":
         return left.is_(None) if val is None else (left == val)
@@ -126,7 +137,7 @@ def _apply_binary_op(left: ColumnElement[Any], op: str, val: Any) -> ColumnEleme
 
 def _compile_where_clause(
     clause: WhereClause,
-    registry: TableRegistry | None,
+    registry: TableRegistry,
     table_name: str,
     dialect: Dialect,
 ) -> Any:
@@ -134,12 +145,14 @@ def _compile_where_clause(
     args = clause.args
     if kind == "cmp":
         col, op, val = args
-        coerced = coerce_dialect_value(val, dialect.name)
-        return _apply_binary_op(col_ref(registry, table_name, col), op, coerced)
+        left = (
+            raw_condition(col) if isinstance(col, RawExpr) else col_ref(registry, table_name, col)
+        )
+        return _apply_binary_op(left, op, bind_value(val, dialect.name))
     if kind == "in":
         col, vals, negate = args
         ref = col_ref(registry, table_name, col)
-        return compile_in(ref, vals, negate, dialect, coerce_dialect_value)
+        return compile_in(ref, vals, negate, dialect)
     if kind == "null":
         (col,) = args
         return col_ref(registry, table_name, col).is_(None)
@@ -149,8 +162,8 @@ def _compile_where_clause(
     if kind == "between":
         col, low, high = args
         return col_ref(registry, table_name, col).between(
-            coerce_dialect_value(low, dialect.name),
-            coerce_dialect_value(high, dialect.name),
+            bind_value(low, dialect.name),
+            bind_value(high, dialect.name),
         )
     if kind == "contains":
         col, needle = args
@@ -200,13 +213,13 @@ def _compile_where_clause(
         )
     if kind == "raw":
         (expr,) = args
-        return sa.text(expr.sql).bindparams(**expr.params)
+        return raw_condition(expr)
     raise ValueError(f"Unknown where clause kind: {kind!r}")
 
 
 def _combine_wheres(
     wheres: tuple[WhereClause, ...],
-    registry: TableRegistry | None,
+    registry: TableRegistry,
     table_name: str,
     dialect: Dialect,
 ) -> ColumnElement[bool] | None:
@@ -222,97 +235,138 @@ def _combine_wheres(
     return acc
 
 
-def build_select_stmt(
-    *,
-    registry: TableRegistry,
-    dialect: Dialect,
-    table_name: str,
-    columns: tuple[str | RawExpr, ...],
-    distinct: bool,
-    joins: tuple[JoinClause, ...],
-    wheres: tuple[WhereClause, ...],
-    group_by: tuple[str, ...],
-    havings: tuple[tuple[str, str, Any], ...],
-    orders: tuple[OrderClause, ...],
-    limit: int | None,
-    offset: int | None,
-    for_update: bool,
-    unions: tuple[tuple[Any, bool], ...],
-    override_select: tuple[Any, ...] | None = None,
-) -> Any:
+_ALIASED = re.compile(r"(?is)^(?P<expr>.+)\s+as\s+\"?(?P<alias>[a-z_]\w*)\"?\s*$")
+
+
+def _select_aliases(query: Any) -> dict[str, RawExpr]:
+    """Map each ``raw("... as name")`` in the select list to its expression."""
+    found: dict[str, RawExpr] = {}
+    for col in query.columns:
+        match = _ALIASED.match(col.sql) if isinstance(col, RawExpr) else None
+        if match is not None:
+            found[match["alias"]] = RawExpr(match["expr"], col.params)
+    return found
+
+
+def _from_clause(query: Any) -> Any:
+    registry, table = query.db.registry, query.table_name
+    from_clause: Any = registry.table(table)
+    for j in query.joins:
+        right_tbl = registry.table(j.table)
+        on_expr = _apply_binary_op(
+            registry.column(table, j.left), j.op, registry.column(j.table, j.right)
+        )
+        if j.join_type == "right":
+            from_clause = right_tbl.join(from_clause, on_expr, isouter=True)
+        else:
+            from_clause = from_clause.join(right_tbl, on_expr, isouter=j.join_type == "left")
+    return from_clause
+
+
+def _having_exprs(query: Any) -> list[Any]:
+    registry, dialect = query.db.registry, query.db.dialect
+    aliases = _select_aliases(query)
+    exprs: list[Any] = []
+    for h in query.havings:
+        # PostgreSQL has no aliases in HAVING, so an alias stands for its expression.
+        col = aliases.get(h.col, h.col) if isinstance(h.col, str) else h.col
+        left = (
+            raw_condition(col)
+            if isinstance(col, RawExpr)
+            else col_ref(registry, query.table_name, col)
+        )
+        exprs.append(
+            left if h.op is None else _apply_binary_op(left, h.op, bind_value(h.val, dialect.name))
+        )
+    return exprs
+
+
+def _order_exprs(query: Any, ref: Callable[[str | RawExpr], Any]) -> list[Any]:
+    exprs: list[Any] = []
+    for o in query.orders:
+        if o.vector_op is not None and o.vector_literal is not None:
+            exprs.append(
+                compile_vector_order(
+                    dialect=query.db.dialect,
+                    col_expr=ref(o.col),
+                    vector_op=o.vector_op,
+                    vector_literal=o.vector_literal,
+                )
+            )
+        else:
+            exprs.append(sa.desc(ref(o.col)) if o.direction == "desc" else sa.asc(ref(o.col)))
+    return exprs
+
+
+def _order_and_limit(stmt: Any, query: Any, ref: Callable[[str | RawExpr], Any]) -> Any:
+    if query.orders:
+        stmt = stmt.order_by(*_order_exprs(query, ref))
+    if query._limit is not None:
+        stmt = stmt.limit(query._limit)
+    if query._offset is not None:
+        stmt = stmt.offset(query._offset)
+    return stmt
+
+
+def _derived(stmt: Any) -> Any:
+    return sa.select(sa.literal_column("*")).select_from(stmt.subquery())
+
+
+def _union_stmt(first: Any, unions: tuple[tuple[Any, bool], ...]) -> Any:
+    """Combine left to right. Arms that need parentheses become subqueries, as SQLite has none."""
+
+    def combine(parts: list[Any], keep_all: bool) -> Any:
+        return sa.union_all(*parts) if keep_all else sa.union(*parts)
+
+    parts, current = [first], unions[0][1]
+    for other, keep_all in unions:
+        if keep_all is not current:
+            parts, current = [_derived(combine(parts, current))], keep_all
+        stmt = other.to_select()
+        nested = other.unions or other.orders or other._limit is not None or other._offset
+        parts.append(_derived(stmt) if nested else stmt)
+    return combine(parts, current)
+
+
+def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None) -> Any:
     """Compile immutable query state into a SQLAlchemy Core Select or CompoundSelect."""
-    base_tbl = registry.table(table_name)
+    registry, dialect, table_name = query.db.registry, query.db.dialect, query.table_name
+
+    def ref(name: str | RawExpr) -> Any:
+        return col_ref(registry, table_name, name)
+
     if override_select is not None:
         select_list = list(override_select)
-    elif columns:
-        select_list = [col_ref(registry, table_name, c) for c in columns]
+    elif query.columns:
+        select_list = [ref(c) for c in query.columns]
     else:
         select_list = [sa.literal_column("*")]
 
-    stmt: Any = sa.select(*select_list)
-    if joins:
-        from_clause: Any = base_tbl
-        for j in joins:
-            right_tbl = registry.table(j.table)
-            on_expr = _apply_binary_op(
-                registry.column(table_name, j.left),
-                j.op,
-                registry.column(j.table, j.right),
-            )
-            if j.join_type == "left":
-                from_clause = from_clause.join(right_tbl, on_expr, isouter=True)
-            elif j.join_type == "right":
-                from_clause = right_tbl.join(from_clause, on_expr, isouter=True)
-            else:
-                from_clause = from_clause.join(right_tbl, on_expr, isouter=False)
-        stmt = stmt.select_from(from_clause)
-    else:
-        stmt = stmt.select_from(base_tbl)
-
-    if distinct:
+    stmt: Any = sa.select(*select_list).select_from(_from_clause(query))
+    if query._distinct:
         stmt = stmt.distinct()
-
-    where_pred = _combine_wheres(wheres, registry, table_name, dialect)
+    where_pred = _combine_wheres(query.wheres, registry, table_name, dialect)
     if where_pred is not None:
         stmt = stmt.where(where_pred)
+    if query._group_by:
+        stmt = stmt.group_by(*(ref(g) for g in query._group_by))
+    for having in _having_exprs(query):
+        stmt = stmt.having(having)
 
-    if group_by:
-        stmt = stmt.group_by(*(col_ref(registry, table_name, g) for g in group_by))
+    if query.unions:
+        if query._for_update:
+            raise ValueError("Union queries do not support lock_for_update().")
 
-    for col, op, val in havings:
-        stmt = stmt.having(_apply_binary_op(col_ref(registry, table_name, col), op, val))
+        # A union is ordered by its output columns, which have no table.
+        def output_ref(name: str | RawExpr) -> Any:
+            return ref(name) if isinstance(name, RawExpr) else sa.column(name.split(".")[-1])
 
-    if orders:
-        order_exprs = []
-        for o in orders:
-            if o.vector_op is not None and o.vector_literal is not None:
-                order_exprs.append(
-                    compile_vector_order(
-                        registry=registry,
-                        table_name=table_name,
-                        dialect=dialect,
-                        col=str(o.col),
-                        vector_op=o.vector_op,
-                        vector_literal=o.vector_literal,
-                        col_ref_fn=col_ref,
-                    )
-                )
-            else:
-                c = col_ref(registry, table_name, o.col)
-                order_exprs.append(c.desc() if o.direction == "desc" else c.asc())
-        stmt = stmt.order_by(*order_exprs)
+        return _order_and_limit(_union_stmt(stmt, query.unions), query, output_ref)
 
-    if limit is not None:
-        stmt = stmt.limit(limit)
-    if offset is not None:
-        stmt = stmt.offset(offset)
-    if for_update and dialect.name != "sqlite":
+    aliases = _select_aliases(query)
+    stmt = _order_and_limit(
+        stmt, query, lambda c: sa.column(c) if isinstance(c, str) and c in aliases else ref(c)
+    )
+    if query._for_update and dialect.name != "sqlite":
         stmt = stmt.with_for_update()
-
-    if unions:
-        parts = [stmt]
-        for other, union_all in unions:
-            other_stmt = other.to_select()
-            stmt = sa.union_all(stmt, other_stmt) if union_all else sa.union(stmt, other_stmt)
-            parts.append(other_stmt)
     return stmt

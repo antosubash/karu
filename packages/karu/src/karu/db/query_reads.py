@@ -16,10 +16,13 @@ def query_has_raw_expr(query: Any) -> bool:
         return True
     if any(isinstance(o.col, RawExpr) for o in query.orders):
         return True
+    if any(isinstance(h.col, RawExpr) for h in query.havings):
+        return True
     for w in query.wheres:
-        if w.kind == "raw":
+        if w.kind == "raw" or isinstance(w.args[0], RawExpr):
             return True
-        if w.kind == "exists" and query_has_raw_expr(w.args[0]):
+        nested = w.args[0] if w.kind == "exists" else w.args[1] if w.kind == "in" else None
+        if hasattr(nested, "to_select") and query_has_raw_expr(nested):
             return True
     return any(query_has_raw_expr(other) for other, _ in query.unions)
 

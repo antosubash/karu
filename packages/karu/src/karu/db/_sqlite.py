@@ -7,9 +7,18 @@ from typing import Any
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-__all__ = ["MEMORY_POOL_TIMEOUT", "configure_sqlite_events", "is_sqlite_memory"]
+__all__ = [
+    "MEMORY_POOL_TIMEOUT",
+    "SQLITE_BEGIN_OPTION",
+    "configure_sqlite_events",
+    "is_sqlite_memory",
+]
 
 MEMORY_POOL_TIMEOUT = 30.0
+
+#: Connection option with the BEGIN statement to use. ``db.transaction()`` takes the write lock at
+#: the start, because SQLite refuses to turn an outdated read into a write, without waiting.
+SQLITE_BEGIN_OPTION = "karu_sqlite_begin"
 
 
 def is_sqlite_memory(url: str) -> bool:
@@ -38,4 +47,4 @@ def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
         if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
             return
         # Explicit BEGIN enables transactional DDL in SQLite.
-        conn.exec_driver_sql("BEGIN")
+        conn.exec_driver_sql(conn.get_execution_options().get(SQLITE_BEGIN_OPTION, "BEGIN"))

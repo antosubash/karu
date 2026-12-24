@@ -1,0 +1,252 @@
+"""The builder changes and counts exactly the rows a query describes, on both databases."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from karu._internal.json import SecretStr
+from karu.config.models import DatabaseConfig
+from karu.db import DB, JSON, NotNullViolationError, is_connection_lost, open_db, raw
+from karu.schema import Schema
+
+_UUID = "6f1b0a3e-0000-4000-8000-000000000001"
+_AT = datetime(2026, 1, 1, 23, tzinfo=UTC)
+
+
+@pytest.fixture
+async def db(db_url: str) -> AsyncGenerator[DB]:
+    database = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    schema = Schema(database)
+    try:
+        await schema.create(
+            "qs_users",
+            lambda t: (
+                t.big_integer("id").primary(),
+                t.string("name"),
+                t.integer("org"),
+                t.uuid("key").nullable(),
+                t.timestamp_tz("at").nullable(),
+                t.date("day").nullable(),
+                t.binary("blob").nullable(),
+                t.jsonb("meta").nullable(),
+                t.decimal("amount").nullable(),
+            ),
+        )
+        await schema.create(
+            "qs_posts",
+            lambda t: (t.big_integer("id").primary(), t.integer("user_id"), t.string("title")),
+        )
+        full = {"key": _UUID, "at": _AT, "day": date(2026, 1, 1), "blob": b"x"}
+        await database.table("qs_users").insert(
+            {"id": 1, "name": "ann", "org": 0, "amount": Decimal("1.5"), **full}
+        )
+        await database.table("qs_users").insert_many(
+            [{"id": 2, "name": "bob", "org": 1}, {"id": 3, "name": "cy", "org": 1}]
+        )
+        await database.table("qs_posts").insert_many(
+            [{"id": i, "user_id": 1 if i < 5 else 2, "title": "t" * i} for i in range(1, 7)]
+        )
+        yield database
+    finally:
+        await database.close()
+
+
+async def test_writes_refuse_state_they_would_ignore(db: DB) -> None:
+    posts = db.table("qs_posts")
+    ignored = {
+        r"limit\(\)": posts.order_by("id").limit(2),
+        r"offset\(\)": posts.offset(1),
+        r"group_by\(\)": posts.group_by("user_id"),
+        r"having\(\)": posts.having("user_id", ">", 1),
+        r"distinct\(\)": posts.distinct(),
+    }
+    for name, query in ignored.items():
+        with pytest.raises(ValueError, match=name):
+            await query.delete()
+        with pytest.raises(ValueError, match=name):
+            await query.update({"title": "x"})
+        with pytest.raises(ValueError, match=name):
+            await query.increment("user_id")
+    assert await posts.where("title", "x").count() == 0
+    assert await posts.count() == 6
+    # The documented way to change the first rows only.
+    first = posts.select("id").order_by("id").limit(2)
+    assert await posts.where_in("id", first).delete() == 2
+    assert await posts.order_by("id").pluck("id") == [3, 4, 5, 6]
+
+
+async def test_writes_refuse_filters_on_another_table(db: DB) -> None:
+    posts = db.table("qs_posts")
+    for query in (
+        posts.where("qs_users.id", 1),
+        posts.where_in("qs_users.id", [1]),
+        posts.where_null("qs_users.key"),
+        posts.where_full_text(["title", "qs_users.name"], "ann"),
+    ):
+        with pytest.raises(ValueError, match="can't filter on 'qs_users"):
+            await query.delete()
+    assert await posts.where("qs_posts.id", 1).delete() == 1
+    assert await posts.count() == 5
+
+
+async def test_write_subqueries_correlate_with_the_written_table(db: DB) -> None:
+    owner = db.table("qs_users").where_raw("qs_users.id = qs_posts.user_id").where("name", "bob")
+    assert await db.table("qs_posts").where_exists(owner).update({"title": "bob's"}) == 2
+    long_titles = db.table("qs_users").where("qs_posts.id", ">", 5)
+    assert await db.table("qs_posts").where_exists(long_titles).delete() == 1
+
+
+async def test_raw_filters_cannot_escape_other_conditions(db: DB) -> None:
+    users = db.table("qs_users")
+    either = "name = 'ann' or name = 'bob'"
+    assert await users.where_raw(either).where("org", 1).pluck("name") == ["bob"]
+    assert await users.where("org", 1).where(raw(either)).pluck("name") == ["bob"]
+
+
+async def test_raw_expressions_can_be_compared(db: DB) -> None:
+    posts = db.table("qs_posts")
+    assert await posts.where(raw("length(title)"), ">", 4).count() == 2
+    assert await posts.where("id", 1).or_where(raw("length(title)"), 6).count() == 2
+    with pytest.raises(TypeError, match="needs a value"):
+        posts.where("title")
+
+
+async def test_aggregates_cover_distinct_grouped_and_union_queries(db: DB) -> None:
+    posts = db.table("qs_posts")
+    distinct = posts.select("user_id").distinct()
+    assert await distinct.count() == 2
+    assert await distinct.sum("user_id") == 3
+    grouped = posts.group_by("user_id")
+    assert await grouped.count() == 2
+    busy = posts.select("user_id", raw("count(*) as n")).group_by("user_id").having("n", ">", 2)
+    assert await busy.count() == 1
+    assert await busy.exists()
+    assert not await busy.where("user_id", 2).exists()
+    union = posts.select("id").union_all(db.table("qs_users").select("id"))
+    assert await union.count() == 9
+    assert await union.max("id") == 6
+    assert await union.exists()
+    assert await union.lock_for_update().count() == 9
+
+
+async def test_unions_order_and_limit_the_whole_result(db: DB) -> None:
+    posts, users = db.table("qs_posts").select("id"), db.table("qs_users").select("id")
+    ordered = posts.union_all(users).order_by("id", "desc")
+    assert [r["id"] for r in await ordered.limit(3).get()] == [6, 5, 4]
+    assert [r["id"] for r in await ordered.limit(2).offset(5).get()] == [2, 2]
+    newest = posts.order_by("id", "desc").limit(1)
+    assert sorted([r["id"] for r in await users.union(newest).get()]) == [1, 2, 3, 6]
+    chained = users.union(posts).union(users.where("id", 1))
+    assert len(await chained.get()) == 6
+    mixed = users.union(posts).union_all(users)
+    assert len(await mixed.get()) == 9
+    with pytest.raises(ValueError, match="lock_for_update"):
+        await posts.union(users).lock_for_update().get()
+
+
+async def test_having_and_order_by_accept_aliases_and_raw(db: DB) -> None:
+    per_user = db.table("qs_posts").select("user_id", raw("count(*) as n")).group_by("user_id")
+    assert [r["n"] for r in await per_user.order_by("n", "desc").get()] == [4, 2]
+    assert [r["user_id"] for r in await per_user.having("n", ">", 2).get()] == [1]
+    assert [r["user_id"] for r in await per_user.having(raw("count(*) < 3")).get()] == [2]
+    assert [r["user_id"] for r in await per_user.having(raw("count(*)"), "<", 3).get()] == [2]
+    with pytest.raises(TypeError, match="operator and a value"):
+        per_user.having("n", 2)
+    longest = db.table("qs_posts").order_by(raw("length(title)"), "desc")
+    assert await longest.value("id") == 6
+
+
+async def test_chunk_stops_at_the_query_limit(db: DB) -> None:
+    sizes: list[int] = []
+    await db.table("qs_posts").order_by("id").limit(3).chunk(2, lambda b: sizes.append(len(b)))
+    assert sizes == [2, 1]
+    await (
+        db.table("qs_posts")
+        .order_by("id")
+        .limit(4)
+        .offset(1)
+        .chunk(2, lambda b: sizes.append(b[0]["id"]))
+    )
+    assert sizes == [2, 1, 2, 4]
+
+
+@pytest.mark.parametrize(
+    ("col", "value"),
+    [
+        ("key", _UUID),
+        ("key", UUID(_UUID)),
+        ("at", _AT),
+        ("day", date(2026, 1, 1)),
+        ("blob", b"x"),
+        ("amount", Decimal("1.5")),
+        ("id", "1"),
+        ("name", "ann"),
+    ],
+)
+async def test_filters_match_every_column_type(db: DB, col: str, value: Any) -> None:
+    if db.dialect.name == "sqlite" and isinstance(value, UUID):
+        pytest.skip("sqlite3 does not bind UUID objects")
+    users = db.table("qs_users")
+    assert await users.where(col, value).pluck("id") == [1]
+    assert await users.where_in(col, [value, value]).pluck("id") == [1]
+    assert await users.where_between(col, value, value).pluck("id") == [1]
+    assert 1 not in await users.where_not_in(col, [value]).pluck("id")
+
+
+async def test_where_in_takes_mixed_numbers(db: DB) -> None:
+    users = db.table("qs_users")
+    assert await users.where_in("amount", [1, 1.5]).pluck("id") == [1]
+    assert await users.where_not_in("id", [1, 2.0]).pluck("id") == [3]
+
+
+async def test_json_values_can_be_compared(db: DB) -> None:
+    users = db.table("qs_users")
+    await users.where("id", 1).update({"meta": JSON({"a": 1})})
+    assert await users.where("meta", JSON({"a": 1})).pluck("id") == [1]
+
+
+async def test_aware_datetimes_compare_across_offsets(db: DB) -> None:
+    users = db.table("qs_users")
+    eastern = timezone(timedelta(hours=-5))
+    later = datetime(2026, 1, 1, 20, tzinfo=eastern)  # 01:00 UTC on the next day
+    assert await users.where("at", ">", later).count() == 0
+    assert await users.where("at", "<", later).count() == 1
+    await users.where("id", 2).update({"at": later})
+    row = await users.where("id", 2).sole()
+    assert row["at"] == later
+
+
+async def test_large_batches_fit_the_drivers_parameter_limits(db: DB) -> None:
+    posts = db.table("qs_posts")
+
+    def rows(first: int) -> list[dict[str, Any]]:
+        return [{"id": first + i, "user_id": 1, "title": "n"} for i in range(24_000)]
+
+    result = await posts.upsert(rows(1), ["id"], ["title"])
+    assert result.rowcount == 24_000
+    ids = await posts.insert_many(rows(30_000), returning=("id",))
+    assert ids.rowcount == len(ids.rows) == 24_000
+
+
+async def test_rowcounts_are_real_on_every_write(db: DB) -> None:
+    posts = db.table("qs_posts")
+    row = {"id": 50, "user_id": 1, "title": "new"}
+    assert (await posts.insert(row)).rowcount == 1
+    both = [row, {**row, "id": 51}]
+    assert (await posts.upsert(both, ["id"])).rowcount == 1
+    kept = await posts.upsert([{**row, "id": 51}, {**row, "id": 52}], ["id"], returning=("id",))
+    assert kept.rowcount == 1
+    assert [r["id"] for r in kept.rows] == [52]
+
+
+async def test_row_data_does_not_change_how_errors_are_read(db: DB) -> None:
+    text = "unique constraint failed: connection is closed"
+    with pytest.raises(NotNullViolationError) as caught:
+        await db.table("qs_posts").insert({"id": 90, "title": text})
+    assert not is_connection_lost(caught.value.__cause__ or caught.value)

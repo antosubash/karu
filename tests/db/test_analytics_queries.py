@@ -276,7 +276,7 @@ async def test_schema_dump_stdout_does_not_wrap() -> None:
         code = await SchemaDumpCommand().handle(ctx)
         assert code == 0
         out = buf.getvalue()
-        assert "REFERENCES organizations_with_a_very_long_table_name (id)" in out
+        assert "REFERENCES organizations_with_a_very_long_table_name(id)" in out
     finally:
         await db.close()
 

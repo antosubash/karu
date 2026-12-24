@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import sysconfig
 import traceback
@@ -36,7 +37,7 @@ SECRET_HEADERS: frozenset[str] = frozenset(
     }
 )
 
-_RIGHT_TO_LEFT = frozenset({"ar", "dv", "fa", "he", "ku", "ps", "sd", "ug", "ur", "yi"})
+_RIGHT_TO_LEFT = frozenset({"ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi"})
 _STYLE = (
     "<style>:root{color-scheme:light dark}"
     "body{font-family:system-ui,sans-serif;margin:0;padding:15vh 1.5rem;text-align:center}"
@@ -47,7 +48,8 @@ _FRAME_RE = re.compile(r'^[ |+]*File "(?P<file>.*)", line \d+')
 # The source and caret lines under a frame.
 _CONTINUATION_RE = re.compile(r"^[ |]*    ")
 _LIBRARY_DIRS = tuple(
-    {
+    directory + os.sep  # so that ``karu_app`` beside ``karu`` isn't taken for it
+    for directory in {
         str(Path(__file__).resolve().parent.parent),  # Karu itself
         *(sysconfig.get_paths()[name] for name in ("stdlib", "purelib", "platlib")),
     }

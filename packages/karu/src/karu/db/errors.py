@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from sqlalchemy.exc import DataError, DBAPIError, MultipleResultsFound, NoResultFound
 
-from karu._internal.errors import HttpError, KaruError
+from karu._internal.errors import ConflictError, HttpError, KaruError
 from karu._internal.errors import NotFoundError as HttpNotFoundError
 
 __all__ = [
@@ -50,33 +50,28 @@ class DBError(KaruError):
     status_code: int = 500
 
 
-class _HttpDBError(DBError, HttpError):
-    """A database error that is the client's to see: it answers with its own HTTP status.
-
-    ``str()`` keeps the database's message for logs; visitors only get ``default_detail``.
-    """
-
-    def __init__(self, message: str | None = None) -> None:
-        HttpError.__init__(self)
-        self.args = (self.detail if message is None else message,)
-
-
-class NotFoundError(_HttpDBError, HttpNotFoundError):
-    """Raised when a query expecting a single row finds zero rows. Answers 404."""
+class NotFoundError(DBError):
+    """Raised when a query expecting a single row finds zero rows. A request answers 404."""
 
     status_code: int = 404
+
+    def http_error(self) -> HttpError:
+        """What a request answers. ``str(self)`` keeps the database's message, for logs."""
+        return HttpNotFoundError()
 
 
 class MultipleRowsError(DBError):
     """Raised when a query expecting a single row finds more than one row."""
 
 
-class UniqueViolationError(_HttpDBError):
-    """Raised when a unique or primary key constraint is violated. Answers 409."""
+class UniqueViolationError(DBError):
+    """Raised when a unique or primary key constraint is violated. A request answers 409."""
 
     status_code: int = 409
-    default_detail = "Conflict"
-    reason = "conflict"
+
+    def http_error(self) -> HttpError:
+        """What a request answers. ``str(self)`` keeps the database's message, for logs."""
+        return ConflictError()
 
 
 class ForeignKeyViolationError(DBError):

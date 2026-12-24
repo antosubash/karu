@@ -100,8 +100,11 @@ class Kernel:
 
     async def _run_fallback(self, request: Request, fallback: Fallback) -> Response:
         chain = guard_handler(fallback.handler)
-        # An unknown API address must not start a session.
-        if not is_api_path(request.path, self._api_prefix):
+        # Only pages: an unknown API address must not start a session, and a missing image must
+        # not use up the messages flashed for the next page.
+        accept = request.headers.get("accept", "").lower()
+        page = request.is_inertia or "text/html" in accept or accept in ("", "*/*")
+        if page and not is_api_path(request.path, self._api_prefix):
             base: tuple[Any, ...] = ()
             if fallback.stack is not None:
                 base = self._middleware.for_name(fallback.stack).without(fallback.without)

@@ -153,6 +153,12 @@ class MethodNotAllowedError(HttpError):
         super().__init__(detail, headers=headers)
 
 
+class ConflictError(HttpError):
+    reason = "conflict"
+    status_code = 409
+    default_detail = "Conflict"
+
+
 class RequestTimeoutError(HttpError):
     reason = "request-timeout"
     status_code = 408

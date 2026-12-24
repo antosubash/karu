@@ -12,7 +12,13 @@ from karu.i18n._translate import translate_detail
 from karu.inertia.page import relative_url
 from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
-from karu.web.errors import Errors, bad_render_result, field_errors, handle_error
+from karu.web.errors import (
+    Errors,
+    bad_render_result,
+    field_errors,
+    handle_error,
+    public_error,
+)
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -49,7 +55,10 @@ class InertiaMiddleware:
 
         try:
             resp = await next(request)
-        except HttpError as exc:
+        except Exception as raised_exc:
+            exc = public_error(raised_exc)
+            if not isinstance(exc, HttpError):
+                raise
             if (
                 not self._render_errors
                 or mgr is None
@@ -58,7 +67,7 @@ class InertiaMiddleware:
                 or (request.expects_json() and not request.is_inertia)
             ):
                 raise
-            resp = (await self._error_response(mgr, request, exc)).with_vary("X-Inertia")
+            resp = (await self._error_response(mgr, request, raised_exc)).with_vary("X-Inertia")
 
         if request.is_inertia and request.method in _REDIRECT_303_METHODS and resp.status == 302:
             resp = resp.with_status(303)
@@ -84,7 +93,7 @@ class InertiaMiddleware:
 
     @classmethod
     async def _error_response(
-        cls, mgr: InertiaManager, request: Request, exc: HttpError, *, use_hook: bool = True
+        cls, mgr: InertiaManager, request: Request, exc: Exception, *, use_hook: bool = True
     ) -> Response:
         """Report and render ``exc`` as usual, with the Error page in place of the default one."""
         app = request.app
@@ -111,13 +120,15 @@ class InertiaMiddleware:
                     return custom
                 if custom is not None:
                     await request.report(bad_render_result(custom), phase="errors.render")
+            public = public_error(exc)
+            answer = public if isinstance(public, HttpError) else HttpError()
             resp = await mgr.render(
                 request,
                 mgr.error_component,
-                {"status": exc.status_code, "message": translate_detail(exc)},
-                status=exc.status_code,
+                {"status": answer.status_code, "message": translate_detail(answer)},
+                status=answer.status_code,
             )
-            for key, val in exc.headers.items():
+            for key, val in answer.headers.items():
                 resp = resp.with_header(key, val)
             return resp
 

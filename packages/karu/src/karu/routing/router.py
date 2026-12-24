@@ -162,7 +162,7 @@ class Router:
         """Register a GET/HEAD-only fallback handler invoked when no route matches.
 
         Inside a group, it runs behind the group's stack and middleware, so it has the session,
-        the user and the language. API paths skip them.
+        the user and the language. API paths and asset requests skip them.
         """
         require_async_callable(handler, kind="fallback handler", where="fallback")
         stack: str | None = None

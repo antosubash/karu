@@ -10,6 +10,7 @@ from typing import Any
 from karu._internal.errors import (
     ClientDisconnectedError,
     HttpError,
+    KaruError,
     TooManyAttemptsError,
     ValidationError,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "field_errors",
     "handle_error",
     "is_server_error",
+    "public_error",
     "render_error",
     "report_error",
     "scrub_headers",
@@ -59,8 +61,19 @@ class Errors:
     render: ErrorRenderHook | None = None
 
 
+def public_error(exc: BaseException) -> BaseException:
+    """The ``HttpError`` that stands for ``exc`` in a response, or ``exc`` itself.
+
+    Karu's errors that have an HTTP answer, such as a missing row, say so with ``http_error()``.
+    Their own message can quote SQL and data, so it never reaches a response or an error view.
+    """
+    convert = getattr(type(exc), "http_error", None) if isinstance(exc, KaruError) else None
+    return convert(exc) if convert is not None else exc
+
+
 def is_server_error(exc: BaseException) -> bool:
     """True for unexpected exceptions and ``HttpError``s with a 5xx status."""
+    exc = public_error(exc)
     return not isinstance(exc, HttpError) or exc.status_code >= 500
 
 
@@ -88,6 +101,7 @@ def render_error(
     debug: bool = False,
 ) -> Response:
     """Render an exception into a JSON or HTML Response without leaking secrets."""
+    exc = public_error(exc)
     if isinstance(exc, HttpError):
         status = exc.status_code
         detail = translate_detail(exc)
@@ -173,8 +187,9 @@ def bad_render_result(rendered: object) -> TypeError:
 
 
 async def _note_and_report(request: Request, exc: BaseException, errors_cfg: Errors | None) -> None:
-    if isinstance(exc, HttpError) and exc.reason:
-        request.set_reason(exc.reason)
+    public = public_error(exc)
+    if isinstance(public, HttpError) and public.reason:
+        request.set_reason(public.reason)
     await report_error(request, exc, errors_cfg)
 
 

@@ -15,6 +15,7 @@ from karu.middleware import MiddlewareStacks
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
+from karu.view import ViewEngine
 from karu.web import (
     Errors,
     Request,
@@ -65,7 +66,7 @@ async def test_the_traceback_in_the_log_is_redacted() -> None:
 
 async def test_database_errors_answer_with_their_status() -> None:
     async def missing(request: Request) -> Response:
-        raise NotFoundError("No row was found for table things")
+        raise NotFoundError("SELECT secret_column FROM things")
 
     async def duplicate(request: Request) -> Response:
         raise UniqueViolationError("UNIQUE constraint failed: users.email")
@@ -74,7 +75,14 @@ async def test_database_errors_answer_with_their_status() -> None:
         r.get("/missing", missing)
         r.get("/duplicate", duplicate)
 
-    async with TestClient(_options(routes)) as client:
+    def show(request: Request, exc: BaseException) -> Response | None:
+        assert isinstance(exc, (NotFoundError, UniqueViolationError))  # hooks get the original
+        return None
+
+    async with TestClient(_options(routes, errors=Errors(render=show))) as client:
+        page = await client.get("/missing", headers=_HTML)
+        page.assert_status(404)
+        assert "secret_column" not in page.text
         first = await client.get("/missing", headers=_JSON)
         first.assert_status(404).assert_json({"message": "Not Found"})
         second = await client.get("/duplicate", headers=_JSON)
@@ -189,3 +197,17 @@ async def test_a_render_hook_with_a_wrong_result_is_reported() -> None:
         client.app.logger = create_logger(LogConfig(format="json"), stream=stream)
         (await client.get("/boom", headers=_JSON)).assert_status(500)
     assert "returned dict instead of a Response or None" in stream.getvalue()
+
+
+async def test_a_themed_page_never_sees_the_database_message(tmp_path: Path) -> None:
+    async def duplicate(request: Request) -> Response:
+        raise UniqueViolationError("UNIQUE constraint failed: users.secret_column")
+
+    (tmp_path / "errors").mkdir()
+    (tmp_path / "errors" / "409.html").write_text("themed: {{ exception }}", encoding="utf-8")
+    options = _options(lambda r: r.get("/duplicate", duplicate))
+    async with TestClient(options) as client:
+        client.app._views = ViewEngine(tmp_path)
+        page = await client.get("/duplicate", headers=_HTML)
+    page.assert_status(409).assert_see("themed: Conflict")
+    assert "secret_column" not in page.text

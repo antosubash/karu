@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
+
 ## [0.2.1] - 2026-12-24
 
 Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.

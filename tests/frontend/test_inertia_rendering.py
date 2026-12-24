@@ -112,8 +112,17 @@ async def test_a_path_into_a_list_does_not_replace_the_list(tmp_path: Path) -> N
     async with TestClient(_page_app(tmp_path, props)) as client:
         sent = (await _visit(client, **_partial(only=only, exclude="log.1")))["props"]
     assert "log" not in sent
-    assert sent["box"] == {}
+    assert "box" not in sent  # a page that hasn't loaded it would take {} for the value
     assert sent["user"] is None
+
+
+@pytest.mark.parametrize("deep", [False, True])
+async def test_resetting_a_path_sends_the_whole_prop_to_replace(tmp_path: Path, deep: bool) -> None:
+    log = inertia.merge({"rows": [1], "total": 9}, deep=deep)
+    async with TestClient(_page_app(tmp_path, {"log": log})) as client:
+        page = await _visit(client, **_partial(only="other,log.rows"), X_Inertia_Reset="log.rows")
+    assert page["props"]["log"] == {"rows": [1], "total": 9}
+    assert not {"mergeProps", "deepMergeProps"} & page.keys()
 
 
 async def test_scroll_items_and_position_travel_together(tmp_path: Path) -> None:

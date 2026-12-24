@@ -42,17 +42,18 @@ def _without_path(data: Any, path: list[str]) -> Any:
 def _at_paths(data: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
     """Return only the parts of plain JSON ``data`` at ``paths``.
 
-    A path into a list finds nothing: the client can only replace a list as a whole.
+    A path into a list finds nothing: the client can only replace a list as a whole. An object in
+    which nothing is found is left out, or a client without it would take it for an empty one.
     """
     found: dict[str, Any] = {}
     for key, value in data.items():
         below = [path[1:] for path in paths if path[0] == key]
         if not below:
             continue
-        if [] in below or not isinstance(value, dict | list):
+        if [] in below or value == {} or not isinstance(value, dict | list):
             found[key] = value
-        elif isinstance(value, dict):
-            found[key] = _at_paths(value, below)
+        elif isinstance(value, dict) and (part := _at_paths(value, below)):
+            found[key] = part
     return found
 
 
@@ -162,9 +163,14 @@ class _PropResolver:
     def __init__(self, request: Request, component: str) -> None:
         headers = request.headers
         self.partial = headers.get("x-inertia-partial-component", "") == component
-        self.only = split_csv_header(headers.get("x-inertia-partial-data", ""))
         self.excluded = split_csv_header(headers.get("x-inertia-partial-except", ""))
         self.reset = split_csv_header(headers.get("x-inertia-reset", ""))
+        # The client also asks for the paths it resets, but doesn't merge them into the prop it
+        # has, so those need the whole prop.
+        self.only = {
+            path.split(".")[0] if path in self.reset else path
+            for path in split_csv_header(headers.get("x-inertia-partial-data", ""))
+        }
         self.held_once_keys = split_csv_header(headers.get("x-inertia-except-once-props", ""))
         intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
         self.prepend = intent == "prepend"
@@ -192,6 +198,10 @@ class _PropResolver:
         holders = {".".join(parts[:end]) for end in range(1, len(parts) + 1)}
         return (not self.only or bool(holders & self.only)) and not holders & self.excluded
 
+    def _resets(self, key: str) -> bool:
+        """Whether the client drops the items it has at ``key``, or at a path inside it."""
+        return key in self.reset or bool(_inside(key, self.reset))
+
     async def add(self, key: str, raw: Any) -> None:
         """Resolve one prop into ``props`` and the metadata the client needs for it."""
         await self._resolve(key, raw)
@@ -204,7 +214,7 @@ class _PropResolver:
             return
         data = {key: prepare_for_json(self.props.pop(key))}
         if not self._wants_all(key):
-            data = _at_paths(data, [path.split(".") for path in self.only])
+            data = _at_paths(data, [path.split(".") for path in self.only - self.excluded])
         for path in excluded:
             data = _without_path(data, path.split("."))
         self.props |= data
@@ -229,7 +239,7 @@ class _PropResolver:
             case MergeProp():
                 self.props[key] = await eval_prop_value(raw.value)
                 # A requested path inside the prop replaces what the client has there.
-                if self._wants_all(key) and key not in self.reset:
+                if self._wants_all(key) and not self._resets(key):
                     (self.deep_merge_props if raw.deep else self.merge_props).append(key)
             case ScrollProp():
                 await self._add_scroll(key, raw)
@@ -270,7 +280,7 @@ class _PropResolver:
         if prop.current_cursor is not None:
             options["current_cursor"] = prop.current_cursor
         meta = page.scroll_metadata(**options)
-        reset = not self.reset.isdisjoint({key, target})
+        reset = self._resets(key)
         self.scroll_props[key] = {
             "pageName": meta.page_name,
             "previousPage": meta.previous_page,

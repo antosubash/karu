@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections import Counter
 from collections.abc import Generator, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
@@ -22,6 +21,7 @@ from karu.schema.ops import (
     column_uniques,
     create_indexes,
     dropped_fk_names,
+    fk_name,
     idx_name,
     replaced_fk_names,
     sa_column,
@@ -34,9 +34,6 @@ __all__ = [
     "sqlite_has_referencing_fks",
     "sqlite_needs_rebuild",
 ]
-
-#: The name ``fk_name`` gives, for keys that were created without one.
-_FK_NAMING = "fk_%(table_name)s_%(column_0_N_name)s"
 
 
 def _adds_natively(col: ColumnDef) -> bool:
@@ -78,25 +75,42 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
     return False
 
 
-def sqlite_foreign_key_violations(conn: Any) -> Counter[tuple[str, tuple[Any, ...]]]:
-    """Count the references to each missing row, as (table, key).
+def sqlite_foreign_key_violations(conn: Any) -> dict[tuple[Any, ...], list[str]]:
+    """Map each missing key to a "child -> parent" line for every row that refers to it.
 
-    These stay the same when a rebuild renumbers the rows and keys of the referencing table.
+    Unlike the names of tables and the numbers of rows, the keys survive renames and rebuilds.
     """
-    found: Counter[tuple[str, tuple[Any, ...]]] = Counter()
+    found: dict[tuple[Any, ...], list[str]] = {}
     for table in sa.inspect(conn).get_table_names():
         name = _quote(table)
-        # A key to a column without a unique index raises an error, and fails every insert anyway.
-        with contextlib.suppress(OperationalError):
+        try:
             broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({name})").fetchall()
-            keys: dict[int, list[str]] = {}
-            for key in conn.exec_driver_sql(f"PRAGMA foreign_key_list({name})") if broken else ():
-                keys.setdefault(key[0], []).append(key[3])
-            for _, rowid, parent, key_id in broken:
-                stmt = sa.select(*map(sa.column, keys[key_id])).select_from(sa.table(table))
-                row = conn.execute(stmt.where(sa.literal_column("rowid") == rowid)).first()
-                found[parent, tuple(row or ())] += 1
+        except OperationalError as exc:  # the parent has no unique index on the key's columns
+            found.setdefault(("mismatch",), []).append(str(exc.orig))
+            continue
+        for _, rowid, parent, key_id in broken:
+            key: tuple[Any, ...] = (table, parent)
+            if rowid is not None:  # None in a table without row ids
+                columns = [sa.column(c) for c in _foreign_keys(conn, table)[key_id].columns]
+                stmt = sa.select(*columns).select_from(sa.table(table))
+                key = tuple(conn.execute(stmt.where(sa.literal_column("rowid") == rowid)).one())
+            found.setdefault(key, []).append(f"{table} -> {parent}")
     return found
+
+
+class _StoredKey(NamedTuple):
+    columns: tuple[str, ...]
+    on_delete: str | None
+    on_update: str | None
+
+
+def _foreign_keys(conn: Any, table: str) -> dict[int, _StoredKey]:
+    keys: dict[int, _StoredKey] = {}
+    for row in conn.exec_driver_sql(f"PRAGMA foreign_key_list({_quote(table)})").mappings():
+        before = keys[row["id"]].columns if row["id"] in keys else ()
+        actions = (None if row[a] == "NO ACTION" else row[a] for a in ("on_delete", "on_update"))
+        keys[row["id"]] = _StoredKey((*before, row["from"]), *actions)
+    return keys
 
 
 def _quote(name: str) -> str:
@@ -104,13 +118,29 @@ def _quote(name: str) -> str:
     return f'"{escaped}"'
 
 
+_TEXT = re.compile(r"'(?:[^']|'')*'")
+
+
 def _words(sql: str) -> set[str]:
     """Return the identifiers and keywords in ``sql``, in lower case, without its text."""
-    return {word.lower() for word in re.findall(r"\w+", re.sub(r"'(?:[^']|'')*'", " ", sql))}
+    return {word.lower() for word in re.findall(r"\w+", _TEXT.sub(" ", sql))}
 
 
-def _table_options(conn: Any, table: str) -> dict[str, Any]:
-    """Return what reflection doesn't report about a table; refuse what can't be carried over."""
+def _to_closing_parenthesis(sql: str) -> str:
+    """Cut ``sql`` where a parenthesis closes that it didn't open."""
+    depth = 0
+    for match in re.finditer(rf"{_TEXT.pattern}|[()]", sql):
+        depth += {"(": 1, ")": -1}.get(match[0], 0)
+        if depth < 0:
+            return sql[: match.start()]
+    return sql
+
+
+def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
+    """Reflect a table for a rebuild, and correct what SQLAlchemy leaves out or misreads.
+
+    Constraints that use a ``dropped`` column are left out, as PostgreSQL drops them too.
+    """
     sql = conn.exec_driver_sql(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
     ).scalar()
@@ -120,11 +150,46 @@ def _table_options(conn: Any, table: str) -> dict[str, Any]:
             f"Cannot rebuild SQLite table {table!r}: it has a COLLATE clause, which would be "
             "lost. Recreate the table with raw SQL instead."
         )
-    return {"sqlite_autoincrement": "autoincrement" in words}
+    info = conn.exec_driver_sql(f"PRAGMA table_xinfo({_quote(table)})").mappings()
+    stored = {row["name"]: row["hidden"] == 3 for row in info}
+
+    def fix_column(_inspector: Any, _table: Any, column: Any) -> None:
+        # SQLAlchemy reads ":name" in a default as a parameter.
+        if isinstance(column.get("default"), str):
+            column["default"] = escape_colons(column["default"])
+        if computed := column.get("computed"):  # may run on into the next column
+            computed["sqltext"] = sql_text(_to_closing_parenthesis(computed["sqltext"]))
+            computed["persisted"] = stored[column["name"]]
+
+    found = sa.Table(
+        table,
+        sa.MetaData(),
+        autoload_with=conn,
+        resolve_fks=False,
+        listeners=[("column_reflect", fix_column)],
+        sqlite_autoincrement="autoincrement" in words,
+    )
+    for const in list(found.constraints):
+        used = {col.name.lower() for col in getattr(const, "columns", ())}
+        if isinstance(const, sa.CheckConstraint) or used & dropped:
+            found.constraints.remove(const)
+    for chk in sa.inspect(conn).get_check_constraints(table):
+        if not _words(chk["sqltext"]) & dropped:
+            check = sa.CheckConstraint(sql_text(chk["sqltext"]), name=chk["name"])
+            found.append_constraint(check)
+    keys = {key.columns: key for key in _foreign_keys(conn, table).values()}
+    for fk in found.foreign_key_constraints:
+        key = keys[tuple(fk.column_keys)]
+        fk.name = fk.name or fk_name(table, key.columns)
+        fk.ondelete, fk.onupdate = key.on_delete, key.on_update
+    return found
 
 
 def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list[str]:
-    """Drop a table's indexes and triggers, and return the SQL that creates them again."""
+    """Drop a table's indexes and triggers, and return the SQL that creates them again.
+
+    Indexes on a ``dropped`` column are left out.
+    """
     objects = conn.exec_driver_sql(
         "SELECT type, name, sql FROM sqlite_master "
         "WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL",
@@ -132,95 +197,45 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
     ).fetchall()
     replay: list[str] = []
     for kind, name, sql in objects:
-        # An index names its columns after "(", and a trigger anywhere after its own name.
-        definition = sql.partition("(" if kind == "index" else name)[2]
-        if not _words(definition) & dropped:
+        columns = _words(sql.partition("(")[2]) if kind == "index" else set()
+        if not columns & dropped:
             replay.append(sql)
-        elif kind == "trigger":
-            raise DialectCapabilityError(
-                f"Trigger {name!r} uses a column that is being dropped from {table!r}; drop the "
-                "trigger first."
-            )
         conn.exec_driver_sql(f"DROP {kind} {_quote(name)}")
     return replay
-
-
-def _keep_default_colons(_inspector: Any, _table: Any, column: Any) -> None:
-    """Escape a reflected default, which SQLAlchemy reads as text with ``:name`` parameters."""
-    if isinstance(column.get("default"), str):
-        column["default"] = escape_colons(column["default"])
 
 
 @contextlib.contextmanager
 def _rebuild(
     ops: Operations, conn: Any, bp: Blueprint, *, dropped: Sequence[str] = ()
 ) -> Generator[BatchOperations]:
-    """Recreate a table through Alembic, keeping what reflection loses or changes.
+    """Recreate a table through Alembic, and drop the ``dropped`` columns from it.
 
-    That is indexes, triggers, checks and generated columns. Indexes and checks on a ``dropped``
-    column go with it, as they do on PostgreSQL.
+    The new table has them without constraints, so that SQLite can drop them itself. It refuses
+    to when a view, a trigger or a generated column uses one.
     """
     table, gone = bp.table, {name.lower() for name in dropped}
-    options = _table_options(conn, table)
     replay = _take_indexes_and_triggers(conn, table, gone)
-    inspector = sa.inspect(conn)
-    checks = [(c["name"], c["sqltext"]) for c in inspector.get_check_constraints(table)]
-    kept = [(name, sql_text(sql)) for name, sql in checks if not _words(sql) & gone]
+    current = _reflect(conn, table, gone)
     # Views and other tables' triggers name this table while it is briefly missing.
     conn.exec_driver_sql("PRAGMA legacy_alter_table = ON")
     try:
-        with ops.batch_alter_table(
-            table,
-            recreate="always",
-            table_args=tuple(sa.CheckConstraint(sql) for name, sql in kept if not name),
-            table_kwargs=options,
-            reflect_kwargs={"listeners": [("column_reflect", _keep_default_colons)]},
-            naming_convention={"fk": _FK_NAMING},
-        ) as batch:
-            # A reflected check is text in which ":name" is a parameter, so state them again.
-            for name in (name for name, _ in checks if name):
-                batch.drop_constraint(name, type_="check")
-            for name, sql in kept:
-                if name:
-                    batch.create_check_constraint(name, sql)
-            _add_generated_again(batch, inspector.get_columns(table), {*dropped, *_changed(bp)})
+        with ops.batch_alter_table(table, recreate="always", copy_from=current) as batch:
+            changed = {col.name for col in bp.columns if col.is_change}
+            for col in current.columns:
+                # SQLite refuses to copy values into generated columns, so add those again.
+                if col.computed is not None and col.name not in {*dropped, *changed}:
+                    batch.drop_column(col.name)
+                    batch.add_column(col._copy())
+            for name in dropped:
+                batch.drop_column(name)
+                batch.add_column(sa.Column(name, sa.Integer()))
             yield batch
     finally:
         conn.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
     for sql in replay:
         conn.exec_driver_sql(sql)
-    if dropped:
-        _check_views(conn, table)
-
-
-def _check_views(conn: Any, table: str) -> None:
-    """Refuse to leave a view behind that uses a dropped column."""
-    views = conn.exec_driver_sql("SELECT name, sql FROM sqlite_master WHERE type = 'view'")
-    for name, sql in views.fetchall():
-        if table.lower() not in _words(sql):
-            continue
-        try:
-            conn.execute(sa.select(sa.literal_column("*")).select_from(sa.table(name)).limit(0))
-        except OperationalError as exc:
-            raise DialectCapabilityError(
-                f"View {name!r} no longer works after dropping columns from {table!r}; drop the "
-                "view first."
-            ) from exc
-
-
-def _changed(bp: Blueprint) -> set[str]:
-    return {col.name for col in bp.columns if col.is_change}
-
-
-def _add_generated_again(batch: BatchOperations, columns: Sequence[Any], skip: set[str]) -> None:
-    """Drop and add generated columns, as SQLite refuses to copy values into them."""
-    for col in columns:
-        computed = col.get("computed")
-        if computed is None or col["name"] in skip:
-            continue
-        batch.drop_column(col["name"])
-        expr = sa.Computed(sql_text(computed["sqltext"]), persisted=computed["persisted"])
-        batch.add_column(sa.Column(col["name"], col["type"], expr, nullable=col["nullable"]))
+    for name in dropped:
+        ops.drop_column(table, name)
 
 
 def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
@@ -237,8 +252,6 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
         with _rebuild(ops, sync_conn, bp, dropped=bp.dropped_columns) as batch:
             for name in dropped_keys:
                 batch.drop_constraint(name, type_="foreignkey")
-            for name in bp.dropped_columns:
-                batch.drop_column(name)
     for old, new in bp.renamed_columns:
         # Unlike a rebuild, this also updates checks, indexes, triggers and other tables' keys.
         ops.alter_column(bp.table, old, new_column_name=new)

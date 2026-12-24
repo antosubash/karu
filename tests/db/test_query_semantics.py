@@ -413,3 +413,27 @@ async def test_rows_without_values_get_the_defaults(db: DB) -> None:
     assert (await table.insert_many([{}, {}], returning=["n"])).rows == ({"n": 3}, {"n": 3})
     await table.insert({})
     assert await table.pluck("n") == [3, 3, 3]
+
+
+async def test_aggregates_use_the_table_they_name(db: DB) -> None:
+    schema = Schema(db)
+    await schema.create("authors", lambda t: (t.id(), t.string("name")))
+    await schema.create("posts", lambda t: (t.id(), t.integer("by"), t.string("name")))
+    await db.table("authors").insert({"id": 1, "name": "ann"})
+    await db.table("posts").insert_many([{"id": i, "by": 1, "name": f"p{i}"} for i in (1, 2, 3)])
+    joined = db.table("authors").join("posts", "authors.id", "=", "posts.by")
+    both = joined.select("authors.id", "posts.id").distinct()
+    assert await both.sum("posts.id") == 6
+    assert await both.sum("authors.id") == 3
+    assert await joined.group_by("authors.id", "posts.id").sum("posts.id") == 6
+    with pytest.raises(ValueError, match=r"posts\.id"):
+        await joined.select("authors.id").distinct().sum("posts.id")
+
+
+async def test_aliases_may_have_capital_letters(db: DB) -> None:
+    numbers = await _numbers(db)
+    for alias in ("Total", '"Total"'):
+        totals = numbers.select("b", raw(f"sum(a) as {alias}")).group_by("b")
+        assert [r["b"] for r in await totals.order_by("Total", "desc").get()] == [5, 4, 3, 2, 1]
+        assert await totals.order_by("b").pluck("Total") == [1, 2, 3, 4, 5]
+        assert await totals.sum("Total") == 15

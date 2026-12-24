@@ -220,9 +220,13 @@ class Schema:
             before = await tx.conn.run_sync(sqlite_foreign_key_violations)
             yield
             after = await tx.conn.run_sync(sqlite_foreign_key_violations)
-            if after - before:
-                rows = ", ".join(f"{parent} {key}" for parent, key in after - before)
-                raise ForeignKeyViolationError(f"Rows refer to missing ones: {rows}")
+            broken = [
+                f"{rows[-1]} {key}"
+                for key, rows in after.items()
+                if len(rows) > len(before.get(key, ()))
+            ]
+            if broken:
+                raise ForeignKeyViolationError(f"Foreign key check failed: {', '.join(broken)}")
 
     @contextlib.asynccontextmanager
     async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:

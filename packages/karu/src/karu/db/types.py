@@ -39,7 +39,7 @@ class ExecResult:
 
     ``rowcount`` is the number of rows the statement affected: ``ON CONFLICT DO NOTHING`` counts
     only the rows it inserted, and ``DO UPDATE`` those it inserted or updated. ``rows`` holds what
-    ``returning=`` asked for.
+    ``returning=`` asked for. ``lastrowid`` is only known on SQLite, after writing one row.
     """
 
     rowcount: int

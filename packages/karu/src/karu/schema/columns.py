@@ -11,7 +11,8 @@ from sqlalchemy.dialects import postgresql
 
 from karu.db.dialect import VectorType, validate_identifier
 from karu.db.errors import DialectCapabilityError
-from karu.strings.inflect import plural
+from karu.db.types import coerce_dialect_value
+from karu.strings.inflect import plural, singular
 
 __all__ = [
     "CheckDef",
@@ -160,14 +161,16 @@ class ColumnDef:
                 raise ValueError(
                     f"Cannot infer referenced table from column {self.name!r}; pass table=."
                 )
-            table = plural(self.name[:-3])
+            stem = self.name[:-3]
+            table = stem if plural(singular(stem)) == stem else plural(stem)
         return self.references(table, column, on_delete=on_delete, on_update=on_update)
 
-    def server_default(self) -> sa.ColumnElement[Any] | None:
-        """Return the default as a literal, which SQLAlchemy quotes for each dialect."""
+    def server_default(self, dialect_name: str) -> sa.ColumnElement[Any] | None:
+        """Return the default as a literal, as a query would send it."""
         value = self.default_value
         if isinstance(value, enum.Enum):
             value = value.value
+        value = coerce_dialect_value(value, dialect_name)
         return None if value is None else sa.literal(value)
 
     def compile_type(self, dialect_name: str) -> sa.types.TypeEngine[Any]:
@@ -231,7 +234,7 @@ class ColumnDef:
         if self.is_autoincrement:
             kwargs["autoincrement"] = True
         if self.has_default:
-            kwargs["server_default"] = self.server_default()
+            kwargs["server_default"] = self.server_default(dialect_name)
         args: list[Any] = [self.name, col_type]
         if self.generated_expr is not None:
             args.append(sa.Computed(sql_text(self.generated_expr), persisted=self.generated_stored))

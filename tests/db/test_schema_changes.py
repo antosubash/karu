@@ -410,7 +410,7 @@ async def test_a_migration_that_breaks_foreign_keys_is_undone(sqlite_db: DB) -> 
         await schema.db.table("teams").delete()
 
     migrator = Migrator(sqlite_db, [Migration("break", up)])
-    with pytest.raises(ForeignKeyViolationError, match="teams \\(1,\\)"):
+    with pytest.raises(ForeignKeyViolationError, match="members -> teams \\(1,\\)"):
         await migrator.run()
     assert await s.has_column("teams", "name")
     assert await sqlite_db.table("teams").count() == 1
@@ -479,7 +479,7 @@ async def test_a_column_used_by_a_trigger_is_not_dropped(sqlite_db: DB) -> None:
     await sqlite_db.exec(
         "CREATE TRIGGER notes_log AFTER INSERT ON notes BEGIN INSERT INTO log VALUES (new.b); END"
     )
-    with pytest.raises(DialectCapabilityError, match="notes_log"):
+    with pytest.raises(DBError, match="notes_log"):
         await s.alter("notes", lambda t: t.drop_column("b"))
     await s.alter("notes", lambda t: t.drop_column("c"))
     await sqlite_db.table("notes").insert({"b": "x"})
@@ -578,3 +578,113 @@ async def test_column_types_are_read_again_after_a_rollback(sqlite_db: DB) -> No
             await sqlite_db.table("notes").first()
             raise LookupError
     assert await sqlite_db.table("notes").value("day") == "2026-01-01"
+
+
+async def test_rebuilds_keep_actions_of_keys_added_later(db: DB) -> None:
+    s = Schema(db)
+    await s.create("teams", lambda t: t.id())
+    await s.create("members", lambda t: (t.id(), t.string("note").nullable()))
+    await s.alter(
+        "members",
+        lambda t: t.foreign_id("team_id").nullable().constrained(on_delete="cascade"),
+    )
+    await s.alter("members", lambda t: t.drop_column("note"))
+    await db.table("teams").insert({"id": 1})
+    await db.table("members").insert({"id": 1, "team_id": 1})
+    await db.table("teams").delete()
+    assert await db.table("members").count() == 0
+
+
+async def test_long_generated_key_names_can_be_dropped(db: DB) -> None:
+    s, table = Schema(db), "organization_membership_invitations"
+    column = "originating_organization_member_id"
+    await s.create("users", lambda t: t.id())
+    await s.create(table, lambda t: t.id())
+    await s.alter(table, lambda t: t.foreign_id(column).nullable().constrained("users"))
+    await s.alter(table, lambda t: t.drop_foreign(f"fk_{table}_{column}"))
+    assert await s.foreign_keys(table) == []
+
+
+async def test_orphans_are_found_in_tables_without_row_ids(sqlite_db: DB) -> None:
+    await sqlite_db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY)")
+    await sqlite_db.exec(
+        "CREATE TABLE c (k TEXT PRIMARY KEY, p_id INTEGER REFERENCES p(id)) WITHOUT ROWID"
+    )
+    with pytest.raises(ForeignKeyViolationError):
+        async with Schema(sqlite_db).transaction():
+            await sqlite_db.table("c").insert({"k": "a", "p_id": 1})
+
+
+async def test_a_column_other_objects_need_is_not_dropped(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("users", lambda t: (t.id(), t.string("email").unique(), t.integer("n")))
+    await s.create("logins", lambda t: (t.id(), t.string("email").references("users", "email")))
+    await sqlite_db.exec(
+        "CREATE TRIGGER count_logins AFTER INSERT ON logins BEGIN UPDATE users SET n = n + 1; END"
+    )
+    with pytest.raises(ForeignKeyViolationError, match="mismatch"):
+        await s.alter("users", lambda t: t.drop_column("email"))
+    with pytest.raises(DBError, match="count_logins"):
+        await s.alter("users", lambda t: t.drop_column("n"))
+    await sqlite_db.table("users").insert({"id": 1, "email": "a", "n": 0})
+    await sqlite_db.table("logins").insert({"email": "a"})
+    assert await sqlite_db.table("users").value("n") == 1
+
+
+async def test_a_table_with_old_orphans_can_be_renamed(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
+    async with s.transaction():
+        await s.rename("teams", "groups")
+        await s.rename("members", "people")
+    assert await s.tables() == ["groups", "people"]
+
+
+async def test_generated_columns_survive_later_changes(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("t", lambda t: (t.id(), t.string("a"), t.string("z").nullable()))
+    await s.alter("t", lambda t: t.string("g").nullable().generated_as("a || ')x'", stored=False))
+    await s.alter("t", lambda t: t.decimal("price").default(1))
+    await s.alter("t", lambda t: t.drop_column("z"))
+    await sqlite_db.table("t").insert({"id": 1, "a": "b"})
+    assert await sqlite_db.table("t").value("g") == "b)x"
+
+
+async def test_defaults_match_the_values_queries_send(db: DB) -> None:
+    key, at = uuid.uuid4(), datetime(2026, 1, 1, 2, 3)
+    await Schema(db).create(
+        "t", lambda t: (t.id(), t.uuid("key").default(key), t.datetime("at").default(at))
+    )
+    await db.table("t").insert({"id": 1})
+    assert await db.table("t").where("key", key).where("at", at).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("column", "table"),
+    [("settings_id", "settings"), ("category_id", "categories"), ("status_id", "statuses")],
+)
+def test_guessed_tables_are_plural_once(column: str, table: str) -> None:
+    key = Blueprint("t").foreign_id(column).constrained().fk_ref
+    assert key is not None
+    assert key.ref_table == table
+
+
+async def test_constraints_go_with_their_column(db: DB) -> None:
+    s = Schema(db)
+    await s.create("teams", lambda t: t.id())
+    await s.create(
+        "seats",
+        lambda t: (
+            t.string("code").primary(),
+            t.integer("a"),
+            t.integer("b"),
+            t.foreign_id("team_id").nullable().constrained(),
+            t.unique(["a", "b"]),
+        ),
+    )
+    await s.alter("seats", lambda t: (t.drop_column("code"), t.drop_column("team_id")))
+    await s.alter("seats", lambda t: t.drop_column("b"))
+    await db.table("seats").insert_many([{"a": 1}, {"a": 1}])
+    assert [c["name"] for c in await s.columns("seats")] == ["a"]

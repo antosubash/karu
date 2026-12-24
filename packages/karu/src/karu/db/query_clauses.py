@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement, Grouping
@@ -24,7 +24,9 @@ __all__ = [
     "HavingClause",
     "JoinClause",
     "OrderClause",
+    "SelectAlias",
     "WhereClause",
+    "alias_expr",
     "bind_value",
     "build_select_stmt",
     "coerce_dialect_value",
@@ -252,17 +254,32 @@ def _combine_wheres(
     return acc
 
 
-_ALIASED = re.compile(r"(?is)^(?P<expr>.+)\s+as\s+\"?(?P<alias>[a-z_]\w*)\"?\s*$")
+_ALIASED = re.compile(r"(?is)^(?P<expr>.+)\s+as\s+(?P<spelled>\"?(?P<name>[a-z_]\w*)\"?)\s*$")
 
 
-def select_aliases(query: Any) -> dict[str, RawExpr]:
-    """Map each ``raw("... as name")`` in the select list to its expression."""
-    found: dict[str, RawExpr] = {}
-    for col in query.columns:
-        match = _ALIASED.match(col.sql) if isinstance(col, RawExpr) else None
-        if match is not None:
-            found[match["alias"]] = RawExpr(match["expr"], col.params)
-    return found
+class SelectAlias(NamedTuple):
+    """A ``raw("... as name")`` in the select list."""
+
+    name: str
+    expr: RawExpr
+    ref: ColumnElement[Any]  # quoted only where the raw SQL quotes it, as PostgreSQL folds case
+
+
+def _alias_of(col: str | RawExpr) -> SelectAlias | None:
+    match = _ALIASED.match(col.sql) if isinstance(col, RawExpr) else None
+    if match is None or not isinstance(col, RawExpr):
+        return None
+    expr = RawExpr(match["expr"], col.params)
+    return SelectAlias(match["name"], expr, sa.literal_column(match["spelled"]))
+
+
+def select_aliases(query: Any) -> dict[str, SelectAlias]:
+    return {found.name: found for col in query.columns if (found := _alias_of(col))}
+
+
+def alias_expr(aliases: Mapping[str, SelectAlias], col: str | RawExpr) -> str | RawExpr:
+    """Return the expression ``col`` is an alias for, or ``col`` itself."""
+    return aliases[col].expr if isinstance(col, str) and col in aliases else col
 
 
 def _from_clause(query: Any) -> Any:
@@ -286,7 +303,7 @@ def _having_exprs(query: Any) -> list[Any]:
     exprs: list[Any] = []
     for h in query.havings:
         # PostgreSQL has no aliases in HAVING, so an alias stands for its expression.
-        col = aliases.get(h.col, h.col) if isinstance(h.col, str) else h.col
+        col = alias_expr(aliases, h.col)
         if not isinstance(col, RawExpr):
             exprs.append(_compare(col_ref(registry, query.table_name, col), h.op, h.val))
         elif not h.op:
@@ -325,19 +342,16 @@ def _order_and_limit(stmt: Any, query: Any, ref: Callable[[str | RawExpr], Any])
 
 def _derived(stmt: Any, columns: tuple[Any, ...]) -> Any:
     """Select ``columns`` from a subquery. SQLAlchemy counts them when it combines a union."""
-    names = [_output_name(col) for col in columns]
-    listed = [sa.column(name) for name in names if name]
-    if not listed or len(listed) < len(names):
-        listed = [sa.literal_column("*")]
-    return sa.select(*listed).select_from(stmt.subquery())
-
-
-def _output_name(col: str | RawExpr) -> str | None:
-    if isinstance(col, RawExpr):
-        match = _ALIASED.match(col.sql)
-        return match["alias"] if match else None
-    name = col.split(".")[-1]
-    return None if name == "*" else name
+    listed: list[Any] = []
+    for col in columns:
+        if alias := _alias_of(col):
+            listed.append(alias.ref)
+        elif isinstance(col, RawExpr) or col.endswith("*"):
+            listed = []
+            break
+        else:
+            listed.append(sa.column(col.split(".")[-1]))
+    return sa.select(*(listed or [sa.literal_column("*")])).select_from(stmt.subquery())
 
 
 def _union_stmt(first: Any, query: Any) -> Any:
@@ -381,19 +395,21 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
     for having in _having_exprs(query):
         stmt = stmt.having(having)
 
+    aliases = select_aliases(query)
     if query.unions:
         if query._for_update:
             raise ValueError("Union queries do not support lock_for_update().")
 
         # A union is ordered by its output columns, which have no table.
         def output_ref(name: str | RawExpr) -> Any:
-            return ref(name) if isinstance(name, RawExpr) else sa.column(name.split(".")[-1])
+            if isinstance(name, RawExpr):
+                return ref(name)
+            return aliases[name].ref if name in aliases else sa.column(name.split(".")[-1])
 
         return _order_and_limit(_union_stmt(stmt, query), query, output_ref)
 
-    aliases = select_aliases(query)
     stmt = _order_and_limit(
-        stmt, query, lambda c: sa.column(c) if isinstance(c, str) and c in aliases else ref(c)
+        stmt, query, lambda c: aliases[c].ref if isinstance(c, str) and c in aliases else ref(c)
     )
     if query._for_update and dialect.name != "sqlite":
         stmt = stmt.with_for_update()

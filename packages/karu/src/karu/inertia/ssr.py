@@ -47,14 +47,19 @@ class SSRClient:
         logger: Any = None,
     ) -> None:
         self._url = url
-        self._http = (
-            Client()
-            .timeout(timeout)
-            .connect_timeout(timeout)
-            .keepalive(_KEEPALIVE_SECONDS)
-            .with_transport(transport)
-        )
+        self._timeout = timeout
+        self._transport = transport
+        self._http = self._new_client()
         self._logger = logger
+
+    def _new_client(self) -> Client:
+        return (
+            Client()
+            .timeout(self._timeout)
+            .connect_timeout(self._timeout)
+            .keepalive(_KEEPALIVE_SECONDS)
+            .with_transport(self._transport)
+        )
 
     @property
     def url(self) -> str:
@@ -80,6 +85,10 @@ class SSRClient:
             )
         except (HttpConnectionError, httpx.HTTPError, ValueError, TypeError) as exc:
             self._warn(f"SSR request failed for {self._url}: {exc}", error=str(exc))
+            return None
+        except RuntimeError as exc:  # the kept connections belong to an event loop that has ended
+            self._http = self._new_client()
+            self._warn(f"SSR connection was lost for {self._url}: {exc}", error=str(exc))
             return None
 
         if resp.status != 200:

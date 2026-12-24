@@ -2,99 +2,74 @@
 
 from __future__ import annotations
 
-import contextlib
-import inspect
 import uuid
 from dataclasses import replace
 from typing import Any
 
-from karu._internal.protocols import NoOpTracer
-from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx
 from karu.metrics.collectors import record_queue_job
 from karu.queue._debounce import plan_debounce, record_debounce
 from karu.queue._manager_helpers import (
     assert_shared_batch_store,
     push_many,
+    push_unique,
     queue_span_attrs,
     queue_tracer,
-    release_unique_many,
-    retry_failed_impl,
 )
-from karu.queue._worker_exec import log_job_event
+from karu.queue._report import log_job_event
 from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
 from karu.queue.chains import Batch, BatchOutcome
-from karu.queue.contracts import JobEnvelope, now_ts
-from karu.queue.drivers_local import SyncDriver
+from karu.queue.contracts import JobEnvelope, now_ts, runs_inline
 
 __all__ = [
     "dispatch_batch_impl",
     "dispatch_bulk_impl",
     "dispatch_chain_impl",
     "dispatch_single_impl",
-    "retry_failed_impl",
 ]
 
 
-async def _push_one_observed(manager: Any, drv: Any, envelope: JobEnvelope) -> None:
-    is_sync = isinstance(drv, SyncDriver)
-    if is_sync:
-        record_queue_job(manager.app, envelope.queue, "dispatched")
-    tracer = queue_tracer(manager)
-    span_cm: Any = (
-        contextlib.nullcontext(None)
-        if isinstance(tracer, NoOpTracer)
-        else tracer.start_span("queue.dispatch", queue_span_attrs(envelope))
-    )
-    async with span_cm as span:
-        try:
-            await drv.push(envelope)
-        except BaseException as exc:
-            if span is not None:
-                span.record_exception(exc)
-            raise
-    if not is_sync:
-        record_queue_job(manager.app, envelope.queue, "dispatched")
-
-
-async def _push_many_observed(manager: Any, drv: Any, envelopes: list[JobEnvelope]) -> None:
+async def _push_observed(
+    manager: Any, drv: Any, envelopes: list[JobEnvelope], *, ignore_failures: bool = False
+) -> None:
+    """Push ``envelopes`` in one tracing span; ``ignore_failures`` applies to the sync queue."""
     if not envelopes:
         return
     if len(envelopes) == 1:
-        await _push_one_observed(manager, drv, envelopes[0])
-        return
-    is_sync = isinstance(drv, SyncDriver)
-    tracer = queue_tracer(manager)
-    queues = {env.queue for env in envelopes}
-    span_cm: Any = (
-        contextlib.nullcontext(None)
-        if isinstance(tracer, NoOpTracer)
-        else tracer.start_span(
-            "queue.dispatch",
-            {
-                "messaging.system": "karu",
-                "messaging.destination.name": next(iter(queues))
-                if len(queues) == 1
-                else "multiple",
-                "messaging.batch.message_count": len(envelopes),
-            },
-        )
-    )
-    async with span_cm as span:
+        attrs = queue_span_attrs(envelopes[0])
+    else:
+        queues = {env.queue for env in envelopes}
+        attrs = {
+            "messaging.system": "karu",
+            "messaging.destination.name": queues.pop() if len(queues) == 1 else "multiple",
+            "messaging.batch.message_count": len(envelopes),
+        }
+    async with queue_tracer(manager).start_span("queue.dispatch", attrs) as span:
         try:
-            if is_sync:
-                for env in envelopes:
-                    record_queue_job(manager.app, env.queue, "dispatched")
-                    await drv.push(env)
+            if runs_inline(drv):
+                await _run_inline(manager, drv, envelopes, ignore_failures=ignore_failures)
             else:
                 await push_many(drv, envelopes)
+                for env in envelopes:
+                    record_queue_job(manager.app, env.queue, "dispatched")
         except BaseException as exc:
-            if span is not None:
-                span.record_exception(exc)
+            span.record_exception(exc)
             raise
-    if not is_sync:
-        for env in envelopes:
-            record_queue_job(manager.app, env.queue, "dispatched")
+
+
+async def _run_inline(
+    manager: Any, drv: Any, envelopes: list[JobEnvelope], *, ignore_failures: bool
+) -> None:
+    """Run every job, as a worker would, and only then raise the first error."""
+    first_error: Exception | None = None
+    for env in envelopes:
+        record_queue_job(manager.app, env.queue, "dispatched")
+        try:
+            await drv.push(env)
+        except Exception as exc:
+            first_error = first_error or exc
+    if first_error is not None and not ignore_failures:
+        raise first_error
 
 
 async def dispatch_single_impl(
@@ -106,73 +81,44 @@ async def dispatch_single_impl(
     connection: str | None = None,
     after_commit: bool | None = None,
 ) -> JobEnvelope | None:
-    env, unique, unique_for, default_defer = manager._build_envelope(
-        job_obj, queue=queue, delay=delay
-    )
-    should_defer = default_defer if after_commit is None else bool(after_commit)
+    env, default_defer = manager._build_envelope(job_obj, queue=queue, delay=delay)
     target_conn = manager.default_connection if connection is None else connection
 
-    async def _commit_push() -> JobEnvelope | None:
-        if manager.interceptor is not None:
-            manager.interceptor(
-                "push", {"job": job_obj, "envelope": env, "connection": target_conn}
-            )
-            return env
-        if env.debounce_key is not None:
-            pushed = await _push_items(manager, [(job_obj, env, False, 0.0)], target_conn)
-            return pushed[0]
-        drv = manager._drivers.get(target_conn)
-        final_env = env
-        acquired_env: JobEnvelope | None = None
-        if unique:
-            acquired = await manager._acquire_unique(env, unique_for, driver=drv)
-            if acquired is None:
-                return None
-            final_env = acquired
-            acquired_env = acquired
-        try:
-            await _push_one_observed(manager, manager.use(target_conn), final_env)
-        except BaseException:
-            if acquired_env is not None:
-                await manager.release_unique_lock(acquired_env)
-            raise
-        return final_env
+    async def _push() -> JobEnvelope | None:
+        pushed = await _push_items(manager, [(job_obj, env)], target_conn)
+        return pushed[0] if pushed else None
 
     result: JobEnvelope | None = await manager._run_maybe_after_commit(
-        _commit_push, use_after_commit=should_defer
+        _push, use_after_commit=default_defer if after_commit is None else after_commit
     )
     return result
 
 
 async def _push_items(
-    manager: Any,
-    items: list[tuple[Any, JobEnvelope, bool, float]],
-    target_conn: str,
+    manager: Any, items: list[tuple[Any, JobEnvelope]], target_conn: str
 ) -> list[JobEnvelope]:
+    """Push jobs, without those whose unique lock is taken; return the envelopes as pushed."""
     if not items:
         return []
     if manager.interceptor is not None:
-        envs: list[JobEnvelope] = []
-        for job_obj, env, _, _ in items:
+        for job_obj, env in items:
             manager.interceptor(
                 "push", {"job": job_obj, "envelope": env, "connection": target_conn}
             )
-            envs.append(env)
-        return envs
+        return [env for _, env in items]
     drv = manager.use(target_conn)
-    acquired_locks: list[JobEnvelope] = []
-    ready_envs: list[JobEnvelope] = []
+    ready: list[JobEnvelope] = []
     debounced: list[tuple[str, JobEnvelope]] = []
-    last_of_group = {env.debounce_key: env.id for _, env, _, _ in items}
+    last_of_group = {env.debounce_key: env.id for _, env in items}
     try:
-        for job_obj, env, unique, unique_for in items:
-            if unique:
-                acquired = await manager._acquire_unique(env, unique_for, driver=drv)
-                if acquired is None:
-                    continue
-                acquired_locks.append(acquired)
-                ready_envs.append(acquired)
-            elif env.debounce_key is not None and not isinstance(drv, SyncDriver):
+        for job_obj, env in items:
+            if env.debounce_key is None:
+                acquired = await manager.acquire_unique_lock(env, driver=drv)
+                if acquired is not None:
+                    ready.append(acquired)
+            elif runs_inline(drv):
+                ready.append(replace(env, debounce_key=None))
+            else:
                 planned = await plan_debounce(
                     manager,
                     job_obj,
@@ -181,18 +127,15 @@ async def _push_items(
                     replaced=last_of_group[env.debounce_key] != env.id,
                 )
                 debounced.append((env.debounce_key, planned))
-                ready_envs.append(planned)
-            elif env.debounce_key is not None:
-                ready_envs.append(replace(env, debounce_key=None))
-            else:
-                ready_envs.append(env)
-        await _push_many_observed(manager, drv, ready_envs)
+                ready.append(planned)
+        await _push_observed(manager, drv, ready)
     except BaseException:
-        await release_unique_many(manager.cache, acquired_locks)
+        for env in ready:
+            await manager.release_unique_lock(env)
         raise
     if debounced:
         await _record_debounced(manager, debounced)
-    return ready_envs
+    return ready
 
 
 async def _record_debounced(manager: Any, items: list[tuple[str, JobEnvelope]]) -> None:
@@ -207,12 +150,7 @@ async def _record_debounced(manager: Any, items: list[tuple[str, JobEnvelope]]) 
                 )
 
     # The queue may share the open transaction, and a rollback must not replace the previous job.
-    if current_tx() is None:
-        await _record()
-    else:
-        result = schedule_after_commit(_record)
-        if inspect.isawaitable(result):
-            await result
+    await manager._run_maybe_after_commit(_record, use_after_commit=True)
 
 
 async def dispatch_bulk_impl(
@@ -228,19 +166,13 @@ async def dispatch_bulk_impl(
     if not job_list:
         return []
     target_conn = manager.default_connection if connection is None else connection
-    immediate: list[tuple[Any, JobEnvelope, bool, float]] = []
-    deferred: list[tuple[Any, JobEnvelope, bool, float]] = []
+    immediate: list[tuple[Any, JobEnvelope]] = []
+    deferred: list[tuple[Any, JobEnvelope]] = []
     in_tx = current_tx() is not None
     for job_obj in job_list:
-        env, unique, unique_for, default_defer = manager._build_envelope(
-            job_obj, queue=queue, delay=delay
-        )
+        env, default_defer = manager._build_envelope(job_obj, queue=queue, delay=delay)
         should_defer = default_defer if after_commit is None else bool(after_commit)
-        entry = (job_obj, env, unique, unique_for)
-        if in_tx and should_defer:
-            deferred.append(entry)
-        else:
-            immediate.append(entry)
+        (deferred if in_tx and should_defer else immediate).append((job_obj, env))
     pushed = await _push_items(manager, immediate, target_conn)
     if deferred:
 
@@ -269,11 +201,9 @@ async def dispatch_chain_impl(
     chain_id = uuid.uuid4().hex
     serialized_rest: list[dict[str, Any]] = []
     for next_job in jobs[1:]:
-        env, _, _, _ = manager._build_envelope(next_job, queue=queue, chain_id=chain_id)
-        data = env.to_dict()
-        data["_chain_id"] = chain_id
-        serialized_rest.append(data)
-    first_env, unique, unique_for, default_defer = manager._build_envelope(
+        env, _ = manager._build_envelope(next_job, queue=queue, chain_id=chain_id)
+        serialized_rest.append(env.to_dict())
+    first_env, default_defer = manager._build_envelope(
         jobs[0], queue=queue, chain=tuple(serialized_rest), chain_id=chain_id
     )
     first_env = replace(first_env, chain_catch=catch_specs)
@@ -287,21 +217,9 @@ async def dispatch_chain_impl(
             )
             return first_env
         drv = manager.use(target_conn)
-        final_env = first_env
-        acquired_env: JobEnvelope | None = None
-        if unique:
-            acquired = await manager._acquire_unique(first_env, unique_for, driver=drv)
-            if acquired is None:
-                return None
-            final_env = acquired
-            acquired_env = acquired
-        try:
-            await _push_one_observed(manager, drv, final_env)
-        except BaseException:
-            if acquired_env is not None:
-                await manager.release_unique_lock(acquired_env)
-            raise
-        return final_env
+        return await push_unique(
+            manager, first_env, lambda env: _push_observed(manager, drv, [env]), driver=drv
+        )
 
     result: JobEnvelope | None = await manager._run_maybe_after_commit(
         _commit_chain, use_after_commit=should_defer
@@ -338,7 +256,7 @@ async def dispatch_batch_impl(
     bid = uuid.uuid4().hex
     built = [manager._build_envelope(j, queue=queue, batch_id=bid) for j in job_list]
     should_defer = (
-        any(b[3] for b in built) if (after_commit is None and built) else bool(after_commit)
+        any(defer for _, defer in built) if (after_commit is None and built) else bool(after_commit)
     )
     options: dict[str, Any] = {"allow_failures": allow_failures}
     if callbacks:
@@ -359,7 +277,10 @@ async def dispatch_batch_impl(
                 "batch", {"batch": batch, "jobs": job_list, "connection": target_conn}
             )
             return batch
-        await _push_many_observed(manager, manager.use(target_conn), [b[0] for b in built])
+        envelopes = [env for env, _ in built]
+        await _push_observed(
+            manager, manager.use(target_conn), envelopes, ignore_failures=allow_failures
+        )
         if batch.finished():
             await manager.settle_batch(BatchOutcome(batch, finished_now=True))
         return batch

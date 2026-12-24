@@ -68,7 +68,7 @@ def _console_ctx(
 
 
 # ---------------------------------------------------------------------------
-# MEDIA-001: make:job uses @job(queue="default") and passes Ruff RET501
+# MEDIA-001: make:job uses a bare @job and passes Ruff RET501
 # ---------------------------------------------------------------------------
 
 
@@ -79,7 +79,7 @@ async def test_make_job_template_clean_and_no_queue_field(tmp_path: Path) -> Non
     generated = tmp_path / "sample_transcode_job.py"
     assert generated.is_file()
     source = generated.read_text(encoding="utf-8")
-    assert '@job(queue="default")' in source
+    assert "@job\n" in source
     assert 'queue: str = "default"' not in source
     assert "return None" not in source
 
@@ -91,7 +91,7 @@ async def test_make_job_template_clean_and_no_queue_field(tmp_path: Path) -> Non
 
     assert dataclasses.fields(job_cls) == ()
     instance = job_cls()
-    assert job_options_of(instance)["queue"] == "default"
+    assert job_options_of(instance)["queue"] is None  # the app's QUEUE_DEFAULT
 
     registry = JobRegistry()
     registry.register(job_cls)
@@ -107,6 +107,22 @@ async def test_make_job_template_clean_and_no_queue_field(tmp_path: Path) -> Non
             check=False,
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+async def test_make_job_checks_the_name_and_overwrites_only_with_force(tmp_path: Path) -> None:
+    for bad in ("class", "Import", "Foo\n", "A" * 65, "../Evil"):
+        ctx, _ = _console_ctx(None, (bad, "--dir", str(tmp_path)))
+        assert await MakeJobCommand().handle(ctx) == 1
+    assert not list(tmp_path.iterdir())
+
+    path = tmp_path / "digest.py"
+    path.write_text("mine", encoding="utf-8")
+    ctx, _ = _console_ctx(None, ("Digest", "--dir", str(tmp_path)))
+    assert await MakeJobCommand().handle(ctx) == 1
+    assert path.read_text(encoding="utf-8") == "mine"
+    ctx.force = True
+    assert await MakeJobCommand().handle(ctx) == 0
+    assert "class Digest:" in path.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

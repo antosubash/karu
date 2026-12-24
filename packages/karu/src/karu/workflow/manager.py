@@ -124,7 +124,7 @@ class WorkflowManager:
         wf_cls = self._registry.get(workflow_name)
         if wf_cls is not None:
             q = getattr(wf_cls, "queue", None)
-            if isinstance(q, str) and q.strip() and q.strip() != "default":
+            if isinstance(q, str) and q.strip():
                 return q.strip()
         return self._default_queue
 
@@ -133,7 +133,7 @@ class WorkflowManager:
 
     def _can_delay_jobs(self) -> bool:
         queue_mgr = self._queue()
-        return queue_mgr is not None and bool(getattr(queue_mgr.use(), "supports_retry", True))
+        return queue_mgr is not None and not queue_mgr.runs_inline()
 
     async def _enqueue(
         self,
@@ -279,11 +279,11 @@ class WorkflowManager:
             )
         if existing.status == "completed":
             raise WorkflowError(f"Workflow run {run_id!r} is 'completed' and can't be retried.")
-        if existing.status in ("failed", "cancelled") and existing.lease_token is not None:
-            # Makes the next turn undo the failures that ended the turn under this lease.
-            await self._store.record_event(
-                run_id, "retried", existing.lease_token, None, now=self._now()
-            )
+        if existing.status in ("failed", "cancelled"):
+            # Makes the next turn undo the failures that ended the turn under this lease. A run
+            # that was cancelled while it waited has none.
+            key = existing.lease_token or uuid.uuid4().hex
+            await self._store.record_event(run_id, "retried", key, None, now=self._now())
         updated = await self._store.transition_status(
             run_id,
             "pending",

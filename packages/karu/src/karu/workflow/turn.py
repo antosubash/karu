@@ -64,7 +64,7 @@ async def _execute(
     status: WorkflowStatus = "completed"
     result: Any = _UNSET
     error: str | None = None
-    undoes: tuple[tuple[str, str], ...] = ()
+    undoes: tuple[tuple[str, str], ...] | None = None
     failed = False  # with an error of its own, not one that passes on the end of the turn
     try:
         result = await workflow_cls().run(ctx, dict(run.payload))
@@ -88,7 +88,7 @@ async def _execute(
     if isinstance(ctx.ended, _BackendFailedError):
         if not ctx.ended.is_permanent:
             raise ctx.ended.error
-        status, result, undoes = "failed", _UNSET, ()
+        status, result, undoes = "failed", _UNSET, None
         error = f"The workflow store refused to go on: {error_text(ctx.ended.error)}"
         span.record_exception(ctx.ended.error)
     # An error next to a wait ends the run, unless the workflow handles it.
@@ -96,13 +96,13 @@ async def _execute(
         span.set_attribute("karu.workflow.status", "waiting")
         return await _wait(manager, run, ctx.ended)
     span.set_attribute("karu.workflow.status", status)
-    if undoes:
-        await _save_undoes(manager, run, ctx, undoes)
+    if undoes is not None and (undoes := ctx.with_failures_beside(undoes)):
+        await _save_undoes(manager, run, undoes)
     return await _finish(manager, run, status, result=result, error=error)
 
 
 async def _save_undoes(
-    manager: WorkflowManager, run: WorkflowRun, ctx: Any, undoes: tuple[tuple[str, str], ...]
+    manager: WorkflowManager, run: WorkflowRun, undoes: tuple[tuple[str, str], ...]
 ) -> None:
     """Note which failures end the run, for ``retry()``."""
     with contextlib.suppress(WorkflowLeaseLostError, WorkflowNotFoundError):
@@ -110,7 +110,7 @@ async def _save_undoes(
             run.id,
             "run_failed",
             run.lease_token or "",
-            {"undoes": ctx.with_failures_beside(undoes)},
+            {"undoes": undoes},
             lease_token=run.lease_token,
             now=manager._now(),
         )

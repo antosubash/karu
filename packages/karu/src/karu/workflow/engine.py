@@ -21,6 +21,7 @@ from karu.workflow.replay import (
     failures_behind,
     is_own_cancellation,
     is_turn_end,
+    named_branches,
     stored_key,
     without_turn_end,
 )
@@ -145,10 +146,13 @@ class WorkflowContext(Journal):
         ) as span:
             try:
                 while True:
+                    start_at = self._now()
                     if failed is not None:
-                        retry_at = failed.decode_payload()["retry_at"]
-                        await self._wait_to_retry(karu_date.parse(retry_at))
-                    await self._begin_work()
+                        start_at = karu_date.parse(failed.decode_payload()["retry_at"])
+                    with self._start_at(start_at):
+                        if failed is not None:
+                            await self._wait_to_retry(start_at)
+                        await self._begin_work()
                     scope.attempts[name] += 1
                     attempt = scope.attempts[name]
                     attempt_scope = scope.for_attempt(name, is_branch=is_branch)
@@ -258,26 +262,8 @@ class WorkflowContext(Journal):
         scope = self._scope()
         scope.counts["parallel"] += 1
         group = f"parallel:{scope.counts['parallel']}"
-        resolved: dict[str, Callable[[], Any]] = {}
-        for idx, branch in enumerate(branches):
-            if (
-                isinstance(branch, tuple)
-                and len(branch) == 2
-                and isinstance(branch[0], str)
-                and callable(branch[1])
-            ):
-                name = f"{group}:name:{clean_name(branch[0], label='parallel branch name')}"
-                branch_fn = branch[1]
-            elif callable(branch):
-                name, branch_fn = f"{group}:branch_{idx}", branch
-            else:
-                raise TypeError(
-                    "ctx.parallel() expects zero-arg callables or (name, callable) tuples."
-                )
-            if name in resolved:
-                raise ValueError(f"Duplicate parallel branch name {name!r}.")
-            resolved[name] = branch_fn
-
+        resolved = named_branches(group, branches)
+        scope.last_used = self._reached
         if (error := self._branches_error(resolved)) is not None:
             raise error
 

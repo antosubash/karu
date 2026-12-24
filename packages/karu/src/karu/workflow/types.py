@@ -289,7 +289,7 @@ class Workflow:
     """Base class for deterministic, replayable Karu workflows."""
 
     name: ClassVar[str] = ""
-    queue: ClassVar[str] = "default"
+    queue: ClassVar[str | None] = None  # WORKFLOW_QUEUE, or else QUEUE_DEFAULT
 
     async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         raise NotImplementedError(f"{type(self).__qualname__} must implement async def run().")

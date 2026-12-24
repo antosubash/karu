@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
-import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from karu._internal.callables import await_if_needed
+from karu._internal.checks import positive_seconds
+from karu._internal.signals import wait_for_stop
 
 __all__ = ["Tick", "TickRunner"]
 
@@ -37,12 +39,7 @@ class Tick:
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("Tick.name must be a non-empty string.")
-        if (
-            isinstance(self.interval, bool)
-            or not math.isfinite(self.interval)
-            or self.interval <= 0
-        ):
-            raise ValueError("Tick.interval must be a finite number > 0.")
+        positive_seconds("Tick.interval", self.interval)
         if self.processes is not None:
             procs = (self.processes,) if isinstance(self.processes, str) else tuple(self.processes)
             if not procs or not all(isinstance(p, str) and p.strip() for p in procs):
@@ -91,42 +88,13 @@ class TickRunner:
 
     async def _wait_for_stop(self, interval: float) -> bool:
         app_stop: asyncio.Event | None = getattr(self._app, "stop_event", None)
-        if self._local_stop.is_set() or (app_stop is not None and app_stop.is_set()):
-            return True
-        if app_stop is None:
-            try:
-                await asyncio.wait_for(self._local_stop.wait(), timeout=interval)
-                return True
-            except TimeoutError:
-                return False
-
-        waiters = [
-            asyncio.create_task(self._local_stop.wait()),
-            asyncio.create_task(app_stop.wait()),
-        ]
-        try:
-            done, pending = await asyncio.wait(
-                waiters, timeout=interval, return_when=asyncio.FIRST_COMPLETED
-            )
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            return bool(done)
-        except asyncio.CancelledError:
-            for task in waiters:
-                task.cancel()
-            await asyncio.gather(*waiters, return_exceptions=True)
-            raise
+        events = (self._local_stop,) if app_stop is None else (self._local_stop, app_stop)
+        return await wait_for_stop(*events, delay=interval)
 
     async def _run_once(self, tick: Tick) -> None:
         try:
             async with self._app.scope():
-                result = tick.fn()
-                if inspect.isawaitable(result):
-                    await result
-        except asyncio.CancelledError:
-            raise
+                await await_if_needed(tick.fn())
         except Exception as exc:
             await self._report(tick, exc)
 

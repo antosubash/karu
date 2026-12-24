@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import datetime
 from typing import Any, NoReturn
 
-from karu import dates as karu_date
 from karu._internal.errors import KaruError
 from karu._internal.json import encode_json_str
 from karu._internal.scope import current_tx
@@ -39,6 +38,8 @@ _STORE_RETRY_DELAYS = (0.1, 0.5)
 
 #: Operations that suspend the run, which would stop the other branches of a ``parallel`` too.
 _WAITS = ("sleep", "signal", "child")
+#: Events that say how an operation failed.
+_FAILURES = ("step_failed", "child_failed", "signal_timeout")
 #: The methods whose events have another name.
 _METHODS = {"signal": "wait_for_signal", "signal_drain": "inbox().drain"}
 
@@ -68,7 +69,9 @@ class Journal:
         self._ended: _TurnEndedError | None = None
         self._stopping = asyncio.Event()  # set together with _ended
         self._active: set[Scope] = set()  # step attempts at work
-        self._done = asyncio.Event()  # set, and replaced, whenever one of them is done
+        self._starting: dict[object, datetime] = {}  # when steps start that aren't at work yet
+        self._changed = asyncio.Event()  # set, and replaced, whenever one of these changes
+        self._unheard: set[tuple[str, str]] = set()  # failures the workflow was never told of
         self._write_lock = asyncio.Lock()
         self._reached = 0  # the last event that this turn has replayed or saved
         # A turn may run inside a test's transaction, but nothing in it in one of its own.
@@ -161,10 +164,8 @@ class Journal:
         self._undone.update(
             (kind, key) for kind, key in failure["undoes"] if key.startswith(failure["path"])
         )
-        if isinstance(self._ended, _SuspendWorkflowError):
-            # The workflow hears of it, or tries the step again, in the next turn.
-            due = self._now() if failure["final"] else karu_date.parse(failure["retry_at"])
-            self._ended.wake_at = min(due, self._ended.wake_at or due)
+        if failure["final"]:
+            self._wake_by(self._now())  # the workflow hears of it in the next turn
 
     def with_failures_beside(
         self, undoes: tuple[tuple[str, str], ...], scope: Scope | None = None
@@ -172,18 +173,21 @@ class Journal:
         """Add to ``undoes`` what else failed in ``scope`` at about the same time.
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
-        If it started anything after a failure, it may have handled that one, which then stays.
+        If it started anything after a failure, it may have handled that one, which then stays. So
+        does every failure it was told of if it ended because of a mistake of its own.
         """
         scope = scope or self._root
         beside = [
             (event.kind, event.key)
             for event in self._history.values()
-            if event.kind in ("step_failed", "child_failed", "signal_timeout")
-            and event.seq > scope.last_used
+            if event.kind in _FAILURES
             and (failure := event.decode_payload()).get("final", True)
             and failure["scope"] == scope.path
+            and (
+                (event.kind, event.key) in self._unheard or (undoes and event.seq > scope.last_used)
+            )
         ]
-        return tuple(dict.fromkeys((*undoes, *beside))) if undoes else ()
+        return tuple(dict.fromkeys((*undoes, *beside)))
 
     def _current_failure(self, kind: str, name: str) -> tuple[str, WorkflowEvent | None]:
         """Return the key for a failure of this operation, and its event if it is saved.
@@ -202,6 +206,8 @@ class Journal:
         """The exception for a failure in the history: the same in every turn."""
         failure = event.decode_payload()
         self._reached = max(self._reached, event.seq)
+        if not any(scope.closed for scope in self._scope().chain()):
+            self._unheard.discard((event.kind, event.key))
         error: WorkflowError
         if failure.get("cancelled"):
             error = WorkflowCancelledError(failure["error"])
@@ -231,6 +237,8 @@ class Journal:
                 now=self._now(),
             )
             self._history[(kind, key)] = event
+            if kind in _FAILURES:
+                self._unheard.add((kind, key))
             self._reached = max(self._reached, event.seq)
             return event
 
@@ -247,8 +255,10 @@ class Journal:
 
     def _remember(self, kind: str, key: str, payload: Any) -> None:
         """Keep an event the store recorded with a signal read, for a retry within this turn."""
+        # Later than all before it, and not later than the next one: only this turn adds events.
+        self._reached = max((event.seq for event in self._history.values()), default=0) + 1
         self._history[(kind, key)] = WorkflowEvent(
-            seq=0,
+            seq=self._reached,
             run_id=self._run.id,
             kind=kind,
             key=key,
@@ -278,16 +288,21 @@ class Journal:
         for scope in self._scope().chain():
             scope.ended = True
             self._set_done(scope)
-        ended = self._ended
-        if not isinstance(ended, _SuspendWorkflowError):
-            self._ended = ended or reason
-        elif not isinstance(reason, _SuspendWorkflowError):
+        if self._ended is None or (
+            isinstance(self._ended, _SuspendWorkflowError)
+            and not isinstance(reason, _SuspendWorkflowError)
+        ):
             self._ended = reason
-        elif reason.wake_at is not None:  # two waits side by side: wake up for the earlier one
-            ended.wake_at = min(reason.wake_at, ended.wake_at or reason.wake_at)
+        elif isinstance(reason, _SuspendWorkflowError) and reason.wake_at is not None:
+            self._wake_by(reason.wake_at)  # two waits side by side
         self._stopping.set()
         await self._settle()
         raise reason from cause
+
+    def _wake_by(self, due: datetime) -> None:
+        """If the run is about to wait, let it do so until ``due`` at the latest."""
+        if isinstance(self._ended, _SuspendWorkflowError):
+            self._ended.wake_at = min(due, self._ended.wake_at or due)
 
     async def _settle(self, within: Scope | None = None) -> None:
         """Wait until no step is at work any more, except those that wait here themselves."""
@@ -295,7 +310,7 @@ class Journal:
             within is None or (scope is not within and within in scope.chain())
             for scope in self._active
         ):
-            await self._done.wait()
+            await self._changed.wait()
 
     async def close(self, scope: Scope | None = None) -> None:
         """Start nothing more in ``scope``, or in the workflow, and wait for the steps in it.
@@ -305,6 +320,8 @@ class Journal:
         scope = scope or self._root
         scope.closed = True
         await self._settle(within=scope)
+        for due in self._starting.values() if scope is self._root else ():
+            self._wake_by(due)
 
     async def abandon(self) -> None:
         """Cancel the steps that are still at work, before another worker may repeat them."""
@@ -316,8 +333,26 @@ class Journal:
 
     def _set_done(self, scope: Scope) -> None:
         self._active.discard(scope)
-        self._done.set()
-        self._done = asyncio.Event()
+        self._note_change()
+
+    def _note_change(self) -> None:
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    @contextlib.contextmanager
+    def _start_at(self, due: datetime) -> Generator[None]:
+        """Get a step ready that starts, or is tried again, at ``due``.
+
+        A wait next to it ends the turn only after that, or wakes the run up for it.
+        """
+        step = object()
+        self._starting[step] = due
+        try:
+            yield
+        finally:
+            if not isinstance(self._ended, _SuspendWorkflowError):
+                del self._starting[step]
+                self._note_change()
 
     @contextlib.contextmanager
     def _working(self, scope: Scope) -> Generator[None]:
@@ -338,7 +373,10 @@ class Journal:
         waiting_signal: str | None = None,
         waiting_child_id: str | None = None,
     ) -> NoReturn:
-        """Suspend the run until one of these arrives."""
+        """Suspend the run until one of these arrives, once the steps next to it have started."""
+        await asyncio.sleep(0)
+        while self._ended is None and any(due <= self._now() for due in self._starting.values()):
+            await self._changed.wait()
         await self._stop(
             _SuspendWorkflowError(
                 wake_at=wake_at, waiting_signal=waiting_signal, waiting_child_id=waiting_child_id

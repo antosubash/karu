@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError, _TurnEndedError
+from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError, _TurnEndedError, clean_name
 
 __all__ = [
     "Scope",
@@ -18,6 +18,7 @@ __all__ = [
     "failures_behind",
     "is_own_cancellation",
     "is_turn_end",
+    "named_branches",
     "stored_key",
     "without_turn_end",
 ]
@@ -89,6 +90,30 @@ class Scope:
         while scope is not None:
             yield scope
             scope = scope.outer
+
+
+def named_branches(
+    group: str, branches: Sequence[Callable[[], Any] | tuple[str, Callable[[], Any]]]
+) -> dict[str, Callable[[], Any]]:
+    """The branches of a ``ctx.parallel()`` by the step name that each is saved under."""
+    resolved: dict[str, Callable[[], Any]] = {}
+    for idx, branch in enumerate(branches):
+        if (
+            isinstance(branch, tuple)
+            and len(branch) == 2
+            and isinstance(branch[0], str)
+            and callable(branch[1])
+        ):
+            name = f"{group}:name:{clean_name(branch[0], label='parallel branch name')}"
+            branch_fn = branch[1]
+        elif callable(branch):
+            name, branch_fn = f"{group}:branch_{idx}", branch
+        else:
+            raise TypeError("ctx.parallel() expects zero-arg callables or (name, callable) tuples.")
+        if name in resolved:
+            raise ValueError(f"Duplicate parallel branch name {name!r}.")
+        resolved[name] = branch_fn
+    return resolved
 
 
 def _escape(name: str) -> str:

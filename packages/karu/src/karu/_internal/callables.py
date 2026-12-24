@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["await_if_needed", "takes_positional"]
+__all__ = ["await_if_needed", "callable_name", "takes_positional"]
 
 
 async def await_if_needed(result: Any) -> Any:
@@ -14,11 +14,19 @@ async def await_if_needed(result: Any) -> Any:
     return await result if inspect.isawaitable(result) else result
 
 
-def takes_positional(fn: Callable[..., Any], count: int, *, default: bool) -> bool:
+def callable_name(fn: Any) -> str:
+    """Return a readable name for ``fn``, which may be a function, a partial or an instance."""
+    name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None)
+    return str(name or type(fn).__qualname__)
+
+
+def takes_positional(
+    fn: Callable[..., Any], count: int, *, default: bool, optional: bool = False
+) -> bool:
     """Whether ``fn`` asks for at least ``count`` positional arguments (or takes ``*args``).
 
-    Parameters with a default don't count, so an unrelated ``status=403`` is never filled in.
-    ``default`` is the answer for a callable without a readable signature.
+    Parameters with a default count only with ``optional=True``, so an unrelated ``status=403`` is
+    never filled in. ``default`` is the answer for a callable without a readable signature.
     """
     try:
         params = inspect.signature(fn).parameters.values()
@@ -26,9 +34,10 @@ def takes_positional(fn: Callable[..., Any], count: int, *, default: bool) -> bo
         return default
     if any(p.kind is p.VAR_POSITIONAL for p in params):
         return True
-    required = [
+    wanted = [
         p
         for p in params
-        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        and (optional or p.default is p.empty)
     ]
-    return len(required) >= count
+    return len(wanted) >= count

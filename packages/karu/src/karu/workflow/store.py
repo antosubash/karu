@@ -12,13 +12,11 @@ from typing import Any, Protocol, runtime_checkable
 
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
-from karu.workflow.store_db import (
-    DatabaseWorkflowStore,
-    create_workflow_tables,
-    workflows_migration,
-)
+from karu.workflow.store_db import DatabaseWorkflowStore
+from karu.workflow.store_schema import create_workflow_tables, workflows_migration
 from karu.workflow.types import (
     _UNSET,
+    ACTIVE_STATUSES,
     DEFAULT_LEASE_SECONDS,
     TERMINAL_STATUSES,
     WorkflowError,
@@ -64,6 +62,24 @@ class WorkflowStore(Protocol):
         limit: int = 50,
         offset: int = 0,
     ) -> list[WorkflowRun]: ...
+
+    async def list_stranded(
+        self, *, overdue_since: datetime, limit: int = 1000
+    ) -> list[WorkflowRun]:
+        """List runs that should have continued by ``overdue_since``, longest untouched first.
+
+        These are pending runs, running ones whose lease expired, and waiting ones whose timer is
+        due, whose signal has arrived, or whose children have all finished. Runs updated after
+        ``overdue_since`` are left out.
+        """
+        ...
+
+    async def prune_runs(self, *, finished_before: datetime) -> int:
+        """Delete runs that ended by ``finished_before``, with their history and signals.
+
+        Keeps a run whose parent is still stored. Returns the number of deleted runs.
+        """
+        ...
 
     async def claim_run(
         self,
@@ -241,6 +257,52 @@ class MemoryWorkflowStore:
             items = [r for r in items if r.status == status]
         items.sort(key=lambda r: (r.created_at, r.id), reverse=True)
         return items[skip : skip + cap]
+
+    async def list_stranded(
+        self, *, overdue_since: datetime, limit: int = 1000
+    ) -> list[WorkflowRun]:
+        async with self._lock:
+            busy_parents = {
+                r.parent_run_id for r in self._runs.values() if r.status in ACTIVE_STATUSES
+            }
+
+            def _stranded(run: WorkflowRun) -> bool:
+                if run.updated_at > overdue_since:
+                    return False
+                if run.status != "waiting":
+                    return run.status == "pending" or run.is_abandoned(overdue_since)
+                if run.wake_at is None and run.waiting_signal is None:
+                    return run.id not in busy_parents
+                if run.wake_at is not None and run.wake_at <= overdue_since:
+                    return True
+                return bool(self._signals.get((run.id, run.waiting_signal or "")))
+
+            found = [r for r in self._runs.values() if _stranded(r)]
+        found.sort(key=lambda r: (r.updated_at, r.id))
+        return found[: max(0, int(limit))]
+
+    async def prune_runs(self, *, finished_before: datetime) -> int:
+        removed: set[str] = set()
+        async with self._lock:
+            # Each pass frees the children of the runs that the pass before it deleted.
+            while ids := [
+                r.id
+                for r in self._runs.values()
+                if r.status in TERMINAL_STATUSES
+                and r.completed_at is not None
+                and r.completed_at <= finished_before
+                and r.parent_run_id not in self._runs
+            ]:
+                for run_id in ids:
+                    del self._runs[run_id]
+                    self._events.pop(run_id, None)
+                removed.update(ids)
+            if removed:
+                self._event_index = {
+                    k: v for k, v in self._event_index.items() if k[0] not in removed
+                }
+                self._signals = {k: v for k, v in self._signals.items() if k[0] not in removed}
+        return len(removed)
 
     async def claim_run(
         self,

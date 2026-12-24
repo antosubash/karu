@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any, cast
 
 from karu._internal.json import encode_json_str
@@ -20,6 +21,8 @@ __all__ = [
     "WorkflowCancelCommand",
     "WorkflowInspectCommand",
     "WorkflowListCommand",
+    "WorkflowPruneCommand",
+    "WorkflowRecoverCommand",
     "WorkflowRetryCommand",
 ]
 
@@ -178,4 +181,44 @@ class WorkflowRetryCommand:
             c.error(str(exc))
             return 1
         c.info(f"Workflow run {run.id} re-queued ({run.status}).")
+        return 0
+
+
+class WorkflowRecoverCommand:
+    """Queue again the runs that lost their queue job."""
+
+    name = "workflow:recover"
+    description = "Queue again workflow runs that are overdue because their queue job was lost."
+    usage = "workflow:recover"
+
+    async def handle(self, c: ConsoleContext) -> int:
+        mgr = _get_manager(c)
+        if mgr is None:
+            return 1
+        count = await mgr.recover()
+        c.info(f"Re-queued {count} workflow run(s).")
+        return 0
+
+
+class WorkflowPruneCommand:
+    """Delete finished runs with their history and signals."""
+
+    name = "workflow:prune"
+    description = "Delete workflow runs that finished more than 24 hours ago."
+    usage = "workflow:prune [--hours=24]"
+
+    async def handle(self, c: ConsoleContext) -> int:
+        mgr = _get_manager(c)
+        if mgr is None:
+            return 1
+        raw_hours = flag_value(c.args, "--hours", "24") or ""
+        try:
+            older_than = timedelta(hours=float(raw_hours))
+        except (ValueError, OverflowError):
+            older_than = timedelta(-1)
+        if older_than < timedelta(0):
+            c.error(f"Invalid --hours value: {raw_hours!r}.")
+            return 1
+        count = await mgr.prune(older_than=older_than)
+        c.info(f"Deleted {count} finished workflow run(s).")
         return 0

@@ -318,6 +318,8 @@ def default_commands() -> tuple[Command, ...]:
         WorkflowCancelCommand,
         WorkflowInspectCommand,
         WorkflowListCommand,
+        WorkflowPruneCommand,
+        WorkflowRecoverCommand,
         WorkflowRetryCommand,
     )
 
@@ -349,6 +351,8 @@ def default_commands() -> tuple[Command, ...]:
         WorkflowInspectCommand(),
         WorkflowCancelCommand(),
         WorkflowRetryCommand(),
+        WorkflowRecoverCommand(),
+        WorkflowPruneCommand(),
         *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:

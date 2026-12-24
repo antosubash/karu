@@ -194,7 +194,7 @@ Every package and subpackage in the reference framework maps cleanly to a module
 | --- | --- | --- | --- |
 | `event` | `karu.event` | `Dispatcher`, `listen(EventT)`, `listen_at_dispatch(EventT)`, `has_listeners(EventT)`, sync & queued listeners, `dispatch()`, `muted()`, after-commit transaction awareness | Custom (stdlib) |
 | `queue` (incl. `redisqueue`) | `karu.queue` (+ `redis`) | `Queue`, `Driver` / `BulkPusher` / `Sizer` / `Failer` protocols, `sync`, `database`, `redis`, `discard` (pluggable custom drivers e.g. `saq`/`procrastinate`), unique jobs (`unique=True`, `unique_id()`, `unique_for`), job serialization (incl. model references), `dispatch()`/`dispatch_sync()`/`bulk()`, retries/backoff/timeouts, debouncing, job middleware, `Chain`, `Batch`, failed jobs table, `JobProcessed.err`, worker with concurrency & graceful shutdown, `queue:*` commands (`queue:clear` production confirmation), `make:job` | Custom thin async core over DB / Redis |
-| `workflow` | `karu.workflow` | Durable replayable workflows on top of `queue`: `Run`, `runs(filter)` (`RunSummary`), `retry(run_id)`, `cancel()` (lets active step finish), `step()` / `do()`, parallel steps, `sleep()`, `wait()` / `resume()`, typed tokens (`claim_token()`), resume URLs *(step 4)*, `Inbox[T]`, `tries`/`backoff`/`timeout`/`fatal()`, `start()`, `MemoryStore`, `DatabaseStore` (3 tables), lifecycle events *(step 4)*, CLI commands | Custom over `karu.queue` & `karu.db` |
+| `workflow` | `karu.workflow` | Durable replayable workflows on top of `queue`: `Run`, `runs(filter)` (`RunSummary`), `retry(run_id)`, `cancel()` (lets active step finish), `step()` / `do()`, parallel steps, `sleep()`, `wait()` / `resume()`, typed tokens (`claim_token()`), resume URLs, `Inbox[T]`, `tries`/`backoff`/`timeout`/`fatal()`, `start()`, `MemoryStore`, `DatabaseStore` (3 tables), lifecycle events, CLI commands | Custom over `karu.queue` & `karu.db` |
 | `schedule` | `karu.schedule` | `Schedule`, `Task`, cron parser, fluent intervals, overlap locks, events, `schedule:run`, `schedule:work`, `schedule:list` | Custom + cron parser (`croniter` optional) |
 | `task` | `karu.task` | Structured concurrency propagating `ContextVar` scope: `run()`, `both()`, `Group`, `map(items, concurrency, fn)`, `each()`, `first()`, `timeout()`, `sleep()`, `go()`, plus server `Tick` / `TickRunner` | stdlib **`asyncio.TaskGroup`** |
 | `broadcast` (+ `reverb.go`, `internal/reverb`) | `karu.broadcast` & `karu.reverb` | `Channel` (`public`, `private`, `presence`), `Event`, `Broadcaster`, `reverb`/`log`/`discard` connections, `/broadcasting/auth`, `to_others()`, queued & immediate send, built-in local ASGI WebSocket server (`reverb:start` with `MiddlewareStacks.reverb` & untrusted `channel_data` hardening) | Custom over **Starlette WS** |
@@ -268,14 +268,12 @@ Unique jobs keep the first dispatch. Nothing keeps the latest one, which is what
 
 **Done when:** tests with a controlled clock cover a burst of dispatches, separate groups, `max_wait`, a retry of the surviving job, and two workers, on the memory, database, and Redis queues.
 
-### Step 4: Finish workflows
+### Step 4: Finish workflows *(Done)*
 
 - **Resume links:** a signed link that delivers a fixed value to a waiting run, for an "Approve" button in an email. It builds on the existing claim tokens. `GET` shows a confirmation page and only `POST` resumes the run, because mail scanners and link previews open links before a person does. A bad or expired signature gets `403`, and a finished or unknown run gets `404`. The app adds the route explicitly.
 - **Events:** `RunCompleted`, `RunFailed`, and `RunCancelled`, sent once each time a run ends, whether it ended in a worker or through `cancel()`.
 - **`workflow:recover`:** queue a wake-up again for every run that lost its queue job, which happens when a worker dies between saving a run and queuing its wake-up, or when a queue is cleared. That covers runs whose sleep, timeout, or signal is due, runs that never left `pending`, runs whose worker died, and parents whose child has finished. Today such a run waits until someone retries it by hand.
 - **`workflow:prune`:** delete finished runs older than 24 hours, or `--hours`, with their history and signals. Keep a child whose parent is still active: the parent reads the child's result from the child's own row each time it replays, so deleting that row would fail the parent.
-
-`store_db.py` is at 599 lines, so split it before adding to it.
 
 **Done when:** the store contract covers recovery and pruning on memory, SQLite, and PostgreSQL, running `workflow:recover` twice does not run a step twice, a parent survives pruning after its child finishes, and a test follows a resume link from a sent email to a completed run.
 
@@ -336,7 +334,7 @@ What each phase delivered. Work that is left is in [Remaining work](#4-remaining
 - **Starter app (`starter/`)**: Complete React + TypeScript + Tailwind + Inertia v3 + Vite skeleton mirroring the reference starter, plus `karu new <app>` verified from a built wheel outside the repo.
 - **Exit criteria**: Starter app boots via `python main.py serve` + Vite, passes Playwright browser QA, and `karu new` succeeds from the built wheel.
 
-### Phase 5 — Events, Tasks, Queues, Scheduler *(Complete — `v0.1.0`: 5a)* & Durable Workflows *(On `main` for `v0.2.0`: 5b; additions in step 4)*
+### Phase 5 — Events, Tasks, Queues, Scheduler *(Complete — `v0.1.0`: 5a)* & Durable Workflows *(On `main` for `v0.2.0`: 5b)*
 - **Phase 5a (`v0.1.0`)**: Full `karu.event` (queued listeners, `event:list`, `EventFake`), `karu.task` (`asyncio.TaskGroup`, `Tick` / `TickRunner`), `karu.queue` (JSON-only + startup allowlists, `sync`, `database` with Postgres partial indexes & adaptive backoff, `redis`, `discard`, unique jobs with bounded default TTL, chains/batches, failed jobs, `queue:*`, `QueueFake`), `karu.schedule` (`croniter`, overlap locks, `schedule:*`).
 - **Phase 5b (`v0.2.0`)**: `karu.workflow` (CTE `Record()`, `UPDATE ... RETURNING *` `Claim()`, lazy replay JSON decode, `memory`/`database` stores, `WorkflowFake`).
 - **Exit criteria**: Queue worker retries/uniqueness/batches/graceful shutdown pass on SQLite, Postgres, and Redis; durable workflows (5b) survive simulated restarts identically on `memory` and `database`.

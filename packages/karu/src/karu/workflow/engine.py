@@ -418,6 +418,36 @@ class WorkflowContext:
         await self._record("claim_token", token_key, token)
         return token
 
+    async def resume_url(
+        self,
+        signal_name: str,
+        value: Any = None,
+        *,
+        label: str = "Continue",
+        ttl: timedelta | float = timedelta(hours=24),
+        key: str | None = None,
+    ) -> str:
+        """Return a signed link that delivers ``value`` as ``signal_name``, such as "Approve".
+
+        Needs the route from ``karu.workflow.resume_routes()``. ``label`` is the text of the button
+        on its confirmation page. The value can be read, but not changed, by whoever has the link.
+        """
+        sig_name = signal_name.strip()
+        if not sig_name:
+            raise ValueError("Workflow signal name must be a non-empty string.")
+        ttl_seconds = _duration_seconds(ttl, label="resume link ttl")
+        if ttl_seconds <= 0.0:
+            raise ValueError(f"resume link ttl must be positive (got {ttl!r}).")
+        url_key = self._next_key(f"resume_url:{sig_name}", key)
+        self._use_once("resume_url", url_key)
+        cached = self._history.get(("resume_url", url_key))
+        if cached is not None:
+            return str(cached.decode_payload())
+        expires_at = self._now_dt() + timedelta(seconds=ttl_seconds)
+        url = self._manager._resume_url(self._run.id, sig_name, value, expires_at, label=label)
+        await self._record("resume_url", url_key, url)
+        return url
+
     async def sleep(self, duration: timedelta | float, *, key: str | None = None) -> None:
         """Suspend the workflow durably until ``duration`` has elapsed on the app clock."""
         step_key = self._next_key("sleep", key)

@@ -8,7 +8,7 @@ import logging
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from karu._internal.json import encode_json_str
@@ -17,11 +17,22 @@ from karu._internal.scope import require_app
 from karu.queue.contracts import JobReleasedError
 from karu.tracing.context import active_tracer, resolve_app_tracer
 from karu.workflow.engine import WorkflowContext
+from karu.workflow.events import announce_end
+from karu.workflow.maintenance import (
+    PRUNE_AFTER,
+    RECOVER_GRACE,
+    prune_runs,
+    recover_runs,
+)
 from karu.workflow.store import MemoryWorkflowStore, WorkflowStore
 from karu.workflow.tokens import (
+    RESUME_LINK_DOMAIN,
     ClaimTokenPayload,
+    ResumeLinkPayload,
     resolve_claim_sign_keys,
+    sign_resume_link,
     verify_claim_token_raw,
+    verify_resume_link_raw,
 )
 from karu.workflow.types import (
     _UNSET,
@@ -88,6 +99,7 @@ class WorkflowManager:
         default_queue: str = "default",
         app: Any = None,
         encrypter: Any = None,
+        events: Any = None,
         lease_seconds: float = DEFAULT_LEASE_SECONDS,
     ) -> None:
         self._store: WorkflowStore = (
@@ -98,6 +110,7 @@ class WorkflowManager:
         self._default_queue: str = default_queue.strip() if default_queue.strip() else "default"
         self._app = app
         self._encrypter = encrypter
+        self._events = events
         self._lease_seconds = float(lease_seconds)
         self._registry: dict[str, type[Any]] = {}
         for wf_cls in workflows:
@@ -263,6 +276,7 @@ class WorkflowManager:
                 raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
             return existing
         await self._wake_parent(updated)
+        await self._announce_end(updated)
         return updated
 
     async def retry(self, run_id: str) -> WorkflowRun:
@@ -315,6 +329,52 @@ class WorkflowManager:
         claims = self.verify_claim_token(token)
         await self.signal(claims.run_id, claims.signal_name, payload)
         return await self.status(claims.run_id)
+
+    def _link_sign_keys(self) -> tuple[bytes, ...]:
+        return resolve_claim_sign_keys(self._app, self._encrypter, domain=RESUME_LINK_DOMAIN)
+
+    def _resume_url(
+        self, run_id: str, signal_name: str, value: Any, expires_at: datetime, *, label: str
+    ) -> str:
+        urls = getattr(self._app, "urls", None)
+        if urls is None or not urls.has("workflow.resume"):
+            raise WorkflowError(
+                "ctx.resume_url() needs a route: call karu.workflow.resume_routes(r) in one of "
+                "your routes functions."
+            )
+        token = sign_resume_link(
+            run_id, signal_name, value, expires_at, self._link_sign_keys(), label=label
+        )
+        return str(urls.route("workflow.resume", token=token))
+
+    async def check_resume_link(self, token: str) -> ResumeLinkPayload:
+        """Return what a resume link delivers, without delivering it.
+
+        Raises ``InvalidClaimTokenError`` for a bad or expired link and ``WorkflowNotFoundError``
+        when its run has ended or doesn't exist.
+        """
+        link = verify_resume_link_raw(token, self._link_sign_keys(), now=self._now())
+        if (await self.status(link.run_id)).status in TERMINAL_STATUSES:
+            raise WorkflowNotFoundError(f"Workflow run {link.run_id!r} has ended.")
+        return link
+
+    async def resume_with_link(self, token: str) -> WorkflowRun:
+        """Deliver a resume link's value to its run; raises like ``check_resume_link``."""
+        link = await self.check_resume_link(token)
+        await self.signal(link.run_id, link.signal_name, link.value)
+        return await self.status(link.run_id)
+
+    async def recover(self, *, grace: timedelta = RECOVER_GRACE) -> int:
+        """Queue again every run that is overdue by ``grace``; returns how many there were."""
+        return await recover_runs(self, grace=grace)
+
+    async def prune(self, *, older_than: timedelta = PRUNE_AFTER) -> int:
+        """Delete runs that finished longer than ``older_than`` ago; returns how many."""
+        return await prune_runs(self, older_than=older_than)
+
+    async def _announce_end(self, run: WorkflowRun) -> None:
+        events = self._events if self._events is not None else getattr(self._app, "events", None)
+        await announce_end(events, run, app=self._app)
 
     async def list_runs(
         self,
@@ -416,6 +476,7 @@ class WorkflowManager:
         if updated is None:
             return await self._store.get_run(claimed.id)
         await self._wake_parent(updated)
+        await self._announce_end(updated)
         return updated
 
     async def run_once(self, run_id: str) -> WorkflowRun | None:

@@ -207,9 +207,49 @@ class OrderWorkflow(Workflow):
 - `WorkflowContext` primitives: `await ctx.step(name, fn, tries=1, backoff=None, timeout=None)` (saves the result and replays it as JSON on later turns, with optional retries/backoff/timeout), `ctx.fatal(message)` / `karu.workflow.fatal(message)` (raises `FatalStepError` to abort without retrying remaining tries), `await ctx.parallel(*branches)` (concurrent leaf branches cached per branch for deterministic replay), `ctx.inbox(signal_name, schema=...)` (`Inbox[T]` typed channel with `receive()` and `drain()`), `await ctx.claim_token(signal_name, ttl=...)` (HMAC-SHA256 signed resume token verified via `verify_claim_token()` / `resume_with_token()`), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
 - **Give each step its own name.** A result is saved under its step's name, so using a name twice in one run fails the run; in a loop, include the index (`f"remind:{day}"`). The same goes for an explicit `key=` on `sleep`, `wait_for_signal`, `receive`, `drain`, `claim_token`, `child`, `now` and `uuid`. A step that raised may be tried again under the same name. Names used inside another step or a `parallel` branch must be unique in the run too: once the outer result is saved, a later reuse of an inner name replays the old result without an error.
 - **Make steps safe to repeat.** If a worker dies after a step's work but before its result is saved, the step runs again. Await slow I/O instead of blocking the event loop, so the worker can keep its hold on the run.
-- **When a worker dies:** a worker holds a run for 60 seconds and renews that while it works. Once the hold expires, the run continues from its last completed step as soon as the queue redelivers the job (`QUEUE_RETRY_AFTER`). If the job is gone too, for example because the queue was cleared, `workflow:retry <run_id>` puts the run back on the queue. It accepts any run that hasn't completed and that no live worker holds.
-- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `runs` (returns `RunSummary` items filtered by `RunFilter`), `history`, `verify_claim_token`, `resume_with_token`, `fatal`.
-- CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`.
+- **When a worker dies:** a worker holds a run for 60 seconds and renews that while it works. Once the hold expires, the run continues from its last completed step as soon as the queue redelivers the job (`QUEUE_RETRY_AFTER`). If the job is gone too, for example because the queue was cleared, `workflow:recover` queues every such run again, and `workflow:retry <run_id>` does it for one run. `workflow:retry` accepts any run that hasn't completed and that no live worker holds.
+- Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `runs` (returns `RunSummary` items filtered by `RunFilter`), `history`, `verify_claim_token`, `resume_with_token`, `resume_with_link`, `resume_routes`, `fatal`.
+- CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`, `workflow:recover`, `workflow:prune [--hours=24]`.
+
+**Resume links.** `ctx.resume_url()` makes a signed link that sends a fixed value to a waiting run, such as the "Approve" button in an email:
+
+```python
+class ExpenseWorkflow(Workflow):
+    name = "expenses.approve"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        approve = await ctx.resume_url("decision", "approved", label="Approve", ttl=timedelta(days=3))
+        reject = await ctx.resume_url("decision", "rejected", label="Reject", ttl=timedelta(days=3))
+        await ctx.step("email", lambda: send_approval_email(payload, approve, reject))
+        return await ctx.wait_for_signal("decision", timeout=timedelta(days=3))
+```
+
+Add the route the links point to, in the API or web group:
+
+```python
+from karu.workflow import resume_routes
+
+
+def api_routes(r: Router) -> None:
+    resume_routes(r)  # or resume_routes(r, path="/approvals")
+```
+
+- `GET` shows a page with one button, named by `label`, and changes nothing, because mail scanners and link previews open links on their own. Pressing the button sends a `POST`, which resumes the run and answers `202`.
+- A bad or expired link gets `403`. A link to a run that has ended or doesn't exist gets `404`.
+- Anyone with the link can use it, more than once while the run is active, and can read the value in it. Give each wait in a workflow its own signal name, and put sensitive decisions behind a page that needs a login.
+- For a page of your own, name your route `workflow.resume`, give it a `{token}` parameter, and call `karu.workflow.resume_with_link(token)` from its `POST` handler. It raises `InvalidClaimTokenError` or `WorkflowNotFoundError`.
+
+**Events.** Each time a run ends, Karu dispatches `RunCompleted`, `RunFailed` (with `error`) or `RunCancelled` (with `reason`), each with `run_id` and `workflow_name`. Listen with `r.listen(RunFailed, on_run_failed)`. An event is sent at most once: if the worker dies right after saving the result, it is lost.
+
+**Upkeep.** Schedule both commands:
+
+```python
+def define_schedule(s: Schedule) -> None:
+    s.command("workflow:recover").every_five_minutes()
+    s.command("workflow:prune").daily()
+```
+
+`workflow:recover` queues runs again that are more than a minute overdue: pending ones, those whose timer is due or signal has arrived, those whose worker died, and parents whose child has finished. A wake-up too many is harmless, since one worker runs a workflow at a time and finished steps are not repeated. `workflow:prune` deletes runs that finished more than 24 hours ago (or `--hours`), with their history and signals. A child workflow is kept for as long as its parent.
 
 ## Scheduler (`karu.schedule`)
 

@@ -1,0 +1,361 @@
+"""Workflow resume links, lifecycle events, workflow:recover and workflow:prune."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import karu
+from karu import App, Options, Routes
+from karu.config.env import read_testing_env
+from karu.crypt import generate_key
+from karu.mail import Email
+from karu.middleware.base import MiddlewareStacks
+from karu.queue import MemoryDriver, Worker
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.testing import TestClient
+from karu.workflow import (
+    InvalidClaimTokenError,
+    RunCancelled,
+    RunCompleted,
+    RunFailed,
+    Workflow,
+    WorkflowContext,
+    WorkflowNotFoundError,
+    resume_routes,
+    workflows_migration,
+)
+
+STORES = pytest.mark.parametrize("store_kind", ["memory", "database"])
+calls: list[str] = []
+links: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def _reset() -> None:
+    calls.clear()
+    links.clear()
+
+
+class Approval(Workflow):
+    name = "ops.approval"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        approve = await ctx.resume_url("decision", {"ok": True}, label="Approve <it>")
+        reject = await ctx.resume_url("decision", {"ok": False}, label="Reject", ttl=60)
+        links.update(approve=approve, reject=reject)
+
+        async def _send() -> None:
+            app = karu.require_app()
+            body = f'<a href="{approve}">Approve</a>'
+            await app.mail.to("boss@example.com").send(Email().subject("Approve?").html(body))
+
+        await ctx.step("email", _send)
+        return await ctx.wait_for_signal("decision")
+
+
+class Napper(Workflow):
+    name = "ops.napper"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        await ctx.step("before", lambda: calls.append("before"))
+        await ctx.sleep(60)
+        await ctx.step("after", lambda: calls.append("after"))
+        if payload.get("fail"):
+            raise RuntimeError("no luck")
+        return "rested"
+
+
+class Parent(Workflow):
+    name = "ops.parent"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        first = await ctx.child(Napper)
+        await ctx.wait_for_signal("continue")
+        return first
+
+
+@asynccontextmanager
+async def _running_app(
+    tmp_path: Path, store_kind: str, **options: Any
+) -> AsyncGenerator[tuple[TestClient, MemoryDriver]]:
+    queue = MemoryDriver()
+    options.setdefault("routes", Routes(api=lambda r: resume_routes(r)))
+    app = App(
+        Options(
+            env=read_testing_env(
+                {
+                    "APP_KEY": generate_key(),
+                    "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'wf.db'}",
+                    "QUEUE_DRIVER": "memory",
+                    "WORKFLOW_STORE": store_kind,
+                }
+            ),
+            migrations=(workflows_migration(),),
+            workflows=(Approval, Napper, Parent),
+            queue_connections={"memory": queue},
+            **options,
+        )
+    )
+    try:
+        await app.migrator().run()
+        async with TestClient(app) as client:
+            queue._clock = app.clock
+            async with client.scope():
+                yield client, queue
+    finally:
+        await app.close()
+
+
+async def _drain(client: TestClient) -> None:
+    await Worker(client.app.queue, stop_when_empty=True, log_jobs=False).run()
+
+
+# --- Resume links ---
+
+
+@STORES
+async def test_link_in_a_sent_email_completes_the_run(tmp_path: Path, store_kind: str) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, _):
+        rid = await karu.workflow.start(Approval)
+        with client.fake_mail() as mail:
+            await _drain(client)
+            html = mail.sent_messages()[0].html or ""
+        found = re.search(r'href="([^"]+)"', html)
+        assert found is not None
+        link = found.group(1)
+
+        # A mail scanner opening the link changes nothing.
+        assert (await client.head(link)).status_code == 200
+        page = await client.get(link)
+        assert page.status_code == 200
+        assert "Approve &lt;it&gt;" in page.text
+        assert page.headers["cache-control"] == "no-store"
+        assert page.headers["referrer-policy"] == "no-referrer"
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).status == "waiting"
+
+        assert (await client.post(link)).status_code == 202
+        await _drain(client)
+        run = await karu.workflow.status(rid)
+        assert (run.status, run.result) == ("completed", {"ok": True})
+
+        assert (await client.get(link)).status_code == 404
+        assert (await client.post(links["reject"])).status_code == 404
+
+
+async def test_bad_expired_and_unknown_links(tmp_path: Path) -> None:
+    async with _running_app(tmp_path, "memory") as (client, _):
+        rid = await karu.workflow.start(Approval)
+        with client.fake_mail():
+            await _drain(client)
+        base, token = links["approve"].rsplit("/", 1)
+        version, payload, mac = token.split(".")
+        forged = f"{base}/{version}.{payload}.{'A' * len(mac)}"
+        assert (await client.get(forged)).status_code == 403
+        assert (await client.post(forged)).status_code == 403
+        assert (await client.post(f"{base}/nonsense")).status_code == 403
+
+        # A link can't be used as a claim token, which would let its holder choose the value.
+        with pytest.raises(InvalidClaimTokenError):
+            await karu.workflow.resume_with_token(token, {"ok": "anything"})
+
+        client.travel(timedelta(seconds=61))
+        assert (await client.post(links["reject"])).status_code == 403
+        assert (await client.get(links["approve"])).status_code == 200
+
+        await client.app.workflows.prune(older_than=timedelta(0))  # keeps the active run
+        await karu.workflow.cancel(rid)
+        with pytest.raises(WorkflowNotFoundError):
+            await karu.workflow.resume_with_link(token)
+        await client.app.workflows.prune(older_than=timedelta(0))
+        assert (await client.post(links["approve"])).status_code == 404
+
+
+async def test_confirmation_form_works_behind_csrf_protection(tmp_path: Path) -> None:
+    def _middleware(stacks: MiddlewareStacks) -> None:
+        stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())
+
+    routes = Routes(web=lambda r: resume_routes(r, path="/approvals"))
+    async with _running_app(tmp_path, "memory", routes=routes, middleware=_middleware) as (
+        client,
+        _,
+    ):
+        rid = await karu.workflow.start(Approval)
+        with client.fake_mail():
+            await _drain(client)
+        page = await client.get(links["approve"])
+        found = re.search(r'name="_token" value="([^"]+)"', page.text)
+        assert found is not None
+        assert (await client.post(links["approve"])).status_code == 419
+        sent = await client.post(links["approve"], data={"_token": found.group(1)})
+        assert sent.status_code == 202
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).status == "completed"
+
+
+async def test_resume_url_without_the_route_names_the_fix(tmp_path: Path) -> None:
+    async with _running_app(tmp_path, "memory", routes=Routes()) as (client, _):
+        rid = await karu.workflow.start(Approval)
+        await _drain(client)
+        assert "resume_routes" in ((await karu.workflow.status(rid)).error or "")
+
+
+# --- Events ---
+
+
+@STORES
+async def test_one_event_each_time_a_run_ends(tmp_path: Path, store_kind: str) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, _):
+        seen: list[Any] = []
+        for event in (RunCompleted, RunFailed, RunCancelled):
+            client.app.events.listen(event, seen.append)
+        done = await karu.workflow.start(Napper)
+        failed = await karu.workflow.start(Napper, {"fail": True})
+        stopped = await karu.workflow.start(Napper)
+        await _drain(client)
+        assert seen == []
+
+        await karu.workflow.cancel(stopped)
+        await karu.workflow.cancel(stopped)
+        assert seen == [RunCancelled(stopped, "ops.napper")]
+        client.travel(timedelta(seconds=60))
+        await _drain(client)
+        assert sorted(seen[1:], key=lambda e: type(e).__name__) == [
+            RunCompleted(done, "ops.napper"),
+            RunFailed(failed, "ops.napper", "RuntimeError: no luck"),
+        ]
+
+        await karu.workflow.retry(failed)
+        await _drain(client)
+        assert len(seen) == 4
+
+
+async def test_a_failing_listener_does_not_undo_the_run(tmp_path: Path) -> None:
+    async with _running_app(tmp_path, "memory") as (client, _):
+
+        def _broken(_: RunCancelled) -> None:
+            raise RuntimeError("listener bug")
+
+        client.app.events.listen(RunCancelled, _broken)
+        rid = await karu.workflow.start(Napper)
+        assert (await karu.workflow.cancel(rid)).status == "cancelled"
+
+
+async def test_event_waits_for_the_transaction(tmp_path: Path) -> None:
+    async with _running_app(tmp_path, "database") as (client, _):
+        seen: list[Any] = []
+        client.app.events.listen(RunCancelled, seen.append)
+        rid = await karu.workflow.start(Napper)
+        with pytest.raises(RuntimeError, match="undo"):
+            async with client.app.db.transaction():
+                await karu.workflow.cancel(rid)
+                raise RuntimeError("undo")
+        assert seen == []
+        async with client.app.db.transaction():
+            await karu.workflow.cancel(rid)
+            assert seen == []
+        assert seen == [RunCancelled(rid, "ops.napper")]
+
+
+# --- workflow:recover and workflow:prune ---
+
+
+@STORES
+async def test_recover_twice_runs_each_step_once(tmp_path: Path, store_kind: str) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, queue):
+        never_started = await karu.workflow.start(Napper)
+        await queue.clear()
+        assert await client.app.workflows.recover() == 0  # just started, so not overdue yet
+        client.travel(timedelta(seconds=60))
+        assert await client.app.workflows.recover() == 1
+        assert await client.app.workflows.recover() == 0
+        await _drain(client)
+        assert calls == ["before"]
+
+        await queue.clear()  # loses the wake-up from the sleep
+        client.travel(timedelta(seconds=120))
+        assert await client.app.workflows.recover() == 1
+        client.travel(timedelta(seconds=60))
+        assert await client.app.workflows.recover() == 1  # still not picked up: a second wake-up
+        assert await queue.size() == 2
+        await _drain(client)
+        assert calls == ["before", "after"]
+        assert (await karu.workflow.status(never_started)).result == "rested"
+        client.travel(timedelta(hours=1))
+        assert await client.app.workflows.recover() == 0
+
+
+@STORES
+async def test_recover_wakes_a_parent_whose_child_finished(tmp_path: Path, store_kind: str) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, queue):
+        rid = await karu.workflow.start(Parent)
+        await _drain(client)
+        client.travel(timedelta(seconds=60))
+        store = client.app.workflows.store
+        child = next(r for r in await store.list_runs() if r.parent_run_id == rid)
+        # The child finishes, but its worker dies before waking the parent.
+        await store.transition_status(
+            child.id,
+            "completed",
+            expected_statuses=("waiting",),
+            result="rested",
+            now=client.app.clock.now(),
+        )
+        await queue.clear()
+        client.travel(timedelta(seconds=60))
+        assert await client.app.workflows.recover() == 1
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).waiting_signal == "continue"
+
+
+@STORES
+async def test_parent_survives_pruning_after_its_child_finishes(
+    tmp_path: Path, store_kind: str
+) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, _):
+        rid = await karu.workflow.start(Parent)
+        await _drain(client)
+        client.travel(timedelta(seconds=60))
+        await _drain(client)
+        client.travel(timedelta(days=3))
+        assert await client.app.workflows.prune() == 0
+
+        await karu.workflow.signal(rid, "continue")
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).result == "rested"
+        assert await client.app.workflows.prune() == 0
+        client.travel(timedelta(hours=25))
+        assert await client.app.workflows.prune() == 2
+        with pytest.raises(WorkflowNotFoundError):
+            await karu.workflow.status(rid)
+
+
+async def test_commands(tmp_path: Path) -> None:
+    async with _running_app(tmp_path, "memory") as (client, queue):
+        rid = await karu.workflow.start(Napper)
+        await queue.clear()
+        client.travel(timedelta(minutes=5))
+        result = await client.command().run("workflow:recover")
+        assert result.exit_code == 0
+        assert "Re-queued 1 workflow run(s)." in result.output
+        await karu.workflow.cancel(rid)
+        client.travel(timedelta(hours=2))
+        assert "Deleted 0" in (await client.command().run("workflow:prune")).output
+        for bad in ("soon", "-1", "nan", "inf"):
+            assert (await client.command().run("workflow:prune", f"--hours={bad}")).exit_code == 1
+        assert "Deleted 1" in (await client.command().run("workflow:prune", "--hours", "1")).output
+
+
+async def test_negative_ages_are_refused(tmp_path: Path) -> None:
+    async with _running_app(tmp_path, "memory") as (client, _):
+        with pytest.raises(ValueError, match="older_than"):
+            await client.app.workflows.prune(older_than=timedelta(-1))
+        with pytest.raises(ValueError, match="grace"):
+            await client.app.workflows.recover(grace=timedelta(-1))

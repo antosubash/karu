@@ -81,6 +81,12 @@ class Karu(AbstractCapability[Any]):
     async def before_model_request(
         self, ctx: RunContext[Any], request_context: ModelRequestContext
     ) -> ModelRequestContext:
-        """Send every request to the test fake while one is active."""
-        fake = require_app("ai.Karu()").ai.intercept(ctx, request_context.messages)
+        """Bound how long the request may take, and send it to the test fake while one is active."""
+        app = require_app("ai.Karu()")
+        timeout = app.config.ai.timeout
+        settings = request_context.model_settings or {}
+        if timeout > 0 and "request_timeout" not in settings:
+            settings = {**settings, "request_timeout": timeout}
+            request_context = replace(request_context, model_settings=settings)
+        fake = app.ai.intercept(ctx, request_context.messages)
         return request_context if fake is None else replace(request_context, model=fake)

@@ -13,12 +13,29 @@ from typing import TYPE_CHECKING, Any
 import pydantic
 from pydantic_ai import CancellationToken, RunCancelled, UsageLimits
 from pydantic_ai.conversation_store import ConversationConflict, ConversationStore
-from pydantic_ai.exceptions import ContentFilterError, UserError
-from pydantic_ai.messages import ModelMessage, ModelRequest, RetryFeedbackPart
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+    UserError,
+)
+from pydantic_ai.messages import (
+    BinaryContent,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryFeedbackPart,
+    SystemPromptPart,
+    TextContent,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 
 from karu._internal.errors import HttpError, NotFoundError, UnauthorizedError, ValidationError
+from karu._internal.json import encode_json_str
 from karu._internal.scope import require_app
 from karu.i18n._translate import tr
 from karu.validation._format import extract_pydantic_errors
@@ -36,6 +53,8 @@ __all__ = ["chat", "messages", "user_scope"]
 
 #: Requests to the model that one chat message may cause, tool calls included.
 REQUESTS_PER_MESSAGE = 50
+#: Characters of text that one chat message may hold, unless ``max_message_length`` says otherwise.
+MAX_MESSAGE_LENGTH = 32_000
 #: How long an interrupted run may take to stop and save after the client has gone.
 SAVE_TIMEOUT = 10.0
 _CONVERSATION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,191}")
@@ -72,6 +91,51 @@ def _is_outdated_request(error: Exception) -> bool:
     return isinstance(error, UserError) and "from the server" in str(error)
 
 
+def _new_text_length(history: Sequence[ModelMessage]) -> int:
+    """Characters of text the request adds: everything after the last answer it repeats.
+
+    That is the part Pydantic AI takes from the client, however many messages it is split into.
+    Images and other binary files don't count; the request body limit bounds them.
+    """
+    last_answer = max(
+        (i for i, message in enumerate(history) if isinstance(message, ModelResponse)), default=-1
+    )
+    length = 0
+    for message in history[last_answer + 1 :]:
+        for part in message.parts:
+            if isinstance(part, (UserPromptPart, SystemPromptPart, ToolReturnPart)):
+                content = part.content
+                items = content if isinstance(content, list | tuple) else [content]
+                length += sum(map(_text_length, items))
+    return length
+
+
+def _text_length(item: Any) -> int:
+    if isinstance(item, str):
+        return len(item)
+    if isinstance(item, TextContent):
+        return len(item.content)
+    if isinstance(item, BinaryContent):
+        media = item.media_type
+        textual = media.startswith("text/") or media.endswith(("json", "xml"))
+        return len(item.data.decode(errors="replace")) if textual else 0
+    # A tool result sent by the client can be any JSON; an image's address costs next to nothing.
+    return len(encode_json_str(item)) if isinstance(item, dict | list) else 0
+
+
+def _debug_text(error: Exception) -> str | None:
+    """What debug mode shows instead of ``error``, when that would quote the model provider."""
+    if isinstance(error, ExceptionGroup):  # FallbackModel: every model failed
+        return next(filter(None, map(_debug_text, error.exceptions)), None)
+    quotes = isinstance(error, ModelAPIError) or (
+        isinstance(error, UnexpectedModelBehavior) and error.body is not None
+    )
+    if not quotes:
+        return None
+    status = f" (status {error.status_code})" if isinstance(error, ModelHTTPError) else ""
+    return f"{type(error).__name__}{status} from the model provider. The log has its response."
+
+
 class _EventStream(VercelAIEventStream[Any, Any]):
     """Report failures to the app, and tell the client only what is safe to show."""
 
@@ -85,12 +149,14 @@ class _EventStream(VercelAIEventStream[Any, Any]):
         if not refused and not outdated:
             await report_request_error(app, error, {"phase": "ai.chat"})
         async for chunk in super().on_error(error):
-            if isinstance(chunk, ErrorChunk) and (outdated or not app.config.app.debug):
-                chunk = ErrorChunk(
-                    error_text=tr("This conversation is out of date. Reload it and try again.")
-                    if outdated
-                    else tr("Something went wrong while answering. Please try again.")
-                )
+            if isinstance(chunk, ErrorChunk):
+                if outdated:
+                    text = tr("This conversation is out of date. Reload it and try again.")
+                elif not app.config.app.debug:
+                    text = tr("Something went wrong while answering. Please try again.")
+                else:
+                    text = _debug_text(error) or chunk.error_text
+                chunk = ErrorChunk(error_text=text)
             yield chunk
 
 
@@ -111,6 +177,7 @@ async def chat(
     *,
     scope: str | None = None,
     usage_limits: UsageLimits | None = None,
+    max_message_length: int | None = MAX_MESSAGE_LENGTH,
     **run_options: Any,
 ) -> Response:
     """Answer a chat message, streaming in the format of the Vercel AI SDK's ``useChat``.
@@ -118,6 +185,9 @@ async def chat(
     The conversation named by the request's ``id`` is loaded and saved on the server for its owner,
     ``scope`` (the signed-in user by default); history sent by the client is not trusted. When the
     client leaves, the run stops and what it produced so far is saved. A run that fails is not.
+
+    A message holding more than ``max_message_length`` characters of text is refused with a 422
+    and neither sent to the model nor saved; ``None`` accepts any length.
 
     ``usage_limits`` applies to each message on its own; the default is 50 model requests.
     ``run_options`` (``deps``, ``model``, ``instructions``, ``timeout``, ...) go to
@@ -150,6 +220,14 @@ async def chat(
         conversation_store=store,
         conversation_scope=owner,
     )
+    if max_message_length is not None:
+        try:
+            length = _new_text_length(adapter.messages)
+        except ValueError as exc:  # such as a data URL that can't be read
+            raise ValidationError({"messages": [tr("The message can't be read.")]}) from exc
+        if length > max_message_length:
+            too_long = tr("The message is longer than {max} characters.", max=max_message_length)
+            raise ValidationError({"messages": [too_long]})
     token = CancellationToken()
 
     async def save_interrupted(cancelled: RunCancelled) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 from pydantic_ai import Agent, ModelRetry, UsageLimits
 from pydantic_ai.conversation_store import ConversationConflict
-from pydantic_ai.exceptions import ContentFilterError
+from pydantic_ai.exceptions import ContentFilterError, ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -213,6 +214,97 @@ async def test_leaving_an_edited_message_replaces_its_turn(client: TestClient) -
         record = await client.app.ai.conversations.read_record("c1")
         assert record is not None
         assert len(record.branches) == 1
+
+
+async def test_a_long_message_is_refused_and_not_saved(client: TestClient) -> None:
+    with client.fake_ai() as fake:
+        refused = await client.post("/chat", json=_body("x" * 32_001), headers=ADA)
+        assert refused.status_code == 422
+        assert "32000" in refused.json()["errors"]["messages"][0]
+        fake.assert_nothing_prompted()
+        accepted = await client.post("/chat", json=_body("x" * 32_000), headers=ADA)
+        assert accepted.status_code == 200
+    assert len(await _saved(client)) == 2
+
+
+def _user(message: str, *texts: str) -> dict[str, Any]:
+    return {"id": message, "role": "user", "parts": [{"type": "text", "text": t} for t in texts]}
+
+
+_DATA_URL = "data:text/plain;base64," + base64.b64encode(b"x" * 11).decode()
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        pytest.param([_user("a", "x" * 6, "x" * 5)], id="several-parts"),
+        pytest.param([_user("a", "x" * 6), _user("b", "x" * 5)], id="several-messages"),
+        pytest.param(
+            [_user("a", "x" * 11), {"id": "b", "role": "assistant", "parts": []}],
+            id="empty-answer-after",
+        ),
+        pytest.param(
+            [
+                {
+                    "id": "a",
+                    "role": "user",
+                    "parts": [{"type": "file", "mediaType": "text/plain", "url": _DATA_URL}],
+                }
+            ],
+            id="text-file",
+        ),
+        pytest.param([{**_user("a", "x" * 11), "role": "system"}], id="system-role"),
+    ],
+)
+async def test_the_limit_counts_everything_the_request_adds(
+    start: ClientFactory, messages: list[dict[str, Any]]
+) -> None:
+    async def short(request: web.Request) -> web.Response:
+        set_current_user(_User("ada"))
+        return await ai.chat(request, agent, max_message_length=10)
+
+    client = await start(handler=short)
+    body = {"id": "c1", "trigger": "submit-message", "messages": messages}
+    if messages[0]["role"] == "system":
+        body["messages"] = [*messages, _user("z", "")]
+    with client.fake_ai() as fake:
+        refused = await client.post("/chat", json=body)
+        assert refused.status_code == 422, refused.text
+        fake.assert_nothing_prompted()
+
+
+async def test_the_limit_leaves_out_history_the_client_repeats(start: ClientFactory) -> None:
+    async def short(request: web.Request) -> web.Response:
+        set_current_user(_User("ada"))
+        return await ai.chat(request, agent, max_message_length=10)
+
+    client = await start(handler=short)
+    history = [
+        _user("a", "x" * 11),
+        {"id": "b", "role": "assistant", "parts": [{"type": "text", "text": "y" * 11}]},
+        _user("c", "hi"),
+    ]
+    body = {"id": "c1", "trigger": "submit-message", "messages": history}
+    with client.fake_ai("ok"):
+        assert (await client.post("/chat", json=body)).status_code == 200
+
+
+@pytest.mark.parametrize("debug", [False, True])
+async def test_the_providers_response_never_reaches_the_browser(
+    start: ClientFactory, monkeypatch: pytest.MonkeyPatch, debug: bool
+) -> None:
+    async def refused(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        raise ModelHTTPError(401, "m", {"error": "key sk-123 of org acme refused"})
+        yield
+
+    client = await start({"APP_DEBUG": str(debug).lower()})
+    reported = _record_reports(client, monkeypatch)
+    with client.fake_ai(FunctionModel(stream_function=refused)):
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    [error] = [e for e in _events(failed.text) if e["type"] == "error"]
+    assert "acme" not in failed.text
+    assert ("401" in error["errorText"]) is debug
+    assert "acme" in str(reported[0])
 
 
 @pytest.mark.parametrize("debug", [False, True])

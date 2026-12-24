@@ -116,7 +116,7 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 - Query listeners, tracing and sticky reads cover sessions too.
 - Use `UtcDateTime` for the columns that `timestamp_tz()` and `timestamps_tz()` create. It stores dates as the query builder does, always returns UTC, and refuses a date without a time zone. Adding a `timedelta` to such a column works on PostgreSQL only. SQLAlchemy's own `DateTime` drops the time zone on SQLite.
 
-`db.session(read_only=True)` is for blocks that only read. It refuses to save objects. When no transaction is open, the database refuses changes from raw SQL as well, and the session reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then.
+`db.session(read_only=True)` is for blocks that only read. The database refuses every change that the session sends, raw SQL included. When no transaction is open, the session reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then. Inside an open transaction, or with an in-memory SQLite database, it does share it, and can't write in the block either.
 
 ## Schema Builder (`karu.schema`)
 

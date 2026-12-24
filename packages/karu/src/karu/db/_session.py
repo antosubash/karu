@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncGenerator
-from typing import Any, cast
+from typing import Any
 from urllib.parse import unquote
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
+from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
 from karu.db._session_events import watch_session
-from karu.db._sqlite import begin_as_reader, is_sqlite_memory
+from karu.db._sqlite import is_sqlite_memory
 from karu.db.engine import open_connection
-from karu.db.errors import DBError
 from karu.db.tx import TransactionScope
 
 __all__ = ["open_session"]
@@ -28,10 +27,9 @@ class _RolledBackError(Exception):
 class _KaruSession(Session):
     """Makes its savepoints cover the query builder and ``after_commit`` callbacks too."""
 
-    def __init__(self, *, scope: TransactionScope, read_only: bool, **kw: Any) -> None:
+    def __init__(self, *, scope: TransactionScope, **kw: Any) -> None:
         super().__init__(**kw)
         self.scope = scope
-        self.read_only = read_only
         self.savepoints: set[SessionTransaction] = set()
         self.committed: set[SessionTransaction] = set()
 
@@ -42,21 +40,6 @@ class _KaruSession(Session):
         self.savepoints.add(nested)
         await_only(self.scope.notify_savepoint())
         return nested
-
-    def refuse_write(self) -> None:
-        if self.read_only:
-            raise DBError("This session is read-only. Open it with `db.session()` to change data.")
-
-
-@event.listens_for(_KaruSession, "before_flush")
-def _on_flush(session: _KaruSession, _context: Any, _instances: Any) -> None:
-    session.refuse_write()
-
-
-@event.listens_for(_KaruSession, "do_orm_execute")
-def _on_execute(state: ORMExecuteState) -> None:
-    if state.is_insert or state.is_update or state.is_delete:
-        cast(_KaruSession, state.session).refuse_write()
 
 
 @event.listens_for(_KaruSession, "after_commit")
@@ -70,8 +53,9 @@ def _on_commit(session: _KaruSession) -> None:
 def _on_rollback(session: _KaruSession) -> None:
     # A failed flush undoes the savepoint before its block ends. Until then, the query builder
     # would change the outer transaction instead.
-    if session.get_nested_transaction() in session.savepoints:
-        session.scope.savepoint_undone = True
+    nested = session.get_nested_transaction()
+    if nested in session.savepoints:
+        session.scope.undone_savepoints.add(nested)
 
 
 @event.listens_for(_KaruSession, "after_transaction_end")
@@ -79,7 +63,7 @@ def _on_end(session: _KaruSession, transaction: SessionTransaction) -> None:
     if transaction not in session.savepoints:
         return
     session.savepoints.remove(transaction)
-    session.scope.savepoint_undone = False
+    session.scope.undone_savepoints.discard(transaction)
     if transaction in session.committed:
         session.scope.pop_commit()
         await_only(session.scope.notify_release())
@@ -102,7 +86,11 @@ async def open_session(db: Any, *, read_only: bool) -> AsyncGenerator[AsyncSessi
     else:
         opened = db.transaction()
     with contextlib.suppress(_RolledBackError):
-        async with opened as tx, _bind(tx, read_only=read_only) as session:
+        async with (
+            opened as tx,
+            _refuse_writes(tx) if read_only else contextlib.nullcontext(),
+            _bind(tx) as session,
+        ):
             yield session
 
 
@@ -111,7 +99,7 @@ async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
     engine, is_replica = db._select_engine(is_write=False, force_writer=False)
     conn = await open_connection(engine, db.dialect.name)
     try:
-        yield TransactionScope(db, await begin_as_reader(conn), is_replica=is_replica)
+        yield TransactionScope(db, conn, is_replica=is_replica)
     except BaseException as exc:
         db._raise_mapped(exc)
     finally:
@@ -119,12 +107,36 @@ async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
 
 
 @contextlib.asynccontextmanager
-async def _bind(tx: TransactionScope, *, read_only: bool) -> AsyncGenerator[AsyncSession]:
+async def _refuse_writes(tx: TransactionScope) -> AsyncGenerator[None]:
+    """Let the database refuse every change on this connection until the block ends."""
+    conn = tx.conn
+    if conn.dialect.name == "postgresql":
+        with tx.acquire_guard():
+            # The transaction or savepoint of this block takes the setting with it when it ends.
+            await conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+        yield
+        return
+    # Sent to the driver: SQLAlchemy refuses statements once an error undid the transaction.
+    driver: Any = (await conn.get_raw_connection()).driver_connection
+    already = await (await driver.execute("PRAGMA query_only")).fetchone()
+    try:
+        await driver.execute("PRAGMA query_only = ON")
+        yield
+    finally:
+        if already == (0,) and not conn.invalidated:
+            try:
+                await driver.execute("PRAGMA query_only = OFF")
+            except BaseException as exc:
+                await conn.invalidate(exc)  # or its next user could not write
+                raise
+
+
+@contextlib.asynccontextmanager
+async def _bind(tx: TransactionScope) -> AsyncGenerator[AsyncSession]:
     session = AsyncSession(
         bind=tx.conn,
         sync_session_class=_KaruSession,
         scope=tx,
-        read_only=read_only,
         # Objects stay usable after the block, where nothing could load them again.
         expire_on_commit=False,
         # Inside a savepoint, a failed session must not undo the outer transaction.

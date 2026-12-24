@@ -12,7 +12,6 @@ from karu.db.types import to_sqlite_value
 
 __all__ = [
     "MEMORY_POOL_TIMEOUT",
-    "begin_as_reader",
     "begin_as_writer",
     "configure_sqlite_events",
     "is_sqlite_memory",
@@ -21,7 +20,6 @@ __all__ = [
 MEMORY_POOL_TIMEOUT = 30.0
 
 _BEGIN_OPTION = "karu_sqlite_begin"
-_QUERY_ONLY = "karu_query_only"
 
 
 async def begin_as_writer(conn: AsyncConnection) -> AsyncConnection:
@@ -31,16 +29,6 @@ async def begin_as_writer(conn: AsyncConnection) -> AsyncConnection:
     the option.
     """
     return await conn.execution_options(**{_BEGIN_OPTION: "BEGIN IMMEDIATE"})
-
-
-async def begin_as_reader(conn: AsyncConnection) -> AsyncConnection:
-    """Make the database refuse changes on ``conn`` until it goes back to the pool."""
-    if conn.dialect.name == "postgresql":
-        return await conn.execution_options(postgresql_readonly=True)
-    record: Any = (await conn.get_raw_connection())._connection_record
-    record.info[_QUERY_ONLY] = True
-    await conn.exec_driver_sql("PRAGMA query_only = ON")
-    return conn
 
 
 def is_sqlite_memory(url: str) -> bool:
@@ -77,12 +65,6 @@ def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
                 cursor.execute("PRAGMA busy_timeout = 5000")
         finally:
             cursor.close()
-
-    @event.listens_for(engine.sync_engine, "reset")
-    def _on_reset(dbapi_conn: Any, record: Any, _state: Any) -> None:
-        # If this fails, SQLAlchemy closes the connection instead of handing it out again.
-        if record.info.pop(_QUERY_ONLY, False):
-            dbapi_conn.cursor().execute("PRAGMA query_only = OFF")
 
     @event.listens_for(engine.sync_engine, "begin")
     def _on_begin(conn: Any) -> None:

@@ -138,8 +138,9 @@ class DB:
         """Open a SQLAlchemy session for one transaction.
 
         It joins the open transaction, as a savepoint, or starts one. It is committed when the
-        block ends and rolled back when the block raises. ``read_only=True`` refuses changes. When
-        no transaction is open, it may read from a replica and doesn't lock SQLite.
+        block ends and rolled back when the block raises. ``read_only=True`` makes the
+        database refuse changes. When no transaction is open, it may read from a replica and
+        doesn't lock SQLite.
         """
         async with open_session(self, read_only=read_only) as session:
             yield session

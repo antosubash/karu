@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -150,11 +151,13 @@ async def test_two_tasks_cannot_share_a_transaction(notes: DB) -> None:
 
 
 @pytest.mark.parametrize("change", ["add", "edit", "statement", "text", "with", "bulk", "core"])
-async def test_read_only_session_refuses_changes(notes: DB, change: str) -> None:
+@pytest.mark.parametrize("joined", [False, True])
+async def test_read_only_session_refuses_changes(notes: DB, change: str, joined: bool) -> None:
     async with notes.session() as s:
         s.add(Note(label="a"))
+    outer = notes.transaction() if joined else contextlib.nullcontext()
     with pytest.raises(DBError, match=r"(?i)read-?only"):
-        async with notes.session(read_only=True) as s:
+        async with outer, notes.session(read_only=True) as s:
             if change == "add":
                 s.add(Note(label="b"))
             elif change == "edit":
@@ -390,19 +393,61 @@ async def test_date_arithmetic(notes: DB) -> None:
         assert (await s.scalars(query)).all() == ["a"]
 
 
-async def test_read_only_belongs_to_one_session(notes: DB) -> None:
-    async with notes.session() as s, notes.session(read_only=True) as r:
-        assert (await r.scalars(sa.select(Note))).all() == []
+async def test_read_only_ends_with_its_block(notes: DB) -> None:
+    async with notes.session() as s:
         s.add(Note(label="a"))
         await s.flush()
-        with pytest.raises(DBError, match="read-only"):
-            await r.execute(sa.delete(Note))
-    async with notes.transaction(), notes.session(read_only=True) as r, notes.session() as s:
+        async with notes.session(read_only=True) as r:
+            assert (await r.scalars(sa.select(Note.label))).all() == ["a"]
+            async with notes.session(read_only=True) as inner:
+                assert (await inner.scalars(sa.select(Note.label))).all() == ["a"]
+            with pytest.raises(DBError, match=r"(?i)read-?only"):
+                async with r.begin_nested():
+                    await r.execute(sa.delete(Note))
         s.add(Note(label="b"))
         await s.flush()
-        with pytest.raises(DBError, match="read-only"):
-            await r.execute(sa.delete(Note))
-    assert await _labels(notes) == ["a", "b"]
+        with pytest.raises(DBError, match=r"(?i)read-?only"):
+            async with notes.session(read_only=True) as r:
+                await r.execute(sa.delete(Note))
+        s.add(Note(label="c"))
+    assert await _labels(notes) == ["a", "b", "c"]
+
+
+async def test_read_only_session_in_memory_refuses_raw_sql() -> None:
+    handle = open_db(DatabaseConfig(url=SecretStr("sqlite:///:memory:")))
+    try:
+        await _create_table(handle)
+        with pytest.raises(DBError, match="readonly"):
+            async with handle.session(read_only=True) as s:
+                await s.execute(sa.text("DELETE FROM session_notes"))
+        async with handle.session() as s:
+            s.add(Note(label="a"))
+        assert await _labels(handle) == ["a"]
+    finally:
+        await handle.close()
+
+
+async def test_failed_read_only_session_keeps_its_connection(tmp_path: Path) -> None:
+    handle = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'x.db'}"), pool_size=1))
+    opened: list[object] = []
+    event.listen(handle.primary_engine.sync_engine, "connect", lambda c, _: opened.append(c))
+    try:
+        await _create_table(handle)
+        with pytest.raises(DBError):
+            async with handle.session(read_only=True) as s:
+                await s.execute(sa.text("DELETE FROM session_notes"))
+        await handle.table("session_notes").insert({"label": "a"})
+        assert len(opened) == 1
+    finally:
+        await handle.close()
+
+
+async def test_read_only_session_allows_setting_the_same_value(notes: DB) -> None:
+    async with notes.session() as s:
+        s.add(Note(label="a"))
+    async with notes.session(read_only=True) as s:
+        note = await s.get_one(Note, 1)
+        note.label = note.label.strip()
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
@@ -461,4 +506,20 @@ async def test_undone_begin_nested_around_a_transaction_saves_nothing(notes: DB)
                             await s.flush()
             await notes.table("session_notes").insert({"label": "b"})
     assert ran == []
+    assert await _labels(notes) == []
+
+
+async def test_another_savepoint_does_not_revive_an_undone_one(notes: DB) -> None:
+    with pytest.raises(DBError):
+        async with notes.session() as s:
+            s.add(Note(label="a"))
+            await s.flush()
+            async with s.begin_nested():
+                s.add(Note(label="a"))
+                with pytest.raises(UniqueViolationError):
+                    await s.flush()
+                with pytest.raises(DBError):
+                    async with notes.session() as other, other.begin_nested():
+                        await other.scalars(sa.select(Note))
+                await notes.table("session_notes").insert({"label": "lost"})
     assert await _labels(notes) == []

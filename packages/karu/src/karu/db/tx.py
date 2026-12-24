@@ -66,8 +66,8 @@ class TransactionScope:
         "db",
         "depth",
         "is_replica",
-        "savepoint_undone",
         "statement_savepoints",
+        "undone_savepoints",
     )
 
     def __init__(
@@ -81,7 +81,7 @@ class TransactionScope:
         self.db = db
         self.conn = conn
         self.is_replica = is_replica
-        self.savepoint_undone = False
+        self.undone_savepoints: set[Any] = set()
         self.depth: int = 1
         self._in_use: bool = False
         self._in_use_by: asyncio.Task[Any] | None = None
@@ -126,7 +126,7 @@ class TransactionScope:
         interleaved units wait their turn on a lock. Outside it, concurrent use is app misuse
         and still raises ``TransactionConcurrencyError``.
         """
-        if self.savepoint_undone:
+        if self.undone_savepoints:
             raise DBError(
                 "A failed statement undid this `session.begin_nested()` block. "
                 "Leave the block before you use the database again."

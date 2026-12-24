@@ -16,6 +16,7 @@ from pydantic import (
     SecretStr,
     field_validator,
 )
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import Options, Routes
 from karu.testing import TestClient
@@ -289,3 +290,32 @@ async def test_aliases_of_typed_dicts_and_dataclasses_are_followed() -> None:
             await validate(form, data, field("code", In(["ok"])))
         assert list(caught.value.errors) == ["c"]
         assert caught.value.old_input == {"c": "evil", "code": "ok"}
+
+
+type _Tree[T] = tuple[T, list[_Tree[T]]]
+
+
+async def test_a_recursive_generic_alias_does_not_hang() -> None:
+    class _Forest(BaseModel):
+        tree: _Tree[int]
+        n: int
+
+    assert await _errors(_Forest, {"tree": [1, []], "n": "x"}) == ["n"]
+
+
+async def test_secrets_of_a_plain_subclass_stay_out_of_old_input() -> None:
+    @pydantic_dataclass
+    class _Parent:
+        name: str
+
+    @dataclass
+    class _Child(_Parent):
+        key: SecretStr
+
+    class _Form(BaseModel):
+        child: _Child
+        n: int
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Form, {"child": {"name": "a", "key": "hush"}, "n": "x"})
+    assert caught.value.old_input == {"child": {"name": "a"}, "n": "x"}

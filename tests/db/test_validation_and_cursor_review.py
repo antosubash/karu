@@ -135,6 +135,24 @@ async def test_wildcard_rules_agree_with_a_check_per_item(db: DB) -> None:
     assert len(calls) == 2
 
 
+async def test_typed_fields_match_columns_of_any_type(db: DB) -> None:
+    await db.exec("CREATE TABLE refs (uid TEXT, born TEXT, n BIGINT)")
+    await db.table("refs").insert({"uid": str(UID), "born": "2020-01-02", "n": 5})
+    data = {"uid": str(UID).upper(), "born": "2020-01-02"}
+    rules = [field(name, Exists("refs")) for name in ("uid", "born")]
+    await validate(_Refs, data, *rules, db=db)
+    assert await db.table("refs").where("n", "5").exists()
+    assert await db.table("refs").where_in("n", ["5", "6"]).exists()
+
+
+async def test_unique_ignores_a_uuid_in_any_spelling(db: DB) -> None:
+    await db.exec("CREATE TABLE members (id UUID, email TEXT)")
+    await db.table("members").insert({"id": str(UID), "email": "a@x.test"})
+    for ignore in (str(UID).upper(), UID.hex, UID):
+        rule = field("email", Unique("members", ignore=ignore))
+        await validate(_User, {"email": "a@x.test"}, rule, db=db)
+
+
 async def test_wildcard_rules_look_up_dates(db: DB) -> None:
     class _Days(BaseModel):
         days: list[date]
@@ -151,6 +169,8 @@ async def test_exists_each_answers_for_every_value(db: DB) -> None:
     assert await db.table("people").exists_each("id", [5, 6, 5]) == [True, False, True]
     assert await db.table("people").where("email", "no").exists_each("id", [5]) == [False]
     assert await db.table("people").exists_each("id", []) == []
+    ordered = db.table("people").latest("born").limit(1)
+    assert await ordered.exists_each("email", ["foo@x.test", "no"]) == [True, False]
     assert await db.table("people").exists_each("id", [None, 9]) == [False, False]
     await db.table("people").insert({"email": "no-id@x.test"})
     assert await db.table("people").exists_each("id", [None, 9]) == [True, False]
@@ -308,7 +328,7 @@ async def test_cursors_that_do_not_fit_the_column_are_client_errors(db: DB) -> N
         {"__t": "dec", "v": "NaN"},
     ]
     if db.dialect.name == "postgresql":  # SQLite compares values of any type
-        bad += ["text", {"__t": "d", "v": "2026-01-02"}, {"__t": "bytes", "v": "00"}]
+        bad += ["text", "nul\x00", {"__t": "d", "v": "2026-01-02"}, {"__t": "bytes", "v": "00"}]
     for value in bad:
         with pytest.raises(InvalidCursorError):
             await cursor_paginate_query(db.table("rows_t"), cursor=_raw_cursor(value))

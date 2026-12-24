@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Hashable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -40,8 +41,8 @@ def _bind_value(value: Any, ctx: ValidationContext, dialect: str) -> Any:
     Postgres refuses to compare a ``bigint`` or ``uuid`` column with a form's string.
     """
     final = ctx.final(value)
-    if dialect == "sqlite" and isinstance(final, UUID):
-        return str(final)  # how Karu's uuid columns store it there
+    if dialect == "postgresql" and isinstance(final, (UUID, date, time)):
+        return str(final)  # a string fits a text column too
     return final if isinstance(final, _SCALARS) else value
 
 
@@ -152,8 +153,11 @@ class Unique(_RowRule):
 
             ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target)
             if isinstance(ig_val, str):  # often a route parameter, whatever the column's type
+                forms = [ig_val]
+                with contextlib.suppress(ValueError):
+                    forms.append(str(UUID(ig_val)))
                 query = query.where_expr(
-                    lambda column, _dialect: sa.cast(column(ig_col), sa.String) != ig_val
+                    lambda column, _dialect: sa.cast(column(ig_col), sa.String).not_in(forms)
                 )
             else:
                 query = query.where(ig_col, "!=", ig_val)

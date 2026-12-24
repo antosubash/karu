@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.sql.elements import ColumnElement
@@ -22,6 +23,7 @@ __all__ = [
     "JoinClause",
     "OrderClause",
     "WhereClause",
+    "bind_value",
     "build_select_stmt",
     "coerce_dialect_value",
     "col_ref",
@@ -39,6 +41,20 @@ def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
         if not val.is_finite():
             raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
         return format(val, "f")
+    if isinstance(val, UUID):
+        return str(val)
+    return val
+
+
+def bind_value(val: Any, dialect_name: str) -> Any:
+    """Prepare a value to compare with a column.
+
+    PostgreSQL gives a string without a type the column's own, such as ``bigint``, ``uuid`` or an
+    enum, and refuses to compare those with a ``varchar``.
+    """
+    val = coerce_dialect_value(val, dialect_name)
+    if dialect_name == "postgresql" and isinstance(val, str):
+        return sa.literal(val, sa.types.NullType())
     return val
 
 
@@ -128,7 +144,7 @@ def _compile_where_clause(
     args = clause.args
     if kind == "cmp":
         col, op, val = args
-        coerced = coerce_dialect_value(val, dialect.name)
+        coerced = bind_value(val, dialect.name)
         return _apply_binary_op(col_ref(registry, table_name, col), op, coerced)
     if kind == "in":
         col, vals, negate = args
@@ -143,8 +159,8 @@ def _compile_where_clause(
     if kind == "between":
         col, low, high = args
         return col_ref(registry, table_name, col).between(
-            coerce_dialect_value(low, dialect.name),
-            coerce_dialect_value(high, dialect.name),
+            bind_value(low, dialect.name),
+            bind_value(high, dialect.name),
         )
     if kind == "contains":
         col, needle = args

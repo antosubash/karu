@@ -58,7 +58,10 @@ def _resolve_ast_expr(
         parent = _resolve_ast_expr(node.value, nonlocals, globals_ns)
         if parent is None:
             return None
-        return getattr(parent, node.attr, None)
+        try:
+            return getattr(parent, node.attr, None)
+        except Exception:  # a property that isn't ready while the document is built
+            return None
     return None
 
 
@@ -71,7 +74,9 @@ def _validation_call(
 ) -> tuple[bool, ast.AST | None] | None:
     """Return (query only, model argument) for a Karu validation call, else None."""
     keywords = {kw.arg: kw.value for kw in call.keywords}
-    if resolve(call.func) is validate_request:
+    is_plain_name = isinstance(call.func, ast.Name)  # looking up any other could run properties
+    named = isinstance(call.func, ast.Attribute) and call.func.attr == validate_request.__name__
+    if (is_plain_name or named) and resolve(call.func) is validate_request:
         position, query_only = 1, _is_true(keywords.get("query_only"))
     elif isinstance(call.func, ast.Attribute) and call.func.attr in ("validate", "validate_query"):
         position, query_only = 0, call.func.attr == "validate_query"

@@ -205,8 +205,11 @@ class PostgresDialect(Dialect):
             return sa.false()
         if not non_null:
             return sa.false()
-        elem_type = _infer_pg_array_type(non_null)
-        bp = sa.bindparam("karu_any", value=non_null, unique=True, type_=sa.ARRAY(elem_type))
+        if isinstance(non_null[0], str):  # PostgreSQL then uses the column's type
+            array_type: sa.types.TypeEngine[Any] = sa.types.NullType()
+        else:
+            array_type = sa.ARRAY(_infer_pg_array_type(non_null))
+        bp = sa.bindparam("karu_any", value=non_null, unique=True, type_=array_type)
         pred = col_expr == sa.any_(bp)
         return sa.not_(pred) if negate else pred
 

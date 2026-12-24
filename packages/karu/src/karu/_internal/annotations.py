@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import types
-from collections.abc import Iterator, Mapping
+from collections.abc import Hashable, Iterator, Mapping
 from functools import lru_cache
 from typing import (
     Annotated,
@@ -78,12 +78,16 @@ def unwrap(tp: Any) -> Any:
 
 def iter_types(annotation: Any) -> Iterator[Any]:
     """Yield every type and ``Annotated`` marker that an annotation is made of."""
-    pending, seen = [annotation], []
+    pending: list[Any] = [annotation]
+    seen: set[Any] = set()
     while pending:
-        tp = expand_alias(pending.pop())
-        if any(tp is known for known in seen):
+        tp = pending.pop()
+        # By value, because a recursive alias gives a new object each time it is expanded.
+        key = tp if isinstance(tp, Hashable) else id(tp)
+        if key in seen:
             continue
-        seen.append(tp)
+        seen.add(key)
+        tp = expand_alias(tp)
         origin = get_origin(tp)
         if origin is None:
             yield tp
@@ -124,7 +128,7 @@ def field_infos(tp: Any) -> Mapping[str, FieldInfo]:
     """Return the fields of a Pydantic model, dataclass or TypedDict, else ``{}``."""
     if not isinstance(tp, type):
         return {}
-    if fields := getattr(tp, "__pydantic_fields__", None):
+    if fields := tp.__dict__.get("__pydantic_fields__"):  # a plain subclass has its parent's
         return fields
     if not (dataclasses.is_dataclass(tp) or is_typeddict(tp)):
         return {}

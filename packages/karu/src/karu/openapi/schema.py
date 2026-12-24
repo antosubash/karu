@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Hashable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, get_origin, is_typeddict
+from typing import Any, get_args, get_origin, is_typeddict
 from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic import SecretStr as PydanticSecretStr
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
+from pydantic_core import core_schema
 
 from karu._internal.annotations import (
     declared_fields,
@@ -60,6 +62,19 @@ class _KaruJsonSchemaGenerator(GenerateJsonSchema):
             return name
         return super()._get_alias_name(field, name)
 
+    def dataclass_schema(self, schema: core_schema.DataclassSchema) -> JsonSchemaValue:
+        out = super().dataclass_schema(schema)
+        if self.mode == "serialization":  # Karu's encoder leaves these out of a model
+            hidden = getattr(schema["cls"], "_karu_hidden_fields", frozenset())
+            unloaded = getattr(schema["cls"], "_karu_relation_fields", frozenset())
+            for name in hidden:
+                out.get("properties", {}).pop(name, None)
+            if required := out.pop("required", None):
+                required = [name for name in required if name not in hidden | unloaded]
+                if required:
+                    out["required"] = required
+        return out
+
     def handle_invalid_for_json_schema(self, schema: Any, error_info: str) -> JsonSchemaValue:
         return _redacted_schema(schema.get("cls")) or {}
 
@@ -101,17 +116,24 @@ def _is_required(owner: Any, name: str) -> bool:
     return field_infos(owner)[name].is_required()
 
 
-type _Pending = tuple[JsonSchemaMode, TypeAdapter[Any], dict[str, Any]]
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    """A schema that has been handed out and waits for its content."""
+
+    tp: Any
+    mode: JsonSchemaMode
+    adapter: TypeAdapter[Any]
+    schema: dict[str, Any]
 
 
 def _generate(pending: Sequence[_Pending]) -> tuple[list[JsonSchemaValue], dict[str, Any]]:
     """Return one schema per entry, and the components they share."""
     schemas, shared = TypeAdapter.json_schemas(
-        [(index, mode, adapter) for index, (mode, adapter, _) in enumerate(pending)],
+        [(index, entry.mode, entry.adapter) for index, entry in enumerate(pending)],
         ref_template="#/components/schemas/{model}",
         schema_generator=_KaruJsonSchemaGenerator,
     )
-    ordered = [schemas[index, mode] for index, (mode, _, _) in enumerate(pending)]
+    ordered = [schemas[index, entry.mode] for index, entry in enumerate(pending)]
     return ordered, dict(sorted(shared.get("$defs", {}).items()))
 
 
@@ -149,20 +171,40 @@ class SchemaRegistry:
         with contextlib.suppress(TypeError):  # unhashable annotation metadata
             if (known := self._known.setdefault((mode, tp), schema)) is not schema:
                 return known
-        # A type that Pydantic can't describe keeps the empty schema, which allows anything.
-        with contextlib.suppress(Exception):
-            self._pending.append((mode, adapter_for(tp), schema))
+        try:
+            self._pending.append(_Pending(tp, mode, adapter_for(tp), schema))
+        except Exception:
+            schema.update(self._outline(tp, mode))
         return schema
+
+    def _outline(self, tp: Any, mode: JsonSchemaMode) -> dict[str, Any]:
+        """Describe the outer shape of a type that Pydantic can't describe as a whole."""
+        tp = unwrap(tp)
+        origin, args = get_origin(tp), get_args(tp)
+        if origin is list:
+            return {"type": "array", "items": self.schema_for(args[0], mode)}
+        if origin is dict:
+            return {"type": "object", "additionalProperties": self.schema_for(args[1], mode)}
+        if isinstance(tp, type) and issubclass(tp, BaseModel):
+            return {"title": tp.__name__, "type": "object"}
+        return {}  # allows anything
 
     def resolve(self) -> dict[str, dict[str, Any]]:
         """Fill in every schema handed out by ``schema_for`` and return the shared components."""
         try:
             schemas, components = _generate(self._pending)
-        except Exception:  # one type's own schema hook failed, so leave out the types that do
-            self._pending = [entry for entry in self._pending if _can_generate(entry)]
-            schemas, components = _generate(self._pending)
-        for (_, _, schema), generated in zip(self._pending, schemas, strict=True):
-            schema.update(generated)
+        except Exception:  # one type's own schema hook failed
+            described: list[_Pending] = []
+            while self._pending:  # an outline can add the types inside it
+                entry = self._pending.pop(0)
+                if _can_generate(entry):
+                    described.append(entry)
+                else:
+                    entry.schema.update(self._outline(entry.tp, entry.mode))
+            self._pending = described
+            schemas, components = _generate(described)
+        for entry, generated in zip(self._pending, schemas, strict=True):
+            entry.schema.update(generated)
         return components
 
     def query_parameters_for(self, query_spec: Any) -> list[dict[str, Any]]:

@@ -35,11 +35,12 @@ def _plain_decimal(text: str) -> Decimal:
 
 def _is_type_mismatch(exc: BaseException) -> bool:
     """Return True if the database refused a value because of the column's type or range."""
-    driver_error = getattr(exc.__cause__, "orig", exc.__cause__)
-    if isinstance(driver_error, OverflowError):
+    from sqlalchemy.exc import DataError
+
+    driver_error = getattr(exc.__cause__, "orig", None)
+    if isinstance(exc.__cause__, DataError) or isinstance(driver_error, OverflowError):
         return True
-    state = getattr(driver_error, "sqlstate", None) or ""
-    return state.startswith("22") or state in ("42804", "42883")
+    return getattr(driver_error, "sqlstate", None) in ("42804", "42883")
 
 
 # Values that JSON has no type for, as (tag, type, to text, from text). ``datetime`` comes before
@@ -197,14 +198,12 @@ def _rows_after(
     def _build(column: Callable[[str], Any], dialect: Any) -> Any:
         import sqlalchemy as sa
 
-        from karu.db.query_clauses import coerce_dialect_value
+        from karu.db.query_clauses import bind_value
 
         nulls_last = (dialect.name == "sqlite") == (sort_dir == "desc")
 
         def _bind(value: Any) -> Any:
-            # An untyped parameter takes the column's type, which an enum column needs.
-            bound = coerce_dialect_value(value, dialect.name)
-            return sa.literal(bound, sa.types.NullType() if isinstance(bound, str) else None)
+            return bind_value(value, dialect.name)
 
         def _beyond(col: Any, value: Any, *, nullable: bool) -> Any:
             if value is None:

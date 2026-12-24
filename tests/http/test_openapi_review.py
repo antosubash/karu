@@ -6,15 +6,16 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Annotated, Any, ClassVar
 
 import pytest
 from pydantic import MISSING, BaseModel, Field, computed_field
 
-from karu import App, OpenAPIConfig, Options, Routes
+from karu import App, OpenAPIConfig, Options, Routes, model
 from karu.auth import Authenticate, via
 from karu.console import Console
 from karu.openapi import generate_openapi, render_scalar_ui, render_swagger_ui
+from karu.openapi.schema import SchemaRegistry
 from karu.testing import TestClient
 from karu.validation import UploadedFile, validate_request
 from karu.web import Request, Response, json_response
@@ -135,6 +136,66 @@ async def test_bodies_queries_and_responses_match_the_handlers() -> None:
     assert all(re.fullmatch(r"[A-Za-z0-9._-]+", name) for name in schemas)
     assert set(schemas["Person-Input"]["properties"]) == {"firstName"}
     assert set(schemas["Person-Output"]["properties"]) == {"first_name", "full"}
+
+
+class _Client:
+    @property
+    def conn(self) -> Any:
+        raise RuntimeError("not connected yet")
+
+
+client = _Client()
+
+
+async def ping(request: Request) -> Response:
+    await client.conn.ping()
+    return json_response([])
+
+
+async def test_building_the_document_does_not_need_live_objects() -> None:
+    spec = await _document(lambda router: router.post("/ping", ping) and None)
+    assert "/api/ping" in spec["paths"]
+
+
+@model.dataclass(kw_only=True, slots=True)
+class Account(model.Model):
+    __table__ = "accounts"
+    id: Annotated[int | None, model.pk()] = None
+    email: str
+    password: Annotated[str, model.hidden()] = ""
+
+
+async def account(request: Request) -> Account:
+    raise NotImplementedError
+
+
+async def test_hidden_columns_stay_out_of_responses() -> None:
+    spec = await _document(lambda router: router.get("/me", account) and None)
+    schema = spec["components"]["schemas"]["Account"]
+    assert "email" in schema["properties"]
+    assert "password" not in schema["properties"]
+    assert "password" not in schema["required"]
+
+
+class Opaque:
+    pass
+
+
+class Broken(BaseModel):
+    @classmethod
+    def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> Any:
+        raise RuntimeError("no schema")
+
+
+def test_an_undescribable_type_keeps_its_outer_shape() -> None:
+    registry = SchemaRegistry()
+    schemas = [registry.schema_for(tp) for tp in (dict[str, Opaque], list[Broken], Note)]
+    registry.resolve()
+    assert schemas == [
+        {"type": "object", "additionalProperties": {}},
+        {"type": "array", "items": {"title": "Broken", "type": "object"}},
+        {"$ref": "#/components/schemas/Note"},
+    ]
 
 
 async def test_response_schema_has_the_keys_that_are_sent() -> None:

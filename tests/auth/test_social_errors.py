@@ -95,7 +95,12 @@ async def _login(
     async def _callback(request: Request) -> Response:
         user = await provider.user(request)
         return json_response(
-            {"id": user.id, "email": user.email, "email_verified": user.email_verified}
+            {
+                "id": user.id,
+                "email": user.email,
+                "email_verified": user.email_verified,
+                "tenant": user.claims.get("tid"),
+            }
         )
 
     def _web(r: Any) -> None:
@@ -184,7 +189,33 @@ async def test_github_uses_only_a_verified_primary_email(
     emails: httpx2.Response, expected: tuple[str | None, bool | None]
 ) -> None:
     result = await _login(GitHubProvider, emails=emails)
-    assert result.json() == {"id": "p-1", "email": expected[0], "email_verified": expected[1]}
+    assert result.json() == {
+        "id": "p-1",
+        "email": expected[0],
+        "email_verified": expected[1],
+        "tenant": None,
+    }
+
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_github_public_email_is_checked_against_the_verified_ones(verified: bool) -> None:
+    result = await _login(
+        GitHubProvider,
+        profile={"id": 1, "email": "public@b.test"},
+        emails=httpx2.Response(
+            200,
+            json=[
+                {"email": "a@b.test", "primary": True, "verified": True},
+                {"email": "public@b.test", "primary": False, "verified": verified},
+            ],
+        ),
+    )
+    assert result.json() == {
+        "id": "1",
+        "email": "public@b.test",
+        "email_verified": verified,
+        "tenant": None,
+    }
 
 
 async def test_github_email_page_that_is_not_json() -> None:
@@ -228,12 +259,19 @@ async def test_microsoft_issuer_names_the_tenant_of_the_token() -> None:
     def _login_from(issuer: str) -> Any:
         return _login(
             MicrosoftProvider,
+            profile={"id": "p-1", "mail": "ada@example.com"},
             id_token=lambda nonce: _signed(
                 nonce, tid="t-1", iss=f"https://login.microsoftonline.com/{issuer}/v2.0"
             ),
         )
 
-    assert (await _login_from("t-1")).status_code == 200
+    # An administrator can give an account any address, so the email is never verified.
+    assert (await _login_from("t-1")).json() == {
+        "id": "p-1",
+        "email": "ada@example.com",
+        "email_verified": False,
+        "tenant": "t-1",
+    }
     for issuer in ("t-2", "{tenantid}"):
         result = await _login_from(issuer)
         assert result.status_code == 400

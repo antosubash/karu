@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import secrets
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -62,7 +62,12 @@ class OAuthConfig:
 
 @dataclass(frozen=True, slots=True)
 class SocialUser:
-    """Normalized identity payload returned by an OAuth2 provider."""
+    """Normalized identity payload returned by an OAuth2 provider.
+
+    Link accounts by provider name and ``id``. Use ``email`` for that only when
+    ``email_verified`` is true, or its owner may be someone else. ``claims`` holds the
+    checked id_token, empty when the provider sent none.
+    """
 
     id: str
     email: str | None = None
@@ -73,6 +78,7 @@ class SocialUser:
     refresh_token: str | None = field(default=None, repr=False)
     expires_in: int | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    claims: Mapping[str, Any] = field(default_factory=dict)
 
 
 def validate_oauth_url(url: str, *, allow_http_for_testing: bool = False) -> str:
@@ -268,7 +274,7 @@ class OAuthProvider:
         if not user.id:
             # Apps look accounts up by this id, so an empty one could match the wrong person.
             raise OAuthError("OAuth userinfo response has no user id.")
-        return user
+        return replace(user, claims=claims) if claims is not None else user
 
     async def _fetch_token(
         self, client: AsyncOAuth2Client, code: str, cfg: OAuthConfig, pending: Mapping[str, Any]

@@ -261,5 +261,6 @@ Install `karu[social]` (Authlib). Register providers on `Options(social_provider
 - Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.
 - `OAuthProvider` automatically routes outbound token/userinfo requests through an active `HttpFake` when `transport=None`.
 - `OAuthError` uses HTTP `400` by contract (including state/replay/binding mismatches); catch `OAuthError` and re-raise `karu.web.ForbiddenError` if you want `403`.
+- Link accounts by provider name and `SocialUser.id`, not by email. If you do match by email, require `email_verified`: it is `True` only when the provider confirmed the address. It is always `False` for Microsoft, where an organization's administrator can enter any address. `SocialUser.claims["tid"]` tells you which organization the person comes from.
 - A provider's `id_token` is checked every time: its signature against the provider's published keys, then its issuer, audience, expiry and nonce. `GoogleProvider` and `MicrosoftProvider` need no setup for this.
 - Your own `OAuthProvider` subclass sets `authorize_url`, `token_url` and `userinfo_url`. If the provider returns an `id_token`, also set `jwks_url` and `issuers`, or the login is refused. `RS256` and `ES256` signatures are accepted.

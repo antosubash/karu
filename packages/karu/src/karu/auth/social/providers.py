@@ -42,26 +42,22 @@ class GitHubProvider(OAuthProvider):
 
     async def _fetch_userinfo(self, client: AsyncOAuth2Client) -> dict[str, Any]:
         profile = await super()._fetch_userinfo(client)
+        resp = await client.get(self.emails_url, headers={"Accept": "application/json"})
+        if resp.status_code != 200:
+            return profile
+        items = decode_provider_json(resp, "email")
+        if not isinstance(items, list):
+            return profile
+        verified = [
+            item
+            for item in items
+            if isinstance(item, Mapping)
+            and item.get("verified") is True
+            and isinstance(item.get("email"), str)
+        ]
         if not profile.get("email"):
-            resp = await client.get(self.emails_url, headers={"Accept": "application/json"})
-            if resp.status_code == 200:
-                items = decode_provider_json(resp, "email")
-                if isinstance(items, list):
-                    primary_verified = next(
-                        (
-                            item
-                            for item in items
-                            if isinstance(item, Mapping)
-                            and item.get("primary")
-                            and item.get("verified") is True
-                        ),
-                        None,
-                    )
-                    if primary_verified and isinstance(primary_verified.get("email"), str):
-                        profile["email"] = primary_verified["email"]
-                        profile["email_verified"] = True
-                    else:
-                        profile["email_verified"] = False
+            profile["email"] = next((i["email"] for i in verified if i.get("primary")), None)
+        profile["email_verified"] = any(i["email"] == profile["email"] for i in verified)
         return profile
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
@@ -78,7 +74,10 @@ class GitHubProvider(OAuthProvider):
 
 
 class MicrosoftProvider(OAuthProvider):
-    """Microsoft Entra ID (common tenant) OAuth2 provider."""
+    """Microsoft Entra ID (common tenant) OAuth2 provider.
+
+    Any organization's accounts can log in. ``SocialUser.claims["tid"]`` names the tenant.
+    """
 
     name = "microsoft"
     authorize_url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
@@ -94,6 +93,7 @@ class MicrosoftProvider(OAuthProvider):
             token_data,
             id=raw.get("id") or raw.get("sub"),
             email=raw.get("mail") or raw.get("userPrincipalName"),
+            email_verified=False,  # A tenant's administrator can enter any address here.
             name=raw.get("displayName"),
         )
 

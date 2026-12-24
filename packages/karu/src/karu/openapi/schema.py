@@ -16,15 +16,16 @@ from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaV
 from pydantic_core import core_schema
 
 from karu._internal.annotations import (
+    adapter_for,
+    annotation_of,
     declared_fields,
     field_infos,
-    field_input_keys,
+    input_keys,
     union_choices,
     unwrap,
 )
 from karu._internal.json import SecretStr, is_secret_type
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
-from karu.validation._typed import adapter_for
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
 
@@ -213,17 +214,17 @@ class SchemaRegistry:
             return []
         params: list[dict[str, Any]] = []
         infos = field_infos(query_spec)
-        for field_name, annotation in declared_fields(query_spec).items():
+        for field_name, info in infos.items():
             # A nested alias path has no query-string form, so the field's own name stands in.
-            keys = (key for key in field_input_keys(query_spec, field_name) if len(key) == 1)
+            keys = (key for key in input_keys(query_spec, field_name, info) if len(key) == 1)
             param: dict[str, Any] = {
                 "name": str(next(keys, (field_name,))[0]),
                 "in": "query",
                 "required": _is_required(query_spec, field_name),
-                "schema": self.schema_for(annotation),
+                "schema": self.schema_for(annotation_of(info)),
             }
-            if description := infos[field_name].description:
-                param["description"] = description
+            if info.description:
+                param["description"] = info.description
             params.append(param)
         if isinstance(query_spec, Mapping):
             for name, spec in query_spec.items():

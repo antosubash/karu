@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import types
-from collections.abc import Hashable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from copy import copy
 from functools import lru_cache
 from typing import (
@@ -22,17 +22,19 @@ from typing import (
     is_typeddict,
 )
 
-from pydantic import MISSING, AliasChoices, AliasGenerator, AliasPath
+from pydantic import MISSING, AliasChoices, AliasGenerator, AliasPath, TypeAdapter
 from pydantic.fields import FieldInfo
 
 __all__ = [
     "InputKeys",
+    "adapter_for",
+    "annotation_of",
     "config_of",
     "config_owner",
     "declared_fields",
     "expand_alias",
     "field_infos",
-    "field_input_keys",
+    "input_keys",
     "iter_types",
     "union_choices",
     "unwrap",
@@ -89,7 +91,11 @@ def iter_types(annotation: Any) -> Iterator[Any]:
     while pending:
         tp = pending.pop()
         # By value, because a recursive alias gives a new object each time it is expanded.
-        key = tp if isinstance(tp, Hashable) else id(tp)
+        try:
+            hash(tp)
+            key = tp
+        except TypeError:  # unhashable annotation metadata
+            key = id(tp)
         if key in seen:
             continue
         seen.add(key)
@@ -152,6 +158,8 @@ def field_infos(tp: Any, outer: Any = None) -> Mapping[str, FieldInfo]:
     ``outer`` is the type around it whose config it takes, as ``config_owner`` returns it.
     """
     if isinstance(origin := get_origin(tp), type):  # a generic one, such as Page[int]
+        if not (dataclasses.is_dataclass(origin) or is_typeddict(origin)):
+            return {}
         given = dict(zip(getattr(origin, "__parameters__", ()), get_args(tp), strict=False))
         infos = {name: copy(info) for name, info in field_infos(origin, outer).items()}
         for info in infos.values():
@@ -170,19 +178,20 @@ def field_infos(tp: Any, outer: Any = None) -> Mapping[str, FieldInfo]:
         return {name: FieldInfo.from_annotation(hint) for name, hint in hints.items()}
 
 
+def annotation_of(info: FieldInfo) -> Any:
+    """Return a field's annotation with the constraints that Pydantic took out of it."""
+    annotation: Any = info.annotation
+    return Annotated[(annotation, *info.metadata)] if info.metadata else annotation
+
+
 def declared_fields(tp: Any) -> dict[str, Any]:
     """Return the field annotations of a Pydantic model, dataclass or TypedDict, else ``{}``."""
-    fields: dict[str, Any] = {}
-    for name, info in field_infos(tp).items():
-        annotation: Any = info.annotation
-        fields[name] = Annotated[(annotation, *info.metadata)] if info.metadata else annotation
-    return fields
+    return {name: annotation_of(info) for name, info in field_infos(tp).items()}
 
 
-def field_input_keys(tp: Any, name: str, outer: Any = None) -> list[InputKeys]:
+def input_keys(tp: Any, name: str, info: FieldInfo, outer: Any = None) -> list[InputKeys]:
     """Return the input locations Pydantic reads a field from, in the order it tries them."""
-    info = field_infos(tp, outer).get(name)
-    alias = getattr(info, "validation_alias", None)
+    alias = info.validation_alias
     if alias is None:
         return [(name,)]
     config = config_of(config_owner(tp, outer))
@@ -193,3 +202,16 @@ def field_input_keys(tp: Any, name: str, outer: Any = None) -> list[InputKeys]:
     if not keys or config.get("validate_by_name") or config.get("populate_by_name"):
         keys.append((name,))
     return keys
+
+
+@lru_cache(maxsize=512)
+def _cached_adapter(tp: Any) -> TypeAdapter[Any]:
+    return TypeAdapter(tp)
+
+
+def adapter_for(tp: Any) -> TypeAdapter[Any]:
+    """Return the type's adapter, which takes Pydantic long to build for some types."""
+    try:
+        return _cached_adapter(tp)
+    except TypeError:  # unhashable annotation metadata
+        return TypeAdapter(tp)

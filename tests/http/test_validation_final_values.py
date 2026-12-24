@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -481,3 +482,75 @@ async def test_aliased_secrets_and_their_confirmations_stay_out_of_old_input() -
     with pytest.raises(ValidationError) as caught:
         await validate(_CamelOrder, data)
     assert caught.value.old_input == {"lines": [{"productId": "x"}]}
+
+
+async def test_only_the_value_that_should_be_a_list_is_wrapped() -> None:
+    def _loads(value: Any) -> Any:
+        return json.loads(value)
+
+    class _Tagged(BaseModel):
+        tags: list[str]
+
+    class _Form(BaseModel):
+        items: Annotated[list[_Tagged], BeforeValidator(_loads)]
+        names: Annotated[list[str], BeforeValidator(lambda value: value.strip())] = []
+
+    async def handler(request: Request) -> Response:
+        return json_response((await request.validate(_Form)).model_dump())
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    async with TestClient(Options(routes=routes)) as client:
+        for data in ({"items": '[{"tags":"x"}]'}, {"items": "[]", "names": "x"}):
+            (await client.request("POST", "/api/x", data=data)).assert_status(422)
+
+
+async def test_an_empty_json_body_is_no_input() -> None:
+    async def handler(request: Request) -> Response:
+        return json_response((await request.validate(_Line)).kind)
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    headers = {"content-type": "application/json", "accept": "application/json"}
+    async with TestClient(Options(routes=routes)) as client:
+        for path, kind in (("/api/x", ""), ("/api/x?kind=a", "a")):
+            res = await client.request("POST", path, content=b"", headers=headers)
+            assert res.json() == kind
+
+
+async def test_unhashable_annotation_metadata_is_fine() -> None:
+    class _Marked(BaseModel):
+        t: Annotated[str, {"any": "thing"}]
+        n: list[Annotated[int, ["x"]]]
+
+    assert await _errors(_Marked, {"t": "x", "n": ["x"]}) == ["n.0"]
+
+
+async def test_a_rule_gets_a_default_model_as_a_mapping() -> None:
+    seen: list[Any] = []
+
+    class _Parent(BaseModel):
+        line: _Line = _Line(kind="a")
+
+    rule = field("line", lambda value: seen.append(value["kind"]))
+    await validate(_Parent, {}, rule)
+    await validate(_Parent, {"line": {"kind": "b"}}, rule)
+    assert seen == ["a", "b"]
+
+
+async def test_rules_skip_a_failed_field_whichever_name_the_error_has() -> None:
+    class _ByName(BaseModel):
+        model_config = ConfigDict(loc_by_alias=False)
+        age: int = Field(alias="ageAlias")
+
+    assert await _errors(_ByName, {"ageAlias": "x"}, field("age", In([1]))) == ["age"]
+
+
+async def test_text_that_is_a_json_string_is_decoded_once() -> None:
+    async def handler(request: Request) -> Response:
+        rule = field("a", lambda _value: "never")
+        return json_response(await request.validate(dict[str, int], rule))
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    async with TestClient(Options(routes=routes)) as client:
+        res = await client.post_json("/api/x?q=1", '{"a": 1}')
+        res.assert_status(422)
+        assert list(res.json()["errors"]) == ["__root__"]

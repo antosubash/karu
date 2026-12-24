@@ -42,6 +42,8 @@ def _bind_value(value: Any, ctx: ValidationContext, dialect: str) -> Any:
     final = ctx.final(value)
     if dialect == "postgresql" and isinstance(final, (UUID, date, time)):
         return str(final)  # a string fits a text column too
+    if dialect == "sqlite" and isinstance(final, timedelta):
+        return value  # SQLite has no form for one
     return final if final is None or isinstance(final, _SCALARS) else value
 
 

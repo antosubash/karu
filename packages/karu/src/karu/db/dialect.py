@@ -5,11 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
@@ -70,30 +67,9 @@ def normalize_db_url(raw_url: str) -> tuple[str, str]:
 
 
 def _infer_pg_array_type(vals: Sequence[Any]) -> sa.types.TypeEngine[Any]:
-    sample = next((v for v in vals if v is not None), None)
-    if sample is None:
-        return sa.Text()
-    if isinstance(sample, bool):
-        return sa.Boolean()
-    if isinstance(sample, int):
-        return sa.BigInteger()
-    if isinstance(sample, float):
-        return sa.Float()
-    if isinstance(sample, Decimal):
-        return sa.Numeric()
-    if isinstance(sample, UUID):
-        return postgresql.UUID(as_uuid=True)
-    if isinstance(sample, datetime):
-        return sa.DateTime(timezone=sample.tzinfo is not None)
-    if isinstance(sample, date):
-        return sa.Date()
-    if isinstance(sample, time):
-        return sa.Time(timezone=sample.tzinfo is not None)
-    if isinstance(sample, timedelta):
-        return sa.Interval()
-    if isinstance(sample, bytes):
-        return sa.LargeBinary()
-    return sa.Text()
+    sample = vals[0]
+    # A later integer may need more room than the first.
+    return sa.BigInteger() if type(sample) is int else sa.literal(sample).type
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +181,9 @@ class PostgresDialect(Dialect):
             return sa.false()
         if not non_null:
             return sa.false()
+        if len({type(value) for value in non_null}) > 1:  # an array has one type
+            pred = col_expr.in_([sa.literal(value) for value in non_null])
+            return sa.not_(pred) if negate else pred
         if isinstance(non_null[0], str):  # PostgreSQL then uses the column's type
             array_type: sa.types.TypeEngine[Any] = sa.types.NullType()
         else:

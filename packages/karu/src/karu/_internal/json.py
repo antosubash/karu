@@ -44,8 +44,6 @@ def is_secret_type(tp: Any) -> bool:
 
 
 def _is_secret_refusal(obj: Any) -> bool:
-    if isinstance(obj, SecretStr):
-        return True
     return bool(getattr(type(obj), "__karu_refuse_json__", False))
 
 

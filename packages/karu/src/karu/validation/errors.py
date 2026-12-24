@@ -9,9 +9,10 @@ from pydantic import Secret, SecretBytes
 from pydantic import SecretStr as PydanticSecretStr
 
 from karu._internal.annotations import (
+    annotation_of,
     config_owner,
-    declared_fields,
-    field_input_keys,
+    field_infos,
+    input_keys,
     iter_types,
 )
 from karu._internal.errors import ValidationError as _BaseValidationError
@@ -80,11 +81,12 @@ def _collect_model_secrets(
     seen.add((tp, outer))
     outer = config_owner(tp, outer)
     excluded |= _excluded_names(getattr(tp, "dont_flash", None) or ())
-    parts = {name: list(iter_types(hint)) for name, hint in declared_fields(tp).items()}
+    infos = field_infos(tp, outer)
+    parts = {name: list(iter_types(annotation_of(info))) for name, info in infos.items()}
     excluded |= _excluded_names(name for name in parts if any(map(_is_secret, parts[name])))
     for name in parts:
         if name.lower() in excluded:
-            for keys in field_input_keys(tp, name, outer):
+            for keys in input_keys(tp, name, infos[name], outer):
                 excluded.add(next(k for k in reversed(keys) if isinstance(k, str)).lower())
     for part in {part for found in parts.values() for part in found if isinstance(part, type)}:
         if (part, outer) not in seen:

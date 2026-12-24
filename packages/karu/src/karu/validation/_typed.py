@@ -13,11 +13,12 @@ from pydantic_core import to_json
 
 from karu._internal.annotations import (
     InputKeys,
+    annotation_of,
     config_of,
     config_owner,
     declared_fields,
     field_infos,
-    field_input_keys,
+    input_keys,
     union_choices,
     unwrap,
 )
@@ -25,7 +26,6 @@ from karu._internal.annotations import (
 __all__ = [
     "UNRESOLVED",
     "FieldTarget",
-    "adapter_for",
     "locate",
     "locate_one",
     "parse_as",
@@ -35,19 +35,6 @@ __all__ = [
 
 UNRESOLVED: Any = object()
 _EVERY: Any = object()  # what ``*`` in a pattern becomes
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _Item:
-    annotation: Any
-    value: Any
-    depth: int
-    """How many of the field's names lead to the item."""
-    outer: Any
-    """The type whose Pydantic config the item takes, if it has none itself."""
-
-    def parsed(self) -> Any:
-        return parse_as(self.annotation, self.value, self.outer)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -62,7 +49,7 @@ class FieldTarget:
     """The declared type, or ``UNRESOLVED``."""
     value: Any
     """The submitted value, or ``UNRESOLVED`` when the client left it out."""
-    item: _Item | None = None
+    item: FieldTarget | None = None
     """The innermost list or mapping item that holds the field, when there is one."""
     outer: Any = None
     """The type whose Pydantic config the field takes."""
@@ -80,10 +67,10 @@ class FieldTarget:
         if self.item is None:
             out = read_validated(validated, self.names)
         else:
-            key = self.names[: self.item.depth]
+            key = self.item.names
             if key not in parsed_items:
-                parsed_items[key] = self.item.parsed()
-            out = read_validated(parsed_items[key], self.names[self.item.depth :])
+                parsed_items[key] = self.item.parse(self.item.value)
+            out = read_validated(parsed_items[key], self.names[len(key) :])
         if out is UNRESOLVED and self.value is not UNRESOLVED:
             return self.parse(self.value)
         return out
@@ -91,11 +78,11 @@ class FieldTarget:
 
 def _find_field(owner: Any, segment: str, outer: Any) -> str | None:
     """Return the name of the field that ``segment`` refers to by name or alias."""
-    fields = declared_fields(owner)
-    if segment in fields:
+    infos = field_infos(owner, outer)
+    if segment in infos:
         return segment
-    names = (name for name in fields if (segment,) in field_input_keys(owner, name, outer))
-    return next(names, None)
+    keys = ((name, input_keys(owner, name, info, outer)) for name, info in infos.items())
+    return next((name for name, choices in keys if (segment,) in choices), None)
 
 
 def _item_type(tp: Any, segment: str) -> Any:
@@ -146,6 +133,17 @@ def _structure(tp: Any) -> Any:
     return tp
 
 
+def _target(
+    path: InputKeys,
+    names: tuple[str, ...],
+    annotation: Any,
+    value: Any,
+    outer: Any,
+    item: FieldTarget | None = None,
+) -> FieldTarget:
+    return FieldTarget(".".join(map(str, path)), names, annotation, value, item, outer)
+
+
 def locate(
     cls: Any,
     data: Any,
@@ -168,11 +166,11 @@ def locate(
         segments: list[Any],
         path: InputKeys,
         names: tuple[str, ...],
-        item: _Item | None,
+        item: FieldTarget | None,
         outer: Any,
     ) -> Iterator[FieldTarget]:
         if not segments:
-            yield FieldTarget(".".join(map(str, path)), names, tp, node, item, outer)
+            yield _target(path, names, tp, node, outer, item)
             return
         declared, tp = tp, _structure(tp)
         if union_choices(tp) and node is not UNRESOLVED:
@@ -193,10 +191,8 @@ def locate(
             for key, value in items:
                 step = str(key)
                 child_type = _item_type(tp, step)
-                inside = _Item(child_type, value, len(names) + 1, outer)
-                yield from _walk(
-                    value, child_type, rest, (*path, step), (*names, step), inside, outer
-                )
+                inner = _target((*path, step), (*names, step), child_type, value, outer)
+                yield from _walk(value, child_type, rest, (*path, step), inner.names, inner, outer)
             return
         is_index = _is_list(node) and segment.isdecimal()
         if item and node is not UNRESOLVED and not is_index and not isinstance(node, Mapping):
@@ -208,14 +204,15 @@ def locate(
         if name is None:
             name, child, candidates = segment, _item_type(tp, segment), [(segment,)]
         else:
-            child, candidates = declared_fields(tp)[name], field_input_keys(tp, name, outer)
+            info = field_infos(tp, outer)[name]
+            child, candidates = annotation_of(info), input_keys(tp, name, info, outer)
         for keys in candidates:
             if (value := _read(node, keys)) is not UNRESOLVED:
                 break
         else:
             keys, value = candidates[0], UNRESOLVED
         if is_index:
-            item = _Item(child, value, len(names) + 1, outer)
+            item = _target((*path, *keys), (*names, name), child, value, outer)
         yield from _walk(value, child, rest, (*path, *keys), (*names, name), item, outer)
 
     if isinstance(pattern, str):
@@ -251,22 +248,9 @@ def read_validated(validated: Any, names: Sequence[str]) -> Any:
 
 
 @lru_cache(maxsize=512)
-def _cached_adapter(tp: Any) -> TypeAdapter[Any]:
-    return TypeAdapter(tp)
-
-
-@lru_cache(maxsize=512)
 def _list_adapter(tp: Any, outer: Any) -> TypeAdapter[Any]:
     # Pydantic takes no config beside a model, dataclass or TypedDict itself, only around one.
     return TypeAdapter(list[tp], config=config_of(outer))
-
-
-def adapter_for(tp: Any) -> TypeAdapter[Any]:
-    """Return the type's adapter, which takes Pydantic long to build for some types."""
-    try:
-        return _cached_adapter(tp)
-    except TypeError:  # unhashable annotation metadata
-        return TypeAdapter(tp)
 
 
 def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:

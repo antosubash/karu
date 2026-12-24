@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import AsyncGenerator
 from datetime import date, time, timedelta
+from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -143,6 +144,30 @@ async def test_typed_fields_match_columns_of_any_type(db: DB) -> None:
     await validate(_Refs, data, *rules, db=db)
     assert await db.table("refs").where("n", "5").exists()
     assert await db.table("refs").where_in("n", ["5", "6"]).exists()
+
+
+async def test_wildcard_rules_accept_mixed_numbers(db: DB) -> None:
+    class _Amounts(BaseModel):
+        amounts: list[int | Decimal]
+
+    await db.exec("CREATE TABLE sums (amount NUMERIC)")
+    await db.table("sums").insert({"amount": 1})
+    data = {"amounts": [1, Decimal("2.5"), 10**12]}
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Amounts, data, field("amounts.*", Exists("sums", "amount")), db=db)
+    assert list(caught.value.errors) == ["amounts.1", "amounts.2"]
+
+
+async def test_durations_are_looked_up_as_sent_on_sqlite(db: DB) -> None:
+    class _Slot(BaseModel):
+        gap: timedelta
+
+    kind = "INTERVAL" if db.dialect.name == "postgresql" else "TEXT"
+    await db.exec(f"CREATE TABLE slots (gap {kind})")
+    stored = timedelta(hours=1) if db.dialect.name == "postgresql" else "PT1H"
+    await db.table("slots").insert({"gap": stored})
+    with pytest.raises(ValidationError):
+        await validate(_Slot, {"gap": "PT1H"}, field("gap", Unique("slots")), db=db)
 
 
 async def test_a_value_that_becomes_none_is_not_looked_up(db: DB) -> None:

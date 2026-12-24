@@ -56,7 +56,8 @@ class Password:
     def __init__(self, rule: PasswordRule) -> None:
         self._rule = rule
 
-    def check(self, value: Any, _ctx: ValidationContext) -> list[str]:
+    def check(self, value: Any, ctx: ValidationContext) -> list[str]:
+        value = ctx.final(None) if value is None else value  # the model may have filled it in
         if value is None:
             return []
         if not isinstance(value, str):
@@ -101,6 +102,7 @@ class Contains:
         self._needles = needles
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
+        value = ctx.final(None) if value is None else value  # the model may have filled it in
         if value is None:
             return None
         if not isinstance(value, str) or any(n not in value for n in self._needles):

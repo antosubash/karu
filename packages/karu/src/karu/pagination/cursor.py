@@ -284,7 +284,7 @@ async def cursor_paginate_query[T](
         q = q.where_expr(_rows_after(columns, parsed.values, sort_dir, last_is_unique=unique))
     try:
         rows = await q.limit(per_page + 1).get()
-    except DBError as exc:
+    except (DBError, OverflowError) as exc:
         if parsed is not None and _is_type_mismatch(exc):
             raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
         raise

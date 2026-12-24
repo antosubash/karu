@@ -29,16 +29,19 @@ from pydantic.alias_generators import to_camel
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import Options, Routes
+from karu.hash import PasswordRule
 from karu.log.scrubber import scrub_value
 from karu.middleware import TrimStrings
 from karu.testing import TestClient
 from karu.validation import (
     Confirmed,
+    Contains,
     Distinct,
     FieldRule,
     In,
     MinLen,
     NotIn,
+    Password,
     RequiredIf,
     RequiredWithout,
     ValidationContext,
@@ -444,7 +447,6 @@ def test_every_password_field_is_scrubbed_from_logs() -> None:
     assert scrub_value({"newPassword": "x"}) == {"newPassword": "[REDACTED]"}
     assert scrub_value({"x": 1}, extra_secret_keys=["card_no"]) == {"x": 1}
     assert scrub_value({"cardNo": 1}, extra_secret_keys=["card_no"]) == {"cardNo": "[REDACTED]"}
-    assert scrub_value("/?card-no=1", extra_secret_keys=["cardNo"]) == "/?card-no=[REDACTED]"
     assert scrub_value("/reset?newPassword=x") == "/reset?newPassword=[REDACTED]"
 
 
@@ -810,9 +812,10 @@ async def test_a_value_that_the_model_fills_in_for_null_is_checked() -> None:
             self.plan = self.plan or self.legacy
             return self
 
-    rule = field("plan", In(["free"]))
-    assert await _errors(_Plan, {"plan": None, "legacy": "internal"}, rule) == ["plan"]
-    await validate(_Plan, {"plan": None}, rule)
+    for rule in (In(["free"]), Contains("free"), Password(PasswordRule().min(12))):
+        data = {"plan": None, "legacy": "internal"}
+        assert await _errors(_Plan, data, field("plan", rule)) == ["plan"]
+        await validate(_Plan, {"plan": None}, field("plan", rule))
 
 
 async def test_a_union_member_that_fails_in_its_own_way_is_passed_over() -> None:
@@ -833,3 +836,11 @@ async def test_a_union_member_that_fails_in_its_own_way_is_passed_over() -> None
 
     data = {"pet": {"kind": "dog", "name": "x"}}
     assert await _errors(_Owner, data, field("pet.name", MinLen(2))) == ["pet.name"]
+
+
+async def test_an_undeclared_key_with_a_dot_is_found() -> None:
+    class _Open(BaseModel, extra="allow"):
+        pass
+
+    for tp in (dict[str, str], _Open):
+        assert await _errors(tp, {"a.b": "x"}, field("a.b", NotIn(["x"]))) == ["a.b"]

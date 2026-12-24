@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import site
 import sys
+import sysconfig
 import traceback
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +15,7 @@ from karu._internal.errors import StartupError
 from karu.app import App
 from karu.config.env import find_root
 from karu.console.runner import Console
+from karu.log.scrubber import scrub_value
 from karu.log.stdlib import forward_stdlib_logs
 from karu.options import Options
 
@@ -27,10 +30,25 @@ def _entry_root() -> Path | None:
     if not main_file:
         return None
     script = Path(main_file).resolve()
-    for prefix in {sys.prefix, sys.base_prefix, sys.exec_prefix}:
-        if script.is_relative_to(Path(prefix).resolve()):
-            return None
+    if any(script.is_relative_to(Path(d).resolve()) for d in _python_dirs()):
+        return None
     return find_root(script.parent)
+
+
+def _python_dirs() -> set[str]:
+    """Where Python and installed tools live.
+
+    The whole ``sys.prefix`` counts only in a virtual environment: for a system Python it is
+    ``/usr``, and a container's app is often in ``/usr/src/app``.
+    """
+    dirs = {str(Path(sys.executable).parent), *site.getsitepackages()}
+    for scheme in (sysconfig.get_default_scheme(), sysconfig.get_preferred_scheme("user")):
+        dirs.update(
+            sysconfig.get_path(name, scheme) for name in ("scripts", "purelib", "platlib", "stdlib")
+        )
+    if sys.prefix != sys.base_prefix:
+        dirs.add(sys.prefix)
+    return dirs
 
 
 def run(options: Options, argv: Sequence[str] | None = None) -> int:
@@ -54,16 +72,15 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
             options = dataclasses.replace(options, base_path=root)
     try:
         app = App(options)
-    except StartupError as exc:
+        undo_log_forwarding = forward_stdlib_logs(app)
+        try:
+            return Console(app=app, commands=app.commands).run(args)
+        finally:
+            undo_log_forwarding()
+    except StartupError as exc:  # from the App itself, or from its on_startup hooks
         if show_trace:
-            traceback.print_exc()
+            text = traceback.format_exc()
         else:
-            print(str(exc), file=sys.stderr)
-            print("(re-run with --traceback or KARU_TRACEBACK=1 for a traceback)", file=sys.stderr)
+            text = f"{exc}\n(re-run with --traceback or KARU_TRACEBACK=1 for a traceback)"
+        print(scrub_value(text, extra_secret_keys=options.log_secret_keys), file=sys.stderr)
         return 1
-    console = Console(app=app, commands=app.commands)
-    undo_log_forwarding = forward_stdlib_logs(app)
-    try:
-        return console.run(args)
-    finally:
-        undo_log_forwarding()

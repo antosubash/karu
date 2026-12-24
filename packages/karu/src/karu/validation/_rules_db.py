@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Awaitable, Hashable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -71,6 +71,22 @@ def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tu
     return _validate_identifier(ignore_column), ignore
 
 
+async def _lookup[T](db: Any, answer: Awaitable[T]) -> T | None:
+    """Return the answer, or None if a value can't be compared with the column."""
+    from karu.db.errors import DBError, is_unusable_value
+
+    # PostgreSQL gives up on a whole transaction after an error, unless there is a savepoint.
+    in_postgres_tx = db.dialect.name == "postgresql" and db.in_transaction()
+    savepoint = db.transaction() if in_postgres_tx else contextlib.nullcontext()
+    try:
+        async with savepoint:
+            return await answer
+    except (DBError, OverflowError) as exc:
+        if not is_unusable_value(exc):
+            raise
+        return None
+
+
 class _RowRule:
     """Shared lookup for rules that ask whether a row holds the field's value."""
 
@@ -103,15 +119,9 @@ class _RowRule:
         if bound is None:
             return None
         query, col = self._query(ctx)
-        from karu.db.errors import DBError, is_unusable_value
-
-        try:
-            found = await query.where(col, bound).exists()
-        except DBError as exc:
-            if not is_unusable_value(exc):
-                raise
-            found = False
-        return self._outcome(found, ctx)
+        db = _resolve_db(ctx)
+        found = await _lookup(db, query.where(col, bound).exists())
+        return self._outcome(bool(found), ctx)
 
     async def check_many(
         self, values: Sequence[Any], contexts: Sequence[ValidationContext]
@@ -125,14 +135,10 @@ class _RowRule:
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
         wanted = list(dict.fromkeys(bind for bind in bound if bind is not None))
-        from karu.db.errors import DBError, is_unusable_value
-
-        try:
-            found = dict(zip(wanted, await query.exists_each(col, wanted), strict=True))
-        except DBError as exc:
-            if not is_unusable_value(exc):
-                raise
-            return [await self.check(value, ctx) for value, ctx in pairs]  # to find which it is
+        answers = await _lookup(_resolve_db(contexts[0]), query.exists_each(col, wanted))
+        if answers is None:  # so ask for each value, to find out which it is
+            return [await self.check(value, ctx) for value, ctx in pairs]
+        found = dict(zip(wanted, answers, strict=True))
         return [
             None if bind is None else self._outcome(found[bind], ctx)
             for bind, ctx in zip(bound, contexts, strict=True)

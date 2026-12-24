@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from starlette.datastructures import MutableHeaders
 
-from karu._internal.hostpattern import is_valid_host, parse_port
+from karu._internal.hostpattern import is_valid_host, parse_digits, parse_port
 
 type IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -43,7 +43,7 @@ def _parse_ip(value: str) -> IPAddress | None:
         cleaned = cleaned[1:end]
     elif cleaned.count(":") == 1:
         host, _, port = cleaned.partition(":")
-        if port.isdigit():
+        if parse_digits(port) is not None:
             cleaned = host
     try:
         return ipaddress.ip_address(cleaned)

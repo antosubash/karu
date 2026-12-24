@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
-__all__ = ["DB_URL_SCHEMES", "anchor_sqlite_url", "db_url_problem", "display_db_url"]
+__all__ = ["DB_URL_SCHEMES", "anchor_sqlite_url", "db_url_problem"]
 
 # URL scheme -> (async SQLAlchemy driver scheme, dialect name). Kept here, away from karu.db,
 # so that startup can check a URL without importing SQLAlchemy.
@@ -52,15 +51,3 @@ def db_url_problem(url: str) -> str | None:
             "Karu's postgres extra uses psycopg: use 'postgresql://' or 'postgresql+psycopg://'."
         )
     return f"scheme: {scheme!r}. {advice}"
-
-
-def display_db_url(url: str) -> str:
-    """A database URL safe to print: the password (if any) is replaced with ``***``."""
-    parts = urlsplit(url)
-    if parts.password is None:
-        return url
-    host = parts.hostname or ""
-    if parts.port is not None:
-        host = f"{host}:{parts.port}"
-    netloc = f"{parts.username}:***@{host}" if parts.username else f"***@{host}"
-    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))

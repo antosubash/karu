@@ -246,6 +246,9 @@ def locate(
         if name is None and _EVERY not in rest:  # perhaps an alias that contains dots
             name = _find_field(tp, ".".join(segments), outer)
             rest = rest if name is None else []
+        joined = ".".join(map(str, segments)) if _EVERY not in rest else segment
+        if name is None and isinstance(node, Mapping) and joined in node and segment not in node:
+            segment, rest = joined, []  # an undeclared key that contains dots
         if name is None:
             info, name, child, candidates = None, segment, _item_type(tp, segment), [(segment,)]
         else:

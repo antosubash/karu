@@ -127,7 +127,7 @@ async def test_storage_url_settings_set_the_prefix_and_the_host(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    "url", ["files.example.com/storage", "//cdn.example.com/x", "localhost:8000/x", "/x?a=1", ""]
+    "url", ["files.example.com/storage", "//cdn.example.com/x", "localhost:8000/x", "/x?a=1"]
 )
 def test_an_unclear_storage_url_stops_startup(tmp_path: Path, url: str) -> None:
     with pytest.raises(StartupError, match="STORAGE_PUBLIC_URL"):

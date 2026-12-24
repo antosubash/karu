@@ -125,8 +125,8 @@ async def test_inline_redaction_and_options_log_hooks_without_global_state() -> 
         f"&secret={REDACTED}&new_password={REDACTED}#frag"
     )
     assert (
-        scrub_value("https://example.test/cb?my_token=keep")
-        == "https://example.test/cb?my_token=keep"
+        scrub_value("https://example.test/cb?my_token=t1&token_count=3")
+        == f"https://example.test/cb?my_token={REDACTED}&token_count=3"
     )
     assert scrub_value(
         {"custom-ssn": "111-22-3333", "url": "https://x.test?custom_ssn=111-22-3333"},

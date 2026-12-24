@@ -8,7 +8,7 @@ from pathlib import Path
 
 import click
 
-from karu._internal.json import decode_json, encode_json_str
+from karu._internal.json import decode_json, encode_client_json
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.openapi.config import configured_openapi
@@ -50,7 +50,7 @@ class OpenAPIExportCommand:
         spec = generate_openapi(c.app, config=cfg)
         # Round-trip through Karu's encoder for fail-closed secret refusal and
         # Decimal/datetime/UUID normalization before pretty-printing with indent=2.
-        normalized = decode_json(encode_json_str(spec))
+        normalized = decode_json(encode_client_json(spec))
         rendered = stdlib_json.dumps(normalized, indent=2) + "\n"
 
         out_path: Path | None = c.params["output"]

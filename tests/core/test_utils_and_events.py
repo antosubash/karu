@@ -12,7 +12,7 @@ import pytest
 
 from karu import event, number, numeric
 from karu._internal.errors import ScopeError
-from karu._internal.json import decode_json, encode_json
+from karu._internal.json import decode_json, encode_client_json, encode_json
 from karu._internal.scope import bind_tx, enter_unit, reset_tx
 from karu.event import Dispatcher, ListenerRegistration
 
@@ -248,10 +248,9 @@ def test_json_decimal_exact_string_nonfinite_and_hidden() -> None:
         "float_free": "0.3",
     }
 
-    with pytest.raises(ValueError, match="non-finite"):
-        encode_json({"bad": Decimal("NaN")})
-    with pytest.raises(ValueError, match="non-finite"):
-        encode_json({"bad": Decimal("Infinity")})
+    not_finite = {"a": Decimal("NaN"), "b": Decimal("-Infinity")}
+    assert decode_json(encode_client_json(not_finite)) == {"a": None, "b": None}
+    assert decode_json(encode_json(not_finite))["b"] == float("-inf")
     with pytest.raises(TypeError, match="secret"):
         encode_json({"bad": _SecretDecimal("42.00")})
 

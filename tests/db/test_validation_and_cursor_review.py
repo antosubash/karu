@@ -457,3 +457,17 @@ async def test_text_that_cannot_be_an_id_matches_no_row(db: DB) -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Refs, {"one": "x", "many": ["1", "x"]}, *rules, db=db)
     assert list(caught.value.errors) == ["one", "many.1"]
+    async with db.transaction():
+        with pytest.raises(ValidationError) as caught:
+            await validate(_Refs, {"one": "x", "many": ["1", "x"]}, *rules, db=db)
+        assert list(caught.value.errors) == ["one", "many.1"]
+        assert await db.table("targets").count() == 1
+
+
+async def test_a_number_too_large_for_the_database_matches_no_row(db: DB) -> None:
+    class _Ref(BaseModel):
+        id: int
+
+    await db.exec("CREATE TABLE targets (id BIGINT)")
+    with pytest.raises(ValidationError):
+        await validate(_Ref, {"id": 10**30}, field("id", Exists("targets", "id")), db=db)

@@ -127,10 +127,11 @@ def _message_of(exc: BaseException) -> str:
     return " ".join(parts).lower()
 
 
-def is_unusable_value(exc: DBError) -> bool:
+def is_unusable_value(exc: Exception) -> bool:
     """Return True if a value doesn't fit the column's type or range, so no row can have it."""
-    driver_error = getattr(exc.__cause__, "orig", None)
-    return isinstance(exc.__cause__, DataError) or isinstance(driver_error, OverflowError)
+    # The sqlite3 module raises OverflowError, which SQLAlchemy passes on as it is.
+    causes = (exc, exc.__cause__, getattr(exc.__cause__, "orig", None))
+    return any(isinstance(cause, (DataError, OverflowError)) for cause in causes)
 
 
 def is_connection_lost(exc: BaseException) -> bool:

@@ -22,6 +22,7 @@ from karu.search import (
     MemorySearchEngine,
     PgVectorSearchEngine,
     SearchEngine,
+    SearchError,
     SearchQuery,
     create_pgvector_documents_table,
     create_search_documents_table,
@@ -73,6 +74,10 @@ class _EngineCases:
             ({"$x": "path"}, ["3"]),
             ({"serial": Decimal("1234567890123456789")}, ["1"]),
             ({"price": 1e20}, []),
+            ({"price": 10**400}, []),
+            ({"tags": "new\0"}, []),
+            ({"size": {"w": "\0"}}, []),
+            ({"path": "C:\\u0000"}, ["3"]),
             ({"box": {"a": [1], "b": 2}}, ["3"]),
             ({"id": 2}, ["2"]),
             ({"ratio": None}, ["1", "2", "3"]),
@@ -106,6 +111,7 @@ class _EngineCases:
                 {
                     "id": "3",
                     "price": "9.99",
+                    "path": "C:\\u0000",
                     "active": False,
                     'we"ird.key': "yes",
                     "$x": "path",
@@ -202,6 +208,11 @@ class _EngineCases:
         assert await _ids(engine, query="10.50") == ["2"]
         assert await _ids(engine, query="2026") == []
 
+    async def test_very_long_search_texts(self, engine: SearchEngine) -> None:
+        words = " ".join(f"w{n:x}" for n in range(3_000))
+        await engine.upsert("items", [{"id": "1", "body": words}, {"id": "2", "body": "w1 w2"}])
+        assert await _ids(engine, query=f"{words}\0") == ["1"]
+
     async def test_large_batches_and_long_documents(self, engine: SearchEngine) -> None:
         words = " ".join(f"w{n:x}" for n in range(200_000))
         documents = [{"id": str(n), "n": n} for n in range(7_000)]
@@ -231,7 +242,9 @@ class TestDatabaseEngineOnPostgres(_EngineCases):
             yield engine
 
 
-@pytest.mark.parametrize("value", [Sometimes(), float("nan"), Decimal("Infinity")])
+@pytest.mark.parametrize(
+    "value", [Sometimes(), float("nan"), Decimal("Infinity"), Decimal("1e999999999")]
+)
 def test_a_filter_without_a_json_value_is_refused(value: Any) -> None:
     with pytest.raises(ValueError, match="owner"):
         SearchQuery("items", filters={"owner": value})
@@ -242,6 +255,33 @@ async def test_memory_engine_skips_unusable_embeddings() -> None:
     embeddings = {"1": [float("nan"), 1.0], "2": [1.0, 0.0], "3": [1.0]}
     await engine.upsert("items", [{"id": k, "embedding": v} for k, v in embeddings.items()])
     assert await _ids(engine, vector=(1.0, 0.0)) == ["2"]
+
+
+class _Array:
+    """Compares and converts like a NumPy array."""
+
+    def __init__(self, *numbers: float) -> None:
+        self.numbers = numbers
+
+    def __eq__(self, other: object) -> Any:
+        raise ValueError("The truth value of an array is ambiguous.")
+
+    __hash__ = None
+
+    def tolist(self) -> list[float]:
+        return list(self.numbers)
+
+
+async def test_memory_engine_reads_arrays_as_lists() -> None:
+    engine = MemorySearchEngine()
+    await engine.upsert("items", [{"id": "1", "embedding": _Array(1.0, 0.0)}])
+    assert await _ids(engine, vector=(1.0, 0.0)) == ["1"]
+
+
+async def test_database_engine_refuses_a_vector(tmp_path: Path) -> None:
+    async with _database_engine(f"sqlite+aiosqlite:///{tmp_path / 'search.db'}") as engine:
+        with pytest.raises(SearchError, match="PgVectorSearchEngine"):
+            await _ids(engine, vector=(1.0, 0.0))
 
 
 async def test_status_reports_a_missing_table(tmp_path: Path) -> None:

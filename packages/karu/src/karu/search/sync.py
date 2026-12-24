@@ -10,9 +10,15 @@ from typing import Any
 
 from karu._internal.scope import after_commit, require_app
 from karu.event.dispatcher import ListenerRegistration
-from karu.search._models import find_record, record_key
+from karu.search._models import find_record, is_in_default_db, record_key
 from karu.search.manager import is_syncing_disabled
-from karu.search.types import Searchable, SearchError, extract_document, resolve_index_name
+from karu.search.types import (
+    Searchable,
+    SearchError,
+    extract_document,
+    resolve_index_name,
+    to_json_document,
+)
 
 __all__ = ["SearchSyncJob", "wire_searchable_models"]
 
@@ -47,13 +53,14 @@ class SearchSyncJob:
         for attempt in range(_MAX_WRITES):
             record = await find_record(app, model_cls, self.record_key)
             document = None if record is None else extract_document(record)
-            if attempt and document == written:
+            current = None if document is None else to_json_document(document)
+            if attempt and current == written:
                 return
             if document is None:
                 await engine.delete(self.index_name, [self.doc_id])
             else:
                 await engine.upsert(self.index_name, [document])
-            written = document
+            written = current
 
 
 def wire_searchable_models(app: Any) -> None:
@@ -79,8 +86,9 @@ def wire_searchable_models(app: Any) -> None:
         index_name = resolve_index_name(record)
         doc_id = str(record.search_key()).strip()
         queue = app.config.search.queue.strip()
-        # Documents are built now, before anything else changes the record.
-        if queue:
+        # Documents are built now, before anything else changes the record. Jobs reread records
+        # from the default database, so those of another one are written without the queue.
+        if queue and is_in_default_db(app, record):
             job = SearchSyncJob(index_name, doc_id, record_key(record))
             write = partial(app.queue.dispatch, job, queue=queue)
         elif deleted:

@@ -6,7 +6,14 @@ from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
-__all__ = ["find_record", "is_model", "model_batches", "private_names", "record_key"]
+__all__ = [
+    "find_record",
+    "is_in_default_db",
+    "is_model",
+    "model_batches",
+    "private_names",
+    "record_key",
+]
 
 
 def _spec(model_cls: type[Any]) -> Any:
@@ -36,6 +43,11 @@ def record_key(record: Any) -> Any:
     """Return a record's primary key as JSON that keeps apart a ``UUID`` and its text."""
     key = getattr(record, _spec(type(record)).pk_field)
     return {"uuid": str(key)} if isinstance(key, UUID) else key
+
+
+def is_in_default_db(app: Any, record: Any) -> bool:
+    """Return whether ``find_record()`` looks in the database that ``record`` came from."""
+    return getattr(record, "_karu_db_id", None) in (None, app.db.identity)
 
 
 async def find_record(app: Any, model_cls: type[Any], key: Any) -> Any:

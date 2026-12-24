@@ -11,6 +11,7 @@ from karu._internal.json import decode_json
 from karu._internal.strings import validate_sql_identifier
 from karu.search.engines_memory import count_facet
 from karu.search.types import (
+    SearchError,
     SearchHit,
     SearchQuery,
     SearchResult,
@@ -153,10 +154,8 @@ class SqlSearchEngine:
         """Keep the documents that contain every word of ``text``."""
         from karu.search import _sql
 
-        if self._db().dialect.name == "postgresql":
-            condition = _sql.text_match(text, self._language)
-            return matches.where_raw(condition.sql, condition.params)
-        return matches.where_full_text("body_text", text)
+        condition = _sql.text_match(self._db().dialect.name, text, self._language)
+        return matches.where_raw(condition.sql, condition.params)
 
     async def _page(
         self, query: SearchQuery, matches: Any, *, score: RawExpr, rank: Callable[[Any], Any]
@@ -234,6 +233,10 @@ class DatabaseSearchEngine(SqlSearchEngine):
         from karu.db.types import raw
         from karu.search import _sql
 
+        if query.vector is not None:
+            raise SearchError(
+                "DatabaseSearchEngine can't search by vector; use PgVectorSearchEngine."
+            )
         matches = self._documents(query.index)
         text = query.query.strip()
         if not text:

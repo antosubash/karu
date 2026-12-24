@@ -12,8 +12,10 @@ from typing import Annotated, Any, cast
 
 import pytest
 
-from karu import App, Options, StartupError, model
+from karu import App, Options, SecretStr, StartupError, model
 from karu.config.env import read_testing_env
+from karu.config.models import DatabaseConfig
+from karu.db import open_db
 from karu.migrate import Migration
 from karu.queue import MemoryDriver, Worker
 from karu.schema import Schema
@@ -203,6 +205,64 @@ def _stale_job(note: _Note) -> Any:
     from karu.search import SearchSyncJob
 
     return SearchSyncJob("notes", note.search_key(), note.id)
+
+
+async def test_queued_sync_indexes_records_of_another_database(tmp_path: Path) -> None:
+    app = _app(tmp_path, env={"QUEUE_DRIVER": "sync", "SEARCH_QUEUE": "search"})
+    other = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'other.db'}")))
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            await _create_notes(Schema(other))
+            note = await model.create(_Note, {"title": "Elsewhere"}, db=other)
+            assert await _titles(app) == {"Elsewhere"}
+            await model.delete(note, db=other)
+            assert await _titles(app) == set()
+    finally:
+        await other.close()
+        await app.close()
+
+
+async def test_suppression_does_not_reach_work_started_inside_the_block(app: App) -> None:
+    async with app.scope():
+        with without_syncing_to_search():
+            await _create("Skipped")
+            app.background(lambda: _create("From the background"))
+            async with app.scope():
+                await _create("From another unit of work")
+    await app.wait_background()
+    assert await _titles(app) == {"From the background", "From another unit of work"}
+
+
+async def test_suppression_outside_any_unit_covers_the_units_inside(tmp_path: Path) -> None:
+    app = _app(tmp_path)
+    try:
+        with without_syncing_to_search():
+            async with app.scope():
+                await app.migrator().run()
+                await _create("Skipped")
+                assert await _titles(app) == set()
+    finally:
+        await app.close()
+
+
+async def test_a_job_compares_documents_with_array_embeddings(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Array:
+        def __eq__(self, other: object) -> Any:
+            raise ValueError("The truth value of an array is ambiguous.")
+
+        __hash__ = None
+
+        def tolist(self) -> list[float]:
+            return [1.0, 0.0]
+
+    monkeypatch.setattr(
+        _Note, "to_searchable_array", lambda self: {"title": self.title, "embedding": _Array()}
+    )
+    await _stale_job(await _create("With an array")).handle()
+    assert await _titles(app) == {"With an array"}
 
 
 async def test_a_record_deleted_while_its_job_runs_is_not_left_behind(

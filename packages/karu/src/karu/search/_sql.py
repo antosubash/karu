@@ -23,6 +23,9 @@ __all__ = [
 ]
 
 
+_NOTHING = raw("1 = 0")
+
+
 def _key(dialect: str, name: str) -> str:
     """Return the bound value that finds a field: its name, or a JSON path on SQLite."""
     return name if dialect == "postgresql" else f"$.{encode_json_str(name)}"
@@ -42,6 +45,8 @@ def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
         # For a plain value, @> is true for the value itself and for a list with it.
         operator = "=" if is_container else "@>"
         params[val] = encode_json_str(value)
+        if "\\u0000" in params[val].replace("\\\\", ""):
+            return _NOTHING  # jsonb has no NUL character, so no document has one either
         return raw(f"coalesce({_field(key)}, 'null') {operator} CAST(:{val} AS jsonb)", params)
     kind = f"json_type(payload_json, :{key})"
     if is_container:
@@ -58,9 +63,13 @@ def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
         return raw(f"({kind} IS NULL OR {has_item} ('null')))", params)
     if isinstance(value, bool):
         return raw(f"{has_item} ('{str(value).lower()}'))", params)
-    # SQLite reads integers beyond 64 bits in JSON as floats.
-    is_huge = isinstance(value, int) and not -(2**63) <= value < 2**63
-    params[val] = float(value) if is_huge else value
+    params[val] = value
+    if isinstance(value, int) and not -(2**63) <= value < 2**63:
+        # SQLite reads integers beyond 64 bits in JSON as floats.
+        try:
+            params[val] = float(value)
+        except OverflowError:
+            return _NOTHING
     types = "'text'" if isinstance(value, str) else "'integer', 'real'"
     return raw(f"{has_item} ({types}) AND item.value = :{val})", params)
 
@@ -112,9 +121,23 @@ def _words_query(language: str, param: str) -> str:
     return f"plainto_tsquery('{language}', :{param})"
 
 
-def text_match(query: str, language: str) -> RawExpr:
-    """Match documents with every word of ``query`` through PostgreSQL's full-text index."""
-    return raw(f"body_words @@ {_words_query(language, 'match_query')}", {"match_query": query})
+def _each_word(query: str) -> tuple[str, dict[str, str]]:
+    """List the words of ``query`` as rows on SQLite, which limits the length of an expression."""
+    words = list(dict.fromkeys(query.split()))
+    return "json_each(:search_words) AS word", {"search_words": encode_json_str(words)}
+
+
+def text_match(dialect: str, query: str, language: str) -> RawExpr:
+    """Match documents that contain every word of ``query``."""
+    if dialect == "postgresql":
+        condition = f"body_words @@ {_words_query(language, 'match_query')}"
+        return raw(condition, {"match_query": query})
+    words, params = _each_word(query)
+    return raw(
+        f"NOT EXISTS (SELECT 1 FROM {words} "  # noqa: S608
+        "WHERE instr(lower(body_text), lower(word.value)) = 0)",
+        params,
+    )
 
 
 def text_score(dialect: str, query: str, language: str) -> RawExpr:
@@ -122,13 +145,9 @@ def text_score(dialect: str, query: str, language: str) -> RawExpr:
     if dialect == "postgresql":
         score = f"ts_rank(body_words, {_words_query(language, 'score_query')}) AS score"
         return raw(score, {"score_query": query})
-    words = {f"score_word_{i}": word for i, word in enumerate(query.split())}
-    matches = " + ".join(
-        f"(length(body_text) - length(replace(lower(body_text), lower(:{word}), ''))) "
-        f"/ length(:{word})"
-        for word in words
-    )
-    return raw(f"{matches} AS score", dict(words))
+    words, params = _each_word(query)
+    found = "length(body_text) - length(replace(lower(body_text), lower(word.value), ''))"
+    return raw(f"(SELECT sum(({found}) / length(word.value)) FROM {words}) AS score", params)  # noqa: S608
 
 
 def vector_score(vector: Sequence[float], metric: str) -> RawExpr:

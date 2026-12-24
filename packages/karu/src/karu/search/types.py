@@ -111,6 +111,8 @@ class SearchQuery:
                     raise ValueError(f"SearchQuery.vector element must be finite, got {v!r}.")
             normalized_vec = coerced
         object.__setattr__(self, "index", cleaned_index)
+        # PostgreSQL text can't hold a NUL character, and it is never part of a word.
+        object.__setattr__(self, "query", self.query.replace("\0", " "))
         object.__setattr__(self, "filters", _json_filters(self.filters))
         object.__setattr__(self, "order_by", tuple(normalized_orders))
         object.__setattr__(self, "vector", normalized_vec)
@@ -180,8 +182,13 @@ def without_private_fields(model_cls: type[Any], document: Mapping[str, Any]) ->
 
 def _comparable(value: Any) -> Any:
     """Give equal values one JSON form, and one that sorts: numbers, UTC times, ordered keys."""
+    if hasattr(value, "tolist"):  # NumPy arrays and numbers
+        value = value.tolist()
     if isinstance(value, Decimal):
-        is_whole = value.is_finite() and value == value.to_integral_value()
+        # The size limit is that of a float: int() would write out all zeros of 1E+999999999.
+        is_whole = (
+            value.is_finite() and value.adjusted() < 308 and value == value.to_integral_value()
+        )
         value = int(value) if is_whole else float(value)
     if isinstance(value, float):
         if not math.isfinite(value):

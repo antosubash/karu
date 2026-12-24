@@ -7,7 +7,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, Self
 
-from karu._internal.scope import require_app
+from karu._internal.scope import UnitScope, current_unit, require_app
 from karu.search.engines import NullSearchEngine
 from karu.search.types import (
     Searchable,
@@ -30,14 +30,17 @@ __all__ = [
     "without_syncing_to_search",
 ]
 
-_syncing_disabled: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "karu_search_syncing_disabled", default=False
+# The units of work that opened a block, or None for a block opened outside of any unit. Jobs and
+# background work started inside a block run in a unit of their own, and sync as usual.
+_syncing_disabled_in: contextvars.ContextVar[tuple[UnitScope | None, ...]] = contextvars.ContextVar(
+    "karu_search_syncing_disabled_in", default=()
 )
 
 
 def is_syncing_disabled() -> bool:
-    """Return True if search indexing is suppressed in the current task."""
-    return _syncing_disabled.get()
+    """Return True if search indexing is suppressed in the current task and unit of work."""
+    units = _syncing_disabled_in.get()
+    return None in units or current_unit() in units
 
 
 class _WithoutSyncingContext:
@@ -46,11 +49,12 @@ class _WithoutSyncingContext:
     __slots__ = ("_token",)
 
     def __enter__(self) -> Self:
-        self._token = _syncing_disabled.set(True)
+        units = (*_syncing_disabled_in.get(), current_unit())
+        self._token = _syncing_disabled_in.set(units)
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        _syncing_disabled.reset(self._token)
+        _syncing_disabled_in.reset(self._token)
 
     async def __aenter__(self) -> Self:
         return self.__enter__()

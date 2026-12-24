@@ -98,6 +98,10 @@ class RedisDriver:
             return
         await self._client().publish(self.channel, encode_json(payload))
 
+    async def end_access(self, user: str, channel: str | None) -> None:
+        order = {"end_access": {"user": user, "channel": channel}, "node": self.node_id}
+        await self._client().publish(self.channel, encode_json(order))
+
     def start_soon(self) -> None:
         """Start the listener from sync code (e.g. a hub connect hook) when a loop runs."""
         if self.presence is not None:
@@ -146,10 +150,16 @@ class RedisDriver:
     async def _deliver(self, raw: Any) -> None:
         try:
             seqs, body = split_sequenced(raw)
-            message = BroadcastMessage.from_payload(decode_json(body))
+            payload = decode_json(body)
+            if "end_access" in payload:
+                if payload["node"] != self.node_id:
+                    ended = payload["end_access"]
+                    self.hub.end_access(ended["user"], ended["channel"])
+                return
+            message = BroadcastMessage.from_payload(payload)
             if len(seqs) == len(message.channels):
                 message = replace(message, seqs=tuple(seqs))
-        except (ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        except (ValueError, TypeError, KeyError, AttributeError, UnicodeDecodeError):
             _logger.warning("dropping malformed broadcast message from redis")
             return
         await deliver_locally(self.hub, message)

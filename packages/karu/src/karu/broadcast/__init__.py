@@ -7,6 +7,7 @@ Events opt in by defining ``broadcast_on()``; dispatching them with ``karu.event
 
 from __future__ import annotations
 
+from karu.broadcast.access import disconnect_user, remove_from_channel
 from karu.broadcast.auth import AUTH_PATH, authorize_channel, routes
 from karu.broadcast.broadcaster import Broadcaster, BroadcastRecorder
 from karu.broadcast.channels import Channel, PresenceChannel, PrivateChannel, channel_name
@@ -42,7 +43,9 @@ __all__ = [
     "authorize_channel",
     "broadcast",
     "channel_name",
+    "disconnect_user",
     "excluded_socket",
+    "remove_from_channel",
     "routes",
     "send",
     "socket_id",

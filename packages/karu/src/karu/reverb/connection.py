@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = [
+    "ACCESS_ENDED_CLOSE",
     "DEFAULT_OUTBOX_SIZE",
     "SLOW_CONSUMER_CLOSE",
     "SOCKET_ID_KEY",
@@ -22,6 +23,7 @@ __all__ = [
 ]
 
 SLOW_CONSUMER_CLOSE = 4008
+ACCESS_ENDED_CLOSE = 4001
 DEFAULT_OUTBOX_SIZE = 1024
 SOCKET_ID_KEY = "karu.broadcast.socket_id"  # where the unit scope keeps the current socket id
 _SOCKET_ID_RE = re.compile(r"[0-9]{1,20}\.[0-9]{1,20}")
@@ -87,6 +89,8 @@ class Connection:
         "presence_events",
         "socket_id",
         "state",
+        "user",
+        "users",
         "ws",
     )
 
@@ -95,12 +99,16 @@ class Connection:
         ws: Any,
         *,
         socket_id: str | None = None,
+        user: str = "",
         outbox_size: int = DEFAULT_OUTBOX_SIZE,
         on_overflow: Callable[[Connection], None] | None = None,
         on_dead: Callable[[Connection], None] | None = None,
     ) -> None:
         self.ws = ws
         self.socket_id = socket_id or generate_socket_id()
+        self.user = user  # key of the user of the handshake, "" for a guest
+        # Everyone it was let in as: a page can log in, or change user, while its socket is open.
+        self.users = {user} if user else set()
         self.channels: dict[str, ChannelMember | None] = {}
         self.closed = False
         self.presence_events = False
@@ -108,7 +116,7 @@ class Connection:
         self._outbox: asyncio.Queue[tuple[str | None, Any]] = asyncio.Queue(
             maxsize=max(1, int(outbox_size))
         )
-        self.closing: asyncio.Task[None] | None = None  # set when the hub closes a slow socket
+        self.closing: asyncio.Task[None] | None = None  # set when the hub closes the socket
         self._progress = asyncio.Event()
         self._writer: asyncio.Task[None] | None = None
         self._held: dict[str, list[Any]] = {}

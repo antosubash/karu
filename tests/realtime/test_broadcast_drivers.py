@@ -264,11 +264,14 @@ async def test_redis_driver_passes_broadcast_contract() -> None:
     async with app:
         hub = ChannelHub()
         driver = RedisDriver(lambda: app.redis.from_(), hub, channel=f"karu_bc_test:{id(hub)}")
+        other = RedisDriver(lambda: app.redis.from_(), ChannelHub(), channel=driver.channel)
         try:
-            await contract_broadcast_driver(driver, hub)
+            await other.start()
+            await contract_broadcast_driver(driver, hub, other_node=other.hub)
             assert driver.listening
         finally:
             await driver.stop()
+            await other.stop()
 
 
 async def test_redis_driver_fans_out_across_nodes() -> None:

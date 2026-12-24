@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from karu.reverb._authorize import ChannelAuthFn, ChannelAuthResult, is_valid_channel_name
+from karu.reverb.access import Access, AccessEndedError
 from karu.reverb.backends import (
     MEMBER_ADDED,
     MEMBER_REMOVED,
@@ -18,6 +19,7 @@ from karu.reverb.backends import (
 )
 from karu.reverb.commands import ReverbStartCommand
 from karu.reverb.connection import (
+    ACCESS_ENDED_CLOSE,
     DEFAULT_OUTBOX_SIZE,
     SLOW_CONSUMER_CLOSE,
     ChannelMember,
@@ -32,6 +34,7 @@ from karu.reverb.resume import RESUME_FAILED, SUBSCRIPTION_SUCCEEDED, subscribe_
 from karu.reverb.signing import ChannelAuthSigner
 
 __all__ = [
+    "ACCESS_ENDED_CLOSE",
     "CONNECTION_ESTABLISHED",
     "DEFAULT_OUTBOX_SIZE",
     "MEMBER_ADDED",
@@ -39,6 +42,8 @@ __all__ = [
     "RESUME_FAILED",
     "SLOW_CONSUMER_CLOSE",
     "SUBSCRIPTION_SUCCEEDED",
+    "Access",
+    "AccessEndedError",
     "ChannelAuthFn",
     "ChannelAuthResult",
     "ChannelAuthSigner",

@@ -78,3 +78,7 @@ class BroadcastDriver(Protocol):
     name: str
 
     async def publish(self, message: BroadcastMessage) -> None: ...
+
+    async def end_access(self, user: str, channel: str | None) -> None:
+        """Call ``hub.end_access(user, channel)`` on the other nodes; this one already did."""
+        ...

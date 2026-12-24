@@ -90,7 +90,7 @@ def _build_driver(app: Any, hub: ChannelHub) -> Any:
 def init_broadcast_state(app: Any, registrar: Any) -> None:
     """Create the App hub and Broadcaster, hook event dispatch, and stop the driver on exit."""
     bcfg = app.config.broadcast
-    hub = ChannelHub(outbox_size=bcfg.outbox_size)
+    hub = ChannelHub(outbox_size=bcfg.outbox_size, clock=lambda: app.clock.now())
     for pattern, fn in getattr(registrar, "channel_items", ()):
         hub.authorize(pattern, fn)
     driver = _build_driver(app, hub)

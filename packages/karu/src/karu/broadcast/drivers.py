@@ -50,6 +50,9 @@ class LocalDriver:
             message = replace(message, seqs=seqs)
         await deliver_locally(self.hub, message)
 
+    async def end_access(self, user: str, channel: str | None) -> None:
+        """Nothing to do: there are no other nodes."""
+
 
 class LogDriver:
     """Logs each broadcast (``broadcast.published``) instead of delivering it."""
@@ -68,6 +71,9 @@ class LogDriver:
             except_socket=message.except_socket,
         )
 
+    async def end_access(self, user: str, channel: str | None) -> None:
+        """Nothing to do: there are no other nodes."""
+
 
 class NullDriver:
     """Discards every broadcast."""
@@ -77,3 +83,6 @@ class NullDriver:
 
     async def publish(self, message: BroadcastMessage) -> None:
         del message
+
+    async def end_access(self, user: str, channel: str | None) -> None:
+        """Nothing to do: there are no other nodes."""

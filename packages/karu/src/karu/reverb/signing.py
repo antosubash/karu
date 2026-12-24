@@ -1,11 +1,12 @@
-"""HMAC-SHA256 channel auth tokens binding a socket id, channel, and presence channel_data."""
+"""Channel auth tokens binding a socket id, channel, presence data and the access they prove."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 from collections.abc import Sequence
 from typing import Any
+
+from karu._internal.signing import sign_message, verify_message
+from karu.reverb.access import Access
 
 __all__ = ["CHANNEL_AUTH_DOMAIN", "ChannelAuthSigner", "signer_for"]
 
@@ -13,9 +14,10 @@ CHANNEL_AUTH_DOMAIN = "broadcast-channel-auth"
 
 
 class ChannelAuthSigner:
-    """Sign/verify ``socket_id:channel[:channel_data]`` with HKDF-derived app subkeys.
+    """Sign and verify that ``access`` may use a channel on one socket, with app subkeys.
 
-    The first key signs; every key verifies (APP_PREVIOUS_KEYS rotation).
+    A token is ``<signature>.<microseconds>.<user key>``. The first key signs; every key verifies
+    (APP_PREVIOUS_KEYS rotation).
     """
 
     __slots__ = ("_keys",)
@@ -26,24 +28,31 @@ class ChannelAuthSigner:
         self._keys = tuple(keys)
 
     @staticmethod
-    def _message(socket_id: str, channel: str, channel_data: str | None) -> bytes:
-        parts = [socket_id, channel] if channel_data is None else [socket_id, channel, channel_data]
+    def _message(claims: str, socket_id: str, channel: str, channel_data: str | None) -> bytes:
+        parts = [claims, socket_id, channel]  # none of them can contain a colon
+        if channel_data is not None:
+            parts.append(channel_data)
         return ":".join(parts).encode()
 
-    def sign(self, socket_id: str, channel: str, channel_data: str | None = None) -> str:
-        msg = self._message(socket_id, channel, channel_data)
-        return hmac.new(self._keys[0], msg, hashlib.sha256).hexdigest()
+    def sign(
+        self, socket_id: str, channel: str, channel_data: str | None = None, *, access: Access
+    ) -> str:
+        claims = f"{round(access.checked_at * 1_000_000)}.{access.user}"
+        message = self._message(claims, socket_id, channel, channel_data)
+        return f"{sign_message(self._keys, message)}.{claims}"
 
     def verify(
         self, token: object, socket_id: str, channel: str, channel_data: str | None = None
-    ) -> bool:
-        if not isinstance(token, str) or not token.isascii():  # compare_digest refuses the rest
-            return False
-        msg = self._message(socket_id, channel, channel_data)
-        return any(
-            hmac.compare_digest(hmac.new(key, msg, hashlib.sha256).hexdigest(), token)
-            for key in self._keys
-        )
+    ) -> Access | None:
+        """Return the access the token was signed for, or None if it wasn't signed for this."""
+        if not isinstance(token, str) or not token.isascii():
+            return None
+        signature, _, claims = token.partition(".")
+        message = self._message(claims, socket_id, channel, channel_data)
+        if not verify_message(self._keys, message, signature):
+            return None
+        checked_at, _, user = claims.partition(".")
+        return Access(user, int(checked_at) / 1_000_000)
 
 
 def signer_for(app: Any) -> ChannelAuthSigner | None:

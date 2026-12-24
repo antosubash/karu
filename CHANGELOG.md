@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Live updates follow the login:** A WebSocket is closed (code `4001`) when its user logs out, gets a new password, or is replaced by another login in the same session, on every server. Clients connect again on their own, and are checked again. New `karu.broadcast.disconnect_user(user)` and `remove_from_channel(channel, user)` do the same when your app blocks a user or removes them from a room: call them there. See "When a user loses access" in the HTTP and routing guide.
+
+### Changed
+
+- **Breaking for custom broadcast code:** a `BroadcastDriver` needs an `end_access(user, channel)` method, a `BroadcastRecorder` a `record_ended_access(user, channel)` method, `ChannelAuthSigner.sign()` takes `access=`, and `verify()` returns the `Access` or `None`. Channel auth tokens have a new format and expire after five minutes, so servers of both versions behind one address refuse each other's tokens: replace them together, or expect live updates to need a page reload.
+
 ## [0.2.1] - 2026-12-24
 
 Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.

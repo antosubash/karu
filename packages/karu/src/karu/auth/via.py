@@ -33,6 +33,7 @@ __all__ = [
     "apply_pending_auth_cookies",
     "check",
     "id",
+    "principal_id",
     "queue_auth_cookie",
     "set_current_user",
     "user",
@@ -78,16 +79,19 @@ def id() -> int | str | None:
     returning None, so per-user keys (rate limits, caches) never collapse into one bucket.
     """
     current = user()
-    if current is None:
-        return None
-    getter = getattr(current, "auth_id", None)
+    return None if current is None else principal_id(current)
+
+
+def principal_id(principal: Any) -> int | str:
+    """Return ``principal.auth_id()``, else its ``id`` attribute."""
+    getter = getattr(principal, "auth_id", None)
     if callable(getter):
         return getter()
-    ident = getattr(current, "id", None)
+    ident = getattr(principal, "id", None)
     if isinstance(ident, int | str) and not isinstance(ident, bool):
         return ident
     raise TypeError(
-        f"auth.id(): the bound user {type(current).__name__} has no auth_id() method or "
+        f"auth.id(): the bound user {type(principal).__name__} has no auth_id() method or "
         "int/str `id` attribute; add `def auth_id(self) -> int | str`."
     )
 

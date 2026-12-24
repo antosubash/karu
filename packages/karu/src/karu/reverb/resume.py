@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from karu.reverb.access import Access
 from karu.reverb.backends import HistoryWindow
 from karu.reverb.connection import ChannelMember, Connection
 from karu.reverb.hub import ChannelHub
@@ -50,16 +51,20 @@ async def subscribe_and_reply(
     *,
     member: ChannelMember | None,
     since_seq: int | None = None,
+    access: Access | None = None,
 ) -> None:
-    """Subscribe ``conn`` to ``channel`` and send the protocol replies (see module doc)."""
+    """Subscribe ``conn`` to ``channel`` and send the protocol replies (see module doc).
+
+    Pass the ``access`` that was checked for it: ``AccessEndedError`` is raised if it has ended.
+    """
     history = hub.history
     window: HistoryWindow | None = None
     conn.hold(channel)
     try:
         if channel.startswith("presence-") and member is not None:
-            payload = _presence_payload(await hub.join(channel, conn, member))
+            payload = _presence_payload(await hub.join(channel, conn, member, access=access))
         else:
-            hub.subscribe(channel, conn, member=member)
+            hub.subscribe(channel, conn, member=member, access=access)
             payload = {}
         if history is not None:
             window = await history.since(channel, since_seq)
@@ -67,6 +72,9 @@ async def subscribe_and_reply(
     except BaseException:
         conn.release(channel)
         raise
+    if channel not in conn.channels:  # removed from it, or disconnected, in the meantime
+        conn.release(channel)
+        return
     hub.send(conn, SUBSCRIPTION_SUCCEEDED, payload, channel=channel)
     if since_seq is not None and (window is None or not window.complete):
         failed: dict[str, Any] = {"since_seq": since_seq}
@@ -79,5 +87,7 @@ async def subscribe_and_reply(
             if not await conn.wait_for_room(stall=REPLAY_STALL_SECONDS):
                 hub.drop_slow(conn)
                 return
+            if channel not in conn.channels:
+                break
             conn.offer({"channel": channel, "event": event, "data": data, "seq": seq})
     conn.release(channel, after_seq=window.last_seq if window is not None else None)

@@ -7,6 +7,7 @@ from typing import Any
 from karu._internal.errors import BadRequestError, ForbiddenError
 from karu._internal.json import encode_client_json
 from karu.reverb import is_valid_channel_name, is_valid_socket_id, member_from_auth
+from karu.reverb.access import current_access
 from karu.reverb.handshake import current_user_id, resolve_session_user
 from karu.reverb.signing import signer_for
 from karu.web.response import json_response
@@ -44,8 +45,11 @@ async def authorize_channel(request: Any) -> Any:
         raise
     if not outcome:
         raise ForbiddenError("This channel subscription is not authorized.")
+    access = current_access()
+    if access is None:
+        raise RuntimeError("Broadcast channel auth requires an active UnitScope.")
     if not channel.startswith("presence-"):
-        return json_response({"auth": signer.sign(socket, channel)})
+        return json_response({"auth": signer.sign(socket, channel, access=access)})
     member = member_from_auth(outcome, current_user_id())
     if member is None:
         raise ForbiddenError("Presence channels need an authenticated member id.")
@@ -53,7 +57,10 @@ async def authorize_channel(request: Any) -> Any:
         {"user_id": member.id, "user_info": dict(member.info)}
     ).decode()
     return json_response(
-        {"auth": signer.sign(socket, channel, channel_data), "channel_data": channel_data}
+        {
+            "auth": signer.sign(socket, channel, channel_data, access=access),
+            "channel_data": channel_data,
+        }
     )
 
 

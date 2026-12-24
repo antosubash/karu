@@ -5,6 +5,15 @@ from __future__ import annotations
 import ipaddress
 import re
 from functools import lru_cache
+from urllib.parse import urlsplit
+
+
+def parse_port(value: str) -> int | None:
+    """Parse a TCP port, or None unless it is 1-5 ASCII digits between 1 and 65535."""
+    if not (value.isascii() and value.isdigit() and len(value) <= 5):
+        return None
+    port = int(value)
+    return port if 1 <= port <= 65535 else None
 
 
 def is_valid_host(value: str) -> bool:
@@ -30,18 +39,29 @@ def is_valid_host(value: str) -> bool:
             return False
         port = ":" + rest
 
-    if port:
-        if not port.startswith(":") or not port[1:].isdigit():
-            return False
-        port_num = int(port[1:])
-        if not (1 <= port_num <= 65535):
-            return False
+    if port and (not port.startswith(":") or parse_port(port[1:]) is None):
+        return False
 
     if host:
         for ch in host:
             if not (ch.isascii() and (ch.isalnum() or ch in "-._")):
                 return False
     return True
+
+
+def parse_origin(url: str) -> tuple[str, str, int] | None:
+    """Return (scheme, host, port) of an http(s) URL with the default port filled in, or None."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    host = (parts.hostname or "").rstrip(".")
+    if parts.scheme not in ("http", "https") or not host or "\\" in parts.netloc:
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    return parts.scheme, host, port or (443 if parts.scheme == "https" else 80)
 
 
 def is_subdomain(host: str, domain: str) -> bool:

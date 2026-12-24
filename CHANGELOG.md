@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
+- Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 - `request.query_int(name, default)` reads a whole number from the query.
+- **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
 
 ### Changed
 
@@ -19,9 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `request.validate()` refuses a body that is neither JSON nor a form with a `415`, instead of ignoring it. Broken JSON is a `400` instead of an error under `__root__`.
 - **Breaking:** a page number below 1 or past the database's largest offset raises `InvalidPageError` (a `400`). Before, the first was a `500` and the second an empty page.
 - A `GET` with a bad query and no page to go back to shows a `422` page, instead of redirecting to a page without the error.
+- **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
+- `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
 
 ### Fixed
 
+- **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
+- `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
 - `Exists(Model)` on a field that is no column of the model says to pass `column=`.
 - A route parameter or `path_int()` past 64 bits is a `404` instead of a `500`.
 - A cursor with no value for the key column is a `400` instead of an empty page.

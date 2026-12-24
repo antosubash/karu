@@ -10,7 +10,7 @@ import warnings
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, cast
 
 import pytest
 from rich.console import Console as RichConsole
@@ -220,7 +220,7 @@ async def test_verify_credentials_raises_for_non_authenticatable() -> None:
         hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
         pw_hash = await hasher.make("secret123")
         await model.create(_NonAuthUser, {"email": "alice@example.com", "password": pw_hash}, db=db)
-        guard = SessionGuard(ModelUsers(_NonAuthUser, db=db), hasher=hasher)
+        guard = SessionGuard(cast(Any, ModelUsers(_NonAuthUser, db=db)), hasher=hasher)
         async with TestClient(Options(env=read_testing_env({}), db=db)) as client:
             assert await guard.validate("missing@example.com", "secret123") is False
             with pytest.raises(TypeError, match="must implement Authenticatable"):

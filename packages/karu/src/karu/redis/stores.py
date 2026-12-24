@@ -25,6 +25,7 @@ from karu.redis._scripts import (
     SWAP_SCRIPT,
     TOUCH_SCRIPT,
 )
+from karu.session.session import user_index_key
 
 __all__ = ["RedisCacheStore", "RedisSessionStore"]
 
@@ -198,16 +199,20 @@ class RedisSessionStore:
         return f"{self._prefix}{session_id}"
 
     def _user_k(self, user_id: str | int) -> str:
-        return f"{self._prefix}user:{user_id}"
+        return f"{self._prefix}user_sessions:{user_id}"
+
+    async def _load(self, session_id: str) -> dict[str, Any] | None:
+        raw = await self._client.get(self._k(session_id))
+        try:
+            payload = decode_json(raw) if raw is not None else None
+        except ValueError:
+            return None
+        return payload if isinstance(payload, dict) else None
 
     async def read(self, session_id: str) -> dict[str, Any] | None:
-        raw = await self._client.get(self._k(session_id))
-        if raw is None:
-            return None
-        payload = decode_json(raw)
-        if not isinstance(payload, dict) or not isinstance(payload.get("d"), dict):
-            return None
-        return dict(payload["d"])
+        payload = await self._load(session_id)
+        data = payload.get("d") if payload is not None else None
+        return data if isinstance(data, dict) else None
 
     async def write(
         self,
@@ -215,40 +220,32 @@ class RedisSessionStore:
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
-    ) -> None:
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> bool:
+        del ip_address, user_agent
         px = _ttl_ms(max(0.001, float(lifetime)))
-        encoded = encode_json({"d": data, "u": user_id})
+        keys = [self._k(session_id)]
         if user_id is not None:
-            await self._client.eval(
-                SESSION_WRITE_SCRIPT,
-                2,
-                self._k(session_id),
-                self._user_k(user_id),
-                encoded,
-                str(px),
-                session_id.encode("utf-8"),
-            )
-        else:
-            await self._client.eval(
-                SESSION_WRITE_SCRIPT,
-                1,
-                self._k(session_id),
-                encoded,
-                str(px),
-            )
+            keys.append(self._user_k(user_id))
+        written = await self._client.eval(
+            SESSION_WRITE_SCRIPT,
+            len(keys),
+            *keys,
+            encode_json({"d": data, "u": user_index_key(user_id)}),
+            str(px),
+            session_id.encode("utf-8"),
+            "XX" if existing else "",
+        )
+        return bool(int(written))
 
     async def destroy(self, session_id: str) -> bool:
-        skey = self._k(session_id)
-        raw = await self._client.get(skey)
-        if raw is not None:
-            try:
-                payload = decode_json(raw)
-            except ValueError:
-                payload = None
-            if isinstance(payload, dict) and payload.get("u") is not None:
-                await self._client.srem(self._user_k(payload["u"]), session_id.encode("utf-8"))
-        return bool(int(await self._client.delete(skey)))
+        payload = await self._load(session_id)
+        if payload is not None and payload.get("u") is not None:
+            await self._client.zrem(self._user_k(payload["u"]), session_id.encode("utf-8"))
+        return bool(int(await self._client.delete(self._k(session_id))))
 
     async def gc(self) -> int:
         return 0
@@ -259,5 +256,6 @@ class RedisSessionStore:
             1,
             self._user_k(user_id),
             self._prefix,
+            str(user_id),
         )
         return int(res)

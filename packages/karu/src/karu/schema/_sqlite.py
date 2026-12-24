@@ -11,16 +11,14 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import BatchOperations, Operations
 
-from karu.db.errors import DialectCapabilityError, ForeignKeyViolationError
+from karu.db.errors import DialectCapabilityError
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import ColumnDef, escape_colons, sql_text
 from karu.schema.ops import (
+    add_constraints,
     alter_kwargs,
-    check_name,
     column_uniques,
     create_indexes,
-    fk_name,
-    foreign_keys,
     idx_name,
     replaced_fk_names,
     sa_column,
@@ -29,9 +27,9 @@ from karu.schema.ops import (
 
 __all__ = [
     "alter_sqlite_sync",
+    "sqlite_foreign_key_violations",
     "sqlite_has_referencing_fks",
     "sqlite_needs_rebuild",
-    "verify_sqlite_foreign_keys",
 ]
 
 #: The name ``fk_name`` gives, for keys that were created without one.
@@ -77,13 +75,9 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
     return False
 
 
-def verify_sqlite_foreign_keys(sync_conn: Any, table: str) -> None:
-    """Run PRAGMA foreign_key_check and raise ForeignKeyViolationError on any violation."""
-    violations = sync_conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
-    if violations:
-        raise ForeignKeyViolationError(
-            f"Foreign key check failed after altering {table!r}: {violations!r}"
-        )
+def sqlite_foreign_key_violations(sync_conn: Any) -> set[tuple[Any, ...]]:
+    """Return (table, rowid, parent, key number) for each row whose parent is missing."""
+    return {tuple(row) for row in sync_conn.exec_driver_sql("PRAGMA foreign_key_check")}
 
 
 def _quote(name: str) -> str:
@@ -201,9 +195,7 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
                 batch.drop_column(name)
     for old, new in bp.renamed_columns:
         # Unlike a rebuild, this also updates checks, indexes, triggers and other tables' keys.
-        sync_conn.exec_driver_sql(
-            f"ALTER TABLE {_quote(bp.table)} RENAME COLUMN {_quote(old)} TO {_quote(new)}"
-        )
+        ops.alter_column(bp.table, old, new_column_name=new)
     for col in bp.columns:
         if _adds_natively(col):
             ops.add_column(bp.table, sa_column(bp.table, col, "sqlite"), inline_references=True)
@@ -228,18 +220,4 @@ def _add_by_rebuild(ops: Operations, conn: Any, bp: Blueprint) -> None:
                 if col.is_change:
                     batch.drop_column(col.name)
                 batch.add_column(sa_column(bp.table, col, "sqlite"))
-        if bp.primary_keys:
-            batch.create_primary_key(bp.primary_name or f"pk_{bp.table}", list(bp.primary_keys))
-        for uq in bp.uniques:
-            batch.create_unique_constraint(idx_name(bp.table, uq), list(uq.columns))
-        for fk in foreign_keys(bp):
-            batch.create_foreign_key(
-                fk_name(bp.table, fk.columns, fk.name),
-                fk.ref_table,
-                list(fk.columns),
-                list(fk.ref_columns),
-                ondelete=fk.on_delete,
-                onupdate=fk.on_update,
-            )
-        for chk in bp.checks:
-            batch.create_check_constraint(check_name(bp.table, chk), sql_text(chk.sql))
+        add_constraints(batch, bp, bp.uniques)

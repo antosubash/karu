@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import importlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -39,12 +40,6 @@ class _HasSpec:
     count: int = 1
     relation: str | None = None
     foreign_key: str | None = None
-
-
-_CLONE_ATTRS = (
-    "_model", "_table", "_definition_fn", "_pk", "_count", "_states",
-    "_sequence", "_seed", "_unique_fields", "_parents", "_children",
-)  # fmt: skip
 
 
 def _infer_fk(target: Any, relation: str | None = None) -> str:
@@ -110,9 +105,9 @@ class Factory[M]:
         )
 
     def _clone(self, **updates: Any) -> Self:
-        clone = object.__new__(type(self))
-        for attr in _CLONE_ATTRS:
-            setattr(clone, attr, updates.get(attr, getattr(self, attr)))
+        clone = copy.copy(self)
+        for attr, value in updates.items():
+            setattr(clone, attr, value)
         return clone
 
     def count(self, n: int) -> Self:

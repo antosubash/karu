@@ -12,12 +12,12 @@ from alembic.operations import Operations
 
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
-from karu.db.errors import DialectCapabilityError
+from karu.db.errors import DialectCapabilityError, ForeignKeyViolationError
 from karu.schema._sqlite import (
     alter_sqlite_sync,
+    sqlite_foreign_key_violations,
     sqlite_has_referencing_fks,
     sqlite_needs_rebuild,
-    verify_sqlite_foreign_keys,
 )
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import IndexDef
@@ -82,9 +82,8 @@ class Schema:
 
         hint, tx = f"ALTER TABLE {bp.table}", self.db.active_tx()
         if tx is None and sqlite_needs_rebuild(bp):
-            async with self.without_foreign_key_constraints():
+            async with self.transaction():
                 await self._run_ddl(alter, hint)
-                await self._run_ddl(lambda sc: verify_sqlite_foreign_keys(sc, bp.table), hint)
             return
         if tx is not None and sqlite_needs_rebuild(bp):
             fk_on = bool((await tx.conn.exec_driver_sql("PRAGMA foreign_keys")).scalar())
@@ -94,8 +93,8 @@ class Schema:
             ):
                 raise DialectCapabilityError(
                     f"Cannot safely rebuild SQLite table {bp.table!r} inside a transaction "
-                    "while foreign keys are enabled and child tables reference it; use "
-                    "no_transaction=True or run alter() outside a transaction."
+                    "while foreign keys are enabled and child tables reference it; open the "
+                    "transaction with schema.transaction() instead of db.transaction()."
                 )
         await self._run_ddl(alter, hint)
 
@@ -143,7 +142,7 @@ class Schema:
     async def drop_if_exists(self, table: str) -> None:
         tbl = validate_identifier(table)
         await self._run_ddl(
-            lambda sc: sc.exec_driver_sql(f'DROP TABLE IF EXISTS "{tbl}"'),
+            lambda sc: Operations(MigrationContext.configure(sc)).drop_table(tbl, if_exists=True),
             f"DROP TABLE IF EXISTS {tbl}",
         )
 
@@ -205,6 +204,25 @@ class Schema:
         return await self._inspect(
             lambda i: [dict(fk) for fk in i.get_foreign_keys(tbl)], f"LIST FKS {tbl}"
         )
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[None]:
+        """Open a transaction in which every schema change is possible, as migrations do.
+
+        SQLite can only rebuild a table that others reference while it doesn't enforce foreign
+        keys, so they are checked before the commit instead.
+        """
+        if self.db.dialect.name != "sqlite" or self.db.in_transaction():
+            async with self.db.transaction():
+                yield
+            return
+        async with self.db.sqlite_transaction_without_foreign_keys() as tx:
+            before = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            yield
+            broken = await tx.conn.run_sync(sqlite_foreign_key_violations) - before
+            if broken:
+                rows = ", ".join(f"{table} row {row} -> {to}" for table, row, to, _ in broken)
+                raise ForeignKeyViolationError(f"Foreign key check failed: {rows}")
 
     @contextlib.asynccontextmanager
     async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:

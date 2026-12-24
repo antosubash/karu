@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import uuid
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import urlparse
 
 import pytest
 
@@ -21,56 +19,24 @@ from karu.testing.contracts import (
     contract_schema_and_migrations,
     contract_transactions_and_savepoints,
 )
-from karu.testing.services import require_postgres
-
-
-def _with_search_path(pg_url: str, schema_name: str) -> str:
-    parsed = urlparse(pg_url)
-    params = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    existing = params.get("options", "").strip()
-    opt = f"-csearch_path={schema_name}"
-    params["options"] = f"{existing} {opt}".strip() if existing else opt
-    return urlunparse(parsed._replace(query=urlencode(params)))
-
-
-@asynccontextmanager
-async def _isolated_pg_schema(pg_url: str) -> AsyncGenerator[str]:
-    schema_name = f"karu_t_{uuid.uuid4().hex[:12]}"
-    admin = open_db(DatabaseConfig(url=SecretStr(pg_url)))
-    try:
-        await admin.exec(f'CREATE SCHEMA "{schema_name}"')
-        yield _with_search_path(pg_url, schema_name)
-    finally:
-        try:
-            await admin.exec(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE')
-        finally:
-            await admin.close()
 
 
 @pytest.fixture(params=["sqlite_memory", "sqlite_wal", "postgres"])
-async def contract_db(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[DB]:
-    backend = request.param
-    if backend == "sqlite_memory":
-        db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
-        try:
-            yield db
-        finally:
-            await db.close()
-    elif backend == "sqlite_wal":
-        db_file = tmp_path / "contract.db"
-        db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{db_file}")))
-        try:
-            yield db
-        finally:
-            await db.close()
-    else:
-        pg_url = require_postgres()
-        async with _isolated_pg_schema(pg_url) as scoped_url:
-            db = open_db(DatabaseConfig(url=SecretStr(scoped_url)))
-            try:
-                yield db
-            finally:
-                await db.close()
+def contract_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    if request.param == "postgres":
+        return request.getfixturevalue("pg_schema_url")
+    if request.param == "sqlite_wal":
+        return f"sqlite:///{tmp_path / 'contract.db'}"
+    return "sqlite:///:memory:"
+
+
+@pytest.fixture
+async def contract_db(contract_url: str) -> AsyncIterator[DB]:
+    db = open_db(DatabaseConfig(url=SecretStr(contract_url)))
+    try:
+        yield db
+    finally:
+        await db.close()
 
 
 async def test_contract_crud_and_query_builder(contract_db: DB) -> None:
@@ -99,11 +65,10 @@ async def test_contract_replicas_and_sticky_sqlite_wal(tmp_path: Path) -> None:
         await db.close()
 
 
-async def test_contract_postgres_concurrent_index_and_password_provider() -> None:
-    pg_url = require_postgres()
-
-    parsed = urlparse(pg_url)
-    password = parsed.password or ""
+async def test_contract_postgres_concurrent_index_and_password_provider(
+    pg_schema_url: str,
+) -> None:
+    password = urlparse(pg_schema_url).password or ""
     pw_calls = 0
 
     async def _provider() -> str:
@@ -111,18 +76,17 @@ async def test_contract_postgres_concurrent_index_and_password_provider() -> Non
         pw_calls += 1
         return password
 
-    async with _isolated_pg_schema(pg_url) as scoped_url:
-        db = open_db(
-            DatabaseConfig(
-                url=SecretStr(scoped_url),
-                read_urls=(SecretStr(scoped_url),),
-                sticky=True,
-            ),
-            password_provider=_provider,
-        )
-        try:
-            await contract_postgres_concurrent_index(db)
-            await contract_replicas_and_sticky(db)
-            assert pw_calls >= 1
-        finally:
-            await db.close()
+    db = open_db(
+        DatabaseConfig(
+            url=SecretStr(pg_schema_url),
+            read_urls=(SecretStr(pg_schema_url),),
+            sticky=True,
+        ),
+        password_provider=_provider,
+    )
+    try:
+        await contract_postgres_concurrent_index(db)
+        await contract_replicas_and_sticky(db)
+        assert pw_calls >= 1
+    finally:
+        await db.close()

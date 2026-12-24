@@ -23,9 +23,9 @@ from karu.schema.columns import (
 
 __all__ = [
     "VERIFY_PG_INDEX_SQL",
+    "add_constraints",
     "alter_kwargs",
     "alter_postgres_sync",
-    "check_name",
     "column_uniques",
     "concurrent_index_name",
     "concurrent_index_sql",
@@ -157,7 +157,7 @@ def create_table_sync(sync_conn: Any, bp: Blueprint, dialect_name: str) -> None:
             )
         )
     for chk in bp.checks:
-        items.append(sa.CheckConstraint(sql_text(chk.sql), name=chk.name))
+        items.append(sa.CheckConstraint(sql_text(chk.sql), name=check_name(bp.table, chk)))
     ops.create_table(bp.table, *items)
     create_indexes(ops, bp, dialect_name)
 
@@ -185,6 +185,30 @@ def check_name(table: str, chk: CheckDef) -> str:
     return chk.name or short_name(f"ck_{table}_{_checksum(chk.sql)}")
 
 
+def add_constraints(ops: Any, bp: Blueprint, uniques: Sequence[IndexDef], *table: str) -> None:
+    """Add constraints to an existing table.
+
+    ``ops`` is Alembic's ``Operations``, which needs the name of the ``table``, or a batch, which
+    knows its own.
+    """
+    if bp.primary_keys:
+        ops.create_primary_key(bp.primary_name or f"pk_{bp.table}", *table, list(bp.primary_keys))
+    for uq in uniques:
+        ops.create_unique_constraint(idx_name(bp.table, uq), *table, list(uq.columns))
+    for fk in foreign_keys(bp):
+        ops.create_foreign_key(
+            fk_name(bp.table, fk.columns, fk.name),
+            *table,
+            fk.ref_table,
+            list(fk.columns),
+            list(fk.ref_columns),
+            ondelete=fk.on_delete,
+            onupdate=fk.on_update,
+        )
+    for chk in bp.checks:
+        ops.create_check_constraint(check_name(bp.table, chk), *table, sql_text(chk.sql))
+
+
 def alter_postgres_sync(sync_conn: Any, bp: Blueprint) -> None:
     """Alter a PostgreSQL table using native Alembic DDL operations."""
     ops = Operations(MigrationContext.configure(sync_conn))
@@ -206,22 +230,7 @@ def alter_postgres_sync(sync_conn: Any, bp: Blueprint) -> None:
             ops.alter_column(bp.table, col.name, **alter_kwargs(None, col, "postgresql"))
         else:
             ops.add_column(bp.table, sa_column(bp.table, col, "postgresql"))
-    if bp.primary_keys:
-        ops.create_primary_key(bp.primary_name or f"pk_{bp.table}", bp.table, list(bp.primary_keys))
-    for uq in (*bp.uniques, *column_uniques(bp)):
-        ops.create_unique_constraint(idx_name(bp.table, uq), bp.table, list(uq.columns))
-    for fk in foreign_keys(bp):
-        ops.create_foreign_key(
-            fk_name(bp.table, fk.columns, fk.name),
-            bp.table,
-            fk.ref_table,
-            list(fk.columns),
-            list(fk.ref_columns),
-            ondelete=fk.on_delete,
-            onupdate=fk.on_update,
-        )
-    for chk in bp.checks:
-        ops.create_check_constraint(check_name(bp.table, chk), bp.table, sql_text(chk.sql))
+    add_constraints(ops, bp, (*bp.uniques, *column_uniques(bp)), bp.table)
     create_indexes(ops, bp, "postgresql")
 
 

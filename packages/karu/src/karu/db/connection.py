@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from karu._internal.protocols import NoOpTracer
-from karu.db._sqlite import SQLITE_BEGIN_OPTION
+from karu.db._sqlite import begin_as_writer
 from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
@@ -84,7 +84,7 @@ class DB:
         """Read declared column types again, after a schema change."""
         self._declared_kinds.clear()
 
-    def use_write_pdo(self) -> None:
+    def use_writer(self) -> None:
         """Pin subsequent reads in the active UnitScope to the primary (writer) engine."""
         mark_sticky(self.identity)
 
@@ -111,11 +111,12 @@ class DB:
             return self.primary_engine, False
         return self.read_engines[next(self._replica_idx) % len(self.read_engines)], True
 
-    def _emit(self, sql: str, params: Any, start: float, **kw: Any) -> None:
+    def _emit(self, sql: Any, params: Any, start: float, **kw: Any) -> None:
         emit_query_event(self._listeners, sql, params, start, self.dialect.name, **kw)
 
-    def _raise_mapped(self, exc: BaseException, *, only_db: bool = False) -> None:
-        if isinstance(exc, DBError) or (only_db and not is_db_exc(exc)):
+    def _raise_mapped(self, exc: BaseException) -> None:
+        """Raise a driver error as a ``DBError``, and anything else as it is."""
+        if isinstance(exc, DBError) or not is_db_exc(exc):
             raise exc
         raise translate_db_error(exc, self.dialect.name) from exc
 
@@ -123,7 +124,7 @@ class DB:
     async def transaction(self) -> AsyncGenerator[TransactionScope]:
         existing = self.active_tx()
         if existing is not None:
-            async with open_savepoint(existing, self._raise_mapped) as tx:
+            async with open_savepoint(existing) as tx:
                 yield tx
             return
         conn = await connect_with_retry(self.primary_engine, self.dialect.name)
@@ -150,66 +151,22 @@ class DB:
     async def _root_transaction(
         self, conn: AsyncConnection, release: Callable[[], Awaitable[None]]
     ) -> AsyncGenerator[TransactionScope]:
-        async with open_root_tx(
-            self,
-            await conn.execution_options(**{SQLITE_BEGIN_OPTION: "BEGIN IMMEDIATE"}),
-            tuple(self._observers),
-            self._raise_mapped,
-            translate_db_error,
-            release=release,
-        ) as tx:
+        async with open_root_tx(self, await begin_as_writer(conn), release) as tx:
             yield tx
-
-    async def _execute_inner[T](
-        self,
-        fn: Callable[[AsyncConnection], Awaitable[T]],
-        *,
-        sql_hint: str,
-        params_hint: Any,
-        is_write: bool,
-        force_writer: bool = False,
-        idempotent: bool = False,
-        retry_safe: bool = False,
-    ) -> T:
-        if is_write and self.sticky:
-            mark_sticky(self.identity)
-        tx = self.active_tx()
-        if tx is not None:
-            return await run_in_tx(
-                tx,
-                fn,
-                sql_hint=sql_hint,
-                params_hint=params_hint,
-                is_write=is_write,
-                emit=self._emit,
-                raise_mapped=self._raise_mapped,
-            )
-        engine, is_replica = self._select_engine(is_write=is_write, force_writer=force_writer)
-        return await execute_standalone(
-            engine,
-            self.dialect.name,
-            fn,
-            is_write=is_write,
-            is_replica=is_replica,
-            idempotent=idempotent,
-            retry_safe=retry_safe,
-            emit=self._emit,
-            sql_hint=sql_hint,
-            params_hint=params_hint,
-            raise_mapped=self._raise_mapped,
-        )
 
     async def _execute[T](
         self,
         fn: Callable[[AsyncConnection], Awaitable[T]],
         *,
-        sql_hint: str,
+        sql_hint: Any,
         params_hint: Any,
         is_write: bool,
         force_writer: bool = False,
-        idempotent: bool = False,
-        retry_safe: bool = False,
+        retry: bool = False,
+        undo_on_error: bool = False,
     ) -> T:
+        if is_write and self.sticky:
+            mark_sticky(self.identity)
         tracer = active_tracer()
         span_cm: Any = (
             contextlib.nullcontext(None)
@@ -218,20 +175,34 @@ class DB:
                 "db.query",
                 {
                     "db.system": self.dialect.name,
-                    "db.operation": extract_sql_operation(sql_hint),
+                    "db.operation": extract_sql_operation(str(sql_hint)),
                 },
             )
         )
         async with span_cm as span:
             try:
-                return await self._execute_inner(
+                tx = self.active_tx()
+                if tx is not None:
+                    return await run_in_tx(
+                        tx,
+                        fn,
+                        sql_hint=sql_hint,
+                        params_hint=params_hint,
+                        is_write=is_write,
+                        undo_on_error=undo_on_error,
+                    )
+                engine, is_replica = self._select_engine(
+                    is_write=is_write, force_writer=force_writer
+                )
+                return await execute_standalone(
+                    self,
+                    engine,
                     fn,
                     sql_hint=sql_hint,
                     params_hint=params_hint,
                     is_write=is_write,
-                    force_writer=force_writer,
-                    idempotent=idempotent,
-                    retry_safe=retry_safe,
+                    is_replica=is_replica,
+                    retry=retry,
                 )
             except BaseException as exc:
                 if span is not None:
@@ -242,30 +213,38 @@ class DB:
         self,
         fn: Callable[[AsyncConnection], Awaitable[T]],
         *,
-        sql_hint: str,
+        sql_hint: Any,
         params_hint: Any = None,
         force_writer: bool = False,
         retry_safe: bool = False,
     ) -> T:
+        """Run ``fn(conn)`` as a read. ``sql_hint`` is SQL or a statement, for query listeners."""
         return await self._execute(
             fn,
             sql_hint=sql_hint,
             params_hint=params_hint,
             is_write=False,
             force_writer=force_writer,
-            retry_safe=retry_safe,
+            retry=retry_safe,
         )
 
     async def _run_write[T](
         self,
         fn: Callable[[AsyncConnection], Awaitable[T]],
         *,
-        sql_hint: str,
+        sql_hint: Any,
         params_hint: Any = None,
         idempotent: bool = False,
+        undo_on_error: bool = False,
     ) -> T:
+        """Run ``fn(conn)`` as a write; pass ``undo_on_error`` if it sends several statements."""
         return await self._execute(
-            fn, sql_hint=sql_hint, params_hint=params_hint, is_write=True, idempotent=idempotent
+            fn,
+            sql_hint=sql_hint,
+            params_hint=params_hint,
+            is_write=True,
+            retry=idempotent,
+            undo_on_error=undo_on_error,
         )
 
     async def select(
@@ -279,7 +258,7 @@ class DB:
         stmt, bound = coerce_sql(sql, params)
         return await self._run_read(
             lambda c: fetch_all(c, stmt, bound),
-            sql_hint=str(stmt),
+            sql_hint=stmt,
             params_hint=bound,
             force_writer=force_writer,
             retry_safe=retry_safe,
@@ -322,7 +301,7 @@ class DB:
         stmt, bound = coerce_sql(sql, params)
         return await self._run_read(
             lambda c: fetch_scalar(c, stmt, bound),
-            sql_hint=str(stmt),
+            sql_hint=stmt,
             params_hint=bound,
             force_writer=force_writer,
             retry_safe=retry_safe,
@@ -338,7 +317,7 @@ class DB:
         stmt, bound = coerce_sql(sql, params)
         return await self._run_write(
             lambda c: exec_stmt(c, stmt, bound),
-            sql_hint=str(stmt),
+            sql_hint=stmt,
             params_hint=bound,
             idempotent=idempotent,
         )

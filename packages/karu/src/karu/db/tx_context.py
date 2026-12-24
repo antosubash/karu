@@ -18,6 +18,7 @@ from karu._internal.scope import (
     current_tx,
     current_unit,
     is_tx_suppressed,
+    merge_cow_attrs,
     reset_tx,
 )
 
@@ -52,13 +53,6 @@ def _map_get[T](entries: tuple[tuple[str, T], ...], key: str) -> T | None:
     return None
 
 
-def _map_set[T](
-    entries: tuple[tuple[str, T], ...], key: str, value: T
-) -> tuple[tuple[str, T], ...]:
-    filtered = tuple((k, v) for k, v in entries if k != key)
-    return (*filtered, (key, value))
-
-
 def get_db_tx(db_identity: str) -> Any | None:
     """Return the active TransactionScope for db_identity, honoring without_transaction()."""
     if current_tx() is not None:
@@ -72,7 +66,7 @@ def get_db_tx(db_identity: str) -> Any | None:
 
 def bind_test_tx(db_identity: str, tx: Any) -> contextvars.Token[tuple[tuple[str, Any], ...]]:
     """Bind a RefreshDatabase transaction preserved across enter_unit() boundaries."""
-    return _test_tx_map.set(_map_set(_test_tx_map.get(), db_identity, tx))
+    return _test_tx_map.set(merge_cow_attrs(_test_tx_map.get(), {db_identity: tx}))
 
 
 def reset_test_tx(token: contextvars.Token[tuple[tuple[str, Any], ...]]) -> None:
@@ -83,7 +77,7 @@ def reset_test_tx(token: contextvars.Token[tuple[tuple[str, Any], ...]]) -> None
 def bind_db_tx(db_identity: str, tx: Any) -> tuple[contextvars.Token[Any], contextvars.Token[Any]]:
     """Bind tx as both the global primary tx (for after_commit) and per-DB active tx."""
     primary_tok = bind_tx(tx)
-    map_tok = _db_tx_map.set(_map_set(_db_tx_map.get(), db_identity, tx))
+    map_tok = _db_tx_map.set(merge_cow_attrs(_db_tx_map.get(), {db_identity: tx}))
     return primary_tok, map_tok
 
 
@@ -149,23 +143,27 @@ async def run_in_tx[T](
     tx: Any,
     fn: Callable[[AsyncConnection], Awaitable[T]],
     *,
-    sql_hint: str,
+    sql_hint: Any,
     params_hint: Any,
     is_write: bool,
-    emit: Callable[..., None],
-    raise_mapped: Callable[..., None],
+    undo_on_error: bool,
 ) -> T:
-    """Execute fn on an active transaction connection with ownership and concurrency guards."""
+    """Execute fn on an active transaction connection with ownership and concurrency guards.
+
+    ``undo_on_error`` puts it in a savepoint, for a caller that catches the error and commits.
+    """
     start, err = time.perf_counter(), None
+    if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
+        undo_on_error = True
     try:
-        async with tx.operation_guard():
-            if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
-                async with tx.conn.begin_nested():
-                    return await fn(tx.conn)
+        async with (
+            tx.operation_guard(),
+            tx.conn.begin_nested() if undo_on_error else contextlib.nullcontext(),
+        ):
             return await fn(tx.conn)
     except BaseException as exc:
         err = str(exc)
-        raise_mapped(exc, only_db=True)
+        tx.db._raise_mapped(exc)
     finally:
-        emit(sql_hint, params_hint, start, is_write=is_write, is_replica=False, error=err)
+        tx.db._emit(sql_hint, params_hint, start, is_write=is_write, is_replica=False, error=err)
     raise AssertionError("unreachable")  # pragma: no cover

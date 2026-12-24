@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import operator
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Any
 
 import sqlalchemy as sa
@@ -20,7 +22,6 @@ from karu.db.registry import TableRegistry
 from karu.db.types import RawExpr, coerce_dialect_value, to_db_value
 
 __all__ = [
-    "ALLOWED_OPS",
     "HavingClause",
     "JoinClause",
     "OrderClause",
@@ -31,30 +32,56 @@ __all__ = [
     "col_ref",
     "escape_like",
     "raw_condition",
+    "raw_text",
     "select_aliases",
     "validate_operator",
 ]
 
 
-def bind_value(val: Any, dialect_name: str) -> Any:
-    """Return ``val`` as a bind for a comparison.
+def bind_value(val: Any) -> Any:
+    """Return ``val`` as a bind without a type, so the column decides how it is read.
 
-    PostgreSQL gets it without a type cast, so the column decides how text is read. SQLAlchemy
-    would otherwise cast strings to VARCHAR, which can't be compared with uuid or integer columns.
+    SQLAlchemy would otherwise cast strings to VARCHAR on PostgreSQL, which can't be compared with
+    uuid or integer columns, and write datetimes in another format on SQLite.
     """
-    val = coerce_dialect_value(to_db_value(val), dialect_name)
-    if val is None or dialect_name != "postgresql":
-        return val
-    return sa.bindparam("karu_p", value=val, unique=True, type_=sa.types.NULLTYPE)
+    if val is None:
+        return None
+    return sa.bindparam("karu_p", to_db_value(val), unique=True, type_=sa.types.NULLTYPE)
 
 
-ALLOWED_OPS: frozenset[str] = frozenset({"=", "!=", "<>", "<", "<=", ">", ">=", "like", "ilike"})
+def raw_text(expr: RawExpr) -> sa.TextClause:
+    """Compile raw SQL, with dates and Decimals untyped as in ``bind_value()``."""
+    return sa.text(expr.sql).bindparams(
+        *(
+            sa.bindparam(
+                key,
+                to_db_value(val),
+                type_=sa.types.NULLTYPE if isinstance(val, (date, time, Decimal)) else None,
+            )
+            for key, val in expr.params.items()
+        )
+    )
+
+
+_OPERATORS: Mapping[str, Callable[[Any, Any], Any]] = MappingProxyType(
+    {
+        "=": operator.eq,
+        "!=": operator.ne,
+        "<>": operator.ne,
+        "<": operator.lt,
+        "<=": operator.le,
+        ">": operator.gt,
+        ">=": operator.ge,
+        "like": lambda left, val: left.like(val, escape="\\"),
+        "ilike": lambda left, val: left.ilike(val, escape="\\"),
+    }
+)
 
 
 def validate_operator(op: str) -> str:
     """Validate a SQL comparison operator against the explicit allowlist."""
     normalized = op.strip().lower()
-    if normalized not in ALLOWED_OPS:
+    if normalized not in _OPERATORS:
         raise InvalidIdentifierError(f"Unsupported SQL comparison operator: {op!r}")
     return normalized
 
@@ -71,7 +98,7 @@ def col_ref(
 ) -> Any:
     """Resolve a column name, 'table.*', '*', or RawExpr to a SQLAlchemy element."""
     if isinstance(name, RawExpr):
-        return sa.text(name.sql).bindparams(**name.params)
+        return raw_text(name)
     if name == "*":
         return sa.literal_column("*")
     if name.endswith(".*"):
@@ -114,38 +141,22 @@ class HavingClause:
 
 def raw_condition(expr: RawExpr) -> ColumnElement[Any]:
     """Compile raw SQL in parentheses, so an OR inside it can't escape the other conditions."""
-    return Grouping(sa.text(expr.sql).bindparams(**expr.params))
+    return Grouping(raw_text(expr))
 
 
-def _compare(left: Any, op: str, val: Any, dialect: Dialect) -> ColumnElement[bool]:
-    return _apply_binary_op(left, op, bind_value(val, dialect.name))
+def _compare(left: Any, op: str, val: Any) -> ColumnElement[bool]:
+    return _apply_binary_op(left, op, bind_value(val))
 
 
 def _compare_raw(expr: RawExpr, op: str, val: Any, dialect: Dialect) -> ColumnElement[bool]:
     if isinstance(val, Decimal) and dialect.name == "sqlite":
         # A column turns the text of a Decimal into a number, but an expression doesn't.
         val = float(val)
-    return _compare(raw_condition(expr), op, val, dialect)
+    return _compare(raw_condition(expr), op, val)
 
 
-def _apply_binary_op(left: ColumnElement[Any], op: str, val: Any) -> ColumnElement[bool]:
-    if op == "=":
-        return left.is_(None) if val is None else (left == val)
-    if op in ("!=", "<>"):
-        return left.is_not(None) if val is None else (left != val)
-    if op == "<":
-        return left < val
-    if op == "<=":
-        return left <= val
-    if op == ">":
-        return left > val
-    if op == ">=":
-        return left >= val
-    if op == "like":
-        return left.like(val, escape="\\")
-    if op == "ilike":
-        return left.ilike(val, escape="\\")
-    raise InvalidIdentifierError(f"Unsupported SQL comparison operator: {op!r}")
+def _apply_binary_op(left: Any, op: str, val: Any) -> ColumnElement[bool]:
+    return _OPERATORS[op](left, val)
 
 
 def _compile_where_clause(
@@ -160,7 +171,7 @@ def _compile_where_clause(
         col, op, val = args
         if isinstance(col, RawExpr):
             return _compare_raw(col, op, val, dialect)
-        return _compare(col_ref(registry, table_name, col), op, val, dialect)
+        return _compare(col_ref(registry, table_name, col), op, val)
     if kind == "in":
         col, vals, negate = args
         ref = col_ref(registry, table_name, col)
@@ -174,8 +185,8 @@ def _compile_where_clause(
     if kind == "between":
         col, low, high = args
         return col_ref(registry, table_name, col).between(
-            bind_value(low, dialect.name),
-            bind_value(high, dialect.name),
+            bind_value(low),
+            bind_value(high),
         )
     if kind == "contains":
         col, needle = args
@@ -283,7 +294,7 @@ def _having_exprs(query: Any) -> list[Any]:
         # PostgreSQL has no aliases in HAVING, so an alias stands for its expression.
         col = aliases.get(h.col, h.col) if isinstance(h.col, str) else h.col
         if not isinstance(col, RawExpr):
-            exprs.append(_compare(col_ref(registry, query.table_name, col), h.op, h.val, dialect))
+            exprs.append(_compare(col_ref(registry, query.table_name, col), h.op, h.val))
         elif not h.op:
             exprs.append(raw_condition(col))
         else:

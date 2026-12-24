@@ -28,7 +28,7 @@ from karu.db.query_clauses import (
     select_aliases,
     validate_operator,
 )
-from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, query_has_raw_expr
+from karu.db.query_reads import exec_aggregate, exec_get, query_has_raw_expr
 from karu.db.query_write import QueryWriteMixin, exec_chunk
 from karu.db.types import RawExpr, Vector, raw
 
@@ -69,10 +69,7 @@ class Query(QueryWriteMixin):
         return replace(self, columns=tuple(cols))
 
     def add_select(self, *cols: str | RawExpr) -> Query:
-        for c in cols:
-            if isinstance(c, str) and c != "*" and not c.endswith(".*"):
-                validate_identifier(c)
-        return replace(self, columns=(*self.columns, *cols))
+        return self.select(*self.columns, *cols)
 
     def distinct(self) -> Query:
         return replace(self, _distinct=True)
@@ -289,7 +286,7 @@ class Query(QueryWriteMixin):
 
     async def exists(self) -> bool:
         one = replace(self, _limit=1, _for_update=self._for_update and not self._needs_subquery)
-        return await exec_exists(self, one._select_over(sa.literal(1)))
+        return await exec_aggregate(self, one._select_over(sa.literal(1))) is not None
 
     async def _aggregate(self, fn: Any, col: str = "*") -> Any:
         rows = replace(

@@ -115,23 +115,23 @@ async def test_connect_os_and_timeout_errors_still_translate_to_db_error() -> No
         async def connect(self) -> Any:
             raise self._exc
 
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite:///:memory:")))
     for exc in (ConnectionRefusedError("refused"), TimeoutError("connect timed out")):
         engine = cast(Any, _FailingEngine(exc))
         with pytest.raises(DBError):
             await connect_with_retry(engine, "postgresql")
         with pytest.raises(DBError):
             await execute_standalone(
+                db,
                 engine,
-                "postgresql",
                 lambda _c: _noop_async(),
-                is_write=False,
-                is_replica=False,
-                idempotent=False,
-                emit=lambda *_a, **_kw: None,
                 sql_hint="SELECT 1",
                 params_hint=None,
-                raise_mapped=lambda e, **_kw: (_ for _ in ()).throw(e),
+                is_write=False,
+                is_replica=False,
+                retry=False,
             )
+    await db.close()
 
 
 async def _noop_async() -> None:

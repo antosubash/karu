@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -307,3 +309,30 @@ async def test_exists_keeps_the_row_lock(db: DB) -> None:
     db.on_query(lambda event: sent.append(event.sql))
     assert await db.table("qs_posts").where("id", 1).lock_for_update().exists()
     assert ("FOR UPDATE" in sent[-1]) is (db.dialect.name == "postgresql")
+
+
+async def test_raw_sql_takes_datetimes_and_decimals(db: DB) -> None:
+    await Schema(db).create("events", lambda t: (t.id(), t.timestamp_tz("at"), t.decimal("price")))
+    at = datetime(2026, 1, 1, 12, tzinfo=timezone(timedelta(hours=2)))
+    await db.table("events").insert({"id": 1, "at": at, "price": Decimal("1.50")})
+    params = {"at": at, "price": Decimal("1.50")}
+    assert await db.scalar("SELECT id FROM events WHERE at = :at", {"at": at}) == 1
+    assert await db.scalar("SELECT id FROM events WHERE price = :p", {"p": Decimal("1.50")}) == 1
+    raw_filter = raw("at = :at AND price = :price", params)
+    assert await db.table("events").where_raw(raw_filter.sql, params).count() == 1
+    assert await db.table("events").where(raw_filter).count() == 1
+
+
+async def test_sqlite_writes_that_read_first_wait_for_each_other(tmp_path: Path) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'w.db'}")))
+    await Schema(db).create("counters", lambda t: (t.id(), t.integer("n")))
+    await db.table("counters").insert({"id": 1, "n": 0})
+
+    async def add_one(conn: Any) -> None:
+        n = (await conn.exec_driver_sql("SELECT n FROM counters")).scalar()
+        await asyncio.sleep(0.01)
+        await conn.exec_driver_sql("UPDATE counters SET n = ?", (n + 1,))
+
+    await asyncio.gather(*(db._run_write(add_one, sql_hint="ADD") for _ in range(4)))
+    assert await db.table("counters").value("n") == 4
+    await db.close()

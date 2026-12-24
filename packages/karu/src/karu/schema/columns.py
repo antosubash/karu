@@ -77,7 +77,6 @@ class ColumnDef:
     scale: int | None = None
     dimensions: int | None = None
     is_nullable: bool = False
-    has_default: bool = False
     default_value: Any = field(default=_MISSING)
     is_unique: bool = False
     unique_name: str | None = None
@@ -85,18 +84,20 @@ class ColumnDef:
     index_name: str | None = None
     is_primary: bool = False
     is_autoincrement: bool = False
-    is_unsigned: bool = False
     is_change: bool = False
     generated_expr: str | None = None
     generated_stored: bool = True
     fk_ref: ForeignKeyDef | None = None
+
+    @property
+    def has_default(self) -> bool:
+        return self.default_value is not _MISSING
 
     def nullable(self, flag: bool = True) -> ColumnDef:
         self.is_nullable = bool(flag)
         return self
 
     def default(self, value: Any) -> ColumnDef:
-        self.has_default = True
         self.default_value = value
         return self
 
@@ -116,10 +117,6 @@ class ColumnDef:
 
     def primary(self) -> ColumnDef:
         self.is_primary = True
-        return self
-
-    def unsigned(self) -> ColumnDef:
-        self.is_unsigned = True
         return self
 
     def change(self) -> ColumnDef:
@@ -233,7 +230,7 @@ class ColumnDef:
         }
         if self.is_autoincrement:
             kwargs["autoincrement"] = True
-        if self.has_default and self.default_value is not _MISSING:
+        if self.has_default:
             kwargs["server_default"] = self.server_default()
         args: list[Any] = [self.name, col_type]
         if self.generated_expr is not None:

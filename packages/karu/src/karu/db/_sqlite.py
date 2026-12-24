@@ -2,29 +2,47 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import event
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+from karu.db.types import to_sqlite_value
 
 __all__ = [
     "MEMORY_POOL_TIMEOUT",
-    "SQLITE_BEGIN_OPTION",
+    "begin_as_writer",
     "configure_sqlite_events",
     "is_sqlite_memory",
 ]
 
 MEMORY_POOL_TIMEOUT = 30.0
 
-#: Connection option with the BEGIN statement to use. ``db.transaction()`` takes the write lock at
-#: the start, because SQLite refuses to turn an outdated read into a write, without waiting.
-SQLITE_BEGIN_OPTION = "karu_sqlite_begin"
+_BEGIN_OPTION = "karu_sqlite_begin"
+
+
+async def begin_as_writer(conn: AsyncConnection) -> AsyncConnection:
+    """Make the next transaction on ``conn`` take SQLite's write lock when it begins.
+
+    SQLite refuses, without waiting, to turn an outdated read into a write. Other databases ignore
+    the option.
+    """
+    return await conn.execution_options(**{_BEGIN_OPTION: "BEGIN IMMEDIATE"})
 
 
 def is_sqlite_memory(url: str) -> bool:
     """Return True if a SQLite URL targets an in-memory database."""
     lowered = url.lower()
     return ":memory:" in lowered or "mode=memory" in lowered
+
+
+def _to_sqlite_params(params: Any) -> Any:
+    if isinstance(params, list):  # one entry per row
+        return [_to_sqlite_params(row) for row in params]
+    if isinstance(params, Mapping):
+        return {key: to_sqlite_value(val) for key, val in params.items()}
+    return tuple(to_sqlite_value(val) for val in params)
 
 
 def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
@@ -47,4 +65,11 @@ def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
         if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
             return
         # Explicit BEGIN enables transactional DDL in SQLite.
-        conn.exec_driver_sql(conn.get_execution_options().get(SQLITE_BEGIN_OPTION, "BEGIN"))
+        conn.exec_driver_sql(conn.get_execution_options().get(_BEGIN_OPTION, "BEGIN"))
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute", retval=True)
+    def _on_execute(
+        _conn: Any, _cursor: Any, statement: str, params: Any, _context: Any, _many: bool
+    ) -> tuple[str, Any]:
+        # The driver has no dates or decimals. Converting them here covers raw SQL too.
+        return statement, _to_sqlite_params(params)

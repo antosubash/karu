@@ -385,3 +385,54 @@ def test_factories_infer_keys_from_plural_tables(name: str) -> None:
     singular = {"movies": "movie", "cookies": "cookie", "caches": "cache"}
     singular |= {"categories": "category", "addresses": "address"}
     assert _infer_fk(Factory.for_table(name, lambda _f: {})) == f"{singular[name]}_id"
+
+
+async def _drop_name(s: Schema) -> None:
+    await s.alter("teams", lambda t: t.drop_column("name"))
+
+
+async def test_migrations_can_rebuild_a_referenced_table(db: DB) -> None:
+    s = Schema(db)
+    await _parent_and_child(s)
+    assert await Migrator(db, [Migration("drop_name", _drop_name)]).run() == ["drop_name"]
+    assert not await s.has_column("teams", "name")
+    assert await db.table("members").count() == 2
+    with pytest.raises(ForeignKeyViolationError):
+        await db.table("members").insert({"id": 3, "team_id": 9})
+
+
+async def test_a_migration_that_breaks_foreign_keys_is_undone(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+
+    async def up(schema: Schema) -> None:
+        await _drop_name(schema)
+        await schema.db.table("teams").delete()
+
+    migrator = Migrator(sqlite_db, [Migration("break", up)])
+    with pytest.raises(ForeignKeyViolationError, match="members row 1 -> teams"):
+        await migrator.run()
+    assert await s.has_column("teams", "name")
+    assert await sqlite_db.table("teams").count() == 1
+    assert not (await migrator.status())[0].ran
+
+
+async def test_old_foreign_key_violations_do_not_block_migrations(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
+    await Migrator(sqlite_db, [Migration("drop_name", _drop_name)]).run()
+    assert await sqlite_db.table("members").count() == 3
+
+
+async def test_factories_keep_attributes_of_a_subclass() -> None:
+    class Tagged(Factory[dict[str, object]]):
+        def __init__(self, tag: str) -> None:
+            super().__init__(table="things")
+            self.tag = tag
+
+        def definition(self, fake: object) -> dict[str, object]:
+            return {"tag": self.tag}
+
+    assert Tagged("z").count(2).make_many() == [{"tag": "z"}, {"tag": "z"}]

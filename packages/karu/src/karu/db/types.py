@@ -12,7 +12,7 @@ from datetime import time as time_of_day
 from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
-from karu._internal.json import Sometimes, _UnsetType, decode_json, encode_json
+from karu._internal.json import Sometimes, _UnsetType, decode_json, encode_json_str
 
 __all__ = [
     "JSON",
@@ -27,6 +27,7 @@ __all__ = [
     "emit_query_event",
     "raw",
     "to_db_value",
+    "to_sqlite_value",
     "values",
 ]
 
@@ -35,11 +36,9 @@ __all__ = [
 class ExecResult:
     """Result returned by write statements (INSERT, UPDATE, DELETE, raw exec).
 
-    ``rowcount`` is the number of rows the statement affected. For multi-row ``insert_many`` /
-    ``upsert`` it is derived from RETURNING when the driver reports ``-1`` (Postgres), so
-    ``ON CONFLICT DO NOTHING`` counts only rows actually inserted and ``DO UPDATE`` counts
-    inserted plus updated rows. Rows fetched only to measure the count are not exposed in ``rows``
-    unless ``returning=`` was requested.
+    ``rowcount`` is the number of rows the statement affected: ``ON CONFLICT DO NOTHING`` counts
+    only the rows it inserted, and ``DO UPDATE`` those it inserted or updated. ``rows`` holds what
+    ``returning=`` asked for.
     """
 
     rowcount: int
@@ -57,7 +56,7 @@ class JSON[T]:
 
     def to_db_value(self) -> str:
         """Encode the wrapped value as a JSON string, failing closed on secrets."""
-        return encode_json(self.value).decode("utf-8")
+        return encode_json_str(self.value)
 
     @classmethod
     def from_db_value(cls, raw: Any) -> JSON[Any]:
@@ -147,7 +146,7 @@ type QueryListener = Callable[[QueryEvent], Any]
 
 def emit_query_event(
     listeners: Sequence[QueryListener],
-    sql: str,
+    sql: Any,
     params: Any,
     start: float,
     dialect: str,
@@ -159,7 +158,7 @@ def emit_query_event(
     if not listeners:
         return
     ms = (time.perf_counter() - start) * 1000.0
-    evt = QueryEvent(sql, params, ms, dialect, is_write, is_replica, error)
+    evt = QueryEvent(str(sql), params, ms, dialect, is_write, is_replica, error)
     for listener in tuple(listeners):
         listener(evt)
 
@@ -202,13 +201,11 @@ def to_db_value(val: Any) -> Any:
     return val
 
 
-def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
-    """Coerce datetime/date/Decimal values for untyped SQLite binds (Python 3.13 -Werror safe).
+def to_sqlite_value(val: Any) -> Any:
+    """Return dates, times and Decimals as the text SQLite stores and compares them as.
 
-    SQLite compares these as text, so aware datetimes are bound in UTC to sort correctly.
+    Datetimes with a time zone become UTC, so that the text sorts correctly.
     """
-    if dialect_name != "sqlite":
-        return val
     if isinstance(val, datetime) and val.tzinfo is not None:
         val = val.astimezone(UTC)
     if isinstance(val, (datetime, date, time_of_day)):
@@ -218,6 +215,11 @@ def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
             raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
         return format(val, "f")
     return val
+
+
+def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
+    """Return ``val`` as the database compares it."""
+    return to_sqlite_value(val) if dialect_name == "sqlite" else val
 
 
 def values(obj: Any) -> dict[str, Any]:

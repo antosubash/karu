@@ -34,14 +34,14 @@ async def open_db_cursor(
                 result = await tx.conn.stream(stmt, bound)
         except BaseException as exc:
             err = str(exc)
-            db._raise_mapped(exc, only_db=True)
+            db._raise_mapped(exc)
         try:
             yield stream_mappings(result)
         except BaseException as exc:
             err = str(exc)
             raise
         finally:
-            db._emit(str(stmt), bound, start, is_write=False, is_replica=False, error=err)
+            db._emit(stmt, bound, start, is_write=False, is_replica=False, error=err)
         return
     engine, is_replica = db._select_engine(is_write=False, force_writer=force_writer)
     conn, result = await open_cursor_stream(
@@ -54,4 +54,4 @@ async def open_db_cursor(
         raise
     finally:
         await conn.close()
-        db._emit(str(stmt), bound, start, is_write=False, is_replica=is_replica, error=err)
+        db._emit(stmt, bound, start, is_write=False, is_replica=is_replica, error=err)

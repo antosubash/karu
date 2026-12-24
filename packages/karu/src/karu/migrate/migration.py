@@ -131,7 +131,6 @@ class Migrator:
         schema_dump: str | None = None,
         table: str = "migrations",
         clock: Clock | None = None,
-        lock: Any = None,
     ) -> None:
         self.db = db
         self.schema = Schema(db)
@@ -139,7 +138,6 @@ class Migrator:
         self.schema_dump = schema_dump
         self.table = validate_identifier(table)
         self._clock = clock
-        self._lock = lock
 
     def _now(self) -> Any:
         return self._clock.now() if self._clock is not None else date_now()
@@ -213,7 +211,7 @@ class Migrator:
                 await mig.up(self.schema)
                 await self._record(mig.name, next_batch)
             else:
-                async with self.db.transaction():
+                async with self.schema.transaction():
                     await mig.up(self.schema)
                     await self._record(mig.name, next_batch)
             ran.append(mig.name)
@@ -226,11 +224,10 @@ class Migrator:
         lock_timeout: float = 30.0,
         lock_ttl: float = 300.0,
     ) -> list[str]:
-        effective_lock = self._lock if lock is None else lock
         async with _acquire_migration_lock(
             self.db,
             self.table,
-            effective_lock,
+            lock,
             lock_timeout=lock_timeout,
             lock_ttl=lock_ttl,
         ):
@@ -243,11 +240,10 @@ class Migrator:
         lock_timeout: float = 30.0,
         lock_ttl: float = 300.0,
     ) -> list[str]:
-        effective_lock = self._lock if lock is None else lock
         async with _acquire_migration_lock(
             self.db,
             self.table,
-            effective_lock,
+            lock,
             lock_timeout=lock_timeout,
             lock_ttl=lock_ttl,
         ):

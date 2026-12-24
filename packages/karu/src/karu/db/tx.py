@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from karu._internal.scope import current_tx
-from karu.db.errors import TransactionConcurrencyError
+from karu.db.errors import TransactionConcurrencyError, translate_db_error
 from karu.db.tx_context import (
     bind_db_tx,
     get_db_tx,
@@ -144,10 +144,7 @@ class TransactionScope:
         self.check_owner()
         level_callbacks = self._after_commit_stack.pop()
         self.depth -= 1
-        if self.depth == 0:
-            self.as_committed = True
-            return level_callbacks
-        if self.as_committed and self.depth == 1:
+        if self.depth == 0 or (self.as_committed and self.depth == 1):
             return level_callbacks
         self._after_commit_stack[-1].extend(level_callbacks)
         return []
@@ -214,7 +211,6 @@ def observe_transaction(observer: TransactionObserver, db: Any = None) -> None:
 @contextlib.asynccontextmanager
 async def open_savepoint(
     existing: TransactionScope,
-    raise_mapped: Callable[..., None],
 ) -> AsyncGenerator[TransactionScope]:
     """Open a task-owned nested SAVEPOINT on an active TransactionScope."""
     existing.check_owner()
@@ -235,7 +231,7 @@ async def open_savepoint(
             existing.pop_rollback()
             existing._owner_task = prev_owner
         await existing.notify_rollback()
-        raise_mapped(exc, only_db=True)
+        existing.db._raise_mapped(exc)
     else:
         flushed: list[AfterCommitFn] = []
         try:
@@ -251,10 +247,6 @@ async def open_savepoint(
 async def open_root_tx(
     db: Any,
     conn: AsyncConnection,
-    observers: tuple[TransactionObserver, ...],
-    raise_mapped: Callable[..., None],
-    translate_fn: Callable[[BaseException, str], BaseException],
-    *,
     release: Callable[[], Awaitable[None]],
 ) -> AsyncGenerator[TransactionScope]:
     """Open the root tx; ``release`` its connection before commit hooks (avoids pool deadlock)."""
@@ -263,9 +255,9 @@ async def open_root_tx(
     except BaseException as exc:
         await release()
         if isinstance(exc, Exception):
-            raise translate_fn(exc, db.dialect.name) from exc
+            raise translate_db_error(exc, db.dialect.name) from exc
         raise
-    tx = TransactionScope(db, conn, observers)
+    tx = TransactionScope(db, conn, tuple(db._observers))
     tokens = bind_db_tx(db.identity, tx)
     callbacks: list[AfterCommitFn] = []
     try:
@@ -281,7 +273,7 @@ async def open_root_tx(
                 tx.pop_rollback()
                 reset_db_tx(tokens)
             await tx.notify_rollback()
-            raise_mapped(exc, only_db=True)
+            db._raise_mapped(exc)
     finally:
         await release()
     reset_db_tx(tokens)

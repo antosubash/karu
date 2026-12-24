@@ -35,16 +35,13 @@ def ensure_sqlite_parent_dir(sa_url: str) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
 
-_IDENT_SEGMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?")
 _JSON_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def validate_identifier(name: str) -> str:
     """Validate an SQL identifier ('col' or 'table.col') against injection."""
-    if not isinstance(name, str) or not name:
-        raise InvalidIdentifierError(f"Invalid SQL identifier: {name!r}")
-    parts = name.split(".")
-    if len(parts) > 2 or any(not _IDENT_SEGMENT.fullmatch(part) for part in parts):
+    if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
         raise InvalidIdentifierError(f"Invalid SQL identifier: {name!r}")
     return name
 
@@ -113,19 +110,16 @@ class Dialect:
         table: sa.Table,
         conflict_cols: Sequence[str],
         update_cols: Sequence[str],
-        returning_cols: Sequence[str],
     ) -> Any:
         """Build INSERT ... ON CONFLICT; the rows are passed when it is executed."""
         insert = postgresql.insert if self.name == "postgresql" else sqlite.insert
         stmt: Any = insert(table)
         if update_cols:
-            stmt = stmt.on_conflict_do_update(
+            return stmt.on_conflict_do_update(
                 index_elements=list(conflict_cols),
                 set_={col: stmt.excluded[col] for col in update_cols},
             )
-        else:
-            stmt = stmt.on_conflict_do_nothing(index_elements=list(conflict_cols))
-        return stmt.returning(*(table.c[c] for c in returning_cols)) if returning_cols else stmt
+        return stmt.on_conflict_do_nothing(index_elements=list(conflict_cols))
 
 
 @dataclass(frozen=True, slots=True)

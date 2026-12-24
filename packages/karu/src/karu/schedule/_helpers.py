@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import re
 from collections.abc import Callable
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any
 
+from karu._internal.callables import await_if_needed, takes_positional
+from karu.schedule._events import SKIP_ONE_SERVER, SKIP_OVERLAPPING
+
 __all__ = [
     "acquire_schedule_guards",
     "between_window",
     "eval_predicate",
-    "lock_key_for",
     "normalize_day",
-    "one_server_key_for",
     "parse_hhmm",
     "require_croniter",
 ]
@@ -93,41 +93,34 @@ def normalize_day(day: int | str) -> int:
     raise ValueError(f"Invalid weekday name: {day!r}.")
 
 
-def eval_predicate(pred: Callable[..., Any], now: datetime) -> bool:
-    """Invoke a zero-arg or single-arg (datetime) schedule filter predicate."""
-    try:
-        param_count = len(inspect.signature(pred).parameters)
-    except (TypeError, ValueError):
-        return bool(pred(now))
-    return bool(pred()) if param_count == 0 else bool(pred(now))
+async def eval_predicate(pred: Callable[..., Any], now: datetime) -> bool:
+    """Call a sync or async schedule filter that takes no argument or the current datetime."""
+    result = pred(now) if takes_positional(pred, 1, default=True, optional=True) else pred()
+    return bool(await await_if_needed(result))
 
 
-def lock_key_for(task_name: str) -> str:
-    """Compute a deterministic cache lock key for a scheduled task name."""
-    digest = hashlib.sha256(task_name.encode("utf-8")).hexdigest()
-    return f"schedule:{digest}"
-
-
-def one_server_key_for(task_name: str, slot: str) -> str:
-    """Compute a per-slot election key so on_one_server tasks run once per slot."""
-    digest = hashlib.sha256(task_name.encode("utf-8")).hexdigest()
-    return f"schedule:once:{digest}:{slot}"
+def _guard_key(prefix: str, task_key: str) -> str:
+    return f"{prefix}:{hashlib.sha256(task_key.encode('utf-8')).hexdigest()}"
 
 
 async def acquire_schedule_guards(
-    app: Any, task: Any, label: str, current: datetime
-) -> tuple[bool, Any, str]:
-    """Acquire per-slot on_one_server key and overlap lock; returns (ok, lock, skip_reason)."""
-    from karu.schedule._events import SKIP_ONE_SERVER, SKIP_OVERLAPPING
+    app: Any, task: Any, task_key: str, current: datetime
+) -> tuple[Any, str]:
+    """Acquire per-slot on_one_server key and overlap lock; returns (lock, skip_reason).
 
+    The task may run when ``skip_reason`` is empty. ``task_key`` identifies the task, and must be
+    the same on every server.
+    """
     if task._on_one_server:
         slot = current.strftime("%Y%m%d%H%M")
         ttl = max(60.0, float(task._overlap_ttl))
-        if not bool(await app.cache.add(one_server_key_for(label, slot), True, ttl=ttl)):
-            return False, None, SKIP_ONE_SERVER
+        key = f"{_guard_key('schedule:once', task_key)}:{slot}"
+        if not await app.cache.add(key, True, ttl=ttl):
+            return None, SKIP_ONE_SERVER
     if task._overlap:
-        lock = app.cache.lock(lock_key_for(label), seconds=task._overlap_ttl)
-        if not bool(await lock.acquire()):
-            return False, None, SKIP_OVERLAPPING
-        return True, lock, ""
-    return True, None, ""
+        lock = app.cache.lock(_guard_key("schedule", task_key), seconds=task._overlap_ttl)
+        # The lock may have expired while the task is still running in this process.
+        if task._running or task._in_thread or not await lock.acquire():
+            return None, SKIP_OVERLAPPING
+        return lock, ""
+    return None, ""

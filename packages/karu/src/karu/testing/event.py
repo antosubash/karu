@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any, Self
+from functools import partial
+from typing import Any
 
-from karu.event.dispatcher import Dispatcher, InterceptorFn
+from karu.event.dispatcher import Dispatcher
+from karu.testing._fakes import InstalledFake, swap_interceptor
 
 __all__ = ["EventFake"]
 
 
-class EventFake:
+class EventFake(InstalledFake):
     """Record dispatched events on a single Dispatcher and restore cleanly on exit."""
 
     def __init__(
@@ -19,30 +21,16 @@ class EventFake:
         *,
         except_: Sequence[type[Any]] = (),
     ) -> None:
-        self._dispatcher = dispatcher
+        super().__init__(partial(swap_interceptor, dispatcher), self._intercept)
         self._except = tuple(except_)
-        self._previous: InterceptorFn | None = None
         self._events: list[Any] = []
-        self._active = False
-
-    def __enter__(self) -> Self:
-        self._previous = self._dispatcher.interceptor
-        self._dispatcher.set_interceptor(self._intercept)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            self._dispatcher.set_interceptor(self._previous)
-            self._previous = None
-            self._active = False
 
     def _intercept(self, event: Any) -> bool:
         self._events.append(event)
         if self._except and isinstance(event, self._except):
-            if self._previous is not None:
-                return self._previous(event)
-            return True
+            # The first one: a later one is this fake itself, if it was entered twice.
+            previous = next(iter(self._replaced), None)
+            return True if previous is None else bool(previous(event))
         return False
 
     def dispatched(self, event_type: type[Any] | None = None) -> list[Any]:

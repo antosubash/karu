@@ -167,9 +167,9 @@ async def test_queue_worker_drains_finishers_before_chain_retry_and_fail() -> No
             events.append("handle:B")
 
     class SpyDriver(MemoryDriver):
-        async def release(self, receipt_id: str, envelope: Any, delay: float = 0.0) -> None:
+        async def release(self, receipt_id: str, envelope: Any, delay: float = 0.0) -> bool:
             events.append("driver:release")
-            await super().release(receipt_id, envelope, delay=delay)
+            return await super().release(receipt_id, envelope, delay=delay)
 
         async def fail(
             self,

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 from collections.abc import Awaitable, Callable, Generator, Iterable
 from typing import Any, Self, overload
 
+from karu._internal.callables import await_if_needed
 from karu._internal.scope import iter_loaded_tx_map_vars, require_app, without_transaction
 
 type TaskFn = Callable[[], Awaitable[Any] | Any]
@@ -41,10 +41,7 @@ def _clear_tx_state() -> Generator[None]:
 async def _invoke_isolated(fn: Callable[[], Awaitable[Any] | Any]) -> Any:
     """Invoke fn with caller's UnitScope/clock/log attrs preserved and DB tx state cleared."""
     with _clear_tx_state():
-        result = fn()
-        if inspect.isawaitable(result):
-            return await result
-        return result
+        return await await_if_needed(fn())
 
 
 def _validate_concurrency(concurrency: int) -> int:

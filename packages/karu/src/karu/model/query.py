@@ -137,7 +137,8 @@ class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
         return self._with_base(self.base.where_raw(clause, params))
 
     def when(self, cond: Any, fn: Callable[[ModelQuery[M]], ModelQuery[M]]) -> ModelQuery[M]:
-        return fn(self) if cond else self
+        """Apply ``fn`` when ``cond`` is truthy and not a form field left out of the request."""
+        return fn(self) if cond and cond is not MISSING else self
 
     def scope(self, fn: Callable[..., ModelQuery[M]], *args: Any, **kwargs: Any) -> ModelQuery[M]:
         return fn(self, *args, **kwargs)

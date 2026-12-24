@@ -9,6 +9,7 @@ from pathlib import Path
 import click
 
 from karu._internal.json import decode_json, encode_json_str
+from karu.console._click import OutputPath
 from karu.console.command import ConsoleContext
 from karu.openapi.config import OpenAPIConfig
 from karu.openapi.generator import generate_openapi
@@ -25,7 +26,7 @@ class OpenAPIExportCommand:
     params = (
         click.Option(
             ["-o", "--output"],
-            type=click.Path(dir_okay=False, path_type=Path),
+            type=OutputPath(),
             help="File to write, instead of printing the schema.",
         ),
         click.Option(["--title"], help="Title of the API, instead of the configured one."),

@@ -1,4 +1,4 @@
-"""Tests for karu.search engines, manager, query builder, HTTP engines, fakes, and CLI."""
+"""Tests for karu.search engines, manager, query builder, fakes, and CLI."""
 
 from __future__ import annotations
 

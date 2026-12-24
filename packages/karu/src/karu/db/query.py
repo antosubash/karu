@@ -155,7 +155,8 @@ class Query(QueryWriteMixin):
         return self._add_where("and", "raw", raw(sql, params))
 
     def when(self, cond: Any, fn: Callable[[Query], Query]) -> Query:
-        return fn(self) if cond else self
+        """Apply ``fn`` when ``cond`` is truthy and not a form field left out of the request."""
+        return fn(self) if cond and cond is not MISSING else self
 
     def _add_join(self, join_type: str, table: str, left: str, op: str, right: str) -> Query:
         validate_identifier(table)

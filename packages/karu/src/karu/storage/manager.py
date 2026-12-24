@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from karu.storage._served_disk import name_disk
 from karu.storage.contracts import Disk, StorageError
 
 if TYPE_CHECKING:
@@ -24,6 +25,8 @@ class StorageManager:
     ) -> None:
         self._default_name = default
         self._disks: dict[str, Disk] = dict(disks) if disks else {}
+        for name, disk in self._disks.items():
+            name_disk(disk, name)
 
     @property
     def default_name(self) -> str:
@@ -33,6 +36,7 @@ class StorageManager:
         """Register or replace a named disk on this manager."""
         if not name or not name.strip():
             raise StorageError("Disk name must be a non-empty string.")
+        name_disk(disk, name)
         self._disks[name] = disk
         if default:
             self._default_name = name
@@ -53,24 +57,22 @@ class StorageManager:
 
     def fake(self, name: str | None = None) -> StorageFake:
         """Swap the named (or default) disk for an isolated ``StorageFake``."""
-        from karu.storage.memory import MemoryDisk
         from karu.testing.storage import StorageFake
 
-        def _unwrap(disk: Disk | None) -> Disk | None:
-            return disk.disk if isinstance(disk, StorageFake) else disk
-
         target = self._default_name if name is None else name
-        existing = _unwrap(self._disks.get(target))
-        fallback = (
-            existing if existing is not None else _unwrap(self._disks.get(self._default_name))
-        )
-        memory = MemoryDisk(
+        existing = self._disks.get(target)
+        signer = existing
+        if not hasattr(existing, "_encrypter"):
+            # Not registered, or a disk such as S3 that signs URLs without an encrypter.
+            candidates = (self._disks.get(self._default_name), *self._disks.values())
+            signer = next((d for d in candidates if getattr(d, "_encrypter", None)), None)
+        fake_disk = StorageFake(
+            name=getattr(existing, "_name", target),
             public=bool(getattr(existing, "public", False)),
             url_prefix=getattr(existing, "_url_prefix", "/storage"),
             base_url=getattr(existing, "_base_url", ""),
-            encrypter=getattr(fallback, "_encrypter", None),
-            clock=getattr(fallback, "_clock", None),
+            encrypter=getattr(signer, "_encrypter", None),
+            clock=getattr(existing, "_clock", None) or getattr(signer, "_clock", None),
         )
-        fake_disk = StorageFake(memory)
         self._disks[target] = fake_disk
         return fake_disk

@@ -16,7 +16,7 @@ from karu import App, Options, Routes, StartupError
 from karu.config import read_testing_env
 from karu.console import Console, ConsoleContext, help_text, parse_params
 from karu.console._click import parse, split_params
-from karu.console.builtin import default_commands
+from karu.console.builtin import KeyGenerateCommand, default_commands
 from karu.middleware import Next
 from karu.routing import Router
 from karu.testing import TestClient
@@ -158,6 +158,12 @@ async def test_declared_params_are_enforced() -> None:
     assert await runner.arun(["declared", "--limit=3", "--dry-run"]) == 0
     assert await runner.arun(["declared", "--dryrun"]) == 2
     assert "--dry-run" in buf.getvalue()
+
+
+def test_an_empty_output_path_means_the_default() -> None:
+    command = KeyGenerateCommand()
+    assert parse_params(command, ["--env-file="])["env_file"] is None
+    assert parse_params(command, ["--env-file", "a.env"])["env_file"] == Path("a.env")
 
 
 async def test_option_values_after_double_dash_are_not_validated() -> None:

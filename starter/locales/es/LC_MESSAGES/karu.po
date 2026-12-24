@@ -117,9 +117,6 @@ msgstr "Error al leer el atributo: {error}"
 msgid "Extra inputs are not permitted"
 msgstr "No se permiten campos adicionales"
 
-msgid "Failed to decode OAuth id_token payload."
-msgstr "No se pudo leer el contenido del id_token de OAuth."
-
 msgid "Field required"
 msgstr "Este campo es obligatorio"
 
@@ -367,9 +364,6 @@ msgstr "El JSON debe ser un texto o bytes"
 msgid "Keys should be strings"
 msgstr "Las claves deben ser textos"
 
-msgid "Malformed OAuth id_token."
-msgstr "El id_token de OAuth no tiene el formato correcto."
-
 msgid "Malformed expires parameter."
 msgstr "El parámetro expires no tiene el formato correcto."
 
@@ -412,32 +406,18 @@ msgstr "No se pudo iniciar sesión con OAuth."
 msgid "OAuth callback requires an active session."
 msgstr "La respuesta de OAuth necesita una sesión activa."
 
+msgid "OAuth client can't use the access token it was given."
+msgstr "El cliente de OAuth no puede usar el token de acceso que recibió."
+
 msgid "OAuth client_id mismatch."
 msgstr "El client_id de OAuth no coincide."
 
-msgid "OAuth id_token audience mismatch."
-msgstr "El id_token de OAuth es para otra aplicación."
+#, python-brace-format
+msgid "OAuth id_token is not valid: {reason}."
+msgstr "El id_token de OAuth no es válido: {reason}."
 
-msgid "OAuth id_token has expired or is missing exp."
-msgstr "El id_token de OAuth ha caducado o no incluye exp."
-
-msgid "OAuth id_token is missing nonce claim."
-msgstr "El id_token de OAuth no incluye el nonce."
-
-msgid "OAuth id_token nonce mismatch."
-msgstr "El nonce del id_token de OAuth no coincide."
-
-msgid "OAuth id_token payload must be a JSON object."
-msgstr "El contenido del id_token de OAuth debe ser un objeto JSON."
-
-msgid "OAuth id_token requires an id_token_verifier (pass allow_unverified_id_token=True only for direct-TLS or trusted token endpoints)."
-msgstr "El id_token de OAuth necesita un id_token_verifier (usa allow_unverified_id_token=True solo con servicios de tokens de confianza o con TLS directo)."
-
-msgid "OAuth id_token signature verification failed."
-msgstr "No se pudo verificar la firma del id_token de OAuth."
-
-msgid "OAuth id_token verifier returned non-mapping claims."
-msgstr "El verificador del id_token de OAuth no devolvió un objeto."
+msgid "OAuth id_token or signing keys could not be read."
+msgstr "No se pudo leer el id_token de OAuth o las claves de firma."
 
 msgid "OAuth pending login state has expired."
 msgstr "El inicio de sesión ha caducado. Vuelve a empezar."
@@ -446,24 +426,33 @@ msgstr "El inicio de sesión ha caducado. Vuelve a empezar."
 msgid "OAuth provider '{name}' has no default OAuthConfig."
 msgstr "El proveedor de OAuth '{name}' no tiene un OAuthConfig predeterminado."
 
+#, python-brace-format
+msgid "OAuth provider '{name}' returned an id_token: set its jwks_url and issuers."
+msgstr "El proveedor de OAuth '{name}' devolvió un id_token: configura su jwks_url y sus issuers."
+
 msgid "OAuth provider mismatch."
 msgstr "El proveedor de OAuth no coincide."
 
 msgid "OAuth redirect requires an active session."
 msgstr "La redirección de OAuth necesita una sesión activa."
 
+#, python-brace-format
+msgid "OAuth signing keys request failed with status {status}."
+msgstr "La petición de las claves de firma de OAuth falló con el estado {status}."
+
 msgid "OAuth state has already been consumed."
 msgstr "Este inicio de sesión ya se ha usado."
 
-msgid "OAuth token endpoint returned a non-object payload."
-msgstr "El servicio de tokens de OAuth no devolvió un objeto."
+msgid "OAuth token endpoint returned an invalid token."
+msgstr "El servicio de tokens de OAuth devolvió un token no válido."
 
 #, python-brace-format
 msgid "OAuth token exchange failed with status {status}."
 msgstr "El intercambio de tokens de OAuth falló con el estado {status}."
 
-msgid "OAuth token response contains an invalid id_token."
-msgstr "La respuesta de OAuth contiene un id_token no válido."
+#, python-brace-format
+msgid "OAuth token exchange failed: {reason}."
+msgstr "Falló el intercambio del token de OAuth: {reason}."
 
 msgid "OAuth token response missing access_token."
 msgstr "Falta access_token en la respuesta de OAuth."
@@ -477,6 +466,9 @@ msgstr "La consulta del usuario en OAuth falló con el estado {status}."
 
 msgid "OAuth userinfo response has no user id."
 msgstr "La respuesta de OAuth no incluye el identificador del usuario."
+
+msgid "OAuth userinfo response is about a different user."
+msgstr "La respuesta userinfo de OAuth es de otro usuario."
 
 #, python-brace-format
 msgid "OAuth {endpoint} endpoint returned invalid JSON."
@@ -793,4 +785,3 @@ msgstr[2] "Debe haber como máximo {max_length} elementos, no {actual_length}"
 #, python-brace-format
 msgid "{model} not found."
 msgstr "{model}: no encontrado."
-

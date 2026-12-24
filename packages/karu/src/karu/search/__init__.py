@@ -5,6 +5,7 @@ from __future__ import annotations
 from karu.search.commands import SearchFlushCommand, SearchImportCommand, SearchStatusCommand
 from karu.search.engines import (
     DatabaseSearchEngine,
+    Embedder,
     MemorySearchEngine,
     NullSearchEngine,
     PgVectorSearchEngine,
@@ -32,10 +33,12 @@ from karu.search.types import (
     SearchHit,
     SearchQuery,
     SearchResult,
+    to_json_document,
 )
 
 __all__ = [
     "DatabaseSearchEngine",
+    "Embedder",
     "MemorySearchEngine",
     "NullSearchEngine",
     "PgVectorSearchEngine",
@@ -61,5 +64,6 @@ __all__ = [
     "remove",
     "search",
     "search_documents_migration",
+    "to_json_document",
     "without_syncing_to_search",
 ]

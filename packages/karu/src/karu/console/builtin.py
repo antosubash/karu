@@ -12,7 +12,7 @@ from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.config._paths import display_db_url
-from karu.console._click import help_text, unknown_command_message
+from karu.console._click import OutputPath, help_text, unknown_command_message
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
@@ -136,7 +136,7 @@ class KeyGenerateCommand:
         ),
         click.Option(
             ["--env-file"],
-            type=click.Path(dir_okay=False, path_type=Path),
+            type=OutputPath(),
             help="Target .env file path.",
         ),
     )

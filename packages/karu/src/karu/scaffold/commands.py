@@ -7,6 +7,7 @@ from pathlib import Path
 
 import click
 
+from karu.console._click import OutputPath
 from karu.console.command import ConsoleContext
 from karu.scaffold._common import DB_CHOICES
 from karu.scaffold.generator import scaffold_app
@@ -33,7 +34,7 @@ class NewCommand:
         click.Argument(["name"]),
         click.Option(
             ["--dir", "dest_dir"],
-            type=click.Path(file_okay=False, path_type=Path),
+            type=OutputPath(folder=True),
             help="Parent directory in which to create the application.",
         ),
         click.Option(

@@ -97,6 +97,9 @@ class Vector:
         """Format vector as pgvector text literal '[x,y,z]'."""
         return f"[{','.join(repr(v) for v in self.values)}]"
 
+    def __karu_json__(self) -> list[float]:
+        return list(self.values)
+
     @classmethod
     def parse(cls, raw_val: str | Sequence[float] | Vector) -> Vector:
         """Parse a Vector from a pgvector literal string, sequence, or Vector."""

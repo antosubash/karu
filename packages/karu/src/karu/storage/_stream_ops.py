@@ -18,20 +18,12 @@ __all__ = [
     "close_fd_safe",
     "open_read_shielded",
     "open_temp_shielded",
-    "write_all_fd",
 ]
 
 
 def close_fd_safe(fd: int) -> None:
     with contextlib.suppress(OSError):
         os.close(fd)
-
-
-def write_all_fd(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    written = 0
-    while written < len(view):
-        written += os.write(fd, view[written:])
 
 
 def cleanup_temp_fds(

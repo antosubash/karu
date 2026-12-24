@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 import click
@@ -14,6 +15,7 @@ from karu.console.command import Command
 
 __all__ = [
     "Duration",
+    "OutputPath",
     "build_command",
     "check_params",
     "help_text",
@@ -51,6 +53,16 @@ class Duration(click.ParamType):
         if duration < timedelta(0):
             self.fail(f"{value!r} is not a valid number of {self.unit}.", param, ctx)
         return duration
+
+
+class OutputPath(click.Path):
+    """Where to write a file or folder; an empty value, as from an unset variable, is no value."""
+
+    def __init__(self, *, folder: bool = False) -> None:
+        super().__init__(file_okay=not folder, dir_okay=folder, path_type=Path)
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
+        return super().convert(value, param, ctx) if value != "" else None
 
 
 _COMMON_OPTIONS = frozenset({"force", "isolated", "--force", "--isolated", "-h", "--help"})

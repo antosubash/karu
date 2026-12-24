@@ -43,3 +43,10 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Keep source modules focused and under ~600 lines; split cleanly by responsibility.
 - Ship corresponding fakes in `karu.testing` and reusable contract tests in `karu.testing.contracts` alongside every subsystem.
 - Keep application wiring explicit in `bootstrap.py`; avoid hidden global registries.
+
+## Pull Requests
+
+- Keep each pull request small and about one thing.
+- Review it as [`REVIEW.md`](REVIEW.md) says: one full review, at most three rounds, and only Important findings block.
+- Wait for the maintainer's approval before merging a change to login or security, stored data or migrations, or CI and release workflows. Squash merge the rest once the review is done and every check is green.
+- Never publish a release without the maintainer's go-ahead.

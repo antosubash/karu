@@ -27,6 +27,7 @@ from karu.queue._worker_exec import (
     handle_deserialize_error,
     log_job_event,
     settle_cancelled_batch,
+    settle_debounced,
 )
 from karu.queue.contracts import (
     JobEnvelope,
@@ -120,7 +121,9 @@ async def _execute_envelope_in_unit(
             raise
         return None
 
-    if await settle_cancelled_batch(manager, envelope, driver, receipt_id, connection, state):
+    if await settle_cancelled_batch(
+        manager, envelope, driver, receipt_id, connection, state
+    ) or await settle_debounced(manager, envelope, driver, receipt_id, state):
         _record_queue_outcome(manager, envelope, "succeeded")
         if on_outcome is not None:
             on_outcome("succeeded")

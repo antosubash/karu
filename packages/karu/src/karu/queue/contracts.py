@@ -121,6 +121,7 @@ class JobEnvelope:
     batch_id: str | None = None
     hidden_log_attrs: tuple[tuple[str, Any], ...] = ()
     chain_catch: tuple[dict[str, Any], ...] = ()
+    debounce_key: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert envelope into a strictly JSON-serializable dictionary."""
@@ -142,6 +143,7 @@ class JobEnvelope:
             "batch_id": self.batch_id,
             "hidden_log_attrs": [[k, v] for k, v in self.hidden_log_attrs],
             "chain_catch": list(self.chain_catch),
+            "debounce_key": self.debounce_key,
         }
 
     def to_json(self) -> str:
@@ -188,6 +190,7 @@ class JobEnvelope:
             batch_id=None if data.get("batch_id") is None else str(data["batch_id"]),
             hidden_log_attrs=tuple(hidden),
             chain_catch=chain_catch,
+            debounce_key=None if data.get("debounce_key") is None else str(data["debounce_key"]),
         )
 
     @classmethod

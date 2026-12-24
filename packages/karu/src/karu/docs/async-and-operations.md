@@ -111,6 +111,27 @@ Decorator middleware runs first, then the method's. A `middleware` attribute tha
 
 **Unique jobs.** `unique=True` derives the lock key from the job name and payload. Define `unique_id()` (method) or a `unique_id` string attribute to choose the key yourself, e.g. `def unique_id(self) -> str: return f"poll:{self.source_id}"`; the lock lasts `unique_for` seconds or until the job finishes.
 
+**Debounced jobs.** A unique job keeps the first dispatch; a debounced job keeps the latest one. Use it for work like updating a search index after the last of several edits:
+
+```python
+@job(debounce_for=30, max_wait=120)
+class ReindexPost:
+    def __init__(self, post_id: int) -> None:
+        self.post_id = post_id
+
+    def debounce_id(self) -> str:
+        return str(self.post_id)
+
+    async def handle(self) -> None: ...
+```
+
+- Each dispatch waits `debounce_for` seconds (or the dispatch's own `delay`, if that is longer). When its turn comes, the worker drops it if a newer dispatch with the same `debounce_id()` was made. Without a `debounce_id`, all dispatches of that job type are one group.
+- `max_wait` limits the total wait while dispatches keep coming, counted from the oldest one still waiting.
+- A retry of a failed job is dropped too once a newer dispatch exists. `queue:retry` always runs the job.
+- The state lives in the cache. As with unique jobs, a shared queue (`database`, `redis`) needs a shared cache store; Karu refuses `CACHE_DRIVER=memory` at startup.
+- Jobs in a chain or batch, on the `sync` queue, or sent with `dispatch_sync` are never delayed or dropped.
+- A job can't be both `unique` and debounced.
+
 **Releases vs. tries.** A job released by middleware (`RateLimited`, `WithoutOverlapping`) or by raising `JobReleasedError(delay=...)` is put back on the queue without using up a try: only exceptions count against `tries`. (Releases never count, so a job that is always released is retried forever.)
 
 **Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`.

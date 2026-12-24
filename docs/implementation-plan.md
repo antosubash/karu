@@ -193,7 +193,7 @@ Every package and subpackage in the reference framework maps cleanly to a module
 | Go Package | Karu Module | Key APIs & Notes | Underlying Engine |
 | --- | --- | --- | --- |
 | `event` | `karu.event` | `Dispatcher`, `listen(EventT)`, `listen_at_dispatch(EventT)`, `has_listeners(EventT)`, sync & queued listeners, `dispatch()`, `muted()`, after-commit transaction awareness | Custom (stdlib) |
-| `queue` (incl. `redisqueue`) | `karu.queue` (+ `redis`) | `Queue`, `Driver` / `BulkPusher` / `Sizer` / `Failer` protocols, `sync`, `database`, `redis`, `discard` (pluggable custom drivers e.g. `saq`/`procrastinate`), unique jobs (`unique=True`, `unique_id()`, `unique_for`), job serialization (incl. model references), `dispatch()`/`dispatch_sync()`/`bulk()`, retries/backoff/timeouts, debouncing *(step 3)*, job middleware, `Chain`, `Batch`, failed jobs table, `JobProcessed.err`, worker with concurrency & graceful shutdown, `queue:*` commands (`queue:clear` production confirmation), `make:job` | Custom thin async core over DB / Redis |
+| `queue` (incl. `redisqueue`) | `karu.queue` (+ `redis`) | `Queue`, `Driver` / `BulkPusher` / `Sizer` / `Failer` protocols, `sync`, `database`, `redis`, `discard` (pluggable custom drivers e.g. `saq`/`procrastinate`), unique jobs (`unique=True`, `unique_id()`, `unique_for`), job serialization (incl. model references), `dispatch()`/`dispatch_sync()`/`bulk()`, retries/backoff/timeouts, debouncing, job middleware, `Chain`, `Batch`, failed jobs table, `JobProcessed.err`, worker with concurrency & graceful shutdown, `queue:*` commands (`queue:clear` production confirmation), `make:job` | Custom thin async core over DB / Redis |
 | `workflow` | `karu.workflow` | Durable replayable workflows on top of `queue`: `Run`, `runs(filter)` (`RunSummary`), `retry(run_id)`, `cancel()` (lets active step finish), `step()` / `do()`, parallel steps, `sleep()`, `wait()` / `resume()`, typed tokens (`claim_token()`), resume URLs *(step 4)*, `Inbox[T]`, `tries`/`backoff`/`timeout`/`fatal()`, `start()`, `MemoryStore`, `DatabaseStore` (3 tables), lifecycle events *(step 4)*, CLI commands | Custom over `karu.queue` & `karu.db` |
 | `schedule` | `karu.schedule` | `Schedule`, `Task`, cron parser, fluent intervals, overlap locks, events, `schedule:run`, `schedule:work`, `schedule:list` | Custom + cron parser (`croniter` optional) |
 | `task` | `karu.task` | Structured concurrency propagating `ContextVar` scope: `run()`, `both()`, `Group`, `map(items, concurrency, fn)`, `each()`, `first()`, `timeout()`, `sleep()`, `go()`, plus server `Tick` / `TickRunner` | stdlib **`asyncio.TaskGroup`** |
@@ -257,7 +257,7 @@ A rollout can set a flag for one user at a time today, but not finish for all of
 
 **Done when:** the store contract covers all three on memory, SQLite, and PostgreSQL.
 
-### Step 3: Debounced jobs
+### Step 3: Debounced jobs *(Done)*
 
 Unique jobs keep the first dispatch. Nothing keeps the latest one, which is what "reindex after the last edit" needs.
 

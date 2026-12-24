@@ -103,10 +103,11 @@ class FileStore(BaseEnvelopeStore):
     async def compare_and_swap(
         self, key: str, expected: Any, new_value: Any, ttl: float | None = None
     ) -> bool:
-        env = await self.get_envelope(key)
-        if not values_equal(None if env is None else env.value, expected):
-            return False
-        return await self.put(key, new_value, ttl)
+        with _flock(self._root / ".cas.lock"):
+            env = await self.get_envelope(key)
+            if not values_equal(None if env is None else env.value, expected):
+                return False
+            return await self.put(key, new_value, ttl)
 
     async def touch(self, key: str, ttl: float | None) -> bool:
         env = await self.get_envelope(key)

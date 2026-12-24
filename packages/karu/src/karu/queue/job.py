@@ -11,6 +11,7 @@ from karu.queue._job_options import (
     apply_class_options,
     job_middleware_of,
     job_options_of,
+    resolve_debounce_options,
 )
 from karu.queue._job_serde import construct_job as _construct_job
 from karu.queue._job_serde import extract_payload as _extract_payload
@@ -64,10 +65,15 @@ def _wrap_function_job(
     timeout: float = 60.0,
     unique: bool = False,
     unique_for: float = DEFAULT_UNIQUE_FOR_SECONDS,
+    debounce_for: float | None = None,
+    max_wait: float | None = None,
     middleware: tuple[Any, ...] = (),
     after_commit: bool = True,
 ) -> type[FunctionJob]:
     resolved_name = name or f"{fn.__module__}.{fn.__qualname__}"
+    debounce_for, max_wait = resolve_debounce_options(
+        debounce_for, max_wait, unique=unique, label=resolved_name
+    )
     attrs: dict[str, Any] = {
         "__module__": fn.__module__,
         "__qualname__": fn.__qualname__,
@@ -80,6 +86,8 @@ def _wrap_function_job(
         "timeout": float(timeout),
         "unique": bool(unique),
         "unique_for": validate_unique_for(unique_for),
+        "debounce_for": debounce_for,
+        "max_wait": max_wait,
         "middleware": tuple(middleware),
         "after_commit": bool(after_commit),
     }
@@ -101,6 +109,8 @@ def job(
     timeout: float = _UNSET,
     unique: bool = _UNSET,
     unique_for: float = _UNSET,
+    debounce_for: float | None = _UNSET,
+    max_wait: float | None = _UNSET,
     middleware: tuple[Any, ...] = _UNSET,
     after_commit: bool = _UNSET,
 ) -> Any:
@@ -109,6 +119,9 @@ def job(
     For classes, an argument passed to ``@job(...)`` always wins over a (possibly inherited)
     class attribute; an omitted argument keeps the class attribute, else the default. A
     ``def middleware(self)`` method is honoured and runs after decorator ``middleware=``.
+
+    ``debounce_for`` waits that many seconds after each dispatch and then runs only the latest one;
+    ``max_wait`` caps the wait when dispatches keep coming.
     """
     explicit: dict[str, Any] = {
         "queue": queue,
@@ -117,6 +130,8 @@ def job(
         "timeout": timeout,
         "unique": unique,
         "unique_for": unique_for,
+        "debounce_for": debounce_for,
+        "max_wait": max_wait,
         "after_commit": after_commit,
     }
     if unique_for is not _UNSET:

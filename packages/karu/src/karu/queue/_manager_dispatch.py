@@ -10,6 +10,7 @@ from typing import Any
 from karu._internal.protocols import NoOpTracer
 from karu._internal.scope import current_tx
 from karu.metrics.collectors import record_queue_job
+from karu.queue._debounce import apply_debounce, restore_debounce
 from karu.queue._manager_helpers import (
     assert_shared_batch_store,
     push_many,
@@ -114,6 +115,9 @@ async def dispatch_single_impl(
                 "push", {"job": job_obj, "envelope": env, "connection": target_conn}
             )
             return env
+        if env.debounce_key is not None:
+            pushed = await _push_items(manager, [(job_obj, env, False, 0.0)], target_conn)
+            return pushed[0]
         drv = manager._drivers.get(target_conn)
         final_env = env
         acquired_env: JobEnvelope | None = None
@@ -155,19 +159,28 @@ async def _push_items(
     drv = manager.use(target_conn)
     acquired_locks: list[JobEnvelope] = []
     ready_envs: list[JobEnvelope] = []
+    debounced: list[tuple[JobEnvelope, tuple[str, Any]]] = []
     try:
-        for _, env, unique, unique_for in items:
+        for job_obj, env, unique, unique_for in items:
             if unique:
                 acquired = await manager._acquire_unique(env, unique_for, driver=drv)
                 if acquired is None:
                     continue
                 acquired_locks.append(acquired)
                 ready_envs.append(acquired)
+            elif env.debounce_key is not None and not isinstance(drv, SyncDriver):
+                latest, undo = await apply_debounce(manager, job_obj, env, driver=drv)
+                debounced.append((latest, undo))
+                ready_envs.append(latest)
+            elif env.debounce_key is not None:
+                ready_envs.append(replace(env, debounce_key=None))
             else:
                 ready_envs.append(env)
         await _push_many_observed(manager, drv, ready_envs)
     except BaseException:
         await release_unique_many(manager.cache, acquired_locks)
+        for latest, undo in reversed(debounced):
+            await restore_debounce(manager, latest, undo)
         raise
     return ready_envs
 

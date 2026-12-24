@@ -1,4 +1,4 @@
-"""Boot-time validation for queue connections and unique jobs."""
+"""Boot-time validation for queue connections, unique jobs, and debounced jobs."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from karu.queue.connections import RedisQueueConnection
 
-__all__ = ["validate_redis_queue_connections", "validate_unique_jobs"]
+__all__ = ["validate_cache_backed_jobs", "validate_redis_queue_connections"]
 
 
 def validate_redis_queue_connections(
@@ -29,14 +29,14 @@ def validate_redis_queue_connections(
             )
 
 
-def validate_unique_jobs(
+def validate_cache_backed_jobs(
     opts: Any,
     cfg: Any,
     jobs: tuple[Any, ...],
     queue_connections: Mapping[str, Any],
     errors: list[Exception],
 ) -> None:
-    """Fail at boot when a unique job runs on a shared queue with a process-local cache.
+    """Fail at boot when a unique or debounced job needs a shared cache and has a local one.
 
     ``QueueManager`` already refuses this at dispatch; the config makes it knowable at startup."""
     driver = str(cfg.queue.driver).strip().lower()
@@ -46,16 +46,21 @@ def validate_unique_jobs(
     memory_cache = not stores and str(cfg.cache.driver).strip().lower() == "memory"
     if not (shared and memory_cache):
         return
-    unique = sorted(
-        str(getattr(j, "__karu_job_name__", None) or getattr(j, "__name__", j))
-        for j in jobs
-        if getattr(j, "unique", False) is True
-    )
-    if unique:
-        errors.append(
-            ValueError(
-                f"Unique job(s) {', '.join(unique)} need a shared cache store, but QUEUE_DRIVER="
-                f"{driver!r} is shared across processes and CACHE_DRIVER is 'memory'. "
-                "Set CACHE_DRIVER=redis (or database/file) or drop unique=True."
-            )
+    for label, option in (("Unique", "unique"), ("Debounced", "debounce_for")):
+        names = sorted(
+            str(getattr(j, "__karu_job_name__", None) or getattr(j, "__name__", j))
+            for j in jobs
+            if _option_set(getattr(j, option, None))
         )
+        if names:
+            errors.append(
+                ValueError(
+                    f"{label} job(s) {', '.join(names)} need a shared cache store, but "
+                    f"QUEUE_DRIVER={driver!r} is shared across processes and CACHE_DRIVER is "
+                    f"'memory'. Set CACHE_DRIVER=redis (or database/file) or drop {option}."
+                )
+            )
+
+
+def _option_set(value: Any) -> bool:
+    return value is True or (isinstance(value, (int, float)) and value > 0)

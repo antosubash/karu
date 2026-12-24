@@ -121,6 +121,7 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
         );
         return false;
       };
+      let answered = false;
       setBusy(true);
       setError(null);
       try {
@@ -142,6 +143,7 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
             messages: [question],
           }),
         });
+        answered = true;
         const streams = response.headers
           .get("Content-Type")
           ?.startsWith("text/event-stream");
@@ -151,6 +153,9 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
         for await (const event of readEvents(response.body)) {
           if (event.type === "error") {
             return fail(event.errorText ?? failureText(500));
+          }
+          if (event.type === "abort") {
+            setError("The answer was cut off.");
           }
           setMessages((all) =>
             all.map((message) =>
@@ -162,6 +167,9 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
         }
         return true;
       } catch {
+        if (!answered && !controller.signal.aborted) {
+          return fail("The server could not be reached. Please try again.");
+        }
         // The server saves an answer that was stopped or cut off.
         if (!controller.signal.aborted) {
           setError("The connection was lost. Reload the page to see what was saved.");

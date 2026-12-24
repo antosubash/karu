@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -14,6 +14,7 @@ import pydantic
 from pydantic_ai import CancellationToken, RunCancelled, UsageLimits
 from pydantic_ai.conversation_store import ConversationConflict, ConversationStore
 from pydantic_ai.exceptions import ContentFilterError, UserError
+from pydantic_ai.messages import ModelMessage, ModelRequest, RetryFeedbackPart
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 
@@ -65,7 +66,7 @@ def user_scope() -> str:
 
 def _is_outdated_request(error: Exception) -> bool:
     """Whether the client continued a conversation that is no longer the stored one."""
-    if isinstance(error.__cause__, ConversationConflict):
+    if isinstance(error, ConversationConflict) or isinstance(error.__cause__, ConversationConflict):
         return True
     # Requests refused before the run have no error type of their own, but all of them tell the
     # client to reload "from the server".
@@ -151,10 +152,11 @@ async def chat(
     async def save_interrupted(cancelled: RunCancelled) -> None:
         try:
             await _save_interrupted(adapter, cancelled, owner)
-        except ConversationConflict:
-            pass  # someone else continued the conversation, and theirs is the newer turn
         except Exception as exc:
-            await request.report(exc, phase="ai.chat")
+            if not token.cancelled:
+                raise  # the run timed out, so the client is still there to be told
+            if not isinstance(exc, ConversationConflict):
+                await request.report(exc, phase="ai.chat")
 
     async def answer() -> AsyncIterator[str]:
         # A message sent while another one is answered waits, so that both are kept. This matters
@@ -255,7 +257,7 @@ async def _save_interrupted(adapter: _Adapter, cancelled: RunCancelled, scope: s
 async def messages(conversation_id: str, *, scope: str | None = None) -> list[dict[str, Any]]:
     """A saved conversation as ``UIMessage`` objects for the page, or ``[]`` when there is none.
 
-    System prompts are left out, because they are not meant for the user.
+    System prompts and the feedback of output validators are left out: they are for the model only.
     """
     owner = user_scope() if scope is None else scope
     store = require_app("karu.ai.messages()").ai.conversations
@@ -265,7 +267,20 @@ async def messages(conversation_id: str, *, scope: str | None = None) -> list[di
     return [
         message.model_dump(mode="json", by_alias=True, exclude_none=True)
         for message in VercelAIAdapter.dump_messages(
-            conversation.messages, sdk_version=_SDK_VERSION
+            _without_feedback(conversation.messages), sdk_version=_SDK_VERSION
         )
         if message.role != "system"
     ]
+
+
+def _without_feedback(history: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """``history`` without validation feedback, which would show up as something the user wrote."""
+    shown: list[ModelMessage] = []
+    for message in history:
+        if isinstance(message, ModelRequest):
+            parts = [part for part in message.parts if not isinstance(part, RetryFeedbackPart)]
+            if message.parts and not parts:
+                continue
+            message = replace(message, parts=parts)
+        shown.append(message)
+    return shown

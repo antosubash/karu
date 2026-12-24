@@ -11,7 +11,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic_ai import Agent, UsageLimits
+from pydantic_ai import Agent, ModelRetry, UsageLimits
+from pydantic_ai.conversation_store import ConversationConflict
 from pydantic_ai.exceptions import ContentFilterError
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
@@ -244,6 +245,48 @@ async def test_a_refused_answer_is_an_error_but_not_reported(
     assert "sk-123" not in refused.text
     assert reported == []
     assert await _saved(client) == []
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+async def test_a_timed_out_answer_that_is_not_saved_is_an_error(
+    start: ClientFactory, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    async def handler(r: web.Request) -> web.Response:
+        return await ai.chat(r, agent, scope="ada", timeout=0.1)
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise ConversationConflict("c1") if conflict else OSError("disk full")
+
+    client = await start(handler=handler)
+    reported = _record_reports(client, monkeypatch)
+    monkeypatch.setattr(client.app.ai.conversations, "save", refuse)
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        late = await client.post("/chat", json=_body("hi"))
+    [error] = [e for e in _events(late.text) if e["type"] == "error"]
+    assert ("out of date" in error["errorText"]) is conflict
+    assert len(reported) == (0 if conflict else 1)
+
+
+async def test_messages_leave_out_validation_feedback(start: ClientFactory) -> None:
+    checked = Agent(capabilities=[ai.Karu()])
+
+    @checked.output_validator
+    def mentions_ticket(text: str) -> str:
+        if "ticket" not in text:
+            raise ModelRetry("INTERNAL: mention the ticket")
+        return text
+
+    async def handler(r: web.Request) -> web.Response:
+        return await ai.chat(r, checked, scope="ada")
+
+    client = await start(handler=handler)
+    with client.fake_ai(["no", "ticket 7"]):
+        await client.post("/chat", json=_body("hi"))
+    async with client.scope():
+        saved = _texts(await ai.messages("c1", scope="ada"))
+    assert [text for role, text in saved if role == "user"] == ["hi"]
+    assert "INTERNAL" not in str(saved)
+    assert "ticket 7" in saved[-1][1]
 
 
 async def test_a_message_waits_for_the_answer_before_it(client: TestClient) -> None:

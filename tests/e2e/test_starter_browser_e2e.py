@@ -358,6 +358,24 @@ async def test_starter_chat_streams_stops_and_survives_a_reload(
     await page.wait_for_function("document.querySelector('#chat-message').value === 'Where to?'")
     assert await page.locator("article").count() == 2
     await page.unroute("**/chat")
+
+    # And one that never reached the server. An answer that was cut off says so.
+    await page.route("**/chat", lambda route: route.abort())
+    await page.get_by_label("Message").fill("Offline?")
+    await page.get_by_role("button", name="Send").click()
+    await page.get_by_text("could not be reached").wait_for()
+    assert await page.get_by_label("Message").input_value() == "Offline?"
+    assert [e for e in console_errors if "ERR_FAILED" not in e] == []
+    console_errors.clear()  # the browser logs the request that failed on purpose
+    await page.unroute("**/chat")
+
+    cut_off = 'data: {"type":"text-start"}\n\ndata: {"type":"abort"}\n\n'
+    await page.route(
+        "**/chat", lambda route: route.fulfill(content_type="text/event-stream", body=cut_off)
+    )
+    await page.get_by_role("button", name="Send").click()
+    await page.get_by_text("The answer was cut off.").wait_for()
+    await page.unroute("**/chat")
     await page.get_by_label("Message").fill("")
 
     # The browser restores the page as it was first loaded, before the answer.

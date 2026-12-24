@@ -47,7 +47,7 @@ from karu.session import StartSession
 from karu.testing import TestClient
 from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
-from karu.web import NotFoundError, Request, Response, json_response, stream
+from karu.web import NotFoundError, Request, Response, file, json_response, stream
 from karu.workflow import Workflow
 
 SPANISH = (
@@ -128,6 +128,11 @@ async def _no_model(request: Request) -> Response:
     raise model_not_found(_Person)
 
 
+async def _script(request: Request) -> Response:
+    del request
+    return file(__file__)
+
+
 async def _reworded(request: Request) -> Response:
     try:
         return await _no_model(request)
@@ -161,6 +166,7 @@ def _routes(router: Router, cfg: Config) -> None:
         group.get("/broken", _broken)
         group.get("/no-model", _no_model)
         group.get("/reworded", _reworded)
+        group.get("/script", _script)
         group.get("/page", _page)
         group.get("/stream", _stream)
 
@@ -255,6 +261,8 @@ async def test_errors_vary_on_the_language_too(client: TestClient) -> None:
         response = await client.get(path, headers=ES)
         assert response.status_code >= 400
         assert "accept-language" in response.headers["vary"].lower()
+    script = await client.get("/script", headers=ES)  # Caches must keep one copy for everyone.
+    assert (script.status_code, "vary" in script.headers) == (200, False)
 
 
 async def test_pages_receive_the_catalog_once_per_language(client: TestClient) -> None:
@@ -537,6 +545,7 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
             assert response.json()["message"] == message
         invalid = await client.post("/api/notes", json=[], headers=json_headers)
         assert invalid.json()["error"] == "Se necesita un objeto JSON"
+        assert "cookie" in response.headers["vary"].lower()
         await client.get("/", headers=ES)
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419

@@ -313,7 +313,7 @@ def extract_app(root: Path, views: Any) -> Extraction:
             _scan_script_file(path, where, out)
     views_dir = Path(views.views_dir)
     for name in views.env.list_templates():
-        if "::" in name:  # A package's own view.
+        if "::" in name or "/." in f"/{name}":  # A package's own view, or a hidden file.
             continue
         path = views_dir / name
         where = (path.relative_to(root) if path.is_relative_to(root) else path).as_posix()

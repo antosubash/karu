@@ -20,9 +20,9 @@ def register(router: Router, cfg: Config) -> None:
         EncryptCookies(),
         StartSession(),
         InertiaMiddleware(render_errors=True),  # renders resources/js/pages/Error.tsx
-        SetLocale(),
-        ValidateCSRFToken(),
         ShareInertiaProps(),
+        SetLocale(),  # after ShareInertiaProps, which finds the signed-in user
+        ValidateCSRFToken(),  # last, so that its error page has the props and the language
     )
     router.middleware(*web_mw).group(_web_routes)
     router.fallback(welcome.not_found)

@@ -315,10 +315,20 @@ def test_check_reads_the_apps_folder_from_anywhere(
         assert_translations_complete(app)
 
 
-async def test_extract_writes_nothing_while_a_file_cannot_be_read(root: Path) -> None:
+async def test_extract_retires_nothing_while_a_file_cannot_be_read(root: Path) -> None:
     await _run(root, "i18n:extract", "es")
-    before = _file(root).read_text(encoding="utf-8")
-    (root / "views" / "mail.html").write_text("{% if %}")
+    draft = 'msgid "Thanks"\nmsgstr "Gracias"'
+    path = _file(root)
+    text = path.read_text(encoding="utf-8").replace(
+        'msgid "Thanks"\nmsgstr ""', f"#, fuzzy\n{draft}"
+    )
+    path.write_text(text, encoding="utf-8")
+    mail = root / "views" / "mail.html"
+    source = mail.read_text()
+    (root / "views" / "._mail.html").write_bytes(b"\xff")
+    mail.write_text("{% if %}")
     code, output = await _run(root, "i18n:extract")
-    assert (code, "mail.html" in output) == (1, True)
-    assert _file(root).read_text(encoding="utf-8") == before
+    assert (code, "mail.html:" in output, "._mail" in output) == (0, True, False)
+    mail.write_text(source)
+    await _run(root, "i18n:extract")
+    assert f"#, fuzzy\n{draft}" in path.read_text(encoding="utf-8")

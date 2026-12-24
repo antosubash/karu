@@ -130,24 +130,6 @@ def test_session_prefix_env_and_redis_store_wiring() -> None:
     assert App(_opts()).config.session.prefix == "karu_sess:"
 
 
-async def test_start_session_capability_check_does_not_swallow_type_errors() -> None:
-    from karu.session._write import write_accepts_client_meta as _write_accepts_client_meta
-
-    class Narrow:
-        async def write(self, sid: str, data: Any, lifetime: float, *, user_id: Any = None) -> None:
-            return None
-
-    class Wide:
-        async def write(
-            self, sid: str, data: Any, lifetime: float, *, user_id: Any = None,
-            ip_address: Any = None, user_agent: Any = None,
-        ) -> None:  # fmt: skip
-            return None
-
-    assert not _write_accepts_client_meta(Narrow)
-    assert _write_accepts_client_meta(Wide)
-
-
 async def test_wildcard_proxy_warning_not_emitted_by_cli_commands(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

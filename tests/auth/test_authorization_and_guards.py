@@ -203,14 +203,6 @@ async def test_start_session_applies_pending_auth_cookies_on_guest_routes() -> N
         async def find_by_email(self, email: str) -> _RememberUser | None:
             return self.user if email == self.user.email else None
 
-        async def find_by_remember_token(
-            self, user_id: int | str, raw_token: str
-        ) -> _RememberUser | None:
-            digest = hashlib.sha256(raw_token.encode()).hexdigest()
-            if str(user_id) == str(self.user.id) and self.user.remember_token() == digest:
-                return self.user
-            return None
-
         async def update_remember_token(self, user: _RememberUser, raw_token: str | None) -> None:
             user.set_remember_token(
                 hashlib.sha256(raw_token.encode()).hexdigest() if raw_token else None
@@ -296,10 +288,6 @@ async def test_starter_template_share_inertia_props_resolves_session_user_on_pub
 
         async def find_by_email(self, email: str) -> _User | None:
             return self._u if email == self._u.email else None
-
-        async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> _User | None:
-            del user_id, raw_token
-            return None
 
         async def update_remember_token(self, user: _User, raw_token: str | None) -> None:
             del user, raw_token

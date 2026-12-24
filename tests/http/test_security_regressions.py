@@ -502,26 +502,17 @@ async def test_current_password_calls_request_user_method() -> None:
             u = await model.create(
                 _RegUser, {"name": "A", "email": "a@e.test", "password": pw_hash}, db=db
             )
-            await users.update_remember_token(u, "tok")
-            enc = client.app.encrypter
-            assert enc is not None
-            from karu.cookie import Cookie
-            from karu.cookie import encrypt as encrypt_cookie
-
-            rem_cookie = encrypt_cookie(Cookie("karu_remember", f"{u.id}|tok"), enc)
-            cookie_hdr = f"karu_remember={rem_cookie.value}"
+            client.acting_as(u)
 
             bad = await client.post(
                 "/api/check-pw",
                 json={"current_password": "wrong"},
-                headers={"Cookie": cookie_hdr},
             )
             assert bad.status_code == 422
 
             ok = await client.post(
                 "/api/check-pw",
                 json={"current_password": "correct-horse"},
-                headers={"Cookie": cookie_hdr},
             )
             assert ok.status_code == 200
     finally:
@@ -576,15 +567,17 @@ async def test_precognition_opt_in_session_purity_and_non_ascii_csrf() -> None:
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
-    ) -> None:
+    ) -> bool:
         writes.append(session_id)
-        await orig_write(
+        return await orig_write(
             session_id,
             data,
             lifetime,
+            existing=existing,
             user_id=user_id,
             ip_address=ip_address,
             user_agent=user_agent,

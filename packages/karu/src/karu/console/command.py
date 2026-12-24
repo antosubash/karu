@@ -48,6 +48,9 @@ class Command(Protocol):
     ``tick_process = "name"`` sets the process kind used by ``Tick.processes`` (default: the
     command name; ``queue:work`` is ``"queue"``, ``schedule:work`` is ``"schedule"``).
 
+    A command that serves the app, and so starts and stops it itself, sets
+    ``manages_lifespan = True``. The app is then not started around ``handle``.
+
     Declare arguments and options with Click in ``params``, and read them from ``c.params``::
 
         params = (

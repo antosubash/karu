@@ -128,19 +128,23 @@ async def send_file(
         return await send_buffered(send, not_modified, head_request=False)
 
     status = resp.status
+    sent = False
 
     async def _send(message: MutableMapping[str, Any]) -> None:
-        nonlocal status
+        nonlocal status, sent
         out = dict(message)
         if out["type"] == "http.response.start":
             status = int(out["status"])
             if status in (400, 416):  # built by FileResponse without the headers set above
                 out["headers"] = [*out["headers"], *build_range_error_headers(extra).raw]
+        elif not out.get("more_body", False):
+            sent = True
         await send(out)
 
     async def _receive() -> MutableMapping[str, Any]:
         message = await receive()
-        if disconnect_event is not None and message["type"] == "http.disconnect":
+        # Servers also report a disconnect once the whole response is out: that one is no abort.
+        if disconnect_event is not None and message["type"] == "http.disconnect" and not sent:
             disconnect_event.set()
         return message
 

@@ -10,7 +10,7 @@ import click
 
 from karu.console.command import Command
 
-__all__ = ["build_command", "help_text", "parse_params", "unknown_command_message"]
+__all__ = ["build_command", "help_text", "parse", "parse_params", "unknown_command_message"]
 
 # Commands known from other frameworks that Karu leaves out on purpose, with what to use.
 _REMOVED_HINTS = {
@@ -21,6 +21,14 @@ _REMOVED_HINTS = {
     "migrate:reset": "Karu migrations are forward-only; use migrate:fresh in development.",
     "migrate:refresh": "Karu migrations are forward-only; use migrate:fresh in development.",
 }
+
+
+class _KaruCommand(click.Command):
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        # Click would read the word after a bare --isolated as its exit code.
+        end = args.index("--") if "--" in args else len(args)
+        options = ["--isolated=0" if arg == "--isolated" else arg for arg in args[:end]]
+        return super().parse_args(ctx, [*options, *args[end:]])
 
 
 def build_command(
@@ -36,7 +44,7 @@ def build_command(
             echo(ctx.get_help())
             ctx.exit()
 
-    return click.Command(
+    return _KaruCommand(
         command.name,
         callback=callback,
         help=command.description,
@@ -50,10 +58,8 @@ def build_command(
             ),
             click.Option(
                 ["--isolated"],
-                is_flag=False,
-                flag_value=0,
                 type=int,
-                metavar="[CODE]",
+                metavar="[=CODE]",
                 help="Skip the run, with this exit code (0), while another one is going.",
             ),
             click.Option(
@@ -68,12 +74,19 @@ def build_command(
     )
 
 
-def parse_params(
+def parse(
     command: Command, args: Sequence[str] = (), *, echo: Callable[[str], None] = click.echo
-) -> dict[str, Any]:
-    """Parse ``args``; raises ``click.UsageError``, or ``click.exceptions.Exit`` for ``--help``."""
-    with build_command(command, echo=echo).make_context(command.name, list(args)) as ctx:
-        return ctx.params
+) -> click.Context:
+    """Parse ``args``; raises ``click.UsageError``, or ``click.exceptions.Exit`` for ``--help``.
+
+    Close the context when the command is done: that closes the files Click opened for it.
+    """
+    return build_command(command, echo=echo).make_context(command.name, list(args))
+
+
+def parse_params(command: Command, args: Sequence[str] = ()) -> dict[str, Any]:
+    """Return the values ``handle()`` finds in ``c.params`` when it runs with ``args``."""
+    return parse(command, args).params
 
 
 def help_text(command: Command) -> str:

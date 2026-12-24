@@ -14,7 +14,7 @@ from rich.text import Text
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
-from karu.console._click import parse_params, unknown_command_message
+from karu.console._click import parse, unknown_command_message
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -151,7 +151,7 @@ class Console:
             self._console.print(text, markup=False, highlight=False, soft_wrap=True)
 
         try:
-            params = parse_params(command, raw_args[1:], echo=echo)
+            parsed = parse(command, raw_args[1:], echo=echo)
         except click.exceptions.Exit as exc:
             return exc.exit_code
         except click.UsageError as exc:
@@ -159,7 +159,10 @@ class Console:
             if exc.ctx is not None:
                 echo(exc.ctx.get_usage())
             return exc.exit_code
-        return await self.execute(command, params, enter_app=enter_app)
+        try:
+            return await self.execute(command, parsed.params, enter_app=enter_app)
+        finally:
+            parsed.close()
 
     async def execute(
         self, command: Command, params: Mapping[str, Any], *, enter_app: bool = True

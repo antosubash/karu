@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from karu._internal.scope import (
+    DB_STICKY_ALL_EXTRA,
     DB_STICKY_ALL_KEY,
     DB_STICKY_PREFIX,
     bind_tx,
@@ -19,6 +20,8 @@ from karu._internal.scope import (
     current_unit,
     is_tx_suppressed,
     merge_cow_attrs,
+    reading_from_primary,
+    reads_from_primary,
     reset_tx,
 )
 
@@ -32,11 +35,12 @@ __all__ = [
     "reset_test_tx",
     "run_after_commit",
     "run_in_tx",
+    "without_sticky",
     "writer",
 ]
 
-_writer_override: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
-    "karu_db_writer_override", default=frozenset()
+_sticky_paused: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "karu_db_sticky_paused", default=False
 )
 _db_tx_map: contextvars.ContextVar[tuple[tuple[str, Any], ...]] = contextvars.ContextVar(
     "karu_db_tx_map", default=()
@@ -90,23 +94,32 @@ def reset_db_tx(tokens: tuple[contextvars.Token[Any], contextvars.Token[Any]]) -
         reset_tx(primary_tok)
 
 
+@contextlib.contextmanager
+def without_sticky() -> Generator[None]:
+    """Don't pin later reads to the primary for writes made here, such as saving a session."""
+    token = _sticky_paused.set(True)
+    try:
+        yield
+    finally:
+        _sticky_paused.reset(token)
+
+
 def mark_sticky(db_identity: str) -> None:
     """Pin subsequent reads in the active UnitScope to the primary engine."""
     unit = current_unit()
-    if unit is not None:
+    if unit is not None and not _sticky_paused.get():
         unit.set_extra(f"{DB_STICKY_PREFIX}{db_identity}", True)
 
 
 def is_writer_forced(db_identity: str) -> bool:
     """Return True if reads for db_identity must route to the primary engine."""
-    override = _writer_override.get()
-    if DB_STICKY_ALL_KEY in override or db_identity in override:
+    if reads_from_primary(db_identity):
         return True
     unit = current_unit()
     if unit is None:
         return False
     return bool(
-        unit.get_extra(f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}", False)
+        unit.get_extra(DB_STICKY_ALL_EXTRA, False)
         or unit.get_extra(f"{DB_STICKY_PREFIX}{db_identity}", False)
     )
 
@@ -114,13 +127,8 @@ def is_writer_forced(db_identity: str) -> bool:
 @contextlib.contextmanager
 def writer(db: Any = None) -> Generator[None]:
     """Force reads inside this block to route to the primary (writer) engine."""
-    current = _writer_override.get()
-    key = DB_STICKY_ALL_KEY if db is None else str(db.identity)
-    token = _writer_override.set(current | {key})
-    try:
+    with reading_from_primary(DB_STICKY_ALL_KEY if db is None else str(db.identity)):
         yield
-    finally:
-        _writer_override.reset(token)
 
 
 async def run_after_commit(callbacks: Sequence[Callable[[], Awaitable[Any] | Any]]) -> None:

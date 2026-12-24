@@ -5,11 +5,10 @@ from __future__ import annotations
 import contextlib
 import re
 from collections import Counter, defaultdict
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from typing import Any, NamedTuple
 
 import sqlalchemy as sa
-from alembic.migration import MigrationContext
 from alembic.operations import BatchOperations, Operations
 from sqlalchemy.exc import OperationalError
 
@@ -22,11 +21,12 @@ from karu.schema.ops import (
     column_uniques,
     create_indexes,
     dropped_fk_names,
-    fk_name,
     idx_name,
+    operations,
     replaced_fk_names,
     sa_column,
     short_name,
+    stored_fk_names,
 )
 
 __all__ = [
@@ -76,11 +76,13 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
     return False
 
 
-def sqlite_foreign_key_violations(conn: Any) -> dict[tuple[Any, ...], list[str]]:
+def sqlite_foreign_key_violations(
+    conn: Any, renamed: Mapping[str, str]
+) -> dict[tuple[Any, ...], list[str]]:
     """Return a "child -> parent" line for each row whose parent is missing.
 
     They are grouped by columns and values, which stay the same when a table is renamed or a
-    rebuild renumbers its rows.
+    rebuild renumbers its rows. ``renamed`` maps new column names to old ones.
     """
     found: defaultdict[tuple[Any, ...], list[str]] = defaultdict(list)
     for table in sa.inspect(conn).get_table_names():
@@ -94,13 +96,14 @@ def sqlite_foreign_key_violations(conn: Any) -> dict[tuple[Any, ...], list[str]]
         check = sa.func.pragma_foreign_key_check(table).table_valued("rowid", "fkid")
         for (key_id, parent), count in Counter((row[3], row[2]) for row in broken).items():
             columns, label = keys[key_id].columns, f"{table} -> {parent}"
+            old_columns = tuple(renamed.get(name, name) for name in columns)
             if broken[0][1] is None:  # a table without row ids
-                found[columns] += [label] * count
+                found[old_columns] += [label] * count
                 continue
             rows = sa.select(check.c.rowid).where(check.c.fkid == key_id)
             stmt = sa.select(*map(sa.column, columns)).select_from(sa.table(table))
             for row in conn.execute(stmt.where(sa.literal_column("rowid").in_(rows))):
-                found[*columns, *row].append(label)
+                found[*old_columns, *row].append(label)
     return found
 
 
@@ -223,11 +226,12 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         if not _columns_in(chk["sqltext"]) & dropped:
             check = sa.CheckConstraint(sql_text(chk["sqltext"]), name=chk["name"])
             found.append_constraint(check)
-    keys = {key.columns: key for key in _foreign_keys(conn, table).values()}
-    for fk in found.foreign_key_constraints:
-        key = keys[tuple(fk.column_keys)]
-        fk.name = fk.name or fk_name(table, key.columns)
-        fk.ondelete, fk.onupdate = key.on_delete, key.on_update
+    actions = {key.columns: key for key in _foreign_keys(conn, table).values()}
+    keys = list(found.foreign_key_constraints)
+    names = stored_fk_names(table, [(str(k.name) if k.name else None, k.column_keys) for k in keys])
+    for key, (name, columns) in zip(keys, names, strict=True):
+        stored_key = actions[tuple(columns)]
+        key.name, key.ondelete, key.onupdate = name, stored_key.on_delete, stored_key.on_update
     return found
 
 
@@ -253,11 +257,11 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
 @contextlib.contextmanager
 def _rebuild(
     ops: Operations, conn: Any, bp: Blueprint, *, dropped: Sequence[str] = ()
-) -> Generator[BatchOperations]:
+) -> Generator[tuple[BatchOperations, sa.Table]]:
     """Recreate a table through Alembic, and drop the ``dropped`` columns from it.
 
     The new table has them without constraints, so that SQLite can drop them itself. It refuses
-    to when a view, a trigger or a generated column uses one.
+    to when a view, a trigger or a generated column uses one. Yields the table as it was, too.
     """
     table, gone = bp.table, {name.lower() for name in dropped}
     replay = _take_indexes_and_triggers(conn, table, gone)
@@ -275,7 +279,7 @@ def _rebuild(
             for name in dropped:
                 batch.drop_column(name)
                 batch.add_column(sa.Column(name, sa.Integer()))
-            yield batch
+            yield batch, current
     finally:
         conn.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
     for sql in replay:
@@ -287,7 +291,7 @@ def _rebuild(
 def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
     """Alter a table in the order the PostgreSQL version does."""
     sync_conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
-    ops = Operations(MigrationContext.configure(sync_conn))
+    ops = operations(sync_conn)
     for name in bp.dropped_indexes:
         exists = sync_conn.exec_driver_sql(
             "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)
@@ -295,7 +299,7 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
         ops.drop_index(name if exists else short_name(name), table_name=bp.table)
     dropped_keys = dropped_fk_names(sync_conn, bp)
     if _rebuilds_to_drop(bp):
-        with _rebuild(ops, sync_conn, bp, dropped=bp.dropped_columns) as batch:
+        with _rebuild(ops, sync_conn, bp, dropped=bp.dropped_columns) as (batch, _):
             for name in dropped_keys:
                 batch.drop_constraint(name, type_="foreignkey")
     for old, new in bp.renamed_columns:
@@ -314,15 +318,18 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
 def _add_by_rebuild(ops: Operations, conn: Any, bp: Blueprint) -> None:
     existing = {c["name"]: c for c in sa.inspect(conn).get_columns(bp.table)}
     replaced = replaced_fk_names(conn, bp)
-    with _rebuild(ops, conn, bp) as batch:
+    with _rebuild(ops, conn, bp) as (batch, stored):
         for name in replaced:
             batch.drop_constraint(name, type_="foreignkey")
         for col in bp.columns:
-            current = existing.get(col.name)
-            if col.is_change and not (col.generated_expr or (current or {}).get("computed")):
-                batch.alter_column(col.name, **alter_kwargs(current, col, "sqlite"))
+            computed = stored.c[col.name].computed if col.is_change else None
+            if col.is_change and not col.generated_expr and computed is None:
+                batch.alter_column(col.name, **alter_kwargs(existing[col.name], col, "sqlite"))
             elif not _adds_natively(col):
+                new = sa_column(bp.table, col, "sqlite")
                 if col.is_change:
                     batch.drop_column(col.name)
-                batch.add_column(sa_column(bp.table, col, "sqlite"))
+                if computed is not None and not col.generated_expr:
+                    new = sa.Column(new.name, new.type, computed._copy(), nullable=new.nullable)
+                batch.add_column(new)
         add_constraints(batch, bp, bp.uniques)

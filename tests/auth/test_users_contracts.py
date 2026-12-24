@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -98,21 +97,6 @@ class _MemoryUsers:
             if user.email.strip().lower() == normalized:
                 return user
         return None
-
-    async def find_by_remember_token(
-        self, user_id: int | str, raw_token: str
-    ) -> _MemoryUser | None:
-        if not raw_token:
-            return None
-        candidate = await self.find_by_id(user_id)
-        if candidate is None:
-            return None
-        stored = candidate.remember_token()
-        if not stored:
-            return None
-        if not hmac.compare_digest(stored, hash_remember_token(raw_token)):
-            return None
-        return candidate
 
     async def update_remember_token(self, user: _MemoryUser, raw_token: str | None) -> None:
         hashed = hash_remember_token(raw_token) if raw_token is not None else None

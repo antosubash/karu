@@ -28,6 +28,7 @@ __all__ = [
     "emit_query_event",
     "raw",
     "to_db_value",
+    "to_sqlite_number",
     "to_sqlite_value",
     "values",
 ]
@@ -215,10 +216,22 @@ def to_sqlite_value(val: Any) -> Any:
     if isinstance(val, (datetime, date, time_of_day)):
         return val.isoformat()
     if isinstance(val, Decimal):
-        if not val.is_finite():
-            raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
-        return format(val, "f")
+        return format(_finite(val), "f")
     return str(val) if isinstance(val, UUID) else val
+
+
+def to_sqlite_number(val: Decimal) -> float:
+    """Return a Decimal in raw SQL as a number, because it may be compared with an expression.
+
+    SQLite turns text into a number for a column, but not for one such as ``sum(price)``.
+    """
+    return float(_finite(val))
+
+
+def _finite(val: Decimal) -> Decimal:
+    if not val.is_finite():
+        raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
+    return val
 
 
 def coerce_dialect_value(val: Any, dialect_name: str) -> Any:

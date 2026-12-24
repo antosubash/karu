@@ -784,3 +784,25 @@ async def test_a_cancelled_schema_transaction_reports_the_timeout(sqlite_db: DB)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(waiting, 0.2)
     assert await sqlite_db.scalar("PRAGMA foreign_keys") == 1
+
+
+async def test_changing_a_generated_column_keeps_its_expression(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("t", lambda t: (t.id(), t.integer("g").generated_as("id * 2")))
+    await sqlite_db.table("t").insert({"id": 1})
+    await s.alter("t", lambda t: t.big_integer("g").nullable().change())
+    await sqlite_db.table("t").insert({"id": 2})
+    assert await sqlite_db.table("t").pluck("g") == [2, 4]
+
+
+async def test_a_key_keeps_its_name_when_its_column_is_renamed(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
+    async with s.transaction():
+        await s.alter("members", lambda t: t.rename_column("team_id", "squad_id"))
+    await s.alter("members", lambda t: t.foreign_id("team_id").nullable().constrained())
+    await s.alter("members", lambda t: t.check("squad_id > 0"))
+    keys = await sqlite_db.select("SELECT \"from\" FROM pragma_foreign_key_list('members')")
+    assert sorted(key["from"] for key in keys) == ["squad_id", "team_id"]

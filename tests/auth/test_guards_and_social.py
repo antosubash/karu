@@ -7,11 +7,9 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
 
 import httpx
 import pytest
-import redis.asyncio as aioredis
 
 from karu import App, Options, Routes, model
 from karu._internal.clock import FrozenClock
@@ -76,7 +74,6 @@ from karu.crypt import generate_key
 from karu.db import open_db
 from karu.hash import Hasher
 from karu.rate import RateLimiter
-from karu.redis import RedisSessionStore
 from karu.routing import Router
 from karu.schema import Schema
 from karu.session import (
@@ -88,7 +85,6 @@ from karu.session import (
     create_sessions_table,
 )
 from karu.testing import TestClient
-from karu.testing.services import require_postgres, require_redis
 from karu.web import Request, Response, json_response, no_content
 
 
@@ -159,7 +155,7 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
     await _create_auth_tables(db)
     store = DatabaseSessionStore(db)
     users = ModelUsers(AuthUser, remember_token_col="remember_token_hash", db=db)
-    guard = SessionGuard(users, session_store=store)
+    guard = SessionGuard(users)
     events: list[Any] = []
 
     def api(router: Router) -> None:
@@ -260,8 +256,6 @@ async def test_remember_token_uses_sha256_not_raw() -> None:
     await users.update_remember_token(u, raw)
     assert u.remember_token_hash == hash_remember_token(raw)
     assert u.remember_token_hash == hashlib.sha256(raw.encode()).hexdigest()
-    assert await users.find_by_remember_token(u.auth_id(), raw) is not None
-    assert await users.find_by_remember_token(u.auth_id(), "wrong-token") is None
     await db.close()
 
 
@@ -345,67 +339,12 @@ async def test_attempt_throttled_ipv6_64_and_dummy_check_order() -> None:
     await db.close()
 
 
-async def test_logout_other_devices_postgres_and_redis() -> None:
-    pg_test_url = require_postgres()
-    redis_test_url = require_redis()
-    schema_name = f"karu_t_{uuid4().hex[:10]}"
-    admin_db = open_db(DatabaseConfig(url=SecretStr(pg_test_url)))
-    await admin_db.exec(f'CREATE SCHEMA "{schema_name}"')
-
-    pg_url = f"{pg_test_url}?options=-csearch_path%3D{schema_name}"
-    db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
-    redis_prefix = f"karu_test_auth:{uuid4().hex[:10]}:"
-    rclient = aioredis.from_url(redis_test_url)
-    try:
-        await _create_auth_tables(db)
-        hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
-        pw_hash = await hasher.make("correct-horse")
-        u = await model.create(
-            AuthUser, {"name": "Linus", "email": "linus@example.com", "password": pw_hash}, db=db
-        )
-        users = ModelUsers(AuthUser, remember_token_col="remember_token_hash", db=db)
-
-        for store in (
-            DatabaseSessionStore(db),
-            RedisSessionStore(rclient, prefix=redis_prefix),
-        ):
-            guard = SessionGuard(users, hasher=hasher, session_store=store)
-            other_a = Session()
-            other_b = Session()
-            current = Session()
-            await store.write(other_a.id, {"_user_id": u.id}, 3600, user_id=u.id)
-            await store.write(other_b.id, {"_user_id": u.id}, 3600, user_id=u.id)
-            await store.write(current.id, {"_user_id": u.id}, 3600, user_id=u.id)
-
-            app = App(Options(env=read_testing_env(), db=db))
-            async with app.scope():
-                with with_user(u):
-                    fake_req: Any = type("_Req", (), {"session": current, "app": app})()
-                    with pytest.raises(UnauthorizedError):
-                        await guard.logout_other_devices(fake_req, "wrong-pw")
-                    removed = await guard.logout_other_devices(fake_req, "correct-horse")
-                    assert removed == 3
-            assert await store.read(other_a.id) is None
-            assert await store.read(other_b.id) is None
-            assert await store.read(current.id) is not None
-            await app.close()
-        hasher.close()
-    finally:
-        await db.close()
-        keys = [k async for k in rclient.scan_iter(match=f"{redis_prefix}*")]
-        if keys:
-            await rclient.delete(*keys)
-        await rclient.aclose()
-        await admin_db.exec(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE')
-        await admin_db.close()
-
-
 async def test_via_or_session_optional_and_redirect_intended() -> None:
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     await _create_auth_tables(db)
     store = MemorySessionStore()
     users = ModelUsers(AuthUser, remember_token_col="remember_token_hash", db=db)
-    guard = SessionGuard(users, session_store=store)
+    guard = SessionGuard(users)
     token_user = await model.create(
         AuthUser, {"name": "Tok", "email": "tok@example.com", "password": "x"}, db=db
     )
@@ -517,7 +456,7 @@ async def test_password_reset_and_sha256_email_verification() -> None:
             assert await broker.send_reset_link("eve@example.com", lambda t: f"/reset/{t}") is True
             _, raw_tok, _ = sent[0]
             row = await db.table("password_reset_tokens").where("email", "eve@example.com").first()
-            assert row is not None and row["token"] == hash_reset_token(raw_tok)
+            assert row is not None and row["token"] == hash_reset_token(raw_tok, sent[0][0].id)
             assert len(row["token"]) == 64
 
             # Wrong token fails; valid token works once; replay fails.

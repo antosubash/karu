@@ -390,10 +390,6 @@ class _FakeUsers:
     async def find_by_email(self, email: str) -> _FakeUser | None:
         return self._user if email == self._user.email else None
 
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> _FakeUser | None:
-        _ = (user_id, raw_token)
-        return None
-
     async def update_remember_token(self, user: _FakeUser, raw_token: str | None) -> None:
         _ = (user, raw_token)
 

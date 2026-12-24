@@ -7,8 +7,6 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 import sqlalchemy as sa
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
@@ -28,6 +26,7 @@ from karu.schema.ops import (
     concurrent_index_sql,
     create_table_sync,
     has_sync_alter_ops,
+    operations,
     verify_pg_index_row,
 )
 
@@ -39,6 +38,8 @@ class Schema:
 
     def __init__(self, db: DB) -> None:
         self.db = db
+        #: New column names to old ones, in the open ``transaction()``.
+        self._renamed: dict[str, str] = {}
 
     def _validate_online_indexes(self, indexes: list[IndexDef]) -> list[IndexDef]:
         online = [idx for idx in indexes if idx.online]
@@ -70,19 +71,17 @@ class Schema:
     async def _run_ddl(self, fn: Callable[[Any], Any], sql_hint: str) -> None:
         """Run ``fn(sync_conn)`` as a write and forget the column types it may have changed."""
         try:
-            await self.db._run_write(lambda c: c.run_sync(fn), sql_hint=sql_hint)
+            await self.db._run_write(
+                lambda c: c.run_sync(fn), sql_hint=sql_hint, undo_on_error=True
+            )
         finally:
             self.db.forget_column_types()
 
     async def _alter_sqlite(self, bp: Blueprint) -> None:
-        def alter(conn: Any) -> None:
-            with conn.begin_nested():  # a caller may catch the error and commit
-                alter_sqlite_sync(conn, bp)
-
         hint, tx = f"ALTER TABLE {bp.table}", self.db.active_tx()
         if tx is None and sqlite_needs_rebuild(bp):
             async with self.transaction():
-                await self._run_ddl(alter, hint)
+                await self._run_ddl(lambda sc: alter_sqlite_sync(sc, bp), hint)
             return
         if tx is not None and sqlite_needs_rebuild(bp):
             declared = [*bp.foreign_keys, *(col.fk_ref for col in bp.columns if col.fk_ref)]
@@ -96,7 +95,7 @@ class Schema:
                     "while foreign keys are enabled and child tables reference it; open the "
                     "transaction with schema.transaction() instead of db.transaction()."
                 )
-        await self._run_ddl(alter, hint)
+        await self._run_ddl(lambda sc: alter_sqlite_sync(sc, bp), hint)
 
     async def create(self, table: str, fn: Callable[[Blueprint], Any]) -> None:
         bp = Blueprint(table)
@@ -116,6 +115,8 @@ class Schema:
         if has_sync_alter_ops(bp):
             if self.db.dialect.name == "sqlite":
                 await self._alter_sqlite(bp)
+                for old_name, new_name in bp.renamed_columns:
+                    self._renamed[new_name] = self._renamed.pop(old_name, old_name)
             else:
                 await self._run_ddl(
                     lambda sc: alter_postgres_sync(sc, bp), f"ALTER TABLE {bp.table}"
@@ -126,23 +127,18 @@ class Schema:
     async def rename(self, old: str, new: str) -> None:
         old_id, new_id = validate_identifier(old), validate_identifier(new)
 
-        def _sync(sc: Any) -> None:
-            Operations(MigrationContext.configure(sc)).rename_table(old_id, new_id)
-
-        await self._run_ddl(_sync, f"RENAME {old_id}->{new_id}")
+        await self._run_ddl(
+            lambda sc: operations(sc).rename_table(old_id, new_id), f"RENAME {old_id}->{new_id}"
+        )
 
     async def drop(self, table: str) -> None:
         tbl = validate_identifier(table)
-
-        def _sync(sc: Any) -> None:
-            Operations(MigrationContext.configure(sc)).drop_table(tbl)
-
-        await self._run_ddl(_sync, f"DROP TABLE {tbl}")
+        await self._run_ddl(lambda sc: operations(sc).drop_table(tbl), f"DROP TABLE {tbl}")
 
     async def drop_if_exists(self, table: str) -> None:
         tbl = validate_identifier(table)
         await self._run_ddl(
-            lambda sc: Operations(MigrationContext.configure(sc)).drop_table(tbl, if_exists=True),
+            lambda sc: operations(sc).drop_table(tbl, if_exists=True),
             f"DROP TABLE IF EXISTS {tbl}",
         )
 
@@ -217,9 +213,10 @@ class Schema:
                 yield
             return
         async with self.db.sqlite_transaction_without_foreign_keys() as tx:
-            before = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            self._renamed = {}
+            before = await tx.conn.run_sync(sqlite_foreign_key_violations, {})
             yield
-            after = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            after = await tx.conn.run_sync(sqlite_foreign_key_violations, self._renamed)
             broken = [
                 f"{rows[-1]} {key}"
                 for key, rows in after.items()

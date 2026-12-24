@@ -458,3 +458,19 @@ async def test_rows_have_the_columns_added_since_the_last_read(db: DB) -> None:
     assert await db.table("grows").get() == [{"id": 1}]
     await schema.alter("grows", lambda t: t.integer("n").default(2))
     assert await db.table("grows").get() == [{"id": 1, "n": 2}]
+
+
+async def test_distinct_queries_can_be_ordered_by_a_selected_expression(db: DB) -> None:
+    numbers = await _numbers(db)
+    twice = raw("a * :k", {"k": 2})
+    for selected in (twice, raw("a * :k as v", {"k": 2})):
+        rows = await numbers.select(selected).distinct().order_by(twice, "desc").get()
+        assert [next(iter(row.values())) for row in rows] == [10, 8, 6, 4, 2]
+
+
+async def test_raw_sql_refuses_decimals_that_are_not_finite(db: DB) -> None:
+    if db.dialect.name == "sqlite":
+        with pytest.raises(ValueError, match="non-finite"):
+            await db.scalar("SELECT :p", {"p": Decimal("NaN")})
+        with pytest.raises(DBError, match="non-finite"):
+            await db.table("qs_users").where_raw("id > :p", {"p": Decimal("NaN")}).get()

@@ -36,9 +36,11 @@ __all__ = [
     "foreign_keys",
     "has_sync_alter_ops",
     "idx_name",
+    "operations",
     "replaced_fk_names",
     "sa_column",
     "short_name",
+    "stored_fk_names",
     "verify_pg_index_row",
 ]
 
@@ -51,6 +53,10 @@ JOIN pg_namespace n ON n.oid = idx_cls.relnamespace
 WHERE idx_cls.relname = :idx_name
   AND n.nspname = current_schema()
 """.strip()
+
+
+def operations(sync_conn: Any) -> Operations:
+    return Operations(MigrationContext.configure(sync_conn))
 
 
 def has_sync_alter_ops(bp: Blueprint) -> bool:
@@ -140,8 +146,7 @@ def alter_kwargs(existing: dict[str, Any] | None, col: ColumnDef, dialect: str) 
 
 def create_table_sync(sync_conn: Any, bp: Blueprint, dialect_name: str) -> None:
     """Create a table with constraints and non-online indexes via local Operations."""
-    ctx = MigrationContext.configure(sync_conn)
-    ops = Operations(ctx)
+    ops = operations(sync_conn)
     items: list[Any] = [sa_column(bp.table, col, dialect_name) for col in bp.columns]
     if bp.primary_keys:
         items.append(sa.PrimaryKeyConstraint(*bp.primary_keys, name=bp.primary_name))
@@ -168,34 +173,44 @@ def foreign_keys(bp: Blueprint) -> list[ForeignKeyDef]:
     return [*bp.foreign_keys, *(c.fk_ref for c in bp.columns if c.is_change and c.fk_ref)]
 
 
+def stored_fk_names(
+    table: str, keys: Sequence[tuple[str | None, Sequence[str]]]
+) -> list[tuple[str, Sequence[str]]]:
+    """Name each existing key, given as (name, columns). SQLite keeps some without a name."""
+    taken = {name for name, _ in keys}
+    out: list[tuple[str, Sequence[str]]] = []
+    for name, columns in keys:
+        generated = fk_name(table, columns)
+        if generated in taken:  # by a key whose column was renamed
+            generated = short_name(f"{generated}_2")
+        out.append((name or generated, columns))
+    return out
+
+
+def _existing_keys(conn: Any, table: str) -> list[tuple[str, Sequence[str]]]:
+    keys = sa.inspect(conn).get_foreign_keys(table)
+    return stored_fk_names(table, [(fk["name"], fk["constrained_columns"]) for fk in keys])
+
+
 def replaced_fk_names(conn: Any, bp: Blueprint) -> list[str]:
     """Return the existing keys that a changed column declares again."""
     changed = [[c.name] for c in bp.columns if c.is_change and c.fk_ref]
     if not changed:
         return []
-    keys = sa.inspect(conn).get_foreign_keys(bp.table)
-    return [
-        fk["name"] or fk_name(bp.table, fk["constrained_columns"])
-        for fk in keys
-        if fk["constrained_columns"] in changed
-    ]
+    return [name for name, columns in _existing_keys(conn, bp.table) if columns in changed]
 
 
 def dropped_fk_names(conn: Any, bp: Blueprint) -> list[str]:
-    """Return the stored names of the keys to drop.
+    """Return the stored names of the keys to drop, except those that go with their column.
 
-    Keys made without a name have another one than ``fk_name()`` gives, or none on SQLite.
+    A key that was created without a name is also found by the one ``fk_name()`` gives.
     """
     if not bp.dropped_foreigns:
         return []
-    stored: dict[str, str] = {}
-    gone: set[str] = set()
-    for fk in sa.inspect(conn).get_foreign_keys(bp.table):
-        generated = fk_name(bp.table, fk["constrained_columns"])
-        name = fk["name"] or generated
-        stored |= {name: name, **({} if generated in stored else {generated: name})}
-        if {*fk["constrained_columns"]} & {*bp.dropped_columns}:
-            gone.add(name)  # with its column
+    keys = _existing_keys(conn, bp.table)
+    stored = {fk_name(bp.table, columns): name for name, columns in keys}
+    stored |= {name: name for name, _ in keys}
+    gone = {name for name, columns in keys if {*columns} & {*bp.dropped_columns}}
     names = [(name, short_name(name)) for name in bp.dropped_foreigns]
     found = [stored.get(name) or stored.get(short, short) for name, short in names]
     return [name for name in found if name not in gone]
@@ -232,7 +247,7 @@ def add_constraints(ops: Any, bp: Blueprint, uniques: Sequence[IndexDef], *table
 
 def alter_postgres_sync(sync_conn: Any, bp: Blueprint) -> None:
     """Alter a PostgreSQL table using native Alembic DDL operations."""
-    ops = Operations(MigrationContext.configure(sync_conn))
+    ops = operations(sync_conn)
     for name in bp.dropped_indexes:
         ops.drop_index(short_name(name), table_name=bp.table)
     for name in dropped_fk_names(sync_conn, bp):

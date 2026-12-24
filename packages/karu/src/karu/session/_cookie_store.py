@@ -5,24 +5,17 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from karu._internal.clock import clock_timestamp
-from karu._internal.json import decode_json, encode_json, encode_json_str
+from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.cookie import Cookie
 from karu.cookie import decrypt as decrypt_cookie
 from karu.cookie import encrypt as encrypt_cookie
 from karu.session.session import SessionTooLargeError, is_valid_session_id
 
-__all__ = ["MAX_COOKIE_HEADER_BYTES", "CookieSessionStore", "json_roundtrip"]
+__all__ = ["MAX_COOKIE_HEADER_BYTES", "CookieSessionStore"]
 
 MAX_COOKIE_HEADER_BYTES = 4096
 type SameSite = Literal["lax", "strict", "none"]
-
-
-def json_roundtrip(data: dict[str, Any]) -> dict[str, Any]:
-    decoded = decode_json(encode_json(data))
-    if not isinstance(decoded, dict):
-        raise TypeError("Session data must serialize to a JSON object.")
-    return decoded
 
 
 class CookieSessionStore:
@@ -60,7 +53,7 @@ class CookieSessionStore:
         """Build an AES-256-GCM encrypted Set-Cookie and reject final headers over 4096 bytes."""
         envelope = {
             "id": session_id,
-            "d": json_roundtrip(data),
+            "d": data,
             "e": clock_timestamp(self._clock) + max(0.0, float(lifetime)),
             "u": user_id,
         }
@@ -122,12 +115,14 @@ class CookieSessionStore:
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
-    ) -> None:
-        del ip_address, user_agent
+    ) -> bool:
+        del existing, ip_address, user_agent
         self.encode_cookie(session_id, data, lifetime, user_id=user_id)
+        return True
 
     async def destroy(self, session_id: str) -> bool:
         del session_id

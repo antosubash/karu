@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 from collections.abc import Sequence
 from urllib.parse import unquote_to_bytes
 
 from karu._internal.errors import ExpiredSignatureError, InvalidSignatureError
 from karu._internal.protocols import Clock, EncrypterProtocol
+from karu._internal.signing import sign_message, verify_message
 from karu.crypt.types import MissingKeyError
 from karu.dates import now as date_now
 
@@ -50,20 +49,23 @@ def canonical_message(
     raw_path: bytes,
     raw_query: bytes,
     *,
+    domain: str = "",
     ignore: Sequence[str] = (),
 ) -> bytes:
-    """Build canonical wire-byte message for HMAC signing (un-decoded path & query)."""
+    """Build canonical wire-byte message for HMAC signing (un-decoded path & query).
+
+    ``domain`` is the fixed domain of the route, so its links don't work on another one.
+    ``expires`` is always signed, even when listed in ``ignore``.
+    """
     path = raw_path if raw_path else b"/"
-    ignore_keys = frozenset(item.encode("utf-8") for item in ignore)
-    kept: list[bytes] = []
-    for key, val, has_eq in _split_raw_query(raw_query):
-        if key == _SIG_BYTES or key in ignore_keys:
-            continue
-        kept.append(_format_pair(key, val, has_eq))
-    kept.sort()
+    if domain:
+        path = f"{domain}\n".encode() + path  # no path can start like this: it begins with "/"
+    dropped = {item.encode("utf-8") for item in ignore} - {_EXP_BYTES} | {_SIG_BYTES}
+    kept = [pair for pair in _split_raw_query(raw_query) if pair[0] not in dropped]
+    kept.sort(key=lambda pair: pair[0])  # repeated keys keep their order, which has a meaning
     if not kept:
         return path
-    return path + b"?" + b"&".join(kept)
+    return path + b"?" + b"&".join(_format_pair(*pair) for pair in kept)
 
 
 def sign_bytes(
@@ -71,14 +73,14 @@ def sign_bytes(
     raw_query: bytes,
     encrypter: EncrypterProtocol,
     *,
+    domain: str = "",
     ignore: Sequence[str] = (),
 ) -> str:
     """Compute hex HMAC-SHA256 signature over raw_path and raw_query using active sign key."""
     keys = encrypter.sign_keys(domain=SIGNED_URL_DOMAIN)
     if not keys:
         raise MissingKeyError("No signing key available for signed URLs.")
-    message = canonical_message(raw_path, raw_query, ignore=ignore)
-    return hmac.new(keys[0], message, hashlib.sha256).hexdigest()
+    return sign_message(keys, canonical_message(raw_path, raw_query, domain=domain, ignore=ignore))
 
 
 def _parse_expires(raw_val: bytes) -> int:
@@ -97,6 +99,7 @@ def verify(
     *,
     encrypter: EncrypterProtocol,
     clock: Clock | None = None,
+    domain: str = "",
     ignore: Sequence[str] = (),
 ) -> None:
     """Verify HMAC-SHA256 signature on exact raw ASGI path and query bytes.
@@ -141,14 +144,8 @@ def verify(
     except UnicodeDecodeError as exc:
         raise InvalidSignatureError("Invalid signature encoding.") from exc
 
-    message = canonical_message(path_bytes, query_bytes, ignore=ignore)
-    matched = False
-    for key in keys:
-        expected = hmac.new(key, message, hashlib.sha256).hexdigest()
-        if hmac.compare_digest(provided_sig, expected):
-            matched = True
-            break
-    if not matched:
+    message = canonical_message(path_bytes, query_bytes, domain=domain, ignore=ignore)
+    if not verify_message(keys, message, provided_sig):
         raise InvalidSignatureError("Invalid signature.")
 
     if expiries:

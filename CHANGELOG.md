@@ -86,6 +86,16 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `abortf()` is gone: use `abort(404, f"...")`.
   - Functions that take the request name it `request` instead of `r`, which matters where you pass it by keyword: `inertia.render(..., request=request)`.
 - **Breaking: `StartupError` is an `ExceptionGroup`:** `except*` works on it and its traceback shows every collected error. It no longer accepts an empty list, and a subclass with its own arguments must override `__new__` instead of `__init__`. `errors` still works and is the same as `exceptions`.
+- **Breaking: logins are tied to the user class and password:** A session or remember cookie is now signed together with the class of the user and the current password hash. A new password, a password reset and `logout_other_devices()` therefore end logins with every session driver, and a guard only accepts its own class of user. When you upgrade:
+  - Everyone has to log in once more.
+  - Setting `session.user_id` no longer logs a user in. Use `SessionGuard.login()`.
+  - `SessionGuard.logout_other_devices()` returns nothing, and `SessionGuard(session_store=...)` and `Users.find_by_remember_token()` are gone.
+  - `SessionStore.write()` takes `existing=` and returns whether it stored the session, so a request that ends after a logout can't bring the session back. Custom stores need the change; `contract_session_store` checks it.
+  - `hash_reset_token()` takes the user's id as well, and reset links sent before the upgrade stop working.
+  - `verify_email_request()` stores the verification through `Options.users`. For a user that lives in another provider, pass `users=`.
+- **Breaking: signed links are tied to their domain:** A link to a route with a fixed domain other than that of `APP_URL` only works there, `expires` can't be listed in `ignore=`, and repeated query parameters must keep their order. Links to such routes that were signed before stop working.
+- **Login and session fixes:** "Remember me" works on several devices and expires on the server. `logout()` no longer depends on `LoggedOut` listeners. Login, logout and `session.regenerate()` replace the CSRF token. `find_by_email()` finds an address as typed or in lower case. A damaged password hash is a failed login instead of an error. The default guard can change passwords outside a request. A cookie session that is too large drops the old form input before it fails. Saving a session no longer pins reads to the primary database, and the file store no longer blocks the event loop.
+- **URL fixes:** `urls.to()` and `temporary_signed_url()` accept a path with a query and a fragment, links to routes with their own domain keep the port of `APP_URL`, and guests who asked for a page with non-ASCII characters in its path get back to it after login.
 - **Storage fixes:**
   - A URL signed for one built-in disk no longer works on another. Before, a file uploaded through a URL of the private `local` disk could end up on `public`. Signed URLs made before the upgrade stop working. New `STORAGE_LOCAL_URL` and `STORAGE_PUBLIC_URL` set the path, and optionally the host, of each disk's URLs.
   - Files from private disks are sent with `Cache-Control: private, no-cache`, and text files with `charset=utf-8`. `a.csv.gz` is served as gzip instead of CSV.

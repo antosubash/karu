@@ -308,10 +308,6 @@ class _DummyUsers:
         del email
         return None
 
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> Any | None:
-        del user_id, raw_token
-        return None
-
     async def update_remember_token(self, user: Any, raw_token: str | None) -> None:
         del user, raw_token
 
@@ -323,7 +319,7 @@ class _DummyUsers:
 async def test_via_or_session_warns_when_session_missing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    guard = SessionGuard(_DummyUsers(), session_store=MemorySessionStore())
+    guard = SessionGuard(_DummyUsers())
 
     def resolve_token(request: Request) -> dict[str, str] | None:
         return {"id": "tok"} if request.bearer_token() == "good" else None

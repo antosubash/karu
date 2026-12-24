@@ -184,7 +184,7 @@ async def cursor_paginate_query[T](
         raise ValueError(f"Invalid cursor sort direction: {direction!r}.")
 
     from karu.db.dialect import validate_identifier
-    from karu.db.query_clauses import coerce_dialect_value
+    from karu.db.types import coerce_dialect_value
 
     validate_identifier(order_column)
     col_key = order_column.split(".")[-1]

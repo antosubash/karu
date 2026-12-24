@@ -16,6 +16,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from karu.config._paths import DB_URL_SCHEMES, db_url_problem
 from karu.db.errors import DialectCapabilityError, InvalidIdentifierError
+from karu.db.types import to_sqlite_number
 
 __all__ = [
     "Dialect",
@@ -82,16 +83,13 @@ class VectorType(sa.types.UserDefinedType[Any]):
 
 
 class RawDecimal(sa.types.TypeDecorator[Any]):
-    """A Decimal in raw SQL, sent to SQLite as a number.
-
-    SQLite turns text into a number for a column, but not for an expression such as ``sum(price)``.
-    """
+    """A Decimal in raw SQL, sent to SQLite as a number."""
 
     impl = sa.types.NullType
     cache_ok = True
 
     def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
-        return float(value) if dialect.name == "sqlite" else value
+        return to_sqlite_number(value) if dialect.name == "sqlite" else value
 
 
 def raw_bind_type(val: Any) -> sa.types.TypeEngine[Any] | None:

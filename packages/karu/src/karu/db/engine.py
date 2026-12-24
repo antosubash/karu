@@ -23,7 +23,7 @@ from karu.db._sqlite import (
 )
 from karu.db.dialect import VectorType, ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import ConnectionLostError, is_connection_lost, translate_db_error
-from karu.db.types import ExecResult, RawExpr, to_db_value
+from karu.db.types import ExecResult, RawExpr, to_db_value, to_sqlite_number
 
 __all__ = [
     "PasswordProvider",
@@ -261,8 +261,8 @@ def coerce_sql(
     if isinstance(sql, RawExpr):
         sql, params = sql.sql, {**sql.params, **(params or {})}
     bound = {key: to_db_value(val) for key, val in (params or {}).items()}
-    if dialect_name == "sqlite":  # as in ``RawDecimal``
-        bound = {k: float(v) if isinstance(v, Decimal) else v for k, v in bound.items()}
+    if dialect_name == "sqlite":
+        bound = {k: to_sqlite_number(v) if isinstance(v, Decimal) else v for k, v in bound.items()}
     return sa.text(sql), bound
 
 

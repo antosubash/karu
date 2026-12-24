@@ -18,7 +18,7 @@ from karu.db._where_in import compile_in
 from karu.db.dialect import Dialect, raw_bind_type, validate_identifier
 from karu.db.errors import InvalidIdentifierError
 from karu.db.registry import TableRegistry
-from karu.db.types import RawExpr, coerce_dialect_value, to_db_value
+from karu.db.types import RawExpr, to_db_value
 
 __all__ = [
     "HavingClause",
@@ -29,7 +29,6 @@ __all__ = [
     "alias_expr",
     "bind_value",
     "build_select_stmt",
-    "coerce_dialect_value",
     "col_ref",
     "escape_like",
     "raw_condition",
@@ -143,16 +142,16 @@ def raw_condition(expr: RawExpr) -> ColumnElement[Any]:
     return Grouping(raw_text(expr))
 
 
-def _compare(left: Any, op: str, val: Any) -> ColumnElement[bool]:
-    return _apply_binary_op(left, op, bind_value(val))
-
-
-def _compare_raw(expr: RawExpr, op: str, val: Any) -> ColumnElement[bool]:
-    return _apply_binary_op(raw_condition(expr), op, bind_value(val, raw=True))
-
-
 def _apply_binary_op(left: Any, op: str, val: Any) -> ColumnElement[bool]:
     return _OPERATORS[op](left, val)
+
+
+def _compare(
+    registry: TableRegistry, table_name: str, col: str | RawExpr, op: str, val: Any
+) -> ColumnElement[bool]:
+    is_raw = isinstance(col, RawExpr)
+    left = raw_condition(col) if isinstance(col, RawExpr) else col_ref(registry, table_name, col)
+    return _apply_binary_op(left, op, bind_value(val, raw=is_raw))
 
 
 def _compile_where_clause(
@@ -165,9 +164,7 @@ def _compile_where_clause(
     args = clause.args
     if kind == "cmp":
         col, op, val = args
-        if isinstance(col, RawExpr):
-            return _compare_raw(col, op, val)
-        return _compare(col_ref(registry, table_name, col), op, val)
+        return _compare(registry, table_name, col, op, val)
     if kind == "in":
         col, vals, negate = args
         ref = col_ref(registry, table_name, col)
@@ -304,12 +301,10 @@ def _having_exprs(query: Any) -> list[Any]:
     for h in query.havings:
         # PostgreSQL has no aliases in HAVING, so an alias stands for its expression.
         col = alias_expr(aliases, h.col)
-        if not isinstance(col, RawExpr):
-            exprs.append(_compare(col_ref(registry, query.table_name, col), h.op, h.val))
-        elif not h.op:
+        if isinstance(col, RawExpr) and not h.op:
             exprs.append(raw_condition(col))
         else:
-            exprs.append(_compare_raw(col, h.op, h.val))
+            exprs.append(_compare(registry, query.table_name, col, h.op, h.val))
     return exprs
 
 
@@ -340,10 +335,14 @@ def _order_and_limit(stmt: Any, query: Any, ref: Callable[[str | RawExpr], Any])
     return stmt
 
 
+def _has_star(columns: tuple[str | RawExpr, ...]) -> bool:
+    return any(isinstance(col, str) and col.endswith("*") for col in columns)
+
+
 def _derived(stmt: Any, columns: tuple[Any, ...]) -> Any:
     """Select ``columns`` from a subquery. SQLAlchemy counts them when it combines a union."""
     inner = stmt.subquery()
-    if not columns or any(isinstance(col, str) and col.endswith("*") for col in columns):
+    if not columns or _has_star(columns):
         return sa.select(sa.literal_column("*")).select_from(inner)
     if not any(isinstance(col, RawExpr) for col in columns):
         return sa.select(*inner.c)  # by position, as two tables may share a name
@@ -408,9 +407,16 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
 
         return _order_and_limit(_union_stmt(stmt, query), query, output_ref)
 
-    stmt = _order_and_limit(
-        stmt, query, lambda c: aliases[c].ref if isinstance(c, str) and c in aliases else ref(c)
-    )
+    def order_ref(col: str | RawExpr) -> Any:
+        if isinstance(col, str):
+            return aliases[col].ref if col in aliases else ref(col)
+        # DISTINCT needs what is selected, and PostgreSQL compares parameters by their place.
+        same = [found.ref for found in aliases.values() if found.expr == col]
+        if not same and col in query.columns and not _has_star(query.columns):
+            same = [sa.literal_column(str(query.columns.index(col) + 1))]
+        return same[0] if same else ref(col)
+
+    stmt = _order_and_limit(stmt, query, order_ref)
     if query._for_update and dialect.name != "sqlite":
         stmt = stmt.with_for_update()
     return stmt

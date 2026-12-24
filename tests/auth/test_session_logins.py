@@ -11,8 +11,9 @@ from typing import Annotated, Any
 
 import pytest
 from argon2.exceptions import VerificationError
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes, model, orm
 from karu.auth import (
     Authenticate,
     LoggedIn,
@@ -34,7 +35,7 @@ from karu.auth.social import GitHubProvider, OAuthConfig, OAuthError
 from karu.auth.social.oauth import PENDING_LOGIN_SESSION_KEY
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr, generate_key
-from karu.db import open_db
+from karu.db import DB, open_db
 from karu.db.tx import is_writer_forced
 from karu.routing import Router
 from karu.schema import Schema
@@ -52,13 +53,14 @@ PASSWORD = "correct-horse"
 type Handler = Callable[[Request], Any]
 
 
-@model.dataclass(kw_only=True, table="customers")
-class Customer(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: str
-    remember_token_hash: str | None = None
-    email_verified_at: datetime | None = None
+class _Login:
+    """What a user model does for logins, whichever kind of model it is."""
+
+    id: Any
+    email: Any
+    password: Any
+    remember_token_hash: Any
+    email_verified_at: Any
 
     def auth_id(self) -> int:
         assert self.id is not None
@@ -83,9 +85,59 @@ class Customer(model.Model):
         self.email_verified_at = datetime.now().astimezone()
 
 
+@model.dataclass(kw_only=True, table="customers")
+class Customer(_Login, model.Model):
+    id: Annotated[int | None, model.pk()] = None
+    email: str
+    password: str
+    remember_token_hash: str | None = None
+    email_verified_at: datetime | None = None
+
+
 @model.dataclass(kw_only=True, table="admins")
 class Admin(Customer):
     pass
+
+
+def _mapped_classes() -> dict[str, type[Any]]:
+    class Base(orm.Model, DeclarativeBase):
+        pass
+
+    class Person(_Login, Base):
+        __abstract__ = True
+
+        id: Mapped[int] = mapped_column(primary_key=True, default=None)
+        email: Mapped[str]
+        password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+        remember_token_hash: Mapped[str | None] = mapped_column(default=None, info=orm.HIDDEN)
+        email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
+
+    class Customer(Person):
+        __tablename__ = "customers"
+
+    class Admin(Person):
+        __tablename__ = "admins"
+
+    return {"Customer": Customer, "Admin": Admin}
+
+
+MAPPED = _mapped_classes()
+
+
+@pytest.fixture(params=["karu.model", "sqlalchemy"], autouse=True)
+def _user_classes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every test with both kinds of model."""
+    if request.param == "sqlalchemy":
+        for name, cls in MAPPED.items():
+            monkeypatch.setitem(globals(), name, cls)
+
+
+async def _create(cls: type[Any], values: dict[str, Any], *, db: DB) -> Any:
+    if cls not in MAPPED.values():
+        return await model.create(cls, values, db=db)
+    async with db.session() as session:
+        session.add(made := cls(**values))
+    return made
 
 
 class _Site:
@@ -207,8 +259,8 @@ async def _site(
     try:
         async with TestClient(options) as client:
             hashed = await client.app.hasher.make(PASSWORD)
-            await model.create(Customer, {"email": "ada@example.com", "password": hashed}, db=db)
-            await model.create(Admin, {"email": "root@example.com", "password": hashed}, db=db)
+            await _create(Customer, {"email": "ada@example.com", "password": hashed}, db=db)
+            await _create(Admin, {"email": "root@example.com", "password": hashed}, db=db)
             yield _Site(client, users)
     finally:
         await db.close()
@@ -809,7 +861,7 @@ async def test_guard_only_logs_in_the_class_its_provider_loads() -> None:
 async def test_remember_cookie_is_not_issued_for_a_user_who_did_not_log_in() -> None:
     async def change_other(request: Request) -> Response:
         guard, users = request.app.session_guard, request.app.users
-        other = await model.create(
+        other = await _create(
             Customer, {"email": "bob@example.com", "password": "x"}, db=request.app.db
         )
         await guard.login(request, await users.find_by_id(1), remember=True)
@@ -829,7 +881,7 @@ async def test_id_of_another_key_type_is_not_found() -> None:
     async with _site() as site:
         assert await site.users.find_by_id("0b9e5c1e-uuid") is None
         system = {"id": -1, "email": "system@example.com", "password": "x"}
-        await model.create(Customer, system, db=site.app.db)
+        await _create(Customer, system, db=site.app.db)
         assert await site.users.find_by_id(-1) is not None
 
 
@@ -871,7 +923,7 @@ async def test_provider_refuses_to_change_another_type_of_user() -> None:
 
 async def test_find_by_email_matches_the_address_as_typed_or_in_lower_case() -> None:
     async with _site() as site:
-        await model.create(Customer, {"email": "Bob@Example.com", "password": "x"}, db=site.app.db)
+        await _create(Customer, {"email": "Bob@Example.com", "password": "x"}, db=site.app.db)
         for typed, stored in (
             ("Bob@Example.com", "Bob@Example.com"),
             (" ADA@example.com ", "ada@example.com"),
@@ -962,7 +1014,7 @@ async def test_verifying_an_email_is_stored() -> None:
 async def test_reset_token_only_works_for_the_account_it_was_sent_to() -> None:
     async with _site() as site:
         for email in ("Bob@example.com", "bob@example.com"):
-            await model.create(Customer, {"email": email, "password": "x"}, db=site.app.db)
+            await _create(Customer, {"email": email, "password": "x"}, db=site.app.db)
         tokens: list[str] = []
         broker = PasswordBroker(
             site.app.db,

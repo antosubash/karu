@@ -1,17 +1,27 @@
-"""Reading whole rows by their primary key, for code that keeps a copy of them elsewhere."""
+"""Reading and writing the rows of any model, for the parts of Karu that are given a class."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.orm import object_session, undefer
+from sqlalchemy.orm import object_session, selectin_polymorphic, undefer
+from sqlalchemy.orm.attributes import set_committed_value
 
 from karu.pagination.cursor import Cursor
 
-__all__ = ["database_of", "find_by_key", "key_of", "read_in_batches"]
+__all__ = [
+    "database_of",
+    "find_by",
+    "find_by_key",
+    "key_of",
+    "loaded_columns",
+    "read_in_batches",
+    "save_changes",
+    "update_column",
+]
 
 
 def database_of(record: object) -> Any:
@@ -35,6 +45,13 @@ async def find_by_key(db: Any, model_cls: type[Any], key: str) -> Any:
         return (await session.scalars(_whole(model_cls).where(*same))).unique().first()
 
 
+async def find_by(db: Any, model_cls: type[Any], column: Any, values: list[Any]) -> list[Any]:
+    """Return the records with one of the values in a column. Deleted ones are left out."""
+    async with db.session(read_only=True) as session:
+        found = await session.scalars(_whole(model_cls).where(column.in_(values)))
+        return list(found.unique())
+
+
 async def read_in_batches(db: Any, model_cls: Any, size: int) -> AsyncIterator[list[Any]]:
     """Read all records that aren't deleted, ``size`` at a time in key order."""
     mapper = model_cls.__mapper__
@@ -54,11 +71,63 @@ async def read_in_batches(db: Any, model_cls: Any, size: int) -> AsyncIterator[l
 
 
 def _whole(model_cls: Any) -> sa.Select[Any]:
-    """Select a model with its deferred columns, which can't be loaded later."""
-    deferred = [attr.key for attr in model_cls.__mapper__.column_attrs if attr.deferred]
-    return sa.select(model_cls).options(*(undefer(getattr(model_cls, key)) for key in deferred))
+    """Select a model with its deferred columns and its subclasses', to use after the session."""
+    mapper = model_cls.__mapper__
+    kinds = [kind for kind in mapper.self_and_descendants if not kind.concrete or kind is mapper]
+    deferred = {
+        attr: getattr(kind.class_, attr.key)
+        for kind in kinds
+        for attr in kind.column_attrs
+        if attr.deferred
+    }
+    options = [undefer(column) for column in deferred.values()]
+    if len(kinds) > 1:
+        options.insert(0, selectin_polymorphic(model_cls, [kind.class_ for kind in kinds[1:]]))
+    return sa.select(model_cls).options(*options)
 
 
 def _compared(model_cls: Any, key: Any) -> tuple[Any, list[Any]]:
     columns = model_cls.__mapper__.primary_key
     return columns, [sa.literal(v, col.type) for col, v in zip(columns, key, strict=True)]
+
+
+def loaded_columns(record: Any) -> dict[str, Any]:
+    state = sa.inspect(record)
+    names = [attr.key for attr in state.mapper.column_attrs]
+    return {name: state.dict[name] for name in names if name in state.dict}
+
+
+async def update_column(db: Any, record: Any, name: str, new: Any, *, old: Any = None) -> bool:
+    """Write one column in one statement, if it is ``old`` when that is given.
+
+    This sends no events and leaves ``updated_at`` alone. Other changes to ``record`` aren't saved.
+    Return whether a row changed.
+    """
+    mapper = type(record).__mapper__
+    column = mapper.columns[name]
+    table = column.table  # a parent class may have it in a table of its own
+    key = zip(table.primary_key, mapper.primary_key_from_instance(record), strict=True)
+    kept = {col: col for col in table.c if col.onupdate is not None}
+    query = sa.update(table).where(*(col == value for col, value in key))
+    if old is not None:
+        query = query.where(column == old)
+    async with db.session() as session:
+        result = await session.execute(query.values({**kept, column: new}))
+    if not result.rowcount:
+        return False
+    set_committed_value(record, name, new)  # so a later save of the object doesn't write it again
+    return True
+
+
+async def save_changes(db: Any, record: Any, changes: Mapping[str, Any]) -> None:
+    """Save some of the values that were set on ``record``, with the model's events."""
+    model_cls = type(record)
+    key = tuple(model_cls.__mapper__.primary_key_from_instance(record))
+    async with db.session() as session:
+        stored = await session.get(model_cls, key)
+        if stored is None:
+            return
+        for name, value in changes.items():
+            setattr(stored, name, value)
+    for name, value in changes.items():
+        set_committed_value(record, name, value)

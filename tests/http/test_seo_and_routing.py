@@ -132,7 +132,7 @@ def test_authenticatable_remember_token_alias() -> None:
     user.set_remember_token("tok-sha256")
     assert user.remember_token() == "tok-sha256"
     users = ModelUsers(_BlogUser)
-    assert users._remember_token_col == "remember_token"
+    assert users._remember_token_field == "remember_token_hash"
     assert _BlogUser.__karu_model_spec__.field_to_column["remember_token_hash"] == "remember_token"
 
 

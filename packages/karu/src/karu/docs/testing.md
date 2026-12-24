@@ -109,7 +109,7 @@ async def client():
 
 > **SQLite `:memory:`:** `sqlite+aiosqlite:///:memory:` uses one shared connection handed to one checkout at a time, so concurrent requests queue instead of failing with "cannot start a transaction within a transaction". A task that holds the connection (an open transaction) and opens a second, independent checkout will wait for `pool_timeout` (30 s) and then fail; reuse the active transaction instead.
 >
-> Under `client.refresh_database()` (one shared test-wrapping transaction) concurrent requests (e.g. `asyncio.gather` of several `client.get(...)`) are **serialized** on that transaction: each statement waits for the previous one, none fail. Outside the test transaction, two tasks sharing one transaction connection is app misuse and still raises `TransactionConcurrencyError`.
+> Under `client.refresh_database()` (one shared test-wrapping transaction) concurrent requests (e.g. `asyncio.gather` of several `client.get(...)`) are **serialized** on that transaction: each statement or transaction waits for the previous one. Requests that wait for each other in another way, such as with a lock, fail after 30 seconds. Outside the test transaction, two tasks sharing one transaction connection is app misuse and still raises `TransactionConcurrencyError`.
 
 ## All 12 Built-In Fakes
 

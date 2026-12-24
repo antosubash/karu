@@ -39,6 +39,7 @@ Things that behave differently:
 - Events are sent when the session sends its changes: at the end of the block, before a query, or at `await session.flush()`. The names and hook methods are the same, in `karu.orm` instead of `karu.model`. A queued listener can't take a model event. Listen after the commit and dispatch a job with the `id`.
 - Factories and seeders work with the new classes. After `post = await factory.create()`, use `session.add(post)` to change it.
 - `to_searchable_array()` can use a relation only if it has `relationship(lazy="selectin")`.
+- `ModelUsers` takes the new classes. Users stay logged in if the class keeps its name and module.
 - `Unique` and `Exists` take the new classes too. `where={...}` uses the model's field names.
 - Encrypted columns stay out of JSON, as hidden ones do.
 - A job or queued event can't hold a model. Pass its `id`.

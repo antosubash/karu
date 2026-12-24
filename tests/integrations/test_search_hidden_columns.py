@@ -194,4 +194,4 @@ async def test_import_checks_what_a_loader_returns(app: App, monkeypatch: Any) -
     monkeypatch.setattr(_DumpedUser, "all_searchable", _objects)
     result = await CommandTester(app).run("search:import", "users")
     assert result.exit_code == 1
-    assert "all_searchable() must return" in result.output
+    assert "must return Searchable objects" in " ".join(result.output.split())

@@ -60,17 +60,25 @@ def resolve_option_or_factory(opt: Any, app: Any) -> Any:
     return opt(app) if callable(opt) else opt
 
 
-def _validate_search_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
-    if opts.search_engine is not None:
-        return
+def _validate_search_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
     driver = str(cfg.search.driver).strip().lower()
-    if driver not in _BUILTIN_SEARCH_DRIVERS:
+    if opts.search_engine is None and driver not in _BUILTIN_SEARCH_DRIVERS:
         errors.append(ValueError(f"Unsupported SEARCH_DRIVER: {driver!r}."))
+    models = (*registrar.searchable_items, *(opts.searchable_models or ()))
+    if not models:
         return
+    from karu.search.manager import SearchManager
+
+    manager = SearchManager()
+    for model_cls in models:
+        try:
+            manager.register_model(model_cls)
+        except Exception as exc:  # searchable_as() is the app's code
+            errors.append(exc)
 
 
 def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
-    """Validate FEATURE_STORE, WORKFLOW_STORE, and SEARCH_DRIVER."""
+    """Validate FEATURE_STORE, WORKFLOW_STORE, and SEARCH_DRIVER, and the searchable models."""
     if opts.feature_store is None:
         feature_store = str(cfg.features.store).strip().lower()
         if feature_store not in _BUILTIN_FEATURE_STORES:
@@ -79,7 +87,7 @@ def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Excep
         wf_store = str(cfg.workflow.store).strip().lower()
         if wf_store not in _BUILTIN_WORKFLOW_STORES:
             errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {wf_store!r}."))
-    _validate_search_config(opts, cfg, errors)
+    _validate_search_config(opts, cfg, registrar, errors)
 
 
 def build_feature_manager(app: Any) -> Any:

@@ -18,6 +18,10 @@ from karu.search.types import (
 __all__ = ["SearchFake", "fake_search"]
 
 
+def _index_name(index_or_model: str | type[Any] | Searchable | None) -> str | None:
+    return None if index_or_model is None else resolve_index_name(index_or_model)
+
+
 class _RecordingSearchEngine:
     """In-memory search engine recording all upsert, delete, flush, and search calls."""
 
@@ -30,8 +34,7 @@ class _RecordingSearchEngine:
 
     async def upsert(self, index: str, documents: Sequence[Mapping[str, Any]]) -> None:
         for raw in documents:
-            _, doc = extract_document(raw)
-            self.indexed.append((index, dict(doc)))
+            self.indexed.append((index, extract_document(raw)))
         await self._inner.upsert(index, documents)
 
     async def delete(self, index: str, ids: Sequence[str]) -> None:
@@ -107,7 +110,7 @@ class SearchFake:
         predicate: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         """Assert at least one document was indexed (optionally matching index/id/predicate)."""
-        target_index = resolve_index_name(index_or_model) if index_or_model is not None else None
+        target_index = _index_name(index_or_model)
         matches = [
             doc
             for idx, doc in self._engine.indexed
@@ -127,7 +130,7 @@ class SearchFake:
         doc_id: str | None = None,
     ) -> None:
         """Assert at least one document was deleted (optionally matching index/id)."""
-        target_index = resolve_index_name(index_or_model) if index_or_model is not None else None
+        target_index = _index_name(index_or_model)
         matches = [
             key
             for idx, key in self._engine.deleted
@@ -163,7 +166,7 @@ class SearchFake:
         predicate: Callable[[SearchQuery], bool] | None = None,
     ) -> None:
         """Assert at least one search query was executed matching the given criteria."""
-        target_index = resolve_index_name(index_or_model) if index_or_model is not None else None
+        target_index = _index_name(index_or_model)
         matches = [
             sq
             for sq in self._engine.searched

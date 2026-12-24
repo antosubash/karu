@@ -1,12 +1,13 @@
-"""Per-App SearchManager, fluent SearchQueryBuilder, and UnitScope sync suppression."""
+"""Per-App SearchManager, fluent SearchQueryBuilder, and sync suppression."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+import contextvars
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Self
 
-from karu._internal.scope import current_unit, require_app, require_unit
+from karu._internal.scope import require_app
 from karu.search.engines import NullSearchEngine
 from karu.search.types import (
     Searchable,
@@ -29,37 +30,27 @@ __all__ = [
     "without_syncing_to_search",
 ]
 
-_SEARCH_SYNC_DISABLED_KEY = "karu_search_sync_disabled"
+_syncing_disabled: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "karu_search_syncing_disabled", default=False
+)
 
 
 def is_syncing_disabled() -> bool:
-    """Return True if automatic search indexing is suppressed in the active UnitScope."""
-    unit = current_unit()
-    if unit is None:
-        return False
-    return bool(unit.get_extra(_SEARCH_SYNC_DISABLED_KEY, False))
+    """Return True if search indexing is suppressed in the current task."""
+    return _syncing_disabled.get()
 
 
 class _WithoutSyncingContext:
-    """Sync/async context manager suppressing search indexing inside the active UnitScope."""
+    """Sync/async context manager suppressing search indexing in the current task."""
 
-    __slots__ = ("_previous", "_unit")
-
-    def __init__(self) -> None:
-        self._unit: Any = None
-        self._previous: bool = False
+    __slots__ = ("_token",)
 
     def __enter__(self) -> Self:
-        unit = require_unit("karu.search.without_syncing_to_search")
-        self._unit = unit
-        self._previous = bool(unit.get_extra(_SEARCH_SYNC_DISABLED_KEY, False))
-        unit.set_extra(_SEARCH_SYNC_DISABLED_KEY, True)
+        self._token = _syncing_disabled.set(True)
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._unit is not None:
-            self._unit.set_extra(_SEARCH_SYNC_DISABLED_KEY, self._previous)
-            self._unit = None
+        _syncing_disabled.reset(self._token)
 
     async def __aenter__(self) -> Self:
         return self.__enter__()
@@ -73,20 +64,14 @@ class SearchQueryBuilder:
     """Immutable fluent builder for executing search queries via ``SearchManager``."""
 
     _manager: SearchManager
-    _index: str
-    _text: str = ""
-    _filters: dict[str, Any] = field(default_factory=dict)
-    _limit: int = 20
-    _page: int = 1
-    _order_by: tuple[tuple[str, Literal["asc", "desc"]], ...] = ()
-    _vector: tuple[float, ...] | None = None
-    _facets: tuple[str, ...] = ()
+    _query: SearchQuery
+
+    def _with(self, **changes: Any) -> SearchQueryBuilder:
+        return replace(self, _query=replace(self._query, **changes))
 
     def where(self, field_name: str, value: Any) -> SearchQueryBuilder:
         """Add an exact-equality filter condition."""
-        merged = dict(self._filters)
-        merged[field_name] = value
-        return replace(self, _filters=merged)
+        return self._with(filters={**self._query.filters, field_name: value})
 
     def where_eq_if(self, field_name: str, value: Any) -> SearchQueryBuilder:
         """Add an exact-equality filter condition when ``value`` is not ``None``."""
@@ -94,42 +79,45 @@ class SearchQueryBuilder:
 
     def limit(self, n: int) -> SearchQueryBuilder:
         """Set the maximum number of hits per page."""
-        return replace(self, _limit=n)
+        return self._with(limit=n)
 
     def page(self, n: int) -> SearchQueryBuilder:
         """Set the 1-based page number."""
-        return replace(self, _page=n)
+        return self._with(page=n)
 
     def order_by(
         self, field_name: str, direction: Literal["asc", "desc"] = "asc"
     ) -> SearchQueryBuilder:
         """Append a sort field and direction."""
-        return replace(self, _order_by=(*self._order_by, (field_name, direction)))
+        return self._with(order_by=(*self._query.order_by, (field_name, direction)))
 
     def vector(self, values: Sequence[float]) -> SearchQueryBuilder:
-        """Attach a dense query vector for vector or hybrid similarity search."""
-        return replace(self, _vector=tuple(float(v) for v in values))
+        """Rank hits by similarity to a dense query vector; any search text must match too."""
+        return self._with(vector=tuple(values))
 
     def facets(self, *fields: str) -> SearchQueryBuilder:
         """Request facet distributions for one or more fields."""
-        return replace(self, _facets=(*self._facets, *fields))
+        return self._with(facets=(*self._query.facets, *fields))
 
     def to_query(self) -> SearchQuery:
         """Build the immutable ``SearchQuery`` represented by this builder."""
-        return SearchQuery(
-            index=self._index,
-            query=self._text,
-            filters=dict(self._filters),
-            limit=self._limit,
-            page=self._page,
-            order_by=self._order_by,
-            vector=self._vector,
-            facets=self._facets,
-        )
+        return self._query
 
     async def get(self) -> SearchResult:
         """Execute the query against the bound ``SearchManager``."""
-        return await self._manager.engine.search(self.to_query())
+        return await self._manager.engine.search(self._query)
+
+
+def _with_index(
+    items: Any, index: str | None, *, single: tuple[type[Any], ...]
+) -> Iterator[tuple[Any, str]]:
+    """Pair one item or each of several with the index it belongs to."""
+    explicit = resolve_index_name(index) if index is not None else None
+    is_batch = isinstance(items, Sequence) and not isinstance(items, single)
+    for item in items if is_batch else (items,):
+        if explicit is None and not isinstance(item, Searchable):
+            raise ValueError("index= is required for items that are not Searchable.")
+        yield item, explicit or resolve_index_name(item)
 
 
 class SearchManager:
@@ -151,11 +139,19 @@ class SearchManager:
         return self._engine
 
     def register_model(self, model_cls: type[Any]) -> None:
-        """Register a searchable model class so CLI commands can import/flush it."""
+        """Register a searchable model class so CLI commands can import/flush it.
+
+        An index holds one model: a second class with the same index name raises ``ValueError``.
+        """
         if not isinstance(model_cls, type):
             raise TypeError(f"Expected a model class, got {model_cls!r}.")
         index_name = resolve_index_name(model_cls)
-        self._models[index_name] = model_cls
+        registered = self._models.setdefault(index_name, model_cls)
+        if registered is not model_cls:
+            raise ValueError(
+                f"{registered.__qualname__} and {model_cls.__qualname__} both use the search index "
+                f"{index_name!r}; give each model its own searchable_as() name."
+            )
 
     def registered_models(self) -> tuple[type[Any], ...]:
         """Return all registered searchable model classes in registration order."""
@@ -174,30 +170,12 @@ class SearchManager:
         """Upsert one or more ``Searchable`` objects or document mappings into the engine."""
         if is_syncing_disabled():
             return 0
-        batch: Sequence[Any] = (
-            (items,)
-            if isinstance(items, (Searchable, Mapping)) or not isinstance(items, Sequence)
-            else items
-        )
-        if not batch:
-            return 0
         grouped: dict[str, list[dict[str, Any]]] = {}
-        for item in batch:
-            if index is not None:
-                target_index = resolve_index_name(index)
-            elif isinstance(item, Searchable):
-                target_index = resolve_index_name(item)
-            else:
-                raise ValueError(
-                    "index= is required when indexing plain mappings that are not Searchable."
-                )
-            _, doc = extract_document(item)
-            grouped.setdefault(target_index, []).append(doc)
-        total = 0
-        for idx_name, docs in grouped.items():
-            await self._engine.upsert(idx_name, docs)
-            total += len(docs)
-        return total
+        for item, target in _with_index(items, index, single=(Searchable, Mapping)):
+            grouped.setdefault(target, []).append(extract_document(item))
+        for target, docs in grouped.items():
+            await self._engine.upsert(target, docs)
+        return sum(map(len, grouped.values()))
 
     async def remove(
         self,
@@ -208,32 +186,14 @@ class SearchManager:
         """Remove one or more ``Searchable`` objects or document IDs from the engine."""
         if is_syncing_disabled():
             return 0
-        batch: Sequence[Any] = (
-            (items,)
-            if isinstance(items, (str, Searchable)) or not isinstance(items, Sequence)
-            else items
-        )
-        if not batch:
-            return 0
         grouped: dict[str, list[str]] = {}
-        for item in batch:
-            if isinstance(item, Searchable):
-                target_index = (
-                    resolve_index_name(index) if index is not None else resolve_index_name(item)
-                )
-                key = str(item.search_key()).strip()
-            else:
-                if index is None:
-                    raise ValueError("index= is required when removing raw document IDs.")
-                target_index = resolve_index_name(index)
-                key = str(item).strip()
+        for item, target in _with_index(items, index, single=(Searchable, str)):
+            key = str(item.search_key() if isinstance(item, Searchable) else item).strip()
             if key:
-                grouped.setdefault(target_index, []).append(key)
-        total = 0
-        for idx_name, ids in grouped.items():
-            await self._engine.delete(idx_name, ids)
-            total += len(ids)
-        return total
+                grouped.setdefault(target, []).append(key)
+        for target, ids in grouped.items():
+            await self._engine.delete(target, ids)
+        return sum(map(len, grouped.values()))
 
     async def flush(self, index_or_model: str | type[Any] | Searchable) -> None:
         """Remove all documents from ``index_or_model``."""
@@ -259,7 +219,7 @@ class SearchManager:
             limit=limit,
             page=page,
             order_by=tuple(order_by),
-            vector=tuple(float(v) for v in vector) if vector is not None else None,
+            vector=tuple(vector) if vector is not None else None,
             facets=tuple(facets),
         )
         return await self._engine.search(sq)
@@ -272,12 +232,11 @@ class SearchManager:
         """Start a fluent ``SearchQueryBuilder`` for ``index_or_model``."""
         return SearchQueryBuilder(
             _manager=self,
-            _index=resolve_index_name(index_or_model),
-            _text=text,
+            _query=SearchQuery(resolve_index_name(index_or_model), text),
         )
 
     def without_syncing_to_search(self) -> _WithoutSyncingContext:
-        """Return a sync/async context manager suppressing search indexing in the current scope."""
+        """Return a sync/async context manager suppressing search indexing in the current task."""
         return _WithoutSyncingContext()
 
     async def status(self) -> dict[str, Any]:
@@ -341,5 +300,5 @@ def query(
 
 
 def without_syncing_to_search() -> _WithoutSyncingContext:
-    """Suppress automatic search indexing inside the active ``UnitScope``."""
+    """Suppress search indexing in the current task and the tasks it starts."""
     return _WithoutSyncingContext()

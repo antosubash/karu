@@ -144,7 +144,7 @@ Use `Email.view(template, data)` to render an HTML body from `app.views` and `Em
 
 Transports exported by `karu.mail`:
 
-- `LogTransport` (default; `MAIL_MAILER=log`)
+- `LogTransport` (default; `MAIL_MAILER=log`) sends nothing. It logs the sender, recipients and subject. With `APP_ENV=local` it also prints the message body to stderr, so that you can open verification and password reset links while you develop. Under any other environment the body is never written. For queued mail, look at the output of `queue:work`.
 - `DiscardTransport`
 - `MemoryTransport`
 - `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`). It upgrades with STARTTLS by default; `MAIL_USE_TLS=true` connects with TLS from the start instead (usually port 465).
@@ -217,6 +217,38 @@ class OrderShipped(Notification, ShouldQueue):
 - **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`.
 - **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`. A channel needs an async `send(notifiable, notification)`; add `prepare_queued(notifiable, notification)`, returning a JSON-safe dict, and `send_queued(payload)` to support `ShouldQueue`. Use this for text messages, chat, and other services.
 - **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.
+
+### Reading database notifications
+
+`app.notifications.inbox(user)` reads what the `database` channel stored for one recipient. No method on it reaches another recipient's rows, so ids from a request are safe to pass in.
+
+```python
+inbox = app.notifications.inbox(user)
+latest = await inbox.get(limit=20)  # newest first, each with .id, .type, .data and .read_at
+unread = await inbox.get(unread=True)
+badge = await inbox.count(unread=True)
+await inbox.mark_as_read(*[n.id for n in unread])
+await inbox.mark_all_as_read()
+await inbox.delete(latest[0].id)
+```
+
+`.type` is the notification's class path, unless it overrides `database_type()`.
+
+### Broadcast notifications
+
+The `broadcast` channel publishes `to_broadcast(notifiable)` as the event's data. The event name is the class name, unless you override `broadcast_as()`. The channel is `private-users.{id}`, unless `route_notification_for("broadcast")` returns another one. Private channels refuse everyone until you register an authorizer:
+
+```python
+from karu import auth
+
+
+def own_channel(requester: object, id: str) -> bool:
+    user = auth.user()
+    return user is not None and str(user.id) == id
+
+
+app.reverb.authorize("private-users.{id}", own_channel)  # or r.channel(...) in a package
+```
 
 ## Search (`karu.search`)
 

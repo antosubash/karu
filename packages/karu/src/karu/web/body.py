@@ -29,6 +29,8 @@ class Limits:
     uploads: int | None = None
     max_files: int = 1000
     max_fields: int = 1000
+    max_depth: int = 10
+    """How deep ``name[a][b]`` keys may nest."""
 
 
 class BoundedReceive:

@@ -11,13 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Live updates follow the login:** A WebSocket is closed (code `4001`) when its user logs out, gets a new password, or is replaced by another login in the same session, on every server. Clients connect again on their own, and are checked again. New `karu.broadcast.disconnect_user(user)` and `remove_from_channel(channel, user)` do the same when your app blocks a user or removes them from a room: call them there. See "When a user loses access" in the HTTP and routing guide.
 
-### Fixed
+### Added
 
-- **Live updates after a Redis outage:** a server that lost its subscription makes its clients connect again (close code `4200`), so that they load what they missed.
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
+- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 
 ### Changed
 
 - **Breaking for custom broadcast code:** a `BroadcastDriver` needs an `end_access(user, channel)` method, a `BroadcastRecorder` a `record_ended_access(user, channel)` method, `ChannelAuthSigner.sign()` takes `access=`, and `verify()` returns the `Access` or `None`. Channel auth tokens have a new format and expire after five minutes, so servers of both versions behind one address refuse each other's tokens: replace them together, or expect live updates to need a page reload.
+
+### Fixed
+
+- **Live updates after a Redis outage:** a server that lost its subscription makes its clients connect again (close code `4200`), so that they load what they missed.
+- **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
 
 ## [0.2.1] - 2026-12-24
 

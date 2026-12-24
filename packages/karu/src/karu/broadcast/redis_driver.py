@@ -69,6 +69,7 @@ class RedisDriver:
         self._reconnect_delay = reconnect_delay
         self._task: asyncio.Task[None] | None = None
         self._ready = asyncio.Event()
+        self._tried = asyncio.Event()  # the first attempt to subscribe worked, or failed
         self._missed_messages = False
         self.history: RedisHistory | None = None
         self.presence: RedisPresence | None = None
@@ -115,10 +116,13 @@ class RedisDriver:
                 )
 
     async def start(self, *, timeout: float = 5.0) -> None:
-        """Start the listener (idempotent) and wait until the subscription is active."""
+        """Start the listener (idempotent) and wait until the subscription is active.
+
+        Doesn't wait while Redis is down: sockets opened meanwhile are closed once it is back.
+        """
         self.start_soon()
         try:
-            await asyncio.wait_for(self._ready.wait(), timeout)
+            await asyncio.wait_for(self._tried.wait(), timeout)
         except TimeoutError:
             self._missed_messages = True
 
@@ -127,6 +131,7 @@ class RedisDriver:
             await self.presence.stop()
         task, self._task = self._task, None
         self._ready.clear()
+        self._tried.clear()
         self._missed_messages = False
         if task is not None:
             await cancel_task(task)
@@ -137,6 +142,7 @@ class RedisDriver:
                 await self._listen()
             except Exception:
                 self._missed_messages = True
+                self._tried.set()
                 _logger.warning("broadcast redis listener failed; reconnecting", exc_info=True)
             await asyncio.sleep(self._reconnect_delay)
 
@@ -172,6 +178,7 @@ class RedisDriver:
             self.hub.ended.reset()
         self._missed_messages = True  # if it happens again
         self._ready.set()
+        self._tried.set()
 
     async def _deliver(self, raw: Any) -> None:
         try:

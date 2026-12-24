@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import sys
+import unicodedata
 from typing import Any, Protocol, runtime_checkable
 
 from karu._internal.json import SecretStr
@@ -25,10 +27,17 @@ class Transport(Protocol):
 
 
 class LogTransport:
-    """Write outbound mail summaries to a structured/stdlib logger without sending."""
+    """Write outbound mail summaries to a structured/stdlib logger without sending.
 
-    def __init__(self, logger: Any = None) -> None:
+    With ``show_body`` it also prints the whole message to stderr, so that the links in it can
+    be opened in local development. They are secrets: never turn it on where stderr is kept.
+    The body is not given to the logger, whose redaction would break the links and whose
+    handlers may send records elsewhere.
+    """
+
+    def __init__(self, logger: Any = None, *, show_body: bool = False) -> None:
         self._logger: Any = logger if logger is not None else logging.getLogger("karu.mail")
+        self._show_body = show_body
 
     async def send(self, message: Message) -> None:
         to_list = ", ".join(a.email for a in message.to)
@@ -48,6 +57,24 @@ class LogTransport:
                 message.subject,
                 len(message.attachments),
             )
+        if self._show_body:
+            sys.stderr.write(_preview(message))
+
+
+def _preview(message: Message) -> str:
+    """The message as printed for a developer; mail can hold user input, so no control codes."""
+    body = message.text if message.text is not None else (message.html or "")
+    text = "\n".join(
+        (
+            "----- mail (not sent) -----",
+            f"To: {', '.join(message.all_recipients())}",
+            f"Subject: {message.subject}",
+            "",
+            body.rstrip(),
+            "----- end of mail -----",
+        )
+    )
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc") + "\n"
 
 
 class DiscardTransport:

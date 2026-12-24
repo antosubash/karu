@@ -247,6 +247,15 @@ async def test_quiet_channel_with_a_socket_timeout_is_not_an_outage() -> None:
         assert (await ws.receive_json())["event"] == "karu:pong"
 
 
+async def test_sockets_open_without_waiting_while_redis_is_down() -> None:
+    env = {"BROADCAST_DRIVER": "redis", "REDIS_URL": "redis://127.0.0.1:1/0"}
+    options = Options(routes=Routes(bare=lambda r: r.websocket("/ws", lambda ws: serve(ws))))
+    async with TestClient(options, env=env) as client, asyncio.timeout(3):
+        for _ in range(3):
+            async with client.websocket("/ws") as ws:
+                await _hello(ws)
+
+
 async def test_dead_redis_connection_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("karu.broadcast.redis_driver.IDLE_SECONDS", 0.05)
     env = {

@@ -10,6 +10,7 @@ from karu import dates as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import validate_sql_identifier
 from karu.mail.message import Message
+from karu.notification.inbox import NotificationInbox
 from karu.notification.types import Notification, NotificationError, resolve_route
 
 __all__ = [
@@ -115,6 +116,9 @@ class DatabaseNotificationChannel:
             "notifiable_id": str(notifiable_id),
             "data": encoded,
         }
+
+    def inbox(self, notifiable: Any) -> NotificationInbox:
+        return NotificationInbox(self._app.db, self._table, notifiable)
 
     async def send(self, notifiable: Any, notification: Notification) -> str:
         row = self.prepare_queued(notifiable, notification)

@@ -37,6 +37,7 @@ Things that behave differently:
 - Reading and writing happens inside `async with db.session() as session:`, which is one transaction. Without the block, nothing is saved.
 - An object from an earlier session is saved only after `session.add(post)`.
 - Events are sent when the session sends its changes: at the end of the block, before a query, or at `await session.flush()`. The names and hook methods are the same, in `karu.orm` instead of `karu.model`. A queued listener can't take a model event. Listen after the commit and dispatch a job with the `id`.
+- Factories and seeders work with the new classes. After `post = await factory.create()`, use `session.add(post)` to change it.
 - `Unique` and `Exists` take the new classes too. `where={...}` uses the model's field names.
 - Encrypted columns stay out of JSON, as hidden ones do.
 - A job or queued event can't hold a model. Pass its `id`.

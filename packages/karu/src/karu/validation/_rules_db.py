@@ -10,6 +10,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from karu._internal.models import is_mapped
 from karu._internal.scope import current_app, get_attr_without_masking
 from karu.i18n._translate import tr
 from karu.validation.rule import ValidationContext
@@ -44,7 +45,7 @@ def _bind_value(value: Any, ctx: ValidationContext, target: str | type[Any]) -> 
     Postgres refuses to compare a ``bigint`` or ``uuid`` column with a form's string.
     """
     final = ctx.final(value)
-    if _is_mapped(target):  # SQLAlchemy knows how each column stores a value
+    if is_mapped(target):  # SQLAlchemy knows how each column stores a value
         return final if final is None or isinstance(final, (*_SCALARS, Enum)) else value
     dialect = _resolve_db(ctx).dialect.name
     if dialect == "postgresql" and isinstance(final, (UUID, date, time)):
@@ -54,15 +55,11 @@ def _bind_value(value: Any, ctx: ValidationContext, target: str | type[Any]) -> 
     return final if final is None or isinstance(final, _SCALARS) else value
 
 
-def _is_mapped(target: Any) -> bool:
-    return getattr(target, "__mapper__", None) is not None
-
-
 def _resolve_target(
     target: str | type[Any], column: str | None, ctx: ValidationContext
 ) -> tuple[Any, str]:
     leaf = ctx.field_names[-1]
-    if _is_mapped(target):
+    if is_mapped(target):
         return target, column or leaf
     if isinstance(target, str):
         return _validate_identifier(target), _validate_identifier(column or leaf)
@@ -79,7 +76,7 @@ def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tu
     if hasattr(ignore, "__karu_model_spec__"):
         ig_spec = ignore.__karu_model_spec__
         return str(ig_spec.pk_column), getattr(ignore, ig_spec.pk_field)
-    if _is_mapped(type(ignore)):
+    if is_mapped(type(ignore)):
         from karu.validation._rules_models import ignored_key
 
         return ignored_key(ignore)
@@ -128,7 +125,7 @@ class _RowRule:
     def _query(self, ctx: ValidationContext) -> tuple[Any, str]:
         """Return the query for candidate rows, and the column to compare."""
         table, col = _resolve_target(self._target, self._column, ctx)
-        if _is_mapped(table):
+        if is_mapped(table):
             rows = self._model_rows(_resolve_db(ctx), table, col)
             for name, value in self._where.items():
                 rows = rows.where(name, value)
@@ -200,7 +197,7 @@ class Unique(_RowRule):
 
     def _query(self, ctx: ValidationContext) -> tuple[Any, str]:
         query, col = super()._query(ctx)
-        if self._ignore is not None and _is_mapped(self._target):
+        if self._ignore is not None and is_mapped(self._target):
             query = query.except_row(self._ignore, self._ignore_column)
         elif self._ignore is not None:
             import sqlalchemy as sa

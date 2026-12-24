@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-import sys
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
@@ -86,10 +85,9 @@ class SeedRunner:
             if self._mute_events:
                 if self._events is not None and callable(getattr(self._events, "muted", None)):
                     astack.enter_context(self._events.muted())
-                model_mod = sys.modules.get("karu.model")
-                model_muted = getattr(model_mod, "muted", None) if model_mod is not None else None
-                if callable(model_muted):
-                    astack.enter_context(model_muted())
+                from karu.orm import muted  # which imports SQLAlchemy's ORM
+
+                astack.enter_context(muted())
             for item in selected:
                 await item.run(self._db)
                 ran.append(item.name)

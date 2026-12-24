@@ -453,13 +453,8 @@ class SessionGuard[U: Authenticatable]:
         current = user()
         if current is None or not isinstance(current, Authenticatable):
             raise UnauthorizedError("Authentication required.")
-        stored = await self._load_current(current)
-        verified = stored.auth_password()
-        if not await self.check_password(stored, current_password):
-            raise UnauthorizedError("Current password is incorrect.")
         # The same password gets a new salt, so its hash changes and every other login ends.
-        hasher = self._get_hasher()
-        await self._replace_password(request, current, current_password, hasher, verified=verified)
+        await self._change_password(request, current, current_password, current_password)
 
     async def validate(self, email: str, password: str, *, hasher: Hasher | None = None) -> bool:
         """Return True iff email and password match a stored user without modifying session."""
@@ -481,6 +476,24 @@ class SessionGuard[U: Authenticatable]:
         unit = current_unit()
         await self._replace_password(unit.request if unit is not None else None, u, new_password, h)
 
+    async def change_password(self, u: U, current_password: str, new_password: str) -> None:
+        """Like ``update_password()``, but only over ``current_password``.
+
+        Raises ``UnauthorizedError`` if that isn't the password, or if it is replaced meanwhile.
+        """
+        unit = current_unit()
+        request = unit.request if unit is not None else None
+        await self._change_password(request, u, current_password, new_password)
+
+    async def _change_password(
+        self, request: Request | None, u: U, current_password: str, new_password: str
+    ) -> None:
+        hasher = self._get_hasher()
+        verified = (await self._load_current(u)).auth_password()
+        if not await hasher.check(current_password, verified):
+            raise UnauthorizedError("Current password is incorrect.")
+        await self._replace_password(request, u, new_password, hasher, verified=verified)
+
     async def _replace_password(
         self,
         request: Request | None,
@@ -494,8 +507,6 @@ class SessionGuard[U: Authenticatable]:
         sess = request.session if request is not None else None
         hashed = await hasher.make(password)
         stored = await self._load_current(u)
-        if verified not in (None, stored.auth_password()):
-            raise UnauthorizedError("The password was changed by another request.")
         renewed: list[str] = []
         remembered: list[str] = []
         if request is not None:
@@ -503,7 +514,8 @@ class SessionGuard[U: Authenticatable]:
                 renewed = [_sign_login(request, stored, _SESSION)]
             if self._is_remembered(request, stored):
                 remembered = [_sign_login(request, stored, _REMEMBER)]
-        await self._users.update_password(u, hashed)
+        if not await self._users.update_password(u, hashed, verified=verified):
+            raise UnauthorizedError("The password was changed by another request.")
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
         # The old proofs count again if a transaction around this is rolled back.
         if request is not None and renewed:

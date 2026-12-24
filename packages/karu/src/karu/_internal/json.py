@@ -5,7 +5,8 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -158,15 +159,15 @@ def _json_key(key: Any) -> str:
     if key is None or isinstance(key, bool):
         return encode_json_str(key)
     if isinstance(key, (float, Decimal, date)):
-        key = _prepare_for_json(key)
+        key = prepare_for_json(key)
     return str(key)
 
 
-def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
+def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
     if convert is None and (obj is None or type(obj) in (bool, int, float, str)):
         return obj
-    prepare = partial(_prepare_for_json, convert=convert)
+    prepare = partial(prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
         raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
     if bool(getattr(type(obj), "__karu_hidden__", False)):
@@ -222,6 +223,9 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare(obj.model_dump(mode="python"))
+    if isinstance(obj, (deque, Iterator)):
+        # The encoder accepts these too, and would write the hidden fields of models in them.
+        return prepare(list(obj))
     return obj
 
 
@@ -243,7 +247,7 @@ def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> byt
     ``convert`` may replace any value, at every depth, before its default encoding applies. It
     never gets secret or hidden values, and must return a value it already converted unchanged.
     """
-    prepared = _prepare_for_json(obj, convert)
+    prepared = prepare_for_json(obj, convert)
     if prepared is UNSET:
         return b"null"
     return pydantic_core.to_json(prepared, fallback=_json_fallback)
@@ -260,7 +264,7 @@ def encode_client_json(obj: Any) -> bytes:
     JSON has no such numbers, and ``JSON.stringify`` does the same. ``encode_json`` keeps them, for
     values that Karu itself reads back.
     """
-    prepared = _prepare_for_json(obj)
+    prepared = prepare_for_json(obj)
     if prepared is UNSET:
         return b"null"
     return pydantic_core.to_json(prepared, inf_nan_mode="null", fallback=_json_fallback)

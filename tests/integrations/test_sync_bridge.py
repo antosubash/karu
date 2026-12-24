@@ -115,9 +115,11 @@ async def test_inline_redaction_and_options_log_hooks_without_global_state() -> 
         == f"https://example.test/cb?token={REDACTED}&ok=1"
     )
     assert (
-        scrub_value("https://example.test/cb?api_key=k1&access_token=t1&secret=s1&password=p1#frag")
+        scrub_value(
+            "https://example.test/cb?api_key=k1&access_token=t1&secret=s1&new_password=p1#frag"
+        )
         == f"https://example.test/cb?api_key={REDACTED}&access_token={REDACTED}"
-        f"&secret={REDACTED}&password={REDACTED}#frag"
+        f"&secret={REDACTED}&new_password={REDACTED}#frag"
     )
     assert (
         scrub_value("https://example.test/cb?my_token=t1&token_count=3")

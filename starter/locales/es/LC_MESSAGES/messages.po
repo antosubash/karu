@@ -18,10 +18,6 @@ msgstr ""
 msgid "Invalid credentials."
 msgstr "El correo o la contraseña no son correctos."
 
-#: app/handlers/api_notes.py
-msgid "JSON object body is required"
-msgstr "Se necesita un objeto JSON"
-
 #: app/handlers/notes.py
 msgid "Note saved."
 msgstr "Nota guardada."
@@ -37,7 +33,3 @@ msgstr "Este correo ya está registrado."
 #: app/handlers/notes.py
 msgid "Title is required."
 msgstr "El título es obligatorio."
-
-#: app/handlers/api_notes.py
-msgid "title is required"
-msgstr "Falta el título"

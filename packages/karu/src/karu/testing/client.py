@@ -18,7 +18,7 @@ from karu.config.env import Env
 from karu.config.models import Config
 from karu.options import Options
 from karu.session.session import SESSION_SNAPSHOT_SCOPE_KEY
-from karu.testing._app import app_under_test
+from karu.testing._app import build_test_app
 from karu.testing._client_extras import ClientExtrasMixin
 from karu.testing._client_fakes import ClientFakesMixin
 from karu.testing._cookies import (
@@ -57,7 +57,8 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         env: Mapping[str, str] | None = None,
         base_url: str = "http://localhost",
     ) -> None:
-        self._app = app_under_test(options_or_app, env)
+        self._app = build_test_app(options_or_app, env)
+
         self._base_url = base_url
         self._original_clock = self._app.clock
         self._clock = self._app.clock if isinstance(self._app.clock, FrozenClock) else FrozenClock()

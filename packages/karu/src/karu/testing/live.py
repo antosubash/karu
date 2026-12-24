@@ -12,7 +12,7 @@ import uvicorn
 
 from karu.app import App
 from karu.options import Options
-from karu.testing._app import app_under_test
+from karu.testing._app import build_test_app
 
 __all__ = ["LiveServer", "live_server"]
 
@@ -65,7 +65,7 @@ async def live_server(
             async with httpx.AsyncClient(base_url=server.url) as http:
                 assert (await http.get("/up")).status_code == 200
     """
-    app = app_under_test(options_or_app, env)
+    app = build_test_app(options_or_app, env)
     sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((host, port))

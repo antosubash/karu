@@ -3,114 +3,70 @@
 from __future__ import annotations
 
 import hashlib
-import mimetypes
 from pathlib import Path
 
 from karu.view.engine import validate_namespace
-from karu.web._mime import SANDBOX_CSP, STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EXTS
-from karu.web.response import Response, file, text
+from karu.web.response import Response, text
+from karu.web.static import resolve_static_file, static_file_response
 
 __all__ = ["VendorAssets"]
 
-_DANGEROUS_MIME_PREFIXES: tuple[str, ...] = (
-    "text/html",
-    "image/svg+xml",
-    "application/xml",
-    "text/xml",
-    "application/xhtml+xml",
-)
-
-
-def _validate_rel_path(rel_path: str) -> str:
-    if (
-        not isinstance(rel_path, str)
-        or not rel_path
-        or "\x00" in rel_path
-        or "\r" in rel_path
-        or "\n" in rel_path
-        or "\\" in rel_path
-        or rel_path.startswith("/")
-    ):
-        raise ValueError(f"Invalid vendor asset path: {rel_path!r}.")
-    parts = rel_path.split("/")
-    if any(not part or part in {".", ".."} for part in parts):
-        raise ValueError(f"Invalid vendor asset path: {rel_path!r}.")
-    return "/".join(parts)
-
-
-def _guess_media_type(path: Path) -> str:
-    ext = path.suffix.lower()
-    if ext in STATIC_MIME_TYPES:
-        return STATIC_MIME_TYPES[ext]
-    guessed, _ = mimetypes.guess_type(path.name)
-    return guessed if guessed else "application/octet-stream"
-
-
-def _requires_sandbox(path: Path, media_type: str) -> bool:
-    ext = path.suffix.lower()
-    if ext not in UNSANDBOXED_STATIC_EXTS:
-        return True
-    mime_base = media_type.split(";", maxsplit=1)[0].strip().lower()
-    return mime_base.startswith(_DANGEROUS_MIME_PREFIXES)
-
 
 class VendorAssets:
-    """Per-instance registry of package static asset directories."""
+    """Per-instance registry of package static asset directories.
 
-    def __init__(self) -> None:
+    A file that ``vendor:publish`` copied to ``<public_dir>/vendor/<ns>/`` replaces the package's.
+    """
+
+    def __init__(self, public_dir: str | Path | None = None) -> None:
+        self.published_dir = Path(public_dir) / "vendor" if public_dir is not None else None
         self._namespaces: dict[str, Path] = {}
-        self._hash_cache: dict[tuple[str, str], tuple[int, int, str]] = {}
+        self._digests: dict[Path, tuple[int, int, str]] = {}
 
     def register(self, ns: str, path: str | Path) -> None:
-        valid_ns = validate_namespace(ns)
-        self._namespaces[valid_ns] = Path(path)
+        self._namespaces[validate_namespace(ns)] = Path(path)
 
     def namespaces(self) -> dict[str, Path]:
         return dict(self._namespaces)
 
     def resolve_file(self, ns: str, rel_path: str) -> Path | None:
-        try:
-            valid_ns = validate_namespace(ns)
-            clean_rel = _validate_rel_path(rel_path)
-        except ValueError:
+        if ns not in self._namespaces:
             return None
-        base = self._namespaces.get(valid_ns)
-        if base is None or not base.is_dir():
-            return None
-        try:
-            resolved_base = base.resolve()
-            resolved = (base / clean_rel).resolve()
-        except (OSError, ValueError):
-            return None
-        if not resolved.is_relative_to(resolved_base) or not resolved.is_file():
-            return None
-        return resolved
+        roots = [self._namespaces[ns]]
+        if self.published_dir is not None:
+            roots.insert(0, self.published_dir / ns)
+        for root in roots:
+            found = resolve_static_file(root, rel_path, block_dotfiles=False)
+            if found is not None:
+                return found
+        return None
+
+    def _digest(self, path: Path) -> str:
+        stat = path.stat()
+        cached = self._digests.get(path)
+        if cached is not None and cached[:2] == (stat.st_mtime_ns, stat.st_size):
+            return cached[2]
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        self._digests[path] = (stat.st_mtime_ns, stat.st_size, digest)
+        return digest
 
     def asset_url(self, ns: str, rel_path: str) -> str:
-        valid_ns = validate_namespace(ns)
-        clean_rel = _validate_rel_path(rel_path)
-        path = self.resolve_file(valid_ns, clean_rel)
+        path = self.resolve_file(validate_namespace(ns), rel_path)
         if path is None:
-            raise FileNotFoundError(f"Vendor asset not found: {valid_ns}::{clean_rel}")
-        stat = path.stat()
-        cache_key = (valid_ns, clean_rel)
-        cached = self._hash_cache.get(cache_key)
-        if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
-            digest = cached[2]
-        else:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
-            self._hash_cache[cache_key] = (stat.st_mtime_ns, stat.st_size, digest)
-        return f"/vendor/{valid_ns}/{clean_rel}?v={digest}"
+            raise FileNotFoundError(f"Vendor asset not found: {ns}::{rel_path}")
+        return f"/vendor/{ns}/{rel_path}?v={self._digest(path)}"
 
-    def serve_response(self, ns: str, rel_path: str) -> Response:
+    def serve_response(self, ns: str, rel_path: str, *, version: str = "") -> Response:
+        """Serve an asset, cached for good only when ``version`` is the hash of its content.
+
+        Files that a stylesheet or script refers to by a relative URL come without a version, so
+        browsers check those again and pick up a package upgrade.
+        """
         path = self.resolve_file(ns, rel_path)
         if path is None:
             return text("Not Found", status=404)
-        media_type = _guess_media_type(path)
-        headers: dict[str, str] = {
-            "Cache-Control": "public, max-age=31536000, immutable",
-            "X-Content-Type-Options": "nosniff",
-        }
-        if _requires_sandbox(path, media_type):
-            headers["Content-Security-Policy"] = SANDBOX_CSP
-        return file(path, media_type=media_type, headers=headers)
+        current = version == self._digest(path)
+        return static_file_response(
+            path,
+            cache_control="public, max-age=31536000, immutable" if current else "no-cache",
+        )

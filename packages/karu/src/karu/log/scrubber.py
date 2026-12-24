@@ -17,11 +17,12 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from karu._internal.json import SecretStr
+from karu._internal.password_fields import PASSWORD_FIELDS
 
 REDACTED = "[REDACTED]"
 _MAX_DEPTH = 16
 
-SECRET_KEYS: frozenset[str] = frozenset(
+SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
     {
         "access_key",
         "api_key",
@@ -33,14 +34,10 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "cookie",
         "credentials",
         "csrf_token",
-        "current_password",
         "database_url",
         "db_url",
-        "new_password",
         "passphrase",
         "passwd",
-        "password",
-        "password_confirmation",
         "private_key",
         "proxy_authorization",
         "redis_url",

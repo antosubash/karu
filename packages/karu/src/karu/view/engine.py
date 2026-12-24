@@ -14,6 +14,7 @@ from karu._internal.errors import KaruError
 from karu._internal.scope import UnitScope, current_unit, require_unit
 from karu.view._ssr_helpers import register_ssr_helpers
 from karu.web.response import Response, html
+from karu.web.static import resolve_static_file
 
 __all__ = [
     "VIEW_SHARED_EXTRA_KEY",
@@ -28,16 +29,8 @@ _NAMESPACE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 _TEXT_EXTENSIONS: tuple[str, ...] = (".txt.jinja2", ".txt.jinja", ".txt")
 _HTML_EXTENSIONS: tuple[str, ...] = (".html.jinja2", ".html.jinja", ".html", ".jinja2", ".jinja")
 _LOOKUP_EXTENSIONS: tuple[str, ...] = (*_HTML_EXTENSIONS, *_TEXT_EXTENSIONS)
-_MATCH_EXTENSIONS: tuple[str, ...] = (
-    ".txt.jinja2",
-    ".txt.jinja",
-    ".html.jinja2",
-    ".html.jinja",
-    ".html",
-    ".jinja2",
-    ".jinja",
-    ".txt",
-)
+# Longest first, so that "a.txt.jinja" is a text template and not a ".jinja" one.
+_MATCH_EXTENSIONS: tuple[str, ...] = (*_TEXT_EXTENSIONS, *_HTML_EXTENSIONS)
 
 
 class ViewNotFoundError(KaruError):
@@ -109,20 +102,6 @@ def _parse_template_name(template: str) -> tuple[str | None, str] | None:
     return None, template
 
 
-def _safe_file_in_dir(base: Path, rel_path: str) -> Path | None:
-    """Resolve rel_path strictly inside base, blocking symlinks that escape."""
-    try:
-        resolved_base = base.resolve()
-        resolved = (base / rel_path).resolve()
-    except (OSError, ValueError):
-        return None
-    if not resolved.is_relative_to(resolved_base):
-        return None
-    if not resolved.is_file():
-        return None
-    return resolved
-
-
 class _KaruLoader(BaseLoader):
     """Jinja2 loader supporting dot-notation, namespaces, app overrides, and containment."""
 
@@ -150,7 +129,7 @@ class _KaruLoader(BaseLoader):
             if not root.is_dir():
                 continue
             for rel in candidates:
-                found = _safe_file_in_dir(root, rel)
+                found = resolve_static_file(root, rel, block_dotfiles=False)
                 if found is not None:
                     return found
         return None

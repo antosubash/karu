@@ -71,7 +71,7 @@ The packages below ship on `main`. Work that is left, and what Karu will not bui
 - [x] `karu.feature` (scoped feature flags, `MemoryFeatureStore`/`DatabaseFeatureStore`, `for_everyone()`, `feature:purge`)
 - [x] `karu.notification` (`mail`/`database`/`broadcast`, custom channels, `ShouldQueue`)
 - [x] `karu.search` (`Null`/`Memory`/`Database`/`PgVector`, `search:*` CLI) + `Query.where_full_text` / `Query.order_by_vector_distance`
-- [x] `karu.inertia.live()` / `broadcast_live()` + `useLiveProps`
+- [x] `karu.inertia.live()` / `broadcast_live()` + `karuLive`
 - [x] Debounced jobs (`debounce_for`, `max_wait`, `debounce_id()`)
 - [x] Durable `karu.workflow` (`Workflow`, `WorkflowContext`, `WorkflowManager`, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, resume links, `RunCompleted`/`RunFailed`/`RunCancelled` events, `workflow:*` CLI including `workflow:recover` and `workflow:prune`, `WorkflowFake`, `contract_workflow_store`)
 - [x] Full `.env`/`Config` wiring & `Callable[[App], ...]` store/engine factories (`FeaturesConfig`, `SearchConfig`, `WorkflowConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `S3_FORCE_PATH_STYLE`, `LOG_FORMAT`, `LOG_ACCESS_LEVEL`, `TRACING_SAMPLE_RATIO`, `TRACING_HEADERS`), `RequireFeature`, `workflow.run`/`workflow.step` tracing spans, OpenAPI AST introspection (`r.validate()`/`r.validate_query()` & middleware), `make:notification`/`make:workflow`/`make:mail`/`make:policy`, `docs:search`, and CI/release hardening (`pgvector/pgvector:pg17`, live Postgres/pgvector & driver contract coverage, Playwright browser E2E, `--cov=karu`, optional-extra isolation tests, `release.yml` bare-wheel & `_starter_template` gates)

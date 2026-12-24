@@ -4,6 +4,7 @@ from __future__ import annotations
 
 __all__ = [
     "ACK_SCRIPT",
+    "CLEAR_SCRIPT",
     "FAIL_SCRIPT",
     "POP_SCRIPT",
     "PUSH_SCRIPT",
@@ -82,6 +83,30 @@ redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
 return 1
+"""
+
+# KEYS: [ready_list, delayed_zset, reserved_zset, owners_hash, attempts_hash]
+# ARGV: [stale_str, payload_prefix, limit_str]
+# Returns how many jobs were looked at (``limit`` when there may be more) and how many deleted.
+CLEAR_SCRIPT = """
+local limit = tonumber(ARGV[3])
+local ids = redis.call('LRANGE', KEYS[1], 0, limit - 1)
+redis.call('LTRIM', KEYS[1], #ids, -1)
+local sources = {{KEYS[2], '+inf'}, {KEYS[3], ARGV[1]}}
+for _, source in ipairs(sources) do
+  local found = redis.call('ZRANGEBYSCORE', source[1], '-inf', source[2], 'LIMIT', 0, limit - #ids)
+  for _, id in ipairs(found) do
+    redis.call('ZREM', source[1], id)
+    ids[#ids + 1] = id
+  end
+end
+local deleted = 0
+for _, id in ipairs(ids) do
+  redis.call('HDEL', KEYS[4], id)
+  redis.call('HDEL', KEYS[5], id)
+  deleted = deleted + redis.call('DEL', ARGV[2] .. id)
+end
+return { #ids, deleted }
 """
 
 # KEYS: [reserved_zset, owners_hash]

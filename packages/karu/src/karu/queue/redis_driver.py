@@ -12,6 +12,7 @@ from karu._internal.protocols import Clock
 from karu._internal.strings import decode_redis_text
 from karu.queue._redis_scripts import (
     ACK_SCRIPT,
+    CLEAR_SCRIPT,
     FAIL_SCRIPT,
     POP_SCRIPT,
     PUSH_SCRIPT,
@@ -29,6 +30,9 @@ from karu.queue.contracts import (
 )
 
 __all__ = ["RedisDriver"]
+
+# Jobs deleted per script call, so that clearing a long queue doesn't block Redis.
+_CLEAR_BATCH = 500
 
 
 class RedisDriver:
@@ -201,26 +205,23 @@ class RedisDriver:
         return ready + delayed
 
     async def clear(self, queue: str = "default") -> int:
-        ready_k = self._ready_k(queue)
-        delayed_k = self._delayed_k(queue)
-        reserved_k = self._reserved_k(queue)
-        owners_k = self._owners_k(queue)
-        ready_ids = [decode_redis_text(x) for x in await self._client.lrange(ready_k, 0, -1)]
-        delayed_ids = [decode_redis_text(x) for x in await self._client.zrange(delayed_k, 0, -1)]
-        stale = now_ts(self._clock) - self._retry_after
-        lapsed = await self._client.zrangebyscore(reserved_k, "-inf", stale)
-        lapsed_ids = [decode_redis_text(x) for x in lapsed]
-        unique_ids = set(ready_ids) | set(delayed_ids) | set(lapsed_ids)
-        keys_to_delete: list[str] = [ready_k, delayed_k]
-        keys_to_delete.extend(self._payload_k(jid) for jid in unique_ids)
-        for i in range(0, len(keys_to_delete), 200):
-            await self._client.delete(*keys_to_delete[i : i + 200])
-        if lapsed_ids:
-            await self._client.zrem(reserved_k, *lapsed_ids)
-            await self._client.hdel(owners_k, *lapsed_ids)
-        if unique_ids:
-            await self._client.hdel(self._attempts_k(), *unique_ids)
-        return len(unique_ids)
+        """Delete the jobs that no worker is running; return how many there were."""
+        total, seen = 0, _CLEAR_BATCH
+        while seen == _CLEAR_BATCH:
+            seen, deleted = await self._client.eval(
+                CLEAR_SCRIPT,
+                5,
+                self._ready_k(queue),
+                self._delayed_k(queue),
+                self._reserved_k(queue),
+                self._owners_k(queue),
+                self._attempts_k(),
+                str(now_ts(self._clock) - self._retry_after),
+                self._payload_prefix(),
+                str(_CLEAR_BATCH),
+            )
+            total += int(deleted)
+        return total
 
     async def scan_keys(self) -> list[bytes | str]:
         """List all Redis keys under this driver's literal prefix (glob-escaped)."""

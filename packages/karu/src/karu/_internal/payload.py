@@ -9,15 +9,20 @@ import sys
 from collections.abc import Iterator, Mapping
 from enum import Enum
 from functools import lru_cache
-from typing import Any, get_args, get_type_hints
+from typing import Any, get_type_hints
 
 from pydantic import (
     BaseModel,
+    EncodedBytes,
+    EncodedStr,
+    PlainSerializer,
+    RootModel,
     Secret,
     SecretBytes,
     SecretStr,
     TypeAdapter,
     ValidationError,
+    WrapSerializer,
 )
 from pydantic.errors import PydanticUserError
 from pydantic_core import PydanticSerializationError
@@ -25,6 +30,8 @@ from pydantic_core import PydanticSerializationError
 from karu._internal.json import decode_json, encode_json
 
 __all__ = ["from_payload", "to_payload"]
+
+_SERIALIZERS = (EncodedBytes, EncodedStr, PlainSerializer, WrapSerializer)
 
 
 def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> dict[str, Any]:
@@ -41,8 +48,6 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
         raw = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.init or computed}
     elif isinstance(obj, BaseModel) and computed:
         raw = obj.model_dump(mode="json")
-    elif isinstance(obj, BaseModel) and excluded:
-        raw = _job_fields(obj)
     elif isinstance(obj, BaseModel | Mapping):
         raw = obj
     elif hasattr(obj, "__dict__"):
@@ -54,40 +59,51 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
             f"Can't store {type(obj).__qualname__} on a queue: make it a dataclass or give it a "
             "to_payload() method."
         )
-    data = dict(raw) if computed else _plain(raw)
+    data = dict(raw) if computed else _plain(raw, excluded)
     decoded: dict[str, Any] = decode_json(encode_json(data))
     return decoded
 
 
-def _plain(value: Any) -> Any:
+def _plain(value: Any, excluded: bool) -> Any:
     """Prepare ``value`` for ``encode_json``, and refuse secrets that JSON would mask."""
     if isinstance(value, Secret | SecretStr | SecretBytes):
         raise TypeError("JSON would mask a secret: pass an id, and read the secret in the worker.")
+    if isinstance(value, RootModel):
+        return _plain(value.root, excluded)
+    if isinstance(value, BaseModel) and excluded:
+        return {name: _job_field(value, name, item) for name, item in value}
     if isinstance(value, BaseModel):
-        _plain(value.model_dump(round_trip=True))  # only to find secrets
+        _plain(value.model_dump(round_trip=True), excluded)  # only to find secrets
         return value.model_dump(mode="json", by_alias=False, round_trip=True)
     if isinstance(value, Mapping):
-        return {k.value if isinstance(k, Enum) else k: _plain(v) for k, v in value.items()}
+        return {
+            k.value if isinstance(k, Enum) else k: _plain(v, excluded) for k, v in value.items()
+        }
     if isinstance(value, list | tuple | set | frozenset):
-        return [_plain(item) for item in value]
+        return [_plain(item, excluded) for item in value]
     if (
         dataclasses.is_dataclass(value)
         and not isinstance(value, type)
         and not hasattr(value, "_karu_hidden_fields")  # a database model
         and not hasattr(value, "__karu_json__")
     ):
-        return {f.name: _plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
+        fields = dataclasses.fields(value)
+        return {f.name: _plain(getattr(value, f.name), excluded) for f in fields}
     return value
 
 
-def _job_fields(model: BaseModel) -> dict[str, Any]:
-    """Return the values that a job's body reads, whatever the model's dumps make of them."""
-    data = {name: _plain(value) for name, value in model}
-    if _is_json(data):
-        return data
-    # Only the model's serializers can write some of the types.
-    dumped = model.model_dump(mode="json", by_alias=False, round_trip=True)
-    return {n: v if _is_json(v) else dumped.get(n, v) for n, v in data.items()}
+def _job_field(model: BaseModel, name: str, value: Any) -> Any:
+    """Return the value of a field as the job's body reads it, even if the model's dumps differ.
+
+    A type with a serializer of its own, such as ``Base64Bytes``, reads what that one writes.
+    """
+    field = type(model).model_fields.get(name)
+    plain = _plain(value, True)
+    own = field is not None and any(isinstance(m, _SERIALIZERS) for m in field.metadata)
+    if not own and _is_json(plain):
+        return plain
+    dumped = model.model_dump(mode="json", by_alias=False, round_trip=True, include={name})
+    return dumped.get(name, plain)
 
 
 def _is_json(value: Any) -> bool:
@@ -166,26 +182,21 @@ def _convert(value: Any, hint: Any, *, by_alias: bool) -> Any:
 @lru_cache(maxsize=512)
 def _adapter(hint: Any) -> TypeAdapter[Any] | None:
     """Return the adapter of ``hint``, or None for a type that can't be rebuilt from JSON."""
-    if _holds_database_model(hint, set()):
-        return None
     try:
-        return TypeAdapter(hint)
+        adapter = TypeAdapter(hint)
     except PydanticUserError:
         return None
+    return None if _holds_database_model(adapter.core_schema) else adapter
 
 
-def _holds_database_model(hint: Any, seen: set[int]) -> bool:
-    """Whether ``hint`` includes a ``karu.model`` class.
+def _holds_database_model(schema: Any) -> bool:
+    """Whether a Pydantic core schema includes a ``karu.model`` class.
 
     JSON leaves out a model's hidden columns. A model rebuilt without them looks complete, and
     saving it would erase them.
     """
-    if id(hint) in seen:
-        return False
-    seen.add(id(hint))
-    if hasattr(hint, "_karu_hidden_fields"):
-        return True
-    parts = list(get_args(hint))
-    if inspect.isclass(hint) and (dataclasses.is_dataclass(hint) or issubclass(hint, BaseModel)):
-        parts.extend(_type_hints(hint).values())
-    return any(_holds_database_model(part, seen) for part in parts)
+    if isinstance(schema, dict):
+        return hasattr(schema.get("cls"), "_karu_hidden_fields") or any(
+            _holds_database_model(part) for part in schema.values()
+        )
+    return isinstance(schema, list | tuple) and any(map(_holds_database_model, schema))

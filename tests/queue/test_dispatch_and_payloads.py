@@ -326,6 +326,7 @@ class Nested(BaseModel):
     data: Base64Bytes
     path: Annotated[complex, PlainSerializer(str), BeforeValidator(lambda raw: complex(raw))]
     names: RootModel[list[str]]
+    note: str = Field(default="", exclude=True)
     card: SecretStr | None = Field(default=None, exclude=True)
 
     @computed_field
@@ -351,6 +352,7 @@ async def test_pydantic_models_and_enum_keys_are_rebuilt_as_they_were() -> None:
         data=b"YWI=",
         path=1j,
         names=RootModel[list[str]](["n"]),
+        note="kept",
     )
     mgr = manager(MemoryDriver())
     mgr.register_job(HoldsNested)
@@ -359,7 +361,7 @@ async def test_pydantic_models_and_enum_keys_are_rebuilt_as_they_were() -> None:
     assert ran == [([nested], {Color.RED: 2})]
     # A queued event leaves out excluded fields, so a secret in one of them does no harm.
     with_card = nested.model_copy(update={"card": SecretStr("s3cret")})
-    assert from_payload(Nested, to_payload(with_card)) == nested
+    assert from_payload(Nested, to_payload(with_card)) == nested.model_copy(update={"note": ""})
 
 
 @model.dataclass(table="patients")
@@ -374,6 +376,9 @@ class Visit:
     patient: Patient
 
 
+type MaybePatient = Patient | None
+
+
 @dataclass
 class HasTypeOnlyField:
     a: int
@@ -381,7 +386,7 @@ class HasTypeOnlyField:
 
 
 @job
-def takes_unusual(patient: Patient, visits: list[Visit], odd: HasTypeOnlyField) -> None:
+def takes_unusual(patient: MaybePatient, visits: list[Visit], odd: HasTypeOnlyField) -> None:
     ran.append((patient, visits, odd))
 
 

@@ -195,14 +195,19 @@ class _PropResolver:
     async def add(self, key: str, raw: Any) -> None:
         """Resolve one prop into ``props`` and the metadata the client needs for it."""
         await self._resolve(key, raw)
-        if not self.partial or key not in self.props or isinstance(raw, AlwaysProp):
+        if not self.partial or key not in self.props:
             return
+        if isinstance(raw, AlwaysProp) or any(e["prop"] == key for e in self.once_props.values()):
+            return  # these are sent whole
+        excluded = _inside(key, self.excluded)
+        if self._wants_all(key) and not excluded:
+            return
+        data = {key: prepare_for_json(self.props.pop(key))}
         if not self._wants_all(key):
-            data = {key: prepare_for_json(self.props.pop(key))}
-            self.props |= _at_paths(data, [path.split(".") for path in self.only])
-        for path in _inside(key, self.excluded):
-            data = {key: prepare_for_json(self.props[key])}
-            self.props |= _without_path(data, path.split("."))
+            data = _at_paths(data, [path.split(".") for path in self.only])
+        for path in excluded:
+            data = _without_path(data, path.split("."))
+        self.props |= data
 
     async def _resolve(self, key: str, raw: Any) -> None:
         if isinstance(raw, LiveProp):
@@ -241,8 +246,9 @@ class _PropResolver:
             self.once_props[once_key] = entry
             return  # the client fills in the value and expiry it already has
         self.props[key] = await eval_prop_value(prop.fn)
-        if self.partial and (not self._wants_all(key) or _inside(key, self.excluded)):
-            return  # the parts left out are as old as before, so the client keeps its expiry
+        part = not self._wants_all(key) or (self.partial and _inside(key, self.excluded))
+        if part and once_key in self.held_once_keys:
+            return  # the client keeps its expiry, because the parts left out are not renewed
         self.once_props[once_key] = entry
         expires_ms = resolve_expires_ms(prop.expires)
         if expires_ms is not None:
@@ -264,16 +270,17 @@ class _PropResolver:
         if prop.current_cursor is not None:
             options["current_cursor"] = prop.current_cursor
         meta = page.scroll_metadata(**options)
+        reset = not self.reset.isdisjoint({key, target})
         self.scroll_props[key] = {
             "pageName": meta.page_name,
             "previousPage": meta.previous_page,
             "nextPage": meta.next_page,
             "currentPage": meta.current_page,
-            "reset": key in self.reset,
+            "reset": reset,
         }
         items = list(page.items)
         self.props[key] = {prop.wrapper: items} if prop.wrapper else items
-        if key not in self.reset:
+        if not reset:
             (self.prepend_props if self.prepend else self.merge_props).append(target)
 
     def metadata(self) -> dict[str, Any]:

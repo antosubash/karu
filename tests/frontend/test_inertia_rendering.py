@@ -108,8 +108,9 @@ async def test_reloading_part_of_a_list_prop_does_not_repeat_its_items(tmp_path:
 
 async def test_a_path_into_a_list_does_not_replace_the_list(tmp_path: Path) -> None:
     props = {"log": inertia.merge([1, 2]), "box": inertia.merge({"rows": [1]}), "user": None}
+    only = "log.0,box.rows.0,user.name"
     async with TestClient(_page_app(tmp_path, props)) as client:
-        sent = (await _visit(client, **_partial(only="log.0,box.rows.0,user.name")))["props"]
+        sent = (await _visit(client, **_partial(only=only, exclude="log.1")))["props"]
     assert "log" not in sent
     assert sent["box"] == {}
     assert sent["user"] is None
@@ -120,23 +121,30 @@ async def test_scroll_items_and_position_travel_together(tmp_path: Path) -> None
     async with TestClient(_page_app(tmp_path, {"feed": inertia.scroll(pages)})) as client:
         without = await _visit(client, **_partial(exclude="feed.data"))
         items = await _visit(client, **_partial(only="feed.data"))
+        reset = await _visit(client, **_partial(only="feed.data"), X_Inertia_Reset="feed.data")
     assert "feed" not in without["props"]
     assert not {"scrollProps", "mergeProps"} & without.keys()
     assert items["props"]["feed"] == {"data": [1, 2]}
     assert items["mergeProps"] == ["feed.data"]
     assert items["scrollProps"]["feed"]["currentPage"] == 1
+    assert "mergeProps" not in reset
+    assert reset["scrollProps"]["feed"]["reset"] is True
 
 
 async def test_reloading_part_of_a_once_prop_does_not_renew_it(tmp_path: Path) -> None:
-    settings = inertia.once(lambda: {"theme": "dark", "plan": "pro"}, expires=60)
+    value = {"theme": "dark", "plan": "pro"}
+    settings = inertia.once(lambda: value, expires=60)
+    held = {"X_Inertia_Except_Once_Props": "settings"}
     async with TestClient(_page_app(tmp_path, {"settings": settings})) as client:
-        part = await _visit(client, **_partial(only="settings.theme"))
-        rest = await _visit(client, **_partial(exclude="settings.plan"))
-        whole = await _visit(client, **_partial(only="settings"))
-    for page in (part, rest):
-        assert page["props"]["settings"] == {"theme": "dark"}
-        assert "onceProps" not in page
-    assert "expiresAt" in whole["onceProps"]["settings"]
+        part = await _visit(client, **_partial(only="settings.theme"), **held)
+        renewed = await _visit(client, **_partial(only="settings"), **held)
+        first = await _visit(client, **_partial(only="settings.theme"))
+    assert part["props"]["settings"] == {"theme": "dark"}
+    assert "onceProps" not in part
+    # A value the client doesn't hold yet, such as another language's texts, comes whole.
+    for page in (renewed, first):
+        assert page["props"]["settings"] == value
+        assert "expiresAt" in page["onceProps"]["settings"]
 
 
 async def test_an_always_prop_is_always_sent_whole(tmp_path: Path) -> None:

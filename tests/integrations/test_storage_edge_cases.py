@@ -512,8 +512,9 @@ async def test_file_inputs_left_empty_count_as_missing(tmp_path: Path) -> None:
         assert list(refused.json()["errors"]) == ["attachment"]
 
         empty_file = named % b"attachment" + blank % b"cover" + b"--B--\r\n"
-        accepted = await client.post("/up", content=empty_file, headers=headers)
-        assert accepted.json() == {"name": "a.txt", "cover": False}
+        for url in ("/up", "/up?cover=1"):
+            accepted = await client.post(url, content=empty_file, headers=headers)
+            assert accepted.json() == {"name": "a.txt", "cover": False}
 
 
 async def test_file_rule_reads_only_what_it_needs() -> None:

@@ -209,6 +209,8 @@ async def merge_request_input(
             merged.update(payload)
     elif content_type in ("multipart/form-data", "application/x-www-form-urlencoded"):
         form = await load_form()
+        for key in form:
+            merged.pop(key, None)  # the form wins over the query, also with an empty file input
         items = [(key, val) for key, val in form.multi_items() if not is_blank_file(val)]
         merged.update(multidict_to_dict(items, ()))
     return merged

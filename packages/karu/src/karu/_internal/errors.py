@@ -208,6 +208,14 @@ class TooManyAttemptsError(HttpError):
         super().__init__(detail, headers=headers)
 
 
+class ServiceUnavailableError(HttpError):
+    """A service that the request needs, such as Redis, can't be reached."""
+
+    reason = "service-unavailable"
+    status_code = 503
+    default_detail = "Service Unavailable"
+
+
 class CSRFTokenMismatchError(HttpError):
     """CSRF check failed: HTTP 419 with ``X-CSRF-Error: token-mismatch``."""
 

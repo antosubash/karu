@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Self
 
-from karu._internal.errors import KaruError, TooManyAttemptsError
+from karu._internal.errors import KaruError, ServiceUnavailableError, TooManyAttemptsError
+from karu._internal.outage import service_errors
 from karu._internal.protocols import Clock
 from karu.cache.store import advance_window, live_window, now_ts, window_value
 
@@ -23,6 +25,7 @@ __all__ = [
 
 type RateLimiterFn = Callable[[Any], Limit | Awaitable[Limit | None] | None]
 
+_logger = logging.getLogger("karu.rate")
 _CAS_RETRIES = 16
 _BACKOFF_BASE = 0.001
 _BACKOFF_CAP = 0.05
@@ -184,7 +187,11 @@ class RateLimiter:
         )
 
     async def attempt(self, key: str, max_attempts: int, decay_seconds: float) -> Quota:
-        """Consume one attempt if below max_attempts, otherwise return denied Quota."""
+        """Consume one attempt if below max_attempts, otherwise return denied Quota.
+
+        Raises ``ServiceUnavailableError`` (503) if the cache store fails, as when it can't be
+        reached: attempts that nobody counts are not let through.
+        """
         decay = clamp_decay(decay_seconds)
         if max_attempts <= 0:
             return Quota(allowed=False, remaining=0, retry_after=decay, limit=0)
@@ -193,6 +200,9 @@ class RateLimiter:
         except RateLimitContentionError:
             # Fail closed: never admit a request whose hit could not be recorded.
             return Quota(allowed=False, remaining=0, retry_after=decay, limit=max_attempts)
+        except service_errors() as exc:
+            _logger.error("The rate limiter can't use its cache store: %s", exc, exc_info=exc)
+            raise ServiceUnavailableError(headers={"Retry-After": "5"}) from exc
         if count > max_attempts:
             return Quota(
                 allowed=False,

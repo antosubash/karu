@@ -179,7 +179,7 @@ async def block(user: User) -> None:
     await broadcast.disconnect_user(user)  # closes all their sockets
 ```
 
-- Both reach every server with `BROADCAST_DRIVER=redis`, and wait for the active transaction to commit. Make the change first, so that the user is refused when the client tries again. `user` is the object `auth.user()` returns, of the same class.
+- Both reach every server with `BROADCAST_DRIVER=redis`, and wait for the active transaction to commit. Make the change first, so that the user is refused when the client tries again. They raise if Redis can't be reached, so that you can try again, for example from a queue job. `user` is the object `auth.user()` returns, of the same class.
 - `SessionGuard` disconnects the user after a logout, a new password (also one set with a reset link) and when someone else logs in to the same session. If you end a session in another way, such as `session.invalidate()`, store a password hash yourself, or delete an account, call `disconnect_user()` yourself.
 - A disconnected socket is closed with `4001` (`ACCESS_ENDED_CLOSE`). All of the user's sockets are closed, on their other devices too. Clients should connect again, as `karuLive` does: a device that is still logged in is let in again. A user removed from a channel gets `karu:subscription_error` with status `403` for it.
 - A server that lost its connection to Redis may have missed messages or the end of someone's access. Once it is back, it closes all its sockets with `4200` (`RECONNECT_CLOSE`), and clients connect again and load what they missed.
@@ -188,6 +188,8 @@ async def block(user: User) -> None:
 - A session that expires doesn't close the socket that was opened with it.
 
 **Broadcasting events (`karu.broadcast`).** An event opts in by defining `broadcast_on()` (protocol `BroadcastsOn`), returning channel names or `Channel("news")` / `PrivateChannel("orders.1")` / `PresenceChannel("room.1")`. Optional: `broadcast_as()` (event name, default class name), `broadcast_with()` (payload, default the event's JSON fields through the fail-closed encoder — `SecretStr` raises), `broadcast_when()`, class attributes `broadcast_queued = True` (publish from a `karu.broadcast.publish` queue job; otherwise it publishes synchronously), `broadcast_queue`, `broadcast_connection`. Dispatching it with `karu.event.dispatch(event)` broadcasts after the dispatcher's listeners and, inside a transaction, after commit. Faked or muted events do not broadcast.
+
+What a broadcast announces has already happened, so one that can't be sent, for example because Redis is down, is reported to the error reporter and not raised: the request succeeds. With `broadcast_queued = True` a queue worker tries again, if the queue itself could be reached (a `database` queue doesn't need Redis). `await app.broadcaster.event(...)` with a queued event inside a transaction raises if it can't be queued, because the job is part of the transaction. `await app.broadcaster.publish_message(...)` raises.
 
 ```python
 @dataclass
@@ -213,7 +215,7 @@ async def move(request: Request) -> Response:
 
 | Driver | Behaviour |
 | --- | --- |
-| `local` (default) | Delivers into this process's hub only. Boot fails with `StartupError` when `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1. Queued broadcasts on a shared queue (`redis`/`database`) are deferred in-process via `app.background` instead, since a worker cannot reach this process's sockets. |
+| `local` (default) | Delivers into this process's hub only. Boot fails with `StartupError` when `SERVER_WORKERS`/`WEB_CONCURRENCY` > 1. Queued broadcasts on a shared queue (`redis`/`database`) are deferred in-process via `app.background` instead, since a worker cannot reach this process's sockets. A broadcast sent from a worker, the scheduler or a command reaches nobody, and logs a warning once. |
 | `redis` | `PUBLISH`es each message on the `BROADCAST_PREFIX` pub/sub channel (Redis connection `BROADCAST_REDIS_CONNECTION`, default `default`); every node's listener (started on its first socket, `serve()`, or `await app.broadcaster.start()`; reconnects automatically; stopped at shutdown) delivers to its local hub, honouring `except_socket`. Queue workers and CLI processes only publish. Also makes presence cluster-wide and, with `BROADCAST_HISTORY`, sequences messages in Redis (below). |
 | `log` | Logs `broadcast.published` with channels and event name. |
 | `null` | Discards. |

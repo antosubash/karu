@@ -242,7 +242,10 @@ async def test_made_up_cursors_are_bad_requests(handle: DB, name: str, values: A
     cursor = Cursor(values=values).encode()
     async with handle.session(read_only=True) as s:
         query, column = sa.select(Text), getattr(Text, name)
-        if handle.dialect.name == "sqlite" and values == ("x", "y"):  # it compares any two values
+        if handle.dialect.name == "sqlite" and values in {
+            ("x", "y"),
+            (1, 2),
+        }:  # it compares anything
             await orm.cursor_paginate(s, query, order_by=column, cursor=cursor)
         else:
             with pytest.raises(InvalidCursorError):

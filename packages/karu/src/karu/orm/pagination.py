@@ -196,14 +196,15 @@ def _cursor_values(columns: Sequence[Any], values: Sequence[Any]) -> tuple[Any, 
 
 def _checked(column: Any, value: Any) -> Any:
     """Return a cursor's value for ``column``, or refuse it. It comes from the client."""
-    if isinstance(column.type, sa.types.NullType) and isinstance(value, (int, float, str, bytes)):
-        return value
     if (names := _enum(column)) and isinstance(value, str) and value in names.__members__:
         return names[value]
-    expected = column.type.python_type
-    if isinstance(value, bool) != (expected is bool) or not isinstance(
-        value, (int, float) if expected is float else expected
-    ):
+    if isinstance(column.type, sa.types.NullType):  # as SQLite returns it
+        fits = isinstance(value, (int, float, str, bytes))
+    else:
+        expected = column.type.python_type
+        fits = isinstance(value, (int, float) if expected is float else expected)
+        fits = fits and isinstance(value, bool) == (expected is bool)
+    if not fits:
         raise InvalidCursorError("The cursor doesn't fit this list's sort column.")
     return value
 

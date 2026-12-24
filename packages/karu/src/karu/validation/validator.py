@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -21,7 +21,7 @@ from karu.validation._format import (
     run_phase_0,
     to_plain_mapping,
 )
-from karu.validation._typed import UNRESOLVED, locate, read_validated, wrap_single_values
+from karu.validation._typed import UNRESOLVED, locate, read_validated
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     PrecognitionShortCircuit,
@@ -47,6 +47,9 @@ _MAY_NEED_TRIMMING_RE = re.compile(
     # U+2028, U+2029, U+202F, U+205F and U+3000.
     rb"|\xc2[\x85\xa0]|\xe1\x9a\x80|\xe2\x80[\x80-\x8a\xa8\xa9\xaf]|\xe2\x81\x9f|\xe3\x80\x80"
 )
+
+
+_LIST_ERRORS = frozenset({"list_type", "set_type", "frozen_set_type", "tuple_type"})
 
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
@@ -120,6 +123,30 @@ def _decode_or_none(data: bytes | bytearray | str) -> Any:
         return None
 
 
+def _run_phase_1(adapter: TypeAdapter[Any], data: Any, from_json: bool) -> Any:
+    if isinstance(data, (bytes, bytearray, str)):
+        return adapter.validate_json(data)
+    if from_json:  # strict models accept more from JSON than from Python objects
+        return adapter.validate_json(to_json(data, inf_nan_mode="constants"))
+    return adapter.validate_python(data)
+
+
+def _wrap_lone_values(
+    exc: PydanticValidationError, data: Mapping[str, Any], repeatable: Collection[str]
+) -> dict[str, Any] | None:
+    """Return data with a list around each plain value that Pydantic wanted a list for.
+
+    Query strings and forms repeat a key for each item, so one item looks like a plain value.
+    """
+    keys = {err["loc"][0] for err in exc.errors() if err["type"] in _LIST_ERRORS} & {*repeatable}
+    lone = {
+        key: [data[key]]
+        for key in map(str, keys)
+        if data[key] is not None and not isinstance(data[key], list)
+    }
+    return {**data, **lone} if lone else None
+
+
 def _app_service(app: Any, name: str) -> Any:
     return get_attr_without_masking(app, name) if app is not None else None
 
@@ -138,6 +165,7 @@ async def validate[T](
     precognitive: bool = False,
     final: bool = True,
     _from_json: bool = False,
+    _repeatable: Collection[str] = (),
 ) -> T:
     """Run two-phase Pydantic v2 + async rules validation and return the validated model.
 
@@ -156,20 +184,21 @@ async def validate[T](
     errors: dict[str, list[str]] = {}
     unchecked: set[str] = set()
     validated: Any = UNRESOLVED
-    is_raw_json = isinstance(data, (bytes, bytearray, str))
     try:
-        if is_raw_json:
-            validated = adapter.validate_json(data)
-        elif _from_json:  # strict models accept more from JSON than from Python objects
-            validated = adapter.validate_json(to_json(data, inf_nan_mode="constants"))
-        else:
-            validated = adapter.validate_python(data)
+        try:
+            validated = _run_phase_1(adapter, data, _from_json)
+        except PydanticValidationError as exc:
+            wrapped = _wrap_lone_values(exc, data, _repeatable) if _repeatable else None
+            if wrapped is None:
+                raise
+            data = wrapped
+            validated = _run_phase_1(adapter, data, _from_json)
     except PydanticValidationError as exc:
         errors, unchecked = extract_pydantic_errors(exc, cls)
 
     rules = [*model_rules(cls), *inline_rules]
     submitted = data
-    if is_raw_json:
+    if isinstance(data, (bytes, bytearray, str)):
         submitted = _decode_or_none(data) if rules or errors else None
     elif not isinstance(data, (Mapping, list)):
         submitted = to_plain_mapping(validated)
@@ -229,25 +258,33 @@ async def validate_request[T](
     )
 
     payload: Any
+    repeatable: Collection[str] = ()
     if query_only:
         from karu.web.form import multidict_to_dict
 
         query = list(request.query_params.multi_items())
         payload = multidict_to_dict(query, getattr(request, "_transforms", ()))
-        payload = wrap_single_values(cls, payload, payload.keys())
+        repeatable = payload.keys()
     elif is_json:
         raw = await request.body()
         if raw and not request.query_params and can_use_raw_json_fast_path(request, raw):
             payload = raw
         elif isinstance(body := await request.json(), Mapping):
             payload = await request.all_input()
-            payload = wrap_single_values(cls, payload, payload.keys() - body.keys())
+            repeatable = payload.keys() - body.keys()
         else:
             payload = body
     else:
         payload = await request.all_input()
-        payload = wrap_single_values(cls, payload, payload.keys())
+        repeatable = payload.keys()
 
     return await validate(
-        cls, payload, *inline_rules, bag=bag, request=request, final=final, _from_json=is_json
+        cls,
+        payload,
+        *inline_rules,
+        bag=bag,
+        request=request,
+        final=final,
+        _from_json=is_json,
+        _repeatable=repeatable,
     )

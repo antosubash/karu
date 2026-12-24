@@ -35,7 +35,8 @@ class InferredValidation:
 class RouteMiddlewareHints:
     """OpenAPI security and error-response hints derived from route middleware."""
 
-    auth_scheme: str | None = None
+    auth_schemes: tuple[str, ...] = ()
+    """Alternatives: a request needs one of them."""
     throttled: bool = False
     precognitive: bool = False
 
@@ -166,22 +167,26 @@ def inspect_route_middleware(app: Any, route: Any) -> RouteMiddlewareHints:
     from karu.rate.middleware import Throttle
     from karu.validation.precognition import HandlePrecognition
 
-    auth_scheme: str | None = None
+    accepted: list[str] = []
+    requires_auth = False
     throttled = False
     precognitive = bool(getattr(route, "precognitive", False))
 
     for mw in resolve_route_middleware(app, route):
         if mw is Authenticate or isinstance(mw, Authenticate):
-            auth_scheme = SESSION_SCHEME if _uses_session(mw) else BEARER_SCHEME
-        elif isinstance(mw, ViaGuard) and not getattr(mw, "_optional", False):
-            auth_scheme = BEARER_SCHEME
+            if not requires_auth:  # else it accepts the user that via() has signed in
+                accepted.append(SESSION_SCHEME if _uses_session(mw) else BEARER_SCHEME)
+            requires_auth = True
+        elif isinstance(mw, ViaGuard):
+            accepted.append(BEARER_SCHEME)
+            requires_auth = requires_auth or not getattr(mw, "_optional", False)
         if isinstance(mw, Throttle) or mw is Throttle:
             throttled = True
         if isinstance(mw, HandlePrecognition) or mw is HandlePrecognition:
             precognitive = True
 
     return RouteMiddlewareHints(
-        auth_scheme=auth_scheme,
+        auth_schemes=tuple(dict.fromkeys(accepted)) if requires_auth else (),
         throttled=throttled,
         precognitive=precognitive,
     )

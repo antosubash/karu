@@ -32,11 +32,19 @@ __all__ = [
     "parse_as",
     "read_validated",
     "strip_union_labels",
-    "wrap_single_values",
 ]
 
 UNRESOLVED: Any = object()
+_EVERY: Any = object()  # what ``*`` in a pattern becomes
 type _Keys = tuple[str | int, ...]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Item:
+    annotation: Any
+    value: Any
+    depth: int
+    """How many of the field's names lead to the item."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -51,6 +59,21 @@ class FieldTarget:
     """The declared type, or ``UNRESOLVED``."""
     value: Any
     """The submitted value, or ``UNRESOLVED`` when the client left it out."""
+    item: _Item | None = None
+    """The innermost list or mapping item that holds the field, when there is one."""
+
+    def final_value(self, validated: Any) -> Any:
+        """Return the value the handler receives, else ``UNRESOLVED``.
+
+        A validator may sort or filter a list, so an item is parsed again rather than looked up
+        by its position in the validated model.
+        """
+        if self.item is None:
+            out = read_validated(validated, self.names)
+        else:
+            parsed = parse_as(self.item.annotation, self.item.value)
+            out = read_validated(parsed, self.names[self.item.depth :])
+        return parse_as(self.annotation, self.value) if out is UNRESOLVED else out
 
 
 def _expand_alias(tp: Any) -> Any:
@@ -173,22 +196,29 @@ def _read(node: Any, keys: _Keys) -> Any:
     return node
 
 
-def locate(cls: Any, data: Any, pattern: str) -> Iterator[FieldTarget]:
+def locate(cls: Any, data: Any, pattern: str | Sequence[str]) -> Iterator[FieldTarget]:
     """Yield each field that ``pattern`` names, with ``*`` standing for every item.
+
+    A sequence of names is taken literally, also where a client's key contains ``.`` or ``*``.
 
     A field the client left out is still yielded, with ``UNRESOLVED`` as its value, so that
     rules such as ``RequiredIf`` can report it.
     """
 
     def _walk(
-        node: Any, tp: Any, segments: list[str], path: _Keys, names: tuple[str, ...], in_item: bool
+        node: Any,
+        tp: Any,
+        segments: list[Any],
+        path: _Keys,
+        names: tuple[str, ...],
+        item: _Item | None,
     ) -> Iterator[FieldTarget]:
         if not segments:
-            yield FieldTarget(".".join(map(str, path)), names, tp, node)
+            yield FieldTarget(".".join(map(str, path)), names, tp, node, item)
             return
         tp = _unwrap(tp)
         segment, rest = segments[0], segments[1:]
-        if segment == "*":
+        if segment is _EVERY:
             items = (
                 node.items()
                 if isinstance(node, Mapping)
@@ -196,16 +226,17 @@ def locate(cls: Any, data: Any, pattern: str) -> Iterator[FieldTarget]:
                 if _is_list(node)
                 else ()
             )
-            for key, item in items:
+            for key, value in items:
                 step = str(key)
-                yield from _walk(
-                    item, _item_type(tp, step), rest, (*path, step), (*names, step), True
-                )
+                child_type = _item_type(tp, step)
+                inside = _Item(child_type, value, len(names) + 1)
+                yield from _walk(value, child_type, rest, (*path, step), (*names, step), inside)
             return
-        if in_item and node is not UNRESOLVED and not isinstance(node, Mapping):
+        is_index = _is_list(node) and segment.isdecimal()
+        if item and node is not UNRESOLVED and not is_index and not isinstance(node, Mapping):
             return  # an item of another shape, which Pydantic has already judged
         name = _find_field(tp, segment)
-        if name is None and rest and (name := _find_field(tp, ".".join(segments))):
+        if name is None and _EVERY not in rest and (name := _find_field(tp, ".".join(segments))):
             rest = []  # an alias that contains dots
         if name is None:
             name, child, candidates = segment, _item_type(tp, segment), [(segment,)]
@@ -216,12 +247,16 @@ def locate(cls: Any, data: Any, pattern: str) -> Iterator[FieldTarget]:
                 break
         else:
             keys, value = candidates[0], UNRESOLVED
-        yield from _walk(value, child, rest, (*path, *keys), (*names, name), in_item)
+        if is_index:
+            item = _Item(child, value, len(names) + 1)
+        yield from _walk(value, child, rest, (*path, *keys), (*names, name), item)
 
-    return _walk(data, cls, pattern.split("."), (), (), False)
+    if isinstance(pattern, str):
+        pattern = [_EVERY if part == "*" else part for part in pattern.split(".")]
+    return _walk(data, cls, list(pattern), (), (), None)
 
 
-def locate_one(cls: Any, data: Any, path: str) -> FieldTarget:
+def locate_one(cls: Any, data: Any, path: str | Sequence[str]) -> FieldTarget:
     """Return the single field at a path without ``*``."""
     return next(locate(cls, data, path))
 
@@ -289,23 +324,3 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
         name = _find_field(tp, str(segment))
         tp = _item_type(tp, str(segment)) if name is None else declared_fields(tp)[name]
     return out
-
-
-def wrap_single_values(cls: Any, data: Mapping[str, Any], keys: Collection[str]) -> dict[str, Any]:
-    """Return data with the lone value of each list field in ``keys`` put in a list.
-
-    Query strings and forms repeat a key for each item, so one item looks like a plain value.
-    """
-    wrapped = dict(data)
-    for name, annotation in declared_fields(cls).items():
-        tp = _unwrap(annotation)
-        origin = get_origin(tp) or tp
-        if not isinstance(origin, type) or not issubclass(origin, Collection):
-            continue
-        if issubclass(origin, (str, bytes, bytearray, Mapping)) or is_typeddict(origin):
-            continue
-        for key, *nested in field_input_keys(cls, name):
-            value = wrapped.get(str(key))
-            if not nested and key in keys and value is not None and not isinstance(value, list):
-                wrapped[str(key)] = [value]
-    return wrapped

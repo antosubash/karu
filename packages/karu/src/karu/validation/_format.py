@@ -23,8 +23,7 @@ __all__ = [
 
 
 def format_loc(cls: Any, loc: Sequence[int | str]) -> str:
-    cleaned = strip_union_labels(cls, loc)
-    return ".".join(cleaned) if cleaned else "__root__"
+    return ".".join(strip_union_labels(cls, loc)) or "__root__"
 
 
 def path_has_failed(path: str, failed_paths: Collection[str]) -> bool:

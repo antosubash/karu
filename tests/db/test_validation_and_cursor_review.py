@@ -20,7 +20,14 @@ from karu.pagination import (
     paginate_query,
     simple_paginate_query,
 )
-from karu.validation import Exists, Unique, ValidationError, field, validate
+from karu.validation import (
+    Exists,
+    Unique,
+    ValidationContext,
+    ValidationError,
+    field,
+    validate,
+)
 
 UID = UUID("12345678-1234-5678-1234-567812345678")
 
@@ -58,6 +65,10 @@ class _Lines(BaseModel):
     lines: list[_Line]
 
 
+class _Names(BaseModel):
+    names: list[str]
+
+
 async def _people(db: DB) -> None:
     await db.exec("CREATE TABLE people (id BIGINT, email TEXT, uid UUID, born DATE)")
     await db.table("people").insert(
@@ -83,8 +94,7 @@ async def test_rules_bind_uuid_and_date_fields(db: DB) -> None:
     await validate(_Refs, data, field("born", Exists("people")), db=db)
     with pytest.raises(ValidationError):
         await validate(_Refs, data, field("born", Unique("people")), db=db)
-    if db.dialect.name == "postgresql":
-        await validate(_Refs, data, field("uid", Exists("people")), db=db)
+    await validate(_Refs, data, field("uid", Exists("people")), db=db)
 
 
 async def test_wildcard_rules_ask_the_database_once(db: DB) -> None:
@@ -99,6 +109,41 @@ async def test_wildcard_rules_ask_the_database_once(db: DB) -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Lines, data, field("lines.*.id", Unique("people")), db=db)
     assert len(caught.value.errors) == 300
+
+
+async def test_wildcard_rules_agree_with_a_check_per_item(db: DB) -> None:
+    collation = "NOCASE"
+    if db.dialect.name == "postgresql":
+        collation = "nocase"
+        await db.exec(
+            "CREATE COLLATION nocase "
+            "(provider = icu, locale = 'und-u-ks-level2', deterministic = false)"
+        )
+    await db.exec(f"CREATE TABLE tags_t (name TEXT COLLATE {collation})")
+    await db.table("tags_t").insert({"name": "Red"})
+    rule = field("names.*", Exists("tags_t", "name"))
+    assert (await validate(_Names, {"names": ["red", "Red", "RED"]}, rule, db=db)).names
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Names, {"names": ["red", "blue"]}, rule, db=db)
+    assert list(caught.value.errors) == ["names.1"]
+
+
+async def test_wildcard_rules_use_the_check_of_a_subclass(db: DB) -> None:
+    class _KnownTag(Exists):
+        async def check(self, value: Any, ctx: ValidationContext) -> str | None:
+            return None if value == "new" else await super().check(value, ctx)
+
+    await db.exec("CREATE TABLE tags_t (name TEXT)")
+    rule = field("names.*", _KnownTag("tags_t", "name"))
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Names, {"names": ["new", "old"]}, rule, db=db)
+    assert list(caught.value.errors) == ["names.1"]
+
+
+async def test_unique_ignores_a_row_by_a_qualified_column(db: DB) -> None:
+    await _people(db)
+    rule = field("email", Unique("people", ignore="5", ignore_column="people.id"))
+    await validate(_User, {"email": "foo@x.test"}, rule, db=db)
 
 
 async def _walk(db: DB, column: str, direction: str) -> tuple[list[Any], list[Any]]:
@@ -134,6 +179,14 @@ async def test_cursor_pages_include_rows_without_a_value(db: DB, direction: str)
     forward, backward = await _walk(db, "rank", direction)
     ordered = db.table("rows_t").order_by("rank", direction).order_by("id", direction)
     assert forward == backward == await ordered.pluck("id")
+
+
+async def test_cursor_orders_by_a_boolean_column(db: DB) -> None:
+    await db.exec("CREATE TABLE rows_t (id INTEGER, done BOOLEAN)")
+    for idx, done in enumerate([True, False, None, True, False], start=1):
+        await db.table("rows_t").insert({"id": idx, "done": done})
+    ordered = await db.table("rows_t").order_by("done").order_by("id").pluck("id")
+    assert await _walk(db, "done", "asc") == (ordered, ordered)
 
 
 async def test_cursor_orders_by_every_kind_of_column(db: DB) -> None:

@@ -11,7 +11,7 @@ from typing import Any, get_type_hints
 from starlette.datastructures import UploadFile
 
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
-from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, merge_meta
+from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, configured_openapi, merge_meta
 from karu.openapi.decorator import get_handler_openapi
 from karu.openapi.introspect import (
     BEARER_SCHEME,
@@ -24,7 +24,7 @@ from karu.validation._typed import declared_fields, iter_types
 from karu.web.request import Request
 from karu.web.response import Response, status_phrase
 
-__all__ = ["generate_openapi", "resolve_config"]
+__all__ = ["generate_openapi"]
 
 _IGNORED_METHODS = frozenset({"HEAD", "OPTIONS", WEBSOCKET_METHOD})
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
@@ -185,16 +185,6 @@ def _excluded_paths(app: Any) -> set[str]:
     return excluded
 
 
-def resolve_config(app: Any, config: OpenAPIConfig | None) -> OpenAPIConfig:
-    if config is not None:
-        return config
-    from karu._boot_v020 import resolve_openapi_config
-
-    options, env = getattr(app, "options", None), getattr(app, "config", None)
-    resolved = resolve_openapi_config(options, env) if options and env else None
-    return resolved or OpenAPIConfig()
-
-
 def _is_multipart(body: Any) -> bool:
     return any(
         part is UploadFile
@@ -221,7 +211,7 @@ def _format_servers(cfg: OpenAPIConfig) -> list[dict[str, Any]]:
 
 def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str, Any]:
     """Generate a deterministic OpenAPI 3.1.0 document dict from a Karu App."""
-    cfg = resolve_config(app, config)
+    cfg = config or configured_openapi(app.options, app.config)
     registry = SchemaRegistry()
     excluded = _excluded_paths(app)
     used_op_ids: set[str] = set()
@@ -276,7 +266,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
 
         inferred_return = _infer_return_type(hints)
         responses = _build_responses(meta, inferred_return, registry)
-        if mw_hints.auth_scheme and "401" not in responses:
+        if mw_hints.auth_schemes and "401" not in responses:
             responses["401"] = {"description": status_phrase(401)}
         if mw_hints.throttled and "429" not in responses:
             responses["429"] = {"description": status_phrase(429)}
@@ -339,9 +329,9 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     op["security"] = [
                         {k: list(v) for k, v in item.items()} for item in meta.security
                     ]
-                elif mw_hints.auth_scheme:
-                    op["security"] = [{mw_hints.auth_scheme: []}]
-                    used_schemes.add(mw_hints.auth_scheme)
+                elif mw_hints.auth_schemes:
+                    op["security"] = [{name: []} for name in mw_hints.auth_schemes]
+                    used_schemes.update(mw_hints.auth_schemes)
                 if all_params:
                     op["parameters"] = [dict(p) for p in all_params]
 

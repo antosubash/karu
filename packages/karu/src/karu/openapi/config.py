@@ -30,6 +30,21 @@ class OpenAPIConfig:
             raise ValueError("OpenAPIConfig.spec_path must be non-empty when enabled=True.")
 
 
+def configured_openapi(options: Any, config: Any) -> OpenAPIConfig:
+    """Return ``Options.openapi``, else the ``OPENAPI_*`` settings, whether or not enabled."""
+    if options.openapi is not None:
+        return options.openapi
+    env = config.openapi
+    return OpenAPIConfig(
+        title=env.title,
+        version=env.version,
+        spec_path=env.path,
+        swagger_path=env.docs_path,
+        scalar_path=env.scalar_path,
+        enabled=env.enabled,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class OpenAPIMeta:
     """Per-route or per-handler OpenAPI operation metadata."""

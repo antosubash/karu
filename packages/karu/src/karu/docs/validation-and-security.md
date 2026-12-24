@@ -93,7 +93,7 @@ await request.validate(
 )
 ```
 
-`ValidationContext` carries `request`, `app`, `db`, `hasher`, `user`, `data` (the submitted mapping), `field_path` (the concrete path, e.g. `lines.2.amount`), `field_name` (the field's own name in the model), `model` (the class being validated), `parsed(value, default=...)`, `final(value)` and `other(path)` (another field's submitted and final values).
+`ValidationContext` carries `request`, `app`, `db`, `hasher`, `user`, `data` (the submitted mapping), `field_path` (the concrete path, e.g. `lines.2.amount`), `field_names` (the same path in the model's own names), `model` (the class being validated), `parsed(value, default=...)`, `final(value)` and `other(path)` (another field's submitted and final values).
 
 > **Rules see raw values.** `value` and `ctx.data` are the *submitted* values (form strings, JSON numbers as `float`), not Phase-1 parsed ones — use `ctx.parsed(value)` to get the declared type (`int`, `Decimal`, nested models, ...). `ctx.final(value)` returns what the handler will receive, after the model's own validators too. `Exists` / `Unique` compare that value, so `"156"` from a form is bound as `156` (Postgres rejects `bigint = varchar`), and an email that the model lowercases is looked up in lowercase. On a wildcard path they check all items with one query per 500 distinct values.
 

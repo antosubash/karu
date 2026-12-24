@@ -48,6 +48,10 @@ def _hashable(value: Any) -> Hashable:
         return "map", frozenset((key, _hashable(item)) for key, item in value.items())
     if isinstance(value, list):
         return "list", tuple(_hashable(item) for item in value)
+    try:
+        hash(value)
+    except TypeError:  # such as a model in a field's default
+        return type(value), repr(value)
     return value
 
 
@@ -188,7 +192,8 @@ class Confirmed:
         self._confirmation_field = confirmation_field
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        other = self._confirmation_field or f"{ctx.field_path}_confirmation"
+        *parents, name = ctx.field_names
+        other = self._confirmation_field or (*parents, f"{name}_confirmation")
         if ctx.other(other)[0] != value:
             return f"The {ctx.field_path} confirmation does not match."
         return None

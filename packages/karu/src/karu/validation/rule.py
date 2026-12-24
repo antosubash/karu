@@ -8,13 +8,7 @@ from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
-from karu.validation._typed import (
-    UNRESOLVED,
-    FieldTarget,
-    locate_one,
-    parse_as,
-    read_validated,
-)
+from karu.validation._typed import UNRESOLVED, FieldTarget, locate_one, parse_as
 
 __all__ = [
     "FieldError",
@@ -48,9 +42,9 @@ class ValidationContext:
         return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
 
     @property
-    def field_name(self) -> str:
-        """The field's own name in the model, also when the client uses an alias."""
-        return self._own_target().names[-1]
+    def field_names(self) -> tuple[str, ...]:
+        """The field's path in the model's own names, also when the client uses an alias."""
+        return self._own_target().names
 
     def parsed(self, value: Any, default: Any = UNRESOLVED) -> Any:
         """Return value parsed against the validated model's declared type at field_path.
@@ -70,31 +64,29 @@ class ValidationContext:
         Unlike ``parsed()``, this includes what the model's own validators did to it. It falls
         back to ``parsed()`` when the model did not validate.
         """
-        if self.target is not None and value is self.target.value:
-            return self._final_of(self.target)
-        return self.parsed(value)
+        if self.target is None or value is not self.target.value:
+            return self.parsed(value)
+        out = self.target.final_value(self.validated)
+        return value if out is UNRESOLVED else out
 
-    def _final_of(self, target: FieldTarget) -> Any:
-        out = read_validated(self.validated, target.names)
-        if out is UNRESOLVED:
-            out = parse_as(target.annotation, target.value)
-        if out is UNRESOLVED:
-            out = target.value
-        return None if out is UNRESOLVED else out
-
-    def other(self, path: str) -> tuple[Any, Any]:
+    def other(self, path: str | Sequence[str]) -> tuple[Any, Any]:
         """Return another field's submitted and final values, or ``None`` when it is absent.
 
-        Each ``*`` in ``path`` stands for the same item as in this rule's own path.
+        Each ``*`` in ``path`` stands for the same item as in this rule's own path. A sequence
+        of names is taken literally.
         """
-        own = self._own_target().names
-        segments = [
-            own[idx] if segment == "*" and idx < len(own) else segment
-            for idx, segment in enumerate(path.split("."))
-        ]
-        target = locate_one(self.model, self.data, ".".join(segments))
-        final = self._final_of(target)
-        return (final if target.value is UNRESOLVED else target.value), final
+        if isinstance(path, str):
+            own = self.field_names
+            path = [
+                own[idx] if segment == "*" and idx < len(own) else segment
+                for idx, segment in enumerate(path.split("."))
+            ]
+        target = locate_one(self.model, self.data, path)
+        final = target.final_value(self.validated)
+        submitted = final if target.value is UNRESOLVED else target.value
+        if submitted is UNRESOLVED:
+            return None, None
+        return submitted, submitted if final is UNRESOLVED else final
 
 
 class FieldError(ValueError):

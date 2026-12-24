@@ -194,25 +194,26 @@ def _rows_after(
 
         from karu.db.query_clauses import coerce_dialect_value
 
+        nulls_last = (dialect.name == "sqlite") == (sort_dir == "desc")
+
         def _bind(value: Any) -> Any:
             # An untyped parameter takes the column's type, which an enum column needs.
             bound = coerce_dialect_value(value, dialect.name)
-            return sa.literal(bound, sa.types.NullType()) if isinstance(bound, str) else bound
+            return sa.literal(bound, sa.types.NullType() if isinstance(bound, str) else None)
 
         def _beyond(name: str, value: Any) -> Any:
             col = column(name)
-            return col > _bind(value) if sort_dir == "asc" else col < _bind(value)
+            if value is None:
+                return sa.false() if nulls_last else col.is_not(None)
+            later = col > _bind(value) if sort_dir == "asc" else col < _bind(value)
+            return sa.or_(later, col.is_(None)) if nulls_last else later
 
-        col, value = column(order_column), values[0]
-        nulls_last = (dialect.name == "sqlite") == (sort_dir == "desc")
-        tied = sa.false() if tie_breaker is None else _beyond(tie_breaker, values[1])
-        if value is None:
-            later = sa.false() if nulls_last else col.is_not(None)
-            return sa.or_(later, sa.and_(col.is_(None), tied))
-        later = _beyond(order_column, value)
-        if nulls_last:
-            later = sa.or_(later, col.is_(None))
-        return sa.or_(later, sa.and_(col == _bind(value), tied))
+        after = _beyond(order_column, values[0])
+        if tie_breaker is None:
+            return after
+        col = column(order_column)
+        same = col.is_(None) if values[0] is None else col == _bind(values[0])
+        return sa.or_(after, sa.and_(same, _beyond(tie_breaker, values[1])))
 
     return _build
 

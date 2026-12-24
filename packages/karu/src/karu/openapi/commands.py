@@ -10,7 +10,8 @@ import click
 
 from karu._internal.json import decode_json, encode_json_str
 from karu.console.command import ConsoleContext
-from karu.openapi.generator import generate_openapi, resolve_config
+from karu.openapi.config import configured_openapi
+from karu.openapi.generator import generate_openapi
 
 __all__ = ["OpenAPIExportCommand"]
 
@@ -36,7 +37,7 @@ class OpenAPIExportCommand:
             c.error("openapi:export requires an application instance.")
             return 1
 
-        cfg = resolve_config(c.app, None)
+        cfg = configured_openapi(c.app.options, c.app.config)
 
         title = c.params["title"]
         version = c.params["version"]

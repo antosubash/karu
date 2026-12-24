@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,8 @@ import pytest
 from pydantic import MISSING, BaseModel, Field, computed_field
 
 from karu import App, OpenAPIConfig, Options, Routes
+from karu.auth import Authenticate, via
+from karu.console import Console
 from karu.openapi import generate_openapi, render_scalar_ui, render_swagger_ui
 from karu.testing import TestClient
 from karu.validation import UploadedFile, validate_request
@@ -136,6 +139,29 @@ async def test_export_uses_the_environment_config(
     monkeypatch.setenv("OPENAPI_TITLE", "Env title")
     spec = await _document(lambda router: None)
     assert spec["info"]["title"] == "Env title"
+
+
+async def test_export_works_while_the_docs_routes_are_off(tmp_path: Path) -> None:
+    out = tmp_path / "openapi.json"
+    app = App(Options(openapi=OpenAPIConfig(title="Private API", enabled=False)))
+    try:
+        assert await Console(app=app).arun(["openapi:export", "-o", str(out)], enter_app=False) == 0
+    finally:
+        await app.close()
+    assert json.loads(out.read_text())["info"]["title"] == "Private API"
+
+
+async def test_a_token_or_a_session_is_enough_when_the_route_accepts_both() -> None:
+    token = via(lambda _request: None)
+
+    def _api(router: Any) -> None:
+        router.get("/either", index).middleware(token.optional(), Authenticate())
+        router.get("/token", index).middleware(token, Authenticate())
+
+    paths = (await _document(_api))["paths"]
+    either = [{"bearerAuth": []}, {"sessionAuth": []}]
+    assert paths["/api/either"]["get"]["security"] == either
+    assert paths["/api/token"]["get"]["security"] == [{"bearerAuth": []}]
 
 
 async def test_document_is_built_once(monkeypatch: pytest.MonkeyPatch) -> None:

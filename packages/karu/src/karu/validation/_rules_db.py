@@ -40,19 +40,21 @@ def _resolve_db(ctx: ValidationContext) -> Any:
     return db
 
 
-def _bind_value(value: Any, ctx: ValidationContext) -> Any:
+def _bind_value(value: Any, ctx: ValidationContext, dialect: str) -> Any:
     """Return what the handler will store, in its declared type, when SQL can compare it.
 
     Postgres refuses to compare a ``bigint`` or ``uuid`` column with a form's string.
     """
     final = ctx.final(value)
+    if dialect == "sqlite" and isinstance(final, UUID):
+        return str(final)  # how Karu's uuid columns store it there
     return final if isinstance(final, _SCALARS) else value
 
 
 def _resolve_target(
     target: str | type[Any], column: str | None, ctx: ValidationContext
 ) -> tuple[str, str]:
-    leaf = ctx.field_name
+    leaf = ctx.field_names[-1]
     if isinstance(target, str):
         return _validate_identifier(target), _validate_identifier(column or leaf)
     spec = getattr(target, "__karu_model_spec__", None)
@@ -104,35 +106,42 @@ class _RowRule:
         if value is None:
             return None
         query, col = self._query(ctx)
-        return self._outcome(await query.where(col, _bind_value(value, ctx)).exists(), ctx)
+        bound = _bind_value(value, ctx, _resolve_db(ctx).dialect.name)
+        return self._outcome(await query.where(col, bound).exists(), ctx)
 
     async def check_many(
         self, values: Sequence[Any], contexts: Sequence[ValidationContext]
     ) -> list[str | None]:
         """Check every item of a wildcard path with one query per batch, not one per item."""
+        if type(self).check is not _RowRule.check:  # a subclass decides item by item
+            pairs = zip(values, contexts, strict=True)
+            return [await self.check(value, ctx) for value, ctx in pairs]
+        query, col = self._query(contexts[0])
+        dialect = _resolve_db(contexts[0]).dialect.name
         bound = [
-            None if value is None else _bind_value(value, ctx)
+            None if value is None else _bind_value(value, ctx, dialect)
             for value, ctx in zip(values, contexts, strict=True)
         ]
-        distinct = {v for v in bound if v is not None and isinstance(v, Hashable)}
-        query, col = self._query(contexts[0])
-        rows: list[Any] = []
+        distinct = {bind for bind in bound if bind is not None and isinstance(bind, Hashable)}
+        rows: set[Any] = set()
         for batch in batched(distinct, _BATCH_SIZE):
-            rows += await query.where_in(col, batch).distinct().pluck(col)
-        found = {str(row) for row in rows}
-        # A row that equals no value as text means the database compares them differently
-        # (letter case, number format), so ask it about each value that seems to be absent.
-        exact = found <= {str(v) for v in distinct}
-        return [
-            None
-            if value is None
-            else self._outcome(True, ctx)
-            if str(bind) in found
-            else self._outcome(False, ctx)
-            if exact
-            else await self.check(value, ctx)
-            for value, bind, ctx in zip(values, bound, contexts, strict=True)
-        ]
+            rows.update(await query.where_in(col, batch).distinct().pluck(col))
+
+        # The database may call values equal that Python doesn't, such as "A" and "a". Ask it
+        # about each value that seems to be absent, unless no row could be such a match.
+        exact = rows <= distinct
+        folded = {str(row).casefold() for row in rows}
+        outcomes: list[str | None] = []
+        for value, bind, ctx in zip(values, bound, contexts, strict=True):
+            if value is None:
+                outcomes.append(None)
+            elif isinstance(bind, Hashable) and bind in rows:
+                outcomes.append(self._outcome(True, ctx))
+            elif exact and str(bind).casefold() not in folded:
+                outcomes.append(self._outcome(False, ctx))
+            else:
+                outcomes.append(await self.check(value, ctx))
+        return outcomes
 
 
 class Unique(_RowRule):
@@ -155,10 +164,12 @@ class Unique(_RowRule):
     def _query(self, ctx: ValidationContext) -> tuple[Any, str]:
         query, col = super()._query(ctx)
         if self._ignore is not None:
+            import sqlalchemy as sa
+
             ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target)
             if isinstance(ig_val, str):  # often a route parameter, whatever the column's type
-                query = query.where_raw(
-                    f'CAST("{ig_col}" AS VARCHAR) <> :karu_ignored', {"karu_ignored": ig_val}
+                query = query.where_expr(
+                    lambda column, _dialect: sa.cast(column(ig_col), sa.String) != ig_val
                 )
             else:
                 query = query.where(ig_col, "!=", ig_val)

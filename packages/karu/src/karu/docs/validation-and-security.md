@@ -159,7 +159,7 @@ Form and query keys with brackets give lists and objects, as Inertia's client an
 | `user[name]=Ann` | `user: {"name": "Ann"}` |
 | `items[0][name]=a&items[1][name]=b` | `items: [{"name": "a"}, {"name": "b"}]` |
 
-Numbers make a list only when they run from 0 without a gap; otherwise they are the keys of a `dict`. Errors and `Precognition-Validate-Only` use dotted paths, such as `items.0.name`. `request.file("avatar")` and `request.files("attachments")` also find `avatar[0]`, `attachments[]` and `attachments[0]`. `request.form()` and `request.query_params` keep the keys as sent. An empty file input doesn't move the rows after it.
+Numbers make a list only when they run from 0 without a gap; otherwise they are the keys of a `dict`. Errors and `Precognition-Validate-Only` use dotted paths, such as `items.0.name`. `request.file("avatar")` and `request.files("attachments")` also find `avatar[0]`, `attachments[]` and `attachments[0]`. `request.form()` and `request.query_params` keep the keys as sent. A row with named fields, such as `items[0][file]`, keeps its place when its file input is left empty and rows follow it; such a row at the end is dropped. In a flat list (`files[0]`, `files[1]`), empty inputs are left out.
 
 Inertia numbers arrays in forms, but not in the query of a `GET` visit. To send a list of objects there, pass `queryStringArrayFormat: "indices"` to the visit.
 

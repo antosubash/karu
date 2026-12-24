@@ -9,10 +9,10 @@ from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
-from karu.db.errors import UniqueViolationError
+from karu.db.tx_context import without_sticky
 from karu.schema.blueprint import Blueprint
 from karu.schema.runner import Schema
-from karu.session.session import is_valid_session_id
+from karu.session.session import is_valid_session_id, user_index_key
 
 __all__ = ["DatabaseSessionStore", "create_sessions_table"]
 
@@ -83,53 +83,50 @@ class DatabaseSessionStore:
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
-    ) -> None:
+    ) -> bool:
         if not is_valid_session_id(session_id):
             raise ValueError(f"Invalid session ID: {session_id!r}")
         ttl = max(0.0, float(lifetime))
         encoded = encode_json_str(data)
         now = clock_timestamp(self._clock)
-        uid_val: str | None = None if user_id is None or isinstance(user_id, bool) else str(user_id)
         record = {
             "id": session_id,
-            "user_id": uid_val,
+            "user_id": user_index_key(user_id),
             "ip_address": (ip_address or "")[:45] or None,
             "user_agent": user_agent or None,
             "payload": encoded,
             "last_activity": now,
             "expires_at": now + ttl,
         }
-        updated = await self._db.table(self._table).where("id", session_id).update(record)
-        if updated:
-            return
-        try:
-            await self._db.table(self._table).insert(record)
-        except UniqueViolationError:
-            await self._db.table(self._table).where("id", session_id).update(record)
+        with without_sticky():  # sessions are read from the primary anyway
+            rows = self._db.table(self._table)
+            updated = await rows.where("id", session_id).update(record)
+            if updated or existing:
+                return updated > 0
+            await rows.upsert([record], conflict_cols=["id"], update_cols=list(record))
+        return True
 
     async def destroy(self, session_id: str) -> bool:
         if not is_valid_session_id(session_id):
             return False
-        deleted: int = await self._db.table(self._table).where("id", session_id).delete()
+        with without_sticky():
+            deleted: int = await self._db.table(self._table).where("id", session_id).delete()
         return deleted > 0
 
     async def gc(self, *, lifetime: float | None = None) -> int:
         now = clock_timestamp(self._clock)
-        if lifetime is None:
-            deleted: int = (
-                await self._db.table(self._table)
-                .where_not_null("expires_at")
-                .where("expires_at", "<=", now)
-                .delete()
-            )
-            return deleted
-        cutoff = now - max(0.0, float(lifetime))
-        return await self._db.table(self._table).where("last_activity", "<=", cutoff).delete()
+        expired = self._db.table(self._table).where("expires_at", "<=", now)
+        if lifetime is not None:
+            cutoff = now - max(0.0, float(lifetime))
+            expired = self._db.table(self._table).where("last_activity", "<=", cutoff)
+        with without_sticky():
+            deleted: int = await expired.delete()
+        return deleted
 
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
-        uid_val = str(user_id)
-        deleted: int = await self._db.table(self._table).where("user_id", uid_val).delete()
+        deleted: int = await self._db.table(self._table).where("user_id", str(user_id)).delete()
         return deleted

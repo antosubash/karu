@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from karu.auth.contracts import Authenticatable
-from karu.auth.users import Users, hash_remember_token
+from karu.auth.users import Users
 from karu.testing.contracts._helpers import require_capability as check
 
 __all__ = ["contract_users_provider"]
@@ -67,86 +67,21 @@ async def contract_users_provider[U: Authenticatable](
         "find_by_email() must return None for an unknown email",
     )
 
-    # --- update_remember_token & find_by_remember_token ---
-    await users.update_remember_token(existing_user, None)
+    # --- update_remember_token ---
+    stored: list[str | None] = []
+    for token in ("contract-token-alpha", "contract-token-beta", None):
+        await users.update_remember_token(existing_user, token)
+        stored.append(existing_user.remember_token())
+        reloaded = await users.find_by_id(uid)
+        check(
+            reloaded is not None and reloaded.remember_token() == stored[-1],
+            "update_remember_token() must persist the token and update the user instance",
+        )
     check(
-        existing_user.remember_token() is None,
-        "update_remember_token(user, None) must clear remember_token()",
+        bool(stored[0]) and bool(stored[1]) and stored[0] != stored[1],
+        "update_remember_token() must store a different value for a new token",
     )
-    check(
-        await users.find_by_remember_token(uid, "any-token") is None,
-        "find_by_remember_token() must return None when no token is stored",
-    )
-
-    token_a = "contract-remember-token-alpha"  # noqa: S105 - synthetic contract test token
-    await users.update_remember_token(existing_user, token_a)
-    stored_a = existing_user.remember_token()
-    check(
-        stored_a is not None and stored_a != token_a,
-        "update_remember_token() must persist a hashed token, never plaintext",
-    )
-    check(
-        stored_a == hash_remember_token(token_a),
-        "update_remember_token() must store SHA-256 hash_remember_token(raw_token)",
-    )
-
-    found_a = await users.find_by_remember_token(uid, token_a)
-    check(
-        found_a is not None and found_a.auth_id() == uid,
-        "find_by_remember_token() must resolve user with valid token",
-    )
-
-    found_a_str = await users.find_by_remember_token(str(uid), token_a)
-    check(
-        found_a_str is not None and found_a_str.auth_id() == uid,
-        "find_by_remember_token() must resolve user when user_id is a string",
-    )
-
-    check(
-        await users.find_by_remember_token(uid, "wrong-remember-token") is None,
-        "find_by_remember_token() must reject an incorrect token",
-    )
-    check(
-        await users.find_by_remember_token(uid, "") is None,
-        "find_by_remember_token() must reject an empty token",
-    )
-    check(
-        await users.find_by_remember_token(missing_id, token_a) is None,
-        "find_by_remember_token() must return None for a missing user ID",
-    )
-
-    # Rotation invalidates the prior token
-    token_b = "contract-remember-token-beta"  # noqa: S105 - synthetic contract test token
-    await users.update_remember_token(existing_user, token_b)
-    check(
-        existing_user.remember_token() == hash_remember_token(token_b),
-        "update_remember_token() must update remember_token() on rotation",
-    )
-    check(
-        await users.find_by_remember_token(uid, token_a) is None,
-        "rotating remember token must invalidate the previous token",
-    )
-    found_b = await users.find_by_remember_token(uid, token_b)
-    check(
-        found_b is not None and found_b.auth_id() == uid,
-        "find_by_remember_token() must resolve user with the rotated token",
-    )
-
-    # Clearing persists across reloads
-    await users.update_remember_token(existing_user, None)
-    check(
-        existing_user.remember_token() is None,
-        "clearing remember token must set remember_token() to None",
-    )
-    check(
-        await users.find_by_remember_token(uid, token_b) is None,
-        "clearing remember token must invalidate the previously active token",
-    )
-    reloaded_after_clear = await users.find_by_id(uid)
-    check(
-        reloaded_after_clear is not None and reloaded_after_clear.remember_token() is None,
-        "cleared remember token must persist when reloading user via find_by_id()",
-    )
+    check(stored[2] is None, "update_remember_token(user, None) must clear remember_token()")
 
     # --- update_password ---
     new_hash = (

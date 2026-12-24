@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -9,8 +11,8 @@ from karu._internal.clock import clock_timestamp
 from karu._internal.fs import atomic_write, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
-from karu.session._cookie_store import MAX_COOKIE_HEADER_BYTES, CookieSessionStore, json_roundtrip
-from karu.session.session import is_valid_session_id
+from karu.session._cookie_store import MAX_COOKIE_HEADER_BYTES, CookieSessionStore
+from karu.session.session import is_valid_session_id, user_index_key
 
 __all__ = [
     "MAX_COOKIE_HEADER_BYTES",
@@ -33,8 +35,17 @@ class SessionStore(Protocol):
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
-    ) -> None: ...
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> bool:
+        """Store ``data`` and return True.
+
+        With ``existing=True`` the session was loaded earlier in the request: if another request
+        has destroyed it since (a logout, say), store nothing and return False.
+        """
+        ...
 
     async def destroy(self, session_id: str) -> bool: ...
 
@@ -46,7 +57,7 @@ class MemorySessionStore:
 
     def __init__(self, *, clock: Clock | None = None) -> None:
         self._clock = clock
-        self._entries: dict[str, tuple[bytes, float, str | int | None]] = {}
+        self._entries: dict[str, tuple[bytes, float, str | None]] = {}
 
     async def read(self, session_id: str) -> dict[str, Any] | None:
         if not is_valid_session_id(session_id):
@@ -67,16 +78,20 @@ class MemorySessionStore:
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
-    ) -> None:
+    ) -> bool:
         del ip_address, user_agent
         if not is_valid_session_id(session_id):
             raise ValueError(f"Invalid session ID: {session_id!r}")
+        if existing and session_id not in self._entries:
+            return False
         raw = encode_json(data)
         expires_at = clock_timestamp(self._clock) + max(0.0, float(lifetime))
-        self._entries[session_id] = (raw, expires_at, user_id)
+        self._entries[session_id] = (raw, expires_at, user_index_key(user_id))
+        return True
 
     async def destroy(self, session_id: str) -> bool:
         return self._entries.pop(session_id, None) is not None
@@ -89,7 +104,7 @@ class MemorySessionStore:
         return len(expired)
 
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
-        targets = [sid for sid, (_raw, _exp, uid) in self._entries.items() if uid == user_id]
+        targets = [sid for sid, (_raw, _exp, uid) in self._entries.items() if uid == str(user_id)]
         for sid in targets:
             self._entries.pop(sid, None)
         return len(targets)
@@ -111,25 +126,30 @@ class FileSessionStore:
     async def read(self, session_id: str) -> dict[str, Any] | None:
         if not is_valid_session_id(session_id):
             return None
-        path = self._path(session_id)
+        return await asyncio.to_thread(self._read, self._path(session_id))
+
+    def _read(self, path: Path) -> dict[str, Any] | None:
         raw = read_nofollow(path)
         if raw is None:
             return None
+        envelope = self._live_envelope(raw)
+        if envelope is None:
+            path.unlink(missing_ok=True)
+            return None
+        return envelope["d"]
+
+    def _live_envelope(self, raw: bytes) -> dict[str, Any] | None:
+        """Decode a session file, or return None if it is damaged or expired."""
         try:
             payload = decode_json(raw)
         except ValueError:
-            path.unlink(missing_ok=True)
             return None
         if not isinstance(payload, dict) or not isinstance(payload.get("d"), dict):
-            path.unlink(missing_ok=True)
             return None
         expires_at = payload.get("e")
-        if isinstance(expires_at, (int, float)) and float(expires_at) <= clock_timestamp(
-            self._clock
-        ):
-            path.unlink(missing_ok=True)
+        if not isinstance(expires_at, int | float) or expires_at <= clock_timestamp(self._clock):
             return None
-        return dict(payload["d"])
+        return payload
 
     async def write(
         self,
@@ -137,59 +157,54 @@ class FileSessionStore:
         data: dict[str, Any],
         lifetime: float,
         *,
+        existing: bool = False,
         user_id: str | int | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
-    ) -> None:
-        path = self._path(session_id)
+    ) -> bool:
         envelope = {
-            "d": json_roundtrip(data),
+            "d": data,
             "e": clock_timestamp(self._clock) + max(0.0, float(lifetime)),
-            "u": user_id,
+            "u": user_index_key(user_id),
             "ip": ip_address,
             "ua": user_agent,
         }
-        atomic_write(self._root, path, encode_json(envelope), prefix=".sess_", suffix=".tmp")
+        path, encoded = self._path(session_id), encode_json(envelope)
+        return await asyncio.to_thread(self._write, path, encoded, existing)
+
+    def _write(self, path: Path, encoded: bytes, existing: bool) -> bool:
+        if existing and not path.exists():
+            return False
+        atomic_write(self._root, path, encoded, prefix=".sess_", suffix=".tmp")
+        return True
 
     async def destroy(self, session_id: str) -> bool:
         if not is_valid_session_id(session_id):
             return False
-        path = self._path(session_id)
-        if not path.exists():
+        return await asyncio.to_thread(self._unlink, self._path(session_id))
+
+    @staticmethod
+    def _unlink(path: Path) -> bool:
+        try:
+            path.unlink()
+        except FileNotFoundError:
             return False
-        path.unlink(missing_ok=True)
         return True
 
     async def gc(self) -> int:
-        now = clock_timestamp(self._clock)
-        removed = 0
-        for path in list(self._root.glob("*.json")):
-            raw = read_nofollow(path)
-            if raw is None:
-                continue
-            try:
-                payload = decode_json(raw)
-                exp = payload.get("e") if isinstance(payload, dict) else None
-            except ValueError:
-                path.unlink(missing_ok=True)
-                removed += 1
-                continue
-            if not isinstance(exp, (int, float)) or float(exp) <= now:
-                path.unlink(missing_ok=True)
-                removed += 1
-        return removed
+        return await asyncio.to_thread(self._remove_where, lambda envelope: envelope is None)
 
     async def invalidate_user_sessions(self, user_id: str | int) -> int:
+        owner = str(user_id)
+        return await asyncio.to_thread(
+            self._remove_where, lambda envelope: envelope is not None and envelope.get("u") == owner
+        )
+
+    def _remove_where(self, matches: Callable[[dict[str, Any] | None], bool]) -> int:
+        """Delete the session files whose live envelope (None if damaged or expired) matches."""
         removed = 0
         for path in list(self._root.glob("*.json")):
             raw = read_nofollow(path)
-            if raw is None:
-                continue
-            try:
-                payload = decode_json(raw)
-            except ValueError:
-                continue
-            if isinstance(payload, dict) and payload.get("u") == user_id:
-                path.unlink(missing_ok=True)
-                removed += 1
+            if raw is not None and matches(self._live_envelope(raw)):
+                removed += self._unlink(path)
         return removed

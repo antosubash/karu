@@ -155,6 +155,12 @@ Exports:
 
 `stacks.web` starts empty — explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` inside `Options(middleware=...)`. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Cookie attributes are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, `SESSION_PATH` (the HTTP cookie `Path`, default `"/"`), and `SESSION_PREFIX` (Redis key prefix, default `"karu_sess:"`; set per app when apps share a Redis). For `SESSION_DRIVER=file`, override the session directory with `SESSION_FILES_PATH` (defaults to `<env.root>/storage/sessions`; relative paths resolve against `env.root`).
 
+**Logging out while another request runs.** A request that loaded a session can only update it: if a logout destroyed it meanwhile, the slower request stores nothing and sends no session cookie. Custom stores implement this through `SessionStore.write(session_id, data, lifetime, *, existing=False, user_id=None, ip_address=None, user_agent=None) -> bool`: with `existing=True` it must not create the session, and returns `False` when it is gone. Check a store with `karu.testing.contracts.contract_session_store(store)`.
+
+**Limits of the `cookie` driver.** The whole session lives in the browser, so the server can't take back a copy of the cookie: after a logout, a copied cookie works until it expires or the password changes. A slow request can also put the old cookie back after a logout. Use `database`, `redis` or `file` when a logout must be final. A session that doesn't fit into the cookie because of the flashed form input is saved without that input, so the validation errors still show.
+
+`session.regenerate()` and `session.invalidate()` also replace the CSRF token. `SessionGuard` calls them for you at login and logout.
+
 On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `419` ("Page Expired") with header `X-CSRF-Error: token-mismatch`. When the request carried no session cookie at all, `X-Karu-Reason` is `csrf-session-missing` (instead of `csrf-token-mismatch`) and the message names the cookie and points at `SESSION_SECURE_COOKIE` (a `Secure` cookie is never sent back over plain `http`).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
@@ -192,15 +198,18 @@ Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", 
 `Hasher` defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`HASH_DRIVER` accepting `"argon2"`, `"argon2id"`, or `"bcrypt"`; `HASH_BCRYPT_ROUNDS` defaulting to `12`; plus `HASH_MAX_CONCURRENCY`, `HASH_TIME_COST`, `HASH_MEMORY_COST`, `HASH_PARALLELISM`). Install `karu[bcrypt]` for bcrypt support. Instantiate `Hasher()` directly or use `app.hasher` (there are no module-level `make()`/`check()` functions in `karu.hash`).
 
 - Methods: `await make(password)`, `await check(password, hashed)`, `needs_rehash(hashed)`, `await dummy_check()`, `close()`.
+- `check()` returns `False` for a password that is too long and for a damaged hash, and takes as long as for a wrong password.
 - Policy & constants: `PasswordRule`, `MAX_PASSWORD_BYTES`, `MAX_BCRYPT_BYTES`.
 
 ## Authentication & Authorization (`karu.auth`)
 
 Guards and helpers:
 
-- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `Authenticatable`.
+- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `EmailVerifier`, `Authenticatable`.
 - Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
 - **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`: WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await request.app.session_guard.attempt_throttled(request, email, password)`, `.login(request, user)`, `.logout(request)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
+- **Several kinds of users.** A login belongs to the class of the user that logged in. With `customers` and `admins` tables, give each its own `SessionGuard(ModelUsers(...))`: customer 1 is never accepted where `Authenticate(admin_guard)` asks for an admin. A session holds one login at a time, and renaming or moving the user class logs its users out.
+- **Setting `session.user_id` logs nobody in.** Use `guard.login(request, user)` or `attempt_throttled()`. Your own session keys, such as `user_id` while waiting for a second factor, have no meaning for the guard.
 - Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
 - Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `await check_ability()`, `await authorize()`, `await allows()`, `await denies()`.
@@ -228,7 +237,21 @@ async def update(request: Request) -> Response:
 
 A missing `await` fails closed: `authorize(...)` returns an awaitable that registers itself on the request, and if the handler (or route middleware) returns without awaiting it the request becomes a `500` in every environment (`X-Karu-Reason: authorization-not-awaited`; the error is reported, and the exception rolls back a surrounding transaction). Using an un-awaited `allows()` / `denies()` as a bool raises `TypeError`, and outside a request an un-awaited check emits a `RuntimeWarning` when collected. A handler that *returns* an un-awaited coroutine (`return disk_download(...)`) gets a `500` naming the missing `await`.
 
-**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
+**What ends a login.** Sessions and remember cookies are signed together with the user's current password hash, so this works with every session driver:
+
+| Call | Effect |
+| --- | --- |
+| `await guard.logout(request)` | Logs out here and cancels the user's remember cookies on every device |
+| `await guard.logout_current_device(request)` | Logs out here only |
+| `await guard.logout_other_devices(request, current_password)` | Logs out everywhere but here; `UnauthorizedError` if the password is wrong |
+| `await guard.update_password(user, new_password)` | Stores the password and logs out everywhere but in the current request |
+| `await broker.reset(email, token, new_password)` | Stores the password and logs out everywhere |
+
+Changing `auth_password()` in any other way, such as by saving a new hash on the model, also ends all logins of that user. A `LoggedOut` listener that raises is reported and doesn't stop the logout. Remember cookies expire on the server after `SessionGuard(remember_for=...)` seconds, 30 days by default.
+
+**Store email addresses in lower case.** `ModelUsers.find_by_email()` looks for the address as typed and in lower case. An address saved as `Ada@Example.com` is only found when it is typed exactly like that.
+
+**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. Queue it instead of sending it there: otherwise the response takes longer for addresses that have an account. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
 
 **Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`). `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
 
@@ -246,7 +269,7 @@ router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only ne
 ```
 
 `auth.id()` returns the principal's `auth_id()`, else its `int`/`str` `id` attribute, so token principals and `set_current_user()` guests need not implement the whole `Authenticatable` protocol; a bound principal with neither raises `TypeError` instead of returning `None` (so per-user rate-limit or cache keys never collapse into one shared bucket).
-- Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `verify_email_request`.
+- Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `await verify_email_request(request, user, *, users=None, events=None) -> bool`. It checks the link and stores the time in `email_verified_at` through `users` (by default `Options.users`; name another column with `ModelUsers(email_verified_at_col=...)`). With a user provider that has no `mark_email_as_verified(user)`, save the user yourself.
 - Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
 
 > **`Authenticatable.remember_token()` vs dataclass column name:** Because `Authenticatable` defines a method named `remember_token(self) -> str | None`, a `@model.dataclass` `User` cannot also declare a field named `remember_token`. Name the field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None`, pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.

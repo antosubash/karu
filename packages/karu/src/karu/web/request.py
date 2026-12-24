@@ -50,7 +50,7 @@ class Request(RequestExtMixin):
         "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
         "_json_value", "_limits", "_method", "_path", "_path_params", "_precognitive",
         "_query_params", "_raw_path", "_raw_query", "_reason", "_receive", "_request_id",
-        "_route_name", "_route_pattern", "_scope", "_session", "_transforms",
+        "_route_domain", "_route_name", "_route_pattern", "_scope", "_session", "_transforms",
     )  # fmt: skip
 
     def __init__(
@@ -83,7 +83,7 @@ class Request(RequestExtMixin):
         self._cookies: dict[str, str] | None = None
         self._query_params: QueryParams | None = None
         self._path_params: dict[str, str] = {}
-        self._route_name = self._route_pattern = ""
+        self._route_name = self._route_pattern = self._route_domain = ""
         self._json_only = self._json_loaded = self._precognitive = False
         self._session: Any = None
         self._transforms: list[InputTransform] = []
@@ -122,7 +122,8 @@ class Request(RequestExtMixin):
 
     @property
     def full_url(self) -> str:
-        return format_full_url(self.root, self._path, self.query_string)
+        """Return the URL as sent: still percent-encoded, so it is safe in a ``Location``."""
+        return format_full_url(self.root, self._raw_path.decode("latin-1"), self.query_string)
 
     @property
     def host(self) -> str:
@@ -173,6 +174,11 @@ class Request(RequestExtMixin):
         return self._route_pattern
 
     @property
+    def route_domain(self) -> str:
+        """The ``domain(...)`` of the matched route, or "" when it answers on any host."""
+        return self._route_domain
+
+    @property
     def limits(self) -> Limits:
         return self._limits
 
@@ -189,11 +195,13 @@ class Request(RequestExtMixin):
         name: str,
         pattern: str,
         path_params: dict[str, str],
+        domain: str = "",
         limits: Limits | None = None,
         json_only: bool = False,
         precognitive: bool = False,
     ) -> None:
         self._route_name, self._route_pattern, self._path_params = name, pattern, path_params
+        self._route_domain = domain
         self._json_only, self._precognitive = json_only, precognitive
         if limits is not None:
             self._limits = limits

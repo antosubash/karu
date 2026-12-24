@@ -174,7 +174,7 @@ Custom drivers implement `BroadcastDriver` (`name`, `async publish(message)`) an
 Access the per-app `Generator` via `app.urls` (or `request.app.url_for(...)` / `app.url_for(...)`):
 
 - `urls.has(name) -> bool`
-- `urls.to(path, query=None) -> str` (already-absolute URLs such as `https://...` or `//cdn...` pass through unchanged, plus `query`)
+- `urls.to(path, query=None) -> str` (already-absolute URLs such as `https://...` or `//cdn...` pass through unchanged, plus `query`). `path` may have its own query and fragment: `urls.to("/posts?page=2#comments")`
 - `urls.route(name, *params, **named_params) -> str`
 - `urls.signed_route(name, *params, **named_params) -> str`
 - `urls.temporary_signed_route(name, lifetime, *params, **named_params) -> str`
@@ -187,7 +187,10 @@ Access the per-app `Generator` via `app.urls` (or `request.app.url_for(...)` / `
 
 Low-level helpers exported by `karu.urls`: `EXPIRES_PARAM`, `SIGNATURE_PARAM`, `SIGNED_URL_DOMAIN`, `RouteResolver`, `canonical_message`, `sign_bytes`, `verify`.
 
-Protect signed routes with `karu.middleware.ValidateSignature`.
+Protect signed routes with `karu.middleware.ValidateSignature`. A signed link covers:
+
+- the path and the query. Parameters named in `ignore=` can be added or changed later, such as tracking parameters. `expires` always counts.
+- the domain, when the route has a fixed one of its own (`router.domain("admin.example.com")`), so the link doesn't work on another domain. Links to routes without a domain, or with a wildcard one, are not tied to a domain.
 
 ## Cookies (`karu.cookie`)
 

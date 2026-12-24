@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from karu._internal.clock import ensure_utc
 from karu._internal.errors import InvalidSignatureError
@@ -41,10 +41,18 @@ def _is_absolute_url(path: str) -> bool:
 
 
 def _normalize_path(path: str) -> str:
-    if not path:
-        return "/"
-    prefixed = path if path.startswith("/") else "/" + path
-    return quote(prefixed, safe="/%")
+    return quote("/" + path.removeprefix("/"), safe="/%")
+
+
+def _split_url(url: str) -> tuple[str, str, str]:
+    """Split a URL or path into what precedes the query, the query, and the ``#fragment``."""
+    rest, hash_, fragment = url.partition("#")
+    base, _, query = rest.partition("?")
+    return base, quote(query, safe="=&%+/:,;@!$'()*~?"), hash_ + quote(fragment, safe="=&%+/:?!")
+
+
+def _join_query(*parts: str) -> str:
+    return "&".join(part for part in parts if part)
 
 
 def _encode_query(query: Mapping[str, Any] | None) -> str:
@@ -148,10 +156,22 @@ class Generator:
         return ResolvedRoute(pattern=parse_pattern(found))
 
     def _root_for(self, domain: str | None) -> str:
-        if not domain or "*" in domain:
+        fixed = self._fixed_domain(domain)
+        if not fixed:
             return self.root
-        scheme = urlsplit(self.root).scheme or "http"
-        return f"{scheme}://{domain}"
+        root = urlsplit(self.root)
+        port = f":{root.port}" if root.port and ":" not in fixed else ""
+        return f"{root.scheme or 'http'}://{fixed}{port}"
+
+    @staticmethod
+    def _fixed_domain(domain: str | None) -> str:
+        """Return the one host ``domain`` stands for, or "" for any host or a wildcard."""
+        return domain if domain and "*" not in domain else ""
+
+    def _signed_domain(self, domain: str | None) -> str:
+        """Return the domain a signature covers; links on the app's own host need none."""
+        fixed = self._fixed_domain(domain)
+        return "" if fixed == urlsplit(self.root).hostname else fixed
 
     def _build_url(self, raw_path: str, raw_query: str, *, domain: str | None = None) -> str:
         root = self._root_for(domain)
@@ -167,20 +187,22 @@ class Generator:
     ) -> str:
         _reject_reserved(query)
         encrypter = self._require_encrypter()
-        raw_path = _normalize_path(path)
+        base, given_query, fragment = _split_url(path)
+        _reject_reserved(dict.fromkeys(parse_qs(given_query, keep_blank_values=True)))
+        raw_path = _normalize_path(base)
         params: dict[str, Any] = dict(query) if query else {}
         if expires_at is not None:
             params[EXPIRES_PARAM] = str(int(ensure_utc(expires_at).timestamp()))
-        raw_query = _encode_query(params)
+        raw_query = _join_query(given_query, _encode_query(params))
         signature = sign_bytes(
             raw_path.encode("utf-8"),
             raw_query.encode("utf-8"),
             encrypter,
+            domain=self._signed_domain(domain),
             ignore=self._ignore,
         )
         sig_part = f"{SIGNATURE_PARAM}={signature}"
-        full_query = f"{raw_query}&{sig_part}" if raw_query else sig_part
-        return self._build_url(raw_path, full_query, domain=domain)
+        return self._build_url(raw_path, _join_query(raw_query, sig_part), domain=domain) + fragment
 
     def has(self, name: str) -> bool:
         """Return True if a named route exists in the resolver."""
@@ -193,12 +215,14 @@ class Generator:
         unchanged (plus ``query``); route helpers such as
         ``route()`` and ``signed_route()`` already return absolute URLs.
         """
+        encoded = _encode_query(query)
         if _is_absolute_url(path):
-            encoded = _encode_query(query)
             if not encoded:
                 return path
-            return f"{path}{'&' if '?' in path else '?'}{encoded}"
-        return self._build_url(_normalize_path(path), _encode_query(query))
+            rest, hash_, fragment = path.partition("#")
+            return f"{rest}{'&' if '?' in rest else '?'}{encoded}{hash_}{fragment}"
+        base, given_query, fragment = _split_url(path)
+        return self._build_url(_normalize_path(base), _join_query(given_query, encoded)) + fragment
 
     def _resolve_route_parts(
         self,
@@ -268,15 +292,20 @@ class Generator:
         raw_path: str | bytes,
         raw_query: str | bytes,
         *,
+        domain: str | None = None,
         ignore: Sequence[str] = (),
     ) -> None:
-        """Verify raw ASGI path and query bytes against active/previous signing keys."""
+        """Verify raw ASGI path and query bytes against active/previous signing keys.
+
+        Pass the route's ``domain`` when it has one: a link signed for it works nowhere else.
+        """
         merged_ignore = (*self._ignore, *ignore)
         verify_signed(
             raw_path,
             raw_query,
             encrypter=self._require_encrypter(),
             clock=self._clock,
+            domain=self._signed_domain(domain),
             ignore=merged_ignore,
         )
 
@@ -291,4 +320,5 @@ class Generator:
             raw_query = request.raw_query
         else:
             raise InvalidSignatureError("Request does not expose raw ASGI path/query bytes.")
-        self.verify(raw_path, raw_query, ignore=ignore)
+        domain = getattr(request, "route_domain", "")
+        self.verify(raw_path, raw_query, domain=domain, ignore=ignore)

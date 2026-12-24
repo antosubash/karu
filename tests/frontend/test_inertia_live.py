@@ -64,9 +64,6 @@ class _Users:
     async def find_by_email(self, email: str) -> _User | None:
         return None
 
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> _User | None:
-        return None
-
     async def update_remember_token(self, user: _User, raw_token: str | None) -> None:
         return None
 
@@ -271,7 +268,8 @@ async def test_broadcast_live_delivers_over_reverb_ws_with_private_auth(tmp_path
     def web(router: Router) -> None:
         def group(g: Router) -> None:
             async def login(request: Request) -> Response:
-                request.session.user_id = int(request.path_value("id"))
+                user = await request.app.users.find_by_id(request.path_value("id"))
+                await request.app.session_guard.login(request, user)
                 return json_response({"ok": True})
 
             async def push(request: Request) -> Response:

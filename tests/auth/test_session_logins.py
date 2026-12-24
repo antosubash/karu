@@ -1,0 +1,468 @@
+"""A login belongs to one guard, ends when it should, and nothing brings it back."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Callable, Sequence
+from datetime import datetime
+from typing import Annotated, Any
+
+import pytest
+
+from karu import Options, Routes, model
+from karu.auth import (
+    Authenticate,
+    LoggedOut,
+    ModelUsers,
+    PasswordBroker,
+    SessionGuard,
+    create_password_reset_tokens_table,
+    redirect_intended,
+    signed_verification_url,
+    user,
+    verify_email_request,
+)
+from karu.config import DatabaseConfig, read_testing_env
+from karu.crypt import SecretStr, generate_key
+from karu.db import open_db
+from karu.routing import Router
+from karu.schema import Schema
+from karu.session import (
+    EncryptCookies,
+    StartSession,
+    create_sessions_table,
+)
+from karu.testing import TestClient
+from karu.web import Request, Response, json_response, no_content
+
+JSON = {"Accept": "application/json"}
+HTML = {"Accept": "text/html"}
+PASSWORD = "correct-horse"
+type Handler = Callable[[Request], Any]
+
+
+@model.dataclass(kw_only=True, table="customers")
+class Customer(model.Model):
+    id: Annotated[int | None, model.pk()] = None
+    email: str
+    password: str
+    remember_token_hash: str | None = None
+    email_verified_at: datetime | None = None
+
+    def auth_id(self) -> int:
+        assert self.id is not None
+        return self.id
+
+    def auth_password(self) -> str:
+        return self.password
+
+    def remember_token(self) -> str | None:
+        return self.remember_token_hash
+
+    def set_remember_token(self, token: str | None) -> None:
+        self.remember_token_hash = token
+
+    def auth_email(self) -> str:
+        return self.email
+
+    def has_verified_email(self) -> bool:
+        return self.email_verified_at is not None
+
+    def mark_email_as_verified(self) -> None:
+        self.email_verified_at = datetime.now().astimezone()
+
+
+@model.dataclass(kw_only=True, table="admins")
+class Admin(Customer):
+    pass
+
+
+class _Site:
+    """A running app with one customer and one admin, both with id 1."""
+
+    def __init__(self, client: TestClient, users: ModelUsers[Customer]) -> None:
+        self.client = client
+        self.users = users
+        self.app = client.app
+
+    async def customer(self) -> Customer:
+        found = await self.users.find_by_id(1)
+        assert found is not None
+        return found
+
+    async def login(self, *, remember: bool = False) -> None:
+        """Log in on a new device."""
+        self.jar.clear()
+        body = {"email": "ada@example.com", "password": PASSWORD, "remember": remember}
+        (await self.client.post("/login", json=body)).assert_status(204)
+
+    @property
+    def jar(self) -> Any:
+        assert self.client._http is not None
+        return self.client._http.cookies
+
+    def cookies(self, name: str = "") -> str:
+        """The browser's cookies as a header, to replay them the way a copied cookie would be."""
+        return "; ".join(f"{c.name}={c.value}" for c in self.jar.jar if name in c.name)
+
+    async def status(self, path: str, cookies: str | None = None) -> int:
+        """Request ``path``, from another device when ``cookies`` are given."""
+        if cookies is None:
+            return (await self.client.get(path, headers=JSON)).status_code
+        self.jar.clear()
+        return (await self.client.get(path, headers={**JSON, "Cookie": cookies})).status_code
+
+
+@contextlib.asynccontextmanager
+async def _site(
+    driver: str = "cookie",
+    *,
+    listeners: Sequence[Any] = (),
+    handlers: dict[str, Handler] | None = None,
+) -> AsyncIterator[_Site]:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    schema = Schema(db)
+    for table in ("customers", "admins"):
+        await schema.create(
+            table,
+            lambda t: (
+                t.id(),
+                t.string("email").unique(),
+                t.string("password"),
+                t.string("remember_token_hash").nullable(),
+                t.timestamp_tz("email_verified_at").nullable(),
+            ),
+        )
+    await create_password_reset_tokens_table(schema)
+    await create_sessions_table(schema)
+    users = ModelUsers(Customer, remember_token_col="remember_token_hash", db=db)
+    admins = SessionGuard(ModelUsers(Admin, remember_token_col="remember_token_hash", db=db))
+
+    async def login(request: Request) -> Response:
+        body = await request.json()
+        found = await request.app.session_guard.attempt(request, **body)
+        assert found is not None
+        return no_content()
+
+    async def me(request: Request) -> Response:
+        del request
+        return json_response({"type": type(user()).__name__})
+
+    async def logout(request: Request) -> Response:
+        await request.app.session_guard.logout(request)
+        return no_content()
+
+    async def logout_here(request: Request) -> Response:
+        await request.app.session_guard.logout_current_device(request)
+        return no_content()
+
+    async def logout_others(request: Request) -> Response:
+        await request.app.session_guard.logout_other_devices(request, PASSWORD)
+        return no_content()
+
+    async def change_password(request: Request) -> Response:
+        await request.app.session_guard.update_password(user(), "brand-new-password")
+        return no_content()
+
+    def signed_in(router: Router) -> None:
+        router.get("/me", me)
+        router.get("/pages/{slug}", me)
+        router.post("/logout", logout)
+        router.post("/logout-here", logout_here)
+        router.post("/logout-others", logout_others)
+        router.post("/change-password", change_password)
+
+    def web(router: Router) -> None:
+        router.post("/login", login)
+        for path, handler in (handlers or {}).items():
+            router.get(path, handler).name(path)
+        router.middleware(Authenticate()).group(signed_in)
+        router.middleware(Authenticate(admins)).get("/admin", me)
+        router.middleware(Authenticate(), Authenticate(admins)).get("/admin/nested", me)
+
+    env = {
+        "APP_KEY": generate_key(),
+        "SESSION_DRIVER": driver,
+        "SESSION_SECURE_COOKIE": "false",
+        "HASH_TIME_COST": "1",
+        "HASH_MEMORY_COST": "8192",
+        "HASH_PARALLELISM": "1",
+    }
+    options = Options(
+        env=read_testing_env(env),
+        db=db,
+        users=users,
+        routes=Routes(web=web),
+        middleware=lambda stacks: stacks.web.append(EncryptCookies(), StartSession()),
+        listeners=list(listeners),
+    )
+    try:
+        async with TestClient(options) as client:
+            hashed = await client.app.hasher.make(PASSWORD)
+            await model.create(Customer, {"email": "ada@example.com", "password": hashed}, db=db)
+            await model.create(Admin, {"email": "root@example.com", "password": hashed}, db=db)
+            yield _Site(client, users)
+    finally:
+        await db.close()
+
+
+# --- who counts as logged in -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["user_id", "_user_id"])
+async def test_session_data_alone_logs_nobody_in(key: str) -> None:
+    async def remember_pending_user(request: Request) -> Response:
+        request.session.put(key, 1)
+        return no_content()
+
+    async with _site(handlers={"/pending": remember_pending_user}) as site:
+        await site.status("/pending")
+        assert await site.status("/me") == 401
+
+
+@pytest.mark.parametrize("path", ["/admin", "/admin/nested"])
+async def test_guard_refuses_a_login_for_another_type_of_user(path: str) -> None:
+    async with _site() as site:
+        await site.login(remember=True)
+        assert await site.status(path) == 401
+        assert await site.status("/me") == 200  # and the customer stays logged in
+        assert await site.status(path, site.cookies("remember")) == 401
+
+
+async def test_acting_as_only_passes_guards_for_that_type_of_user() -> None:
+    async with _site() as site:
+        with site.client.acting_as(await site.customer()):
+            assert await site.status("/me") == 200
+            assert await site.status("/admin") == 401
+        with site.client.acting_as(1):
+            assert await site.status("/admin") == 200
+
+
+async def test_login_replaces_the_csrf_token() -> None:
+    async def token(request: Request) -> Response:
+        return json_response({"token": request.session.token()})
+
+    async with _site(handlers={"/token": token}) as site:
+        before = (await site.client.get("/token")).json()["token"]
+        body = {"email": "ada@example.com", "password": PASSWORD}
+        await site.client.post("/login", json=body)
+        assert (await site.client.get("/token")).json()["token"] != before
+
+
+# --- a login ends everywhere when the password changes -----------------------------------------
+
+
+@pytest.mark.parametrize("driver", ["cookie", "memory", "database"])
+@pytest.mark.parametrize("action", ["/logout-others", "/change-password"])
+async def test_other_devices_are_logged_out_and_this_one_is_not(driver: str, action: str) -> None:
+    async with _site(driver) as site:
+        await site.login(remember=True)
+        other = site.cookies()
+        await site.login(remember=True)
+        (await site.client.post(action)).assert_status(204)
+
+        assert await site.status("/me") == 200
+        remembered_here = site.cookies("remember")
+        assert await site.status("/me", other) == 401
+        assert await site.status("/me", remembered_here) == 200
+
+
+@pytest.mark.parametrize("driver", ["cookie", "memory", "database"])
+async def test_password_reset_ends_every_login(driver: str) -> None:
+    async with _site(driver) as site:
+        await site.login(remember=True)
+        stolen = site.cookies()
+        tokens: list[str] = []
+        broker = PasswordBroker(
+            site.app.db,
+            site.users,
+            site.app.hasher,
+            on_send_reset=lambda _user, token, _url: tokens.append(token),
+        )
+        assert await broker.send_reset_link("ada@example.com")
+        assert await broker.reset("ada@example.com", tokens[0], "brand-new-password")
+        assert await site.status("/me", stolen) == 401
+
+
+# --- logging out --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("driver", ["memory", "file", "database"])
+async def test_request_still_running_does_not_undo_logout(
+    driver: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(request: Request) -> Response:
+        del request
+        started.set()
+        await finish.wait()
+        return no_content()
+
+    async with _site(driver, handlers={"/slow": slow}) as site:
+        await site.login()
+        old = site.cookies()
+        running = asyncio.create_task(site.client.get("/slow"))
+        await started.wait()
+        (await site.client.post("/logout")).assert_status(204)
+        finish.set()
+        late = await running
+
+        assert "set-cookie" not in late.headers
+        assert await site.status("/me") == 401
+        assert await site.status("/me", old) == 401
+
+
+async def test_failing_logout_listener_is_reported_and_the_user_is_logged_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(_event: LoggedOut) -> None:
+        raise RuntimeError("audit log is down")
+
+    async with _site(listeners=[(LoggedOut, fail)]) as site:
+        reported: list[BaseException] = []
+
+        class _Reporter:
+            async def report(self, exc: BaseException, **_context: Any) -> None:
+                reported.append(exc)
+
+        monkeypatch.setattr(site.app, "error_reporter", _Reporter())
+        await site.login()
+        (await site.client.post("/logout")).assert_status(204)
+        assert await site.status("/me") == 401
+        assert [str(exc) for exc in reported] == ["audit log is down"]
+
+
+async def test_logout_cancels_remember_cookies_but_logout_here_keeps_other_devices() -> None:
+    async with _site() as site:
+        await site.login(remember=True)
+        laptop = site.cookies("remember")
+        await site.login(remember=True)
+        phone = site.cookies("remember")
+
+        (await site.client.post("/logout-here")).assert_status(204)
+        assert await site.status("/me") == 401
+        assert await site.status("/me", laptop) == 200
+
+        await site.login()
+        (await site.client.post("/logout")).assert_status(204)
+        assert await site.status("/me", laptop) == 401
+        assert await site.status("/me", phone) == 401
+
+
+async def test_remember_cookie_expires_on_the_server_too() -> None:
+    async with _site() as site:
+        await site.login(remember=True)
+        cookie = site.cookies("remember")
+        site.client.travel(29 * 86400)
+        assert await site.status("/me", cookie) == 200
+        site.client.travel(2 * 86400)
+        assert await site.status("/me", cookie) == 401
+
+
+# --- users and passwords --------------------------------------------------------------------------
+
+
+async def test_default_guard_hashes_without_a_request() -> None:
+    async with _site() as site:
+        guard = site.app.session_guard
+        assert await guard.validate("ada@example.com", PASSWORD)
+        await guard.update_password(await site.customer(), "brand-new-password")
+        assert await guard.validate("ada@example.com", "brand-new-password")
+
+
+async def test_provider_refuses_to_change_another_type_of_user() -> None:
+    async with _site() as site:
+        customer: Any = await site.customer()
+        admins = ModelUsers(Admin, remember_token_col="remember_token_hash")
+        for change in (
+            admins.update_password(customer, "x"),
+            admins.update_remember_token(customer, "x"),
+            admins.mark_email_as_verified(customer),
+        ):
+            with pytest.raises(TypeError, match="stores Admin, not Customer"):
+                await change
+
+
+async def test_find_by_email_matches_the_address_as_typed_or_in_lower_case() -> None:
+    async with _site() as site:
+        await model.create(Customer, {"email": "Bob@Example.com", "password": "x"}, db=site.app.db)
+        for typed, stored in (
+            ("Bob@Example.com", "Bob@Example.com"),
+            (" ADA@example.com ", "ada@example.com"),
+        ):
+            found = await site.users.find_by_email(typed)
+            assert found is not None and found.email == stored
+        assert await site.users.find_by_email("bob@example.com") is None
+
+
+async def test_impossible_passwords_cost_as_much_as_a_wrong_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _site() as site:
+        hasher = site.app.hasher
+        hashed = await hasher.make(PASSWORD)
+        await hasher.dummy_check()
+        runs: list[Any] = []
+        original = hasher._run
+
+        async def spy(fn: Any, *args: Any) -> Any:
+            runs.append(fn)
+            return await original(fn, *args)
+
+        monkeypatch.setattr(hasher, "_run", spy)
+        for password, stored in (("wrong", hashed), ("x" * 1100, hashed), (PASSWORD, "")):
+            runs.clear()
+            assert await hasher.check(password, stored) is False
+            assert len(runs) == 1, (password[:10], stored[:10])
+
+
+async def test_damaged_argon2_hash_is_a_failed_login() -> None:
+    async with _site() as site:
+        hashed = await site.app.hasher.make(PASSWORD)
+        for damaged in (hashed[:-20], hashed[:30], "$argon2id$", "$argon2id$v=19$m=1$x$y"):
+            assert await site.app.hasher.check(PASSWORD, damaged) is False
+
+
+async def test_requesting_a_reset_link_twice_at_once_keeps_one_token(tmp_path: Any) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'reset.db'}")))
+    try:
+        async with _site() as site:
+            await create_password_reset_tokens_table(Schema(db))
+            broker = PasswordBroker(db, site.users, site.app.hasher)
+            sent = await asyncio.gather(
+                *(broker.send_reset_link("ada@example.com") for _ in range(6))
+            )
+            assert sent == [True] * 6
+            assert await db.table("password_reset_tokens").count() == 1
+    finally:
+        await db.close()
+
+
+async def test_verifying_an_email_is_stored() -> None:
+    async def verify(request: Request) -> Response:
+        found = await request.app.users.find_by_id(request.path_value("id"))
+        return json_response({"changed": await verify_email_request(request, found)})
+
+    async with _site(handlers={"/verify/{id}/{hash}": verify}) as site:
+        customer = await site.customer()
+        url = signed_verification_url(site.app, customer, "/verify/{id}/{hash}")
+        (await site.client.get(url)).assert_ok().assert_json({"changed": True})
+        assert (await site.customer()).has_verified_email()
+        (await site.client.get(url)).assert_ok().assert_json({"changed": False})
+
+
+# --- coming back after login ------------------------------------------------------------------
+
+
+async def test_guest_returns_to_a_non_ascii_page_after_login() -> None:
+    async def back(request: Request) -> Response:
+        return redirect_intended(request)
+
+    async with _site(handlers={"/back": back}) as site:
+        path = "/pages/%E6%97%A5%3F?next=%23"
+        assert (await site.client.get(path, headers=HTML)).status_code == 302
+        location = (await site.client.get("/back", headers=HTML)).headers["location"]
+        assert location.endswith(path)

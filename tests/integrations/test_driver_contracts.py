@@ -24,7 +24,7 @@ from karu.queue.drivers_local import MemoryDriver
 from karu.schema.runner import Schema
 from karu.session.database import DatabaseSessionStore, create_sessions_table
 from karu.session.stores import FileSessionStore, MemorySessionStore
-from karu.testing import require_redis
+from karu.testing import require_postgres, require_redis
 from karu.testing.contracts import (
     contract_cache_lock,
     contract_cache_store,
@@ -116,6 +116,17 @@ async def test_session_contract_sqlite(tmp_path: Path) -> None:
     try:
         await create_sessions_table(Schema(db))
         await contract_session_store(DatabaseSessionStore(db))
+    finally:
+        await db.close()
+
+
+async def test_session_contract_postgres() -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(require_postgres())))
+    table = f"sessions_{uuid.uuid4().hex[:8]}"
+    try:
+        await create_sessions_table(Schema(db), table=table)
+        await contract_session_store(DatabaseSessionStore(db, table=table))
+        await Schema(db).drop(table)
     finally:
         await db.close()
 

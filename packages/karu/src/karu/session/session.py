@@ -12,6 +12,7 @@ from karu._internal.scope import current_unit
 
 __all__ = [
     "SESSION_ACT_AS_SCOPE_KEY",
+    "SESSION_ACT_AS_TYPE_SCOPE_KEY",
     "SESSION_SCOPE_KEY",
     "SESSION_SNAPSHOT_SCOPE_KEY",
     "CSRFTokenMismatchError",
@@ -20,11 +21,14 @@ __all__ = [
     "current_session",
     "generate_session_id",
     "is_valid_session_id",
+    "user_index_key",
+    "user_type_name",
 ]
 
 SESSION_SCOPE_KEY = "karu.session"
 SESSION_SNAPSHOT_SCOPE_KEY = "_karu_session_snapshot"
 SESSION_ACT_AS_SCOPE_KEY = "karu.testing.acting_as"
+SESSION_ACT_AS_TYPE_SCOPE_KEY = "karu.testing.acting_as_type"
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _FLASH_KEY = "_flash"
 _TOKEN_KEY = "_token"  # noqa: S105
@@ -48,6 +52,16 @@ def is_valid_session_id(sid: str) -> bool:
     return isinstance(sid, str) and _SESSION_ID_RE.fullmatch(sid) is not None
 
 
+def user_index_key(user_id: str | int | None) -> str | None:
+    """The form stores keep a session's user id in, so 7 and "7" name the same user."""
+    return None if user_id is None or isinstance(user_id, bool) else str(user_id)
+
+
+def user_type_name(u: object) -> str:
+    """Name the type of a logged-in user, to tell user 1 of one table from user 1 of another."""
+    return f"{type(u).__module__}.{type(u).__qualname__}"
+
+
 def current_session() -> Session | None:
     """Return the Session attached to the active UnitScope, if any."""
     unit = current_unit()
@@ -60,7 +74,7 @@ def current_session() -> Session | None:
 class Session:
     """Per-request JSON-serializable session state with flash data, errors, and CSRF token."""
 
-    __slots__ = ("_data", "_dirty", "_id", "_old_ids", "_regenerated")
+    __slots__ = ("_data", "_dirty", "_id", "_old_ids", "_regenerated", "_stored")
 
     def __init__(
         self,
@@ -76,6 +90,7 @@ class Session:
         self._data: dict[str, Any] = dict(data) if data is not None else {}
         self._old_ids: list[str] = []
         self._regenerated = False
+        self._stored = not self._dirty
 
     @property
     def id(self) -> str:
@@ -90,14 +105,18 @@ class Session:
         return self._regenerated
 
     @property
+    def is_stored(self) -> bool:
+        """True while the session still has the id it was loaded from the store with."""
+        return self._stored
+
+    @property
     def old_ids(self) -> tuple[str, ...]:
         return tuple(self._old_ids)
 
     @property
     def user_id(self) -> str | int | None:
+        """The logged-in user's id. ``SessionGuard`` sets it; setting it alone logs nobody in."""
         uid = self._data.get(_USER_ID_KEY)
-        if uid is None:
-            uid = self._data.get("user_id")
         if isinstance(uid, (str, int)) and not isinstance(uid, bool):
             return uid
         return None
@@ -145,19 +164,20 @@ class Session:
         return dict(self._data)
 
     def regenerate(self, *, destroy_old: bool = True) -> str:
+        """Give the session a new id and CSRF token, so ones an attacker planted stop working."""
         previous = self._id
         if destroy_old and previous:
             self._old_ids.append(previous)
         self._id = generate_session_id()
         self._regenerated = True
-        self._dirty = True
+        self._stored = False
+        self.regenerate_token()
         return self._id
 
     def invalidate(self) -> str:
+        """Drop all data and start over with a new id and CSRF token."""
         self._data.clear()
-        new_id = self.regenerate(destroy_old=True)
-        self.regenerate_token()
-        return new_id
+        return self.regenerate(destroy_old=True)
 
     def token(self) -> str:
         existing = self._data.get(_TOKEN_KEY)
@@ -247,6 +267,12 @@ class Session:
         if isinstance(bucket, Mapping):
             return bucket.get(key, default)
         return default
+
+    def drop_old_input(self) -> bool:
+        """Forget the flashed form input, the part most likely to overfill a cookie session."""
+        found = self.has(_OLD_INPUT_KEY)
+        self.forget(_OLD_INPUT_KEY)
+        return found
 
     def flash_input(self, data: Mapping[str, Any]) -> None:
         self.flash(_OLD_INPUT_KEY, dict(data))

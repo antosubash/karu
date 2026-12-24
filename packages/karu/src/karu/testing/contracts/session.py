@@ -13,7 +13,7 @@ __all__ = ["contract_session_store"]
 
 
 async def contract_session_store(store: Any) -> None:
-    """Exercise ``SessionStore``: missing ID, write/read/overwrite, destroy, expiry, and gc."""
+    """Exercise ``SessionStore``: missing ID, write/read, destroy, expiry, users, and gc."""
     missing_id = generate_session_id()
     live_id = generate_session_id()
     expiring_id = generate_session_id()
@@ -33,6 +33,17 @@ async def contract_session_store(store: Any) -> None:
         await store.write(live_id, updated, 30.0)
         check(await store.read(live_id) == updated, "read() payload mismatch after overwrite")
 
+        # A request that loaded the session can update it, until another request destroys it
+        check(
+            await store.write(live_id, updated, 30.0, existing=True) is True,
+            "write(existing=True) must update a session that is still stored",
+        )
+        check(
+            await store.write(missing_id, updated, 30.0, existing=True) is False
+            and await store.read(missing_id) is None,
+            "write(existing=True) must not bring back a destroyed session",
+        )
+
         # Destroy
         check(await store.destroy(live_id) is True, "destroy() on existing ID must return True")
         check(await store.read(live_id) is None, "destroyed session must read as None")
@@ -46,6 +57,19 @@ async def contract_session_store(store: Any) -> None:
         )
         await asyncio.sleep(0.11)
         check(await store.read(expiring_id) is None, "expired session must read as None")
+
+        # Sessions of one user, whether the app passes the id as a number or as text
+        if hasattr(store, "invalidate_user_sessions"):
+            await store.write(live_id, payload, 30.0, user_id=7)
+            await store.write(missing_id, payload, 30.0, user_id=8)
+            check(
+                await store.invalidate_user_sessions("7") == 1,
+                "invalidate_user_sessions() must remove every session of the user",
+            )
+            check(
+                await store.read(live_id) is None and await store.read(missing_id) == payload,
+                "invalidate_user_sessions() must leave other users' sessions alone",
+            )
 
         # GC
         removed = await store.gc()

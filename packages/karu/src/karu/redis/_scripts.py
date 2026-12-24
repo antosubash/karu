@@ -178,36 +178,36 @@ end
 return 1
 """
 
+# KEYS[2] is a sorted set of the user's session ids, scored by expiry in ms, so expired ids are
+# dropped on the next login instead of piling up.
 SESSION_WRITE_SCRIPT = """
 local px = tonumber(ARGV[2])
+if ARGV[4] == 'XX' and redis.call('EXISTS', KEYS[1]) == 0 then
+  return 0
+end
 redis.call('SET', KEYS[1], ARGV[1], 'PX', px)
 if KEYS[2] then
-  redis.call('SADD', KEYS[2], ARGV[3])
-  local cur_pttl = redis.call('PTTL', KEYS[2])
-  if cur_pttl < px then
+  local time = redis.call('TIME')
+  local now = time[1] * 1000 + math.floor(time[2] / 1000)
+  redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+  redis.call('ZADD', KEYS[2], now + px, ARGV[3])
+  if redis.call('PTTL', KEYS[2]) < px then
     redis.call('PEXPIRE', KEYS[2], px)
   end
 end
 return 1
 """
 
+# Deletes only sessions that still belong to the user: a session can have changed hands.
 SESSION_INVALIDATE_SCRIPT = """
-local members = redis.call('SMEMBERS', KEYS[1])
 local removed = 0
-local prefix = ARGV[1]
-local n = #members
-local i = 1
-while i <= n do
-  local last = i + 499
-  if last > n then last = n end
-  local keys = {}
-  local idx = 1
-  for j = i, last do
-    keys[idx] = prefix .. members[j]
-    idx = idx + 1
+for _, id in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
+  local key = ARGV[1] .. id
+  local raw = redis.call('GET', key)
+  local ok, session = pcall(cjson.decode, raw or '')
+  if ok and type(session) == 'table' and session.u == ARGV[2] then
+    removed = removed + redis.call('DEL', key)
   end
-  removed = removed + redis.call('DEL', unpack(keys))
-  i = last + 1
 end
 redis.call('DEL', KEYS[1])
 return removed

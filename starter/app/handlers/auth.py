@@ -2,18 +2,38 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated
+
+from pydantic import BaseModel, StringConstraints
 
 from app.models import User
 from karu import model
-from karu.auth import ModelUsers, SessionGuard, apply_pending_auth_cookies
+from karu.auth import SessionGuard, apply_pending_auth_cookies
 from karu.auth import user as auth_user
+from karu.db import UniqueViolationError
+from karu.hash import PasswordRule
+from karu.validation import Password, Unique, ValidationError, field
 from karu.web import Request, Response, UnauthorizedError, created, json_response, no_content
 
+type Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, to_lower=True, max_length=255, pattern=r"^[^@\s]+@[^@\s]+$"
+    ),
+]
 
-def user_provider(db: Any = None) -> ModelUsers[User]:
-    """Construct a ModelUsers provider scoped to db (or the active App's DB)."""
-    return ModelUsers(User, remember_token_col="remember_token_hash", db=db)  # noqa: S106
+
+class RegisterForm(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    email: Email
+    password: str
+    remember: bool = False
+
+
+class LoginForm(BaseModel):
+    email: Email
+    password: str
+    remember: bool = False
 
 
 def guard(request: Request) -> SessionGuard[User]:
@@ -26,40 +46,29 @@ async def csrf(request: Request) -> Response:
     return json_response({"csrf_token": request.session.token()})
 
 
-def _str_field(payload: dict[str, Any], key: str) -> str:
-    val = payload.get(key)
-    return val if isinstance(val, str) else ""
-
-
 async def register(request: Request) -> Response:
     """Create a new user account, hash its password, and start an authenticated session."""
-    payload = await request.json()
-    if not isinstance(payload, dict):
-        return json_response({"error": "JSON object body is required"}, status=422)
-    name = _str_field(payload, "name").strip()
-    email = _str_field(payload, "email").strip().lower()
-    password = _str_field(payload, "password")
-    if not name or not email or not password:
-        return json_response({"error": "name, email, and password are required"}, status=422)
-    users = user_provider(request.app.db)
-    existing = await users.find_by_email(email)
-    if existing is not None:
-        return json_response({"error": "email already registered"}, status=422)
-    hashed = await request.app.hasher.make(password)
-    account = await model.create(User, {"name": name, "email": email, "password": hashed})
-    await guard(request).login(request, account, remember=bool(payload.get("remember", False)))
+    form = await request.validate(
+        RegisterForm,
+        field("email", Unique("users", "email")),
+        field("password", Password(PasswordRule().min(8).max(255))),
+    )
+    hashed = await request.app.hasher.make(form.password)
+    values = {"name": form.name, "email": form.email, "password": hashed}
+    try:
+        account = await model.create(User, values)
+    except UniqueViolationError as exc:  # someone else took the address since the check above
+        raise ValidationError({"email": ["The email has already been taken."]}) from exc
+    await guard(request).login(request, account, remember=form.remember)
     return apply_pending_auth_cookies(created(account))
 
 
 async def login(request: Request) -> Response:
     """Authenticate an existing user with throttled constant-time password verification."""
-    payload = await request.json()
-    if not isinstance(payload, dict):
-        return json_response({"error": "JSON object body is required"}, status=422)
-    email = _str_field(payload, "email").strip().lower()
-    password = _str_field(payload, "password")
-    remember = bool(payload.get("remember", False))
-    account = await guard(request).attempt_throttled(request, email, password, remember=remember)
+    form = await request.validate(LoginForm)
+    account = await guard(request).attempt_throttled(
+        request, form.email, form.password, remember=form.remember
+    )
     if account is None:
         raise UnauthorizedError("Invalid credentials.")
     return apply_pending_auth_cookies(json_response(account))

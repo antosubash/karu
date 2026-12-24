@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 from typing import Any
 
 from argon2 import PasswordHasher, Type
-from argon2.exceptions import InvalidHashError, VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError
 
 from karu.config.models import HashingConfig
 
@@ -35,7 +35,7 @@ def _import_bcrypt() -> Any:
 def _verify_argon2(hasher: PasswordHasher, hashed: str, password: str) -> bool:
     try:
         return bool(hasher.verify(hashed, password))
-    except (VerifyMismatchError, InvalidHashError, ValueError):
+    except (VerificationError, InvalidHashError):
         return False
 
 
@@ -122,9 +122,9 @@ class Hasher:
             )
         return self._argon2
 
-    async def _run(self, fn: Any, *args: Any) -> Any:
+    async def _run[*Ts, T](self, fn: Callable[[*Ts], T], *args: *Ts) -> T:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._get_executor(), partial(fn, *args))
+        return await loop.run_in_executor(self._get_executor(), fn, *args)
 
     async def make(self, password: str) -> str:
         """Hash password using the configured driver inside the bounded executor."""
@@ -134,24 +134,23 @@ class Hasher:
                 f"Password exceeds maximum length of {MAX_PASSWORD_BYTES} UTF-8 bytes."
             )
         if self._driver == "argon2id":
-            return str(await self._run(self._argon2_hasher().hash, password))
+            return await self._run(self._argon2_hasher().hash, password)
         if len(pw_bytes) > MAX_BCRYPT_BYTES:
             raise ValueError(f"bcrypt passwords cannot exceed {MAX_BCRYPT_BYTES} UTF-8 bytes.")
-        return str(await self._run(_hash_bcrypt, pw_bytes, self._bcrypt_rounds))
+        return await self._run(_hash_bcrypt, pw_bytes, self._bcrypt_rounds)
 
     async def check(self, password: str, hashed: str) -> bool:
-        """Verify password against an Argon2id or bcrypt hash (auto-detected by prefix)."""
-        if not hashed:
-            return False
+        """Verify password against an Argon2id or bcrypt hash (auto-detected by prefix).
+
+        A password or hash that can't match still costs one dummy check, so the response time
+        doesn't tell a caller that the account exists.
+        """
         pw_bytes = password.encode("utf-8")
-        if len(pw_bytes) > MAX_PASSWORD_BYTES:
-            return False
-        if hashed.startswith("$argon2"):
-            return bool(await self._run(_verify_argon2, self._argon2_hasher(), hashed, password))
-        if hashed.startswith(_BCRYPT_PREFIXES):
-            if len(pw_bytes) > MAX_BCRYPT_BYTES:
-                return False
-            return bool(await self._run(_verify_bcrypt, pw_bytes, hashed))
+        if hashed.startswith("$argon2") and len(pw_bytes) <= MAX_PASSWORD_BYTES:
+            return await self._run(_verify_argon2, self._argon2_hasher(), hashed, password)
+        if hashed.startswith(_BCRYPT_PREFIXES) and len(pw_bytes) <= MAX_BCRYPT_BYTES:
+            return await self._run(_verify_bcrypt, pw_bytes, hashed)
+        await self.dummy_check()
         return False
 
     def needs_rehash(self, hashed: str) -> bool:
@@ -172,12 +171,10 @@ class Hasher:
 
     async def dummy_check(self) -> None:
         """Perform a constant-work dummy verification to mitigate user-enumeration timing."""
-        try:
-            if self._dummy_hash is None:
-                self._dummy_hash = await self.make(_DUMMY_PASSWORD)
+        if self._dummy_hash is None:
+            self._dummy_hash = await self.make(_DUMMY_PASSWORD)  # costs the same as a check
+        else:
             await self.check(_DUMMY_PASSWORD, self._dummy_hash)
-        except Exception:
-            return
 
     def close(self) -> None:
         """Shut down the bounded ThreadPoolExecutor owned by this Hasher."""

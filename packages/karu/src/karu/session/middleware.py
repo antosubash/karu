@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import secrets
-from typing import Any, Literal
+from dataclasses import dataclass
+from typing import Any
 
 from karu._internal.auth_cookies import apply_pending_auth_cookies
 from karu._internal.errors import HttpError
 from karu._internal.scope import current_unit
-from karu.cookie import Cookie
+from karu.cookie import Cookie, SameSite
 from karu.middleware.base import Next
 from karu.session._csrf import ValidateCSRFToken
 from karu.session._encrypt import (
@@ -17,18 +18,17 @@ from karu.session._encrypt import (
     EncryptCookies,
 )
 from karu.session._resolve import SESSION_STORE_SCOPE_KEY, resolve_session_store
-from karu.session._write import write_accepts_client_meta as _write_accepts_client_meta
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_SCOPE_KEY,
     SESSION_SNAPSHOT_SCOPE_KEY,
     Session,
+    SessionTooLargeError,
     is_valid_session_id,
 )
 from karu.session.stores import CookieSessionStore, SessionStore
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web.errors import handle_error
-from karu.web.input import format_full_url
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -51,6 +51,48 @@ def _session_cfg(cfg: Any, request: Request) -> Any:
     return getattr(app_cfg, "session", None)
 
 
+@dataclass(frozen=True, slots=True)
+class _CookieSettings:
+    """Attributes shared by the session cookie and the readable ``XSRF-TOKEN`` cookie."""
+
+    name: str
+    lifetime: float
+    secure: bool
+    http_only: bool
+    samesite: SameSite
+    domain: str | None
+    path: str
+
+    @classmethod
+    def from_config(cls, scfg: Any) -> _CookieSettings:
+        raw = str(getattr(scfg, "same_site", "lax")).lower()
+        return cls(
+            name=str(getattr(scfg, "cookie", "karu_session")),
+            lifetime=float(getattr(scfg, "lifetime", 7200.0)),
+            secure=bool(getattr(scfg, "secure", True)),
+            http_only=bool(getattr(scfg, "http_only", True)),
+            samesite="strict" if raw == "strict" else "none" if raw == "none" else "lax",
+            domain=getattr(scfg, "domain", None),
+            path=str(getattr(scfg, "path", "/")),
+        )
+
+    @property
+    def max_age(self) -> int | None:
+        return int(self.lifetime) if self.lifetime > 0 else None
+
+    def cookie(self, name: str, value: str, *, http_only: bool) -> Cookie:
+        return Cookie(
+            name=name,
+            value=value,
+            max_age=self.max_age,
+            path=self.path,
+            domain=self.domain,
+            secure=self.secure,
+            httponly=http_only,
+            samesite=self.samesite,
+        )
+
+
 class StartSession:
     """Load, attach, age flash data, persist, and emit the session cookie for each request."""
 
@@ -71,24 +113,6 @@ class StartSession:
                 request.scope[SESSION_STORE_SCOPE_KEY] = self._store
             return self._store
         return resolve_session_store(request, _session_cfg(self._cfg, request), cookie_name)
-
-    def _cookie_settings(
-        self, request: Request
-    ) -> tuple[str, float, bool, bool, Literal["lax", "strict", "none"], str | None, str]:
-        scfg = _session_cfg(self._cfg, request)
-        if (raw_ss := str(getattr(scfg, "same_site", "lax")).lower()) == "strict":
-            ss: Literal["lax", "strict", "none"] = "strict"
-        else:
-            ss = "none" if raw_ss == "none" else "lax"
-        return (
-            str(getattr(scfg, "cookie", "karu_session")),
-            float(getattr(scfg, "lifetime", 7200.0)),
-            bool(getattr(scfg, "secure", True)),
-            bool(getattr(scfg, "http_only", True)),
-            ss,
-            getattr(scfg, "domain", None),
-            str(getattr(scfg, "path", "/")),
-        )
 
     async def _load_session(
         self, request: Request, store: SessionStore, cookie_name: str
@@ -116,73 +140,59 @@ class StartSession:
                 return Session(raw_cookie, existing)
         return Session()
 
-    async def _persist_session(
-        self,
-        request: Request,
-        store: SessionStore,
-        sess: Session,
-        cookie_name: str,
-        lifetime: float,
-        secure: bool,
-        http_only: bool,
-        samesite: Literal["lax", "strict", "none"],
-        domain: str | None,
-        path: str,
+    @staticmethod
+    def _sealed_cookie(
+        store: CookieSessionStore, sess: Session, settings: _CookieSettings
     ) -> Cookie:
+        return store.encode_cookie(
+            sess.id,
+            sess.all(),
+            settings.lifetime,
+            user_id=sess.user_id,
+            path=settings.path,
+            domain=settings.domain,
+            secure=settings.secure,
+            httponly=settings.http_only,
+            samesite=settings.samesite,
+            max_age=settings.max_age,
+        )
+
+    async def _persist_session(
+        self, request: Request, store: SessionStore, sess: Session, settings: _CookieSettings
+    ) -> Cookie | None:
+        """Store the session and return its cookie, or None if it was destroyed meanwhile."""
         sess.age_flash_data()
         for old_id in sess.old_ids:
             await store.destroy(old_id)
-        data = sess.all()
-        max_age = int(lifetime) if lifetime > 0 else None
 
         if isinstance(store, CookieSessionStore):
-            cookie = store.encode_cookie(
+            try:
+                cookie = self._sealed_cookie(store, sess, settings)
+            except SessionTooLargeError:
+                if not sess.drop_old_input():
+                    raise
+                cookie = self._sealed_cookie(store, sess, settings)  # the errors still show
+            _mark_pre_encrypted(settings.name)
+        else:
+            written = await store.write(
                 sess.id,
-                data,
-                lifetime,
+                sess.all(),
+                settings.lifetime,
+                existing=sess.is_stored,
                 user_id=sess.user_id,
-                path=path,
-                domain=domain,
-                secure=secure,
-                httponly=http_only,
-                samesite=samesite,
-                max_age=max_age,
+                ip_address=request.ip,
+                user_agent=request.headers.get("user-agent", ""),
             )
-            _mark_pre_encrypted(cookie_name)
-            sess.mark_clean()
-            return cookie
-
-        if hasattr(store, "write"):
-            store_any: Any = store
-            if _write_accepts_client_meta(type(store)):
-                await store_any.write(
-                    sess.id,
-                    data,
-                    lifetime,
-                    user_id=sess.user_id,
-                    ip_address=request.ip,
-                    user_agent=request.headers.get("user-agent", ""),
-                )
-            else:
-                await store.write(sess.id, data, lifetime, user_id=sess.user_id)
+            if not written:
+                return None
+            cookie = settings.cookie(settings.name, sess.id, http_only=settings.http_only)
         sess.mark_clean()
-        return Cookie(
-            name=cookie_name,
-            value=sess.id,
-            max_age=max_age,
-            path=path,
-            domain=domain,
-            secure=secure,
-            httponly=http_only,
-            samesite=samesite,
-        )
+        return cookie
 
     async def handle(self, request: Request, next: Next) -> Response:
-        cookie_name, lifetime, secure, http_only, samesite, domain, path = self._cookie_settings(
-            request
-        )
-        store = self._resolve_store(request, cookie_name)
-        sess = await self._load_session(request, store, cookie_name)
+        settings = _CookieSettings.from_config(_session_cfg(self._cfg, request))
+        store = self._resolve_store(request, settings.name)
+        sess = await self._load_session(request, store, settings.name)
         if (unit := current_unit()) is not None:
             unit.set_extra(SESSION_SCOPE_KEY, sess)
         acting_as = (
@@ -213,30 +223,18 @@ class StartSession:
             request.method == "GET" and resp.status < 400 and not is_inertia_partial
             and (is_inertia or not request.expects_json())
         ):  # fmt: skip
-            sess.set_previous_url(
-                format_full_url(
-                    request.root, request.raw_path.decode("latin-1"), request.query_string
-                )
-            )
+            sess.set_previous_url(request.full_url)
         xsrf_token = sess.token()
-        cookie = await self._persist_session(
-            request, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
-        )
+        cookie = await self._persist_session(request, store, sess, settings)
         sink = request.scope.get(SESSION_SNAPSHOT_SCOPE_KEY)
         if isinstance(sink, dict):
             sink["data"] = sess.all()
-        xsrf_cookie = Cookie(
-            name="XSRF-TOKEN",
-            value=xsrf_token,
-            max_age=int(lifetime) if lifetime > 0 else None,
-            path=path,
-            domain=domain,
-            secure=secure,
-            httponly=False,
-            samesite=samesite,
-        )
-        _mark_pre_encrypted("XSRF-TOKEN")
         odds, out_of = self._lottery
         if odds > 0 and out_of > 0 and secrets.randbelow(out_of) < odds:
             await store.gc()
-        return apply_pending_auth_cookies(resp).with_cookie(cookie).with_cookie(xsrf_cookie)
+        resp = apply_pending_auth_cookies(resp)
+        if cookie is None:  # logged out by another request: keep the cookies that one has set
+            return resp
+        _mark_pre_encrypted("XSRF-TOKEN")
+        xsrf_cookie = settings.cookie("XSRF-TOKEN", xsrf_token, http_only=False)
+        return resp.with_cookie(cookie).with_cookie(xsrf_cookie)

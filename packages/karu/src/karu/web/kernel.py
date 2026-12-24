@@ -124,6 +124,7 @@ class Kernel:
         request.set_route_info(
             name=route.name,
             pattern=route.pattern.raw,
+            domain=route.domain,
             path_params=match.params,
             limits=route.limits,
             json_only=route.json_only,

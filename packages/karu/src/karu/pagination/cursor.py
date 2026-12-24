@@ -26,13 +26,29 @@ class InvalidCursorError(BadRequestError, ValueError):
     """The cursor in the request is damaged, made up, or belongs to another list (400)."""
 
 
+def _plain_decimal(text: str) -> Decimal:
+    """Read what ``encode`` writes. An exponent could stand for gigabytes of digits."""
+    if "e" in text.lower():
+        raise ValueError("Unexpected exponent in a cursor.")
+    return Decimal(text)
+
+
+def _is_type_mismatch(exc: BaseException) -> bool:
+    """Return True if the database refused a value because of the column's type or range."""
+    driver_error = getattr(exc.__cause__, "orig", exc.__cause__)
+    if isinstance(driver_error, OverflowError):
+        return True
+    state = getattr(driver_error, "sqlstate", None) or ""
+    return state.startswith("22") or state in ("42804", "42883")
+
+
 # Values that JSON has no type for, as (tag, type, to text, from text). ``datetime`` comes before
 # ``date``, its base class.
 _TAGGED_TYPES: tuple[tuple[str, type[Any], Callable[[Any], str], Callable[[str], Any]], ...] = (
     ("dt", datetime, datetime.isoformat, datetime.fromisoformat),
     ("d", date, date.isoformat, date.fromisoformat),
     ("t", time, time.isoformat, time.fromisoformat),
-    ("dec", Decimal, lambda value: format(value, "f"), Decimal),
+    ("dec", Decimal, lambda value: format(value, "f"), _plain_decimal),
     ("uuid", UUID, str, UUID),
     ("bytes", bytes, bytes.hex, bytes.fromhex),
     (
@@ -227,6 +243,8 @@ async def cursor_paginate_query[T](
     mapper: Callable[[dict[str, Any]], T] | None = None,
 ) -> CursorPaginator[Any]:
     """Paginate query forward or backward using composite keyset comparison on order_column."""
+    from karu.db.errors import DBError
+
     if isinstance(per_page, bool) or per_page < 1:
         raise ValueError(f"per_page must be an integer >= 1, got {per_page!r}.")
     norm_dir = direction.strip().lower()
@@ -249,7 +267,12 @@ async def cursor_paginate_query[T](
     if parsed is not None:
         unique = tie_breaker is not None
         q = q.where_expr(_rows_after(columns, parsed.values, sort_dir, last_is_unique=unique))
-    rows = await q.limit(per_page + 1).get()
+    try:
+        rows = await q.limit(per_page + 1).get()
+    except DBError as exc:
+        if parsed is not None and _is_type_mismatch(exc):
+            raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
+        raise
 
     extra = len(rows) > per_page
     page_rows = list(rows[:per_page])

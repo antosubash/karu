@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from pydantic import MISSING, BaseModel, Field, computed_field
@@ -53,6 +53,13 @@ class Form:
     title: str
 
 
+@dataclass
+class Search:
+    dont_flash: ClassVar[set[str]] = {"q"}
+    term: str = Field(alias="q")
+    tags: list[str] = field(default_factory=list)
+
+
 async def store(request: Request) -> Response:
     return json_response((await validate_request(request, Note)).title)
 
@@ -68,6 +75,10 @@ async def form(request: Request) -> Response:
 
 async def upload(request: Request) -> Response:
     return json_response((await request.validate(Upload)).title)
+
+
+async def search(request: Request) -> Response:
+    return json_response((await request.validate_query(Search)).term)
 
 
 async def as_dataclass(request: Request) -> Form:
@@ -98,6 +109,7 @@ async def test_bodies_queries_and_responses_match_the_handlers() -> None:
         router.post("/upload", upload)
         router.get("/paged", paged)
         router.get("/form", as_dataclass)
+        router.get("/search", search)
         router.post("/person", person).openapi(response=Person)
 
     spec = await _document(_api)
@@ -109,6 +121,8 @@ async def test_bodies_queries_and_responses_match_the_handlers() -> None:
     query = {param["name"]: param["required"] for param in paths["/api/notes"]["get"]["parameters"]}
     assert query == {"q": False, "tag": False, "page": True}
     assert "requestBody" in paths["/api/form"]["post"]
+    params = paths["/api/search"]["get"]["parameters"]
+    assert {param["name"]: param["required"] for param in params} == {"q": True, "tags": False}
 
     returned = paths["/api/form"]["get"]["responses"]["200"]["content"]["application/json"]
     assert returned["schema"] == {"$ref": "#/components/schemas/Form"}

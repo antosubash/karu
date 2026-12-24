@@ -69,7 +69,9 @@ class FieldTarget:
             if key not in parsed_items:
                 parsed_items[key] = parse_as(self.item.annotation, self.item.value)
             out = read_validated(parsed_items[key], self.names[self.item.depth :])
-        return parse_as(self.annotation, self.value) if out is UNRESOLVED else out
+        if out is UNRESOLVED and self.value is not UNRESOLVED:
+            return parse_as(self.annotation, self.value)
+        return out
 
 
 def _find_field(owner: Any, segment: str) -> str | None:
@@ -170,8 +172,10 @@ def locate(cls: Any, data: Any, pattern: str | Sequence[str]) -> Iterator[FieldT
 
 
 def locate_one(cls: Any, data: Any, path: str | Sequence[str]) -> FieldTarget:
-    """Return the single field at a path without ``*``."""
-    return next(locate(cls, data, path))
+    """Return the single field at a path without ``*``; it is absent when its parent is."""
+    names = tuple(path.split(".") if isinstance(path, str) else path)
+    absent = FieldTarget(".".join(names), names, UNRESOLVED, UNRESOLVED)
+    return next(locate(cls, data, path), absent)
 
 
 def read_validated(validated: Any, names: Sequence[str]) -> Any:

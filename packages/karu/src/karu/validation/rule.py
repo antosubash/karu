@@ -36,6 +36,7 @@ class ValidationContext:
     model: Any = None
     target: FieldTarget | None = _dc_field(default=None, repr=False)
     validated: Any = _dc_field(default=UNRESOLVED, repr=False)
+    submitted: Any = _dc_field(default=UNRESOLVED, repr=False)
     parsed_items: dict[tuple[str, ...], Any] = _dc_field(default_factory=dict, repr=False)
 
     def _own_target(self) -> FieldTarget:
@@ -81,7 +82,8 @@ class ValidationContext:
                 own[idx] if segment == "*" and idx < len(own) else segment
                 for idx, segment in enumerate(path.split("."))
             ]
-        target = locate_one(self.model, self.data, path)
+        data = self.data if self.submitted is UNRESOLVED else self.submitted
+        target = locate_one(self.model, data, path)
         final = target.final_value(self.validated, self.parsed_items)
         submitted = final if target.value is UNRESOLVED else target.value
         if submitted is UNRESOLVED:

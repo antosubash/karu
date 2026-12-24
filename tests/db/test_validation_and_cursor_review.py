@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from collections.abc import AsyncGenerator
 from datetime import date, time, timedelta
@@ -131,6 +133,17 @@ async def test_wildcard_rules_agree_with_a_check_per_item(db: DB) -> None:
         await validate(_Names, {"names": names}, rule, db=db)
     assert list(caught.value.errors) == [f"names.{idx}" for idx in range(1, 301)]
     assert len(calls) == 2
+
+
+async def test_wildcard_rules_look_up_dates(db: DB) -> None:
+    class _Days(BaseModel):
+        days: list[date]
+
+    await _people(db)
+    data = {"days": ["2020-01-02", "2020-01-03"]}
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Days, data, field("days.*", Exists("people", "born")), db=db)
+    assert list(caught.value.errors) == ["days.1"]
 
 
 async def test_exists_each_answers_for_every_value(db: DB) -> None:
@@ -281,6 +294,24 @@ async def test_bad_cursors_are_client_errors(db: DB) -> None:
         with pytest.raises(InvalidCursorError) as caught:
             await cursor_paginate_query(db.table("rows_t"), cursor=cursor)
         assert caught.value.status_code == 400
+
+
+def _raw_cursor(value: Any) -> str:
+    return base64.urlsafe_b64encode(json.dumps({"v": [value], "n": True}).encode()).decode()
+
+
+async def test_cursors_that_do_not_fit_the_column_are_client_errors(db: DB) -> None:
+    await db.exec("CREATE TABLE rows_t (id BIGINT)")
+    bad: list[Any] = [
+        {"__t": "td", "v": "-99999999999999999"},
+        {"__t": "dec", "v": "1e300000000"},
+        {"__t": "dec", "v": "NaN"},
+    ]
+    if db.dialect.name == "postgresql":  # SQLite compares values of any type
+        bad += ["text", {"__t": "d", "v": "2026-01-02"}, {"__t": "bytes", "v": "00"}]
+    for value in bad:
+        with pytest.raises(InvalidCursorError):
+            await cursor_paginate_query(db.table("rows_t"), cursor=_raw_cursor(value))
 
 
 async def test_huge_page_numbers_give_an_empty_page(db: DB) -> None:

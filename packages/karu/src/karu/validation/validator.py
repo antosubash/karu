@@ -21,7 +21,7 @@ from karu.validation._format import (
     run_phase_0,
     to_plain_mapping,
 )
-from karu.validation._typed import UNRESOLVED, adapter_for, locate, read_validated
+from karu.validation._typed import UNRESOLVED, adapter_for, locate
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
@@ -84,7 +84,7 @@ async def _run_phase_2(
                 continue
             value = target.value
             if value is UNRESOLVED:
-                default = read_validated(base.validated, target.names)
+                default = target.final_value(base.validated, base.parsed_items)
                 value = None if default is UNRESOLVED else default
             values.append(value)
             contexts.append(replace(base, field_path=target.path, target=target))
@@ -128,7 +128,7 @@ class _RequestData:
 
         Such a value is the only item that the client sent for the key.
         """
-        keys = {err["loc"][0] for err in exc.errors() if err["type"] in _LIST_ERRORS}
+        keys = {err["loc"][0] for err in exc.errors() if err["type"] in _LIST_ERRORS and err["loc"]}
         lone = {
             key: [self.content[key]]
             for key in keys.intersection(self.repeatable)
@@ -205,6 +205,7 @@ async def validate[T](
             user=user if user is not None else request_user(request),
             model=cls,
             validated=validated,
+            submitted=submitted,
         )
         defaults = to_plain_mapping(validated)
         base.data = {

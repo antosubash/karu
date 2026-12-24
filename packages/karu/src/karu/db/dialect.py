@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,16 @@ def _infer_pg_array_type(vals: Sequence[Any]) -> sa.types.TypeEngine[Any]:
         return sa.Numeric()
     if isinstance(sample, UUID):
         return postgresql.UUID(as_uuid=True)
+    if isinstance(sample, datetime):
+        return sa.DateTime(timezone=sample.tzinfo is not None)
+    if isinstance(sample, date):
+        return sa.Date()
+    if isinstance(sample, time):
+        return sa.Time(timezone=sample.tzinfo is not None)
+    if isinstance(sample, timedelta):
+        return sa.Interval()
+    if isinstance(sample, bytes):
+        return sa.LargeBinary()
     return sa.Text()
 
 

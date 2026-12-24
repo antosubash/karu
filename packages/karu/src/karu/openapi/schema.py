@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import MISSING, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, get_origin
+from typing import Any, get_origin, is_typeddict
 from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
@@ -16,6 +15,7 @@ from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaV
 
 from karu._internal.annotations import (
     declared_fields,
+    field_infos,
     field_input_keys,
     union_choices,
     unwrap,
@@ -96,12 +96,9 @@ def path_param_schema(
 
 def _is_required(owner: Any, name: str) -> bool:
     """Return whether a model, dataclass or TypedDict needs a value for the field."""
-    if (info := getattr(owner, "__pydantic_fields__", {}).get(name)) is not None:
-        return info.is_required()
-    if is_dataclass(owner):
-        field = next(f for f in fields(owner) if f.name == name)
-        return field.default is MISSING and field.default_factory is MISSING
-    return name in getattr(owner, "__required_keys__", ())
+    if is_typeddict(owner):
+        return name in owner.__required_keys__
+    return field_infos(owner)[name].is_required()
 
 
 type _Pending = tuple[JsonSchemaMode, TypeAdapter[Any], dict[str, Any]]
@@ -173,9 +170,8 @@ class SchemaRegistry:
         if query_spec is None:
             return []
         params: list[dict[str, Any]] = []
-        infos = getattr(query_spec, "__pydantic_fields__", {})
+        infos = field_infos(query_spec)
         for field_name, annotation in declared_fields(query_spec).items():
-            info = infos.get(field_name)
             # A nested alias path has no query-string form, so the field's own name stands in.
             keys = (key for key in field_input_keys(query_spec, field_name) if len(key) == 1)
             param: dict[str, Any] = {
@@ -184,8 +180,8 @@ class SchemaRegistry:
                 "required": _is_required(query_spec, field_name),
                 "schema": self.schema_for(annotation),
             }
-            if info is not None and info.description:
-                param["description"] = info.description
+            if description := infos[field_name].description:
+                param["description"] = description
             params.append(param)
         if isinstance(query_spec, Mapping):
             for name, spec in query_spec.items():

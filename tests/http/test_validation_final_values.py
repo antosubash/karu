@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
 
 import pytest
-from pydantic import BaseModel, BeforeValidator, Field, Json, field_validator
+from pydantic import (
+    MISSING,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Json,
+    SecretStr,
+    field_validator,
+)
 
 from karu import Options, Routes
 from karu.testing import TestClient
@@ -16,6 +26,7 @@ from karu.validation import (
     In,
     NotIn,
     RequiredIf,
+    RequiredWithout,
     ValidationContext,
     ValidationError,
     field,
@@ -164,3 +175,117 @@ async def test_fields_that_parse_their_own_text_are_not_wrapped_in_a_list() -> N
     async with TestClient(Options(routes=routes)) as client:
         res = await client.get("/api/x?ids=[1,2]&tags=a,b&plain=5")
         assert res.json() == {"ids": [1, 2], "tags": ["a", "b"], "plain": [5]}
+
+
+async def test_a_body_of_the_wrong_shape_is_a_client_error() -> None:
+    async def handler(request: Request) -> Response:
+        return json_response(len(await request.validate(list[_Line])))
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    async with TestClient(Options(routes=routes)) as client:
+        for body in ({}, {"a": 1}):
+            (await client.post_json("/api/x", body)).assert_status(422)
+        (await client.request("POST", "/api/x", data={"a": "1"})).assert_status(422)
+
+
+async def test_a_sibling_under_a_missing_parent_counts_as_absent() -> None:
+    class _Meta(BaseModel):
+        kind: str
+
+    class _Entry(BaseModel):
+        meta: _Meta | None = None
+        note: str | None = None
+
+    class _Entries(BaseModel):
+        items: list[_Entry]
+
+    data = {"items": [{"meta": None}, {"meta": {"kind": "x"}}]}
+    rule = field("items.*.note", RequiredIf("items.*.meta.kind", "x"))
+    assert await _errors(_Entries, data, rule) == ["items.1.note"]
+    rule = field("items.*.note", RequiredWithout("items.*.meta.kind"))
+    assert await _errors(_Entries, data, rule) == ["items.0.note"]
+
+
+async def test_an_omitted_field_is_not_filled_from_another_item() -> None:
+    class _Ranked(BaseModel):
+        rank: int
+        code: str | None = None
+
+    class _Table(BaseModel):
+        items: list[_Ranked]
+
+        @field_validator("items")
+        @classmethod
+        def _sort(cls, value: list[_Ranked]) -> list[_Ranked]:
+            return sorted(value, key=lambda item: item.rank)
+
+    data = {"items": [{"rank": 5, "code": "A"}, {"rank": 1}]}
+    rule = field("items.*.code", RequiredIf("items.*.rank", 1))
+    assert await _errors(_Table, data, rule) == ["items.1.code"]
+
+
+async def test_confirmed_also_accepts_a_name_built_from_the_alias() -> None:
+    class _Reset(BaseModel):
+        new_password: str = Field(alias="newPassword")
+
+    rule = field("newPassword", Confirmed())
+    await validate(_Reset, {"newPassword": "a", "newPassword_confirmation": "a"}, rule)
+    await validate(_Reset, {"newPassword": "a", "new_password_confirmation": "a"}, rule)
+    assert await _errors(_Reset, {"newPassword": "a", "newPassword_confirmation": "b"}, rule)
+
+
+async def test_rules_on_a_list_body_see_the_siblings() -> None:
+    items = [{"note": "a", "note_confirmation": "a"}, {"note": "a", "note_confirmation": "b"}]
+    assert await _errors(list[_Line], items, field("*.note", Confirmed())) == ["1.note"]
+
+
+async def test_an_omitted_field_is_never_parsed() -> None:
+    class _Loose(BaseModel):
+        x: Annotated[str, BeforeValidator(str)] | MISSING = MISSING
+        y: str | None = None
+
+    assert await _errors(_Loose, {}, field("y", RequiredWithout("x"))) == ["y"]
+
+
+type _Same[T] = T
+type _Fixed[T] = int
+type _Swapped[A, B] = tuple[B, A]
+
+
+async def test_generic_aliases_keep_their_own_parameters() -> None:
+    class _Aliased(BaseModel):
+        same: _Same[int]
+        fixed: _Fixed[str]
+        swapped: _Swapped[int, str]
+
+    good = {"same": "1", "fixed": "2", "swapped": ["a", "3"]}
+    assert await _errors(_Aliased, {**good, "same": "x"}) == ["same"]
+    seen: list[Any] = []
+    rule = field("swapped.*", lambda value, ctx: seen.append(ctx.parsed(value)))
+    await validate(_Aliased, good, rule)
+    assert seen == ["a", 3]
+
+
+async def test_aliases_of_typed_dicts_and_dataclasses_are_followed() -> None:
+    class _Dict(TypedDict):
+        code: Annotated[str, Field(alias="c")]
+        pin: Annotated[SecretStr, Field(alias="pinCode")]
+
+    @dataclass
+    class _Data:
+        code: str = Field(alias="c")
+        pin: SecretStr = Field(alias="pinCode")  # noqa: RUF009 - a default Pydantic replaces
+
+    class _Generated(TypedDict):
+        code: str
+        pin: SecretStr
+
+    cast(Any, _Generated).__pydantic_config__ = ConfigDict(
+        alias_generator=lambda name: {"code": "c", "pin": "pinCode"}[name]
+    )
+    data = {"c": "evil", "code": "ok", "pinCode": "1234"}
+    for form in (_Dict, _Data, _Generated):
+        with pytest.raises(ValidationError) as caught:
+            await validate(form, data, field("code", In(["ok"])))
+        assert list(caught.value.errors) == ["c"]
+        assert caught.value.old_input == {"c": "evil", "code": "ok"}

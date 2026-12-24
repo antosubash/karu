@@ -185,9 +185,15 @@ class Confirmed:
         self._confirmation_field = confirmation_field
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        *parents, name = ctx.field_names
-        other = self._confirmation_field or (*parents, f"{name}_confirmation")
-        if ctx.other(other)[0] != value:
+        if self._confirmation_field:
+            confirmation, _ = ctx.other(self._confirmation_field)
+        else:
+            *parents, name = ctx.field_names
+            confirmation, _ = ctx.other((*parents, f"{name}_confirmation"))
+            if confirmation is None:  # the client may have named it after an alias
+                sent_as = ctx.field_path.rpartition(".")[2]
+                confirmation, _ = ctx.other((*parents, f"{sent_as}_confirmation"))
+        if confirmation != value:
             return f"The {ctx.field_path} confirmation does not match."
         return None
 

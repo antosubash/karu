@@ -8,17 +8,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 
 from karu import App, Options, Routes
 from karu._internal.json import SecretStr
 from karu._internal.scope import after_commit
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
-from karu.db import open_db
+from karu.db import TransactionConcurrencyError, open_db
 from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
 from karu.testing import RefreshDatabase, TestClient
-from karu.web import Request
+from karu.web import BadRequestError, Request
 from karu.web.response import json_response
 
 # ---------------------------------------------------------------------------
@@ -158,3 +159,54 @@ async def test_sqlite_memory_serves_concurrent_requests() -> None:
             assert (await client.get("/count")).json() == {"n": 8}
     finally:
         await app.close()
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def db_url(request: pytest.FixtureRequest) -> str:
+    if request.param == "sqlite":
+        return "sqlite+aiosqlite:///:memory:"
+    return request.getfixturevalue("pg_schema_url")
+
+
+async def test_requests_take_turns_on_the_tests_transaction(db_url: str) -> None:
+    async def up(schema: Schema) -> None:
+        await schema.create("turns", lambda t: (t.id(), t.string("name")))
+
+    committed: list[str] = []
+
+    def _routes(r: Any) -> None:
+        async def nested(req: Request) -> Any:
+            name = req.query_params["n"]
+            async with req.app.db.session() as session:
+                await session.execute(sa.text("INSERT INTO turns (name) VALUES (:n)"), {"n": name})
+                await asyncio.sleep(0.01)  # let the other requests in
+                after_commit(lambda: committed.append(name))
+                if name == "3":
+                    raise BadRequestError("undone")
+            return json_response({})
+
+        async def plain(req: Request) -> Any:
+            after_commit(lambda: committed.append("plain"))
+            await req.app.db.table("turns").insert({"name": "plain"})
+            return json_response({})
+
+        r.get("/nested", nested)
+        r.get("/plain", plain)
+
+    options = Options(
+        env=read_testing_env({"DB_URL": db_url}),
+        routes=Routes(web=_routes),
+        migrations=(Migration("001_turns", up=up),),
+    )
+    async with TestClient(options) as client, client.refresh_database():
+        paths = [path for n in range(5) for path in (f"/nested?n={n}", "/plain")]
+        async with asyncio.timeout(20):
+            results = await asyncio.gather(*(client.get(path) for path in paths))
+        assert sorted(r.status_code for r in results) == [200] * 9 + [400]
+        names = sorted(await client.app.db.table("turns").pluck("name"))
+        assert names == sorted(committed) == ["0", "1", "2", "4", *["plain"] * 5]
+
+        # A task of the one that has the turn can't wait for it.
+        async with client.app.db.transaction():
+            with pytest.raises(TransactionConcurrencyError):
+                await asyncio.create_task(client.app.db.table("turns").count())

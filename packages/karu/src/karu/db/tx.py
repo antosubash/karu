@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import inspect
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from typing import Any
@@ -50,12 +51,17 @@ def _current_task() -> asyncio.Task[Any] | None:
         return None
 
 
+#: The transactions of tests that this task, or one that started it, is using now.
+_turns: contextvars.ContextVar[tuple[TransactionScope, ...]] = contextvars.ContextVar(
+    "karu_test_tx_turns", default=()
+)
+
+
 class TransactionScope:
     """Tracks one active connection's transaction/savepoint stack, ownership, and hooks."""
 
     __slots__ = (
         "_after_commit_stack",
-        "_holder",
         "_in_use",
         "_in_use_by",
         "_lock",
@@ -86,7 +92,6 @@ class TransactionScope:
         self._in_use: bool = False
         self._in_use_by: asyncio.Task[Any] | None = None
         self._lock: asyncio.Lock | None = None
-        self._holder: asyncio.Task[Any] | None = None
         self._owner_task: asyncio.Task[Any] | None = None
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
@@ -126,30 +131,36 @@ class TransactionScope:
         interleaved units wait their turn on a lock. Outside it, concurrent use is app misuse
         and still raises ``TransactionConcurrencyError``.
         """
-        if self.undone_savepoints:
-            raise DBError(
-                "A failed statement undid this `session.begin_nested()` block. "
-                "Leave the block before you use the database again."
-            )
-        if not self.as_committed:
+        async with self.turn():
+            if self.undone_savepoints:
+                raise DBError(
+                    "A failed statement undid this `session.begin_nested()` block. "
+                    "Leave the block before you use the database again."
+                )
             with self.acquire_guard():
                 yield
+
+    def _has_turn(self) -> bool:
+        return any(tx is self for tx in _turns.get())
+
+    @contextlib.asynccontextmanager
+    async def turn(self) -> AsyncGenerator[None]:
+        """Under ``RefreshDatabase``, wait until no other request uses the test's transaction.
+
+        A task that was started by the one whose turn it is doesn't wait, because that one may be
+        waiting for it. It gets the same error as outside a test.
+        """
+        if not self.as_committed or self._has_turn():
+            yield
             return
-        self.check_owner()
-        holder = self._holder
-        if holder is not None and holder is _current_task():
-            raise TransactionConcurrencyError(
-                "Concurrent database operations on the same active transaction are not allowed."
-            )
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
-            self._holder = _current_task()
+            token = _turns.set((*_turns.get(), self))
             try:
-                with self.acquire_guard():
-                    yield
+                yield
             finally:
-                self._holder = None
+                _turns.reset(token)
 
     def push_level(self) -> None:
         self.check_owner()
@@ -180,6 +191,8 @@ class TransactionScope:
         (``as_committed`` and depth 1) the callback runs immediately, as it would in production
         with no open transaction; its result is returned so async callers can await it.
         """
+        if self.as_committed and not self._has_turn():
+            return fn()  # what other requests have open doesn't concern this one
         self.check_owner()
         if not self._after_commit_stack:
             raise RuntimeError("Cannot register after_commit callback on a closed transaction.")
@@ -233,6 +246,16 @@ async def open_savepoint(
     existing: TransactionScope,
 ) -> AsyncGenerator[TransactionScope]:
     """Open a task-owned nested SAVEPOINT on an active TransactionScope."""
+    flushed: list[AfterCommitFn] = []
+    async with existing.turn(), _savepoint(existing, flushed):
+        yield existing
+    await run_after_commit([*existing.observer_hooks("on_release"), *flushed])
+
+
+@contextlib.asynccontextmanager
+async def _savepoint(
+    existing: TransactionScope, flushed: list[AfterCommitFn]
+) -> AsyncGenerator[None]:
     existing.check_owner()
     prev_owner = existing._owner_task
     task = _current_task()
@@ -242,7 +265,7 @@ async def open_savepoint(
     existing.push_level()
     try:
         await existing.notify_savepoint()
-        yield existing
+        yield
     except BaseException as exc:
         try:
             with existing.acquire_guard():
@@ -254,14 +277,12 @@ async def open_savepoint(
         await existing.notify_rollback()
         existing.db._raise_mapped(exc)
     else:
-        flushed: list[AfterCommitFn] = []
         try:
             with existing.acquire_guard():
                 await savepoint.commit()
         finally:
-            flushed = existing.pop_commit()
+            flushed += existing.pop_commit()
             existing._owner_task = prev_owner
-        await run_after_commit([*existing.observer_hooks("on_release"), *flushed])
 
 
 @contextlib.asynccontextmanager

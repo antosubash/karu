@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Models with SQLAlchemy (`karu.orm`):** A base class for SQLAlchemy models, with mixins for timestamps, UUIDv7 and ULID keys and soft deletes, column types that store the same values as `karu.model`, hidden and encrypted columns that stay out of JSON, logs and queues, the events and hook methods that `karu.model` has, pages of a `select()`, and factories, search indexes, `ModelUsers` and `Unique` and `Exists` rules that take these models. These models will replace `karu.model`; the new [upgrading guide](packages/karu/src/karu/docs/upgrading.md) shows how to rewrite one.
 
 ### Changed
+- **Concurrent requests in tests:** Under `refresh_database()`, requests that open transactions or sessions at the same time now wait for each other instead of failing with `TransactionConcurrencyError`.
 
 - The database extras need `sqlalchemy>=2.1`.
 - Database errors no longer list the parameters of a statement, which can hold secrets.

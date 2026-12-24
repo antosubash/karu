@@ -49,14 +49,16 @@ def rows_of(model_cls: type[Any]) -> UserRows:
 
 def _typed_id(types: tuple[Any, ...], user_id: int | str) -> Any:
     """Convert an id to the key's type; None if it can't be one, such as another table's."""
+    if type(user_id) in types:
+        return user_id
     if str in types:
-        return user_id if type(user_id) in types else str(user_id)
-    for kind in (int, UUID):
-        if kind in types and isinstance(user_id, str):
-            try:
-                return kind(user_id)
-            except ValueError:
-                return None
+        return str(user_id)
+    if int in types or UUID in types:
+        kind = int if int in types else UUID
+        try:
+            return kind(user_id) if isinstance(user_id, str) else None
+        except ValueError:
+            return None
     return user_id
 
 

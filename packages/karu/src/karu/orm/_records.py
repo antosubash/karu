@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.orm import object_session, undefer
+from sqlalchemy.orm import object_session, selectin_polymorphic, undefer
 from sqlalchemy.orm.attributes import set_committed_value
 
 from karu.pagination.cursor import Cursor
@@ -71,9 +71,19 @@ async def read_in_batches(db: Any, model_cls: Any, size: int) -> AsyncIterator[l
 
 
 def _whole(model_cls: Any) -> sa.Select[Any]:
-    """Select a model with its deferred columns, which can't be loaded later."""
-    deferred = [attr.key for attr in model_cls.__mapper__.column_attrs if attr.deferred]
-    return sa.select(model_cls).options(*(undefer(getattr(model_cls, key)) for key in deferred))
+    """Select a model with its deferred columns and its subclasses', to use after the session."""
+    mapper = model_cls.__mapper__
+    kinds = [kind for kind in mapper.self_and_descendants if not kind.concrete or kind is mapper]
+    deferred = {
+        attr: getattr(kind.class_, attr.key)
+        for kind in kinds
+        for attr in kind.column_attrs
+        if attr.deferred
+    }
+    options = [undefer(column) for column in deferred.values()]
+    if len(kinds) > 1:
+        options.insert(0, selectin_polymorphic(model_cls, [kind.class_ for kind in kinds[1:]]))
+    return sa.select(model_cls).options(*options)
 
 
 def _compared(model_cls: Any, key: Any) -> tuple[Any, list[Any]]:

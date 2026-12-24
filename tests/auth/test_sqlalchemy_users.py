@@ -73,6 +73,17 @@ class Member(_Login, orm.SoftDeletes, orm.Timestamps, Base):
 class Editor(Member):
     __mapper_args__ = {"polymorphic_identity": "editor"}  # noqa: RUF012
 
+    level: Mapped[int | None] = mapped_column(default=None)
+    notes: Mapped[str | None] = mapped_column(default=None, deferred=True)
+
+
+class Owner(Member):
+    __tablename__ = "sa_owners"
+    __mapper_args__ = {"polymorphic_identity": "owner"}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(sa.ForeignKey("sa_members.id"), primary_key=True, init=False)
+    share: Mapped[int]
+
 
 class Guest(_Login, Base):
     __tablename__ = "sa_guests"
@@ -90,9 +101,16 @@ def _members(t: Blueprint) -> None:
     t.string("password")
     t.string("remember_token").nullable()
     t.string("name")
+    t.integer("level").nullable()
+    t.string("notes").nullable()
     t.timestamp_tz("email_verified_at").nullable()
     t.timestamps_tz()
     t.timestamp_tz("deleted_at").nullable()
+
+
+def _owners(t: Blueprint) -> None:
+    t.big_integer("id").primary()
+    t.integer("share")
 
 
 def _guests(t: Blueprint) -> None:
@@ -114,6 +132,7 @@ async def handle(db_url: str) -> AsyncIterator[DB]:
     db = open_db(DatabaseConfig(url=SecretStr(db_url)))
     try:
         await Schema(db).create("sa_members", _members)
+        await Schema(db).create("sa_owners", _owners)
         await Schema(db).create("sa_guests", _guests)
         yield db
     finally:
@@ -149,7 +168,8 @@ async def test_users_contract_with_uuid_keys(handle: DB) -> None:
     await contract_users_provider(
         users, existing_user=bob, existing_email="bob@x.test", missing_id=str(uuid4())
     )
-    assert await users.find_by_id("1") is None
+    for other in ("1", 1):  # a login of a user with another kind of key
+        assert await users.find_by_id(other) is None
 
 
 async def test_a_provider_refuses_users_of_other_classes(handle: DB) -> None:
@@ -160,6 +180,19 @@ async def test_a_provider_refuses_users_of_other_classes(handle: DB) -> None:
     for change in (editors.update_password(ada, "x"), editors.mark_email_as_verified(ada)):
         with pytest.raises(TypeError, match="stores Editor, not Member"):
             await change
+
+
+async def test_users_of_subclasses_have_all_their_columns(handle: DB) -> None:
+    await _add(handle, Member(email="ada@x.test", pw_hash="$1"))
+    editor = await _add(handle, Editor(email="ed@x.test", pw_hash="$1", level=3, notes="x"))
+    owner = await _add(handle, Owner(email="ow@x.test", pw_hash="$1", share=50))
+    users = _member_users(handle)
+    stored = await _stored(users, editor)
+    assert (stored.level, stored.notes) == (3, "x")
+    stored = await users.find_by_email("ow@x.test")
+    assert isinstance(stored, Owner) and stored.share == 50
+    assert await users.update_password(owner, "$2")
+    assert (await _stored(users, owner)).auth_password() == "$2"
 
 
 async def test_deleted_users_are_not_found(handle: DB) -> None:

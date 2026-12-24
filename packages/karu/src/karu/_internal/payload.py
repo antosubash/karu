@@ -111,6 +111,24 @@ def _refuse_hidden_columns(value: Any) -> None:
         )
 
 
+def _refuse_lost_columns(value: Any, dumped: Any) -> None:
+    """Refuse a custom dump of a model with hidden columns, unless it is just an id."""
+    if isinstance(value, BaseModel):
+        if isinstance(dumped, Mapping):
+            for name, item in value:
+                _refuse_lost_columns(item, dumped.get(name))
+    elif isinstance(value, Mapping):
+        if isinstance(dumped, Mapping):
+            for item, part in zip(value.values(), dumped.values(), strict=False):
+                _refuse_lost_columns(item, part)
+    elif isinstance(value, list | tuple | set | frozenset | deque):
+        if isinstance(dumped, list):
+            for item, part in zip(value, dumped, strict=False):
+                _refuse_lost_columns(item, part)
+    elif isinstance(dumped, Mapping):
+        _refuse_hidden_columns(value)
+
+
 def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
     """Return the fields of a Pydantic model in the form that its validation reads.
 
@@ -127,6 +145,7 @@ def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
     if custom.model_serializers and not excluded:
         _plain(model.model_dump(round_trip=True), excluded)  # to find secrets
         dumped: dict[str, Any] = model.model_dump(mode="json", by_alias=False, round_trip=True)
+        _refuse_lost_columns(model, dumped)
         return dumped
     decorated = {n for d in custom.field_serializers.values() for n in d.info.fields}
     state: dict[str, Any] = {}
@@ -135,6 +154,7 @@ def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
         typed = any(isinstance(item, _SERIALIZERS) for item in metadata)
         if typed or (name in decorated and not excluded):
             state[name] = _dump_field(model, name, value)
+            _refuse_lost_columns(value, state[name])
             continue
         plain = _plain(value, excluded, True)
         display = name in decorated or bool(custom.model_serializers)

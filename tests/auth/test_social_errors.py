@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 from joserfc import jwt
+from joserfc.errors import InvalidKeyIdError
 from joserfc.jwk import KeySet, OctKey, RSAKey
 
 from karu import Options, Routes
@@ -335,12 +336,15 @@ async def test_signing_keys_are_kept_until_the_provider_replaces_them() -> None:
     new = jwt.encode({"alg": "RS256", "kid": "key-2"}, {"sub": "2"}, NEW_KEY)
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(_handle)) as client:
         for _ in range(2):
-            await keys.decode(client, _signed("n"))
+            await keys.decode(client, _signed("n"), 0)
         assert len(fetches) == 1
         published.append(_published(SIGNING_KEY, NEW_KEY))
-        assert (await keys.decode(client, new)).claims == {"sub": "2"}
-        await keys.decode(client, new)
+        assert (await keys.decode(client, new, 0)).claims == {"sub": "2"}
+        await keys.decode(client, new, 0)
         assert len(fetches) == 2
+        published.append(_published(SIGNING_KEY))
+        with pytest.raises(InvalidKeyIdError):  # withdrawn, so refused within the hour
+            await keys.decode(client, new, 3600)
 
 
 async def test_id_token_from_a_provider_without_signing_keys() -> None:
@@ -408,9 +412,9 @@ async def test_a_new_key_without_an_id_is_fetched() -> None:
     transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json=published[-1]))
     keys = SigningKeys("https://idp.example.test/keys")
     async with httpx2.AsyncClient(transport=transport) as client:
-        await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "1"}, old))
+        await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "1"}, old), 0)
         published.append(_published(new))
-        token = await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "2"}, new))
+        token = await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "2"}, new), 0)
     assert token.claims == {"sub": "2"}
 
 

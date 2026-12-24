@@ -390,3 +390,18 @@ async def test_files_opened_by_click_are_open_while_the_command_runs(tmp_path: P
     source, content = seen
     assert content == "a,1"
     assert source.closed
+
+
+async def test_a_prompt_without_input_ends_the_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Asks:
+        name = "demo:ask"
+        description = "Ask for a name."
+        params = (click.Option(["--who"], prompt=True),)
+
+        async def handle(self, c: ConsoleContext) -> int:
+            raise AssertionError("unreachable")
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    runner, buf = _runner(_Asks())
+    assert await runner.arun(["demo:ask"], enter_app=False) == 1
+    assert "Cancelled" in buf.getvalue()

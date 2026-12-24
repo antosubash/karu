@@ -150,6 +150,9 @@ class Console:
             parsed = parse(command, raw_args[1:], echo=echo)
         except click.exceptions.Exit as exc:
             return exc.exit_code
+        except click.Abort:  # Ctrl+C, or no input, at the prompt of a click.Option(prompt=True)
+            errors.error("Cancelled: an option asked for input and got none.")
+            return 1
         except click.UsageError as exc:
             errors.error(exc.format_message())
             if exc.ctx is not None:

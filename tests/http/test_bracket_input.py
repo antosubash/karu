@@ -196,3 +196,44 @@ async def test_an_object_is_not_taken_as_one_item_of_a_list(client: TestClient) 
 
     assert response.status_code == 422
     assert list(response.json()["errors"]) == ["items"]
+
+
+async def test_a_very_long_number_is_an_ordinary_key(client: TestClient) -> None:
+    key = f"a[{'1' * 5000}]"
+
+    assert (await _post(client, "/orders", data={key: "x"})).status_code == 200
+    response = await _post(client, "/raw", files=[_file(f"doc[{'1' * 100}]", "a")])
+    assert response.json()["all"] == []
+
+
+async def test_files_do_not_count_as_keys_with_brackets(client: TestClient) -> None:
+    files = [_file("attachments[]", f"{n}.txt") for n in range(600)]
+    data = {f"tags[{n}]": "x" for n in range(600)}
+
+    response = await _post(client, "/orders", data=data, files=files)
+
+    assert response.status_code == 200
+
+
+async def test_an_empty_row_keeps_its_place(client: TestClient) -> None:
+    body = "".join(
+        f'--x\r\nContent-Disposition: form-data; name="{key}"; filename="{name}"\r\n'
+        f"Content-Type: text/plain\r\n\r\n\r\n"
+        for key, name in [("items[0][files][0]", ""), ("items[1][files][0]", "b.txt")]
+    )
+
+    response = await _post(
+        client,
+        "/orders",
+        content=f"{body}--x--\r\n".encode(),
+        headers={"content-type": "multipart/form-data; boundary=x"},
+    )
+
+    # The first row is there, and lacks its name like the second.
+    assert sorted(response.json()["errors"]) == ["items.0.name", "items.1.name"]
+
+
+async def test_file_takes_the_last_of_a_repeated_key(client: TestClient) -> None:
+    response = await _post(client, "/raw", files=[_file("doc", "old"), _file("doc", "new")])
+
+    assert response.json()["one"] == "new"

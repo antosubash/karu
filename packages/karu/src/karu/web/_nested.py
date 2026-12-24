@@ -11,7 +11,7 @@ from typing import Any
 
 from karu._internal.errors import BadRequestError
 
-__all__ = ["MAX_DEPTH", "MAX_KEYS", "dotted_paths", "nest_pairs", "split_key"]
+__all__ = ["MAX_DEPTH", "MAX_KEYS", "as_index", "dotted_paths", "nest_pairs", "split_key"]
 
 MAX_DEPTH = 10
 """How many names a key may have, such as three in ``items[0][name]``."""
@@ -19,7 +19,8 @@ MAX_KEYS = 1000
 """How many keys with brackets one query string or form may have."""
 
 _KEY_RE = re.compile(r"([^\[\]]+)((?:\[[^\[\]]*\])+)")
-_INDEX_RE = re.compile(r"0|[1-9][0-9]*")
+# Longer numbers are ordinary keys: int() refuses very long ones, and no list is that long.
+_INDEX_RE = re.compile(r"0|[1-9][0-9]{0,8}")
 
 
 class _Leaf:
@@ -41,6 +42,11 @@ def split_key(key: str) -> list[str]:
     if "[" not in key or (match := _KEY_RE.fullmatch(key)) is None:
         return [key]
     return [match[1], *match[2][1:-1].split("][")]
+
+
+def as_index(name: str) -> int | None:
+    """Return the number that a name stands for in a list, if it is one."""
+    return int(name) if _INDEX_RE.fullmatch(name) else None
 
 
 def dotted_paths(keys: Iterable[str]) -> list[str]:
@@ -96,15 +102,20 @@ def _finish(node: _Branch | _Leaf, skip: Callable[[Any], bool] | None) -> tuple[
         return True, values[0] if len(values) == 1 and not node.is_list else values
 
     # Numbered from 0 without a gap is a list. Other numbers are the keys of a mapping.
-    is_list = all(_INDEX_RE.fullmatch(name) for name in node) and set(map(int, node)) == set(
-        range(len(node))
-    )
+    indexes = {as_index(name) for name in node}
+    is_list = indexes == set(range(len(node)))
     names = sorted(node, key=int) if is_list else list(node)
     children = [(name, _finish(node[name], skip)) for name in names]
-    kept = [(name, value) for name, (present, value) in children if present]
-    if not kept:
+    if not any(present for _, (present, _) in children):
         return False, None
-    return True, [value for _, value in kept] if is_list else dict(kept)
+    if not is_list:
+        return True, {name: value for name, (present, value) in children if present}
+    # A row with nothing left stays, so that the rows after it don't move up.
+    return True, [
+        value if present else {}
+        for name, (present, value) in children
+        if present or isinstance(node[name], dict)
+    ]
 
 
 def nest_pairs(
@@ -113,13 +124,16 @@ def nest_pairs(
     skip: Callable[[Any], bool] | None = None,
     max_depth: int = MAX_DEPTH,
     max_keys: int = MAX_KEYS,
+    uncounted: type | None = None,
 ) -> dict[str, Any]:
     """Collapse ``(key, value)`` pairs into one dict, following the brackets in the keys.
 
     A repeated key, or one that ends in ``[]``, gives a list. ``skip`` leaves a value out
-    without moving the items after it. Keys that contradict each other are a 400.
+    without moving the rows after it. Keys that contradict each other are a 400. ``max_keys``
+    leaves out values of the ``uncounted`` type, which have a limit of their own.
     """
-    if sum("[" in key for key, _ in pairs) > max_keys:
+    counted = (key for key, value in pairs if uncounted is None or not isinstance(value, uncounted))
+    if sum("[" in key for key in counted) > max_keys:
         raise _refuse("The input has more than {max} keys with brackets.", max=max_keys)
     tree: _Branch = {}
     for key, value in pairs:

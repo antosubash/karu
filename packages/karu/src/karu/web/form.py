@@ -13,7 +13,7 @@ from starlette.formparsers import FormParser, MultiPartException, MultiPartParse
 from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLargeError
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.json import decode_json
-from karu.web._nested import dotted_paths, nest_pairs, split_key
+from karu.web._nested import as_index, dotted_paths, nest_pairs, split_key
 from karu.web.body import BoundedReceive, Limits
 from karu.web.input import InputTransform, apply_transforms, is_json_media_type
 
@@ -148,6 +148,7 @@ def multidict_to_dict(
         skip=is_blank_file,
         max_depth=limits.max_depth,
         max_keys=limits.max_fields,
+        uncounted=UploadFile,  # the parser holds files to max_files
     )
 
 
@@ -161,8 +162,10 @@ def form_uploads(form: FormData, name: str) -> list[UploadFile]:
             found.append((0, value))
             continue
         base, *rest = split_key(key)
-        if base == name and len(rest) == 1 and (rest[0] == "" or rest[0].isdecimal()):
-            found.append((int(rest[0] or 0), value))
+        if base == name and len(rest) == 1:
+            index = 0 if rest[0] == "" else as_index(rest[0])
+            if index is not None:
+                found.append((index, value))
     return [value for _, value in sorted(found, key=lambda entry: entry[0])]
 
 

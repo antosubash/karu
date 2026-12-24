@@ -20,7 +20,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - `starter/` — Incremental full-stack starter application (living integration fixture from Phase 1 onward).
 - `tests/` — Framework unit, contract, isolation, integration, and benchmark tests.
 - `docs/principles.md` — Principles carried over from the reference framework, app structure, and deliberate differences.
-- `docs/implementation-plan.md` — Master architecture, security invariants, subsystem mapping, and tiered roadmap.
+- `docs/implementation-plan.md` — Scope, remaining work, architecture, security invariants, and subsystem mapping. Check the scope before adding a feature; integrations with outside services are out.
 
 ## Commands
 

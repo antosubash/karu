@@ -1,4 +1,4 @@
-"""Tests for v0.2.0 config/boot wiring, SQS queue boot, factory callables, and RequireFeature."""
+"""Tests for v0.2.0 config/boot wiring, factory callables, and RequireFeature."""
 
 from __future__ import annotations
 
@@ -16,8 +16,6 @@ from karu.auth.via import via
 from karu.config import (
     FeaturesConfig,
     SearchConfig,
-    SlackConfig,
-    SMSConfig,
     WorkflowConfig,
     from_env,
 )
@@ -29,21 +27,12 @@ from karu.feature import (
     features_migration,
 )
 from karu.middleware import RequireFeature as MiddlewareRequireFeature
-from karu.queue.sqs import SQSDriver
 from karu.search.engines import (
     DatabaseSearchEngine,
     MemorySearchEngine,
     NullSearchEngine,
     PgVectorSearchEngine,
 )
-from karu.search.http_engines import MeilisearchEngine, TurbopufferEngine, TypesenseEngine
-from karu.slack.drivers import (
-    ApiSlackDriver,
-    LogSlackDriver,
-    MemorySlackDriver,
-    WebhookSlackDriver,
-)
-from karu.sms.drivers import LogSmsDriver, MemorySmsDriver, TwilioSmsDriver, VonageSmsDriver
 from karu.testing import TestClient
 from karu.web import Request, Response
 from karu.web import json as json_response
@@ -59,75 +48,23 @@ class _SampleEvent:
     pass
 
 
-# --- 1. QUEUE_DRIVER=sqs ---
-
-
-async def test_queue_driver_sqs_env_and_boot_wiring() -> None:
-    env = read_testing_env(
-        {
-            "QUEUE_DRIVER": "sqs",
-            "SQS_QUEUE_URL": "https://sqs.eu-central-1.amazonaws.com/123456789012/jobs",
-            "AWS_REGION": "eu-central-1",
-            "AWS_ACCESS_KEY_ID": "AKIA_TEST",
-            "AWS_SECRET_ACCESS_KEY": "secret-test",
-            "AWS_SESSION_TOKEN": "tok-test",
-            "SQS_WAIT_TIME_SECONDS": "10",
-            "SQS_VISIBILITY_TIMEOUT": "45",
-        }
-    )
-    app = App(
-        Options(
-            env=env,
-            register=lambda r: r.listen(
-                _SampleEvent, lambda _e: None, queued=True, connection="sqs"
-            ),
-        )
-    )
-    try:
-        drv = app.queue.use("sqs")
-        assert isinstance(drv, SQSDriver)
-        assert drv.region == "eu-central-1"
-        assert drv.access_key_id == "AKIA_TEST"
-        assert drv.queue_url == "https://sqs.eu-central-1.amazonaws.com/123456789012/jobs"
-        assert drv.wait_time_seconds == 10
-        assert drv.visibility_timeout == 45
-    finally:
-        await app.close()
+# --- 1. Removed drivers ---
 
 
 @pytest.mark.parametrize(
-    ("overrides", "match"),
+    ("key", "driver"),
     [
-        (
-            {
-                "QUEUE_DRIVER": "sqs",
-                "SQS_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/123/q",
-            },
-            "SQS_ACCESS_KEY_ID",
-        ),
-        (
-            {
-                "QUEUE_DRIVER": "sqs",
-                "AWS_ACCESS_KEY_ID": "AKIA_TEST",
-                "AWS_SECRET_ACCESS_KEY": "secret",
-            },
-            "queue_url",
-        ),
-        (
-            {
-                "QUEUE_DRIVER": "sqs",
-                "SQS_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/123/q",
-                "AWS_ACCESS_KEY_ID": "AKIA_TEST",
-                "AWS_SECRET_ACCESS_KEY": "secret",
-                "SQS_WAIT_TIME_SECONDS": "99",
-            },
-            "wait_time_seconds",
-        ),
+        ("QUEUE_DRIVER", "sqs"),
+        ("MAIL_MAILER", "resend"),
+        ("MAIL_MAILER", "ses"),
+        ("SEARCH_DRIVER", "meilisearch"),
+        ("SEARCH_DRIVER", "typesense"),
+        ("SEARCH_DRIVER", "turbopuffer"),
     ],
 )
-def test_queue_driver_sqs_boot_validation_errors(overrides: dict[str, str], match: str) -> None:
-    with pytest.raises(StartupError, match=match):
-        App(Options(env=read_testing_env(overrides)))
+def test_removed_outside_service_drivers_fail_at_boot(key: str, driver: str) -> None:
+    with pytest.raises(StartupError, match=f"Unsupported {key}: '{driver}'"):
+        App(Options(env=read_testing_env({key: driver})))
 
 
 # --- 2. Factory callables, Database*Store(app), and v0.2.0 Config wiring ---
@@ -174,7 +111,7 @@ async def test_options_factory_callables_and_database_stores_with_app(tmp_path: 
         await app.close()
 
 
-async def test_env_config_wiring_for_features_workflow_sms_slack_search(tmp_path: Path) -> None:
+async def test_env_config_wiring_for_features_workflow_and_search(tmp_path: Path) -> None:
     db_path = tmp_path / "v020_env.db"
     env = read_testing_env(
         {
@@ -182,11 +119,6 @@ async def test_env_config_wiring_for_features_workflow_sms_slack_search(tmp_path
             "FEATURE_STORE": "database",
             "WORKFLOW_STORE": "database",
             "WORKFLOW_QUEUE": "workflows",
-            "SMS_DRIVER": "memory",
-            "SMS_FROM": "+15551234567",
-            "SLACK_DRIVER": "memory",
-            "SLACK_DEFAULT_CHANNEL": "#alerts",
-            "SLACK_SIGNING_SECRET": "slack-sec",
             "SEARCH_DRIVER": "memory",
             "SEARCH_QUEUE": "indexing",
             "TRACING_SAMPLE_RATIO": "0.25",
@@ -195,13 +127,10 @@ async def test_env_config_wiring_for_features_workflow_sms_slack_search(tmp_path
     )
     cfg = from_env(env)
     assert isinstance(cfg.features, FeaturesConfig)
-    assert isinstance(cfg.sms, SMSConfig)
-    assert isinstance(cfg.slack, SlackConfig)
     assert isinstance(cfg.search, SearchConfig)
     assert isinstance(cfg.workflow, WorkflowConfig)
     assert cfg.tracing.sample_ratio == 0.25
     assert cfg.tracing.headers == {"Authorization": "Bearer tok", "X-Env": "prod"}
-    assert cfg.slack.signing_secret.get_secret_value() == "slack-sec"
     assert cfg.search.queue == "indexing"
     assert cfg.workflow.queue == "workflows"
 
@@ -214,93 +143,23 @@ async def test_env_config_wiring_for_features_workflow_sms_slack_search(tmp_path
     try:
         assert isinstance(app.features.store, DatabaseFeatureStore)
         assert isinstance(app.workflows.store, DatabaseWorkflowStore)
-        assert isinstance(app.sms.driver, MemorySmsDriver)
-        assert app.sms.default_from == "+15551234567"
-        assert isinstance(app.slack.driver, MemorySlackDriver)
-        assert app.slack.default_channel == "#alerts"
         assert isinstance(app.search.engine, MemorySearchEngine)
     finally:
         await app.close()
 
 
-async def test_env_wiring_for_all_sms_slack_search_drivers() -> None:
-    cases: list[tuple[dict[str, str], Any]] = [
-        (
-            {
-                "SMS_DRIVER": "twilio",
-                "SMS_FROM": "+15550001111",
-                "TWILIO_ACCOUNT_SID": "AC123456",
-                "TWILIO_AUTH_TOKEN": "tok",
-                "SLACK_DRIVER": "webhook",
-                "SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T00/B00/XXX",
-                "SEARCH_DRIVER": "meilisearch",
-                "MEILISEARCH_HOST": "https://search.example.com",
-                "MEILISEARCH_KEY": "mkey",
-            },
-            (TwilioSmsDriver, WebhookSlackDriver, MeilisearchEngine),
-        ),
-        (
-            {
-                "SMS_DRIVER": "vonage",
-                "SMS_FROM": "Karu",
-                "VONAGE_API_KEY": "vkey",
-                "VONAGE_API_SECRET": "vsec",
-                "SLACK_DRIVER": "api",
-                "SLACK_BOT_TOKEN": "xoxb-token",
-                "SLACK_DEFAULT_CHANNEL": "#ops",
-                "SEARCH_DRIVER": "typesense",
-                "TYPESENSE_HOST": "https://ts.example.com",
-                "TYPESENSE_KEY": "tkey",
-            },
-            (VonageSmsDriver, ApiSlackDriver, TypesenseEngine),
-        ),
-        (
-            {
-                "SMS_DRIVER": "log",
-                "SLACK_DRIVER": "log",
-                "SEARCH_DRIVER": "turbopuffer",
-                "TURBOPUFFER_API_KEY": "tp-key",
-                "TURBOPUFFER_REGION": "aws-us-east-1",
-            },
-            (LogSmsDriver, LogSlackDriver, TurbopufferEngine),
-        ),
-        (
-            {"SEARCH_DRIVER": "database"},
-            (LogSmsDriver, LogSlackDriver, DatabaseSearchEngine),
-        ),
-        (
-            {"SEARCH_DRIVER": "pgvector"},
-            (LogSmsDriver, LogSlackDriver, PgVectorSearchEngine),
-        ),
-        (
-            {"SEARCH_DRIVER": "null"},
-            (LogSmsDriver, LogSlackDriver, NullSearchEngine),
-        ),
-    ]
-    for env_overrides, (sms_cls, slack_cls, search_cls) in cases:
-        app = App(Options(env=read_testing_env(env_overrides)))
+async def test_env_wiring_for_all_search_drivers() -> None:
+    cases: tuple[tuple[str, type[Any]], ...] = (
+        ("database", DatabaseSearchEngine),
+        ("pgvector", PgVectorSearchEngine),
+        ("null", NullSearchEngine),
+    )
+    for driver, engine_cls in cases:
+        app = App(Options(env=read_testing_env({"SEARCH_DRIVER": driver})))
         try:
-            assert isinstance(app.sms.driver, sms_cls)
-            assert isinstance(app.slack.driver, slack_cls)
-            assert isinstance(app.search.engine, search_cls)
+            assert isinstance(app.search.engine, engine_cls)
         finally:
             await app.close()
-
-
-async def test_registrar_sms_and_slack_driver() -> None:
-    sms_drv = MemorySmsDriver()
-    slack_drv = MemorySlackDriver()
-    app = App(
-        Options(
-            env=read_testing_env({"SMS_DRIVER": "invalid", "SLACK_DRIVER": "invalid"}),
-            register=lambda r: (r.sms_driver(sms_drv), r.slack_driver(slack_drv)),
-        )
-    )
-    try:
-        assert app.sms.driver is sms_drv
-        assert app.slack.driver is slack_drv
-    finally:
-        await app.close()
 
 
 @pytest.mark.parametrize(
@@ -308,16 +167,7 @@ async def test_registrar_sms_and_slack_driver() -> None:
     [
         ({"FEATURE_STORE": "bogus"}, "FEATURE_STORE"),
         ({"WORKFLOW_STORE": "bogus"}, "WORKFLOW_STORE"),
-        ({"SMS_DRIVER": "bogus"}, "SMS_DRIVER"),
-        ({"SMS_DRIVER": "twilio"}, "TWILIO_ACCOUNT_SID"),
-        ({"SMS_DRIVER": "vonage"}, "VONAGE_API_KEY"),
-        ({"SLACK_DRIVER": "bogus"}, "SLACK_DRIVER"),
-        ({"SLACK_DRIVER": "webhook"}, "SLACK_WEBHOOK_URL"),
-        ({"SLACK_DRIVER": "api"}, "SLACK_BOT_TOKEN"),
         ({"SEARCH_DRIVER": "bogus"}, "SEARCH_DRIVER"),
-        ({"SEARCH_DRIVER": "meilisearch"}, "MEILISEARCH_HOST"),
-        ({"SEARCH_DRIVER": "typesense"}, "TYPESENSE_HOST"),
-        ({"SEARCH_DRIVER": "turbopuffer"}, "TURBOPUFFER_API_KEY"),
         ({"TRACING_HEADERS": "malformed-header"}, "TRACING_HEADERS"),
     ],
 )
@@ -456,47 +306,6 @@ def test_packaging_hygiene_markupsafe_and_cli_all() -> None:
 
 
 # --- 7. Review regression tests ---
-
-
-def test_sqs_blank_env_vars_fallback_to_aws_vars() -> None:
-    env = read_testing_env(
-        {
-            "QUEUE_DRIVER": "sqs",
-            "SQS_QUEUE_URL": "https://sqs.eu-west-1.amazonaws.com/123456789012/jobs",
-            "SQS_ACCESS_KEY_ID": "",
-            "SQS_REGION": "   ",
-            "SQS_ENDPOINT": "",
-            "AWS_ACCESS_KEY_ID": "AKIA_FALLBACK",
-            "AWS_SECRET_ACCESS_KEY": "secret-fallback",
-            "AWS_REGION": "eu-west-1",
-            "AWS_SQS_ENDPOINT": "https://sqs-proxy.example.com",
-        }
-    )
-    cfg = from_env(env)
-    assert cfg.queue.sqs_access_key_id == "AKIA_FALLBACK"
-    assert cfg.queue.sqs_region == "eu-west-1"
-    assert cfg.queue.sqs_endpoint == "https://sqs-proxy.example.com"
-
-
-def test_sqs_unique_job_with_memory_cache_fails_at_boot() -> None:
-    class _UniqueJob:
-        __karu_job_name__ = "test.sqs_unique"
-        unique = True
-
-        async def handle(self) -> None:
-            return None
-
-    env = read_testing_env(
-        {
-            "QUEUE_DRIVER": "sqs",
-            "CACHE_DRIVER": "memory",
-            "SQS_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/123456789012/jobs",
-            "SQS_ACCESS_KEY_ID": "AKIA_TEST",
-            "SQS_SECRET_ACCESS_KEY": "secret-test",
-        }
-    )
-    with pytest.raises(StartupError, match="Unique job"):
-        App(Options(env=env, jobs=(_UniqueJob,)))
 
 
 def test_tracing_headers_malformed_redacts_secret_values() -> None:

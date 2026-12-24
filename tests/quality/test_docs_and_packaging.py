@@ -110,9 +110,9 @@ def test_base_import_does_not_pull_optional_extras() -> None:
 
     script = (
         "import sys, karu, karu.app, karu.auth, karu.auth.via, karu.console.builtin, "
-        "karu.feature, karu.inertia.live, karu.mail.ses, karu.metrics, karu.middleware, "
-        "karu.notification, karu.openapi, karu.pagination, karu.queue.sqs, karu.reverb, "
-        "karu.search, karu.session, karu.session.middleware, karu.slack, karu.sms, "
+        "karu.feature, karu.inertia.live, karu.metrics, karu.middleware, "
+        "karu.notification, karu.openapi, karu.pagination, karu.reverb, "
+        "karu.search, karu.session, karu.session.middleware, "
         "karu.tracing, karu.web, karu.workflow; "
         "from karu.cli import main; "
         f"loaded = sorted(m for m in {_OPTIONAL_EXTRA_ROOTS!r} if m in sys.modules); "
@@ -167,8 +167,6 @@ from karu.openapi import OpenAPIConfig, generate_openapi
 from karu.options import Options, Routes
 from karu.search import MemorySearchEngine, SearchQuery
 from karu.session import EncryptCookies, MemorySessionStore, StartSession, ValidateCSRFToken
-from karu.slack import MemorySlackDriver, SlackMessage
-from karu.sms import MemorySmsDriver, SmsMessage
 from karu.testing import TestClient
 from karu.tracing import RecordingTracer, start as start_span
 from karu.web import Request, json as json_response
@@ -190,8 +188,6 @@ async def main() -> None:
         )
 
     feature_store = MemoryFeatureStore()
-    sms_driver = MemorySmsDriver()
-    slack_driver = MemorySlackDriver()
     search_engine = MemorySearchEngine()
     workflow_store = MemoryWorkflowStore()
     tracer = RecordingTracer()
@@ -205,8 +201,6 @@ async def main() -> None:
             middleware=setup_mw,
             features={{"beta": True}},
             feature_store=feature_store,
-            sms_driver=sms_driver,
-            slack_driver=slack_driver,
             search_engine=search_engine,
             workflow_store=workflow_store,
             tracer=tracer,
@@ -219,10 +213,6 @@ async def main() -> None:
     assert await fm.active("beta") is True
     assert RequireFeature("beta") is not None
 
-    await sms_driver.send(SmsMessage(to="+15550001", body="hi"))
-    assert len(sms_driver.messages) == 1
-    await slack_driver.send(SlackMessage(text="hello", channel="#ops"))
-    assert len(slack_driver.messages) == 1
 
     await search_engine.upsert("docs", [{{"id": "1", "title": "Karu"}}])
     found = await search_engine.search(SearchQuery(index="docs", query="karu"))

@@ -17,7 +17,6 @@ from karu.migrate import Migration
 from karu.queue import MemoryDriver, Worker
 from karu.schema import Schema
 from karu.search import MemorySearchEngine, without_syncing_to_search
-from karu.search.http_engines import _format_meili_filter, _format_typesense_filter
 from karu.search.types import flatten_searchable_text
 from karu.tracing import RecordingTracer
 from karu.workflow import Workflow, WorkflowContext
@@ -266,7 +265,7 @@ async def test_search_model_auto_sync_queued(tmp_path: Path) -> None:
         await app.close()
 
 
-def test_search_decimal_flattening_and_http_filters() -> None:
+def test_search_decimal_flattening() -> None:
     text = flatten_searchable_text(
         {
             "title": "Coffee Beans",
@@ -276,19 +275,6 @@ def test_search_decimal_flattening_and_http_filters() -> None:
     )
     assert "19.99" in text
     assert "2.50" in text
-
-    assert _format_meili_filter({"price": Decimal("19.99"), "sku": "ABC"}) == [
-        "price = 19.99",
-        'sku = "ABC"',
-    ]
-    assert _format_typesense_filter({"price": Decimal("19.99"), "sku": "ABC"}) == (
-        "price:=19.99 && sku:=`ABC`"
-    )
-
-    with pytest.raises(ValueError, match="finite"):
-        _format_meili_filter({"price": Decimal("NaN")})
-    with pytest.raises(ValueError, match="finite"):
-        _format_typesense_filter({"price": Decimal("Infinity")})
 
 
 @dataclass

@@ -1,8 +1,8 @@
 # Karu Principles
 
-Karu is a learning experiment: how far can the design of the framework that inspired it be carried into Python, and how good can the result be? That framework, linked in the [README](../README.md) and called "the reference" here, is the model for what Karu does, how it is organized, and how it should feel to use. This document records the principles Karu takes from it, how each one reads in Python, and where Karu deliberately differs.
+Karu is a learning experiment: how far can the design of the framework that inspired it be carried into Python, and how good can the result be? That framework, linked in the [README](../README.md) and called "the reference" here, is the model for how Karu is organized and how it should feel to use. Karu carries over the design, not every feature: the [scope](implementation-plan.md#scope) says what is in and what is out. This document records the principles Karu takes from it, how each one reads in Python, and where Karu deliberately differs.
 
-Use it to settle design questions. `AGENTS.md` holds the binding engineering rules, and [`implementation-plan.md`](implementation-plan.md) holds the original subsystem mapping.
+Use it to settle design questions. `AGENTS.md` holds the binding engineering rules, and [`implementation-plan.md`](implementation-plan.md) holds the scope, the remaining work, and the original subsystem mapping.
 
 Reference baseline: `v0.5.0` (2026-12-22). The implementation plan was written against `v0.4.0`.
 
@@ -71,6 +71,7 @@ One known exception: the `auth` handler in `starter/` uses `register`, `login`, 
 | Context | `ctx` is the first argument | A `ContextVar` scope for each unit of work | Idiomatic in async Python, with the same isolation |
 | Errors | Returned values | Typed exceptions | Idiomatic Python |
 | Databases | PostgreSQL, MySQL, MariaDB, SQLite | PostgreSQL and SQLite | Smaller scope for an experiment |
+| Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](implementation-plan.md#scope) |
 | Lost connections | Retries reads and writes once | Retries safe reads, and writes only when marked idempotent | A retried write can be applied twice |
 | File size | Split by responsibility, not line count | Split by responsibility, with a tested limit of about 600 lines | Keeps modules reviewable |
 

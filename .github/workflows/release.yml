@@ -193,9 +193,9 @@ jobs:
           /tmp/karu-release-smoke/bin/karu --version
           /tmp/karu-release-smoke/bin/python -c '
           import importlib.metadata, karu
-          import karu.feature, karu.inertia.live, karu.mail.ses, karu.metrics
-          import karu.notification, karu.openapi, karu.queue.sqs, karu.reverb
-          import karu.search, karu.slack, karu.sms, karu.tracing, karu.workflow
+          import karu.feature, karu.inertia.live, karu.metrics
+          import karu.notification, karu.openapi, karu.reverb
+          import karu.search, karu.tracing, karu.workflow
           from karu.docs import list_docs
           assert importlib.metadata.version("karu") == karu.__version__
           assert len(list_docs()) == 10

@@ -14,7 +14,7 @@ from karu._internal.scope import require_app
 from karu.event.dispatcher import queued_listener_name as _queued_listener_name
 from karu.queue.contracts import UnknownJobError
 
-BUILTIN_QUEUE_CONNECTIONS = frozenset({"sync", "database", "redis", "sqs", "discard", "memory"})
+BUILTIN_QUEUE_CONNECTIONS = frozenset({"sync", "database", "redis", "discard", "memory"})
 
 __all__ = [
     "BUILTIN_QUEUE_CONNECTIONS",

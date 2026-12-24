@@ -8,22 +8,17 @@ from typing import Any
 
 import pytest
 
-from karu import App, MetricsConfig, OpenAPIConfig, Options, Routes, StartupError
+from karu import App, MetricsConfig, OpenAPIConfig, Options, StartupError
 from karu._internal.json import SecretStr
 from karu.config import MetricsEnvConfig, OpenAPIEnvConfig, from_env
 from karu.config.env import read_testing_env
-from karu.mail.ses import SESTransport
 from karu.queue.drivers_local import MemoryDriver
-from karu.queue.sqs import SQSDriver
 from karu.search import (
     DatabaseSearchEngine,
-    MeilisearchEngine,
     MemorySearchEngine,
     NullSearchEngine,
     PgVectorSearchEngine,
     SearchQuery,
-    TurbopufferEngine,
-    TypesenseEngine,
     search_documents_migration,
 )
 from karu.search.engines import (
@@ -39,7 +34,6 @@ from karu.search.engines import (
     PgVectorSearchEngine as FacadePgVectorSearchEngine,
 )
 from karu.search.engines_db import DatabaseSearchEngine as SplitDatabaseSearchEngine
-from karu.search.engines_meilisearch import MeilisearchEngine as SplitMeilisearchEngine
 from karu.search.engines_memory import (
     MemorySearchEngine as SplitMemorySearchEngine,
 )
@@ -47,21 +41,7 @@ from karu.search.engines_memory import (
     NullSearchEngine as SplitNullSearchEngine,
 )
 from karu.search.engines_pgvector import PgVectorSearchEngine as SplitPgVectorSearchEngine
-from karu.search.engines_turbopuffer import TurbopufferEngine as SplitTurbopufferEngine
-from karu.search.engines_typesense import TypesenseEngine as SplitTypesenseEngine
-from karu.search.http_engines import (
-    MeilisearchEngine as FacadeMeilisearchEngine,
-)
-from karu.search.http_engines import (
-    TurbopufferEngine as FacadeTurbopufferEngine,
-)
-from karu.search.http_engines import (
-    TypesenseEngine as FacadeTypesenseEngine,
-)
-from karu.slack import VerifySlackSignature, sign_slack_request
-from karu.testing import HttpFake, TestClient
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.testing import TestClient
 from karu.workflow import DatabaseWorkflowStore, Workflow, WorkflowContext, workflows_migration
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -89,204 +69,6 @@ def test_use_live_props_default_ws_and_template_parity() -> None:
     text = starter_bytes.decode("utf-8")
     assert 'url = "/ws"' in text
     assert 'url = "/app"' not in text
-
-
-# --- 2. VerifySlackSignature config fallback ---
-
-
-async def test_verify_slack_signature_config_fallback() -> None:
-    async def ok_handler(r: Request) -> Response:
-        del r
-        return json_response({"ok": True})
-
-    def web(router: Any) -> None:
-        router.middleware(VerifySlackSignature()).group(
-            lambda rt: rt.post("/slack/events", ok_handler)
-        )
-        router.middleware(VerifySlackSignature("explicit-secret")).group(
-            lambda rt: rt.post("/slack/explicit", ok_handler)
-        )
-
-    # Configured SLACK_SIGNING_SECRET -> VerifySlackSignature() resolves from app.config
-    app = App(
-        Options(
-            env=read_testing_env({"SLACK_SIGNING_SECRET": "env-slack-secret"}),
-            routes=Routes(web=web),
-        )
-    )
-    try:
-        async with TestClient(app) as client:
-            ts = str(int(app.clock.now().timestamp()))
-            body = b'{"type":"url_verification"}'
-            sig = sign_slack_request("env-slack-secret", ts, body)
-            ok = await client.post(
-                "/slack/events",
-                content=body,
-                headers={"X-Slack-Signature": sig, "X-Slack-Request-Timestamp": ts},
-            )
-            assert ok.status_code == 200
-
-            bad = await client.post(
-                "/slack/events",
-                content=body,
-                headers={"X-Slack-Signature": "v0=deadbeef", "X-Slack-Request-Timestamp": ts},
-            )
-            assert bad.status_code == 401
-            assert bad.headers.get("x-karu-reason") == "slack-signature-mismatch"
-
-            # Explicit secret overrides env secret
-            explicit_sig = sign_slack_request("explicit-secret", ts, body)
-            res_exp = await client.post(
-                "/slack/explicit",
-                content=body,
-                headers={"X-Slack-Signature": explicit_sig, "X-Slack-Request-Timestamp": ts},
-            )
-            assert res_exp.status_code == 200
-    finally:
-        await app.close()
-
-    # Missing SLACK_SIGNING_SECRET -> fails closed with 401 slack-signature-missing-secret
-    app_no_secret = App(Options(env=read_testing_env(), routes=Routes(web=web)))
-    try:
-        async with TestClient(app_no_secret) as client:
-            res = await client.post("/slack/events", content=b"{}")
-            assert res.status_code == 401
-            assert res.headers.get("x-karu-reason") == "slack-signature-missing-secret"
-    finally:
-        await app_no_secret.close()
-
-
-# --- 3. TurbopufferEngine filter validation & pagination ---
-
-
-async def test_turbopuffer_filter_validation_and_pagination() -> None:
-    from karu._internal.json import decode_json
-
-    engine = TurbopufferEngine(api_key="tp-test-key", region="gcp-us-central1")
-    with HttpFake() as fake:
-        fake.fake(
-            "https://gcp-us-central1.turbopuffer.com/v2/namespaces/docs/query",
-            HttpFake.response(
-                {
-                    "rows": [
-                        {"id": "1", "title": "First", "$dist": 0.1},
-                        {"id": "2", "title": "Second", "$dist": 0.2},
-                        {"id": "3", "title": "Third", "$dist": 0.3},
-                        {"id": "4", "title": "Fourth", "$dist": 0.4},
-                    ]
-                }
-            ),
-        )
-        with pytest.raises(ValueError, match="Invalid search filter field name"):
-            await engine.search(SearchQuery("docs", query="hello", filters={"bad field; --": "x"}))
-        with pytest.raises(ValueError, match="Invalid search filter field name"):
-            await engine.search(SearchQuery("docs", query="hello", filters={"$or": "x"}))
-
-        result = await engine.search(
-            SearchQuery(
-                "docs",
-                query="hello",
-                filters={"status": "published"},
-                limit=2,
-                page=2,
-            )
-        )
-        reqs = fake.recorded()
-    assert len(reqs) == 1
-    body = decode_json(reqs[0][0].content)
-    assert body["top_k"] == 4
-    assert body["filters"] == ["status", "Eq", "published"]
-    assert [h.id for h in result.hits] == ["3", "4"]
-    assert result.total == 4
-    assert result.page == 2
-    assert result.per_page == 2
-
-
-# --- 4. Local dev allow_http toggles ---
-
-
-async def test_allow_http_env_toggles_for_sqs_ses_and_search() -> None:
-    # Default allow_http=False rejects http:// endpoints at boot
-    for overrides in (
-        {
-            "QUEUE_DRIVER": "sqs",
-            "SQS_ENDPOINT": "http://127.0.0.1:4566",
-            "SQS_QUEUE_URL": "http://127.0.0.1:4566/000000000000/jobs",
-            "AWS_ACCESS_KEY_ID": "test",
-            "AWS_SECRET_ACCESS_KEY": "test",
-        },
-        {
-            "MAIL_MAILER": "ses",
-            "AWS_SES_ENDPOINT": "http://127.0.0.1:4566",
-            "AWS_ACCESS_KEY_ID": "test",
-            "AWS_SECRET_ACCESS_KEY": "test",
-        },
-        {
-            "SEARCH_DRIVER": "meilisearch",
-            "MEILISEARCH_HOST": "http://127.0.0.1:7700",
-        },
-        {
-            "SEARCH_DRIVER": "typesense",
-            "TYPESENSE_HOST": "http://127.0.0.1:8108",
-            "TYPESENSE_KEY": "ts-key",
-        },
-    ):
-        with pytest.raises(StartupError, match="https://"):
-            App(Options(env=read_testing_env(overrides)))
-
-    # With *_ALLOW_HTTP=true, all local http:// endpoints boot and wire cleanly
-    env = read_testing_env(
-        {
-            "QUEUE_DRIVER": "sqs",
-            "SQS_ENDPOINT": "http://127.0.0.1:4566",
-            "SQS_QUEUE_URL": "http://127.0.0.1:4566/000000000000/jobs",
-            "SQS_ALLOW_HTTP": "true",
-            "MAIL_MAILER": "ses",
-            "AWS_SES_ENDPOINT": "http://127.0.0.1:4566",
-            "AWS_SES_ALLOW_HTTP": "true",
-            "AWS_ACCESS_KEY_ID": "test",
-            "AWS_SECRET_ACCESS_KEY": "test",
-            "SEARCH_DRIVER": "meilisearch",
-            "MEILISEARCH_HOST": "http://127.0.0.1:7700",
-            "SEARCH_ALLOW_HTTP": "true",
-        }
-    )
-    app = App(Options(env=env))
-    try:
-        sqs_drv = app.queue.use("sqs")
-        assert isinstance(sqs_drv, SQSDriver)
-        assert sqs_drv.allow_http_for_testing is True
-        assert sqs_drv.endpoint_url == "http://127.0.0.1:4566"
-
-        ses_transport = app.mail._transports["ses"]
-        assert isinstance(ses_transport, SESTransport)
-        assert ses_transport.allow_http_for_testing is True
-        assert ses_transport.endpoint.startswith("http://127.0.0.1:4566/")
-
-        assert isinstance(app.search.engine, MeilisearchEngine)
-        assert app.search.engine.allow_http_for_testing is True
-        assert app.search.engine.base_url == "http://127.0.0.1:7700"
-    finally:
-        await app.close()
-
-    ts_app = App(
-        Options(
-            env=read_testing_env(
-                {
-                    "SEARCH_DRIVER": "typesense",
-                    "TYPESENSE_HOST": "http://127.0.0.1:8108",
-                    "TYPESENSE_KEY": "ts-key",
-                    "SEARCH_ALLOW_HTTP": "true",
-                }
-            )
-        )
-    )
-    try:
-        assert isinstance(ts_app.search.engine, TypesenseEngine)
-        assert ts_app.search.engine.allow_http_for_testing is True
-        assert ts_app.search.engine.base_url == "http://127.0.0.1:8108"
-    finally:
-        await ts_app.close()
 
 
 # --- 5. METRICS_* & OPENAPI_* env wiring + MetricsConfig.auth_token SecretStr ---
@@ -581,9 +363,6 @@ async def test_database_search_sql_pagination_pushdown_and_split_exports(tmp_pat
     assert MemorySearchEngine is FacadeMemorySearchEngine is SplitMemorySearchEngine
     assert NullSearchEngine is FacadeNullSearchEngine is SplitNullSearchEngine
     assert PgVectorSearchEngine is FacadePgVectorSearchEngine is SplitPgVectorSearchEngine
-    assert MeilisearchEngine is FacadeMeilisearchEngine is SplitMeilisearchEngine
-    assert TypesenseEngine is FacadeTypesenseEngine is SplitTypesenseEngine
-    assert TurbopufferEngine is FacadeTurbopufferEngine is SplitTurbopufferEngine
 
     executed_sql: list[str] = []
 

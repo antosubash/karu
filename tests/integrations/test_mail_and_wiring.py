@@ -15,7 +15,6 @@ from typing import Any
 import httpx
 import pytest
 
-from karu._internal.json import SecretStr
 from karu.app import App
 from karu.auth.passwords import (
     PasswordBroker,
@@ -32,10 +31,8 @@ from karu.mail import (
     Email,
     LogTransport,
     Mailer,
-    MailError,
     MemoryTransport,
     Message,
-    ResendTransport,
     SendMailJob,
     SmtpTransport,
     guard_header,
@@ -238,58 +235,6 @@ async def test_log_and_discard_transports() -> None:
     assert "Ping" in records[0]
 
     await DiscardTransport().send(msg)
-
-
-@pytest.mark.asyncio
-async def test_resend_transport_hardening_and_payload() -> None:
-    with pytest.raises(ValueError, match="https://"):
-        ResendTransport(SecretStr("re_test"), endpoint="http://api.resend.com/emails")
-
-    captured: list[httpx.Request] = []
-
-    def _ok_handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        assert request.extensions.get("follow_redirects", False) is False
-        return httpx.Response(200, json={"id": "msg_123"})
-
-    transport = ResendTransport(
-        SecretStr("re_secret_123"),
-        endpoint="http://127.0.0.1:9999/emails",
-        allow_http_for_testing=True,
-        transport=httpx.MockTransport(_ok_handler),
-    )
-    msg = Message(
-        from_address=Address("sender@example.com", "Sender"),
-        to=(Address("rcpt@example.com"),),
-        cc=(Address("cc@example.com"),),
-        bcc=(Address("bcc@example.com"),),
-        subject="Resend Test",
-        text="Hello text",
-        html="<p>Hello html</p>",
-        headers={"X-Custom": "1"},
-        attachments=(Attachment("doc.bin", b"\x01\x02\x03", "application/octet-stream"),),
-    )
-    await transport.send(msg)
-    assert len(captured) == 1
-    req = captured[0]
-    assert req.headers["Authorization"] == "Bearer re_secret_123"
-    body = json.loads(req.content)
-    assert body["from"] == "Sender <sender@example.com>"
-    assert body["to"] == ["rcpt@example.com"]
-    assert body["cc"] == ["cc@example.com"]
-    assert body["bcc"] == ["bcc@example.com"]
-    assert body["attachments"][0]["content"] == base64.b64encode(b"\x01\x02\x03").decode("ascii")
-
-    # Redirects must NOT be followed and non-2xx raises MailError without leaking secret
-    redirect_transport = ResendTransport(
-        SecretStr("re_super_secret"),
-        transport=httpx.MockTransport(
-            lambda _r: httpx.Response(302, headers={"Location": "https://evil.example/steal"})
-        ),
-    )
-    with pytest.raises(MailError, match="302") as exc_info:
-        await redirect_transport.send(msg)
-    assert "re_super_secret" not in str(exc_info.value)
 
 
 @pytest.mark.asyncio

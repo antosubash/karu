@@ -46,13 +46,6 @@ class MailConfig:
     start_tls: bool = True
     from_address: str = "noreply@example.com"
     from_name: str = "Karu"
-    resend_api_key: SecretStr = field(default_factory=lambda: SecretStr(""))
-    ses_region: str = "us-east-1"
-    ses_access_key_id: str = ""
-    ses_secret_access_key: SecretStr = field(default_factory=lambda: SecretStr(""))
-    ses_session_token: SecretStr = field(default_factory=lambda: SecretStr(""))
-    ses_endpoint_url: str = ""
-    ses_allow_http: bool = False
 
 
 def _optional_bool(env: Env, key: str) -> bool | None:
@@ -93,11 +86,4 @@ def mail_from_env(env: Env) -> MailConfig:
         start_tls=env.bool_("MAIL_START_TLS", base.start_tls),
         from_address=env.string("MAIL_FROM_ADDRESS", base.from_address),
         from_name=env.string("MAIL_FROM_NAME", base.from_name),
-        resend_api_key=env.secret("RESEND_API_KEY", ""),
-        ses_region=env.string("AWS_SES_REGION", env.string("AWS_REGION", base.ses_region)),
-        ses_access_key_id=env.string("AWS_ACCESS_KEY_ID", base.ses_access_key_id),
-        ses_secret_access_key=env.secret("AWS_SECRET_ACCESS_KEY", ""),
-        ses_session_token=env.secret("AWS_SESSION_TOKEN", ""),
-        ses_endpoint_url=env.string("AWS_SES_ENDPOINT", base.ses_endpoint_url),
-        ses_allow_http=env.bool_("AWS_SES_ALLOW_HTTP", base.ses_allow_http),
     )

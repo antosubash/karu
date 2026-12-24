@@ -1,25 +1,17 @@
-"""Mail transport protocol and implementations (log, discard, memory, SMTP, Resend, SES)."""
+"""Mail transport protocol and implementations (log, discard, memory, SMTP)."""
 
 from __future__ import annotations
 
-import base64
 import logging
 from typing import Any, Protocol, runtime_checkable
-from urllib.parse import urlsplit
 
-import httpx
-
-from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import SecretStr
 from karu.mail.message import MailError, Message
-from karu.mail.ses import SESTransport
 
 __all__ = [
     "DiscardTransport",
     "LogTransport",
     "MemoryTransport",
-    "ResendTransport",
-    "SESTransport",
     "SmtpTransport",
     "Transport",
 ]
@@ -130,78 +122,3 @@ class SmtpTransport:
             )
         except (aiosmtplib.SMTPException, OSError) as exc:
             raise MailError(f"SMTP delivery failed: {exc}") from exc
-
-
-class ResendTransport:
-    """HTTPS-only Resend API transport with redirects disabled."""
-
-    def __init__(
-        self,
-        api_key: SecretStr,
-        *,
-        endpoint: str = "https://api.resend.com/emails",
-        timeout: float = 15.0,
-        transport: httpx.AsyncBaseTransport | None = None,
-        allow_http_for_testing: bool = False,
-    ) -> None:
-        scheme = urlsplit(endpoint).scheme.lower()
-        if scheme != "https" and not (allow_http_for_testing and scheme == "http"):
-            raise ValueError(f"ResendTransport requires an https:// endpoint (got {endpoint!r}).")
-        self._api_key = api_key
-        self._endpoint = endpoint
-        self._timeout = float(timeout)
-        self._transport = transport
-
-    @staticmethod
-    def _build_payload(message: Message) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "from": message.from_address.format(),
-            "to": [a.format() for a in message.to],
-            "subject": message.subject,
-        }
-        if message.cc:
-            payload["cc"] = [a.format() for a in message.cc]
-        if message.bcc:
-            payload["bcc"] = [a.format() for a in message.bcc]
-        if message.reply_to is not None:
-            payload["reply_to"] = message.reply_to.format()
-        if message.text is not None:
-            payload["text"] = message.text
-        if message.html is not None:
-            payload["html"] = message.html
-        if message.headers:
-            payload["headers"] = dict(message.headers)
-        if message.attachments:
-            payload["attachments"] = [
-                {
-                    "filename": att.filename,
-                    "content": base64.b64encode(att.content).decode("ascii"),
-                    "content_type": att.content_type,
-                    **({"content_id": att.content_id} if att.content_id is not None else {}),
-                }
-                for att in message.attachments
-            ]
-        return payload
-
-    async def send(self, message: Message) -> None:
-        api_key = self._api_key.get_secret_value().strip()
-        if not api_key:
-            raise MailError("ResendTransport requires a non-empty API key.")
-        payload = self._build_payload(message)
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        transport = resolve_http_transport(self._transport)
-        try:
-            async with httpx.AsyncClient(
-                follow_redirects=False,
-                timeout=self._timeout,
-                transport=transport,
-            ) as client:
-                response = await client.post(self._endpoint, json=payload, headers=headers)
-        except httpx.HTTPError as exc:
-            raise MailError(f"Resend API request failed: {type(exc).__name__}") from exc
-        if response.status_code < 200 or response.status_code >= 300:
-            raise MailError(f"Resend API rejected message with HTTP {response.status_code}.")

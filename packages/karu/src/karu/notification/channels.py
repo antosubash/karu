@@ -1,10 +1,9 @@
-"""Built-in notification channels (mail, database, broadcast, sms, slack) and DB migration."""
+"""Built-in notification channels (mail, database, broadcast) and DB migration."""
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from typing import Any
 
 from karu import date as karu_date
@@ -12,15 +11,11 @@ from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import validate_sql_identifier
 from karu.mail.message import Message
 from karu.notification.types import Notification, NotificationError, resolve_route
-from karu.slack.types import SlackMessage
-from karu.sms.types import SmsMessage
 
 __all__ = [
     "BroadcastNotificationChannel",
     "DatabaseNotificationChannel",
     "MailNotificationChannel",
-    "SlackNotificationChannel",
-    "SmsNotificationChannel",
     "create_notifications_table",
     "notifications_migration",
 ]
@@ -191,90 +186,3 @@ class BroadcastNotificationChannel:
         event = str(payload["event"])
         data = payload.get("data")
         return await self._app.broadcaster.publish(channels, event, data)
-
-
-class SmsNotificationChannel:
-    """Deliver notifications via ``app.sms``."""
-
-    def __init__(self, app: Any) -> None:
-        self._app = app
-
-    def _build_sms(self, notifiable: Any, notification: Notification) -> SmsMessage:
-        raw = notification.to_sms(notifiable)
-        if isinstance(raw, SmsMessage):
-            return raw
-        if isinstance(raw, str):
-            to = resolve_route(notifiable, "sms")
-            if not to:
-                raise NotificationError(
-                    f"Cannot send SMS notification: {type(notifiable).__qualname__} "
-                    "has no phone route."
-                )
-            return SmsMessage(to=str(to), body=raw)
-        raise NotificationError("to_sms() must return an SmsMessage or str.")
-
-    def prepare_queued(self, notifiable: Any, notification: Notification) -> dict[str, Any]:
-        sms = self._build_sms(notifiable, notification)
-        return {
-            "to": sms.to,
-            "body": sms.body,
-            "from_": sms.from_,
-            "metadata": dict(sms.metadata),
-        }
-
-    async def send(self, notifiable: Any, notification: Notification) -> Any:
-        sms = self._build_sms(notifiable, notification)
-        return await self._app.sms.send(sms)
-
-    async def send_queued(self, payload: Mapping[str, Any]) -> Any:
-        sms = SmsMessage(
-            to=str(payload["to"]),
-            body=str(payload["body"]),
-            from_=payload.get("from_"),
-            metadata=payload.get("metadata") or {},
-        )
-        return await self._app.sms.send(sms)
-
-
-class SlackNotificationChannel:
-    """Deliver notifications via ``app.slack``."""
-
-    def __init__(self, app: Any) -> None:
-        self._app = app
-
-    def _build_slack(self, notifiable: Any, notification: Notification) -> SlackMessage:
-        raw = notification.to_slack(notifiable)
-        route = resolve_route(notifiable, "slack")
-        route_channel = str(route) if route is not None else None
-        if isinstance(raw, SlackMessage):
-            if raw.channel is None and route_channel is not None:
-                return replace(raw, channel=route_channel)
-            return raw
-        if isinstance(raw, str):
-            return SlackMessage(text=raw, channel=route_channel)
-        raise NotificationError("to_slack() must return a SlackMessage or str.")
-
-    def prepare_queued(self, notifiable: Any, notification: Notification) -> dict[str, Any]:
-        msg = self._build_slack(notifiable, notification)
-        return {
-            "text": msg.text,
-            "channel": msg.channel,
-            "blocks": [dict(b) for b in msg.blocks],
-            "username": msg.username,
-            "thread_ts": msg.thread_ts,
-        }
-
-    async def send(self, notifiable: Any, notification: Notification) -> Any:
-        msg = self._build_slack(notifiable, notification)
-        return await self._app.slack.send(msg)
-
-    async def send_queued(self, payload: Mapping[str, Any]) -> Any:
-        raw_blocks = payload.get("blocks") or ()
-        msg = SlackMessage(
-            text=str(payload.get("text", "")),
-            channel=payload.get("channel"),
-            blocks=tuple(dict(b) for b in raw_blocks),
-            username=payload.get("username"),
-            thread_ts=payload.get("thread_ts"),
-        )
-        return await self._app.slack.send(msg)

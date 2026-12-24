@@ -41,7 +41,7 @@ def validate_unique_jobs(
     ``QueueManager`` already refuses this at dispatch; the config makes it knowable at startup."""
     driver = str(cfg.queue.driver).strip().lower()
     instance = queue_connections.get(driver)
-    shared = driver in ("redis", "database", "sqs") or bool(getattr(instance, "is_shared", False))
+    shared = driver in ("redis", "database") or bool(getattr(instance, "is_shared", False))
     stores = opts.cache_stores
     memory_cache = not stores and str(cfg.cache.driver).strip().lower() == "memory"
     if not (shared and memory_cache):

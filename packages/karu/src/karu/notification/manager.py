@@ -11,8 +11,6 @@ from karu.notification.channels import (
     BroadcastNotificationChannel,
     DatabaseNotificationChannel,
     MailNotificationChannel,
-    SlackNotificationChannel,
-    SmsNotificationChannel,
 )
 from karu.notification.types import (
     Notification,
@@ -88,8 +86,6 @@ class NotificationManager:
             "mail": MailNotificationChannel(app),
             "database": DatabaseNotificationChannel(app),
             "broadcast": BroadcastNotificationChannel(app),
-            "sms": SmsNotificationChannel(app),
-            "slack": SlackNotificationChannel(app),
         }
         if channels:
             for name, ch in channels.items():

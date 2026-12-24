@@ -13,7 +13,6 @@ from starlette.datastructures import Headers
 
 from karu import App, Options
 from karu._internal.errors import StartupError
-from karu._internal.json import SecretStr
 from karu._internal.scope import enter_unit, get_attr_without_masking
 from karu.cache.commands import CacheClearCommand, CachePruneCommand
 from karu.cache.database import DatabaseStore
@@ -34,7 +33,6 @@ from karu.mail.transports import (
     DiscardTransport,
     LogTransport,
     MemoryTransport,
-    ResendTransport,
     SmtpTransport,
 )
 from karu.queue.contracts import JobEnvelope
@@ -440,26 +438,6 @@ def test_s3_force_path_style_invalid_bool_fails_boot() -> None:
     env = Env({"S3_FORCE_PATH_STYLE": "maybe"})
     with pytest.raises(StartupError, match="Invalid boolean for S3_FORCE_PATH_STYLE"):
         App(Options(env=env))
-
-
-async def test_resend_transport_honors_ambient_http_fake() -> None:
-    transport = ResendTransport(SecretStr("re_test_key"))
-    msg = Message(
-        from_address=Address("sender@example.com"),
-        to=(Address("alice@example.com"),),
-        subject="Hello",
-        text="Hi",
-    )
-    with HttpFake() as fake:
-        fake.fake("https://api.resend.com/emails", HttpFake.response(json={"id": "msg_1"}))
-        await transport.send(msg)
-        fake.assert_sent(
-            lambda req, res: (
-                str(req.url) == "https://api.resend.com/emails"
-                and req.headers.get("authorization") == "Bearer re_test_key"
-                and res.status == 200
-            )
-        )
 
 
 async def test_http_fake_include_errors_preserves_status_and_transport_errors() -> None:

@@ -33,7 +33,7 @@ Key `Options` fields (`karu.options.Options`):
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`, `workflows`, `workflow_store` (`WorkflowStore | Callable[[App], WorkflowStore] | None`).
 - Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
 - Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`, `configure_views`.
-- Integrations: `disks`, `mailers`, `http_client`, `features`, `feature_store` (`FeatureStore | Callable[[App], FeatureStore] | None`), `sms_driver`, `slack_driver`, `notification_channels`, `search_engine` (`SearchEngine | Callable[[App], SearchEngine] | None`), `searchable_models`.
+- Integrations: `disks`, `mailers`, `http_client`, `features`, `feature_store` (`FeatureStore | Callable[[App], FeatureStore] | None`), `notification_channels`, `search_engine` (`SearchEngine | Callable[[App], SearchEngine] | None`), `searchable_models`.
 
 **Where `.env` comes from.** With `env=None`, `App` reads `<base_path>/.env` (overlaid with `os.environ`). `base_path` defaults to `find_root()` from the current directory, but `karu.run()` sets it to the entry script's project (the nearest directory with a `pyproject.toml` or `.env` above `main.py`), so `python path/to/app/main.py migrate` from cron or another directory uses the app's `.env`, not the caller's. Scaffolded apps pass `base_path=APP_ROOT` explicitly. Relative SQLite paths in `DB_URL` (including the default `storage/karu.db`) resolve against the same root. `Env.dotenv_path` records the file that was loaded (`None` when none was), and `python main.py info` prints it together with the database URL (password masked) and the cache/queue/session drivers.
 
@@ -90,8 +90,6 @@ class BillingPackage:
         r.vendor_assets("billing", "path/to/assets")
         r.disk("invoices", invoices_disk)
         r.mailer("transactional", smtp_transport)
-        r.sms_driver(twilio_sms_driver)
-        r.slack_driver(webhook_slack_driver)
         r.notification_channel("pagerduty", pagerduty_channel)
         r.searchable(Invoice)
         r.workflow(OnboardingWorkflow)
@@ -129,11 +127,11 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 - `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks (`wait_background` also awaits `cache.flexible()` stale-while-revalidate refreshes).
 - `await app.close()` shuts down pools, ticks, and resources cleanly.
 - `app.set_clock(clock)` swaps the `Clock` (used by `TestClient.freeze_time()` / `travel()`).
-- Test-fake swap methods: `app.swap_features(manager)`, `app.swap_sms(manager)`, `app.swap_slack(manager)`, `app.swap_notifications(manager)`, `app.swap_search(manager)`, `app.swap_workflows(manager)`.
+- Test-fake swap methods: `app.swap_features(manager)`, `app.swap_notifications(manager)`, `app.swap_search(manager)`, `app.swap_workflows(manager)`.
 - `app.services_of(cls)` (or top-level `services_of(cls)`) resolves registered services.
 - `app.route_entries()` and `app.url_for(name, *params, **named)`.
 - Runtime observability attributes: `app.metrics` (`MetricsRegistry | None`, set when `Options(metrics=MetricsConfig(...))` is enabled), `app.tracer` (`TelemetryTracer`).
-- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.sms`, `app.slack`, `app.notifications`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
+- Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.notifications`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
 ## JSON encoding (`karu.json`)
@@ -152,7 +150,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 - `default() -> Config`
 - `current() -> Config` (active `UnitScope`'s `Config`)
 
-`karu.config` re-exports all config dataclasses: `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FeaturesConfig`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `QueueConfig`, `RedisConfig`, `SMSConfig`, `SearchConfig`, `ServerConfig`, `SessionConfig`, `SlackConfig`, `TracingConfig`, `ViewsConfig`, and `WorkflowConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`.
+`karu.config` re-exports all config dataclasses: `AppConfig`, `BroadcastConfig`, `CORSConfig`, `CacheConfig`, `Config`, `DatabaseConfig`, `Env`, `FeaturesConfig`, `FilesystemsConfig`, `HashingConfig`, `InertiaConfig`, `LogConfig`, `MailConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `QueueConfig`, `RedisConfig`, `SearchConfig`, `ServerConfig`, `SessionConfig`, `TracingConfig`, `ViewsConfig`, and `WorkflowConfig`. Top-level `karu` also exports `MetricsConfig`, `OpenAPIConfig`, and `OTelConfig`.
 
 > Note: On `Config` (including inside `Options.configure(cfg, env)`), database settings live on `cfg.database` (`DatabaseConfig`), distinct from `Options.db` and `app.db`, which hold the runtime `DB` instance.
 
@@ -166,7 +164,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`; relative SQLite paths resolve against the app root), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
 | `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_PREFIX` (`"karu_sess:"`, Redis key prefix for `SESSION_DRIVER=redis`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
-| `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot), `SQS_QUEUE_URL`, `SQS_QUEUE_PREFIX`, `SQS_ENDPOINT` (fallback `AWS_SQS_ENDPOINT`), `SQS_ALLOW_HTTP` (`False`), `SQS_REGION` (fallback `AWS_SQS_REGION`/`AWS_REGION`, `"us-east-1"`), `SQS_ACCESS_KEY_ID` (fallback `AWS_ACCESS_KEY_ID`), `SQS_SECRET_ACCESS_KEY` (fallback `AWS_SECRET_ACCESS_KEY`), `SQS_SESSION_TOKEN` (fallback `AWS_SESSION_TOKEN`), `SQS_WAIT_TIME_SECONDS` (`0`), `SQS_VISIBILITY_TIMEOUT` (`30`) |
+| `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot) |
 | `broadcast` | `BROADCAST_DRIVER` (`"local"`; `local`, `redis`, `log`, `null`; `local` with `SERVER_WORKERS` > 1 fails boot), `BROADCAST_REDIS_CONNECTION` (`"default"`), `BROADCAST_PREFIX` (`"karu_broadcast"`, Redis pub/sub channel, validated for `redis`), `BROADCAST_OUTBOX_SIZE` (`1024` frames per socket before a 4008 slow-consumer close), `BROADCAST_QUEUE` / `BROADCAST_QUEUE_CONNECTION` (queue for `broadcast_queued` events; default queue settings), `BROADCAST_HISTORY` (`0` = off; messages kept per channel for `seq` numbers and `since_seq` resume), `BROADCAST_HISTORY_TTL` (`24h`; Redis history/counter expiry after the last publish), `BROADCAST_PRESENCE_TTL` (`30s`; a `redis` presence entry not re-beaten within this is reaped, e.g. a crashed node) / `BROADCAST_PRESENCE_HEARTBEAT` (`10s`; must be > 0 and below the TTL), `BROADCAST_ALLOWED_ORIGINS` (`""`; extra browser origins allowed to open WebSockets besides same-origin, `APP_URL` and `CORS_ALLOWED_ORIGINS`; `*` = any) |
 | `redis` | `REDIS_URL` |
 | `redis` pool | `REDIS_MAX_CONNECTIONS` (default 50), `REDIS_POOL_TIMEOUT` seconds (default 5) |
@@ -174,11 +172,9 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `views` | `VIEWS_PATH` (`"resources/views"`), `PUBLIC_PATH` (`"public"`) |
 | `inertia` | `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED` (`False`), `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT` (`2s`), `INERTIA_DEVTOOLS_HOSTS`, `INERTIA_ENCRYPT_HISTORY` (`False`) |
 | `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_LOCAL_ROOT` (`"storage/app"`), `STORAGE_PUBLIC_ROOT` (`"storage/app/public"`), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_ALLOW_HTTP` (`False`), `S3_FORCE_PATH_STYLE` (optional bool), `S3_CONNECT_TIMEOUT` (`10s`), `S3_TIMEOUT` (`30s`) |
-| `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`), `MAIL_FROM_ADDRESS` (`"noreply@example.com"`), `MAIL_FROM_NAME` (`"Karu"`), `RESEND_API_KEY`, `AWS_SES_REGION` (fallback `AWS_REGION`, `"us-east-1"`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SES_ENDPOINT`, `AWS_SES_ALLOW_HTTP` (`False`) |
+| `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`), `MAIL_FROM_ADDRESS` (`"noreply@example.com"`), `MAIL_FROM_NAME` (`"Karu"`) |
 | `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"`) |
-| `sms` | `SMS_DRIVER` (`"log"`), `SMS_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID` |
-| `slack` | `SLACK_DRIVER` (`"log"`), `SLACK_WEBHOOK_URL`, `SLACK_BOT_TOKEN`, `SLACK_DEFAULT_CHANNEL`, `SLACK_SIGNING_SECRET` |
-| `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE`, `MEILISEARCH_HOST`, `MEILISEARCH_KEY`, `TYPESENSE_HOST`, `TYPESENSE_KEY`, `TURBOPUFFER_API_KEY`, `TURBOPUFFER_REGION` (`"gcp-us-central1"`), `SEARCH_ALLOW_HTTP` (`False`) |
+| `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE` |
 | `workflow` | `WORKFLOW_STORE` (`"database"`, needs `workflows_migration()`; `"memory"` in tests and for runs you can lose), `WORKFLOW_QUEUE` |
 | `metrics` | `METRICS_ENABLED` (`False`), `METRICS_PATH` (`"/metrics"`), `METRICS_AUTH_TOKEN` (`""`) |
 | `openapi` | `OPENAPI_ENABLED` (`False`), `OPENAPI_TITLE` (`""`), `OPENAPI_VERSION` (`"1.0.0"`), `OPENAPI_PATH` (`"/openapi.json"`), `OPENAPI_DOCS_PATH` (`"/docs"`), `OPENAPI_SCALAR_PATH` (`"/scalar"`) |

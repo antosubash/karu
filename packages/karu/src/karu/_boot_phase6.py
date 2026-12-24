@@ -1,5 +1,5 @@
 """Lazy Phase 6 runtime builders, shutdown hook, and App mixin
-(storage, http, mail, sms, slack, notifications)."""
+(storage, http, mail, notifications, search)."""
 
 from __future__ import annotations
 
@@ -13,13 +13,11 @@ if TYPE_CHECKING:
     from karu.mail.manager import Mailer
     from karu.notification.manager import NotificationManager
     from karu.search.manager import SearchManager
-    from karu.slack.manager import SlackManager
-    from karu.sms.manager import SmsManager
     from karu.storage.manager import StorageManager
 
 _logger = logging.getLogger("karu.runtime")
 _BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "redis"})
-_BUILTIN_MAILERS = frozenset({"log", "discard", "memory", "smtp", "resend", "ses"})
+_BUILTIN_MAILERS = frozenset({"log", "discard", "memory", "smtp"})
 _BUILTIN_FILESYSTEM_DISKS = frozenset({"local", "public", "memory", "s3"})
 
 __all__ = [
@@ -28,8 +26,6 @@ __all__ = [
     "build_mail",
     "build_notifications",
     "build_search",
-    "build_slack",
-    "build_sms",
     "build_storage",
     "ensure_phase6_jobs_registered",
     "init_phase6_state",
@@ -64,33 +60,6 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
     mailer = _resolve_backend_name(str(cfg.mail.mailer), custom_mailers, _BUILTIN_MAILERS)
     if mailer not in _BUILTIN_MAILERS and mailer not in custom_mailers:
         errors.append(ValueError(f"Unsupported MAIL_MAILER: {mailer!r}."))
-    elif (
-        mailer == "resend"
-        and "resend" not in custom_mailers
-        and not cfg.mail.resend_api_key.get_secret_value().strip()
-    ):
-        errors.append(ValueError("MAIL_MAILER is 'resend' but RESEND_API_KEY is not configured."))
-    elif mailer == "ses" and "ses" not in custom_mailers:
-        if (
-            not cfg.mail.ses_access_key_id.strip()
-            or not cfg.mail.ses_secret_access_key.get_secret_value().strip()
-        ):
-            errors.append(
-                ValueError(
-                    "MAIL_MAILER is 'ses' but AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY "
-                    "are not configured."
-                )
-            )
-        from karu.mail.ses import _resolve_ses_endpoint
-
-        try:
-            _resolve_ses_endpoint(
-                cfg.mail.ses_region,
-                cfg.mail.ses_endpoint_url.strip() or None,
-                allow_http=cfg.mail.ses_allow_http,
-            )
-        except ValueError as exc:
-            errors.append(exc)
 
     custom_disks = set(registrar.disk_items) | set(opts.disks or ())
     disk = _resolve_backend_name(
@@ -122,14 +91,10 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
         searchable_models.extend(app.options.searchable_models)
     app._disks = disks
     app._mailers = mailers
-    app._sms_driver = registrar.sms_driver_item
-    app._slack_driver = registrar.slack_driver_item
     app._notification_channels = notif_channels
     app._searchable_models = tuple(searchable_models)
     app._storage = None
     app._mail = None
-    app._sms = None
-    app._slack = None
     app._notifications = None
     app._search = None
     app._http = app.options.http_client
@@ -140,13 +105,12 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
 
 
 def ensure_phase6_jobs_registered(registry: Any) -> None:
-    """Register allowlisted JSON mail, notification, search sync, and Slack jobs once."""
+    """Register allowlisted JSON mail, notification, and search sync jobs once."""
     from karu.mail.manager import SendMailJob
     from karu.notification.manager import SendNotificationJob
     from karu.search.sync import SearchSyncJob
-    from karu.slack.interactions import SlackInteractionJob
 
-    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob, SlackInteractionJob):
+    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob):
         if not registry.is_registered(job_cls.__karu_job_name__):
             registry.register(job_cls)
 
@@ -221,8 +185,6 @@ def build_mail(app: Any) -> Any:
         DiscardTransport,
         LogTransport,
         MemoryTransport,
-        ResendTransport,
-        SESTransport,
         SmtpTransport,
     )
 
@@ -244,21 +206,6 @@ def build_mail(app: Any) -> Any:
             use_tls=cfg.use_tls,
             start_tls=cfg.start_tls,
         )
-    if cfg.resend_api_key.get_secret_value().strip() and "resend" not in app._mailers:
-        transports["resend"] = ResendTransport(cfg.resend_api_key)
-    if (
-        cfg.ses_access_key_id.strip()
-        and cfg.ses_secret_access_key.get_secret_value().strip()
-        and "ses" not in app._mailers
-    ):
-        transports["ses"] = SESTransport(
-            region=cfg.ses_region,
-            access_key_id=cfg.ses_access_key_id,
-            secret_access_key=cfg.ses_secret_access_key,
-            session_token=cfg.ses_session_token.get_secret_value().strip() or None,
-            endpoint_url=cfg.ses_endpoint_url.strip() or None,
-            allow_http_for_testing=cfg.ses_allow_http,
-        )
     transports.update(app._mailers)
 
     ensure_phase6_jobs_registered(app.queue.registry)
@@ -269,30 +216,6 @@ def build_mail(app: Any) -> Any:
         default_from=Address(email=cfg.from_address, name=cfg.from_name),
         views=app.views,
         queue_resolver=lambda: app.queue,
-    )
-
-
-def build_sms(app: Any) -> Any:
-    """Create the per-App SmsManager lazily from Options, Registrar, or SMSConfig."""
-    from karu._boot_v020 import build_sms_driver
-    from karu.sms.manager import SmsManager
-
-    return SmsManager(
-        driver=build_sms_driver(app),
-        default_from=app.config.sms.from_number.strip() or None,
-        logger=app.logger,
-    )
-
-
-def build_slack(app: Any) -> Any:
-    """Create the per-App SlackManager lazily from Options, Registrar, or SlackConfig."""
-    from karu._boot_v020 import build_slack_driver
-    from karu.slack.manager import SlackManager
-
-    return SlackManager(
-        driver=build_slack_driver(app),
-        default_channel=app.config.slack.default_channel.strip() or None,
-        logger=app.logger,
     )
 
 
@@ -322,8 +245,6 @@ def build_search(app: Any) -> Any:
 async def shutdown_phase6(app: Any) -> None:
     """Close lazy Phase 6 resources (app.http) and reset Phase 6 managers on shutdown."""
     app._mail = None
-    app._sms = None
-    app._slack = None
     app._notifications = None
     app._search = None
     http_client = getattr(app, "_http", None)
@@ -338,13 +259,11 @@ async def shutdown_phase6(app: Any) -> None:
 
 
 class Phase6AppMixin:
-    """Lazy Phase 6 runtime properties mixed into App (storage, http, mail, sms, slack, notif)."""
+    """Lazy Phase 6 runtime properties mixed into App (storage, http, mail, notif, search)."""
 
     _storage: Any
     _http: Any
     _mail: Any
-    _sms: Any
-    _slack: Any
     _notifications: Any
     _search: Any
     _queue: Any
@@ -366,30 +285,6 @@ class Phase6AppMixin:
         if self._mail is None:
             self._mail = build_mail(self)
         return self._mail
-
-    @property
-    def sms(self) -> SmsManager:
-        if self._sms is None:
-            self._sms = build_sms(self)
-        return self._sms
-
-    def swap_sms(self, manager: SmsManager) -> SmsManager:
-        """Replace this App's SmsManager and return the previous one."""
-        previous = self.sms
-        self._sms = manager
-        return previous
-
-    @property
-    def slack(self) -> SlackManager:
-        if self._slack is None:
-            self._slack = build_slack(self)
-        return self._slack
-
-    def swap_slack(self, manager: SlackManager) -> SlackManager:
-        """Replace this App's SlackManager and return the previous one."""
-        previous = self.slack
-        self._slack = manager
-        return previous
 
     @property
     def notifications(self) -> NotificationManager:

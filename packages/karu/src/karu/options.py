@@ -22,8 +22,6 @@ if TYPE_CHECKING:
     from karu.notification.types import NotificationChannel
     from karu.openapi.config import OpenAPIConfig
     from karu.search.types import SearchEngine
-    from karu.slack.types import SlackDriver
-    from karu.sms.types import SmsDriver
     from karu.tracing.otel import OTelConfig
     from karu.view.engine import ViewEngine
     from karu.workflow.store import WorkflowStore
@@ -125,8 +123,6 @@ class Options:
     metrics: MetricsConfig | None = None
     features: Mapping[str, FeatureDefinition] | None = None
     feature_store: FeatureStore | Callable[[Any], FeatureStore] | None = None
-    sms_driver: SmsDriver | None = None
-    slack_driver: SlackDriver | None = None
     notification_channels: Mapping[str, NotificationChannel] = field(default_factory=dict)
     search_engine: SearchEngine | Callable[[Any], SearchEngine] | None = None
     searchable_models: Sequence[type[Any]] | None = None

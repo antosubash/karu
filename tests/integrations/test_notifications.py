@@ -120,6 +120,14 @@ class _QueuedReceiptNotification(Notification, ShouldQueue):
         return f"Invoice #{self.invoice_id} paid"
 
 
+class _HalfQueueableNotification(Notification, ShouldQueue):
+    def via(self, notifiable: Any) -> tuple[str, ...]:
+        return ("mail", "webhook")
+
+    def to_mail(self, notifiable: Any) -> Email:
+        return Email().subject("Half").text("Half")
+
+
 class _QueuedCustomChannelNotification(Notification, ShouldQueue):
     def via(self, notifiable: Any) -> tuple[str, ...]:
         _ = notifiable
@@ -258,6 +266,12 @@ async def test_notification_should_queue_options_and_worker_execution() -> None:
             async with app.scope():
                 with pytest.raises(NotificationError, match="does not support queued delivery"):
                     await notification.send(user, _QueuedCustomChannelNotification())
+
+            # ... and leaves nothing half queued for the channels before it
+            async with app.scope():
+                with pytest.raises(NotificationError, match="does not support queued delivery"):
+                    await notification.send(user, _HalfQueueableNotification())
+            assert await queue_drv.size("default") == 0
 
             # 4. send_now() bypasses ShouldQueue and sends inline
             async with app.scope():

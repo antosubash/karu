@@ -133,7 +133,9 @@ Transports exported by `karu.mail`:
 - `LogTransport` (default; `MAIL_MAILER=log`)
 - `DiscardTransport`
 - `MemoryTransport`
-- `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`)
+- `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`). It upgrades with STARTTLS by default; `MAIL_USE_TLS=true` connects with TLS from the start instead (usually port 465).
+
+Each `Address` holds one valid mailbox, and `Email.header()` refuses headers that the message builds itself (`Subject`, `Bcc`, `Content-Type`, …). `Date` and `Message-ID` are added unless you set them.
 
 To deliver through a provider that has no SMTP endpoint, implement `Transport` (one async `send(message)` method) and register it with `Options(mailers={...})` or `Registrar.mailer(name, transport)`.
 

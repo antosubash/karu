@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
 from karu._internal.routepattern import normalize_uri
-from karu._internal.scope import enter_unit
 from karu.console._args import flag_value
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import ConsoleContext
 from karu.reverb.protocol import serve as serve_reverb
 from karu.web._readiness import build_readiness_response
-from karu.web.asgi import handle_lifespan, resolve_reporter
+from karu.web.asgi import handle_lifespan
 from karu.web.body import ASGIReceive
 from karu.web.proxy import Proxies, parse_proxies
 from karu.web.response import text
@@ -37,10 +35,10 @@ type ASGIApp = Callable[[dict[str, Any], ASGIReceive, ASGISend], Coroutine[Any, 
 def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> ASGIApp:
     """Build a lightweight ASGI 3.0 app serving Reverb WebSockets and health/readiness probes."""
     from karu.web.websocket import (
-        build_karu_websocket,
         check_websocket_hosts,
         check_websocket_origin,
         resolve_websocket_proxy_context,
+        run_websocket,
     )
 
     target_path = normalize_uri(ws_path)
@@ -119,27 +117,20 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
         ):
             return
 
-        ws = build_karu_websocket(
+        await run_websocket(
+            app,
+            serve_reverb,
             scope,
             receive,
             send,
-            app=app,
             headers=headers,
             ip=ip,
             is_secure=is_secure,
             host=host,
             middleware_stack=reverb_stack,
+            path=path,
+            phase="reverb.websocket",
         )
-        reporter = resolve_reporter(app)
-        try:
-            async with enter_unit(app, reporter=reporter):
-                await serve_reverb(ws)
-        except Exception as exc:
-            if reporter is not None:
-                with contextlib.suppress(Exception):
-                    await reporter.report(exc, phase="reverb.websocket", path=path)
-            with contextlib.suppress(Exception):
-                await send({"type": "websocket.close", "code": 1011})
 
     return _asgi
 
@@ -179,9 +170,13 @@ class ReverbStartCommand:
             shutdown_timeout=cfg.server.shutdown_timeout,
         )
         server = GracefulServer(uv_config)
-        if hasattr(server, "on_exit"):
-            server.on_exit = c.app.stop_event.set
+        server.on_exit = c.app.stop_event.set
         display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         c.info(f"Reverb WebSocket server listening on ws://{display_host}:{port}{ws_path}")
+        if cfg.broadcast.driver == "local":
+            c.warning(
+                "BROADCAST_DRIVER is 'local': broadcasts from other processes, such as your web "
+                "server, won't reach these sockets. Set BROADCAST_DRIVER=redis."
+            )
         await server.serve()
         return 0

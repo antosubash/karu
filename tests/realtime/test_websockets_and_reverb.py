@@ -15,7 +15,7 @@ import websockets
 from karu import App, Options, Routes, services_of
 from karu._internal.scope import require_app
 from karu.config.env import Env
-from karu.reverb import ChannelHub, ChannelMember, Reverb
+from karu.reverb import ChannelHub, ChannelMember
 from karu.routing import Router
 from karu.testing import TestClient
 from karu.web import Request, Response, WebSocket, WebSocketDisconnect, text
@@ -249,8 +249,7 @@ async def test_websocket_pre_accept_rejection_unit_scope_proxy_and_disconnect() 
 
 
 async def test_channel_hub_auth_presence_broadcast_exclude_and_dead_cleanup() -> None:
-    hub = Reverb()
-    assert hub.hub is hub
+    hub = ChannelHub()
     hub_a = ChannelHub()
     hub_b = ChannelHub()
 

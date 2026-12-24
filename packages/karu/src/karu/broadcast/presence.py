@@ -19,14 +19,13 @@ from datetime import datetime
 from typing import Any
 
 from karu._internal.json import decode_json, encode_json_str
+from karu._internal.strings import decode_redis_text
 from karu.broadcast.contracts import BroadcastMessage
-from karu.reverb import ChannelMember
+from karu.reverb import MEMBER_ADDED, MEMBER_REMOVED, ChannelMember
 
-__all__ = ["MEMBER_ADDED", "MEMBER_REMOVED", "RedisPresence"]
+__all__ = ["RedisPresence"]
 
 _logger = logging.getLogger("karu.broadcast")
-MEMBER_ADDED = "karu_internal:member_added"
-MEMBER_REMOVED = "karu_internal:member_removed"
 
 # KEYS: zset, info, owner, count, index.  ARGV: entry, score, member json, member id, channel.
 _JOIN_LUA = """
@@ -68,13 +67,9 @@ return gone
 """
 
 
-def _s(value: Any) -> str:
-    return value.decode() if isinstance(value, (bytes, bytearray)) else str(value)
-
-
 def _member(raw: Any) -> ChannelMember | None:
     try:
-        decoded = decode_json(_s(raw))
+        decoded = decode_json(decode_redis_text(raw))
     except (ValueError, TypeError):
         return None
     if not isinstance(decoded, dict) or decoded.get("id") is None:
@@ -229,7 +224,7 @@ class RedisPresence:
         if not entries:
             return []
         seen: dict[str, ChannelMember] = {}
-        for raw in await client.hmget(info, [_s(e) for e in entries]):
+        for raw in await client.hmget(info, [decode_redis_text(e) for e in entries]):
             member = _member(raw) if raw is not None else None
             if member is not None and member.id not in seen:
                 seen[member.id] = member
@@ -245,7 +240,7 @@ class RedisPresence:
         await asyncio.gather(*(t for t in refreshes if t is not None), return_exceptions=True)
         cutoff = repr(self._now() - self.ttl)
         for raw in await self._client().smembers(f"{self.prefix}:presence:index"):
-            await self._remove(_s(raw), "stale", cutoff, True)
+            await self._remove(decode_redis_text(raw), "stale", cutoff, True)
 
     # -- lifecycle ---------------------------------------------------------------------------
     def start_soon(self) -> None:

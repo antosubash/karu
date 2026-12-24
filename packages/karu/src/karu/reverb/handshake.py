@@ -14,6 +14,7 @@ __all__ = [
     "HandshakeRejectedError",
     "HandshakeResult",
     "authenticate_websocket",
+    "current_user_id",
     "resolve_session_user",
     "run_websocket_handshake",
 ]
@@ -59,6 +60,13 @@ def _handshake_request(ws: Any) -> Any:
         app=ws.app,
         path=str(scope.get("path", "/")),
     )
+
+
+def current_user_id() -> object:
+    """Return ``auth.id()``: the fallback member id for presence channels."""
+    from karu.auth.via import id as auth_id
+
+    return auth_id()
 
 
 async def resolve_session_user(request: Any) -> Any | None:

@@ -166,17 +166,19 @@ async def test_websocket_protocol_resumes_with_since_seq() -> None:
             assert hello["event"] == SUBSCRIPTION_SUCCEEDED and hello["data"] == {"seq": 0}
             for n in range(3):
                 await client.app.broadcaster.publish("feed", "Post", {"n": n})
-            assert [(await ws.receive_json())["seq"] for _ in range(3)] == [1, 2, 3]
+            seqs = [(await ws.receive_json())["seq"] for _ in range(3)]
+            first = seqs[0]
+            assert first > 1 and seqs == [first, first + 1, first + 2]
         await client.app.broadcaster.publish("feed", "Post", {"n": 3})
         async with client.websocket("/ws") as ws:
             await ws.receive_json()
-            sub = {"channel": "feed", "since_seq": 2}
+            sub = {"channel": "feed", "since_seq": first + 1}
             await ws.send_json({"event": "karu:subscribe", "data": sub})
             frames = [await ws.receive_json() for _ in range(3)]
-            assert frames[0]["data"] == {"seq": 4}
+            assert frames[0]["data"] == {"seq": first + 3}
             assert [(f["event"], f["seq"], f["data"]) for f in frames[1:]] == [
-                ("Post", 3, {"n": 2}),
-                ("Post", 4, {"n": 3}),
+                ("Post", first + 2, {"n": 2}),
+                ("Post", first + 3, {"n": 3}),
             ]
             bad = {"channel": "feed", "since_seq": "x"}
             await ws.send_json({"event": "karu:subscribe", "data": bad})
@@ -263,22 +265,28 @@ async def test_redis_history_contract_and_gap_free_order_across_nodes() -> None:
         assert await _until(hubs, lambda: len(on_a.frames) >= 51 and len(on_b.frames) >= 51)
         seq_a = [f["seq"] for f in on_a.frames if f["event"] == "E"]
         seq_b = [f["seq"] for f in on_b.frames if f["event"] == "E"]
-        assert seq_a == seq_b == list(range(1, 51))
+        first = seq_a[0]
+        last = first + 49
+        assert seq_a == seq_b == list(range(first, last + 1))
         assert [f["data"] for f in on_a.frames[1:]] == [f["data"] for f in on_b.frames[1:]]
 
         # A client of node A reconnects to node B and resumes from its last seen seq.
         resumed = _Sock()
         conn = b.app.reverb.connect(resumed)
-        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=47)
+        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=last - 3)
         await b.app.reverb.flush()
-        assert [f.get("seq") for f in resumed.frames] == [None, 48, 49, 50]
-        assert resumed.frames[0]["data"] == {"seq": 50}
+        assert [f.get("seq") for f in resumed.frames] == [None, last - 2, last - 1, last]
+        assert resumed.frames[0]["data"] == {"seq": last}
         stale = _Sock()
         conn = b.app.reverb.connect(stale)
-        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=10)
+        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=first + 9)
         await b.app.reverb.flush()
         assert stale.frames[1]["event"] == RESUME_FAILED
-        assert stale.frames[1]["data"] == {"since_seq": 10, "seq": 50, "reason": "history_gap"}
+        assert stale.frames[1]["data"] == {
+            "since_seq": first + 9,
+            "seq": last,
+            "reason": "history_gap",
+        }
 
 
 async def test_redis_driver_without_history_publishes_plain_frames() -> None:

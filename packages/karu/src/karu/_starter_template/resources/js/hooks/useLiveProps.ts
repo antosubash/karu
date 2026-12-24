@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { router, usePage } from "@inertiajs/react";
 
+import { readXsrfToken } from "../lib/xsrf";
+
 export const LIVE_EVENT_NAME = "inertia:live";
 
 export interface LivePropConfig {
@@ -39,11 +41,6 @@ function resolveWebSocketUrl(url: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const path = url.startsWith("/") ? url : `/${url}`;
   return `${protocol}//${window.location.host}${path}`;
-}
-
-function readXsrfToken(): string | null {
-  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
 }
 
 function isRestrictedChannel(channel: string): boolean {

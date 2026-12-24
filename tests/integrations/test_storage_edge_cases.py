@@ -16,6 +16,7 @@ from karu import App, Options, Routes, StartupError
 from karu._internal.json import SecretStr
 from karu.config.env import read_testing_env
 from karu.crypt import Encrypter, generate_key
+from karu.crypt.types import MissingKeyError
 from karu.routing import Router
 from karu.storage import (
     Disk,
@@ -465,6 +466,17 @@ def test_a_faked_s3_disk_can_sign_urls() -> None:
     assert "signature=" in manager.fake().temporary_url("a.txt", _MINUTE).url
 
 
+def test_a_fake_does_not_hide_that_a_disk_has_no_key(tmp_path: Path) -> None:
+    manager = StorageManager(
+        disks={
+            "local": MemoryDisk(encrypter=Encrypter(generate_key())),
+            "docs": LocalDisk(tmp_path),
+        }
+    )
+    with pytest.raises(MissingKeyError):
+        manager.fake("docs").temporary_url("a.txt", _MINUTE)
+
+
 async def test_fake_disk_replaces_the_default_disk(tmp_path: Path) -> None:
     app = _app(_public_routes, tmp_path, FILESYSTEM_DISK="public")
     async with TestClient(app) as client:
@@ -486,6 +498,8 @@ class _UploadForm(BaseModel):
 async def test_file_inputs_left_empty_count_as_missing(tmp_path: Path) -> None:
     async def store(request: Request) -> Response:
         data = await request.validate(_UploadForm)
+        assert await request.file("cover") is None
+        assert len(await request.files("cover")) == 1  # keeps its position among repeated rows
         return json_response({"name": data.attachment.filename, "cover": data.cover is not None})
 
     blank = b'--B\r\nContent-Disposition: form-data; name="%s"; filename=""\r\n\r\n\r\n'

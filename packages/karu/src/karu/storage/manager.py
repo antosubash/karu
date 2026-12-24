@@ -61,15 +61,11 @@ class StorageManager:
 
         target = self._default_name if name is None else name
         existing = self._disks.get(target)
-        # A disk that signs its own URLs, such as S3, has no encrypter to pass on.
-        signer = next(
-            (
-                disk
-                for disk in (existing, self._disks.get(self._default_name), *self._disks.values())
-                if getattr(disk, "_encrypter", None) is not None
-            ),
-            None,
-        )
+        signer = existing
+        if not hasattr(existing, "_encrypter"):
+            # Not registered, or a disk such as S3 that signs URLs without an encrypter.
+            candidates = (self._disks.get(self._default_name), *self._disks.values())
+            signer = next((d for d in candidates if getattr(d, "_encrypter", None)), None)
         fake_disk = StorageFake(
             name=getattr(existing, "_name", target),
             public=bool(getattr(existing, "public", False)),

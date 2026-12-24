@@ -132,7 +132,7 @@ data = await request.validate(
 contents = await data.attachment.read()
 ```
 
-A file input that the user left empty counts as missing: a required field fails, and an optional one with a default (`= None`) keeps it.
+A file input that the user left empty counts as missing: a required field fails, and an optional one with a default (`= None`) keeps it. `request.file()` returns `None` for it, while `request.files()` still lists it, so repeated rows keep their positions.
 
 `FileRule(max_bytes=, mimes=, extensions=, message=)` checks the size, the MIME type detected by `sniff_mime()` from the file's **bytes** (never the client's `Content-Type` or the filename alone), and, optionally, the filename extension. `sniff_mime` recognises:
 
@@ -177,7 +177,7 @@ Console commands (always registered on `default_commands()`; database-backed sto
 
 ## Rate Limiting (`karu.rate`)
 
-Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `request.ip_network`, or a custom `key_fn`):
+Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `request.ip_network`, or a custom `key_fn`). Routes with the same limit share one count per client, and different limits are counted apart:
 
 ```python
 from karu.rate import Throttle

@@ -19,7 +19,7 @@ from karu.cache.store import (
 )
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
-from karu.db.errors import DBError, UniqueViolationError
+from karu.db.errors import UniqueViolationError, missing_table_hint
 from karu.schema.blueprint import Blueprint
 from karu.schema.runner import Schema
 
@@ -70,19 +70,12 @@ class DatabaseStore(BaseEnvelopeStore):
         self._clock = clock
 
     async def _hint[T](self, op: Awaitable[T]) -> T:
-        try:
+        hint = (
+            f"Cache table missing ({self._table}/{self._locks_table}); "
+            "call `await create_cache_tables(schema)` in a migration."
+        )
+        with missing_table_hint([self._table, self._locks_table], hint):
             return await op
-        except DBError as exc:
-            msg = str(exc).lower()
-            if ("no such table" in msg or "does not exist" in msg) and (
-                self._table.lower() in msg or self._locks_table.lower() in msg
-            ):
-                raise DBError(
-                    f"Cache table missing ({self._table}/{self._locks_table}); "
-                    "call `await create_cache_tables(schema)` in a migration. "
-                    f"Original error: {exc}"
-                ) from exc
-            raise
 
     async def _select_row(self, key: str, *, lock: bool = False) -> dict[str, Any] | None:
         query = self._db.table(self._table).select("value", "expiration").where("key", key)

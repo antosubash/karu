@@ -14,7 +14,7 @@ from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLarg
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.json import decode_json
 from karu.web.body import BoundedReceive, Limits
-from karu.web.input import InputTransform, apply_transforms
+from karu.web.input import InputTransform, apply_transforms, is_json_media_type
 
 _RAW_PATH_SAFE = "/:@!$&'()*+,;=-._~"
 
@@ -24,6 +24,7 @@ __all__ = [
     "decode_request_json",
     "encode_raw_path",
     "extract_hostname",
+    "is_blank_file",
     "lookup_dot",
     "match_path_patterns",
     "merge_request_input",
@@ -164,16 +165,13 @@ async def parse_form_data(
             raise PayloadTooLargeError(msg) from exc
         raise BadRequestError(msg) from exc
 
-    items: list[tuple[str, str | UploadFile]] = []
-    for key, value in raw_form.multi_items():
-        if isinstance(value, str):
-            items.append((key, apply_transforms(value, transforms, key) if transforms else value))
-        elif value.filename or value.size:
-            items.append((key, value))
-        else:
-            # A file input left empty arrives as a part with no name and no content.
-            await value.close()
-    return FormData(items)
+    if not transforms:
+        return raw_form
+    transformed: list[tuple[str, str | UploadFile]] = [
+        (k, apply_transforms(v, transforms, k) if isinstance(v, str) else v)
+        for k, v in raw_form.multi_items()
+    ]
+    return FormData(transformed)
 
 
 async def decode_request_json(
@@ -191,6 +189,11 @@ async def decode_request_json(
     return apply_transforms(parsed, transforms)
 
 
+def is_blank_file(value: str | UploadFile) -> bool:
+    """Whether a value is a file input left empty: browsers send a part without name or content."""
+    return isinstance(value, UploadFile) and not value.filename and not value.size
+
+
 async def merge_request_input(
     query_params: QueryParams,
     content_type: str,
@@ -200,12 +203,14 @@ async def merge_request_input(
 ) -> dict[str, Any]:
     """Merge transformed query params with JSON or form request input."""
     merged = multidict_to_dict(list(query_params.multi_items()), transforms)
-    if content_type == "application/json" or content_type.endswith("+json"):
+    if is_json_media_type(content_type):
         payload = await load_json()
         if isinstance(payload, Mapping):
             merged.update(payload)
     elif content_type in ("multipart/form-data", "application/x-www-form-urlencoded"):
-        merged.update(multidict_to_dict(list((await load_form()).multi_items()), ()))
+        form = await load_form()
+        items = [(key, val) for key, val in form.multi_items() if not is_blank_file(val)]
+        merged.update(multidict_to_dict(items, ()))
     return merged
 
 

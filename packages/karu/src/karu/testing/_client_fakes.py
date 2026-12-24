@@ -1,11 +1,12 @@
 """TestClient mixin: per-App fakes (events, queue, disks, HTTP, processes, mail, broadcasts,
-features, notifications) and the in-process WebSocket driver."""
+features, notifications, search, workflows, AI) and the in-process WebSocket driver."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from karu.testing.ai import AIFake, AIResponses
 from karu.testing.broadcast import BroadcastFake
 from karu.testing.event import EventFake
 from karu.testing.feature import FeatureFake
@@ -70,6 +71,10 @@ class ClientFakesMixin:
     def fake_workflows(self) -> WorkflowFake:
         """Swap this App's WorkflowManager for a recording fake (``with``/``async with``)."""
         return WorkflowFake(self._app)
+
+    def fake_ai(self, responses: AIResponses = "Fake answer.") -> AIFake:
+        """Answer this App's agents without a real model (``with``/``async with``)."""
+        return AIFake(self._app, responses)
 
     def websocket(
         self,

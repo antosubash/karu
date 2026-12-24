@@ -165,7 +165,8 @@ class S3Disk:
             with s3_not_found(obstore, "get_stream", norm):
                 result = await obstore.get_async(store, full)
                 async for chunk in result.stream(min_chunk_size=chunk_size):
-                    yield bytes(chunk)
+                    if chunk:
+                        yield bytes(chunk)
             return
         # A long range would run into the timeout when the reader is slow, so it is read in
         # parts. ``if_match`` makes it fail, not mix versions, if the object is replaced.

@@ -31,7 +31,7 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
             Inertia v3, React, TypeScript, Tailwind CSS, and Vite.
           </p>
 
-          <div className="mt-10 grid gap-4 sm:grid-cols-3">
+          <div className="mt-10 grid gap-4 sm:grid-cols-2">
             <Link
               href="/notes"
               className="group rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 transition hover:border-emerald-400 hover:bg-emerald-500/15"
@@ -42,6 +42,19 @@ export default function Welcome({ app_name, app_env, version }: WelcomeProps) {
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
                 Create and browse notes via Inertia forms, CSRF protection, and
                 flash messages.
+              </p>
+            </Link>
+
+            <Link
+              href="/chat"
+              className="group rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 transition hover:border-emerald-400 hover:bg-emerald-500/15"
+            >
+              <div className="text-sm font-semibold text-emerald-300 group-hover:text-emerald-200">
+                Chat →
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                Talk to an AI agent, with streamed answers and saved
+                conversations.
               </p>
             </Link>
 

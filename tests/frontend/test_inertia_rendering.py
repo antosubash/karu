@@ -20,7 +20,7 @@ from karu.pagination import Paginator, SimplePaginator
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession
 from karu.testing import TestClient
-from karu.web import Request, Response, abort
+from karu.web import Request, Response, abort, redirect
 from karu.web.errors import Errors
 
 _ROOT_VIEW = "<head>{{ inertia_head }}</head><body>{{ inertia_body }}</body>"
@@ -312,3 +312,26 @@ async def test_test_apps_find_their_views_under_base_path(tmp_path: Path) -> Non
     (views / "home.html").write_text("found", encoding="utf-8")
     async with TestClient(Options(base_path=tmp_path), env={"APP_NAME": "x"}) as client:
         assert client.app.views.render("home") == "found"
+
+
+@pytest.mark.parametrize("hook_result", ["redirect", "abort"])
+async def test_error_hooks_can_redirect_or_answer_with_another_error(
+    tmp_path: Path, hook_result: str
+) -> None:
+    async def forbidden(_request: Request) -> Response:
+        abort(403)
+
+    def render(_request: Request, exc: BaseException) -> Response:
+        if hook_result == "abort":
+            abort(404, "Nothing here.")
+        return redirect("/login")
+
+    app = _app(
+        tmp_path, lambda router: router.delete("/x", forbidden), errors=Errors(render=render)
+    )
+    async with TestClient(app) as client:
+        resp = await client.delete("/x", headers={"X-Inertia": "true"}, follow_redirects=False)
+    if hook_result == "redirect":
+        resp.assert_status(303)  # a 302 would make the browser send DELETE /login
+    else:
+        resp.assert_status(404).assert_inertia("Error").where("message", "Nothing here.")

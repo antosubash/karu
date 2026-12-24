@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+from collections import deque
+from collections.abc import Iterator
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar, Final
@@ -201,6 +203,9 @@ def prepare_for_json(obj: Any) -> Any:
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare_for_json(obj.model_dump(mode="python"))
+    if isinstance(obj, (set, frozenset, deque, Iterator)):
+        # The encoder accepts these too, and would write the hidden fields of models in them.
+        return prepare_for_json(list(obj))
     return obj
 
 

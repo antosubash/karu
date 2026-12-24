@@ -56,7 +56,7 @@ class InertiaMiddleware:
                 or (request.expects_json() and not request.is_inertia)
             ):
                 raise
-            return (await self._error_response(mgr, request, exc)).with_vary("X-Inertia")
+            resp = (await self._error_response(mgr, request, exc)).with_vary("X-Inertia")
 
         if request.is_inertia and request.method in _REDIRECT_303_METHODS and resp.status == 302:
             resp = resp.with_status(303)
@@ -80,17 +80,25 @@ class InertiaMiddleware:
         # The version tells the client why, so a background reload can skip the full page load.
         return resp.with_header("X-Inertia-Version", version)
 
-    @staticmethod
-    async def _error_response(mgr: InertiaManager, request: Request, exc: HttpError) -> Response:
+    @classmethod
+    async def _error_response(
+        cls, mgr: InertiaManager, request: Request, exc: HttpError, *, use_hook: bool = True
+    ) -> Response:
         """Report and render ``exc`` as usual, with the Error page in place of the default one."""
         app = request.app
         errors = getattr(app, "_errors", None) or Errors()
+        hook = errors.render if use_hook else None
 
         async def render(request: Request, error: BaseException) -> Response:
-            if errors.render is not None:
-                custom = errors.render(request, error)
-                if inspect.isawaitable(custom):
-                    custom = await custom
+            if hook is not None:
+                try:
+                    custom = hook(request, error)
+                    if inspect.isawaitable(custom):
+                        custom = await custom
+                except HttpError as raised:  # the hook answers with another error
+                    if raised is exc or raised.status_code not in _INERTIA_ERROR_STATUSES:
+                        raise
+                    return await cls._error_response(mgr, request, raised, use_hook=False)
                 if isinstance(custom, Response):
                     return custom
             resp = await mgr.render(

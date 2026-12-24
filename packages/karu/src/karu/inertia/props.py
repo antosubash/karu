@@ -131,6 +131,7 @@ def scroll(
 
     ``page_name`` is the query parameter the client asks for the next page with. It defaults to
     ``cursor`` for a ``CursorPaginator`` and to ``page`` for the offset paginators.
+    ``current_cursor`` applies to a ``CursorPaginator`` only.
     """
     return ScrollProp(
         value=value,
@@ -188,6 +189,6 @@ def _stringify_big_ints(data: Any) -> Any:
         return str(data) if abs(data) > JS_MAX_SAFE_INT else data
     if isinstance(data, dict):
         return {key: _stringify_big_ints(val) for key, val in data.items()}
-    if isinstance(data, (list, set, frozenset)):
+    if isinstance(data, list):
         return [_stringify_big_ints(item) for item in data]
     return data

@@ -277,7 +277,7 @@ async def shutdown_runtime(app: Any) -> None:
     if not getattr(app, "_startup_hooks_ran", True):
         user = getattr(app, "_user_shutdown_hooks", ())
         hooks = tuple(h for h in hooks if h not in user)
-    elif getattr(app, "_unreached_owners", None):
+    elif hooks and getattr(app, "_unreached_owners", None):
         # Hooks added by the framework come first, so owners line up with the tail.
         first_user = len(hooks) - len(app._shutdown_hook_owners)
         owners = (*(object() for _ in range(first_user)), *app._shutdown_hook_owners)

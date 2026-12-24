@@ -18,6 +18,7 @@ from karu.config._paths import DB_URL_SCHEMES, unsupported_db_scheme
 from karu.db import DialectCapabilityError, normalize_db_url
 from karu.log import create_logger
 from karu.log.stdlib import ALREADY_LOGGED, forward_stdlib_logs
+from karu.queue import job
 from karu.testing import run_lifespan
 
 
@@ -55,6 +56,9 @@ async def test_failed_startup_skips_shutdown_hooks_of_packages_that_never_starte
     assert calls == ["start first", "start second", "stop no_startup", "stop second", "stop first"]
 
     calls.clear()
+    await app.close()  # e.g. in a ``finally``: already shut down, so nothing runs again
+    assert calls == []
+
     failing = False
     async with app:
         pass
@@ -157,3 +161,35 @@ def test_startup_and_engine_accept_the_same_schemes(tmp_path: Path) -> None:
         assert unsupported_db_scheme(f"{scheme}://x") == scheme
         with pytest.raises(DialectCapabilityError):
             normalize_db_url(f"{scheme}://x")
+
+
+def test_function_job_rejects_arguments_it_cannot_store_by_name() -> None:
+    @job
+    def many(*ids: int) -> None: ...
+
+    @job
+    def positional_only(user_id: int, /) -> None: ...
+
+    @job
+    def flexible(user_id: int, *rest: int) -> None: ...
+
+    with pytest.raises(TypeError, match="'ids'"):
+        many(1, 2)
+    with pytest.raises(TypeError, match="'user_id'"):
+        positional_only(1)
+    with pytest.raises(TypeError, match="'rest'"):
+        flexible(1, 2)
+    assert flexible(1).to_payload() == {"user_id": 1}
+
+
+def test_basic_config_with_force_takes_over_from_forwarding() -> None:
+    stream = io.StringIO()
+    with _bare_root_logger():
+        undo = forward_stdlib_logs(_app_logging_to(io.StringIO()))
+        logging.basicConfig(level=logging.INFO, stream=stream, force=True)
+        logging.getLogger("some_library").info("hello")
+        undo()
+        root = logging.getLogger()
+        assert len(root.handlers) == 1
+        root.setLevel(logging.WARNING)
+    assert "hello" in stream.getvalue()

@@ -103,7 +103,7 @@ class BillingPackage:
 
 All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`. Env errors are deduplicated (the same bad variable read twice is listed once) and prefixed with the declaring package (`[Package LedgerPackage] Invalid integer for LEDGER_PSP_RATE: 'abc'`).
 
-`StartupError` is an `ExceptionGroup`, so `except*` can handle one kind of error and a full traceback shows each of them; `errors` is the same tuple as `exceptions`. It accepts a message, a single exception or a non-empty sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
+`StartupError` is an `ExceptionGroup`, so `except*` can handle one kind of error and a full traceback shows each of them; `errors` is the same tuple as `exceptions`. A subclass with its own arguments must override `__new__`, as for any `ExceptionGroup`. It accepts a message, a single exception or a non-empty sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
 
 ### Env access
 
@@ -134,7 +134,7 @@ uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, 
 
 ## Standard library logging
 
-Records sent through Python's `logging`, by Karu, your app or a library, go to the app logger with a `logger` field when the process runs the app: any `main.py` command, or an ASGI server. The `karu` and `app` loggers follow `LOG_LEVEL`; other loggers keep Python's default, `WARNING`, because some libraries write full URLs at `INFO`. To see one, call `logging.getLogger("httpx").setLevel("INFO")`. Karu leaves logging alone if you configured it yourself (the root logger has a handler) or passed `Options(logger=...)`. If your own `log_handler` copies events to a stdlib logger, set `propagate = False` on that logger so they don't come back a second time.
+Records sent through Python's `logging`, by Karu, your app or a library, go to the app logger with a `logger` field when the process runs the app: any `main.py` command, or an ASGI server. The `karu` and `app` loggers follow `LOG_LEVEL`; other loggers keep Python's default, `WARNING`, because some libraries write full URLs at `INFO`. To see one, call `logging.getLogger("httpx").setLevel("INFO")`. Karu leaves logging alone if you configured it yourself before `karu.run()` or the server starts (the root logger has a handler) or passed `Options(logger=...)`. Later than that, for example in a command, `logging.basicConfig()` does nothing unless you pass `force=True`, because the root logger already has Karu's handler. If your own `log_handler` copies events to a stdlib logger, set `propagate = False` on that logger so they don't come back a second time.
 
 ## `App` Lifecycle & Runtime Accessors
 

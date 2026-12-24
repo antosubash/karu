@@ -95,7 +95,15 @@ def _wrap_function_job(
     def _init(self: FunctionJob, *args: Any, **kwargs: Any) -> None:
         if args:
             # Payloads are keyed by parameter name.
-            by_name = inspect.signature(fn).bind_partial(*args).arguments
+            signature = inspect.signature(fn)
+            by_name = signature.bind_partial(*args).arguments
+            for key in by_name:
+                kind = signature.parameters[key].kind
+                if kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.POSITIONAL_ONLY):
+                    raise TypeError(
+                        f"{fn.__name__}() can't be queued with a value for {key!r}: job arguments "
+                        "are stored by name, so it can't be *args or positional-only"
+                    )
             if repeated := by_name.keys() & kwargs.keys():
                 raise TypeError(f"{fn.__name__}() got multiple values for {sorted(repeated)}")
             kwargs = {**by_name, **kwargs}

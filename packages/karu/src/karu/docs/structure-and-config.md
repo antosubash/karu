@@ -28,11 +28,11 @@ app = App(options)
 Key `Options` fields (`karu.options.Options`):
 
 - Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer` (`TelemetryTracer | OTelConfig | None`), `metrics` (`MetricsConfig | None`), `cors`, `errors`, `openapi` (`OpenAPIConfig | None`).
-- Logging: `logger`, `log_handler` (single handler or sequence).
+- Logging: `logger`, `log_handler` (single handler or sequence), `log_secret_keys`, `log_extra_processors`.
 - Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`, `workflows`, `workflow_store` (`WorkflowStore | Callable[[App], WorkflowStore] | None`).
 - Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
-- Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`.
+- Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`, `configure_views`.
 - Integrations: `disks`, `mailers`, `http_client`, `features`, `feature_store` (`FeatureStore | Callable[[App], FeatureStore] | None`), `sms_driver`, `slack_driver`, `notification_channels`, `search_engine` (`SearchEngine | Callable[[App], SearchEngine] | None`), `searchable_models`.
 
 **Where `.env` comes from.** With `env=None`, `App` reads `<base_path>/.env` (overlaid with `os.environ`). `base_path` defaults to `find_root()` from the current directory, but `karu.run()` sets it to the entry script's project (the nearest directory with a `pyproject.toml` or `.env` above `main.py`), so `python path/to/app/main.py migrate` from cron or another directory uses the app's `.env`, not the caller's. Scaffolded apps pass `base_path=APP_ROOT` explicitly. Relative SQLite paths in `DB_URL` (including the default `storage/karu.db`) resolve against the same root. `Env.dotenv_path` records the file that was loaded (`None` when none was), and `python main.py info` prints it together with the database URL (password masked) and the cache/queue/session drivers.
@@ -158,7 +158,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `filesystems` | `FILESYSTEM_DISK` (`"local"`), `STORAGE_LOCAL_ROOT` (`"storage/app"`), `STORAGE_PUBLIC_ROOT` (`"storage/app/public"`), `S3_BUCKET`, `S3_REGION` (`"us-east-1"`), `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_ALLOW_HTTP` (`False`), `S3_FORCE_PATH_STYLE` (optional bool), `S3_CONNECT_TIMEOUT` (`10s`), `S3_TIMEOUT` (`30s`) |
 | `mail` | `MAIL_MAILER` (`"log"`), `MAIL_HOST` (`"127.0.0.1"`), `MAIL_PORT` (`587`), `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_USE_TLS` (`False`), `MAIL_START_TLS` (`True`), `MAIL_FROM_ADDRESS` (`"noreply@example.com"`), `MAIL_FROM_NAME` (`"Karu"`), `RESEND_API_KEY`, `AWS_SES_REGION` (fallback `AWS_REGION`, `"us-east-1"`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SES_ENDPOINT`, `AWS_SES_ALLOW_HTTP` (`False`) |
 | `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"`) |
-| `sms` | `SMS_DRIVER` (`"log"`), `SMS_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `VONAGE_API_KEY`, `VONAGE_API_SECRET` |
+| `sms` | `SMS_DRIVER` (`"log"`), `SMS_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID` |
 | `slack` | `SLACK_DRIVER` (`"log"`), `SLACK_WEBHOOK_URL`, `SLACK_BOT_TOKEN`, `SLACK_DEFAULT_CHANNEL`, `SLACK_SIGNING_SECRET` |
 | `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE`, `MEILISEARCH_HOST`, `MEILISEARCH_KEY`, `TYPESENSE_HOST`, `TYPESENSE_KEY`, `TURBOPUFFER_API_KEY`, `TURBOPUFFER_REGION` (`"gcp-us-central1"`), `SEARCH_ALLOW_HTTP` (`False`) |
 | `workflow` | `WORKFLOW_STORE` (`"memory"`; supports `"memory"`, `"database"`), `WORKFLOW_QUEUE` |

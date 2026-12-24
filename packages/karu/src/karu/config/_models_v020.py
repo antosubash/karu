@@ -43,6 +43,8 @@ class SMSConfig:
     twilio_auth_token: SecretStr = field(default_factory=lambda: SecretStr(""))
     vonage_api_key: str = ""
     vonage_api_secret: SecretStr = field(default_factory=lambda: SecretStr(""))
+    telnyx_api_key: SecretStr = field(default_factory=lambda: SecretStr(""))
+    telnyx_messaging_profile_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +110,7 @@ def features_from_env(env: Env, base: FeaturesConfig) -> FeaturesConfig:
 
 
 def sms_from_env(env: Env, base: SMSConfig) -> SMSConfig:
-    """Load SMSConfig from SMS_*, TWILIO_*, and VONAGE_* env vars."""
+    """Load SMSConfig from SMS_*, TWILIO_*, VONAGE_*, and TELNYX_* env vars."""
     return SMSConfig(
         driver=env.string("SMS_DRIVER", base.driver),
         from_number=env.string("SMS_FROM", base.from_number),
@@ -116,6 +118,10 @@ def sms_from_env(env: Env, base: SMSConfig) -> SMSConfig:
         twilio_auth_token=env.secret("TWILIO_AUTH_TOKEN", ""),
         vonage_api_key=env.string("VONAGE_API_KEY", base.vonage_api_key),
         vonage_api_secret=env.secret("VONAGE_API_SECRET", ""),
+        telnyx_api_key=env.secret("TELNYX_API_KEY", ""),
+        telnyx_messaging_profile_id=env.string(
+            "TELNYX_MESSAGING_PROFILE_ID", base.telnyx_messaging_profile_id
+        ),
     )
 
 

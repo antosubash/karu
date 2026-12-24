@@ -12,8 +12,15 @@ from karu.slack.drivers import (
     MemorySlackDriver,
     WebhookSlackDriver,
 )
+from karu.slack.interactions import (
+    SlackAction,
+    SlackInteraction,
+    SlackInteractionJob,
+    SlackInteractionRouter,
+)
 from karu.slack.manager import SlackManager
 from karu.slack.middleware import VerifySlackSignature, sign_slack_request
+from karu.slack.oauth import SlackOAuthInstall, authorize_url, install
 from karu.slack.types import (
     SlackDriver,
     SlackError,
@@ -29,16 +36,23 @@ __all__ = [
     "ApiSlackDriver",
     "LogSlackDriver",
     "MemorySlackDriver",
+    "SlackAction",
     "SlackDriver",
     "SlackError",
+    "SlackInteraction",
+    "SlackInteractionJob",
+    "SlackInteractionRouter",
     "SlackManager",
     "SlackMessage",
+    "SlackOAuthInstall",
     "SlackReceipt",
     "VerifySlackSignature",
     "WebhookSlackDriver",
+    "authorize_url",
     "context_block",
     "divider_block",
     "header_block",
+    "install",
     "section_block",
     "send",
     "sign_slack_request",

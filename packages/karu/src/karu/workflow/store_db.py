@@ -239,18 +239,24 @@ class DatabaseWorkflowStore:
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]:
         cap = max(0, int(limit))
+        skip = max(0, int(offset))
         if cap == 0:
             return []
         query = self._resolve_db().table(self._runs_table).use_writer()
+        if workflow_name is not None:
+            query = query.where("name", workflow_name)
         if status is not None:
             query = query.where("status", status)
-        rows: list[dict[str, Any]] = await (
-            query.order_by("created_at", "desc").order_by("id", "desc").limit(cap).get()
-        )
+        query = query.order_by("created_at", "desc").order_by("id", "desc").limit(cap)
+        if skip > 0:
+            query = query.offset(skip)
+        rows: list[dict[str, Any]] = await query.get()
         return [_row_to_run(r) for r in rows]
 
     async def claim_run(
@@ -367,6 +373,22 @@ class DatabaseWorkflowStore:
         if not res.rows:
             return False, None
         return True, decode_json(str(res.rows[0]["payload_json"]))
+
+    async def drain_signals(self, run_id: str, name: str) -> list[Any]:
+        ts = self._now()
+        tbl = self._signals_table
+        sql = (
+            f"UPDATE {tbl} SET consumed_at = :now "  # noqa: S608
+            f"WHERE run_id = :run_id AND name = :name AND consumed_at IS NULL "
+            f"RETURNING id, payload_json"
+        )
+        res = await self._resolve_db().exec(
+            sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
+        )
+        if not res.rows:
+            return []
+        ordered = sorted(res.rows, key=lambda r: int(r["id"]))
+        return [decode_json(str(row["payload_json"])) for row in ordered]
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         row: dict[str, Any] | None = await (

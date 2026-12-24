@@ -167,8 +167,18 @@ jobs:
           pnpm --dir starter install --frozen-lockfile
           pnpm --dir starter run types:check
           pnpm --dir starter run build
+      - name: Check starter template frontend
+        run: |
+          tmpd="$(mktemp -d)"
+          trap 'rm -rf "$tmpd"' EXIT
+          cp -r packages/karu/src/karu/_starter_template "$tmpd/tpl"
+          cp starter/pnpm-lock.yaml "$tmpd/tpl/pnpm-lock.yaml"
+          sed -i 's/{{app_name_kebab}}/karu-template-check/g' "$tmpd/tpl/package.json"
+          pnpm --dir "$tmpd/tpl" install --frozen-lockfile
+          pnpm --dir "$tmpd/tpl" run types:check
+          pnpm --dir "$tmpd/tpl" run build
       - name: Run test suite
-        run: uv run pytest -n 4
+        run: uv run pytest -m "not e2e" -n 4
 
       - name: Build sdist and wheel
         run: uv build --package karu --out-dir dist
@@ -183,10 +193,15 @@ jobs:
           /tmp/karu-release-smoke/bin/karu --version
           /tmp/karu-release-smoke/bin/python -c '
           import importlib.metadata, karu
+          import karu.feature, karu.inertia.live, karu.mail.ses, karu.metrics
+          import karu.notification, karu.openapi, karu.queue.sqs, karu.reverb
+          import karu.search, karu.slack, karu.sms, karu.tracing, karu.workflow
           from karu.docs import list_docs
           assert importlib.metadata.version("karu") == karu.__version__
           assert len(list_docs()) == 10
           '
+          (cd /tmp/karu-release-smoke && /tmp/karu-release-smoke/bin/karu new smoke_api --api)
+          test -f /tmp/karu-release-smoke/smoke_api/main.py
 
       - name: Commit and push version bump
         id: commit_bump

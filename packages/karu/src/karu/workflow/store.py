@@ -56,8 +56,10 @@ class WorkflowStore(Protocol):
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]: ...
 
     async def claim_run(
@@ -90,6 +92,8 @@ class WorkflowStore(Protocol):
     ) -> None: ...
 
     async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]: ...
+
+    async def drain_signals(self, run_id: str, name: str) -> list[Any]: ...
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool: ...
 
@@ -173,16 +177,21 @@ class MemoryWorkflowStore:
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]:
         cap = max(0, int(limit))
+        skip = max(0, int(offset))
         async with self._lock:
             items = list(self._runs.values())
+        if workflow_name is not None:
+            items = [r for r in items if r.name == workflow_name]
         if status is not None:
             items = [r for r in items if r.status == status]
         items.sort(key=lambda r: (r.created_at, r.id), reverse=True)
-        return items[:cap]
+        return items[skip : skip + cap]
 
     async def claim_run(
         self,
@@ -259,6 +268,14 @@ class MemoryWorkflowStore:
             if not q:
                 self._signals.pop((run_id, name), None)
         return True, decode_json(raw)
+
+    async def drain_signals(self, run_id: str, name: str) -> list[Any]:
+        async with self._lock:
+            q = self._signals.pop((run_id, name), None)
+            if not q:
+                return []
+            raws = list(q)
+        return [decode_json(raw) for raw in raws]
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         async with self._lock:

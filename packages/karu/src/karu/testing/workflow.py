@@ -22,6 +22,7 @@ class _RecordingWorkflowManager(WorkflowManager):
             workflows=workflows,
             queue_resolver=None,
             clock=clock,
+            app=fake._app,
         )
         self._fake = fake
 

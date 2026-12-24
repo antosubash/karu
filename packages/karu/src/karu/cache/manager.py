@@ -15,7 +15,7 @@ from karu.cache.stores_local import MemoryStore
 
 _logger = logging.getLogger("karu.cache")
 
-__all__ = ["CacheManager", "MemoRepository", "Repository"]
+__all__ = ["CacheManager"]
 
 
 class CacheManager:
@@ -31,14 +31,18 @@ class CacheManager:
         self._clock = clock
         self._default = default
         self._repos: dict[str, Repository] = {}
-        if stores:
-            for name, store in stores.items():
-                self.register(name, store)
+        for name, store in (stores or {}).items():
+            self.register(name, store)
         if not self._repos:
             self.register(default, MemoryStore(clock=clock))
+        if default not in self._repos:
+            raise ValueError(
+                f"Cache stores must include the default store {default!r}, "
+                f"got: {', '.join(map(repr, self._repos))}."
+            )
 
     def register(self, name: str, store: Any, *, default_ttl: float | None = None) -> Repository:
-        repo = Repository(store, manager=self, default_ttl=default_ttl, clock=self._clock)
+        repo = Repository(store, default_ttl=default_ttl, clock=self._clock)
         self._repos[name] = repo
         return repo
 

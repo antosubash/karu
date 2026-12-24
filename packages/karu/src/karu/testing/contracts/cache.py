@@ -14,7 +14,7 @@ __all__ = ["contract_cache_lock", "contract_cache_store"]
 
 
 async def contract_cache_store(store: Any, *, prefix: str = "contract:cache:") -> None:
-    """Exercise the core ``Store`` contract: get/put/add/forget/inc/dec/ttl/many/flush."""
+    """Exercise the core ``Store`` contract: get/put/add/forget/inc/dec/cas/touch/ttl/many/flush."""
     k_val = f"{prefix}val"
     k_add = f"{prefix}add"
     k_num = f"{prefix}num"
@@ -58,6 +58,28 @@ async def contract_cache_store(store: Any, *, prefix: str = "contract:cache:") -
         check(await store.increment(k_num, 4) == 5, "increment(4) must return 5")
         check(await store.decrement(k_num, 2) == 3, "decrement(2) must return 3")
         check(await store.decrement(k_num) == 2, "decrement() must return 2")
+
+        large = 2**52
+        check(await store.put(k_num, large, ttl=30.0) is True, "put(large int) must return True")
+        check(await store.increment(k_num) == large + 1, "increment() must keep integers exact")
+        check(await store.get(k_num) == large + 1, "increment() must store the exact integer")
+
+        # Compare-and-swap compares JSON values, never True with 1 or [] with {}
+        await store.put(k_val, {"on": True, "items": []}, ttl=30.0)
+        for other in ({"on": 1, "items": []}, {"on": True, "items": {}}, None):
+            swapped = await store.compare_and_swap(k_val, other, "wrong", ttl=30.0)
+            check(swapped is False, f"compare_and_swap() must not match {other!r}")
+        swapped = await store.compare_and_swap(k_val, {"items": (), "on": True}, [1, 2], ttl=30.0)
+        check(swapped is True, "compare_and_swap() must match the JSON form of the expected value")
+        check(await store.get(k_val) == [1, 2], "compare_and_swap() must store the new value")
+
+        # Touch changes the expiry and nothing else
+        exact = {"items": [], "map": {}, "id": 1234567890123456789, "ratio": 0.1}
+        await store.put(k_val, exact, ttl=0.06)
+        check(await store.touch(k_val, 30.0) is True, "touch() on existing key must return True")
+        check(await store.touch(k_missing, 30.0) is False, "touch() on missing key must be False")
+        await asyncio.sleep(0.11)
+        check(await store.get(k_val) == exact, "touch() must extend the TTL and keep the value")
 
         # TTL expiration
         check(await store.put(k_ttl, "ephemeral", ttl=0.06) is True, "put(ttl) must return True")

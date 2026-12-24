@@ -69,7 +69,7 @@ async def test_cache_contract_failover() -> None:
     await contract_cache_store(healthy)
     await contract_cache_lock(healthy)
 
-    degraded = FailoverStore(_FailingCacheStore(), MemoryStore())
+    degraded = FailoverStore(_FailingCacheStore(), MemoryStore(), failover_locks=True)
     await contract_cache_store(degraded)
     await contract_cache_lock(degraded)
 

@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-from contextlib import AbstractContextManager
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, runtime_checkable
 
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import KaruError
-from karu._internal.json import decode_json, encode_json, encode_json_str
+from karu._internal.json import decode_json, encode_json, json_value
 from karu._internal.protocols import Clock
 
 __all__ = [
+    "DROP",
     "BaseEnvelopeStore",
     "Envelope",
+    "EnvelopeChange",
     "EnvelopeStore",
     "LockStore",
     "LockTimeoutError",
@@ -27,12 +27,16 @@ __all__ = [
     "decode_envelope",
     "encode_envelope",
     "encode_envelope_str",
+    "live_envelope",
+    "live_window",
     "make_envelope",
     "next_numeric",
     "now_ts",
+    "pull_from",
     "resolve_ttl_expiry",
     "values_equal",
     "window_value",
+    "with_ttl",
 ]
 
 
@@ -85,14 +89,25 @@ def make_envelope(value: Any, ttl: float | None, now: float) -> Envelope:
     return Envelope(value=value, expires_at=resolve_ttl_expiry(ttl, now), stale_at=None)
 
 
+def with_ttl(envelope: Envelope, ttl: float | None, now: float) -> Envelope:
+    """Apply ``ttl`` to an envelope that carries no expiry of its own."""
+    if ttl is None or envelope.hard_expiry() is not None:
+        return envelope
+    return make_envelope(envelope.value, ttl, now)
+
+
 def encode_envelope(env: Envelope) -> bytes:
-    """Encode an Envelope to UTF-8 JSON bytes."""
-    return encode_json({"v": env.value, "e": env.expires_at, "s": env.stale_at})
+    """Encode an Envelope to UTF-8 JSON bytes (an unset value is stored as ``null``)."""
+    return b'{"v":%b,"e":%b,"s":%b}' % (
+        encode_json(env.value),
+        encode_json(env.expires_at),
+        encode_json(env.stale_at),
+    )
 
 
 def encode_envelope_str(env: Envelope) -> str:
     """Encode an Envelope to a JSON string."""
-    return encode_json_str({"v": env.value, "e": env.expires_at, "s": env.stale_at})
+    return encode_envelope(env).decode("utf-8")
 
 
 def decode_envelope(raw: bytes | str) -> Envelope:
@@ -107,15 +122,30 @@ def decode_envelope(raw: bytes | str) -> Envelope:
     return Envelope(value=payload["v"], expires_at=expires_at, stale_at=stale_at)
 
 
+def live_envelope(raw: bytes | str | None, now: float) -> Envelope | None:
+    """Decode a stored entry; a missing, unreadable or expired one is a miss (``None``)."""
+    if raw is None:
+        return None
+    try:
+        env = decode_envelope(raw)
+    except (TypeError, ValueError):
+        return None
+    return None if env.is_expired(now) else env
+
+
 def values_equal(left: Any, right: Any) -> bool:
-    """Compare JSON-decoded values without treating booleans as integers."""
-    if isinstance(left, bool) != isinstance(right, bool):
-        return False
+    """Compare JSON-decoded values without treating booleans as integers, at any depth."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(values_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(map(values_equal, left, right))
     return bool(left == right)
 
 
 def next_numeric(current: Any, delta: int | float) -> int | float:
-    """Apply an integer or float delta to an existing cached value."""
+    """Apply an integer or float delta to an existing cached value (``None`` counts as absent)."""
     if current is None:
         return delta
     if isinstance(current, bool) or not isinstance(current, (int, float)):
@@ -125,15 +155,24 @@ def next_numeric(current: Any, delta: int | float) -> int | float:
     return float(current) + float(delta)
 
 
+def live_window(current: Any, now: float) -> tuple[int, float] | None:
+    """Read ``(count, reset_at)`` from a stored window, or ``None`` if malformed or over."""
+    if not isinstance(current, dict):
+        return None
+    count, reset_at = current.get("count"), current.get("reset_at")
+    if count is None or reset_at is None or now >= float(reset_at):
+        return None
+    return int(count), float(reset_at)
+
+
 def advance_window(current: Any, now: float, ttl: float) -> tuple[int, float]:
     """Return the next ``(count, reset_at)`` for a ``{"count", "reset_at"}`` window value.
 
     An absent, malformed, or expired window starts a fresh one lasting ``ttl`` seconds.
     """
-    if isinstance(current, dict):
-        count, reset_at = current.get("count"), current.get("reset_at")
-        if count is not None and reset_at is not None and now < float(reset_at):
-            return int(count) + 1, float(reset_at)
+    window = live_window(current, now)
+    if window is not None:
+        return window[0] + 1, window[1]
     return 1, now + max(0.001, float(ttl))
 
 
@@ -222,8 +261,30 @@ class LockStore(Protocol):
     async def force_release_lock(self, name: str) -> None: ...
 
 
+DROP: Final = Envelope(None)
+"""Returned by an ``EnvelopeChange`` to delete the entry. Compare it with ``is``."""
+
+type EnvelopeChange = Callable[[Envelope | None], Envelope | None]
+
+
+async def pull_from(store: Any, key: str, default: Any = None) -> Any:
+    """Read and delete ``key``: in one step if ``store`` can, else as ``get`` then ``forget``."""
+    atomic = getattr(store, "pull", None)
+    if callable(atomic):
+        return await atomic(key, default)
+    missing = object()
+    value = await store.get(key, missing)
+    if value is missing or not await store.forget(key):
+        return default
+    return value
+
+
 class BaseEnvelopeStore:
-    """Shared convenience methods for envelope-backed cache stores."""
+    """Shared behaviour for envelope-backed cache stores.
+
+    A store implements ``get_envelope``, ``put_envelope`` and ``update_envelope``. Every other
+    operation that depends on the current value is written once here on top of the last one.
+    """
 
     _clock: Clock | None = None
 
@@ -236,6 +297,15 @@ class BaseEnvelopeStore:
     async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
         raise NotImplementedError
 
+    async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
+        """Atomically replace the live entry at ``key`` with ``change(entry)``.
+
+        ``change`` gets ``None`` for a miss. It returns ``DROP`` to delete the entry, or ``None``
+        to leave it alone, in which case the result is ``False``. It may
+        run again when another writer gets in first.
+        """
+        raise NotImplementedError(f"{type(self).__name__} must implement update_envelope().")
+
     async def get(self, key: str, default: Any = None) -> Any:
         env = await self.get_envelope(key)
         return default if env is None else env.value
@@ -244,41 +314,71 @@ class BaseEnvelopeStore:
         return {key: await self.get(key) for key in keys}
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
-        return await self.put_envelope(key, make_envelope(value, ttl, self._now()), ttl)
+        return await self.put_envelope(key, make_envelope(value, ttl, self._now()))
 
     async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
         now = self._now()
         for key, value in values.items():
-            await self.put_envelope(key, make_envelope(value, ttl, now), ttl)
+            await self.put_envelope(key, make_envelope(value, ttl, now))
         return True
+
+    async def pull(self, key: str, default: Any = None) -> Any:
+        """Return the value and drop the entry in one step, so only one caller gets it."""
+        result = default
+
+        def take(env: Envelope | None) -> Envelope | None:
+            nonlocal result
+            result = default if env is None else env.value
+            return None if env is None else DROP
+
+        await self.update_envelope(key, take)
+        return result
+
+    async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        new = make_envelope(value, ttl, self._now())
+        return await self.update_envelope(key, lambda env: new if env is None else None)
+
+    async def compare_and_swap(
+        self, key: str, expected: Any, new_value: Any, ttl: float | None = None
+    ) -> bool:
+        new = make_envelope(new_value, ttl, self._now())
+        wanted = json_value(expected)
+
+        def swap(env: Envelope | None) -> Envelope | None:
+            return new if values_equal(None if env is None else env.value, wanted) else None
+
+        return await self.update_envelope(key, swap)
+
+    async def touch(self, key: str, ttl: float | None) -> bool:
+        now = self._now()
+        return await self.update_envelope(
+            key, lambda env: None if env is None else make_envelope(env.value, ttl, now)
+        )
+
+    async def increment(self, key: str, amount: int | float = 1) -> int | float:
+        result = amount
+
+        def bump(env: Envelope | None) -> Envelope:
+            nonlocal result
+            env = env or Envelope(None)
+            result = next_numeric(env.value, amount)
+            return Envelope(result, env.expires_at, env.stale_at)
+
+        await self.update_envelope(key, bump)
+        return result
 
     async def decrement(self, key: str, amount: int | float = 1) -> int | float:
         return await self.increment(key, -amount)
 
-    def _window_lock(self) -> asyncio.Lock:
-        lock: asyncio.Lock | None = self.__dict__.get("_window_lock_obj")
-        if lock is None:
-            lock = self.__dict__["_window_lock_obj"] = asyncio.Lock()
-        return lock
-
-    def _window_guard(self) -> AbstractContextManager[None]:
-        """Extra synchronous guard (e.g. cross-process flock) held during increment_window."""
-        return contextlib.nullcontext()
-
     async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
-        """Atomically (per store instance) bump a fixed-window counter."""
-        async with self._window_lock():
-            with self._window_guard():
-                return await self._bump_window(key, ttl)
-
-    async def _bump_window(self, key: str, ttl: float) -> tuple[int, float]:
+        """Atomically bump a fixed-window counter."""
         now = self._now()
-        env = await self.get_envelope(key)
-        count, reset_at = advance_window(None if env is None else env.value, now, ttl)
-        await self.put_envelope(
-            key, Envelope(window_value(count, reset_at), expires_at=reset_at), None
-        )
-        return count, reset_at
+        window = (0, now)
 
-    async def increment(self, key: str, amount: int | float = 1) -> int | float:
-        raise NotImplementedError
+        def bump(env: Envelope | None) -> Envelope:
+            nonlocal window
+            window = advance_window(None if env is None else env.value, now, ttl)
+            return Envelope(window_value(*window), expires_at=window[1])
+
+        await self.update_envelope(key, bump)
+        return window

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import copy
 import inspect
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+from karu._internal.callables import takes_positional
+from karu._internal.json import copy_value, json_value
 from karu._internal.scope import current_tx, current_unit
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
@@ -25,12 +26,6 @@ _FEATURE_MEMO_KEY = "karu.feature.memo"
 _FEATURE_TX_KEY = "karu.feature.tx_observers"
 
 type CheckObserver = Callable[[str, str, Any], None]
-
-
-def _clone_value(val: Any) -> Any:
-    if val is None or type(val) in (bool, int, float, str):
-        return val
-    return copy.deepcopy(val)
 
 
 class _RollbackFlushObserver:
@@ -58,26 +53,8 @@ class _RollbackFlushObserver:
             self._watched.discard(self._tx_id)
 
 
-async def _invoke_callback(fn: Callable[..., Any], value: Any, *, pass_value: bool) -> Any:
-    if pass_value:
-        try:
-            sig = inspect.signature(fn)
-            params = list(sig.parameters.values())
-            accepts_arg = any(
-                p.kind
-                in (
-                    inspect.Parameter.POSITIONAL_ONLY,
-                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                    inspect.Parameter.VAR_POSITIONAL,
-                )
-                for p in params
-            )
-        except (TypeError, ValueError):
-            accepts_arg = True
-        res = fn(value) if accepts_arg else fn()
-    else:
-        res = fn()
-    return await res if inspect.isawaitable(res) else res
+async def _await_if_needed(result: Any) -> Any:
+    return await result if inspect.isawaitable(result) else result
 
 
 class ScopedFeatures:
@@ -241,13 +218,13 @@ class FeatureManager:
 
     def _record_check(self, name: str, scope_key: str, value: Any) -> None:
         if self._on_check is not None:
-            self._on_check(name, scope_key, _clone_value(value))
+            self._on_check(name, scope_key, copy_value(value))
 
     def set_memo(self, name: str, scope_key: str, value: Any) -> None:
         """Write ``value`` into the active UnitScope's memo for ``(name, scope_key)``."""
         memo = self._memo(create=True)
         if memo is not None:
-            memo[(name, scope_key)] = _clone_value(value)
+            memo[(name, scope_key)] = copy_value(value)
 
     def drop_memo(self, name: str, scope_key: str) -> None:
         """Remove ``(name, scope_key)`` from the active UnitScope's memo."""
@@ -279,37 +256,30 @@ class FeatureManager:
         memo = self._memo(create=True)
         cache_key = (key, scope_key)
         if memo is not None and cache_key in memo:
-            val = _clone_value(memo[cache_key])
-            self._record_check(key, scope_key, val)
-            return val
-
-        found, stored_val = await self._store.get(key, scope_key)
-        if found:
-            if memo is not None:
-                memo[cache_key] = _clone_value(stored_val)
-            out = _clone_value(stored_val)
-            self._record_check(key, scope_key, out)
-            return out
-
-        if key not in self._definitions:
-            if memo is not None:
-                memo[cache_key] = False
-            self._record_check(key, scope_key, False)
-            return False
-
-        defn = self._definitions[key]
-        if isinstance(defn, bool):
-            resolved: Any = defn
+            val = memo[cache_key]
         else:
-            raw = defn(scope)
-            resolved = await raw if inspect.isawaitable(raw) else raw
+            val = await self._stored_or_resolved(key, scope_key, scope)
+            if memo is not None:
+                memo[cache_key] = copy_value(val)
+        self._record_check(key, scope_key, val)
+        return copy_value(val)
 
-        await self._store.set(key, scope_key, resolved)
+    async def _stored_or_resolved(self, key: str, scope_key: str, scope: Any) -> Any:
+        found, stored = await self._store.get(key, scope_key)
+        if found:
+            return stored
+        if key not in self._definitions:
+            return False
+        defn = self._definitions[key]
+        resolved = json_value(
+            defn if isinstance(defn, bool) else await _await_if_needed(defn(scope))
+        )
+        if not await self._store.add(key, scope_key, resolved):
+            # Another check or an activate() stored a value while the resolver ran: it wins.
+            found, stored = await self._store.get(key, scope_key)
+            return stored if found else resolved
         self._watch_tx_rollback()
-        if memo is not None:
-            memo[cache_key] = _clone_value(resolved)
-        self._record_check(key, scope_key, resolved)
-        return _clone_value(resolved)
+        return resolved
 
     async def values(self, names: Iterable[str], scope: Any = None) -> dict[str, Any]:
         """Return a mapping of feature names to their resolved values for ``scope``."""
@@ -346,13 +316,15 @@ class FeatureManager:
         *,
         scope: Any = None,
     ) -> Any:
-        """Run ``when_active`` (receiving the value if accepted) or ``when_inactive``."""
+        """Run ``when_active`` or ``when_inactive``.
+
+        ``when_active`` receives the value if it has a positional parameter without a default.
+        """
         val = await self.value(name, scope=scope)
         if bool(val):
-            return await _invoke_callback(when_active, val, pass_value=True)
-        if when_inactive is not None:
-            return await _invoke_callback(when_inactive, val, pass_value=False)
-        return None
+            takes_value = takes_positional(when_active, 1, default=True)
+            return await _await_if_needed(when_active(val) if takes_value else when_active())
+        return None if when_inactive is None else await _await_if_needed(when_inactive())
 
     def for_scope(self, scope: Any) -> ScopedFeatures:
         """Return a lightweight ``ScopedFeatures`` view bound to ``scope``."""
@@ -365,7 +337,7 @@ class FeatureManager:
     async def update_all(self, name: str, value: Any) -> int:
         """Overwrite every stored value of ``name`` and return how many scopes changed."""
         key = validate_feature_name(name)
-        updated = await self._store.update_all(key, value)
+        updated = await self._store.update_all(key, json_value(value))
         self._watch_tx_rollback()
         self.drop_memos({key})
         return updated
@@ -374,6 +346,7 @@ class FeatureManager:
         """Persist ``value`` (default ``True``) for ``(name, scope)`` and update memo."""
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
+        value = json_value(value)
         await self._store.set(key, scope_key, value)
         self._watch_tx_rollback()
         self.set_memo(key, scope_key, value)

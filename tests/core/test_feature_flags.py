@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from karu.feature import (
     DatabaseFeatureStore,
     FeatureManager,
     MemoryFeatureStore,
+    RequireFeature,
     features_migration,
     serialize_scope,
 )
@@ -830,5 +832,116 @@ async def test_feature_fake_and_command_additional_surface() -> None:
             with fake_features(app) as app_fake:
                 app_fake.activate("async-flag")
                 app_fake.assert_active("async-flag")
+    finally:
+        await app.close()
+
+
+# ---------------------------------------------------------------------------
+# Regressions
+# ---------------------------------------------------------------------------
+
+
+async def test_a_running_check_does_not_undo_activate() -> None:
+    manager = FeatureManager()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(_scope: Any) -> bool:
+        started.set()
+        await release.wait()
+        return False
+
+    manager.define("k", slow)
+    check = asyncio.create_task(manager.active("k"))
+    await started.wait()
+    await manager.activate("k")
+    release.set()
+    assert await check is True
+    assert await manager.active("k") is True
+
+
+async def test_concurrent_first_checks_agree() -> None:
+    answers = iter([True, False, True, False])
+
+    async def draw(_scope: Any) -> bool:
+        await asyncio.sleep(0)
+        return next(answers)
+
+    manager = FeatureManager(definitions={"rollout": draw})
+    assert len(set(await asyncio.gather(*(manager.value("rollout") for _ in range(4))))) == 1
+
+
+async def test_first_check_returns_the_stored_form() -> None:
+    manager = FeatureManager(definitions={"limits": lambda _scope: (1, 2)})
+    assert [await manager.value("limits") for _ in range(2)] == [[1, 2], [1, 2]]
+
+
+async def test_fake_returns_the_stored_form_too() -> None:
+    class Tier(Enum):
+        FREE = 0
+
+    async with TestClient(App(Options())) as client:
+        with client.features() as fake:
+            fake.activate("limits", value=(1, 2))
+            assert await client.app.features.value("limits") == [1, 2]
+            fake.define("tier", lambda _scope: Tier.FREE)
+            fake.assert_inactive("tier")
+            assert await client.app.features.active("tier") is False
+            fake.activate_for_everyone("limits", {1: "a"})
+            assert await client.app.features.value("limits") == {"1": "a"}
+
+
+async def test_optional_callback_parameters_keep_their_defaults() -> None:
+    manager = FeatureManager(definitions={"on": True})
+
+    def show(page: int = 1) -> int:
+        return page
+
+    assert await manager.when("on", show) == 1
+    assert await manager.when("on", lambda value: value) is True
+
+
+async def test_on_inactive_keeps_its_own_optional_parameter() -> None:
+    def deny(request: Request, status: int = 403) -> Response:
+        return json_response({}, status=status)
+
+    def routes(r: Any) -> None:
+        r.get("/x", lambda request: json_response({})).middleware(
+            RequireFeature("beta", on_inactive=deny)
+        )
+
+    async with TestClient(App(Options(routes=Routes(web=routes)))) as client:
+        assert (await client.get("/x")).status_code == 403
+
+
+async def test_concurrent_first_checks_inside_refresh_database() -> None:
+    app = App(
+        Options(
+            env=read_testing_env({"DB_URL": "sqlite+aiosqlite:///:memory:"}),
+            migrations=(features_migration(),),
+            features={"k": True},
+        )
+    )
+    app.swap_features(FeatureManager(DatabaseFeatureStore(app), {"k": True}))
+
+    async def check() -> bool:
+        async with app.scope():
+            return await app.features.active("k", scope="new")
+
+    async with TestClient(app) as client, client.refresh_database():
+        assert await asyncio.gather(*(check() for _ in range(5))) == [True] * 5
+
+
+@pytest.mark.integration
+async def test_long_scopes_fit_the_database_column(pg_schema_url: str) -> None:
+    app = App(
+        Options(env=read_testing_env({"DB_URL": pg_schema_url}), migrations=(features_migration(),))
+    )
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            store = DatabaseFeatureStore(app)
+            await store.set("f", "s" * 300 + "1", True)
+            assert await store.get("f", "s" * 300 + "1") == (True, True)
+            assert await store.get("f", "s" * 300 + "2") == (False, None)
     finally:
         await app.close()

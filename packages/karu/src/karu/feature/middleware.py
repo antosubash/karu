@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.callables import takes_positional
 from karu.feature.types import normalize_feature_names
 
 if TYPE_CHECKING:
@@ -21,23 +22,6 @@ type InactiveHandler = (
     Callable[[Request, tuple[str, ...]], Awaitable[Response] | Response]
     | Callable[[Request], Awaitable[Response] | Response]
 )
-
-
-def _accepts_two_positional(fn: Callable[..., Any]) -> bool:
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return False
-    positional = 0
-    for param in sig.parameters.values():
-        if param.kind is inspect.Parameter.VAR_POSITIONAL:
-            return True
-        if param.kind in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        ):
-            positional += 1
-    return positional >= 2
 
 
 class RequireFeature:
@@ -92,7 +76,7 @@ class RequireFeature:
             handler: Any = self._on_inactive
             res = (
                 handler(request, self._features)
-                if _accepts_two_positional(handler)
+                if takes_positional(handler, 2, default=False)
                 else handler(request)
             )
             return await res if inspect.isawaitable(res) else res

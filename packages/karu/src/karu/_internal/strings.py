@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
 from karu.strings.inflect import singular
 
 __all__ = [
+    "bounded_key",
     "decode_redis_text",
     "escape_redis_glob",
     "simple_singularize",
@@ -22,6 +24,14 @@ def validate_sql_identifier(name: str, *, label: str = "SQL identifier") -> str:
     if not isinstance(name, str) or not _SQL_IDENT_RE.fullmatch(name):
         raise ValueError(f"Invalid {label}: {name!r}.")
     return name
+
+
+def bounded_key(key: str, limit: int = 255) -> str:
+    """Return ``key``, or a prefix plus its SHA-256 when it is too long for a ``limit`` column."""
+    if len(key) <= limit:
+        return key
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+    return f"{key[: limit - len(digest) - 1]}:{digest}"
 
 
 def escape_redis_glob(pattern: str) -> str:

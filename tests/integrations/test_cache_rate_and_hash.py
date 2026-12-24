@@ -31,6 +31,7 @@ from karu.cache import (
     MemoryStore,
     create_cache_tables,
 )
+from karu.cache.repository import _Flight
 from karu.config.models import DatabaseConfig, HashingConfig
 from karu.console.command import ConsoleContext
 from karu.console.runner import Console
@@ -592,6 +593,6 @@ async def test_flexible_takes_over_from_a_refresh_that_is_still_cleaning_up() ->
     repo = CacheManager().register("other", MemoryStore())
     abandoned: asyncio.Future[object] = asyncio.get_running_loop().create_future()
     abandoned.cancel()
-    repo._inflight["k"] = abandoned
+    repo._inflight["k"] = _Flight(abandoned)
     async with asyncio.timeout(1):
         assert await repo.flexible("k", 10, 10, lambda: 7) == 7

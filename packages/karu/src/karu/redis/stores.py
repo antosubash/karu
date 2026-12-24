@@ -9,30 +9,27 @@ from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu._internal.strings import decode_redis_text, escape_redis_glob
 from karu.cache.store import (
+    DROP,
     BaseEnvelopeStore,
     Envelope,
-    decode_envelope,
+    EnvelopeChange,
     encode_envelope,
-    make_envelope,
-    resolve_ttl_expiry,
+    live_envelope,
+    with_ttl,
 )
 from karu.redis._scripts import (
-    ADD_SCRIPT,
-    CAS_SCRIPT,
     INCR_SCRIPT,
     INCR_WINDOW_SCRIPT,
     RELEASE_LOCK_SCRIPT,
     SESSION_INVALIDATE_SCRIPT,
     SESSION_WRITE_SCRIPT,
-    TOUCH_SCRIPT,
+    SWAP_SCRIPT,
 )
 
 __all__ = ["RedisCacheStore", "RedisSessionStore"]
 
 
-def _ttl_ms(ttl: float | None) -> int:
-    if ttl is None:
-        return 0
+def _ttl_ms(ttl: float) -> int:
     return max(1, math.ceil(float(ttl) * 1000.0))
 
 
@@ -65,65 +62,43 @@ class RedisCacheStore(BaseEnvelopeStore):
         return f"{self._prefix}l:{name}"
 
     async def get_envelope(self, key: str) -> Envelope | None:
-        raw = await self._client.get(self._k(key))
-        if raw is None:
-            return None
-        env = decode_envelope(raw)
-        if env.is_expired(self._now()):
-            await self.forget(key)
-            return None
-        return env
+        return live_envelope(await self._client.get(self._k(key)), self._now())
+
+    async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        if not keys:
+            return {}
+        now = self._now()
+        raws = await self._client.mget([self._k(key) for key in keys])
+        envelopes = zip(keys, (live_envelope(raw, now) for raw in raws), strict=True)
+        return {key: None if env is None else env.value for key, env in envelopes}
+
+    def _expiry_ms(self, envelope: Envelope) -> int:
+        """Milliseconds until Redis may drop the entry, or 0 to keep it."""
+        expiry = envelope.hard_expiry()
+        return 0 if expiry is None else _ttl_ms(expiry - self._now())
 
     async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        now = self._now()
-        if ttl is not None and envelope.expires_at is None and envelope.stale_at is None:
-            envelope = Envelope(value=envelope.value, expires_at=resolve_ttl_expiry(ttl, now))
-        if ttl is not None and ttl <= 0:
-            await self.forget(key)
-            return True
-        payload = encode_envelope(envelope)
-        hard = envelope.hard_expiry()
-        px = _ttl_ms(ttl) if ttl is not None else (_ttl_ms(hard - now) if hard is not None else 0)
-        if px > 0:
-            await self._client.set(self._k(key), payload, px=px)
-        else:
-            await self._client.set(self._k(key), payload)
+        envelope = with_ttl(envelope, ttl, self._now())
+        px = self._expiry_ms(envelope)
+        await self._client.set(self._k(key), encode_envelope(envelope), px=px or None)
         return True
 
-    async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
-        now = self._now()
-        if ttl is not None and ttl <= 0:
-            return await self.get_envelope(key) is None
-        payload = encode_envelope(make_envelope(value, ttl, now))
-        px = _ttl_ms(ttl)
-        res = await self._client.eval(ADD_SCRIPT, 1, self._k(key), payload, str(px), str(now))
-        return bool(int(res))
-
-    async def compare_and_swap(
-        self, key: str, expected: Any, new_value: Any, ttl: float | None = None
-    ) -> bool:
-        now = self._now()
-        expected_json = encode_json(expected)
-        new_payload = encode_envelope(make_envelope(new_value, ttl, now))
-        px = _ttl_ms(ttl)
-        res = await self._client.eval(
-            CAS_SCRIPT, 1, self._k(key), expected_json, new_payload, str(px), str(now)
-        )
-        return bool(int(res))
-
-    async def touch(self, key: str, ttl: float | None) -> bool:
-        now = self._now()
-        if ttl is None:
-            px = 0
-            exp_arg = ""
-        elif ttl <= 0:
-            px = -1
-            exp_arg = ""
-        else:
-            px = _ttl_ms(ttl)
-            exp_arg = str(resolve_ttl_expiry(ttl, now))
-        res = await self._client.eval(TOUCH_SCRIPT, 1, self._k(key), str(now), str(px), exp_arg)
-        return bool(int(res))
+    async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
+        while True:  # each failed swap means that another writer succeeded
+            raw = await self._client.get(self._k(key))
+            new = change(live_envelope(raw, self._now()))
+            if new is None:
+                return False
+            swapped = await self._client.eval(
+                SWAP_SCRIPT,
+                1,
+                self._k(key),
+                b"" if raw is None else raw,
+                b"" if new is DROP else encode_envelope(new),
+                str(self._expiry_ms(new)),
+            )
+            if int(swapped):
+                return True
 
     async def increment(self, key: str, amount: int | float = 1) -> int | float:
         try:

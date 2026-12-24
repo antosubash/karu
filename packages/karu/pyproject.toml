@@ -46,9 +46,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-db = ["sqlalchemy[asyncio]>=2.0.28", "alembic>=1.18.2"]
-postgres = ["sqlalchemy[asyncio]>=2.0.28", "alembic>=1.18.2", "psycopg[binary]>=3.2"]
-sqlite = ["sqlalchemy[asyncio]>=2.0.28", "alembic>=1.18.2", "aiosqlite>=0.20"]
+db = ["sqlalchemy[asyncio]>=2.0.45", "alembic>=1.18.5"]
+postgres = ["sqlalchemy[asyncio]>=2.0.45", "alembic>=1.18.5", "psycopg[binary]>=3.2"]
+sqlite = ["sqlalchemy[asyncio]>=2.0.45", "alembic>=1.18.5", "aiosqlite>=0.20"]
 redis = ["redis>=5.3"]
 storage = ["obstore>=0.5"]
 mail = ["aiosmtplib>=3.0"]

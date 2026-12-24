@@ -18,6 +18,7 @@ from karu.scaffold._make_base import (
     class_name,
     database_dir,
     display_path,
+    import_path,
     is_keyword,
     make_params,
     module_defining,
@@ -222,7 +223,9 @@ class MakeListenerCommand(SimpleMake):
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del name
         module, event = self._event(c)
-        return _stubs.LISTENER.format(func=snake, event_module=f"app.events.{module}", event=event)
+        return _stubs.LISTENER.format(
+            func=snake, event_module=import_path("app.events", module), event=event
+        )
 
     def refusal(self, c: ConsoleContext, name: str) -> str | None:
         del name
@@ -251,7 +254,7 @@ class MakeListenerCommand(SimpleMake):
             package="app.listeners",
             module=f"app.listeners.{path.stem}",
             name=path.stem,
-            event_module=f"app.events.{module}",
+            event_module=import_path("app.events", module),
             event=event,
         )
         if text is None:

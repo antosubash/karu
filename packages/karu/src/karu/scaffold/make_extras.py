@@ -7,7 +7,7 @@ from pathlib import Path
 from karu._internal.fs import resolve_app_root
 from karu.console.command import ConsoleContext
 from karu.scaffold import _stubs
-from karu.scaffold._make_base import SimpleMake, module_defining, snake_case
+from karu.scaffold._make_base import SimpleMake, import_path, module_defining, snake_case
 
 __all__ = [
     "MakeMailCommand",
@@ -188,10 +188,11 @@ class MakePolicyCommand(SimpleMake):
         modules: dict[str, set[str]] = {}
         for needed in (model, "User"):
             found = module_defining(self._models(c), needed)
-            modules.setdefault(found or snake_case(needed), set()).add(needed)
+            path = import_path("app.models", found or snake_case(needed))
+            modules.setdefault(path, set()).add(needed)
         imports = [
-            f"from app.models.{found} import {', '.join(sorted(names))}"
-            for found, names in sorted(modules.items())
+            f"from {path} import {', '.join(sorted(names))}"
+            for path, names in sorted(modules.items())
         ]
         return _POLICY_STUB.format(
             name=name,

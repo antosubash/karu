@@ -22,6 +22,7 @@ __all__ = [
     "database_dir",
     "display_path",
     "ensure_package",
+    "import_path",
     "is_keyword",
     "make_params",
     "module_defining",
@@ -68,6 +69,11 @@ def module_defining(folder: Path, name: str) -> str | None:
         if any(isinstance(node, ast.ClassDef) and node.name == name for node in tree.body):
             return path.stem
     return None
+
+
+def import_path(package: str, module: str) -> str:
+    """Where to import from what ``module`` of ``package`` defines."""
+    return package if module == "__init__" else f"{package}.{module}"
 
 
 def class_name(c: ConsoleContext, *, prefix: str = "") -> str | None:

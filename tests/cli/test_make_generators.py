@@ -256,6 +256,19 @@ def test_generators_use_the_classes_an_app_has_wherever_they_are(tmp_path: Path)
     assert policy.returncode == 0, policy.stderr
 
 
+def test_classes_in_a_package_file_are_imported_from_the_package(tmp_path: Path) -> None:
+    """``app.events.__init__`` would be a second copy, whose events reach no listener."""
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    (target / "app/events/__init__.py").write_text(
+        "from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass PostPublished: ...\n"
+    )
+    result = _cli(target, "make:listener", "TellReaders", "--event=PostPublished")
+    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ("tell_readers", "__init__"):
+        written = (target / f"app/listeners/{name}.py").read_text()
+        assert "from app.events import PostPublished\n" in written
+
+
 def test_handlers_follow_what_the_app_can_show(tmp_path: Path) -> None:
     api = scaffold_app("api", dest_dir=tmp_path, api=True)
     (api / "resources" / "views" / "emails").mkdir(parents=True)

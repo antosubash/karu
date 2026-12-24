@@ -40,13 +40,12 @@ SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
     }
 )
 
-_QUERY_SECRET_KEYS: tuple[str, ...] = (
+_QUERY_SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | {
     "access_token",
     "api_key",
-    "password",
     "secret",
     "token",
-)
+}
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@?#]*):([^/\s@?#]+)@")
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(

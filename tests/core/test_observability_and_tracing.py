@@ -5,8 +5,10 @@ from __future__ import annotations
 import contextlib
 import importlib
 import importlib.util
+import threading
 from collections.abc import Generator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 import pytest
@@ -482,6 +484,48 @@ async def test_otel_tracer_with_real_sdk_in_memory_exporter() -> None:
 
     finished = exporter.get_finished_spans()
     assert any(s.name == "http.request" for s in finished)
+
+
+@pytest.mark.integration
+async def test_a_tracing_endpoint_receives_the_spans_of_the_app() -> None:
+    received: list[tuple[str, str | None, bytes]] = []
+
+    class Collector(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append((self.path, self.headers["X-Team"], body))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            """Keep the request log out of the test output."""
+
+    async def ok(_req: Request) -> Response:
+        return text("ok")
+
+    with HTTPServer(("127.0.0.1", 0), Collector) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            config = OTelConfig(
+                service_name="billing",
+                otlp_endpoint=f"http://127.0.0.1:{server.server_port}/v1/traces",
+                headers={"X-Team": "payments"},
+            )
+            routes = Routes(web=lambda r: r.get("/hello", ok))
+            app = App(Options(env=_test_env(), routes=routes, tracer=config))
+            async with TestClient(app) as client:
+                assert (await client.get("/hello")).status_code == 200
+        finally:
+            server.shutdown()
+            thread.join()
+
+    # Stopping the app sends the spans that are still waiting.
+    assert received
+    assert {(path, team) for path, team, _ in received} == {("/v1/traces", "payments")}
+    sent = b"".join(body for _, _, body in received)
+    assert b"http.request" in sent
+    assert b"billing" in sent
 
 
 def test_metrics_number_precision_and_registry_validation_boundaries() -> None:

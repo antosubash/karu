@@ -237,6 +237,7 @@ def test_new_command_click_cli(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.timeout(600)  # builds the wheel and installs it from the network
 def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path) -> None:
     uv_bin = shutil.which("uv")
     assert uv_bin is not None, "uv executable not found on PATH"

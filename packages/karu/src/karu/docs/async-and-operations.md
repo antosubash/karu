@@ -32,7 +32,7 @@ Inspect registered listeners with the `event:list` console command.
 **Model lifecycle events.** `karu.model` dispatches `Creating`/`Created`, `Updating`/`Updated`, `Saving`/`Saved`, `Deleting`/`Deleted` and `Restoring`/`Restored` through `app.events` (inside a scope) for single-model writes (`model.create`, `save`, `update`, `delete`, `restore`). These are generic classes with a `model` field, so a listener on `Created` receives every model's creations — filter on the type:
 
 ```python
-from karu.model import Created
+from karu.orm import Created
 
 
 async def audit_account_created(event: Created) -> None:
@@ -403,7 +403,7 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 
 | Command | Writes |
 | --- | --- |
-| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (`@model.dataclass` with `id`/`name`/timestamps); `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
+| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (a SQLAlchemy model with `id`/`name`/timestamps, and `app/models/base.py` if it is missing); `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
 | `make:migration <name>` | `app/database/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `make:handler <Name>` | `app/handlers/<snake>.py` with `index`/`show` handlers |
 | `make:test <Name>` | `tests/feature/test_<snake>.py` using the `client` fixture from `tests/conftest.py`, or `TestClient(create_options())` when there is none |

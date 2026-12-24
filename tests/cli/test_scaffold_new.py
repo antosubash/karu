@@ -211,7 +211,9 @@ from app.models import User
 
 async def test_preferred_locale(client, monkeypatch):
     async def find_by_id(user_id):
-        return User(id=1, name="Ana", email="ana@example.com", password="")
+        found = User(name="Ana", email="ana@example.com", password="")
+        found.id = user_id
+        return found
 
     monkeypatch.setattr(User, "preferred_locale", "es", raising=False)
     monkeypatch.setattr(client.app.users, "find_by_id", find_by_id)

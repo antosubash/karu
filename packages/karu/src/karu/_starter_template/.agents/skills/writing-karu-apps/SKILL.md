@@ -31,7 +31,7 @@ app/
   bootstrap.py             # create_options(env: Env | None = None) -> Options
   routes/                  # web.py, api.py, channels.py: one register() function each
   handlers/                # one module per resource (index, show, store, ...)
-  models/                  # @model.dataclass models and their policies
+  models/                  # SQLAlchemy models (karu.orm) and their policies
   services.py              # shared clients, built once: Services.build(env), services()
   middleware.py            # props shared with every Inertia page (scaffolded apps)
   commands/                # COMMANDS tuple, plus schedule.py

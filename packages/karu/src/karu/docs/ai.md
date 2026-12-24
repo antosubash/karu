@@ -20,7 +20,7 @@ A model on your own machine works too, for example `AI_MODEL=ollama:qwen3` with 
 ```python
 # app/agents/support.py
 from app.models import Order
-from karu import ai, model
+from karu import ai, db
 from pydantic_ai import Agent
 
 support = Agent(
@@ -33,7 +33,8 @@ support = Agent(
 @support.tool_plain
 async def order_status(number: int) -> str:
     """The status of an order."""
-    order = await model.query(Order).where("number", number).first()
+    async with db.session(read_only=True) as session:
+        order = await session.scalar(select(Order).where(Order.number == number))
     return "unknown order" if order is None else order.status
 ```
 

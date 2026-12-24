@@ -29,7 +29,7 @@ Key `Options` fields (`karu.options.Options`):
 
 - Core: `config`, `configure`, `env`, `base_path`, `packages`, `routes`, `middleware`, `commands`, `services`, `register`, `tracer` (`TelemetryTracer | OTelConfig | None`), `metrics` (`MetricsConfig | None`), `cors`, `errors`, `openapi` (`OpenAPIConfig | None`).
 - Logging: `logger`, `log_handler` (single handler or sequence), `log_secret_keys`, `log_extra_processors`.
-- Data & ORM: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`, `morphs`.
+- Data: `db`, `db_password`, `query_listeners`, `migrations`, `schema_dump`, `seeders`.
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`, `workflows`, `workflow_store` (`WorkflowStore | Callable[[App], WorkflowStore] | None`).
 - Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
 - Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`, `configure_views`, `locales_path` (see [Localization](localization.md)).
@@ -77,7 +77,6 @@ class BillingPackage:
         r.commands(SyncInvoicesCommand())
         r.migrations(m20260101_create_invoices)
         r.seeders(BillingSeeder)
-        r.morphs({"invoice": Invoice})
         r.listen(InvoicePaid, send_receipt, after_commit=True)
         r.jobs(ChargeCardJob)
         r.ticks(metrics_tick)
@@ -114,7 +113,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 
 ### Registrar problems and hooks
 
-- `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate morph alias/rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
+- `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
 - `r.on_startup(fn)` — sync or async, run in registration order inside an app `UnitScope` during lifespan/`async with app` startup, before ticks start and before the server accepts traffic or `queue:work` begins. Console commands run them too (a one-off command that dispatches a batch needs the callbacks you register there), except the schema/introspection built-ins — `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `make:job`, `schema:dump`, `route:list`, `openapi:export`, `event:list`, `schedule:list`, `vendor:publish`, `i18n:extract`, `i18n:check` — which skip the startup hooks (and the matching `on_shutdown` hooks) so a hook may touch tables `migrate` has not created yet. Set `with_startup_hooks = False` (or `(ctx) -> bool`) on a custom command to opt out the same way. `async with app` and `TestClient` always run them. A raising hook aborts startup with a `StartupError` (the app is shut back down).
 - `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice). If startup fails before it reaches a package's `on_startup` hooks, the shutdown hooks that package registered after them are skipped. Shutdown hooks registered before any `on_startup`, or in `Options.register`, always run. A package whose startup hook failed still runs its shutdown hooks, so write them to cope with a half-finished start.
 - `r.channel(pattern, fn)` — registers a broadcast channel authorizer on this App's hub (`app.reverb.authorize`); see Realtime in [HTTP and Routing](http-and-routing.md).
@@ -140,7 +139,7 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 ## `App` Lifecycle & Runtime Accessors
 
 - Ticks only run in processes that serve or work: the ASGI lifespan (`serve`/uvicorn), `queue:work` (unless `--once`/`--stop-when-empty`), `schedule:work`, and commands that set `with_ticks = True` (or define `with_ticks(ctx) -> bool`). `Tick(..., processes=("schedule",))` places a tick in only some of those process kinds (`serve`, `queue`, `schedule`, or a command's `tick_process`); the default runs it in all. One-off commands (`migrate`, `schedule:run`, `route:list`), `async with app` and `TestClient` never start ticks; in tests run one with `await client.tick("name")` / `await app.run_tick("name")`.
-- `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests). Anything that needs the "current app" — `karu.require_app()`, `karu.db.current()`, model/query helpers, `redirect_route`, `view()`, morph aliases, `dispatch`/`mail.send` — raises `ScopeError` outside a request/command/job/scope; the fix is `async with app.scope(): ...` (or `client.scope()` in tests), or an explicit `db=` argument where the helper accepts one. Scopes are NOT inherited by ticks' child tasks you spawn yourself, nor by `on_shutdown` hooks run outside `app.close()`.
+- `app.scope(with_finish=True)` enters a `UnitScope` outside HTTP (e.g. scripts/tests). Anything that needs the "current app" — `karu.require_app()`, `karu.db.current()`, `db.session()`, query helpers, `redirect_route`, `view()`, `dispatch`/`mail.send` — raises `ScopeError` outside a request/command/job/scope; the fix is `async with app.scope(): ...` (or `client.scope()` in tests), or an explicit `db=` argument where the helper accepts one. Scopes are NOT inherited by ticks' child tasks you spawn yourself, nor by `on_shutdown` hooks run outside `app.close()`.
 - `app.ticks` is a read-only tuple of the registered `Tick` definitions (Options + packages); use `[t.name for t in app.ticks]` to list them and `await app.run_tick(name)` to run one.
 - `app.background(fn)` / `await app.wait_background(timeout=None)` manage tracked background tasks (`wait_background` also awaits `cache.flexible()` stale-while-revalidate refreshes).
 - `await app.close()` shuts down pools, ticks, and resources cleanly.

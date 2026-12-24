@@ -67,6 +67,9 @@ class MakeModelCommand:
         table = c.params["table"] or plural(snake)
         models_dir = target_dir(c, "app/models")
         app_dir = models_dir.parent
+        base = models_dir / "base.py"
+        if not base.exists() and not write_new_file(c, base, _stubs.MODEL_BASE):
+            return 1
         if not write_new_file(
             c, models_dir / f"{snake}.py", _stubs.MODEL.format(name=name, table=table)
         ):

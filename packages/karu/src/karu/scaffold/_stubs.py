@@ -11,29 +11,41 @@ __all__ = [
     "MIGRATION_BLANK",
     "MIGRATION_CREATE",
     "MODEL",
+    "MODEL_BASE",
     "SEEDER",
     "TEST",
     "TEST_WITH_CLIENT",
 ]
 
+MODEL_BASE = '''"""The base class of every model in this app."""
+
+from __future__ import annotations
+
+from karu import orm
+from sqlalchemy.orm import DeclarativeBase
+
+
+class Base(orm.Model, DeclarativeBase):
+    """Models inherit from this class, so that they know each other's tables."""
+'''
+
 MODEL = '''"""{name} model."""
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Annotated
+from karu import orm
+from sqlalchemy.orm import Mapped, mapped_column
 
-from karu import model
+from app.models.base import Base
 
 
-@model.dataclass(kw_only=True, slots=True, table="{table}")
-class {name}(model.Model):
+class {name}(orm.Timestamps, Base):
     """A persisted row of the ``{table}`` table."""
 
-    id: Annotated[int | None, model.pk()] = None
-    name: str
-    created_at: Annotated[datetime | None, model.created_at_col()] = None
-    updated_at: Annotated[datetime | None, model.updated_at_col()] = None
+    __tablename__ = "{table}"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
 '''
 
 FACTORY = '''"""Factory producing {name} rows for tests and seeders."""

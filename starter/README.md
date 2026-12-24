@@ -1,6 +1,6 @@
 # Karu Starter Application
 
-Full-stack starter application powered by the pure ASGI 3.0 Karu HTTP kernel, Inertia v3 + React + Vite + Tailwind CSS, SQLAlchemy Core migrations and seeders, `@model.dataclass` models (`Note`, `User`), and session authentication.
+Full-stack starter application powered by the pure ASGI 3.0 Karu HTTP kernel, Inertia v3 + React + Vite + Tailwind CSS, SQLAlchemy Core migrations and seeders, SQLAlchemy models (`Note`, `User`), and session authentication.
 
 ## Running Locally
 

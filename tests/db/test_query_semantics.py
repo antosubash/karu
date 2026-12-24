@@ -456,8 +456,11 @@ async def test_rows_have_the_columns_added_since_the_last_read(db: DB) -> None:
     await schema.create("grows", lambda t: t.id())
     await db.table("grows").insert({"id": 1})
     assert await db.table("grows").get() == [{"id": 1}]
+    more = db.table("grows").select("grows.*", raw("9 as z"))
+    assert await more.get() == [{"id": 1, "z": 9}]
     await schema.alter("grows", lambda t: t.integer("n").default(2))
     assert await db.table("grows").get() == [{"id": 1, "n": 2}]
+    assert await more.get() == [{"id": 1, "n": 2, "z": 9}]
 
 
 async def test_distinct_queries_can_be_ordered_by_a_selected_expression(db: DB) -> None:

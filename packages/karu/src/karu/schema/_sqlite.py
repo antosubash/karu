@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections import Counter, defaultdict
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Sequence
 from typing import Any, NamedTuple
 
 import sqlalchemy as sa
@@ -76,34 +75,16 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
     return False
 
 
-def sqlite_foreign_key_violations(
-    conn: Any, renamed: Mapping[str, str]
-) -> dict[tuple[Any, ...], list[str]]:
-    """Return a "child -> parent" line for each row whose parent is missing.
-
-    They are grouped by columns and values, which stay the same when a table is renamed or a
-    rebuild renumbers its rows. ``renamed`` maps new column names to old ones.
-    """
-    found: defaultdict[tuple[Any, ...], list[str]] = defaultdict(list)
+def sqlite_foreign_key_violations(conn: Any) -> list[str]:
+    """Return a "child -> parent" line for each row whose parent is missing."""
+    found: list[str] = []
     for table in sa.inspect(conn).get_table_names():
-        name = _quote(table)
         try:
-            broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({name})").fetchall()
+            broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({_quote(table)})").fetchall()
         except OperationalError as exc:  # the parent has no unique index on the key's columns
-            found[("mismatch",)].append(str(exc.orig))
-            continue
-        keys = _foreign_keys(conn, table) if broken else {}
-        check = sa.func.pragma_foreign_key_check(table).table_valued("rowid", "fkid")
-        for (key_id, parent), count in Counter((row[3], row[2]) for row in broken).items():
-            columns, label = keys[key_id].columns, f"{table} -> {parent}"
-            old_columns = tuple(renamed.get(name, name) for name in columns)
-            if broken[0][1] is None:  # a table without row ids
-                found[old_columns] += [label] * count
-                continue
-            rows = sa.select(check.c.rowid).where(check.c.fkid == key_id)
-            stmt = sa.select(*map(sa.column, columns)).select_from(sa.table(table))
-            for row in conn.execute(stmt.where(sa.literal_column("rowid").in_(rows))):
-                found[*old_columns, *row].append(label)
+            found.append(str(exc.orig))
+        else:
+            found += [f"{table} -> {parent}" for _, _, parent, _ in broken]
     return found
 
 
@@ -127,12 +108,8 @@ def _quote(name: str) -> str:
     return f'"{escaped}"'
 
 
-_TEXT = re.compile(r"'(?:[^']|'')*'")
-
-
-def _words(sql: str) -> set[str]:
-    """Return the identifiers and keywords in ``sql``, in lower case, without its text."""
-    return {word.lower() for word in re.findall(r"\w+", _TEXT.sub(" ", sql))}
+#: Text and comments, in which words mean nothing.
+_TEXT = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*[\s\S]*?\*/")
 
 
 #: Keywords of expressions and indexes. SQLite refuses most of them as column names.
@@ -162,7 +139,8 @@ _KEYWORDS = frozenset(
         "where",
     }
 )
-_COLUMN = re.compile(r'"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]|(\w+)(?!\w)(?!\s*\()')
+_QUOTED = re.compile(r'"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]')
+_COLUMN = re.compile(rf"{_QUOTED.pattern}|(\w+)(?!\w)(?!\s*\()")
 
 
 def _columns_in(sql: str) -> set[str]:
@@ -173,6 +151,11 @@ def _columns_in(sql: str) -> set[str]:
         if bare.lower() not in _KEYWORDS:
             found.add(bare.lower())
     return found
+
+
+def _has_keyword(sql: str, keyword: str) -> bool:
+    bare = _QUOTED.sub(" ", _TEXT.sub(" ", sql))
+    return re.search(rf"\b{keyword}\b", bare, re.IGNORECASE) is not None
 
 
 def _to_closing_parenthesis(sql: str) -> str:
@@ -193,8 +176,7 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
     sql = conn.exec_driver_sql(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
     ).scalar()
-    words = _words(sql or "")
-    if "collate" in words:
+    if _has_keyword(sql or "", "collate"):
         raise DialectCapabilityError(
             f"Cannot rebuild SQLite table {table!r}: it has a COLLATE clause, which would be "
             "lost. Recreate the table with raw SQL instead."
@@ -216,7 +198,7 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         autoload_with=conn,
         resolve_fks=False,
         listeners=[("column_reflect", fix_column)],
-        sqlite_autoincrement="autoincrement" in words,
+        sqlite_autoincrement=_has_keyword(sql or "", "autoincrement"),
     )
     for const in list(found.constraints):
         used = {col.name.lower() for col in getattr(const, "columns", ())}

@@ -74,7 +74,8 @@ _IRREGULAR_PLURALS: dict[str, str] = {
     "wife": "wives",
     "wolf": "wolves",
     "woman": "women",
-    # Without these, "-ies" would become "-y".
+    # Without these, "-ies" would become "-y" and "-ches" would become "-ch".
+    "avalanche": "avalanches",
     "birdie": "birdies",
     "brownie": "brownies",
     "calorie": "calories",
@@ -82,8 +83,10 @@ _IRREGULAR_PLURALS: dict[str, str] = {
     "foodie": "foodies",
     "genie": "genies",
     "hoodie": "hoodies",
+    "headache": "headaches",
     "movie": "movies",
     "necktie": "neckties",
+    "niche": "niches",
     "pie": "pies",
     "rookie": "rookies",
     "selfie": "selfies",

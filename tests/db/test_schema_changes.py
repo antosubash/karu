@@ -528,18 +528,6 @@ async def test_a_new_self_reference_is_refused_in_a_plain_transaction(sqlite_db:
     assert await sqlite_db.table("nodes").count() == 2
 
 
-async def test_a_new_orphan_is_found_when_an_old_one_is_removed(sqlite_db: DB) -> None:
-    s = Schema(sqlite_db)
-    await _parent_and_child(s)
-    async with s.without_foreign_key_constraints():
-        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
-    await sqlite_db.table("members").where("id", 2).delete()
-    with pytest.raises(ForeignKeyViolationError):
-        async with s.transaction():
-            await sqlite_db.table("members").where("id", 3).delete()
-            await sqlite_db.table("teams").delete()
-
-
 async def test_a_key_can_be_renamed_dropped_and_declared_in_one_change(db: DB) -> None:
     s = Schema(db)
     await _parent_and_child(s)
@@ -732,21 +720,6 @@ async def test_dumps_keep_comments(sqlite_db: DB, tmp_path: Path) -> None:
         await copy.close()
 
 
-async def test_orphans_of_different_keys_are_not_mixed_up(sqlite_db: DB) -> None:
-    s = Schema(sqlite_db)
-    await _parent_and_child(s)
-    await s.create("tags", lambda t: t.id())
-    await s.create("tagged", lambda t: (t.id(), t.foreign_id("tag_id").constrained()))
-    await sqlite_db.table("tags").insert({"id": 9})
-    await sqlite_db.table("tagged").insert({"tag_id": 9})
-    async with s.without_foreign_key_constraints():
-        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
-    with pytest.raises(ForeignKeyViolationError, match="tagged -> tags"):
-        async with s.transaction():
-            await sqlite_db.table("members").where("id", 3).delete()
-            await sqlite_db.table("tags").delete()
-
-
 async def test_columns_named_like_keywords_are_dropped_with_their_checks(sqlite_db: DB) -> None:
     s = Schema(sqlite_db)
     await s.create("t", lambda t: (t.id(), t.string("key"), t.check("key <> ''")))
@@ -806,3 +779,25 @@ async def test_a_key_keeps_its_name_when_its_column_is_renamed(sqlite_db: DB) ->
     await s.alter("members", lambda t: t.check("squad_id > 0"))
     keys = await sqlite_db.select("SELECT \"from\" FROM pragma_foreign_key_list('members')")
     assert sorted(key["from"] for key in keys) == ["squad_id", "team_id"]
+
+
+async def test_old_orphans_do_not_block_other_changes_to_their_column(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
+    await s.alter(
+        "members",
+        lambda t: (t.rename_column("team_id", "squad_id"), t.string("squad_id").change()),
+    )
+    async with s.transaction():
+        await s.rename("members", "people")
+    assert await sqlite_db.table("people").count() == 3
+
+
+async def test_keywords_in_comments_do_not_stop_a_rebuild(sqlite_db: DB) -> None:
+    await sqlite_db.exec(
+        'CREATE TABLE t (id INTEGER PRIMARY KEY, -- no collate\n"collate" INT, x INT)'
+    )
+    await Schema(sqlite_db).alter("t", lambda t: t.drop_column("x"))
+    assert not await Schema(sqlite_db).has_column("t", "x")

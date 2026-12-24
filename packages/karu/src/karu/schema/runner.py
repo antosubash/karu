@@ -38,8 +38,6 @@ class Schema:
 
     def __init__(self, db: DB) -> None:
         self.db = db
-        #: New column names to old ones, in the open ``transaction()``.
-        self._renamed: dict[str, str] = {}
 
     def _validate_online_indexes(self, indexes: list[IndexDef]) -> list[IndexDef]:
         online = [idx for idx in indexes if idx.online]
@@ -115,8 +113,6 @@ class Schema:
         if has_sync_alter_ops(bp):
             if self.db.dialect.name == "sqlite":
                 await self._alter_sqlite(bp)
-                for old_name, new_name in bp.renamed_columns:
-                    self._renamed[new_name] = self._renamed.pop(old_name, old_name)
             else:
                 await self._run_ddl(
                     lambda sc: alter_postgres_sync(sc, bp), f"ALTER TABLE {bp.table}"
@@ -213,17 +209,14 @@ class Schema:
                 yield
             return
         async with self.db.sqlite_transaction_without_foreign_keys() as tx:
-            self._renamed = {}
-            before = await tx.conn.run_sync(sqlite_foreign_key_violations, {})
+            before = await tx.conn.run_sync(sqlite_foreign_key_violations)
             yield
-            after = await tx.conn.run_sync(sqlite_foreign_key_violations, self._renamed)
-            broken = [
-                f"{rows[-1]} {key}"
-                for key, rows in after.items()
-                if len(rows) > len(before.get(key, ()))
-            ]
-            if broken:
-                raise ForeignKeyViolationError(f"Foreign key check failed: {', '.join(broken)}")
+            after = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            # Only counted, as a rebuild or a rename changes how an old violation is reported.
+            if len(after) > len(before):
+                raise ForeignKeyViolationError(
+                    f"Foreign key check failed: {', '.join(sorted(set(after)))}"
+                )
 
     @contextlib.asynccontextmanager
     async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:

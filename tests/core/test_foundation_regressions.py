@@ -690,7 +690,14 @@ def test_standalone_cli_hides_app_only_commands() -> None:
         assert "serve" not in result.output
         assert "route:list" not in result.output
 
-    assert set(Console(app=None).commands) == {"help", "info", "key:generate", "list", "new"}
+    assert set(Console(app=None).commands) == {
+        "docs:search",
+        "help",
+        "info",
+        "key:generate",
+        "list",
+        "new",
+    }
     app = App(Options(env=read_testing_env()))
     assert {"serve", "route:list"}.issubset(Console(app=app).commands)
 

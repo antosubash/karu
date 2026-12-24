@@ -1,4 +1,4 @@
-"""Model factories for the Karu starter application."""
+"""Factory producing Note rows for tests and seeders."""
 
 from __future__ import annotations
 

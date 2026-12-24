@@ -15,8 +15,9 @@ import pytest
 import karu
 from karu import App, Options
 from karu.config.env import Env, read_testing_env
+from karu.crypt import Encrypter, generate_key
 from karu.queue import MemoryDriver, Worker
-from karu.testing import TestClient
+from karu.testing import RefreshDatabase, TestClient
 from karu.workflow import (
     DatabaseWorkflowStore,
     MemoryWorkflowStore,
@@ -392,7 +393,7 @@ async def test_step_that_raised_can_be_tried_again_under_its_name() -> None:
     assert run.result == "sent"
 
 
-@pytest.mark.parametrize("kind", ["sleep", "signal", "child", "now", "uuid"])
+@pytest.mark.parametrize("kind", ["sleep", "signal", "child", "now", "uuid", "drain", "token"])
 async def test_explicit_keys_can_only_be_used_once(kind: str) -> None:
     class Child(Workflow):
         name = "names.child"
@@ -410,11 +411,14 @@ async def test_explicit_keys_can_only_be_used_once(kind: str) -> None:
                 "child": lambda: ctx.child(Child, key="k"),
                 "now": lambda: ctx.now(key="k"),
                 "uuid": lambda: ctx.uuid(key="k"),
+                "drain": lambda: ctx.inbox("go").drain(key="k"),
+                "token": lambda: ctx.claim_token("go", key="k"),
             }
             await operations[kind]()
             await operations[kind]()
 
-    manager = WorkflowManager(workflows=(SameKey, Child))
+    encrypter = Encrypter(generate_key())
+    manager = WorkflowManager(workflows=(SameKey, Child), encrypter=encrypter)
     run_id = await manager.start(SameKey)
     await manager.signal(run_id, "go", 1)
     await manager.signal(run_id, "go", 2)
@@ -425,6 +429,84 @@ async def test_explicit_keys_can_only_be_used_once(kind: str) -> None:
     run = await manager.status(run_id)
     assert run.status == "failed"
     assert "'k' is used twice" in (run.error or "")
+
+
+# --- Retried steps and parallel branches ---
+
+
+async def test_retried_attempts_replay_the_steps_they_already_finished() -> None:
+    calls: list[str] = []
+
+    class Nested(Workflow):
+        name = "retry.nested"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            async def branch() -> Any:
+                return await ctx.step("inner", lambda: calls.append("inner") or "token")
+
+            async def flaky() -> Any:
+                token = await branch()
+                calls.append("outer")
+                if calls.count("outer") < 3:
+                    raise ConnectionError("try again")
+                return token
+
+            def broken() -> Any:
+                raise ConnectionError("branch")
+
+            with contextlib.suppress(ConnectionError):
+                await ctx.parallel(branch, broken)
+            return await ctx.step("outer", flaky, tries=3)
+
+    manager = WorkflowManager(workflows=(Nested,))
+    run_id = await manager.start(Nested)
+    await manager.run_once(run_id)
+    run = await manager.status(run_id)
+    assert (run.status, run.result) == ("completed", "token"), run.error
+    assert calls == ["inner", "outer", "outer", "outer"]
+
+
+async def test_worker_that_lost_its_run_stops_retrying_the_step() -> None:
+    calls: list[int] = []
+
+    class Charge(Workflow):
+        name = "retry.lost"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            async def charge() -> None:
+                calls.append(1)
+                await manager.cancel(ctx.run_id)
+                await manager.retry(ctx.run_id)
+                raise ConnectionError("down")
+
+            await ctx.step("charge", charge, tries=5)
+
+    manager = WorkflowManager(workflows=(Charge,))
+    run_id = await manager.start(Charge)
+    await manager.run_once(run_id)
+    assert len(calls) == 1
+    assert (await manager.status(run_id)).status == "pending"
+
+
+async def test_parallel_branches_record_inside_a_shared_test_transaction(tmp_path: Path) -> None:
+    class Both(Workflow):
+        name = "retry.both"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            return await ctx.parallel(*(lambda n=n: n for n in range(5)))
+
+    env = read_testing_env(
+        {
+            "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'parallel.db'}",
+            "WORKFLOW_STORE": "database",
+        }
+    )
+    app = App(Options(env=env, workflows=(Both,), migrations=(workflows_migration(),)))
+    async with TestClient(app), RefreshDatabase(app):
+        run_id = await app.workflows.start(Both)
+        await app.workflows.run_once(run_id)
+        run = await app.workflows.status(run_id)
+        assert (run.status, run.result) == ("completed", [0, 1, 2, 3, 4]), run.error
 
 
 # --- Default store ---

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from karu import __version__, config, inertia
 from karu.vite import build_asset_handler
-from karu.web import Request, Response, redirect
+from karu.web import Request, Response
 from karu.web import json as json_response
 
 _PUBLIC_ROOT = Path(__file__).resolve().parent.parent.parent / "public"
@@ -25,12 +25,6 @@ async def index(r: Request) -> Response:
         },
         r=r,
     )
-
-
-async def greet(r: Request) -> Response:
-    """A CSRF-protected form post that flashes a message and redirects back (303)."""
-    inertia.flash("status", "Hello from Karu!", r=r)
-    return redirect("/", status=303)
 
 
 async def not_found(r: Request) -> Response:

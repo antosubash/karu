@@ -38,8 +38,8 @@ async def contained(
 ) -> Any:
     """Run one post-processing step; retry transient errors, then report and return None.
 
-    Bookkeeping that runs after a job is settled (ack/fail) must never kill the worker
-    (Laravel catches Throwable per job); failures are reported via the App's reporter.
+    Bookkeeping that runs after a job is settled (ack/fail) must never kill the worker;
+    failures are reported via the App's reporter.
     """
     attempts = max(1, int(_retries))
     for attempt in range(attempts):

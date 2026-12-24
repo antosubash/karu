@@ -111,7 +111,7 @@ class RateLimiter:
         return self
 
     def for_(self, name: str, fn: RateLimiterFn) -> Self:
-        """Alias of :meth:`define` (Laravel's ``RateLimiter::for``)."""
+        """Alias of :meth:`define`."""
         return self.define(name, fn)
 
     def limiter(self, name: str) -> RateLimiterFn | None:

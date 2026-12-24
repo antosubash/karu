@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.bootstrap import create_options
-from app.factories import NoteFactory
-from app.seeders import NoteSeeder
+from app.database.factories import NoteFactory
+from app.database.seeders.note_seeder import NoteSeeder
 from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient

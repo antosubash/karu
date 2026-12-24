@@ -1,7 +1,7 @@
 [project]
 name = "karu"
 version = "0.1.0"
-description = "A full-stack, async-first Python web framework inspired by Laravel for Go"
+description = "A full-stack, async-first Python web framework"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,7 +14,6 @@ keywords = [
     "async",
     "fullstack",
     "inertia",
-    "laravel",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

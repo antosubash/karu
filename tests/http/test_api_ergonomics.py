@@ -52,8 +52,8 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
     assert (target / ".env").is_file()
     assert (target / ".env.example").is_file()
     assert (target / "app" / "bootstrap.py").is_file()
-    assert (target / "app" / "routes.py").is_file()
-    assert (target / "tests" / "test_smoke.py").is_file()
+    assert (target / "app" / "routes" / "api.py").is_file()
+    assert (target / "tests" / "feature" / "test_api.py").is_file()
     assert not (target / "package.json").exists()
     assert not (target / "vite.config.ts").exists()
     assert not (target / "tsconfig.json").exists()
@@ -66,9 +66,8 @@ def test_scaffold_api_mode_and_cli_flag(tmp_path: Path) -> None:
     assert '__all__ = ["APP_ROOT", "create_options"]' in (
         target / "app" / "bootstrap.py"
     ).read_text(encoding="utf-8")
-    assert '__all__ = ["register_api"]' in (target / "app" / "routes.py").read_text(
-        encoding="utf-8"
-    )
+    api_routes = (target / "app" / "routes" / "api.py").read_text(encoding="utf-8")
+    assert "def register(router: Router, cfg: Config) -> None:" in api_routes
     readme = (target / "README.md").read_text(encoding="utf-8")
     assert "pnpm" not in readme
 

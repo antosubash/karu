@@ -50,6 +50,7 @@ class WorkflowStore(Protocol):
         name: str,
         payload: Mapping[str, Any],
         parent_run_id: str | None = None,
+        queue: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowRun: ...
 
@@ -58,8 +59,10 @@ class WorkflowStore(Protocol):
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]: ...
 
     async def claim_run(
@@ -125,6 +128,21 @@ class WorkflowStore(Protocol):
         """
         ...
 
+    async def drain_signals(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> list[Any]:
+        """Take every unread signal, oldest first.
+
+        With ``event_key``, the batch (even an empty one) is recorded atomically as a
+        ``signal_drain`` history event, for the same reason as in ``consume_signal``.
+        """
+        ...
+
     async def has_pending_signal(self, run_id: str, name: str) -> bool: ...
 
     async def update_status(
@@ -178,10 +196,12 @@ class MemoryWorkflowStore:
         name: str,
         payload: Mapping[str, Any],
         parent_run_id: str | None = None,
+        queue: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowRun:
         ts = self._now(now)
         payload_copy = decode_json(encode_json_str(dict(payload)))
+        cleaned_queue = queue.strip() if isinstance(queue, str) and queue.strip() else None
         async with self._lock:
             if run_id in self._runs:
                 raise WorkflowError(f"Workflow run {run_id!r} already exists.")
@@ -193,6 +213,7 @@ class MemoryWorkflowStore:
                 parent_run_id=parent_run_id,
                 created_at=ts,
                 updated_at=ts,
+                queue=cleaned_queue,
             )
             self._runs[run_id] = run
             self._events[run_id] = []
@@ -205,16 +226,21 @@ class MemoryWorkflowStore:
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]:
         cap = max(0, int(limit))
+        skip = max(0, int(offset))
         async with self._lock:
             items = list(self._runs.values())
+        if workflow_name is not None:
+            items = [r for r in items if r.name == workflow_name]
         if status is not None:
             items = [r for r in items if r.status == status]
         items.sort(key=lambda r: (r.created_at, r.id), reverse=True)
-        return items[:cap]
+        return items[skip : skip + cap]
 
     async def claim_run(
         self,
@@ -339,6 +365,22 @@ class MemoryWorkflowStore:
                 encoded = encode_json_str({"timed_out": False, "payload": payload})
                 self._append_event(run_id, "signal", event_key, encoded, self._now())
         return True, payload
+
+    async def drain_signals(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> list[Any]:
+        async with self._lock:
+            self._check_lease(run_id, lease_token)
+            items = [decode_json(raw) for raw in self._signals.pop((run_id, name), ())]
+            if event_key is not None:
+                encoded = encode_json_str(items)
+                self._append_event(run_id, "signal_drain", event_key, encoded, self._now())
+        return items
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         async with self._lock:

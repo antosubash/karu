@@ -39,7 +39,7 @@ async def _wait_or_stop(stop_event: asyncio.Event, delay: float) -> bool:
 
 
 def _print_report(c: ConsoleContext, report: Any) -> None:
-    """Laravel-style per-task lines: ``Running [name] ... DONE 12ms`` / ``FAIL`` / skipped."""
+    """Per-task lines: ``Running [name] ... DONE 12ms`` / ``FAIL`` / skipped."""
     for o in report.outcomes:
         if o.status == "skipped":
             line = Text.assemble(("SKIP", "yellow"), f" Skipping [{o.name}]: {o.reason}.")

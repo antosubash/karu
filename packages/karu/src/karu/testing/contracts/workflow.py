@@ -26,14 +26,17 @@ async def contract_workflow_store(store: Any) -> None:
         run_id=run_id,
         name="contract.order",
         payload={"order_id": 42, "items": ["a", "b"]},
+        queue="priority",
         now=base_time,
     )
     check(created.id == run_id, "create_run() must preserve run_id")
     check(created.status == "pending", f"initial status must be pending, got {created.status!r}")
     check(created.payload == {"order_id": 42, "items": ["a", "b"]}, "payload mismatch")
+    check(created.queue == "priority", f"create_run() must preserve queue, got {created.queue!r}")
 
     fetched = await store.get_run(run_id)
     check(fetched is not None and fetched.id == run_id, "get_run() must return created run")
+    check(fetched is not None and fetched.queue == "priority", "get_run() must preserve queue")
 
     # Duplicate create_run raises WorkflowError
     try:
@@ -100,6 +103,25 @@ async def contract_workflow_store(store: Any) -> None:
         "has_pending_signal() must be False after all signals are consumed",
     )
 
+    # drain_signals: empty returns []; queued signals drained in FIFO order and cleared
+    check(await store.drain_signals(run_id, "batch") == [], "empty drain_signals() must return []")
+    await store.record_signal(run_id, "batch", {"seq": 1}, now=base_time)
+    await store.record_signal(run_id, "batch", {"seq": 2}, now=base_time + timedelta(seconds=1))
+    await store.record_signal(run_id, "batch", {"seq": 3}, now=base_time + timedelta(seconds=2))
+    drained = await store.drain_signals(run_id, "batch")
+    check(
+        drained == [{"seq": 1}, {"seq": 2}, {"seq": 3}],
+        f"drain_signals() FIFO mismatch: {drained!r}",
+    )
+    check(
+        await store.drain_signals(run_id, "batch") == [],
+        "drain_signals() must leave no remaining pending signals",
+    )
+    check(
+        await store.has_pending_signal(run_id, "batch") is False,
+        "has_pending_signal() must be False after drain_signals()",
+    )
+
     # Waiting transition & wake_at/waiting_signal persistence
     wake_time = base_time + timedelta(minutes=5)
     waiting = await store.update_status(
@@ -154,6 +176,19 @@ async def contract_workflow_store(store: Any) -> None:
     check(any(r.id == run_id for r in completed_runs), "list_runs(status='completed') missing run")
     pending_runs = await store.list_runs(status="pending", limit=20)
     check(any(r.id == child_id for r in pending_runs), "list_runs(status='pending') missing child")
+
+    # workflow_name filtering & offset pagination
+    named_runs = await store.list_runs(workflow_name="contract.child", limit=20)
+    check(
+        [r.id for r in named_runs] == [child_id],
+        f"list_runs(workflow_name=...) mismatch: {named_runs!r}",
+    )
+    all_two = await store.list_runs(limit=10)
+    offset_one = await store.list_runs(limit=10, offset=1)
+    check(
+        len(all_two) >= 2 and offset_one == all_two[1:],
+        f"list_runs(offset=1) mismatch: all={all_two!r}, offset={offset_one!r}",
+    )
 
     # Missing run update raises WorkflowNotFoundError
     try:
@@ -213,6 +248,25 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
         [(e.kind, e.key, e.decode_payload()) for e in events]
         == [("signal", "go:1", {"timed_out": False, "payload": {"n": 1}})],
         "consume_signal(event_key=...) must record the signal in the history",
+    )
+
+    await store.record_signal(run_id, "batch", 1, now=base_time)
+    await store.record_signal(run_id, "batch", 2, now=base_time)
+    try:
+        await store.drain_signals(run_id, "batch", event_key="b:1", lease_token=first.lease_token)
+    except WorkflowLeaseLostError:
+        pass
+    else:
+        raise AssertionError("drain_signals() must raise for a lost lease")
+    for event_key, expected in (("b:1", [1, 2]), ("b:2", [])):
+        batch = await store.drain_signals(
+            run_id, "batch", event_key=event_key, lease_token=second.lease_token
+        )
+        check(batch == expected, "a lost lease must not take signals from drain_signals()")
+    check(
+        [(e.kind, e.key, e.decode_payload()) for e in (await store.list_events(run_id))[1:]]
+        == [("signal_drain", "b:1", [1, 2]), ("signal_drain", "b:2", [])],
+        "drain_signals(event_key=...) must record the batch in the history",
     )
 
     waiting = await store.transition_status(

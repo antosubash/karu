@@ -24,7 +24,7 @@ Key top-level helpers in `karu.db`:
 
 ## Query Builder (`db.Query`)
 
-**Raw rows and types.** On SQLite, plain single-table builder reads (`db.table("t")...get()/first()`) return columns declared `DATETIME` / `TIMESTAMP` / `DATE` as `datetime` / `date` (declared types are read once per table via `PRAGMA table_info` and cached on the `DB`), matching Postgres. Joins, `RawExpr` selects and raw SQL (`db.select(...)`, `db.exec(...)`) are *not* converted — they return whatever the driver gives. Model hydration is unaffected. Builder writes do not JSON-encode `dict` values (as in Laravel's `DB::table()`): passing a `dict` raises `TypeError`; wrap it as `db.JSON({...})` or write through a model with `json_col()`. `ExecResult.rowcount` is the affected-row count; for multi-row `insert_many` / `upsert` on Postgres it is computed from `RETURNING` (so `ON CONFLICT DO NOTHING` counts only inserted rows and `DO UPDATE` counts inserted + updated rows), and the helper rows are not exposed unless you pass `returning=`.
+**Raw rows and types.** On SQLite, plain single-table builder reads (`db.table("t")...get()/first()`) return columns declared `DATETIME` / `TIMESTAMP` / `DATE` as `datetime` / `date` (declared types are read once per table via `PRAGMA table_info` and cached on the `DB`), matching Postgres. Joins, `RawExpr` selects and raw SQL (`db.select(...)`, `db.exec(...)`) are *not* converted — they return whatever the driver gives. Model hydration is unaffected. Builder writes do not JSON-encode `dict` values: passing a `dict` raises `TypeError`; wrap it as `db.JSON({...})` or write through a model with `json_col()`. `ExecResult.rowcount` is the affected-row count; for multi-row `insert_many` / `upsert` on Postgres it is computed from `RETURNING` (so `ON CONFLICT DO NOTHING` counts only inserted rows and `DO UPDATE` counts inserted + updated rows), and the helper rows are not exposed unless you pass `returning=`.
 
 `Query` is immutable — every chained method returns a new query:
 
@@ -125,8 +125,8 @@ Console commands (registered by `default_commands()` when `sqlalchemy` is instal
 | `migrate` | — | Run pending database migrations |
 | `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run all migrations (in `production` it asks first; without a TTY it refuses unless `--force`) |
-| `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/migrations/__init__.py` |
-| `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or file |
+| `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/database/migrations/__init__.py` |
+| `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or a file (default `app/database/schema/schema.sql`, or `database/schema.sql` when the app has no `app/database/`) |
 
 To run registered seeders (`seeder(name, fn)` passes `db` positionally as `fn(db)`), use `db:seed` (not `seed`) — see [Models and Factories](models-and-factories.md#seeders-karuseed).
 

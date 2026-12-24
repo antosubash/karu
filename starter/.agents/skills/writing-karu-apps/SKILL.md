@@ -29,13 +29,18 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 main.py                    # CLI / uvicorn entrypoint
 app/
   bootstrap.py             # create_options(env: Env | None = None) -> Options
-  middleware.py            # middleware stack hook (scaffolded apps)
-  routes.py                # web(router, cfg) and api(router, cfg)
-  handlers/                # thin route handlers
-  models/                  # @model.dataclass models
-  migrations/              # forward-only Migration instances
-  factories.py             # Factory definitions (starter/)
-  seeders.py               # Seeder definitions (starter/)
+  routes/                  # web.py, api.py, channels.py: one register() function each
+  handlers/                # one module per resource (index, show, store, ...)
+  models/                  # @model.dataclass models and their policies
+  services.py              # shared clients, built once: Services.build(env), services()
+  middleware.py            # props shared with every Inertia page (scaffolded apps)
+  commands/                # COMMANDS tuple, plus schedule.py
+  jobs/                    # JOBS tuple
+  events/, listeners/      # event dataclasses; LISTENERS tuple of (Event, listener)
+  database/
+    migrations/            # MIGRATIONS tuple, forward-only
+    seeders/               # SEEDERS tuple
+    factories/             # Factory definitions
 resources/
   views/app.html           # Jinja2 root shell
   js/app.tsx, pages/       # React + Inertia v3 frontend
@@ -43,9 +48,11 @@ resources/
   js/hooks/useLiveProps.ts # Realtime Inertia live-prop hook
   css/app.css              # Tailwind CSS entry
 public/build/              # Vite build manifest & assets
-tests/                     # App test suite (scaffolded apps)
+tests/                     # conftest.py (client fixture) and feature/ (scaffolded apps)
 vite.config.ts             # React + Tailwind + karuHotFilePlugin()
 ```
+
+Every class the app runs must be listed in its tuple; nothing is discovered by scanning. `make:command`, `make:job`, `make:seeder` and `make:migration` list new classes for you; add listeners to `LISTENERS` yourself. When an operation does not fit the standard handler actions, add a sub-resource module (`published_posts.store`) instead of a new verb. Put reusable multi-step operations in plain functions under `app/actions/`.
 
 Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...})`; do not mutate `os.environ`.
 
@@ -53,16 +60,16 @@ Note: read env snapshots with `karu.config.read_env()` or `read_testing_env({...
 
 **Standalone (`karu` CLI, no `App` required):**
 
-- `help [command]`, `list`, `info`
+- `help [command]`, `list`, `info`, `docs:search <query> [--limit=<n>]`
 - `key:generate [--show] [--env-file=<path>]`
 - `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=auto|pypi|<path>|git+<url>]` — uses PyPI when installed as a package, or writes `[tool.uv.sources]` when run from a checkout
 
 **App commands (via `python main.py <cmd>` / `App` console):**
 
-- Core & frontend: `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
-- Database & cache (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`, `cache:clear [store]`, `cache:prune [store]`
+- Core & frontend: `docs:search <query> [--limit=<n>]`, `route:list`, `openapi:export [-o|--output=<path>] [--title=<title>] [--version=<version>]`, `serve`, `reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]`, `vendor:publish [--namespace=<ns>] [--force]`, `event:list`, `cache:clear [store]`, `cache:prune [store]`, `feature:purge [names...]`, `search:import`, `search:flush`, `search:status`
+- Database (when `sqlalchemy` is installed): `migrate`, `migrate:status`, `migrate:fresh --force`, `schema:dump [--stdout] [--output=<path>]`, `db:seed [--force] [--seeder=<name>] [--mute-events]`
 - Queues, workflows & scheduler: `queue:work`, `queue:failed`, `queue:retry`, `queue:forget`, `queue:flush`, `queue:clear`, `make:job`, `workflow:list`, `workflow:inspect`, `workflow:cancel`, `workflow:retry`, `schedule:list`, `schedule:run`, `schedule:work`
 
-- Generators: `make:model <Name> [-m] [-f]`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder` (app-relative output, `--force` to overwrite)
+- Generators: `make:model <Name> [-m] [-f]`, `make:migration <name>` (infers `create_<table>`/`add_<col>_to_<table>`, appends to `MIGRATIONS`), `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (app-relative output, `--force` to overwrite)
 
 Use `--isolated` (or `--isolated=<exit_code>`) on commands that require a cache-backed lock. Unknown options are errors (did-you-mean); in production without a TTY, confirmation prompts refuse — pass `--force`. `.env` is read from the app root (`Options(base_path=...)`, defaulted by `karu.run()`), and `python main.py info` shows which file was loaded.

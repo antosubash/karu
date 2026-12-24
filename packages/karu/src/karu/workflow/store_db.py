@@ -56,6 +56,7 @@ def _row_to_run(row: Mapping[str, Any]) -> WorkflowRun:
         created_at=created_at,
         updated_at=updated_at,
         completed_at=_parse_dt(row.get("completed_at")),
+        queue=None if row.get("queue") is None else str(row["queue"]),
         lease_token=None if row.get("lease_token") is None else str(row["lease_token"]),
         leased_until=_parse_dt(row.get("leased_until")),
     )
@@ -104,6 +105,7 @@ async def create_workflow_tables(
             bp.timestamp_tz("wake_at").nullable()
             bp.string("waiting_signal", 255).nullable()
             bp.string("parent_run_id", 64).nullable()
+            bp.string("queue", 191).nullable()
             bp.timestamp_tz("created_at")
             bp.timestamp_tz("updated_at")
             bp.timestamp_tz("completed_at").nullable()
@@ -212,10 +214,12 @@ class DatabaseWorkflowStore:
         name: str,
         payload: Mapping[str, Any],
         parent_run_id: str | None = None,
+        queue: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowRun:
         ts = self._now(now)
         payload_json = encode_json_str(dict(payload))
+        cleaned_queue = queue.strip() if isinstance(queue, str) and queue.strip() else None
         record = {
             "id": run_id,
             "name": name,
@@ -226,6 +230,7 @@ class DatabaseWorkflowStore:
             "wake_at": None,
             "waiting_signal": None,
             "parent_run_id": parent_run_id,
+            "queue": cleaned_queue,
             "created_at": ts,
             "updated_at": ts,
             "completed_at": None,
@@ -247,18 +252,24 @@ class DatabaseWorkflowStore:
     async def list_runs(
         self,
         *,
+        workflow_name: str | None = None,
         status: WorkflowStatus | None = None,
         limit: int = 50,
+        offset: int = 0,
     ) -> list[WorkflowRun]:
         cap = max(0, int(limit))
+        skip = max(0, int(offset))
         if cap == 0:
             return []
         query = self._resolve_db().table(self._runs_table).use_writer()
+        if workflow_name is not None:
+            query = query.where("name", workflow_name)
         if status is not None:
             query = query.where("status", status)
-        rows: list[dict[str, Any]] = await (
-            query.order_by("created_at", "desc").order_by("id", "desc").limit(cap).get()
-        )
+        query = query.order_by("created_at", "desc").order_by("id", "desc").limit(cap)
+        if skip > 0:
+            query = query.offset(skip)
+        rows: list[dict[str, Any]] = await query.get()
         return [_row_to_run(r) for r in rows]
 
     async def claim_run(
@@ -432,6 +443,34 @@ class DatabaseWorkflowStore:
                 encoded = encode_json_str({"timed_out": False, "payload": payload})
                 await self._insert_event(run_id, "signal", event_key, encoded, ts)
         return True, payload
+
+    async def drain_signals(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> list[Any]:
+        ts = self._now()
+        tbl = self._signals_table
+        sql = (
+            f"UPDATE {tbl} SET consumed_at = :now "  # noqa: S608
+            f"WHERE run_id = :run_id AND name = :name AND consumed_at IS NULL "
+            f"RETURNING id, payload_json"
+        )
+        async with self._resolve_db().transaction():
+            await self._lock_run(run_id, lease_token)
+            res = await self._resolve_db().exec(
+                sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
+            )
+            ordered = sorted(res.rows, key=lambda r: int(r["id"]))
+            items = [decode_json(str(row["payload_json"])) for row in ordered]
+            if event_key is not None:
+                await self._insert_event(
+                    run_id, "signal_drain", event_key, encode_json_str(items), ts
+                )
+        return items
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         row: dict[str, Any] | None = await (

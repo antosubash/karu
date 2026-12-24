@@ -1,4 +1,4 @@
-"""Web and API route registrations for {{app_name}}."""
+"""Browser-facing web routes for {{app_name}}."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from karu.inertia import InertiaMiddleware
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
-from app.handlers import welcome
+from app.handlers import greetings, welcome
 from app.middleware import ShareInertiaProps
 
 
-def web(router: Router, cfg: Config) -> None:
+def register(router: Router, cfg: Config) -> None:
     """Register browser-facing web routes and static Vite assets."""
     del cfg
     router.get("/build/{path...}", welcome.build_asset).name("build.asset")
@@ -28,10 +28,4 @@ def web(router: Router, cfg: Config) -> None:
 
 def _web_routes(router: Router) -> None:
     router.get("/", welcome.index).name("home")
-    router.post("/greet", welcome.greet).name("greet")
-
-
-def api(router: Router, cfg: Config) -> None:
-    """Register JSON API routes (mounted under /api)."""
-    del cfg
-    router.get("/ping", welcome.ping).name("api.ping")
+    router.post("/greetings", greetings.store).name("greetings.store")

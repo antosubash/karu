@@ -58,7 +58,7 @@ def apply_class_options(obj: type[Any], explicit: dict[str, Any], middleware: An
             f"got {type(current).__name__}."
         )
     if callable(current):
-        # Laravel-style ``def middleware(self)``: keep the method, run decorator middleware first.
+        # ``def middleware(self)`` on the job: keep the method, run decorator middleware first.
         obj.__karu_job_middleware__ = tuple(middleware) if middleware is not _UNSET else ()
     elif middleware is not _UNSET or current is None:
         obj.middleware = tuple(middleware) if middleware is not _UNSET else ()
@@ -72,7 +72,7 @@ def _label(job_obj: Any) -> str:
 def job_middleware_of(job_obj: Any) -> tuple[Any, ...]:
     """Resolve a job's middleware: decorator ``middleware=`` then ``middleware`` attr/method.
 
-    A ``middleware`` method is called on instances (Laravel ``middleware(): array``); on a
+    A ``middleware`` method is called on instances (it returns a sequence); on a
     class (no instance yet) only the decorator-declared middleware is returned.
     """
     declared = tuple(getattr(job_obj, "__karu_job_middleware__", ()))

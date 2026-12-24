@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Annotated, Any
@@ -10,10 +11,19 @@ import pydantic
 import pytest
 import sqlalchemy as sa
 from pydantic import BaseModel, RootModel, TypeAdapter, field_serializer
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+from sqlalchemy.ext.associationproxy import AssociationProxy, association_proxy
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    attribute_keyed_dict,
+    composite,
+    mapped_column,
+    relationship,
+    selectinload,
+)
 
 from karu import App, Options, model, orm
-from karu._internal.json import SecretStr, encode_json_str
+from karu._internal.json import SecretStr, decode_json, encode_json_str
 from karu._internal.payload import from_payload, to_payload
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
@@ -104,30 +114,72 @@ def test_hidden_fields_are_left_out(kind: type[Member]) -> None:
 def test_json_has_loaded_values_and_stops_at_cycles() -> None:
     member = _member()
     assert member.team is not None
-    assert encode_json_str(member) == '{"id":1,"team":{"id":2,"members":[]}}'
-    assert encode_json_str(member.team) == '{"id":2,"members":[{"id":1}]}'
+    assert encode_json_str(member) == '{"id":1,"team_id":null,"team":{"id":2,"members":[]}}'
+    assert encode_json_str(member.team) == '{"id":2,"members":[{"id":1,"team_id":null}]}'
 
 
-def test_an_app_can_change_the_json_of_a_model() -> None:
+class Card:
+    def __init__(self, number: str, name: str) -> None:
+        self.number, self.name = number, name
+
+    def __composite_values__(self) -> tuple[str, str]:
+        return self.number, self.name
+
+
+class Person(Base):
+    __tablename__ = "hidden_people"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lead_id: Mapped[int | None] = mapped_column(sa.ForeignKey("hidden_people.id"), default=None)
+    status: Mapped[str] = mapped_column(default="draft")
+    notes: Mapped[str | None] = mapped_column(default=None, deferred=True)
+    scratch: list[str] = dataclasses.field(default_factory=list)
+    card: Mapped[Card | None] = composite(
+        mapped_column("number", orm.EncryptedText, nullable=True),
+        mapped_column("holder", sa.String(50), nullable=True),
+        default=None,
+    )
+    lead: Mapped[Person | None] = relationship(
+        default=None, back_populates="team", remote_side=[id]
+    )
+    team: Mapped[dict[int, Person]] = relationship(
+        init=False, back_populates="lead", collection_class=attribute_keyed_dict("id")
+    )
+    names: AssociationProxy[list[str]] = association_proxy("team", "status", init=False)
+
+    def __karu_json__(self) -> dict[str, Any]:
+        return {**super().__karu_json__(), "url": f"/people/{self.id}"}
+
+
+def test_json_has_only_columns_and_relations_and_can_be_extended() -> None:
+    lead = Person(id=1, card=Card("card-secret", "Ann"))
+    Person(id=2, lead=lead)
+    assert decode_json(encode_json_str(lead)) == {
+        "id": 1,
+        "lead_id": None,
+        "status": "draft",
+        "holder": "Ann",
+        "team": {
+            "2": {"id": 2, "lead_id": None, "status": "draft", "holder": None, "url": "/people/2"}
+        },
+        "url": "/people/1",
+    }
+    assert TypeAdapter(Person).json_schema() == {"title": "Person"}
+
+
+def test_a_column_that_is_added_later_can_be_hidden() -> None:
     class Own(orm.Model, DeclarativeBase):
         pass
 
-    class Child(Own):
-        __tablename__ = "own_children"
+    class Late(Own):
+        __tablename__ = "late"
         id: Mapped[int] = mapped_column(primary_key=True)
-        parent_id: Mapped[int | None] = mapped_column(sa.ForeignKey("own_parents.id"), default=None)
 
-        def __karu_json__(self) -> dict[str, Any]:
-            return {"child": self.id}
-
-    class Parent(Own):
-        __tablename__ = "own_parents"
-        id: Mapped[int] = mapped_column(primary_key=True)
-        children: Mapped[list[Child]] = relationship(default_factory=list)
-
-    assert encode_json_str(Parent(id=1, children=[Child(id=2)])) == (
-        '{"id":1,"children":[{"child":2}]}'
-    )
+    late: Any = Late
+    late.token = mapped_column("token", orm.EncryptedText)
+    item: Any = Late(id=1)
+    item.token = "late-secret"
+    assert "secret" not in encode_json_str(item) + repr(item)
 
 
 def test_queues_refuse_models() -> None:
@@ -243,11 +295,20 @@ async def test_relations_that_are_not_loaded_are_left_out(app: App) -> None:
     async with app.scope():
         async with _db(app).session() as s:
             s.add(Member(id=1, team=Team(id=2)))
+        saved = Team(id=3)
+        async with _db(app).session() as s:
+            s.add(saved)
+        assert encode_json_str(saved) == '{"id":3}'
+        async with _db(app).session() as s:
+            found = await s.get_one(Team, 3)
+            s.expunge(found)
+            Member(id=9, team=found)  # not saved, and found.members isn't loaded
+            assert encode_json_str(found) == '{"id":3}'
         async with _db(app).session(read_only=True) as s:
             member = (await s.scalars(sa.select(Member))).one()
             assert encode_json_str(member) == '{"id":1,"team_id":2}'
             both = selectinload(Team.members).selectinload(Member.team)
-            team = (await s.scalars(sa.select(Team).options(both))).one()
+            team = await s.get_one(Team, 2, options=[both])
         assert encode_json_str(team) == '{"id":2,"members":[{"id":1,"team_id":2}]}'
 
 

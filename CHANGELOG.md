@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The database extras need `sqlalchemy>=2.1`.
-- Database errors no longer show the values of a statement, which can hold secrets.
+- Database errors no longer list the parameters of a statement, which can hold secrets.
 - Karu's own validation rules use the names from a model's `labels()`, as Pydantic's messages already did.
 - The app doesn't start when `APP_LOCALE` is not a language name such as `es` or `pt_BR`.
 

@@ -4,25 +4,28 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import Any, ClassVar, cast
 
 import sqlalchemy as sa
 from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler, TypeAdapter
 from pydantic.errors import PydanticSchemaGenerationError
 from pydantic_core import SchemaSerializer, core_schema
-from sqlalchemy import event
 from sqlalchemy.orm import Mapper
 from sqlalchemy.util import immutabledict
 
 from karu._internal.json import drop_hidden
 from karu.orm.types import EncryptedText
 
-__all__ = ["HIDDEN", "Output"]
+__all__ = ["HIDDEN", "Output", "hidden_names"]
+
+_MARK = "karu_hidden"
 
 #: Marks a column or relation that stays out of JSON and logs: ``mapped_column(info=orm.HIDDEN)``.
-HIDDEN: immutabledict[Any, Any] = immutabledict({"karu_hidden": True})
+HIDDEN: immutabledict[Any, Any] = immutabledict({_MARK: True})
 
 _REDACTED = "**********"
+_LEFT_OUT = object()
 
 
 def _dump(value: Any, dump: Any) -> Any:
@@ -35,10 +38,14 @@ _SERIALIZATION = core_schema.wrap_serializer_function_ser_schema(
 )
 
 
+#: The models whose JSON is being written, from the outermost one to the innermost one.
+_inside: ContextVar[tuple[Any, ...]] = ContextVar("karu_json_inside", default=())
+
+
 class Output:
     """Show the loaded columns and relations of a model, without the hidden ones."""
 
-    # Karu's JSON encoder, log and queue read these two names.
+    # The queue reads these two names.
     _karu_hidden_fields: ClassVar[frozenset[str]] = frozenset()
     __karu_refuse_queue__: ClassVar[bool] = True
     #: For a model in a Pydantic field that is typed as something else, such as ``Any``.
@@ -47,17 +54,34 @@ class Output:
     )
 
     def __karu_json__(self) -> dict[str, Any]:
-        """Return the values that JSON shows. Override it to change them."""
-        return _visible(self, ())
+        """Return the values that JSON shows. Override it to change them.
+
+        A relation leaves out the models it is inside, or two that point at each other never end.
+        """
+        state = sa.inspect(self)
+        hidden = hidden_names(state.mapper)
+        values = _columns(state)
+        token = _inside.set((*_inside.get(), self))
+        try:
+            for relation in state.mapper.relationships.keys() & state.dict.keys():
+                value = _related(state.dict[relation])
+                if value is not _LEFT_OUT:
+                    values[relation] = value
+        finally:
+            _inside.reset(token)
+        declared = [field.name for field in dataclasses.fields(cast(Any, self))]
+        names = [name for name in dict.fromkeys((*declared, *values)) if name in values]
+        return {name: values[name] for name in names if name not in hidden}
 
     def __structlog__(self) -> dict[str, Any]:
-        return _columns(self)
+        state = sa.inspect(self)
+        return _columns(state) | dict.fromkeys(hidden_names(state.mapper), _REDACTED)
 
     def __repr__(self) -> str:
         """Show the loaded columns. Reading others would need the database."""
         if sa.inspect(self, raiseerr=False) is None:
             return object.__repr__(self)
-        shown = ", ".join(f"{name}={value!r}" for name, value in _columns(self).items())
+        shown = ", ".join(f"{name}={value!r}" for name, value in self.__structlog__().items())
         return f"{type(self).__name__}({shown})"
 
     @classmethod
@@ -71,70 +95,53 @@ class Output:
         cls, _schema: core_schema.CoreSchema, handler: GetJsonSchemaHandler
     ) -> dict[str, Any]:
         """Describe the columns. Which relations are loaded depends on the query."""
+        if cls.__karu_json__ is not Output.__karu_json__:
+            return {"title": cls.__name__}  # it writes keys of its own
         mapper = cast("Mapper[Any]", sa.inspect(cls))
+        hidden = hidden_names(mapper)
         fields = {
-            name: core_schema.typed_dict_field(_column_schema(column))
-            for name, column in mapper.columns.items()
-            if name not in cls._karu_hidden_fields
+            attr.key: core_schema.typed_dict_field(
+                _column_schema(attr.columns[0]), required=not attr.deferred
+            )
+            for attr in mapper.column_attrs
+            if attr.key not in hidden
         }
         described = handler(core_schema.typed_dict_schema(fields, cls_name=cls.__name__))
         return {"title": cls.__name__, **described}
 
 
-@event.listens_for(Output, "after_mapper_constructed", propagate=True)
-def _find_hidden(mapper: Mapper[Any], model: type[Output]) -> None:
-    marked = {
-        name
-        for name, attribute in mapper.all_orm_descriptors.items()
-        if getattr(attribute, "info", {}).get("karu_hidden")
-    }
-    encrypted = {
-        name for name, column in mapper.columns.items() if isinstance(column.type, EncryptedText)
-    }
-    model._karu_hidden_fields = frozenset(marked | encrypted)
+def hidden_names(mapper: Mapper[Any]) -> set[str]:
+    """Return the attributes that are marked as hidden, and the encrypted ones."""
+    names = {attr.key for attr in mapper.attrs if attr.info.get(_MARK)}
+    for attr in mapper.column_attrs:
+        column = attr.columns[0]
+        if isinstance(column.type, EncryptedText) or getattr(column, "info", {}).get(_MARK):
+            names.add(attr.key)
+    return names
 
 
-def _columns(model: Output) -> dict[str, Any]:
-    state = sa.inspect(model)
-    hidden = model._karu_hidden_fields
+def _columns(state: Any) -> dict[str, Any]:
+    """Return the columns that can be read without a query."""
     return {
-        attr.key: _REDACTED if attr.key in hidden else getattr(model, attr.key)
+        attr.key: getattr(state.object, attr.key)
         for attr in state.mapper.column_attrs
-        if attr.key not in state.unloaded
+        if attr.key in state.dict
+        # A new object doesn't store the columns that it leaves at their default.
+        or not (
+            attr.deferred or attr.key in state.expired_attributes or attr.key in state.callables
+        )
     }
 
 
-def _visible(model: Output, parents: tuple[Output, ...]) -> dict[str, Any]:
-    """Return the loaded, visible attributes. A relation leaves out the models it is inside."""
-    state = sa.inspect(model)
-    skipped = model._karu_hidden_fields | state.unloaded
-    names = [f.name for f in dataclasses.fields(cast(Any, model))]
-    names += [attr.key for attr in state.mapper.column_attrs if attr.key not in names]
-    relations = state.mapper.relationships
-    parents = (*parents, model)
-    out: dict[str, Any] = {}
-    for name in names:
-        if name in skipped:
-            continue
-        value = getattr(model, name)
-        if name in relations:
-            if any(value is parent for parent in parents):
-                continue
-            value = _related(value, parents)
-        out[name] = value
-    return out
-
-
-def _related(value: Any, parents: tuple[Output, ...]) -> Any:
-    if isinstance(value, Output):
-        own = type(value).__karu_json__ is not Output.__karu_json__
-        return value.__karu_json__() if own else _visible(value, parents)
+def _related(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {key: _related(item, parents) for key, item in value.items()}
+        shown = {key: _related(item) for key, item in value.items()}
+        return {key: item for key, item in shown.items() if item is not _LEFT_OUT}
     if isinstance(value, list | set):
-        others = (item for item in value if not any(item is parent for parent in parents))
-        return [_related(item, parents) for item in others]
-    return value
+        return [item for item in map(_related, value) if item is not _LEFT_OUT]
+    if any(value is outer for outer in _inside.get()):
+        return _LEFT_OUT
+    return value.__karu_json__() if isinstance(value, Output) else value
 
 
 def _column_schema(column: sa.ColumnElement[Any]) -> core_schema.CoreSchema:

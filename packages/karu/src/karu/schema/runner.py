@@ -88,7 +88,8 @@ class Schema:
         rebuilds = await self.db._run_read(
             lambda c: c.run_sync(sqlite_needs_rebuild, bp), sql_hint=hint, force_writer=True
         )
-        if tx is None and rebuilds:
+        # Another table's key may need a unique rule, which only this transaction checks.
+        if tx is None and (rebuilds or bp.dropped_uniques):
             async with self.transaction():
                 await self._run_ddl(lambda sc: alter_sqlite_sync(sc, bp), hint)
             return

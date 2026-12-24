@@ -145,11 +145,12 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         listeners=[("column_reflect", fix_column)],
         sqlite_autoincrement=has_keyword(sql, "autoincrement"),
     )
-    reflected = {const.name for const in found.constraints}
+    for const in list(found.constraints):
+        if isinstance(const, sa.UniqueConstraint):
+            found.constraints.remove(const)
     for rule in unique_constraints(conn, table):
-        if rule["name"] not in reflected:
-            on = [found.c[name] for name in rule["column_names"]]
-            found.append_constraint(sa.UniqueConstraint(*on, name=rule["name"]))
+        on = [found.c[name] for name in rule["column_names"]]
+        found.append_constraint(sa.UniqueConstraint(*on, name=rule["name"]))
     for const in list(found.constraints):
         used = {col.name.lower() for col in getattr(const, "columns", ())}
         if isinstance(const, sa.CheckConstraint) or used & dropped:

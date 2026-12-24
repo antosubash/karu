@@ -137,19 +137,17 @@ _UNIQUE = re.compile(
 def unique_constraints(conn: Any, table: str) -> list[dict[str, Any]]:
     """List the unique constraints of a table on any database.
 
-    SQLAlchemy leaves out all but one of those that SQLite has on the same columns.
+    On SQLite, SQLAlchemy finds one constraint per set of columns, and mixes up quoted names.
     """
-    found: list[dict[str, Any]] = [
-        dict(rule) for rule in sa.inspect(conn).get_unique_constraints(table)
-    ]
+    inspector = sa.inspect(conn)
+    found: list[dict[str, Any]] = [dict(rule) for rule in inspector.get_unique_constraints(table)]
     if conn.dialect.name != "sqlite":
         return found
-    names = {rule["name"] for rule in found}
+    stored = {col["name"].lower(): col["name"] for col in inspector.get_columns(table)}
+    named: list[dict[str, Any]] = []
     for definition in _definitions(table_sql(conn, table)):
-        match = _UNIQUE.fullmatch(definition)
-        if match and (name := _unquoted(match[1])) not in names:
-            columns = [
-                _unquoted(m[1]) for m in map(_DEFINED_NAME.match, match["on"].split(",")) if m
-            ]
-            found.append({"name": name, "column_names": columns})
-    return found
+        if match := _UNIQUE.fullmatch(definition):
+            parts = (_DEFINED_NAME.match(part) for part in match["on"].split(","))
+            columns = [stored[_unquoted(part[1]).lower()] for part in parts if part]
+            named.append({"name": _unquoted(match[1]), "column_names": columns})
+    return [*(rule for rule in found if rule["name"] is None), *named]

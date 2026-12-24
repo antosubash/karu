@@ -248,3 +248,32 @@ async def test_migrate_warns_after_loading_an_old_dump(db_url: str) -> None:
         await client.command().run("migrate")
         fresh = await client.command().run("migrate:fresh", "--force")
         assert 'unique("article_id", "locale")' in fresh.output
+
+
+async def test_sqlite_tables_made_with_raw_sql_keep_the_right_rules(sqlite_db: DB) -> None:
+    db, s = sqlite_db, Schema(sqlite_db)
+    await db.exec(
+        'CREATE TABLE t (id INTEGER, a INTEGER, b TEXT UNIQUE, CONSTRAINT "ck" CHECK (a > 0), '
+        'CONSTRAINT "u" UNIQUE (A), CONSTRAINT "v" UNIQUE (a, "b"))'
+    )
+    rules = await s.unique_constraints("t")
+    assert [(r["name"], r["column_names"]) for r in rules] == [
+        (None, ["b"]),
+        ("u", ["a"]),
+        ("v", ["a", "b"]),
+    ]
+    await s.alter("t", lambda t: (t.drop_column("id"), t.drop_unique("u")))
+    await db.table("t").insert_many([{"a": 1, "b": "x"}, {"a": 1, "b": "y"}])
+    with pytest.raises(UniqueViolationError):
+        await db.table("t").insert({"a": 2, "b": "x"})
+
+
+async def test_a_unique_rule_that_a_foreign_key_needs_is_kept(db: DB) -> None:
+    s = Schema(db)
+    await s.create("p", lambda t: t.id())
+    await s.alter("p", lambda t: t.string("code").nullable().unique())
+    await s.create("c", lambda t: t.string("code").references("p", "code"))
+    with pytest.raises(DBError):
+        await s.alter("p", lambda t: t.drop_unique("uq_p_code"))
+    await db.table("p").insert({"code": "x"})
+    await db.table("c").insert({"code": "x"})

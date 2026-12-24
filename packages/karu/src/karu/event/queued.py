@@ -9,7 +9,7 @@ from typing import Any
 
 from karu._internal.callables import await_if_needed
 from karu._internal.checks import positive_seconds
-from karu._internal.payload import from_payload, to_payload
+from karu._internal.payload import check_payload, from_payload, to_payload
 from karu._internal.scope import require_app
 from karu.event.dispatcher import event_type_name
 from karu.event.dispatcher import queued_listener_name as _queued_listener_name
@@ -144,9 +144,15 @@ def wire_queued_events(app: Any) -> None:
             for key in ("tries", "backoff", "timeout")
             if (value := getattr(reg, key, None)) is not None
         }
+        event_data = to_payload(event)
+        try:
+            check_payload(type(event), event_data)
+        except TypeError as exc:
+            name = type(event).__qualname__
+            raise TypeError(f"Event {name!r} can't be queued: {exc}") from None
         job_obj = QueuedEventJob(
             listener_name=listener_name,
-            event_data=to_payload(event),
+            event_data=event_data,
             event_type=_stored_event_type(reg.event_type, type(event)),
             listener=reg.handler,
             event=event,

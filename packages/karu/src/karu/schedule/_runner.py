@@ -88,9 +88,9 @@ async def _emit(app: Any, label: str, event: Any) -> None:
         await app.error_reporter.report(exc, phase="schedule.listener", task=label)
 
 
-async def _run_one(app: Any, task: ScheduledTask, label: str) -> TaskOutcome:
+async def _run_one(app: Any, task: ScheduledTask, label: str, level: str) -> TaskOutcome:
     t0 = time.perf_counter()
-    _log(app, "info", "schedule.task.starting", task=label)
+    _log(app, level, "schedule.task.starting", task=label)
     await _emit(app, label, ScheduledTaskStarting(task=task))
     try:
         with _own_cancellation_fails():
@@ -100,7 +100,7 @@ async def _run_one(app: Any, task: ScheduledTask, label: str) -> TaskOutcome:
         return await _failed(app, task, label, exc, t0)
     duration_ms = (time.perf_counter() - t0) * 1000.0
     await _emit(app, label, ScheduledTaskFinished(task=task, duration_ms=duration_ms))
-    _log(app, "info", "schedule.task.finished", task=label, duration_ms=round(duration_ms, 2))
+    _log(app, level, "schedule.task.finished", task=label, duration_ms=round(duration_ms, 2))
     return TaskOutcome(label, "done", duration_ms)
 
 
@@ -116,7 +116,7 @@ async def _failed(
 
 
 async def _run_if_due(
-    app: Any, task: ScheduledTask, key: str, current: datetime
+    app: Any, task: ScheduledTask, key: str, current: datetime, level: str
 ) -> TaskOutcome | None:
     label = task.display_name()
     t0 = time.perf_counter()
@@ -130,11 +130,11 @@ async def _run_if_due(
         return await _failed(app, task, label, exc, t0)
     if reason:
         await _emit(app, label, ScheduledTaskSkipped(task=task, reason=reason))
-        _log(app, "info", "schedule.task.skipped", task=label, reason=reason)
+        _log(app, level, "schedule.task.skipped", task=label, reason=reason)
         return TaskOutcome(label, "skipped", reason=reason)
     task._running = True
     try:
-        return await _run_one(app, task, label)
+        return await _run_one(app, task, label, level)
     finally:
         task._running = False
         # A cancelled run can't stop its thread, so then the lock has to expire.
@@ -147,14 +147,19 @@ async def _run_if_due(
 
 
 async def run_due_tasks(
-    app: Any, keyed_tasks: list[tuple[str, ScheduledTask]], current: datetime
+    app: Any,
+    keyed_tasks: list[tuple[str, ScheduledTask]],
+    current: datetime,
+    *,
+    printed: bool = False,
 ) -> ScheduleRunReport:
     """Run the tasks that are due, one after another; ``keyed_tasks`` pairs each with its key."""
     if keyed_tasks:
         require_croniter()
     report = ScheduleRunReport()
+    level = "debug" if printed else "info"
     for key, task in keyed_tasks:
-        outcome = await _run_if_due(app, task, key, current)
+        outcome = await _run_if_due(app, task, key, current, level)
         if outcome is not None:
             report.outcomes.append(outcome)
     return report

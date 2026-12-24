@@ -6,7 +6,7 @@ import uuid
 from dataclasses import replace
 from typing import Any
 
-from karu._internal.scope import current_tx
+from karu._internal.scope import current_tx, is_after_commit
 from karu.metrics.collectors import record_queue_job
 from karu.queue._debounce import plan_debounce, record_debounce
 from karu.queue._manager_helpers import (
@@ -16,7 +16,7 @@ from karu.queue._manager_helpers import (
     queue_span_attrs,
     queue_tracer,
 )
-from karu.queue._report import log_job_event
+from karu.queue._report import log_job_event, report_queue_error
 from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
 from karu.queue.chains import Batch, BatchOutcome
 from karu.queue.contracts import JobEnvelope, now_ts, runs_inline
@@ -67,7 +67,13 @@ async def _run_inline(
         try:
             await drv.push(env)
         except Exception as exc:
-            first_error = first_error or exc
+            if is_after_commit():
+                # Raising would fail a write that is saved already, and stop the jobs after it.
+                await report_queue_error(
+                    manager, "queue.job.failed", exc, job=env.job_name, job_id=env.id
+                )
+            else:
+                first_error = first_error or exc
     if first_error is not None and not ignore_failures:
         raise first_error
 

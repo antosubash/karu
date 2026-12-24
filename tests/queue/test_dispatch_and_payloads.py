@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -233,10 +233,15 @@ async def test_arguments_come_back_as_their_declared_types() -> None:
     assert ran == [sent, (now, ("a", "b"), [1])]
 
 
-async def test_an_argument_that_does_not_fit_its_annotation_is_kept() -> None:
-    mgr = manager(MemoryDriver())
+async def test_a_stored_argument_that_does_not_fit_its_annotation_is_kept() -> None:
+    driver = MemoryDriver()
+    mgr = manager(driver)
     value: Any = {"not": "a string"}
-    await mgr.dispatch(Step(value))
+    with pytest.raises(TypeError, match="name: Input should be a valid string"):
+        await mgr.dispatch(Step(value))
+    # A job that an older version stored still arrives, as plain JSON.
+    envelope, _ = mgr._build_envelope(Step("x"))
+    await driver.push(replace(envelope, payload={**envelope.payload, "name": value}))
     await Worker(mgr, once=True).run()
     assert ran == [value]
 

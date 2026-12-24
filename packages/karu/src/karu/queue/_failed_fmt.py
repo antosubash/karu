@@ -8,10 +8,15 @@ from typing import Any
 
 from karu.queue.contracts import JobEnvelope
 
-__all__ = ["format_failed_records", "format_failed_table_rows"]
+__all__ = [
+    "extract_job_name",
+    "format_failed_at",
+    "format_failed_records",
+    "format_failed_table_rows",
+]
 
 
-def _extract_job_name(payload: Any) -> str:
+def extract_job_name(payload: Any) -> str:
     if not payload:
         return "-"
     try:
@@ -20,7 +25,7 @@ def _extract_job_name(payload: Any) -> str:
         return "-"
 
 
-def _summarize_exception(raw: Any, max_len: int = 60) -> str:
+def _summarize_exception(raw: Any, max_len: int | None = 60) -> str:
     text = str(raw or "").strip()
     if not text:
         return "-"
@@ -39,12 +44,12 @@ def _summarize_exception(raw: Any, max_len: int = 60) -> str:
         )
     else:
         summary = raw_lines[0].strip()
-    if len(summary) > max_len:
+    if max_len is not None and len(summary) > max_len:
         return summary[: max_len - 1] + "…"
     return summary
 
 
-def _format_failed_at(raw: Any) -> str:
+def format_failed_at(raw: Any) -> str:
     if raw is None or raw == "":
         return "-"
     if isinstance(raw, (int, float)):
@@ -57,11 +62,11 @@ def format_failed_table_rows(rows: Sequence[Mapping[str, Any]]) -> list[tuple[st
     return [
         (
             str(r.get("uuid", "")),
-            _extract_job_name(r.get("payload")),
+            extract_job_name(r.get("payload")),
             str(r.get("connection", "")),
             str(r.get("queue", "")),
             _summarize_exception(r.get("exception")),
-            _format_failed_at(r.get("failed_at")),
+            format_failed_at(r.get("failed_at")),
         )
         for r in rows
     ]
@@ -72,11 +77,11 @@ def format_failed_records(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, A
     return [
         {
             "uuid": str(r.get("uuid", "")),
-            "job": _extract_job_name(r.get("payload")),
+            "job": extract_job_name(r.get("payload")),
             "connection": str(r.get("connection", "")),
             "queue": str(r.get("queue", "")),
-            "exception": _summarize_exception(r.get("exception"), max_len=240),
-            "failed_at": _format_failed_at(r.get("failed_at")),
+            "exception": _summarize_exception(r.get("exception"), max_len=None),
+            "failed_at": format_failed_at(r.get("failed_at")),
         }
         for r in rows
     ]

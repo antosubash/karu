@@ -71,6 +71,19 @@ async def up(s: Schema) -> None:
     await create_cache_tables(s)
 ```
 
+**Locks.** `app.cache.lock(name, seconds=10)` is held by one caller at a time, across processes with a shared cache store. `async with` doesn't wait: it raises `LockTimeoutError` when the lock is taken. To wait for it, call `block(timeout)`, and release it yourself:
+
+```python
+lock = app.cache.lock(f"invoice:{invoice_id}", seconds=30)
+await lock.block(5)  # LockTimeoutError after 5 seconds
+try:
+    await send_invoice(invoice_id)
+finally:
+    await lock.release()
+```
+
+`seconds` frees the lock of a process that died, so make it longer than the work takes.
+
 Console commands: `cache:clear` and `cache:prune` (always registered on `default_commands()`; database stores require the DB extra / `sqlalchemy`).
 
 ## Queues (`karu.queue`)
@@ -91,7 +104,7 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
-**Arguments.** A job's arguments are stored as JSON and converted back to the types its parameters declare: `datetime`, `date`, `UUID`, `Decimal`, enums, `Path`, dataclasses, Pydantic models, and lists or dicts of these. A parameter without an annotation, or a value that doesn't fit it, arrives as plain JSON. The declared type decides: a value of a subclass comes back as the declared class, without the subclass's own fields. Database models arrive as dicts, because their hidden columns aren't stored; pass the ID and load the model in the job instead. For a union of similar classes, use Pydantic models with a discriminator field.
+**Arguments.** A job's arguments are stored as JSON and converted back to the types its parameters declare: `datetime`, `date`, `UUID`, `Decimal`, enums, `Path`, dataclasses, Pydantic models, and lists or dicts of these. Dispatching a job with an argument that is missing, unknown or can't be converted to its declared type raises `TypeError`; the same goes for a queued event's fields. A parameter without an annotation arrives as plain JSON. The declared type decides: a value of a subclass comes back as the declared class, without the subclass's own fields. Database models arrive as dicts, because their hidden columns aren't stored; pass the ID and load the model in the job instead. For a union of similar classes, use Pydantic models with a discriminator field.
 
 **Default queue and timeout.** Without `queue=` or `timeout=`, a job uses `QUEUE_DEFAULT` and `QUEUE_TIMEOUT`. `queue:work` without `--queue` also works on `QUEUE_DEFAULT`.
 
@@ -144,7 +157,7 @@ class ReindexPost:
 
 **Releases vs. tries.** A job released by middleware (`RateLimited`, `WithoutOverlapping`) or by raising `JobReleasedError(delay=...)` is put back on the queue without using up a try: only exceptions count against `tries`. (Releases never count, so a job that is always released is retried forever.) The `sync` queue has nowhere to put a released job, so it logs `queue.job.release_dropped` and doesn't run the job again.
 
-**Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`.
+**Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`, and `queue:show <uuid>` prints one with its traceback.
 
 Inside `handle()`, access the active app with `from karu import current_app, require_app` (also re-exported from `karu.queue`). In handlers, jobs and commands use `require_app()` — it returns a non-optional `App` (and raises `ScopeError` outside a `UnitScope`), so no narrowing is needed; `current_app()` returns `App | None` for code that may run outside a scope.
 
@@ -162,6 +175,7 @@ Drivers exported by `karu.queue`:
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
 - Batch lookup: `await app.queue.batches.find(batch_id)` returns the `Batch` (or `None`) with `total_jobs`, `pending_jobs`, `failed_jobs`, `progress()`, `finished()`, `cancelled()`; `await app.queue.batches.cancel(batch_id)` cancels it.
 - The `sync` queue runs each job of a `bulk` or batch, then raises the first error. A batch with `allow_failures=True` doesn't raise.
+- A failing job on the `sync` queue raises to the code that dispatched it. After a commit (an after-commit listener or job, or `tx.after_commit`), the data is saved already, so the failure goes to the app's error reporter instead (`phase=queue.job.failed`) and the next jobs still run. `sync` doesn't keep failed jobs or retry them; use `database` or `redis` for that.
 - Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `BatchOutcome`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`, `RedisBatchStore`). `PendingBatch.then/catch/finally_(*callbacks)` append.
 
 Batch and chain callbacks work across processes (the web process can dispatch, any `queue:work` process settles). They are stored as JSON with the batch record (in `job_batches.options` / the Redis batch hash) or in the chain's job envelope, and resolved only through the startup job allowlist — never pickled, never imported dynamically. A callback must be either:
@@ -192,6 +206,7 @@ Queue console commands:
 | --- | --- | --- |
 | `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--shutdown-timeout=<sec>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
+| `queue:show` | `<uuid> [--connection=<name>]` | Show a failed job and its whole traceback |
 | `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. `all` goes on past a unique job that is already queued, and then exits 1 |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |
 | `queue:flush` | `[--connection=<name>]` | Flush all failed queue jobs |
@@ -311,6 +326,8 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 `when(pred)` and `skip(pred)` take a sync or async function with no argument or with the current time. An error in one fails that task only; the other tasks still run.
 
 **Overlapping runs.** `schedule:work` starts the due tasks of each minute on time, even while an earlier minute's tasks are still running. Within a minute, tasks run one after another. Add `without_overlapping()` to a task that must not run twice at once. Its lock expires after `expires_after` seconds (one hour by default), in case a process dies. If you run the scheduler on several servers, make that longer than the task ever takes. Sync functions run in a thread without an event loop, so use `async def` for a task that calls asyncio.
+
+**Startup and logs.** `schedule:work` and `schedule:list` refuse to start when a `command()` or `job()` names something that doesn't exist, and `schedule:run` warns. `schedule:work` and `schedule:run` print a line per run, and log `schedule.task.starting`, `finished` and `skipped` at debug only; with `schedule:work --quiet`, or `run_due()` from your own code, they are logged at info.
 
 **Task names.** `without_overlapping()` and `on_one_server()` recognize a task by its `name(...)`, or else by its function, job or command. If you schedule the same function more than once, give each a name. Without names they are told apart by their order in the schedule, so changing that order during a deploy can mix up their locks.
 

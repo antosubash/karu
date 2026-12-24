@@ -9,7 +9,12 @@ from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
-from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
+from karu.queue._failed_fmt import (
+    extract_job_name,
+    format_failed_at,
+    format_failed_records,
+    format_failed_table_rows,
+)
 from karu.queue.contracts import Failer, QueueError, Sizer
 from karu.queue.worker import Worker
 
@@ -19,6 +24,7 @@ __all__ = [
     "QueueFlushCommand",
     "QueueForgetCommand",
     "QueueRetryCommand",
+    "QueueShowCommand",
     "QueueWorkCommand",
 ]
 
@@ -81,6 +87,9 @@ class QueueWorkCommand:
             log_jobs=not c.params["quiet"],
             shutdown_timeout=shutdown_timeout,
         )
+        if not c.params["quiet"]:
+            connection = c.params["connection"] or manager.default_connection
+            c.info(f"Processing jobs from {', '.join(queues)} on the {connection} connection.")
         with stop_on_signals(stop_event):
             processed = await worker.run()
         if worker.failed_count or worker.released_count:
@@ -130,6 +139,33 @@ class QueueFailedCommand:
             title="Failed Jobs",
             no_wrap_columns=("UUID", "Job", "Failed At"),
         )
+        c.info("Run queue:show UUID for a job's full error.")
+        return 0
+
+
+class QueueShowCommand:
+    """Show one failed job with its whole traceback."""
+
+    name = "queue:show"
+    description = "Show a failed queue job and its traceback."
+    params = (click.Argument(["uuid"]), _CONNECTION)
+
+    async def handle(self, c: ConsoleContext) -> int:
+        manager = c.require_service("queue", "Queue manager")
+        fail_uuid: str = c.params["uuid"]
+        drv = manager.use(c.params["connection"])
+        if not isinstance(drv, Failer):
+            c.error("Selected queue connection does not support failed job storage.")
+            return 1
+        record = await drv.find_failed(fail_uuid)
+        if record is None:
+            c.error(f"Failed job {fail_uuid} not found.")
+            return 1
+        c.echo_raw(f"Job:        {extract_job_name(record.get('payload'))}")
+        c.echo_raw(f"Connection: {record.get('connection', '')}")
+        c.echo_raw(f"Queue:      {record.get('queue', '')}")
+        c.echo_raw(f"Failed at:  {format_failed_at(record.get('failed_at'))}")
+        c.echo_raw(f"\n{record.get('exception', '')}")
         return 0
 
 
@@ -137,7 +173,7 @@ class QueueRetryCommand:
     """Retry a failed job by UUID or retry all failed jobs."""
 
     name = "queue:retry"
-    description = "Retry a failed queue job (UUID or 'all')."
+    description = "Queue a failed job again: give its UUID from queue:failed, or 'all'."
     params = (click.Argument(["uuid"], metavar="UUID|all"), _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:

@@ -31,7 +31,7 @@ from pydantic_core import PydanticSerializationError
 
 from karu._internal.json import decode_json, dropped_fields, encode_json
 
-__all__ = ["from_payload", "to_payload"]
+__all__ = ["check_payload", "from_payload", "to_payload"]
 
 _SERIALIZERS = (EncodedBytes, EncodedStr, PlainSerializer, WrapSerializer)
 
@@ -209,6 +209,56 @@ def from_payload(cls: Any, payload: Mapping[str, Any]) -> Any:
     else:
         hints = _type_hints(getattr(cls, "__karu_job_fn__", cls.__init__))
     return cls(**{n: _convert(v, hints.get(n, Any)) for n, v in data.items()})
+
+
+def check_payload(cls: Any, payload: Mapping[str, Any]) -> None:
+    """Raise ``TypeError`` if the worker couldn't build ``cls`` from ``payload`` as declared.
+
+    A custom ``from_payload()`` decides for itself. The message never repeats a value, which may
+    be a secret.
+    """
+    if cls is dict or callable(getattr(cls, "from_payload", None)):
+        return
+    data = dict(payload)
+    if inspect.isclass(cls) and issubclass(cls, BaseModel):
+        by_alias = callable(getattr(cls, "to_payload", None))
+        try:
+            cls.model_validate(data, by_alias=by_alias, by_name=True)
+        except ValidationError as exc:
+            raise TypeError(_problems(exc)) from None
+        return
+    target = getattr(cls, "__karu_job_fn__", cls)
+    if dataclasses.is_dataclass(cls):
+        names = {f.name for f in dataclasses.fields(cls) if f.init}
+        data = {name: value for name, value in data.items() if name in names}
+    signature = inspect.signature(target)
+    signature.bind(**data)  # a missing or unknown argument raises TypeError
+    hints = _type_hints(
+        cls if dataclasses.is_dataclass(cls) else getattr(cls, "__karu_job_fn__", cls.__init__)
+    )
+    problems = []
+    for name, value in data.items():
+        parameter = signature.parameters.get(name)
+        if value is None and parameter is not None and parameter.default is None:
+            continue
+        try:
+            adapter = _adapter(hints.get(name, Any))
+            if adapter is not None:
+                adapter.validate_python(value, by_alias=False, by_name=True)
+        except ValidationError as exc:
+            problems.append(_problems(exc, name))
+        except (PydanticUserError, TypeError):
+            pass  # a type that can't be checked
+    if problems:
+        raise TypeError("; ".join(problems))
+
+
+def _problems(error: ValidationError, name: str = "") -> str:
+    found = error.errors(include_url=False, include_input=False, include_context=False)
+    return "; ".join(
+        f"{'.'.join(map(str, (*([name] if name else []), *each['loc'])))}: {each['msg']}"
+        for each in found
+    )
 
 
 @lru_cache(maxsize=512)

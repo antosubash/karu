@@ -303,6 +303,7 @@ def default_commands() -> tuple[Command, ...]:
         QueueFlushCommand,
         QueueForgetCommand,
         QueueRetryCommand,
+        QueueShowCommand,
         QueueWorkCommand,
     )
     from karu.reverb.commands import ReverbStartCommand
@@ -337,6 +338,7 @@ def default_commands() -> tuple[Command, ...]:
         EventListCommand(),
         QueueWorkCommand(),
         QueueFailedCommand(),
+        QueueShowCommand(),
         QueueRetryCommand(),
         QueueForgetCommand(),
         QueueFlushCommand(),

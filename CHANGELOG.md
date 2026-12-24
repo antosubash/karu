@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 0.2.1
+
+- **Breaking:** dispatching a job or a queued event whose arguments don't fit their annotations raises `TypeError`. Before, the job got the value as plain JSON. Fix the annotation or the caller.
+- **Breaking:** on the `sync` queue, a job that fails after a commit no longer raises. It goes to the app's error reporter, so a test that expected the exception has to check the reporter.
+- **Breaking:** `schedule:work` and `schedule:list` refuse a schedule that names an unknown command or job.
+
+### Added
+
+- `queue:show <uuid>` prints a failed job with its whole traceback.
+
+### Changed
+
+- `schedule:work` and `schedule:run` log each run at debug, since they print it. `queue:work` says what it listens to when it starts.
+- An app with workflows on `QUEUE_DRIVER=sync` warns at startup.
+
+### Fixed
+
+- A failing job on the `sync` queue no longer turns a saved write into an error, or stops the jobs after it.
+- `workflow:list` never cuts a run id. `queue:failed --json` has the whole error message.
+- The guide shows how to wait for a cache lock with `block()`.
+
 ## [0.2.1] - 2026-12-24
 
 Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.

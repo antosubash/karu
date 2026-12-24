@@ -47,9 +47,7 @@ class VendorPublishCommand:
     params = (ValueOption(["--namespace"], help="Publish only this package's files."),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("vendor:publish requires an application instance.")
-            return 1
+        c.require_app()
 
         raw_ns = c.params["namespace"]
         filter_ns: str | None = None

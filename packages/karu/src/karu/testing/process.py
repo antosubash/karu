@@ -9,6 +9,7 @@ from typing import Any, Self
 
 from karu.process.result import Result
 from karu.testing._predicates import call_predicate
+from karu.testing._sequence import in_order
 
 __all__ = ["ProcessFake", "current_process_fake"]
 
@@ -74,22 +75,8 @@ class ProcessFake:
         repeat_last: bool = False,
     ) -> Self:
         """Register an ordered sequence of ``Result`` values for ``pattern``."""
-        items = list(results)
-        if not items:
-            raise ValueError("ProcessFake.sequence() requires at least one result.")
-        index = 0
-
-        def _next(_cmd: str) -> Result:
-            nonlocal index
-            if index < len(items):
-                chosen = items[index]
-                index += 1
-                return chosen
-            if repeat_last:
-                return items[-1]
-            raise AssertionError(f"Process fake sequence exhausted for pattern {pattern!r}.")
-
-        return self.fake(pattern, _next)
+        take = in_order(results, f"Process fake sequence for {pattern!r}", repeat_last=repeat_last)
+        return self.fake(pattern, lambda _command: take())
 
     def prevent_stray_processes(self, flag: bool = True) -> Self:
         """Fail when a command does not match any registered rule."""

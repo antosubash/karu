@@ -59,6 +59,12 @@ def _write_env_file(env_path: Path, content: str, *, force: bool) -> None:
         handle.write(content)
 
 
+def _fill_in(text: str, replacements: dict[str, str]) -> str:
+    for token, value in replacements.items():
+        text = text.replace(token, value)
+    return text
+
+
 def _copy_file(src: Traversable, dst: Path, replacements: dict[str, str]) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     raw = src.read_bytes()
@@ -67,9 +73,7 @@ def _copy_file(src: Traversable, dst: Path, replacements: dict[str, str]) -> Non
     except UnicodeDecodeError:
         dst.write_bytes(raw)
         return
-    for token, value in replacements.items():
-        text = text.replace(token, value)
-    dst.write_text(text, encoding="utf-8")
+    dst.write_text(_fill_in(text, replacements), encoding="utf-8")
 
 
 def _copy_tree(
@@ -102,12 +106,9 @@ def _write_template_files(
     dst: Path, template_files: dict[str, str], replacements: dict[str, str]
 ) -> None:
     for rel_path, content in template_files.items():
-        text = content
-        for token, value in replacements.items():
-            text = text.replace(token, value)
         out = dst / rel_path
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text, encoding="utf-8")
+        out.write_text(_fill_in(content, replacements), encoding="utf-8")
 
 
 def scaffold_app(

@@ -8,7 +8,6 @@ from typing import Any
 
 import click
 
-from karu._internal.scope import get_attr_without_masking
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.search._models import is_model, model_batches
@@ -91,13 +90,6 @@ async def _batches(records: AsyncIterator[Any], size: int) -> AsyncIterator[list
         yield batch
 
 
-def _get_manager(c: ConsoleContext) -> Any:
-    manager = get_attr_without_masking(c.app, "search") if c.app is not None else None
-    if manager is None:
-        c.error("Search manager is not configured on this app.")
-    return manager
-
-
 class SearchImportCommand:
     """Import registered searchable models into the active search engine in batches."""
 
@@ -115,9 +107,7 @@ class SearchImportCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        search_mgr = _get_manager(c)
-        if search_mgr is None:
-            return 1
+        search_mgr = c.require_service("search", "Search manager")
         chunk_size: int = c.params["chunk"]
         registered = search_mgr.registered_indexes()
         target: str | None = c.params["index"]
@@ -168,9 +158,7 @@ class SearchFlushCommand:
     params = (click.Argument(["index"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        search_mgr = _get_manager(c)
-        if search_mgr is None:
-            return 1
+        search_mgr = c.require_service("search", "Search manager")
         target: str | None = c.params["index"]
         if target is not None:
             await search_mgr.flush(target)
@@ -193,9 +181,7 @@ class SearchStatusCommand:
     description = "Display active search engine status and registered searchable models."
 
     async def handle(self, c: ConsoleContext) -> int:
-        search_mgr = _get_manager(c)
-        if search_mgr is None:
-            return 1
+        search_mgr = c.require_service("search", "Search manager")
         info = await search_mgr.status()
         engine_name = str(info.get("engine", type(search_mgr.engine).__name__))
         healthy = "healthy" if info.get("healthy", True) else "unhealthy"

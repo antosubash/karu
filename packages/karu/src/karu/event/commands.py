@@ -20,9 +20,7 @@ class EventListCommand:
     params = (click.Option(["--json"], is_flag=True, help="Print JSON."),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("event:list requires an application instance.")
-            return 1
+        c.require_app()
         registrations = c.app.events.registrations()
         if c.params["json"]:
             items = [

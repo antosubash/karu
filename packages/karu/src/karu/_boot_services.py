@@ -1,16 +1,20 @@
-"""Lazy Phase 6 runtime builders, shutdown hook, and App mixin
-(storage, http, mail, notifications, search)."""
+"""Boot checks, lazy builders and App mixin for storage, mail, HTTP, notifications, search, AI
+and feature flags."""
 
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.callables import resolve_option_or_factory
+from karu._internal.clock import AppClockProxy
 from karu._internal.fs import resolve_app_dir
+from karu._internal.redis_config import check_connection
 
 if TYPE_CHECKING:
     from karu.ai.manager import AIManager
-    from karu.config._models_phase6 import FilesystemsConfig
+    from karu.config._models_storage import FilesystemsConfig
+    from karu.feature.manager import FeatureManager
     from karu.httpclient.client import Client
     from karu.mail.manager import Mailer
     from karu.notification.manager import NotificationManager
@@ -22,18 +26,20 @@ _logger = logging.getLogger("karu.runtime")
 _BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "redis"})
 _BUILTIN_MAILERS = frozenset({"log", "discard", "memory", "smtp"})
 _BUILTIN_FILESYSTEM_DISKS = frozenset({"local", "public", "memory", "s3"})
+_BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
+_BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
+_BUILTIN_AI_STORES = frozenset({"memory", "database"})
 
 __all__ = [
-    "Phase6AppMixin",
-    "build_http_client",
+    "ServicesAppMixin",
+    "build_feature_manager",
     "build_mail",
     "build_notifications",
     "build_search",
     "build_storage",
-    "ensure_phase6_jobs_registered",
-    "init_phase6_state",
-    "shutdown_phase6",
-    "validate_phase6_config",
+    "init_services_state",
+    "shutdown_services",
+    "validate_services_config",
 ]
 
 
@@ -59,22 +65,46 @@ def _s3_config(cfg: FilesystemsConfig) -> S3Config:
     )
 
 
-def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
-    """Validate SESSION_DRIVER, MAIL_MAILER, and FILESYSTEM_DISK loudly at boot."""
+def _validate_search_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
+    driver = cfg.search.driver
+    if opts.search_engine is None and driver not in _BUILTIN_SEARCH_DRIVERS:
+        errors.append(ValueError(f"Unsupported SEARCH_DRIVER: {driver!r}."))
+    models = (*registrar.searchable_items, *(opts.searchable_models or ()))
+    if not models:
+        return
+    from karu.search.manager import SearchManager
+
+    manager = SearchManager()
+    for model_cls in models:
+        try:
+            manager.register_model(model_cls)
+        except Exception as exc:  # searchable_as() is the app's code
+            errors.append(exc)
+
+
+def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
+    if opts.ai_conversation_store is None:
+        store = cfg.ai.conversation_store
+        if store not in _BUILTIN_AI_STORES:
+            errors.append(ValueError(f"Unsupported AI_CONVERSATION_STORE: {store!r}."))
+    model = str(cfg.ai.model).strip()
+    if opts.ai_model is None and model:
+        if ":" not in model and model != "test":
+            errors.append(ValueError(f"AI_MODEL must look like `provider:model`, got {model!r}."))
+        import importlib.util
+
+        if importlib.util.find_spec("pydantic_ai") is None:
+            errors.append(ValueError("AI_MODEL is set, but `karu[ai]` is not installed."))
+
+
+def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
+    """Validate the session, mail, storage, feature, search and AI settings at boot."""
     if opts.session_store is None:
-        session_driver = str(cfg.session.driver).strip().lower()
+        session_driver = cfg.session.driver
         if session_driver not in _BUILTIN_SESSION_DRIVERS:
             errors.append(ValueError(f"Unsupported SESSION_DRIVER: {session_driver!r}."))
         elif session_driver == "redis":
-            has_redis_url = bool(cfg.redis.url.get_secret_value().strip())
-            redis_urls = opts.redis_urls or {}
-            if not (has_redis_url or "session" in redis_urls or "default" in redis_urls):
-                errors.append(
-                    ValueError(
-                        "SESSION_DRIVER is 'redis' but no Redis connection is configured "
-                        "(set REDIS_URL or pass options.redis_urls)."
-                    )
-                )
+            check_connection("session", opts, cfg, errors)
 
     custom_mailers = set(registrar.mailer_items) | set(opts.mailers or ())
     mailer = _resolve_backend_name(str(cfg.mail.mailer), custom_mailers, _BUILTIN_MAILERS)
@@ -95,13 +125,16 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
         except ValueError as exc:
             errors.append(exc)
 
-    from karu._boot_v020 import validate_v020_config
+    if opts.feature_store is None:
+        feature_store = cfg.features.store
+        if feature_store not in _BUILTIN_FEATURE_STORES:
+            errors.append(ValueError(f"Unsupported FEATURE_STORE: {feature_store!r}."))
+    _validate_search_config(opts, cfg, registrar, errors)
+    _validate_ai_config(opts, cfg, errors)
 
-    validate_v020_config(opts, cfg, registrar, errors)
 
-
-def init_phase6_state(app: Any, registrar: Any) -> None:
-    """Attach lazy Phase 6 runtime state onto App without importing optional extras."""
+def init_services_state(app: Any, registrar: Any) -> None:
+    """Attach the disks, mailers, channels and lazy state onto App."""
     disks: dict[str, Any] = dict(registrar.disk_items)
     if app.options.disks:
         disks.update(app.options.disks)
@@ -129,26 +162,15 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     app._search = None
     app._ai = None
     app._http = None
+    app._features = None
     if app._searchable_models:
         from karu.search.sync import wire_searchable_models
 
         wire_searchable_models(app)
 
 
-def ensure_phase6_jobs_registered(registry: Any) -> None:
-    """Register allowlisted JSON mail, notification, and search sync jobs once."""
-    from karu.mail.manager import SendMailJob
-    from karu.notification.manager import SendNotificationJob
-    from karu.search.sync import SearchSyncJob
-
-    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob):
-        if not registry.is_registered(job_cls.__karu_job_name__):
-            registry.register(job_cls)
-
-
 def build_storage(app: Any) -> Any:
     """Create the per-App StorageManager lazily from FilesystemsConfig and overrides."""
-    from karu._boot_runtime import AppClockProxy
     from karu.storage.local import LocalDisk
     from karu.storage.manager import StorageManager
     from karu.storage.memory import MemoryDisk
@@ -200,14 +222,6 @@ def build_storage(app: Any) -> Any:
     return StorageManager(default=default_disk, disks=disks)
 
 
-def build_http_client(app: Any) -> Any:
-    """Create the per-App outbound HTTP Client lazily."""
-    from karu.httpclient.client import Client
-
-    _ = app
-    return Client()
-
-
 def build_mail(app: Any) -> Any:
     """Create the per-App Mailer lazily from MailConfig and registered overrides."""
     from karu.mail.manager import Mailer
@@ -239,7 +253,6 @@ def build_mail(app: Any) -> Any:
         )
     transports.update(app._mailers)
 
-    ensure_phase6_jobs_registered(app.queue.registry)
     default_mailer = _resolve_backend_name(str(cfg.mailer), set(app._mailers), _BUILTIN_MAILERS)
     return Mailer(
         transports,
@@ -254,7 +267,6 @@ def build_notifications(app: Any) -> Any:
     """Create the per-App NotificationManager lazily with built-in and custom channels."""
     from karu.notification.manager import NotificationManager
 
-    ensure_phase6_jobs_registered(app.queue.registry)
     return NotificationManager(
         app,
         channels=app._notification_channels,
@@ -262,9 +274,31 @@ def build_notifications(app: Any) -> Any:
     )
 
 
+def build_search_engine(app: Any) -> Any:
+    """Resolve the SearchEngine from Options.search_engine or SearchConfig."""
+    opt = app.options.search_engine
+    if opt is not None:
+        return resolve_option_or_factory(opt, app)
+    from karu.search.engines import (
+        DatabaseSearchEngine,
+        MemorySearchEngine,
+        NullSearchEngine,
+        PgVectorSearchEngine,
+    )
+
+    cfg = app.config.search
+    driver = cfg.driver
+    if driver == "memory":
+        return MemorySearchEngine()
+    if driver == "database":
+        return DatabaseSearchEngine(app)
+    if driver == "pgvector":
+        return PgVectorSearchEngine(app)
+    return NullSearchEngine()
+
+
 def build_search(app: Any) -> Any:
     """Create the per-App SearchManager lazily from Options, SearchConfig, and models."""
-    from karu._boot_v020 import build_search_engine
     from karu.search.manager import SearchManager
 
     return SearchManager(
@@ -273,7 +307,22 @@ def build_search(app: Any) -> Any:
     )
 
 
-async def shutdown_phase6(app: Any) -> None:
+def build_feature_manager(app: Any) -> Any:
+    """Create the per-App FeatureManager lazily from Options or FeaturesConfig."""
+    from karu.feature.manager import FeatureManager
+    from karu.feature.store import DatabaseFeatureStore, MemoryFeatureStore
+
+    opt = app.options.feature_store
+    if opt is not None:
+        store = resolve_option_or_factory(opt, app)
+    elif app.config.features.store == "database":
+        store = DatabaseFeatureStore(app, clock=AppClockProxy(app))
+    else:
+        store = MemoryFeatureStore()
+    return FeatureManager(store=store, definitions=app._feature_defs)
+
+
+async def shutdown_services(app: Any) -> None:
     """Close ``app.ai`` and the ``app.http`` client the app built, and reset the managers."""
     app._mail = None
     app._notifications = None
@@ -293,10 +342,11 @@ async def shutdown_phase6(app: Any) -> None:
                 await close_fn()
             except Exception:
                 _logger.exception("Error closing app.http during shutdown.")
+    app._features = app._storage = None
 
 
-class Phase6AppMixin:
-    """Lazy Phase 6 runtime properties mixed into App (storage, http, mail, notif, search, AI)."""
+class ServicesAppMixin:
+    """Lazy ``app.storage``, ``app.http``, ``app.mail`` and the other services of this module."""
 
     options: Any
     _storage: Any
@@ -305,7 +355,7 @@ class Phase6AppMixin:
     _notifications: Any
     _search: Any
     _ai: Any
-    _queue: Any
+    _features: Any
 
     @property
     def storage(self) -> StorageManager:
@@ -317,7 +367,11 @@ class Phase6AppMixin:
     def http(self) -> Client:
         if self._http is None:
             given = self.options.http_client
-            self._http = given if given is not None else build_http_client(self)
+            if given is None:
+                from karu.httpclient.client import Client
+
+                given = Client()
+            self._http = given
         return self._http
 
     @property
@@ -353,9 +407,9 @@ class Phase6AppMixin:
     @property
     def ai(self) -> AIManager:
         if self._ai is None:
-            from karu._boot_v020 import build_ai_manager
+            from karu.ai.manager import AIManager
 
-            self._ai = build_ai_manager(self)
+            self._ai = AIManager(self)
         return self._ai
 
     def swap_ai(self, manager: AIManager) -> AIManager:
@@ -365,10 +419,13 @@ class Phase6AppMixin:
         return previous
 
     @property
-    def queue(self) -> Any:
-        if self._queue is None:
-            from karu._boot_phase5 import build_queue_manager
+    def features(self) -> FeatureManager:
+        if self._features is None:
+            self._features = build_feature_manager(self)
+        return self._features
 
-            self._queue = build_queue_manager(self)
-        ensure_phase6_jobs_registered(self._queue.registry)
-        return self._queue
+    def swap_features(self, manager: FeatureManager) -> FeatureManager:
+        """Replace this App's FeatureManager and return the previous one."""
+        previous = self.features
+        self._features = manager
+        return previous

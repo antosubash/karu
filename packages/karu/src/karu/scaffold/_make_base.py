@@ -14,7 +14,6 @@ from karu._internal.fs import resolve_app_root
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.scaffold._registry import register_class
-from karu.strings.inflect import plural
 
 __all__ = [
     "CLASS_NAME_RE",
@@ -24,7 +23,6 @@ __all__ = [
     "display_path",
     "ensure_package",
     "make_params",
-    "pluralize",
     "snake_case",
     "target_dir",
     "uses_flat_layout",
@@ -51,11 +49,6 @@ def snake_case(raw: str) -> str:
     s1 = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw)
     s2 = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", s1)
     return re.sub(r"_+", "_", s2).lower().strip("_")
-
-
-def pluralize(word: str) -> str:
-    """English plural for table names (``category`` -> ``categories``)."""
-    return plural(word)
 
 
 def class_name(c: ConsoleContext, *, prefix: str = "") -> str | None:

@@ -21,9 +21,7 @@ class DbSeedCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("db:seed requires an application instance.")
-            return 1
+        c.require_app()
         cfg_env = getattr(getattr(getattr(c.app, "config", None), "app", None), "env", None)
         if cfg_env is not None:
             c.env_name = str(cfg_env)

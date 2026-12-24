@@ -14,15 +14,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from console_helpers import console_ctx
 from pydantic import MISSING, BaseModel
 from rich.console import Console as RichConsole
 from starlette.datastructures import UploadFile
 
 from karu import Options, Routes
 from karu.config.env import Env, read_testing_env
-from karu.console import help_text, parse_params
+from karu.console import help_text
 from karu.console.builtin import InfoCommand, RouteListCommand, default_commands
-from karu.console.command import ConsoleContext
 from karu.console.runner import Console
 from karu.event.commands import EventListCommand
 from karu.middleware.input import DEFAULT_TRIM_EXCEPT, TrimStrings
@@ -51,24 +51,6 @@ from karu.validation import (
 from karu.view.commands import VendorPublishCommand
 from karu.web import Request, Response
 from karu.web.response import text as text_response
-
-
-def _console_ctx(
-    app: Any,
-    args: tuple[str, ...] = (),
-    *,
-    width: int = 80,
-    force_terminal: bool = False,
-    command: Any,
-) -> tuple[ConsoleContext, io.StringIO]:
-    buf = io.StringIO()
-    ctx = ConsoleContext(
-        app=app,
-        params=parse_params(command, args),
-        console=RichConsole(file=buf, width=width, force_terminal=force_terminal, no_color=True),
-    )
-    return ctx, buf
-
 
 # ---------------------------------------------------------------------------
 # HELP-002: fake_image() PNG CRC-32 and container framing checks
@@ -231,7 +213,7 @@ async def test_migrate_status_columns_readable_at_80_cols_tty(tmp_path: Path) ->
     m2 = Migration(name="m20261220100002_create_ticket_attachments_table", up=_up2)
 
     async with TestClient(Options(env=env, migrations=(m1, m2))) as client:
-        ctx_run, _ = _console_ctx(client.app, command=MigrateCommand())
+        ctx_run, _ = console_ctx(client.app, command=MigrateCommand())
         assert await MigrateCommand().handle(ctx_run) == 0
 
     async def _up3(s: Schema) -> None:
@@ -239,7 +221,7 @@ async def test_migrate_status_columns_readable_at_80_cols_tty(tmp_path: Path) ->
 
     m3 = Migration(name="m20261220100003_create_helpdesk_tags_table", up=_up3)
     async with TestClient(Options(env=env, migrations=(m1, m2, m3))) as client:
-        ctx_tty, buf_tty = _console_ctx(
+        ctx_tty, buf_tty = console_ctx(
             client.app, width=80, force_terminal=True, command=MigrateStatusCommand()
         )
         assert await MigrateStatusCommand().handle(ctx_tty) == 0
@@ -300,21 +282,21 @@ async def test_info_route_count_matches_route_list() -> None:
         router.get("/", home).name("home")
 
     async with TestClient(Options(routes=Routes(web=_web, health="/up"))) as client:
-        ctx_info, buf_info = _console_ctx(client.app, command=InfoCommand())
+        ctx_info, buf_info = console_ctx(client.app, command=InfoCommand())
         assert await InfoCommand().handle(ctx_info) == 0
         assert "1 (+1 /up)" in buf_info.getvalue()
 
-        ctx_rl, buf_rl = _console_ctx(client.app, ("--json",), command=RouteListCommand())
+        ctx_rl, buf_rl = console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx_rl) == 0
         assert len(json.loads(buf_rl.getvalue())) == 2
 
     async with TestClient(Options(routes=Routes(web=_web, health=None))) as client:
-        ctx_info, buf_info = _console_ctx(client.app, command=InfoCommand())
+        ctx_info, buf_info = console_ctx(client.app, command=InfoCommand())
         assert await InfoCommand().handle(ctx_info) == 0
         assert "(+1" not in buf_info.getvalue()
         assert "Routes" in buf_info.getvalue()
 
-        ctx_rl, buf_rl = _console_ctx(client.app, ("--json",), command=RouteListCommand())
+        ctx_rl, buf_rl = console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx_rl) == 0
         assert len(json.loads(buf_rl.getvalue())) == 1
 
@@ -325,7 +307,7 @@ async def test_info_route_count_matches_route_list() -> None:
 
 
 async def test_make_migration_reminds_to_register(tmp_path: Path) -> None:
-    ctx, buf = _console_ctx(
+    ctx, buf = console_ctx(
         None, ("CreateTicketsTable", "--dir", str(tmp_path)), command=MakeMigrationCommand()
     )
     assert await MakeMigrationCommand().handle(ctx) == 0

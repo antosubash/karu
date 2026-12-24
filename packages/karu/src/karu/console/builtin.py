@@ -14,7 +14,7 @@ from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.config.env import is_production_env
 from karu.console._click import ValueOption, help_text, unknown_command_message
-from karu.console._serve import GracefulServer, build_uvicorn_config
+from karu.console._serve import HOST_OPTION, GracefulServer, build_uvicorn_config, url_host
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 from karu.log.scrubber import scrub_url
@@ -182,9 +182,7 @@ class RouteListCommand:
     async def handle(self, c: ConsoleContext) -> int:
         from karu.routing._table import ROUTE_LIST_KEYS, format_route_list_items
 
-        if c.app is None:
-            c.error("route:list requires an application instance.")
-            return 1
+        c.require_app()
         health, ready = _probe_paths(c.app)
         items = format_route_list_items(c.app.route_entries(), health, ready)
         if c.params["json"]:
@@ -213,14 +211,12 @@ class ServeCommand:
     manages_lifespan = True
     description = "Run the HTTP application with Uvicorn (defaults: SERVER_HOST/SERVER_PORT)."
     params = (
-        ValueOption(["--host"], help="Address to listen on (SERVER_HOST)."),
+        HOST_OPTION,
         ValueOption(["--port"], type=click.IntRange(0, 65535), help="Port (SERVER_PORT)."),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("serve requires an application instance.")
-            return 1
+        c.require_app()
         cfg = c.app.config
         host = c.params["host"] or cfg.server.host
         port = cfg.server.port if c.params["port"] is None else c.params["port"]
@@ -238,11 +234,8 @@ class ServeCommand:
                 f"--host {host} --port {port} --timeout-graceful-shutdown "
                 f"{uv_config.timeout_graceful_shutdown}'."
             )
-        server = GracefulServer(uv_config)
-        if hasattr(server, "on_exit"):
-            server.on_exit = c.app.stop_event.set
-        display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
-        c.info(f"Listening on http://{display_host}:{port}")
+        server = GracefulServer(uv_config, on_exit=c.app.stop_event.set)
+        c.info(f"Listening on http://{url_host(host)}:{port}")
         await server.serve()
         return 0
 

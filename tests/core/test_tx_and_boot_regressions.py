@@ -19,7 +19,7 @@ from karu._internal.scope import (
     enter_unit,
     snapshot_for_finish,
 )
-from karu.config._models_phase6 import FilesystemsConfig
+from karu.config._models_storage import FilesystemsConfig
 from karu.config.env import read_testing_env
 from karu.config.models import SessionConfig
 from karu.crypt import generate_key

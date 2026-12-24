@@ -1,4 +1,4 @@
-"""Phase 6 typed configuration dataclasses and env loaders (filesystems & mail)."""
+"""File storage configuration and its env loader (FILESYSTEM_DISK, STORAGE_*, S3_*)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,7 @@ from karu.config.env import Env
 
 __all__ = [
     "FilesystemsConfig",
-    "MailConfig",
     "filesystems_from_env",
-    "mail_from_env",
 ]
 
 
@@ -35,21 +33,6 @@ class FilesystemsConfig:
     s3_connect_timeout: float = 10.0
     s3_timeout: float = 30.0
     s3_force_path_style: bool | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class MailConfig:
-    """Configuration for outbound mail transports and default sender identity."""
-
-    mailer: str = "log"
-    host: str = "127.0.0.1"
-    port: int = 587
-    username: str = ""
-    password: SecretStr = field(default_factory=lambda: SecretStr(""))
-    use_tls: bool = False
-    start_tls: bool = True
-    from_address: str = "noreply@example.com"
-    from_name: str = "Karu"
 
 
 def _optional_bool(env: Env, key: str) -> bool | None:
@@ -89,20 +72,4 @@ def filesystems_from_env(env: Env) -> FilesystemsConfig:
         s3_force_path_style=_optional_bool(env, "S3_FORCE_PATH_STYLE"),
         s3_connect_timeout=env.duration("S3_CONNECT_TIMEOUT", base.s3_connect_timeout),
         s3_timeout=env.duration("S3_TIMEOUT", base.s3_timeout),
-    )
-
-
-def mail_from_env(env: Env) -> MailConfig:
-    """Load MailConfig from an Env snapshot."""
-    base = MailConfig()
-    return MailConfig(
-        mailer=env.string("MAIL_MAILER", base.mailer),
-        host=env.string("MAIL_HOST", base.host),
-        port=env.int_("MAIL_PORT", base.port),
-        username=env.string("MAIL_USERNAME", base.username),
-        password=env.secret("MAIL_PASSWORD", ""),
-        use_tls=env.bool_("MAIL_USE_TLS", base.use_tls),
-        start_tls=env.bool_("MAIL_START_TLS", base.start_tls),
-        from_address=env.string("MAIL_FROM_ADDRESS", base.from_address),
-        from_name=env.get("MAIL_FROM_NAME", base.from_name),
     )

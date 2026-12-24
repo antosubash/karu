@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Self
 
 from karu._internal.asyncfn import guard_lambda, require_async_callable
+from karu._internal.callables import call_with_accepted
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu.middleware.base import exclude_middleware
 from karu.routing.group import Constraint, GroupScope, Handler, Route, RouteGroup, join_prefix
@@ -38,11 +38,7 @@ class Router:
     def _run_group(self, scope: GroupScope, fn: Callable[..., Any]) -> Self:
         self._scopes.append(scope)
         try:
-            sig = inspect.signature(fn)
-            if len(sig.parameters) == 0:
-                fn()
-            else:
-                fn(self)
+            call_with_accepted(fn, self)
         finally:
             self._scopes.pop()
         return self

@@ -33,21 +33,25 @@ class StdlibLogHandler(logging.Handler):
         self.leveled: list[logging.Logger] = []
         self._active = threading.local()
 
+    def current_app(self) -> Any:
+        # An App with its own logger never joins ``apps``: its records go to the newest one.
+        unit = current_unit()
+        return unit.app if unit is not None and unit.app in self.apps else self.apps[-1]
+
+    def target(self) -> Any:
+        return self.current_app().logger
+
     def emit(self, record: logging.LogRecord) -> None:
         # A custom log handler may itself write to stdlib logging: never loop.
         if getattr(self._active, "on", False):
             return
         self._active.on = True
         try:
-            unit = current_unit()
-            # An App with its own logger never joins ``apps``: its records go to the newest one.
-            in_unit = unit is not None and unit.app in self.apps
-            target = (unit.app if in_unit else self.apps[-1]).logger
             method = next((m for lvl, m in _LEVEL_METHODS if record.levelno >= lvl), "debug")
             fields: dict[str, Any] = {"logger": record.name}
             if record.exc_info:
                 fields["exc_info"] = record.exc_info
-            getattr(target, method)(record.getMessage(), **fields)
+            getattr(self.target(), method)(record.getMessage(), **fields)
         except Exception:
             self.handleError(record)
         finally:

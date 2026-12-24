@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import math
 import signal
 import socket
 import threading
-from collections.abc import Callable, Collection, Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
-from karu.log.logger import shows_errors_on_stderr
-from karu.log.scrubber import scrub_value
+from karu.log.logger import create_logger, shows_errors_on_stderr
 from karu.log.stdlib import StdlibLogHandler
 
 __all__ = ["GracefulServer", "build_uvicorn_config"]
@@ -43,15 +43,20 @@ def build_uvicorn_config(
     )
 
 
-class _ScrubbingFormatter(logging.Formatter):
-    """Redact secrets as the app logger does, in the message and in the traceback."""
+class _StderrHandler(StdlibLogHandler):
+    """Emit records on stderr, redacted the way ``app`` redacts its own log."""
 
-    def __init__(self, secret_keys: Collection[str]) -> None:
+    def __init__(self, app: Any) -> None:
         super().__init__()
-        self._secret_keys = secret_keys
+        self._logger = create_logger(
+            dataclasses.replace(app.config.log, channel="stderr", level="error"),
+            env=app.config.app.env,
+            extra_processors=app.options.log_extra_processors,
+            extra_secret_keys=app.options.log_secret_keys,
+        )
 
-    def format(self, record: logging.LogRecord) -> str:
-        return str(scrub_value(super().format(record), extra_secret_keys=self._secret_keys))
+    def target(self) -> Any:
+        return self._logger
 
 
 @contextlib.contextmanager
@@ -59,12 +64,11 @@ def _startup_errors_on_stderr() -> Generator[None]:
     """Show why the server can't start even when the app log goes to a file or nowhere."""
     root = logging.getLogger()
     forwarding = next((h for h in root.handlers if isinstance(h, StdlibLogHandler)), None)
-    app = forwarding.apps[-1] if forwarding is not None else None
+    app = forwarding.current_app() if forwarding is not None else None
     if app is None or shows_errors_on_stderr(app.config.log):
         yield
         return
-    handler = logging.StreamHandler()
-    handler.setFormatter(_ScrubbingFormatter(app.options.log_secret_keys))
+    handler = _StderrHandler(app)
     handler.setLevel(logging.ERROR)
     log = logging.getLogger("uvicorn.error")
     log.addHandler(handler)

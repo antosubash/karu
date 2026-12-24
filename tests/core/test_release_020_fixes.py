@@ -252,6 +252,11 @@ def test_basic_config_with_force_takes_over_from_forwarding() -> None:
     assert "hello" in stream.getvalue()
 
 
+def _hide_pin(logger: Any, method: str, event: Any) -> Any:
+    event["event"] = str(event["event"]).replace("PIN-1234", "***")
+    return event
+
+
 @pytest.mark.parametrize(
     ("channel", "level"),
     [("null", "info"), ("stderr", "info"), ("unknown", "info"), ("stderr", "critical")],
@@ -260,10 +265,12 @@ async def test_serve_prints_once_why_it_could_not_start(
     channel: str, level: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fail() -> None:
-        raise RuntimeError("no connection to redis://user:hunter2@cache")
+        raise RuntimeError("no connection to redis://user:hunter2@cache, PIN-1234")
 
     env = read_testing_env({"LOG_CHANNEL": channel, "LOG_LEVEL": level})
-    app = App(Options(env=env, register=lambda r: r.on_startup(fail)))
+    app = App(
+        Options(env=env, register=lambda r: r.on_startup(fail), log_extra_processors=(_hide_pin,))
+    )
     with _bare_root_logger():
         undo = forward_stdlib_logs(app)
         config = build_uvicorn_config(app, host="127.0.0.1", port=0, shutdown_timeout=1)
@@ -274,7 +281,7 @@ async def test_serve_prints_once_why_it_could_not_start(
             undo()
     err = capsys.readouterr().err
     assert err.count("no connection") == 1
-    assert "hunter2" not in err
+    assert "hunter2" not in err and "PIN-1234" not in err
 
 
 async def test_reverb_server_reports_a_port_in_use(capsys: pytest.CaptureFixture[str]) -> None:

@@ -64,6 +64,10 @@ __all__ = [
     "from_env",
 ]
 
+LOG_CHANNELS = ("stderr", "daily", "discard", "null")
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "WARN", "ERROR", "CRITICAL")
+HASH_DRIVERS = ("argon2id", "argon2", "bcrypt")
+
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
@@ -246,12 +250,14 @@ def from_env(env: Env) -> Config:
             max_age=env.int_("CORS_MAX_AGE", base.cors.max_age),
         ),
         log=LogConfig(
-            channel=env.string("LOG_CHANNEL", base.log.channel),
-            level=env.string("LOG_LEVEL", base.log.level),
+            channel=env.choice("LOG_CHANNEL", base.log.channel, LOG_CHANNELS),
+            level=env.choice("LOG_LEVEL", base.log.level, LOG_LEVELS),
             path=env.string("LOG_PATH", base.log.path),
             days=env.int_("LOG_DAYS", base.log.days),
-            format=env.string("LOG_FORMAT", base.log.format),
-            access_level=env.string("LOG_ACCESS_LEVEL", base.log.access_level),
+            format=env.choice("LOG_FORMAT", base.log.format, ("json", "console")),
+            access_level=env.choice(
+                "LOG_ACCESS_LEVEL", base.log.access_level, ("info", "debug", "off")
+            ),
         ),
         tracing=TracingConfig(
             enabled=env.bool_("TRACING_ENABLED", base.tracing.enabled),
@@ -269,7 +275,9 @@ def from_env(env: Env) -> Config:
                     env.string("DB_URL", base.database.url.get_secret_value()), env.root
                 )
             ),
-            read_urls=tuple(SecretStr(u) for u in env.list_("DB_READ_URLS")),
+            read_urls=tuple(
+                SecretStr(anchor_sqlite_url(u, env.root)) for u in env.list_("DB_READ_URLS")
+            ),
             sticky=env.bool_("DB_STICKY", base.database.sticky),
             pool_size=env.int_("DB_POOL_SIZE", base.database.pool_size),
             max_overflow=env.int_("DB_MAX_OVERFLOW", base.database.max_overflow),
@@ -277,7 +285,7 @@ def from_env(env: Env) -> Config:
         ),
         cache=CacheConfig(
             driver=env.string("CACHE_DRIVER", base.cache.driver),
-            prefix=env.string("CACHE_PREFIX", base.cache.prefix),
+            prefix=env.get("CACHE_PREFIX", base.cache.prefix),
             url=env.secret("CACHE_URL", ""),
         ),
         session=SessionConfig(
@@ -286,15 +294,17 @@ def from_env(env: Env) -> Config:
             lifetime=env.duration("SESSION_LIFETIME", base.session.lifetime),
             secure=env.bool_("SESSION_SECURE_COOKIE", base.session.secure),
             http_only=env.bool_("SESSION_HTTP_ONLY", base.session.http_only),
-            same_site=env.string("SESSION_SAME_SITE", base.session.same_site),
+            same_site=env.choice(
+                "SESSION_SAME_SITE", base.session.same_site, ("lax", "strict", "none")
+            ),
             domain=env.string("SESSION_DOMAIN", "") or None,
             path=env.string("SESSION_PATH", base.session.path),
-            prefix=env.string("SESSION_PREFIX", base.session.prefix),
+            prefix=env.get("SESSION_PREFIX", base.session.prefix),
         ),
         queue=queue_from_env(env, base.queue),
         redis=redis_from_env(env, base.redis),
         hashing=HashingConfig(
-            driver=env.string("HASH_DRIVER", base.hashing.driver),
+            driver=env.choice("HASH_DRIVER", base.hashing.driver, HASH_DRIVERS),
             max_concurrency=env.int_("HASH_MAX_CONCURRENCY", base.hashing.max_concurrency),
             time_cost=env.int_("HASH_TIME_COST", base.hashing.time_cost),
             memory_cost=env.int_("HASH_MEMORY_COST", base.hashing.memory_cost),

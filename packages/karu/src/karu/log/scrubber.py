@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
-from collections.abc import Callable, Collection, Mapping, MutableMapping
+from collections.abc import Callable, Collection, Mapping, MutableMapping, Set
+from datetime import date, time, timedelta
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel
 
 from karu._internal.json import SecretStr
 
@@ -26,6 +32,8 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "database_url",
         "db_url",
         "new_password",
+        "passphrase",
+        "passwd",
         "password",
         "password_confirmation",
         "private_key",
@@ -43,14 +51,32 @@ SECRET_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# Names built from a known one, such as ``slack_api_token`` or ``s3_secret_access_key``.
+_SECRET_KEY_SUFFIXES = (
+    "_access_key",
+    "_api_key",
+    "_password",
+    "_private_key",
+    "_secret",
+    "_secret_key",
+    "_token",
+)
+
 _QUERY_SECRET_KEYS: tuple[str, ...] = (
     "access_token",
     "api_key",
+    "client_secret",
+    "id_token",
     "password",
+    "refresh_token",
     "secret",
     "token",
 )
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@?#]*):([^/\s@?#]+)@")
+# SQLAlchemy reads a password up to the "@", so it may hold characters that end one elsewhere.
+_POSTGRES_USERINFO_RE = re.compile(
+    r"(postgres(?:ql)?(?:\+\w+)?://)([^/\s:@]*):([^\s@]+)@", re.IGNORECASE
+)
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -89,20 +115,21 @@ _DEFAULT_QUERY_SECRET_RE = _compile_query_secret_re(frozenset())
 
 
 def _scrub_string(value: str, query_re: re.Pattern[str]) -> str:
-    cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", value)
+    cleaned = _POSTGRES_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", value)
+    cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
     cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
     cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
     return query_re.sub(rf"\1\2={REDACTED}", cleaned)
 
 
+def _names_secret(key: str, extra_keys: frozenset[str]) -> bool:
+    name = _normalize_key(key)
+    return name in SECRET_KEYS or name in extra_keys or name.endswith(_SECRET_KEY_SUFFIXES)
+
+
 def is_secret_key(key: str, *, extra_secret_keys: Collection[str] = ()) -> bool:
-    """Return True when key matches a known sensitive field name (case-insensitive)."""
-    normalized = _normalize_key(key)
-    if normalized in SECRET_KEYS:
-        return True
-    if not extra_secret_keys:
-        return False
-    return normalized in _normalize_extra_keys(extra_secret_keys)
+    """Return True when key names a sensitive field (case-insensitive), as ``*_token`` does."""
+    return _names_secret(key, _normalize_extra_keys(extra_secret_keys))
 
 
 def is_refused_secret(value: Any) -> bool:
@@ -116,6 +143,24 @@ def is_refused_secret(value: Any) -> bool:
     )
 
 
+_PLAIN_TYPES = (int, float, date, time, timedelta, Decimal, UUID)
+_LOG_KEY_TYPES = (str, int, float, type(None))  # the keys that json.dumps accepts
+
+
+def _object_fields(value: Any) -> dict[str, Any] | None:
+    """The fields of a dataclass or Pydantic model, without those a Karu model hides."""
+    if isinstance(value, BaseModel):
+        return {name: item for name, item in value.__repr_args__() if name}
+    if not dataclasses.is_dataclass(value) or isinstance(value, type):
+        return None
+    hidden = getattr(value, "_karu_hidden_fields", ())
+    return {
+        f.name: REDACTED if f.name in hidden else getattr(value, f.name, None)
+        for f in dataclasses.fields(value)
+        if f.repr
+    }
+
+
 def _scrub_recursive(
     value: Any,
     *,
@@ -124,24 +169,22 @@ def _scrub_recursive(
     query_re: re.Pattern[str],
     depth: int,
 ) -> Any:
-    if key is not None:
-        normalized = _normalize_key(key)
-        if normalized in SECRET_KEYS or (extra_keys and normalized in extra_keys):
-            return REDACTED
-    if is_refused_secret(value):
+    if (key is not None and _names_secret(key, extra_keys)) or is_refused_secret(value):
         return REDACTED
+    if value is None or isinstance(value, _PLAIN_TYPES):
+        return value
     if depth >= _MAX_DEPTH:
         return "[REDACTED:MAX_DEPTH]"
     if isinstance(value, str):
         return _scrub_string(value, query_re)
     if isinstance(value, Mapping):
         return {
-            k: _scrub_recursive(
+            k if isinstance(k, _LOG_KEY_TYPES) else str(k): _scrub_recursive(
                 v, key=str(k), extra_keys=extra_keys, query_re=query_re, depth=depth + 1
             )
             for k, v in value.items()
         }
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, (list, tuple, Set)):
         items = [
             _scrub_recursive(
                 item, key=None, extra_keys=extra_keys, query_re=query_re, depth=depth + 1
@@ -149,7 +192,13 @@ def _scrub_recursive(
             for item in value
         ]
         return tuple(items) if isinstance(value, tuple) else items
-    return value
+    own_form = getattr(type(value), "__structlog__", None)
+    fields = own_form(value) if callable(own_form) else _object_fields(value)
+    if fields is not None:
+        return _scrub_recursive(
+            fields, key=None, extra_keys=extra_keys, query_re=query_re, depth=depth + 1
+        )
+    return _scrub_string(repr(value), query_re)  # what the renderer would write
 
 
 def scrub_value(
@@ -157,12 +206,11 @@ def scrub_value(
     *,
     key: str | None = None,
     extra_secret_keys: Collection[str] = (),
-    _depth: int = 0,
 ) -> Any:
     """Recursively redact sensitive keys, inline credentials, and secret wrappers."""
     extra_keys = _normalize_extra_keys(extra_secret_keys)
     query_re = _compile_query_secret_re(extra_keys) if extra_keys else _DEFAULT_QUERY_SECRET_RE
-    return _scrub_recursive(value, key=key, extra_keys=extra_keys, query_re=query_re, depth=_depth)
+    return _scrub_recursive(value, key=key, extra_keys=extra_keys, query_re=query_re, depth=0)
 
 
 def make_scrub_processor(
@@ -170,9 +218,7 @@ def make_scrub_processor(
 ) -> Callable[[Any, str, MutableMapping[str, Any]], MutableMapping[str, Any]]:
     """Build a structlog processor scrubbing default and extra secret keys without global state."""
     extra_keys = _normalize_extra_keys(extra_secret_keys)
-    if not extra_keys:
-        return scrub_processor
-    query_re = _compile_query_secret_re(extra_keys)
+    query_re = _compile_query_secret_re(extra_keys) if extra_keys else _DEFAULT_QUERY_SECRET_RE
 
     def _processor(
         logger: Any,
@@ -189,19 +235,5 @@ def make_scrub_processor(
     return _processor
 
 
-def scrub_processor(
-    logger: Any,
-    method_name: str,
-    event_dict: MutableMapping[str, Any],
-    *,
-    extra_secret_keys: Collection[str] = (),
-) -> MutableMapping[str, Any]:
-    """Structlog processor redacting secret keys, inline credentials, and secret wrappers."""
-    del logger, method_name
-    extra_keys = _normalize_extra_keys(extra_secret_keys)
-    query_re = _compile_query_secret_re(extra_keys) if extra_keys else _DEFAULT_QUERY_SECRET_RE
-    for key in list(event_dict.keys()):
-        event_dict[key] = _scrub_recursive(
-            event_dict[key], key=str(key), extra_keys=extra_keys, query_re=query_re, depth=0
-        )
-    return event_dict
+scrub_processor = make_scrub_processor()
+"""Structlog processor redacting secret keys, inline credentials, and secret wrappers."""

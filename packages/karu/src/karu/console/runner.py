@@ -112,6 +112,14 @@ async def _run_command(
         if cache is None:
             ctx.error("--isolated requires a cache manager on the application.")
             return 1
+        from karu.cache.stores_local import has_local_locks
+
+        if ctx.env_name.strip().lower() != "testing" and has_local_locks(cache):
+            ctx.error(
+                "--isolated needs a cache that all processes share: set CACHE_DRIVER to "
+                "database, file or redis."
+            )
+            return 1
         if isinstance(command, Isolation):
             lock_name = command.isolation_lock_name(ctx)
             ttl = command.isolation_expires_after()

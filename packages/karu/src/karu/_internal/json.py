@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from datetime import date, datetime
 from decimal import Decimal
+from enum import Enum
 from typing import Any, ClassVar, Final
 from uuid import UUID
 
@@ -146,8 +148,21 @@ def _format_decimal(obj: Decimal) -> str:
     return format(obj, "f")
 
 
+def _json_key(key: Any) -> str:
+    """The object key for ``key``, written as the same value is written elsewhere in the JSON."""
+    if isinstance(key, Enum):
+        key = key.value
+    if key is None or isinstance(key, bool):
+        return encode_json_str(key)
+    if isinstance(key, (float, Decimal, date)):
+        key = _prepare_for_json(key)
+    return str(key)
+
+
 def _prepare_for_json(obj: Any) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError(f"Cannot serialize non-finite float {obj!r} to JSON.")
     if obj is None or type(obj) in (bool, int, float, str):
         return obj
     if _is_secret_refusal(obj):
@@ -177,7 +192,7 @@ def _prepare_for_json(obj: Any) -> Any:
                 )
             prepared = _prepare_for_json(v)
             if prepared is not UNSET:
-                out[str(k)] = prepared
+                out[_json_key(k)] = prepared
         return out
     if isinstance(obj, (list, tuple)):
         return [item for item in (_prepare_for_json(v) for v in obj) if item is not UNSET]

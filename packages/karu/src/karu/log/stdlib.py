@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
+import traceback
 from collections.abc import Callable
 from typing import Any
 
 from karu._internal.scope import current_unit
 from karu.log.logger import level_number
+from karu.log.scrubber import scrub_value
 
-__all__ = ["StdlibLogHandler", "forward_stdlib_logs"]
+__all__ = ["RedactingFormatter", "StdlibLogHandler", "forward_stdlib_logs"]
 
 # Loggers that follow LOG_LEVEL. Libraries keep the stdlib default (WARNING): some of them
 # write full URLs, tokens included, at INFO.
@@ -53,6 +56,25 @@ class StdlibLogHandler(logging.Handler):
             self.handleError(record)
         finally:
             self._active.on = False
+
+    def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
+        """Print what went wrong, as ``logging`` does, but with secrets redacted."""
+        if logging.raiseExceptions:
+            sys.stderr.write(
+                f"--- Logging error ---\n{redact(traceback.format_exc())}"
+                f"Message: {redact(repr(record.msg))}\nArguments: {redact(repr(record.args))}\n"
+            )
+
+
+def redact(text: str) -> str:
+    return str(scrub_value(text))
+
+
+class RedactingFormatter(logging.Formatter):
+    """The default format, with secrets redacted in the message and the traceback."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
 
 
 def forward_stdlib_logs(app: Any) -> Callable[[], None]:

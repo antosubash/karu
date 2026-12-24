@@ -85,5 +85,5 @@ def mail_from_env(env: Env) -> MailConfig:
         use_tls=env.bool_("MAIL_USE_TLS", base.use_tls),
         start_tls=env.bool_("MAIL_START_TLS", base.start_tls),
         from_address=env.string("MAIL_FROM_ADDRESS", base.from_address),
-        from_name=env.string("MAIL_FROM_NAME", base.from_name),
+        from_name=env.get("MAIL_FROM_NAME", base.from_name),
     )

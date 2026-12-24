@@ -6,6 +6,8 @@ import contextlib
 import sys
 from typing import Any
 
+from karu.log.scrubber import scrub_value
+
 __all__ = ["AppErrorReporter"]
 
 _RESERVED_CONTEXT_KEYS = frozenset({"event", "error", "error_type", "exc_info", "stack_info"})
@@ -31,6 +33,5 @@ class AppErrorReporter:
         except Exception as log_exc:
             # Never suppress silently: fall back to a minimal line on stderr.
             with contextlib.suppress(Exception):
-                sys.stderr.write(
-                    f"app.error {type(exc).__name__}: {exc} (reporter failed: {log_exc!r})\n"
-                )
+                line = f"app.error {type(exc).__name__}: {exc} (reporter failed: {log_exc!r})\n"
+                sys.stderr.write(str(scrub_value(line)))

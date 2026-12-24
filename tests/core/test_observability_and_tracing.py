@@ -445,7 +445,8 @@ async def test_otel_tracer_adapter_with_duck_typed_provider_and_lifespan_shutdow
     assert len(req_span[2]) == 1 and isinstance(req_span[2][0], ValueError)
     assert "get_tracer:karu" in events
     assert any(e.startswith("force_flush:") for e in events)
-    assert "shutdown" in events
+    # The app was given this tracer: something else may still use it.
+    assert "shutdown" not in events
 
 
 @pytest.mark.skipif(

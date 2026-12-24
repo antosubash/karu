@@ -58,12 +58,8 @@ def read_nofollow(path: Path) -> bytes | None:
 
 
 def resolve_app_root(app: Any) -> Path:
-    """Resolve the app root path checking root_path, app_root, env.root, then cwd."""
-    root = (
-        getattr(app, "root_path", None)
-        or getattr(app, "app_root", None)
-        or getattr(getattr(app, "env", None), "root", None)
-    )
+    """The app's ``env.root``, or the current directory without an app or a root."""
+    root = getattr(getattr(app, "env", None), "root", None)
     return Path(root) if root is not None else Path.cwd()
 
 

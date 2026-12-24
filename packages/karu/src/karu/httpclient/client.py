@@ -13,6 +13,7 @@ from karu._internal.fakes import resolve_http_transport
 from karu._internal.protocols import NoOpTracer
 from karu.httpclient._helpers import (
     max_retries_for,
+    merge_headers,
     prepare_request_kwargs,
     resolve_url,
     send_with_retry,
@@ -66,10 +67,7 @@ class Client:
         return self._clone(_url_params=tuple(merged.items()))
 
     def with_headers(self, mapping: Mapping[str, str]) -> Self:
-        merged = dict(self._headers)
-        for key, value in mapping.items():
-            merged[key] = str(value)
-        return self._clone(_headers=tuple(merged.items()))
+        return self._clone(_headers=tuple(merge_headers(dict(self._headers), mapping).items()))
 
     def with_header(self, key: str, value: str) -> Self:
         return self.with_headers({key: value})
@@ -184,12 +182,25 @@ class Client:
         if not any(k.lower() == "traceparent" for k in headers):
             headers["traceparent"] = tp
 
-    async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
+    @asynccontextmanager
+    async def _traced_call(
+        self, method: str, url: str, req_kwargs: Mapping[str, Any]
+    ) -> AsyncGenerator[tuple[dict[str, Any], Any]]:
+        """Yield the retry helpers' arguments and the span (or ``None``) for one call."""
         target, kwargs = self._prepare(url, req_kwargs)
         upper = method.upper()
-        max_retries = max_retries_for(upper, self._retry_times, self._retry_non_idempotent)
         client, ephemeral = self._acquire_client()
         tracer = active_tracer()
+        call = {
+            "client": client,
+            "method": upper,
+            "url": target,
+            "kwargs": kwargs,
+            "max_retries": max_retries_for(upper, self._retry_times, self._retry_non_idempotent),
+            "retry_backoff": self._retry_backoff,
+            "retry_on": self._retry_on,
+            "max_response_bytes": self._max_response_bytes,
+        }
         try:
             span_cm: Any = (
                 nullcontext(None)
@@ -199,26 +210,21 @@ class Client:
             async with span_cm as span:
                 self._inject_traceparent(kwargs)
                 try:
-                    resp = await send_with_retry(
-                        client,
-                        upper,
-                        target,
-                        kwargs,
-                        max_retries=max_retries,
-                        retry_backoff=self._retry_backoff,
-                        retry_on=self._retry_on,
-                        max_response_bytes=self._max_response_bytes,
-                    )
+                    yield call, span
                 except BaseException as exc:
                     if span is not None:
                         span.record_exception(exc)
                     raise
-                if span is not None:
-                    span.set_attribute("http.response.status_code", resp.status)
-                return resp
         finally:
             if ephemeral:
                 await client.aclose()
+
+    async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
+        async with self._traced_call(method, url, req_kwargs) as (call, span):
+            resp = await send_with_retry(**call)
+            if span is not None:
+                span.set_attribute("http.response.status_code", resp.status)
+            return resp
 
     @asynccontextmanager
     async def stream(
@@ -227,40 +233,13 @@ class Client:
         url: str,
         **req_kwargs: Any,
     ) -> AsyncGenerator[HttpResponse]:
-        target, kwargs = self._prepare(url, req_kwargs)
-        upper = method.upper()
-        max_retries = max_retries_for(upper, self._retry_times, self._retry_non_idempotent)
-        client, ephemeral = self._acquire_client()
-        tracer = active_tracer()
-        try:
-            span_cm: Any = (
-                nullcontext(None)
-                if isinstance(tracer, NoOpTracer)
-                else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
-            )
-            async with span_cm as span:
-                self._inject_traceparent(kwargs)
-                try:
-                    async with stream_with_retry(
-                        client,
-                        upper,
-                        target,
-                        kwargs,
-                        max_retries=max_retries,
-                        retry_backoff=self._retry_backoff,
-                        retry_on=self._retry_on,
-                        max_response_bytes=self._max_response_bytes,
-                    ) as resp:
-                        if span is not None:
-                            span.set_attribute("http.response.status_code", resp.status)
-                        yield resp
-                except BaseException as exc:
-                    if span is not None:
-                        span.record_exception(exc)
-                    raise
-        finally:
-            if ephemeral:
-                await client.aclose()
+        async with (
+            self._traced_call(method, url, req_kwargs) as (call, span),
+            stream_with_retry(**call) as resp,
+        ):
+            if span is not None:
+                span.set_attribute("http.response.status_code", resp.status)
+            yield resp
 
     async def get(self, url: str, **kwargs: Any) -> HttpResponse:
         return await self.send("GET", url, **kwargs)

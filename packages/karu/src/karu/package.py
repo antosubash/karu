@@ -220,46 +220,35 @@ class Registrar:
     def errors(self, err_cfg: Errors) -> None:
         self.error_configs.append(err_cfg)
 
-    def views(self, ns: str, path: str | Path) -> None:
+    def _add_namespace(self, items: dict[str, Path], ns: str, path: str | Path) -> None:
         from karu.view.engine import validate_namespace
 
         try:
-            valid_ns = validate_namespace(ns)
+            items[validate_namespace(ns)] = Path(path)
         except ValueError as exc:
             self.problems.append(exc)
-            return
-        self.view_namespaces[valid_ns] = Path(path)
+
+    def views(self, ns: str, path: str | Path) -> None:
+        self._add_namespace(self.view_namespaces, ns, path)
 
     def vendor_assets(self, ns: str, path: str | Path) -> None:
-        from karu.view.engine import validate_namespace
+        self._add_namespace(self.vendor_asset_dirs, ns, path)
 
-        try:
-            valid_ns = validate_namespace(ns)
-        except ValueError as exc:
-            self.problems.append(exc)
+    def _add_named(self, items: dict[str, Any], kind: str, name: str, item: Any) -> None:
+        if not name or not name.strip():
+            self.problems.append(ValueError(f"{kind} name must be a non-empty string."))
             return
-        self.vendor_asset_dirs[valid_ns] = Path(path)
+        items[name.strip()] = item
 
     def disk(self, name: str, disk: Any) -> None:
-        if not name or not name.strip():
-            self.problems.append(ValueError("Disk name must be a non-empty string."))
-            return
-        self.disk_items[name] = disk
+        self._add_named(self.disk_items, "Disk", name, disk)
 
     def mailer(self, name: str, transport: Any) -> None:
-        if not name or not name.strip():
-            self.problems.append(ValueError("Mailer name must be a non-empty string."))
-            return
-        self.mailer_items[name] = transport
+        self._add_named(self.mailer_items, "Mailer", name, transport)
 
     def notification_channel(self, name: str, channel: Any) -> None:
         """Register a custom notification channel on this App's NotificationManager."""
-        if not name or not name.strip():
-            self.problems.append(
-                ValueError("Notification channel name must be a non-empty string.")
-            )
-            return
-        self.notification_channel_items[name.strip()] = channel
+        self._add_named(self.notification_channel_items, "Notification channel", name, channel)
 
     def searchable(self, *models: type[Any]) -> None:
         """Register one or more searchable model classes on this App's SearchManager."""

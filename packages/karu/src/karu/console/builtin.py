@@ -6,15 +6,17 @@ import os
 import re
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
-from karu.config._paths import display_db_url
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
+from karu.log.scrubber import scrub_value
 
 __all__ = [
     "DocsSearchCommand",
@@ -122,7 +124,7 @@ class InfoCommand:
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
             ("Env File", str(dotenv) if dotenv is not None else "(none loaded)"),
-            ("Database", display_db_url(cfg.database.url.get_secret_value())),
+            ("Database", str(scrub_value(cfg.database.url.get_secret_value()))),
             ("Cache", str(cfg.cache.driver)),
             ("Queue", str(cfg.queue.driver)),
             ("Session", str(cfg.session.driver)),
@@ -137,7 +139,7 @@ class KeyGenerateCommand:
 
     name = "key:generate"
     description = "Generate a new 256-bit base64 APP_KEY."
-    usage = "key:generate [--show] [--env-file=<path>]"
+    usage = "key:generate [--show] [--env-file=<path>] [--force]"
 
     async def handle(self, c: ConsoleContext) -> int:
         key = generate_key()
@@ -146,6 +148,13 @@ class KeyGenerateCommand:
             return 0
         env_file_arg = flag_value(c.args, "--env-file") or c.options.get("env_file")
         env_path = Path(str(env_file_arg)) if env_file_arg else resolve_app_root(c.app) / ".env"
+        if env_path.is_file() and dotenv_values(env_path).get("APP_KEY"):
+            proceed = c.confirm_to_proceed(
+                f"{env_path} already has an APP_KEY. Data and sessions encrypted with it can't "
+                "be read again unless you move it to APP_PREVIOUS_KEYS. Replace it?"
+            )
+            if not proceed:
+                return 1
         write_env_key(env_path, key)
         c.info(f"Application key set in {env_path}")
         return 0

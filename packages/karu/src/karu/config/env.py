@@ -7,9 +7,10 @@ import math
 import os
 import re
 import secrets
-from collections.abc import Generator, Mapping
+from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
+from typing import overload
 
 from dotenv import dotenv_values
 
@@ -114,6 +115,10 @@ class Env:
     def has(self, key: str) -> bool:
         return key in self._values
 
+    @overload
+    def get(self, key: str, default: str) -> str: ...
+    @overload
+    def get(self, key: str, default: None = None) -> str | None: ...
     def get(self, key: str, default: str | None = None) -> str | None:
         """Return the raw value for ``key`` or ``default`` (None) when unset."""
         return self._values.get(key, default)
@@ -127,7 +132,23 @@ class Env:
         return raw
 
     def string(self, key: str, default: str = "") -> str:
-        return self._values.get(key, default)
+        """Return the value for ``key``, or ``default`` when it is unset or blank."""
+        raw = self._values.get(key)
+        return default if raw is None or not raw.strip() else raw
+
+    def choice(self, key: str, default: str, choices: Collection[str]) -> str:
+        """Return the entry of ``choices`` that ``key`` names (case-insensitive), or ``default``.
+
+        Any other value is recorded as a startup error.
+        """
+        raw = self.string(key).strip()
+        if not raw:
+            return default
+        for option in choices:
+            if option.lower() == raw.lower():
+                return option
+        self._report(f"Unsupported {key}: {raw!r}. Use one of: {', '.join(choices)}.")
+        return default
 
     def int_(self, key: str, default: int = 0) -> int:
         raw = self._values.get(key)

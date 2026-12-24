@@ -295,7 +295,7 @@ async def test_log_isolation_scrubber_daily_and_wrap(tmp_path: Path) -> None:
     )
     daily.info("daily-check", token="secret-tok")
     daily._logger.close()
-    content = daily_path.read_text(encoding="utf-8")
+    content = "".join(p.read_text(encoding="utf-8") for p in daily_path.parent.glob("karu-*.log"))
     assert "daily-check" in content
     assert "secret-tok" not in content
 

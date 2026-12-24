@@ -528,7 +528,7 @@ async def test_config_options_registrar_testclient_and_shutdown(tmp_path: Path) 
             await client.app.mail.to("z@example.com").send(Email().subject("Test").text("Hi"))
             mf.assert_sent_to("z@example.com")
 
-    assert fake_http_client.closed is True
+    assert fake_http_client.closed is False  # its creator closes it
     assert client.app._http is None
 
     # Default lazy app.http works with fake_http() and closes cleanly on shutdown

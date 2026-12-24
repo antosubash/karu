@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import math
 import os
 import shlex
 import time
@@ -44,6 +45,40 @@ def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
 def _short_command(cmd_repr: str | tuple[str, ...], limit: int = 200) -> str:
     text = cmd_repr if isinstance(cmd_repr, str) else shlex.join(cmd_repr)
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+class _Activity:
+    """When a process last wrote output, on the event loop's clock."""
+
+    __slots__ = ("last",)
+
+    def __init__(self) -> None:
+        self.touch()
+
+    def touch(self) -> None:
+        self.last = asyncio.get_running_loop().time()
+
+
+async def _read_stream(
+    stream: asyncio.StreamReader | None,
+    chunks: list[str],
+    callback: OutputCallback | None,
+    activity: _Activity,
+) -> None:
+    if stream is None:
+        return
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    while raw := await stream.read(4096):
+        activity.touch()
+        _emit(decoder.decode(raw), chunks, callback)
+    _emit(decoder.decode(b"", final=True), chunks, callback)
+
+
+def _emit(text: str, chunks: list[str], callback: OutputCallback | None) -> None:
+    if text:
+        chunks.append(text)
+        if callback is not None:
+            callback(text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +173,36 @@ class PendingProcess:
             **session_kwargs,
         )
 
+    async def _supervise(
+        self, tasks: Sequence[asyncio.Task[Any]], activity: _Activity
+    ) -> str | None:
+        """Wait for the exit and all output; return the reason when a time limit passes first.
+
+        A background child can hold the output open after the command itself has exited, so the
+        limits apply until the output ends. An error in one of ``tasks`` is raised at once.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = math.inf if self._timeout is None else loop.time() + self._timeout
+        pending = set(tasks)
+        while pending:
+            idle_deadline = (
+                math.inf if self._idle_timeout is None else activity.last + self._idle_timeout
+            )
+            now = loop.time()
+            if now >= deadline:
+                return f"Process exceeded timeout of {self._timeout}s."
+            if now >= idle_deadline:
+                return f"Process exceeded idle timeout of {self._idle_timeout}s."
+            limit = min(deadline, idle_deadline)
+            done, pending = await asyncio.wait(
+                pending,
+                timeout=None if limit == math.inf else limit - now,
+                return_when=asyncio.FIRST_EXCEPTION,
+            )
+            for task in done:
+                task.result()
+        return None
+
     async def _execute(
         self,
         cmd_repr: str | tuple[str, ...],
@@ -151,92 +216,35 @@ class PendingProcess:
             return fake.handle(cmd_text, cmd_repr=cmd_repr)
 
         start_ns = time.monotonic_ns()
-        loop = asyncio.get_running_loop()
         proc = await self._spawn(args=args, cmd=cmd, capture=True)
         out_chunks: list[str] = []
         err_chunks: list[str] = []
-        last_activity = loop.time()
-        timeout_reason: str | None = None
-
-        async def _read_stream(
-            stream: asyncio.StreamReader | None,
-            chunks: list[str],
-            callback: OutputCallback | None,
-        ) -> None:
-            nonlocal last_activity
-            if stream is None:
-                return
-            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            while True:
-                raw = await stream.read(4096)
-                if raw:
-                    last_activity = loop.time()
-                text = decoder.decode(raw, final=not raw)
-                if text:
-                    chunks.append(text)
-                    if callback is not None:
-                        callback(text)
-                if not raw:
-                    break
-
+        activity = _Activity()
         on_stdout = None if self._quietly else self._on_stdout
         on_stderr = None if self._quietly else self._on_stderr
-        stdin_task = asyncio.create_task(_write_stdin(proc.stdin, self._input))
-        stdout_task = asyncio.create_task(_read_stream(proc.stdout, out_chunks, on_stdout))
-        stderr_task = asyncio.create_task(_read_stream(proc.stderr, err_chunks, on_stderr))
-        wait_task = asyncio.create_task(proc.wait())
-        tasks = [stdin_task, stdout_task, stderr_task, wait_task]
-
-        async def _watchdog() -> None:
-            nonlocal timeout_reason
-            deadline = (loop.time() + self._timeout) if self._timeout is not None else None
-            while proc.returncode is None:
-                now = loop.time()
-                if deadline is not None and now >= deadline:
-                    timeout_reason = f"Process exceeded timeout of {self._timeout}s."
-                    await _terminate_and_reap(proc)
-                    return
-                if self._idle_timeout is not None and (now - last_activity) >= self._idle_timeout:
-                    timeout_reason = f"Process exceeded idle timeout of {self._idle_timeout}s."
-                    await _terminate_and_reap(proc)
-                    return
-                waits: list[float] = [0.05]
-                if deadline is not None:
-                    waits.append(max(0.001, deadline - now))
-                if self._idle_timeout is not None:
-                    waits.append(max(0.001, self._idle_timeout - (now - last_activity)))
-                await asyncio.sleep(min(waits))
-
-        watchdog_task: asyncio.Task[None] | None = None
-        if self._timeout is not None or self._idle_timeout is not None:
-            watchdog_task = asyncio.create_task(_watchdog())
-
+        tasks = [
+            asyncio.create_task(work)
+            for work in (
+                proc.wait(),
+                _write_stdin(proc.stdin, self._input),
+                _read_stream(proc.stdout, out_chunks, on_stdout, activity),
+                _read_stream(proc.stderr, err_chunks, on_stderr, activity),
+            )
+        ]
         try:
-            await asyncio.wait_for(asyncio.shield(wait_task), timeout=None)
-            io_tasks = (stdin_task, stdout_task, stderr_task)
+            timeout_reason = await self._supervise(tasks, activity)
             if timeout_reason is not None:
-                try:
-                    await asyncio.wait_for(
-                        asyncio.gather(*io_tasks),
-                        timeout=0.5,
-                    )
-                except TimeoutError:
+                await _terminate_and_reap(proc)
+                _, unread = await asyncio.wait(tasks, timeout=0.5)
+                if unread:
                     _kill_process_group(proc)
-                    for task in io_tasks:
-                        task.cancel()
-                    await asyncio.gather(*io_tasks, return_exceptions=True)
-            else:
-                await asyncio.gather(*io_tasks)
         except BaseException:
             await _terminate_and_reap(proc)
+            raise
+        finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-        finally:
-            if watchdog_task is not None:
-                watchdog_task.cancel()
-                await asyncio.gather(watchdog_task, return_exceptions=True)
             _close_transport(proc)
 
         duration_ms = (time.monotonic_ns() - start_ns) / 1_000_000.0

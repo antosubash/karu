@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
-import logging.handlers
 import sys
+import threading
 from collections.abc import Callable, Collection, MutableMapping, Sequence
+from datetime import date, timedelta
+from io import FileIO
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
 import structlog
 
+from karu._internal.clock import SystemClock
 from karu._internal.scope import (
     current_unit,
     drop_cow_attrs,
@@ -64,32 +68,58 @@ class _DiscardSink:
 
 
 class _DailyFileSink:
-    """Isolated TimedRotatingFileHandler sink without touching root logging."""
+    """Append each line to ``<name>-YYYY-MM-DD<suffix>`` (UTC) and keep ``days`` of them.
+
+    No file is ever renamed and each line is one append, so several processes can log to it.
+    """
 
     def __init__(self, path: Path, *, days: int = 14) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._handler = logging.handlers.TimedRotatingFileHandler(
-            filename=path,
-            when="midnight",
-            backupCount=days,
-            encoding="utf-8",
-        )
-        self._handler.setFormatter(logging.Formatter("%(message)s"))
+        self._path = path
+        self._days = days
+        self._clock = SystemClock()
+        self._lock = threading.Lock()
+        self._day: date | None = None
+        self._file: FileIO | None = None
 
     def msg(self, message: str) -> None:
-        record = logging.LogRecord(
-            name="karu",
-            level=logging.INFO,
-            pathname="",
-            lineno=0,
-            msg=message,
-            args=(),
-            exc_info=None,
-        )
-        self._handler.emit(record)
+        line = f"{message}\n".encode(errors="backslashreplace")
+        day = self._clock.now().date()
+        try:
+            with self._lock:
+                file = self._file
+                if file is None or day != self._day:
+                    file = self._open(day)
+                file.write(line)
+        except OSError as exc:  # a full disk must not fail the request that logs
+            with contextlib.suppress(OSError):
+                sys.stderr.write(f"Can't write the log file: {exc}\n{message}\n")
+
+    def _open(self, day: date) -> FileIO:
+        self._close()
+        dated = self._path.with_name(f"{self._path.stem}-{day.isoformat()}{self._path.suffix}")
+        self._file, self._day = FileIO(dated, "ab"), day
+        if self._days > 0:
+            self._delete_before(day - timedelta(days=self._days - 1))
+        return self._file
+
+    def _delete_before(self, oldest: date) -> None:
+        prefix = f"{self._path.stem}-"
+        for candidate in self._path.parent.iterdir():
+            if candidate.suffix != self._path.suffix or not candidate.stem.startswith(prefix):
+                continue
+            with contextlib.suppress(ValueError, OSError):
+                if date.fromisoformat(candidate.stem.removeprefix(prefix)) < oldest:
+                    candidate.unlink()
+
+    def _close(self) -> None:
+        file, self._file = self._file, None
+        if file is not None:
+            file.close()
 
     def close(self) -> None:
-        self._handler.close()
+        with self._lock:
+            self._close()
 
     debug = info = warn = warning = err = error = fatal = exception = critical = msg
 

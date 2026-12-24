@@ -20,6 +20,7 @@ __all__ = [
     "active_http_fake",
     "format_transport_error",
     "max_retries_for",
+    "merge_headers",
     "multipart_fields",
     "prepare_request_kwargs",
     "resolve_url",
@@ -103,6 +104,13 @@ def resolve_url(url: str, base_url: str, url_params: tuple[tuple[str, str], ...]
     return f"{base_url.rstrip('/')}/{url.lstrip('/')}"
 
 
+def merge_headers(headers: Mapping[str, str], new: Mapping[str, str]) -> dict[str, str]:
+    """Return ``headers`` with ``new`` added; names match in any case, so none is sent twice."""
+    replaced = {name.lower() for name in new}
+    kept = {name: value for name, value in headers.items() if name.lower() not in replaced}
+    return {**kept, **{name: str(value) for name, value in new.items()}}
+
+
 def prepare_request_kwargs(
     *,
     default_headers: tuple[tuple[str, str], ...],
@@ -128,7 +136,7 @@ def prepare_request_kwargs(
         req_headers = dict(default_headers)
         effective_auth = auth
     if headers:
-        req_headers.update(headers)
+        req_headers = merge_headers(req_headers, headers)
     kwargs: dict[str, Any] = {}
     if req_headers:
         kwargs["headers"] = req_headers

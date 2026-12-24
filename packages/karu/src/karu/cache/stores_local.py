@@ -115,3 +115,8 @@ class MemoryStore(BaseEnvelopeStore):
 
     async def force_release_lock(self, name: str) -> None:
         self._locks.pop(name, None)
+
+
+def has_local_locks(cache: Any) -> bool:
+    """Whether another process can hold the same lock of ``cache`` (a ``CacheManager``)."""
+    return isinstance(cache.use().store, (MemoryStore, DiscardStore))

@@ -162,19 +162,23 @@ async def options(url: str, **kwargs: Any) -> HttpResponse:
 
 
 async def get_json(url: str, **kwargs: Any) -> JsonValue:
-    return (await get(url, **kwargs)).ensure_successful().json()
+    async with Client() as client:
+        return await client.get_json(url, **kwargs)
 
 
-async def post_json(url: str, **kwargs: Any) -> JsonValue:
-    return (await post(url, **kwargs)).ensure_successful().json()
+async def post_json(url: str, payload: Any = None, **kwargs: Any) -> JsonValue:
+    async with Client() as client:
+        return await client.post_json(url, payload, **kwargs)
 
 
-async def put_json(url: str, **kwargs: Any) -> JsonValue:
-    return (await put(url, **kwargs)).ensure_successful().json()
+async def put_json(url: str, payload: Any = None, **kwargs: Any) -> JsonValue:
+    async with Client() as client:
+        return await client.put_json(url, payload, **kwargs)
 
 
-async def patch_json(url: str, **kwargs: Any) -> JsonValue:
-    return (await patch(url, **kwargs)).ensure_successful().json()
+async def patch_json(url: str, payload: Any = None, **kwargs: Any) -> JsonValue:
+    async with Client() as client:
+        return await client.patch_json(url, payload, **kwargs)
 
 
 async def delete_json(url: str, **kwargs: Any) -> JsonValue:

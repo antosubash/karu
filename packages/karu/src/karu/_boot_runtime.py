@@ -114,12 +114,15 @@ class AppClockProxy:
 
 
 def build_redis(app: Any) -> Any:
-    """Create the per-App Connections registry from REDIS_URL and options.redis_urls."""
+    """Create the per-App Connections registry from REDIS_URL, CACHE_URL and options.redis_urls."""
     from karu.redis.connections import Connections
 
     default_url = app.config.redis.url.get_secret_value().strip() or None
+    urls = dict(app.options.redis_urls or {})
+    if cache_url := app.config.cache.url.get_secret_value().strip():
+        urls.setdefault("cache", cache_url)
     return Connections(
-        app.options.redis_urls or None,
+        urls,
         default_url=default_url,
         max_connections=app.config.redis.max_connections,
         pool_timeout=app.config.redis.pool_timeout,
@@ -137,7 +140,7 @@ def build_rate_limiter(app: Any) -> Any:
     """Create the per-App RateLimiter backed by the default cache store."""
     from karu.rate.limiter import RateLimiter
 
-    limiter = RateLimiter(app.cache.use(), clock=app.clock)
+    limiter = RateLimiter(app.cache.use(), clock=AppClockProxy(app))
     for name, fn in app._rate_limiter_rules.items():
         limiter.for_(name, fn)
     return limiter

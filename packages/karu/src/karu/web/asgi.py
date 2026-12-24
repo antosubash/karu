@@ -11,6 +11,7 @@ from typing import Any
 
 from starlette.datastructures import Headers
 
+from karu._internal.hostpattern import is_ascii_digits
 from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
 from karu._internal.routepattern import normalize_uri
 from karu.web.body import ASGIReceive
@@ -84,7 +85,7 @@ def log_access(
     if app_logger is None:
         return
     level = access_level.strip().lower()
-    if level in ("off", "none", "false", "0"):
+    if level == "off":
         return
     if level == "info":
         log_fn = app_logger.info
@@ -112,7 +113,7 @@ def resolve_request_id(headers: Headers) -> str:
 def parse_content_length(headers: Headers) -> int | None:
     """Parse a non-negative integer Content-Length header if present."""
     raw = headers.get("content-length", "").strip()
-    return int(raw) if raw and raw.isdigit() else None
+    return int(raw) if is_ascii_digits(raw) else None
 
 
 def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:

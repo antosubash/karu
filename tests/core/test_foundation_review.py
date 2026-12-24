@@ -1,0 +1,390 @@
+"""Regression tests for the review of startup, configuration, logging and the small helpers."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import enum
+import io
+import logging
+import sys
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pydantic
+import pytest
+from starlette.datastructures import MutableHeaders
+
+import karu.runner
+from karu import App, Options, StartupError, dates, log, number, strings
+from karu._internal.clock import FrozenClock, SystemClock
+from karu._internal.hostpattern import is_valid_host
+from karu._internal.json import encode_json_str
+from karu.config import LogConfig
+from karu.config.env import Env, read_testing_env
+from karu.config.models import from_env
+from karu.console._serve import GracefulServer, build_uvicorn_config
+from karu.log.scrubber import scrub_value
+from karu.log.stdlib import StdlibLogHandler
+from karu.package import Registrar
+from karu.scaffold.source import resolve_karu_source
+from karu.testing.asgi import run_lifespan
+from karu.tracing.otel import OTelConfig
+from karu.web.proxy import parse_proxies
+
+# --- configuration ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "LOG_CHANNEL",
+        "LOG_LEVEL",
+        "LOG_FORMAT",
+        "LOG_ACCESS_LEVEL",
+        "SESSION_SAME_SITE",
+        "HASH_DRIVER",
+    ],
+)
+def test_a_misspelled_choice_stops_startup(name: str) -> None:
+    with pytest.raises(StartupError, match=f"Unsupported {name}: 'sterr'. Use one of: "):
+        App(Options(env=read_testing_env({name: "sterr"})))
+
+
+def test_choices_ignore_case_and_blank_values_mean_the_default() -> None:
+    env = Env({"LOG_LEVEL": "error", "LOG_CHANNEL": "", "APP_URL": " ", "SESSION_COOKIE": ""})
+    cfg = from_env(env)
+    assert (cfg.log.level, cfg.log.channel) == ("ERROR", "stderr")
+    assert cfg.app.url == "http://localhost"
+    assert cfg.session.cookie == "karu_session"
+    assert env.errors == []
+
+
+def test_blank_values_that_mean_none_are_kept() -> None:
+    cfg = from_env(Env({"OPENAPI_DOCS_PATH": "", "OPENAPI_SCALAR_PATH": "", "MAIL_FROM_NAME": ""}))
+    assert (cfg.openapi.docs_path, cfg.openapi.scalar_path) == (None, None)
+    assert cfg.mail.from_name == ""
+
+
+def test_relative_sqlite_read_urls_are_anchored_at_the_app(tmp_path: Path) -> None:
+    cfg = from_env(Env({"DB_READ_URLS": "sqlite:///storage/a.db"}, root=tmp_path))
+    assert cfg.database.read_urls[0].get_secret_value() == f"sqlite:///{tmp_path}/storage/a.db"
+
+
+def test_cache_url_is_a_redis_connection_from_the_start() -> None:
+    app = App(Options(env=read_testing_env({"CACHE_URL": "redis://cache:6379/1"})))
+    assert app.redis.names() == ("cache",)
+
+
+# --- app lifecycle ---------------------------------------------------------------------------
+
+
+async def test_cancelled_startup_runs_the_shutdown_hooks() -> None:
+    calls: list[str] = []
+
+    async def hang() -> None:
+        calls.append("start")
+        await asyncio.sleep(60)
+
+    def register(r: Registrar) -> None:
+        r.on_startup(hang)
+        r.on_shutdown(lambda: calls.append("stop"))
+
+    app = App(Options(env=read_testing_env(), register=register))
+    task = asyncio.create_task(app._startup())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert calls == ["start", "stop"]
+    assert app._started is False
+
+
+async def test_given_http_client_survives_a_restart() -> None:
+    class _Http:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    http = _Http()
+    app = App(Options(env=read_testing_env(), http_client=http))
+    for _ in range(2):
+        async with app:
+            assert app.http is http
+    assert http.closed is False
+
+
+async def test_configured_tracer_is_rebuilt_on_restart() -> None:
+    pytest.importorskip("opentelemetry.sdk")
+    app = App(Options(env=read_testing_env(), tracer=OTelConfig(service_name="billing")))
+    first = app.tracer
+    async with app:
+        assert app.tracer is first
+    async with app:
+        assert app.tracer is not first
+
+
+def test_sampling_follows_the_caller() -> None:
+    sampling = pytest.importorskip("opentelemetry.sdk.trace.sampling")
+    app = App(
+        Options(env=read_testing_env(), tracer=OTelConfig(service_name="x", sample_ratio=0.0))
+    )
+    tracer: Any = app.tracer
+    assert isinstance(tracer.provider.sampler, sampling.ParentBased)
+
+
+async def test_rate_limiter_follows_a_later_clock() -> None:
+    app = App(Options(env=read_testing_env()))
+    limiter = app.rate_limiter
+    clock = FrozenClock(datetime(2030, 1, 1, tzinfo=UTC))
+    app.set_clock(clock)
+    limiter_clock: Any = limiter._clock
+    assert limiter_clock.now() == clock.now()
+
+
+async def test_run_lifespan_reports_an_app_that_ends_without_an_answer() -> None:
+    async def broken(_scope: Any, _receive: Any, _send: Any) -> None:
+        raise LookupError("no route table")
+
+    async def silent(_scope: Any, _receive: Any, _send: Any) -> None:
+        return None
+
+    for app, error in ((broken, LookupError), (silent, RuntimeError)):
+        with pytest.raises(error):
+            async with asyncio.timeout(2), run_lifespan(app):
+                pass
+
+
+def test_disk_and_mailer_names_are_trimmed() -> None:
+    r = Registrar(Env({}), from_env(Env({})))
+    r.disk(" backup ", object())
+    r.mailer(" bulk ", object())
+    r.disk("  ", object())
+    assert (list(r.disk_items), list(r.mailer_items)) == (["backup"], ["bulk"])
+    assert "Disk name must be a non-empty string." in str(r.problems[0])
+
+
+# --- karu.run --------------------------------------------------------------------------------
+
+
+def test_a_failing_startup_hook_prints_a_clean_redacted_message(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fail() -> None:
+        raise RuntimeError("no connection to redis://user:hunter2@cache")
+
+    options = Options(env=read_testing_env(), register=lambda r: r.on_startup(fail))
+    assert karu.runner.run(options, ["schedule:run"]) == 1
+    err = capsys.readouterr().err
+    assert "no connection to redis://" in err
+    assert "Traceback" not in err
+    assert "hunter2" not in err
+
+
+def test_an_app_below_the_python_prefix_is_still_an_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "src" / "app"
+    project.mkdir(parents=True)
+    (project / "pyproject.toml").touch()
+    main = type(sys)("__main__")
+    main.__file__ = str(project / "main.py")
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
+    assert karu.runner._entry_root() == project
+
+    monkeypatch.setattr(sys, "base_prefix", "/usr")  # the prefix is a virtual environment
+    assert karu.runner._entry_root() is None
+
+
+# --- logging ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "key", ["db_password", "stripe_secret", "aws_secret_access_key", "github_token", "passphrase"]
+)
+def test_keys_that_end_in_a_secret_name_are_redacted(key: str) -> None:
+    assert scrub_value({key: "hunter2", "token_count": 3}) == {key: log.REDACTED, "token_count": 3}
+
+
+def test_objects_are_redacted_too() -> None:
+    @dataclasses.dataclass
+    class Login:
+        email: str
+        password: str
+
+    class Payload(pydantic.BaseModel):
+        api_key: str
+
+    class Client:
+        def __repr__(self) -> str:
+            return "Client(redis://user:hunter2@cache)"
+
+    shown = str(scrub_value([Login("a@b.c", "hunter2"), Payload(api_key="hunter2"), Client()]))
+    assert "hunter2" not in shown
+    assert "a@b.c" in shown
+
+
+def test_database_password_with_url_characters_is_redacted() -> None:
+    shown = str(scrub_value("failed: postgresql://app:hun/ter?2#x@db/app"))
+    assert "ter" not in shown
+    assert "@db/app" in shown
+
+
+def test_daily_log_has_one_file_per_day_and_deletes_old_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 7, 1, 23, 59, tzinfo=UTC)
+    monkeypatch.setattr(SystemClock, "now", lambda _self: now)
+    unrelated = tmp_path / "karu-notes.log"
+    unrelated.touch()
+    config = LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=2, format="json")
+    # Two loggers stand for two processes that write the same file.
+    first, second = log.create_logger(config), log.create_logger(config)
+    for day in (1, 2, 3):
+        now = datetime(2026, 7, day, 12, 0, tzinfo=UTC)
+        first.info(f"first {day}")
+        second.info(f"second {day}")
+    first._logger.close()
+    second._logger.close()
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "karu-2026-07-02.log",
+        "karu-2026-07-03.log",
+        "karu-notes.log",
+    ]
+    content = (tmp_path / "karu-2026-07-03.log").read_text()
+    assert "first 3" in content
+    assert "second 3" in content
+
+
+def test_a_log_file_that_cannot_be_written_does_not_raise(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    logger = log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "gone" / "x.log")))
+    (tmp_path / "gone").rmdir()
+    logger.info("still here")
+    assert "still here" in capsys.readouterr().err
+
+
+def test_a_failing_log_processor_does_not_print_secrets(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def broken(_logger: Any, _name: str, _event: Any) -> Any:
+        raise RuntimeError("cannot format")
+
+    env = read_testing_env({"LOG_CHANNEL": "stderr"})
+    handler = StdlibLogHandler()
+    handler.apps.append(App(Options(env=env, log_extra_processors=(broken,))))
+    handler.handle(
+        logging.LogRecord(
+            "lib", logging.ERROR, "", 0, "to %s", ("redis://user:hunter2@cache",), None
+        )
+    )
+    err = capsys.readouterr().err
+    assert "cannot format" in err
+    assert "hunter2" not in err
+
+
+async def test_serve_redacts_startup_errors_of_an_app_with_its_own_logger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail() -> None:
+        raise RuntimeError("no connection to redis://user:hunter2@cache")
+
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stderr)
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    for name in ("uvicorn", "uvicorn.error"):
+        monkeypatch.setattr(logging.getLogger(name), "handlers", [])
+    options = Options(
+        env=read_testing_env(),
+        logger=logging.getLogger("mine"),
+        register=lambda r: r.on_startup(fail),
+    )
+    config = build_uvicorn_config(App(options), host="127.0.0.1", port=0, shutdown_timeout=1)
+    with pytest.raises(SystemExit):
+        await GracefulServer(config).serve()
+    assert "no connection to redis://" in stderr.getvalue()
+    assert "hunter2" not in stderr.getvalue()
+    assert logging.getLogger("uvicorn.error").handlers == []
+
+
+# --- helpers ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [float("nan"), {"a": [float("inf")]}, {float("nan"): 1}])
+def test_json_refuses_numbers_it_cannot_write(value: Any) -> None:
+    with pytest.raises(ValueError, match="non-finite"):
+        encode_json_str(value)
+
+
+def test_json_keys_are_written_like_values() -> None:
+    class Color(enum.Enum):
+        RED = "red"
+
+    keys = {Color.RED: 1, None: 2, True: 3, date(2026, 7, 1): 4, Decimal("1E+2"): 5, 6: 6}
+    assert encode_json_str(keys) == ('{"red":1,"null":2,"true":3,"2026-07-01":4,"100":5,"6":6}')
+
+
+@pytest.mark.parametrize("port", ["²", "8²"])
+def test_ports_with_other_digits_are_refused(port: str) -> None:
+    assert is_valid_host(f"example.com:{port}") is False
+    raw = [(b"host", b"example.com"), (b"x-forwarded-port", port.encode("latin-1"))]
+    _, _, host = parse_proxies("*").apply("10.0.0.1", "http", MutableHeaders(raw=raw))
+    assert host == "example.com"
+
+
+def test_a_date_without_a_time_is_a_local_day() -> None:
+    zone = "America/New_York"
+    assert dates.start_of_day("2026-07-01", zone) == datetime(2026, 7, 1, 4, tzinfo=UTC)
+    assert dates.start_of_day("2026-07-01", zone) == dates.start_of_day(date(2026, 7, 1), zone)
+    assert dates.is_today(dates.today(zone).isoformat(), zone)
+
+
+@pytest.mark.parametrize(
+    ("one", "many"),
+    [
+        *(("movie", "movies"), ("cookie", "cookies"), ("cache", "caches"), ("tie", "ties")),
+        *(("hero", "heroes"), ("potato", "potatoes"), ("canvas", "canvases"), ("lens", "lenses")),
+        *(("axis", "axes"), ("category", "categories"), ("match", "matches"), ("photo", "photos")),
+    ],
+)
+def test_plurals_round_trip(one: str, many: str) -> None:
+    assert strings.plural(one) == many
+    assert strings.singular(many) == one
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (lambda: number.format(Decimal("1234567890123456789012345678901.5"), precision=1),
+         "1,234,567,890,123,456,789,012,345,678,901.5"),
+        (lambda: number.abbreviate(10**30), "1,000,000,000,000,000,000T"),
+        (lambda: number.cents(12345678901234567890123456789012),
+         "$123,456,789,012,345,678,901,234,567,890.12"),
+        (lambda: number.format(-0.001, precision=2), "0.00"),
+        (lambda: number.format(2.5, precision=0), "3"),
+        (lambda: number.format(1234.5, group_sep=".", decimal_sep=","), "1.234,5"),
+        (lambda: number.format(1.5, precision=1, max_precision=3), "1.5"),
+    ],
+)  # fmt: skip
+def test_number_formatting_of_any_size(call: Callable[[], str], expected: str) -> None:
+    assert call() == expected
+
+
+def test_git_source_with_a_user_in_the_url() -> None:
+    source = resolve_karu_source("git+ssh://git@github.com/acme/karu.git@v1")
+    assert source is not None
+    assert (source["git"], source["rev"]) == ("ssh://git@github.com/acme/karu.git", "v1")
+    assert resolve_karu_source("git+https://github.com/acme/karu") == {
+        "git": "https://github.com/acme/karu",
+        "subdirectory": "packages/karu",
+    }
+    with pytest.raises(ValueError, match="Invalid --karu-source git URL"):
+        resolve_karu_source("git+github.com/acme/karu")

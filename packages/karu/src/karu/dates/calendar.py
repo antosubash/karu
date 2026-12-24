@@ -8,6 +8,7 @@ unless ``tz=`` is given. Results of ``start_of_day``/``end_of_day`` are returned
 from __future__ import annotations
 
 import calendar
+import contextlib
 from datetime import UTC, datetime, timedelta, tzinfo
 from datetime import date as dt_date
 
@@ -81,13 +82,20 @@ def is_future(value: str | datetime | dt_date) -> bool:
 
 def is_today(value: str | datetime | dt_date, tz: str | tzinfo | None = None) -> bool:
     """Return True when value falls on today's calendar date in ``tz`` (default app tz)."""
-    if isinstance(value, dt_date) and not isinstance(value, datetime):
-        return value == today(tz)
-    return local(value, tz).date() == today(tz)
+    return _local_day(value, tz).date() == today(tz)
+
+
+def _date_only(value: str | datetime | dt_date | None) -> str | datetime | dt_date | None:
+    """Turn a string without a time, such as ``"2026-07-01"``, into the calendar date it names."""
+    if isinstance(value, str):
+        with contextlib.suppress(ValueError):
+            return dt_date.fromisoformat(value.strip())
+    return value
 
 
 def _local_day(value: str | datetime | dt_date | None, tz: str | tzinfo | None) -> datetime:
     zone = resolve_timezone(tz)
+    value = _date_only(value)
     if isinstance(value, dt_date) and not isinstance(value, datetime):
         return datetime(value.year, value.month, value.day, tzinfo=zone)
     return local(value, zone)

@@ -7,6 +7,11 @@ import re
 from functools import lru_cache
 
 
+def is_ascii_digits(value: str) -> bool:
+    """Whether ``value`` is only 0-9: ``isdigit()`` alone also accepts digits ``int()`` rejects."""
+    return value.isascii() and value.isdigit()
+
+
 def is_valid_host(value: str) -> bool:
     """Validate an HTTP Host header value (rejects userinfo, slashes, control chars)."""
     if not value:
@@ -31,7 +36,7 @@ def is_valid_host(value: str) -> bool:
         port = ":" + rest
 
     if port:
-        if not port.startswith(":") or not port[1:].isdigit():
+        if not port.startswith(":") or not is_ascii_digits(port[1:]):
             return False
         port_num = int(port[1:])
         if not (1 <= port_num <= 65535):

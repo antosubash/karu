@@ -852,13 +852,15 @@ async def test_rebuilds_keep_the_expression_of_each_generated_column(sqlite_db: 
         """CREATE TABLE o (n INTEGER CHECK (n > 0), price NUMERIC(10, 2) DEFAULT 1,
         subtotal INTEGER GENERATED ALWAYS AS (n * 2), -- not the total
         note TEXT DEFAULT 'total AS (', "total" INTEGER AS (max(n, 2) + 5) STORED,
+        l$x INTEGER GENERATED ALWAYS AS (n * 4), 'a b' INTEGER AS (n * 6),
         l INTEGER GENERATED ALWAYS AS (n * 3))"""
     )
     await sqlite_db.table("o").insert({"n": 1})
     await Schema(sqlite_db).alter("o", lambda t: t.check("n > 0"))
     row = await sqlite_db.table("o").first()
     assert row is not None
-    assert (row["subtotal"], row["total"], row["l"]) == (2, 7, 3)
+    names = ("subtotal", "total", "l$x", "a b", "l")
+    assert [row[name] for name in names] == [2, 7, 4, 6, 3]
 
 
 async def test_a_transaction_cancelled_after_its_commit_is_over(

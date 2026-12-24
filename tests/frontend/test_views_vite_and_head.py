@@ -266,7 +266,9 @@ class TestVendorAssetsAndPublish:
         engine.register_namespace("beta", pkg_b_views)
         assets = VendorAssets(app_root / "public")
         assets.register("alpha", pkg_a_assets)
-        app = SimpleNamespace(root_path=app_root, views=engine, vendor_assets=assets)
+        app = SimpleNamespace(
+            env=SimpleNamespace(root=app_root), views=engine, vendor_assets=assets
+        )
 
         cmd = VendorPublishCommand()
         buf = StringIO()

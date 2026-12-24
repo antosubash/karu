@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from karu._internal.errors import BadRequestError, ForbiddenError
-from karu._internal.json import encode_json_str
+from karu._internal.json import encode_client_json
 from karu.reverb import is_valid_channel_name, is_valid_socket_id, member_from_auth
 from karu.reverb.handshake import current_user_id, resolve_session_user
 from karu.reverb.signing import signer_for
@@ -49,7 +49,9 @@ async def authorize_channel(request: Any) -> Any:
     member = member_from_auth(outcome, current_user_id())
     if member is None:
         raise ForbiddenError("Presence channels need an authenticated member id.")
-    channel_data = encode_json_str({"user_id": member.id, "user_info": dict(member.info)})
+    channel_data = encode_client_json(
+        {"user_id": member.id, "user_info": dict(member.info)}
+    ).decode()
     return json_response(
         {"auth": signer.sign(socket, channel, channel_data), "channel_data": channel_data}
     )

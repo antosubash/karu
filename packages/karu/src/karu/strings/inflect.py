@@ -31,6 +31,27 @@ _UNCOUNTABLE = frozenset(
     }
 )
 
+_E_BEFORE_S = (
+    *("ache", "avalanche", "cache", "cliche", "headache", "moustache", "niche", "quiche"),
+    *(
+        "auntie",
+        "birdie",
+        "bookie",
+        "brownie",
+        "calorie",
+        "cookie",
+        "die",
+        "foodie",
+        "genie",
+        "goalie",
+    ),
+    *("genie", "goalie", "hoodie", "lie", "movie", "necktie", "newbie", "pie", "prairie", "rookie", "selfie"),
+    *("smoothie", "tie", "veggie", "zombie"),
+)
+_ES_AFTER_O_OR_S = (
+    *("echo", "embargo", "hero", "mosquito", "potato", "tomato", "torpedo", "veto"),
+    *("atlas", "bias", "canvas", "census", "gas", "iris", "lens", "octopus", "surplus"),
+)
 _IRREGULAR_PLURALS: dict[str, str] = {
     "alias": "aliases",
     "analysis": "analyses",
@@ -74,25 +95,18 @@ _IRREGULAR_PLURALS: dict[str, str] = {
     "wife": "wives",
     "wolf": "wolves",
     "woman": "women",
-    # Without these, "-ies" would become "-y" and "-ches" would become "-ch".
-    "avalanche": "avalanches",
-    "birdie": "birdies",
-    "brownie": "brownies",
-    "calorie": "calories",
-    "cookie": "cookies",
-    "foodie": "foodies",
-    "genie": "genies",
-    "hoodie": "hoodies",
-    "headache": "headaches",
-    "movie": "movies",
-    "necktie": "neckties",
-    "niche": "niches",
-    "pie": "pies",
-    "rookie": "rookies",
-    "selfie": "selfies",
-    "smoothie": "smoothies",
-    "tie": "ties",
-    "zombie": "zombies",
+    "axis": "axes",
+    "corpus": "corpora",
+    "hypothesis": "hypotheses",
+    "loaf": "loaves",
+    "parenthesis": "parentheses",
+    "radius": "radii",
+    "stimulus": "stimuli",
+    "synopsis": "synopses",
+    "thief": "thieves",
+    # Regular plurals that the singular rules would cut in the wrong place.
+    **{word: f"{word}s" for word in _E_BEFORE_S},
+    **{word: f"{word}es" for word in _ES_AFTER_O_OR_S},
 }
 
 _IRREGULAR_SINGULARS: dict[str, str] = {

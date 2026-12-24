@@ -102,10 +102,8 @@ def _configured_root(app: Any) -> Any:
 
 
 def resolve_app_root(app: Any) -> Path:
-    """Resolve the app root path checking root_path, app_root, env.root, base_path, then cwd."""
-    root = (
-        getattr(app, "root_path", None) or getattr(app, "app_root", None) or _configured_root(app)
-    )
+    """The app's own folder, or the current directory without an app or a root."""
+    root = _configured_root(app)
     return Path(root) if root is not None else Path.cwd()
 
 

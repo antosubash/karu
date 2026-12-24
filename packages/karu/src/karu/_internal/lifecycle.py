@@ -20,12 +20,11 @@ _FINISH_CLOSED = 2
 
 
 class _MemoEntry:
-    __slots__ = ("done", "error", "forgotten", "value")
+    __slots__ = ("done", "forgotten", "value")
 
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self.done: asyncio.Future[None] = loop.create_future()
         self.value: Any = None
-        self.error: BaseException | None = None
         self.forgotten: bool = False
 
 
@@ -108,9 +107,6 @@ class OnceStore:
                     entry.value = await compute()
                     finished = True
                     return entry.value
-                except BaseException as exc:
-                    entry.error = exc
-                    raise
                 finally:
                     _computing_chain.reset(token)
                     if not finished:
@@ -132,15 +128,11 @@ class OnceStore:
                 self._adjust_waits(chain, entry, -1)
 
             if not entry.forgotten:
-                if entry.error is not None:
-                    raise entry.error
                 return entry.value
 
 
 @dataclass(slots=True)
 class _FinishEntry:
-    key: Any
-    has_key: bool
     values_ctx: contextvars.Context
     fn: FinishCallback
 
@@ -148,12 +140,12 @@ class _FinishEntry:
 class Finisher:
     """Ordered unit-of-work finish callbacks executing outside inner DB transactions."""
 
-    __slots__ = ("_entries", "_keys", "_state")
+    __slots__ = ("_entries", "_state")
 
     def __init__(self) -> None:
         self._state: int = _FINISH_EMPTY
-        self._entries: list[_FinishEntry] = []
-        self._keys: dict[Any, int] | None = None
+        # In registration order; registering a key again replaces its entry in place.
+        self._entries: dict[Any, _FinishEntry] = {}
 
     @property
     def is_closed(self) -> bool:
@@ -164,7 +156,7 @@ class Finisher:
         fn: FinishCallback,
         values_ctx: contextvars.Context,
     ) -> None:
-        self._add(False, None, fn, values_ctx)
+        self._add(object(), fn, values_ctx)
 
     def register_for(
         self,
@@ -172,11 +164,10 @@ class Finisher:
         fn: FinishCallback,
         values_ctx: contextvars.Context,
     ) -> None:
-        self._add(True, key, fn, values_ctx)
+        self._add(key, fn, values_ctx)
 
     def _add(
         self,
-        has_key: bool,
         key: Any,
         fn: FinishCallback,
         values_ctx: contextvars.Context,
@@ -185,15 +176,7 @@ class Finisher:
             raise RuntimeError(
                 "Cannot register finish callback after unit of work has already finished."
             )
-        entry = _FinishEntry(key=key, has_key=has_key, values_ctx=values_ctx, fn=fn)
-        if has_key:
-            if self._keys is not None and key in self._keys:
-                self._entries[self._keys[key]] = entry
-                return
-            if self._keys is None:
-                self._keys = {}
-            self._keys[key] = len(self._entries)
-        self._entries.append(entry)
+        self._entries[key] = _FinishEntry(values_ctx=values_ctx, fn=fn)
         self._state = _FINISH_ACTIVE
 
     async def drain(self, reporter: ErrorReporterProtocol | None = None) -> None:
@@ -216,14 +199,7 @@ class Finisher:
             return
 
         while self._entries:
-            entry = self._entries.pop(0)
-            if self._keys is not None:
-                if entry.has_key:
-                    self._keys.pop(entry.key, None)
-                if self._keys:
-                    self._keys = {k: idx - 1 for k, idx in self._keys.items()}
-                else:
-                    self._keys = None
+            entry = self._entries.pop(next(iter(self._entries)))
             task = asyncio.create_task(
                 _invoke_finish(entry.fn, reporter),
                 context=entry.values_ctx,

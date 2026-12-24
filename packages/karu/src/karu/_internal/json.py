@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import math
 from collections import deque
 from collections.abc import Callable, Iterator
 from datetime import date, datetime
@@ -45,10 +46,21 @@ def _is_secret_refusal(obj: Any) -> bool:
     return bool(getattr(type(obj), "__karu_refuse_json__", False))
 
 
-def _format_decimal(obj: Decimal) -> str:
+def _format_decimal(obj: Decimal) -> str | float:
     if not obj.is_finite():
-        raise ValueError(f"Cannot serialize non-finite Decimal {obj!r} to JSON.")
+        return math.nan if obj.is_nan() else float(obj)
     return format(obj, "f")
+
+
+def _json_key(key: Any) -> str:
+    """The object key for ``key``, written as the same value is written elsewhere in the JSON."""
+    if isinstance(key, Enum):
+        key = key.value
+    if key is None or isinstance(key, bool):
+        return encode_json_str(key)
+    if isinstance(key, (float, Decimal, date)):
+        key = prepare_for_json(key)
+    return str(key)
 
 
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
@@ -85,7 +97,7 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
                 )
             prepared = prepare(v)
             if prepared is not MISSING:
-                out[str(k)] = prepared
+                out[_json_key(k)] = prepared
         return out
     if isinstance(obj, (list, tuple, set, frozenset)):
         return [item for item in (prepare(v) for v in obj) if item is not MISSING]
@@ -138,6 +150,18 @@ def encode_json_str(obj: Any) -> str:
     return encode_json(obj).decode("utf-8")
 
 
+def encode_client_json(obj: Any) -> bytes:
+    """Encode ``obj`` for browsers and other programs: ``NaN`` and infinity become ``null``.
+
+    JSON has no such numbers, and ``JSON.stringify`` does the same. ``encode_json`` keeps them, for
+    values that Karu itself reads back.
+    """
+    prepared = prepare_for_json(obj)
+    if prepared is MISSING:
+        return b"null"
+    return pydantic_core.to_json(prepared, inf_nan_mode="null", fallback=_json_fallback)
+
+
 def decode_json(data: bytes | str) -> Any:
     """Decode UTF-8 JSON bytes or string using pydantic_core."""
     return pydantic_core.from_json(data)
@@ -163,7 +187,7 @@ def html_safe_json_dumps(obj: Any) -> str:
     Escapes '<', '>', '&', U+2028, and U+2029 so untrusted data cannot break out
     of a <script> block or trigger JS parser issues.
     """
-    raw = encode_json_str(obj)
+    raw = encode_client_json(obj).decode()
     return (
         raw.replace("&", "\\u0026")
         .replace("<", "\\u003c")

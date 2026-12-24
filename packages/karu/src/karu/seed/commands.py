@@ -27,9 +27,7 @@ class DbSeedCommand:
         cfg_env = getattr(getattr(getattr(c.app, "config", None), "app", None), "env", None)
         if cfg_env is not None:
             c.env_name = str(cfg_env)
-        if str(c.env_name).strip().lower() == "production" and not c.confirm_to_proceed(
-            "Application is in production. Run database seeders?"
-        ):
+        if not c.confirm_to_proceed("Application is in production. Run database seeders?"):
             return 1
 
         try:

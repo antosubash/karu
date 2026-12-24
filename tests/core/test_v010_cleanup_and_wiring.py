@@ -123,9 +123,11 @@ def test_tracing_config_env_auto_wires_otel_tracer(monkeypatch: pytest.MonkeyPat
     assert app2.tracer is explicit
     assert captured == []
 
-    # Invalid TRACING_SERVICE_NAME fails fast with StartupError.
-    with pytest.raises(StartupError, match="service_name"):
-        App(Options(env=_test_env(TRACING_ENABLED="true", TRACING_SERVICE_NAME="   ")))
+    # An invalid setting fails fast with StartupError; a blank name means the default.
+    with pytest.raises(StartupError, match="sample_ratio"):
+        App(Options(env=_test_env(TRACING_ENABLED="true", TRACING_SAMPLE_RATIO="2")))
+    App(Options(env=_test_env(TRACING_ENABLED="true", TRACING_SERVICE_NAME="   ")))
+    assert captured[0].service_name == "karu"
 
 
 def test_tracing_config_env_missing_otel_raises_startup_error(

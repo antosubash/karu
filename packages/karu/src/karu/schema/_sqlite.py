@@ -182,11 +182,21 @@ def _definitions(sql: str) -> Generator[str]:
             start = match.end()
 
 
+_DEFINED_NAME = re.compile(rf"\s*({_TOKEN.pattern}|[\w$]+)")
+
+
+def _unquoted(name: str) -> str:
+    quote = name[0]
+    if quote in "\"'`":
+        return name[1:-1].replace(quote * 2, quote)
+    return name[1:-1] if quote == "[" else name
+
+
 def _generated_expression(sql: str, column: str) -> str:
     """Return the expression of a generated column. SQLAlchemy confuses similar names."""
     for definition in _definitions(sql):
-        name = re.match(rf"\s*(?:{_COLUMN.pattern})", definition)
-        if name and "".join(filter(None, name.groups())).lower() == column.lower():
+        name = _DEFINED_NAME.match(definition)
+        if name and _unquoted(name[1]).lower() == column.lower():
             for match in re.finditer(rf"{_TOKEN.pattern}|\bas\s*\(", definition, re.IGNORECASE):
                 if match[0].endswith("(") and match[0][:2].lower() == "as":
                     return _to_closing_parenthesis(definition[match.end() :])
@@ -214,7 +224,7 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         if isinstance(column.get("default"), str):
             column["default"] = escape_colons(column["default"])
         if computed := column.get("computed"):
-            computed["sqltext"] = sql_text(_generated_expression(sql, column["name"]))
+            computed["sqltext"] = sql_text(_generated_expression(sql or "", column["name"]))
             computed["persisted"] = stored[column["name"]]
 
     found = sa.Table(

@@ -12,6 +12,8 @@ from rich.console import RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from karu.config.env import is_production_env
+
 type InputFn = Callable[[str], str]
 type ChoicesFn = Callable[[str], Sequence[str]]
 type SearchFn = Callable[[str, ChoicesFn], str]
@@ -92,11 +94,17 @@ class ConsoleContext:
     non_interactive: bool = False
 
     def echo(self, message: str = "") -> None:
-        self.console.print(message, markup=False)
+        self.console.print(message, markup=False, emoji=False)
 
     def echo_raw(self, message: str) -> None:
         self.console.print(
-            message, markup=False, highlight=False, soft_wrap=True, crop=False, overflow="ignore"
+            message,
+            markup=False,
+            emoji=False,
+            highlight=False,
+            soft_wrap=True,
+            crop=False,
+            overflow="ignore",
         )
 
     def _labelled(self, label: str, style: str, message: str, markup: bool) -> None:
@@ -155,9 +163,7 @@ class ConsoleContext:
                 opts = self.console.options.update_width(needed)
                 for line in self.console.render_lines(grid, opts, pad=False):
                     text = "".join(seg.text for seg in line)
-                    self.console.print(
-                        text, markup=False, highlight=False, crop=False, soft_wrap=True
-                    )
+                    self.echo_raw(text)
                 return
         self.console.print(grid)
 
@@ -197,7 +203,7 @@ class ConsoleContext:
         message: str = "Application is in production. Do you really wish to run this command?",
     ) -> bool:
         """Auto-proceed outside production or when --force is set; otherwise prompt."""
-        if self.force or self.env_name.strip().lower() != "production":
+        if self.force or not is_production_env(self.env_name):
             return True
         confirmed = self.confirm(message, default=False)
         if not confirmed:

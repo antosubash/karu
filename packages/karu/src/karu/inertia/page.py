@@ -29,14 +29,24 @@ __all__ = ["INERTIA_FLASH_KEY", "Page", "relative_url", "resolve_page_dict"]
 INERTIA_FLASH_KEY = "_inertia_flash"
 
 
-def _without_path(data: Any, path: list[str]) -> Any:
-    """Return plain JSON ``data`` without the value at ``path``."""
-    first, *rest = path
-    if not isinstance(data, dict) or first not in data:
+def _by_first_key(paths: list[list[str]]) -> dict[str, list[list[str]]]:
+    """Group ``paths`` by their first key, each without it."""
+    groups: dict[str, list[list[str]]] = {}
+    for first, *rest in paths:
+        groups.setdefault(first, []).append(rest)
+    return groups
+
+
+def _without_paths(data: Any, paths: list[list[str]]) -> Any:
+    """Return plain JSON ``data`` without the values at ``paths``."""
+    if not isinstance(data, dict):
         return data
-    if rest:
-        return {**data, first: _without_path(data[first], rest)}
-    return {key: value for key, value in data.items() if key != first}
+    groups = _by_first_key(paths)
+    return {
+        key: _without_paths(value, groups[key]) if key in groups else value
+        for key, value in data.items()
+        if [] not in groups.get(key, ())
+    }
 
 
 def _at_paths(data: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
@@ -46,10 +56,9 @@ def _at_paths(data: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
     which nothing is found is left out, or a client without it would take it for an empty one.
     """
     found: dict[str, Any] = {}
-    for key, value in data.items():
-        below = [path[1:] for path in paths if path[0] == key]
-        if not below:
-            continue
+    groups = _by_first_key(paths)
+    for key in data.keys() & groups.keys():
+        value, below = data[key], groups[key]
         if [] in below or value == {} or not isinstance(value, dict | list):
             found[key] = value
         elif isinstance(value, dict) and (part := _at_paths(value, below)):
@@ -60,6 +69,12 @@ def _at_paths(data: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
 def _inside(key: str, paths: set[str]) -> list[str]:
     """Return the dotted ``paths`` that lead to a part of the prop ``key``."""
     return [path for path in paths if path.startswith(f"{key}.")]
+
+
+def _covers(paths: set[str], path: str) -> bool:
+    """Whether ``paths`` name ``path`` or something that holds it."""
+    parts = path.split(".")
+    return any(".".join(parts[:end]) in paths for end in range(1, len(parts) + 1))
 
 
 def split_csv_header(raw: str) -> set[str]:
@@ -167,10 +182,10 @@ class _PropResolver:
         self.reset = split_csv_header(headers.get("x-inertia-reset", ""))
         # The client also asks for the paths it resets, but doesn't merge them into the prop it
         # has, so those need the whole prop.
-        self.only = {
-            path.split(".")[0] if path in self.reset else path
-            for path in split_csv_header(headers.get("x-inertia-partial-data", ""))
-        }
+        asked = split_csv_header(headers.get("x-inertia-partial-data", ""))
+        only = {path.split(".")[0] if path in self.reset else path for path in asked}
+        self.only = {path for path in only if not _covers(self.excluded, path)}
+        self.names_props = bool(asked)
         self.held_once_keys = split_csv_header(headers.get("x-inertia-except-once-props", ""))
         intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
         self.prepend = intent == "prepend"
@@ -186,17 +201,14 @@ class _PropResolver:
 
     def _wants(self, key: str) -> bool:
         """Whether this visit asks for ``key``, or, as with ``auth.notes``, for a part of it."""
-        return self._wants_all(key) or (
-            self.partial and key not in self.excluded and bool(_inside(key, self.only))
-        )
+        return self._wants_all(key) or bool(_inside(key, self.only))
 
     def _wants_all(self, path: str) -> bool:
         """Whether this visit asks for everything at ``path``, less any exclusions inside it."""
         if not self.partial:
             return True
-        parts = path.split(".")
-        holders = {".".join(parts[:end]) for end in range(1, len(parts) + 1)}
-        return (not self.only or bool(holders & self.only)) and not holders & self.excluded
+        asked = not self.names_props or _covers(self.only, path)
+        return asked and not _covers(self.excluded, path)
 
     def _resets(self, key: str) -> bool:
         """Whether the client drops the items it has at ``key``, or at a path inside it."""
@@ -214,9 +226,8 @@ class _PropResolver:
             return
         data = {key: prepare_for_json(self.props.pop(key))}
         if not self._wants_all(key):
-            data = _at_paths(data, [path.split(".") for path in self.only - self.excluded])
-        for path in excluded:
-            data = _without_path(data, path.split("."))
+            data = _at_paths(data, [path.split(".") for path in self.only])
+        data = _without_paths(data, [path.split(".") for path in excluded])
         self.props |= data
 
     async def _resolve(self, key: str, raw: Any) -> None:
@@ -251,7 +262,7 @@ class _PropResolver:
     async def _add_once(self, key: str, prop: OnceProp) -> None:
         once_key = prop.key or key
         entry: dict[str, Any] = {"prop": key}
-        named = self.partial and bool(self.only)
+        named = self.partial and self.names_props
         if once_key in self.held_once_keys and not (named or prop.fresh):
             self.once_props[once_key] = entry
             return  # the client fills in the value and expiry it already has

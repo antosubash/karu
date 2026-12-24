@@ -106,6 +106,17 @@ async def test_reloading_part_of_a_list_prop_does_not_repeat_its_items(tmp_path:
     assert whole["mergeProps"] == ["feed.data", "log"]
 
 
+async def test_exclusions_win_over_requested_paths(tmp_path: Path) -> None:
+    auth = inertia.optional(lambda: {"notes": {"x": 1, "y": 2}, "user": 3})
+    async with TestClient(_page_app(tmp_path, {"auth": auth, "other": 1})) as client:
+        parent = await _visit(client, **_partial(only="auth.notes.x", exclude="auth.notes"))
+        child = await _visit(client, **_partial(only="auth.notes", exclude="auth.notes.x"))
+        holder = await _visit(client, **_partial(only="auth.notes", exclude="auth"))
+    for page in (parent, holder):  # not {} for auth, and not every prop
+        assert not {"auth", "other"} & page["props"].keys()
+    assert child["props"]["auth"] == {"notes": {"y": 2}}
+
+
 async def test_a_path_into_a_list_does_not_replace_the_list(tmp_path: Path) -> None:
     props = {"log": inertia.merge([1, 2]), "box": inertia.merge({"rows": [1]}), "user": None}
     only = "log.0,box.rows.0,user.name"

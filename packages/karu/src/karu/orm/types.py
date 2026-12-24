@@ -12,10 +12,12 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.types import TypeEngine, UserDefinedType
 
 from karu._internal.json import json_value
+from karu._internal.scope import current_unit
+from karu.crypt._columns import decrypt_text, encrypt_text
 from karu.db.types import coerce_dialect_value, to_sqlite_number
 from karu.numeric.decimal import from_db as decimal_from_db
 
-__all__ = ["Json", "Numeric", "TimeOfDay", "UtcDateTime", "Uuid"]
+__all__ = ["EncryptedText", "Json", "Numeric", "TimeOfDay", "UtcDateTime", "Uuid"]
 
 
 class _SqliteText(UserDefinedType[str]):
@@ -48,6 +50,7 @@ class UtcDateTime(sa.TypeDecorator[datetime]):
 
     impl = sa.DateTime(timezone=True)
     cache_ok = True
+    python_type = datetime
 
     def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
         return dialect.type_descriptor(
@@ -80,6 +83,7 @@ class Uuid(sa.TypeDecorator[UUID]):
 
     impl = sa.Uuid
     cache_ok = True
+    python_type = UUID
 
     def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
         return dialect.type_descriptor(sa.String(36) if dialect.name == "sqlite" else sa.Uuid())
@@ -114,6 +118,42 @@ class Json(sa.TypeDecorator[Any]):
         return json_value(value)
 
 
+class EncryptedText(sa.TypeDecorator[Any]):
+    """Text that is encrypted with the app's key before it is stored. It stays out of JSON and logs.
+
+    ``EncryptedText(SecretStr)`` reads it back as a ``SecretStr``.
+    """
+
+    impl = sa.Text
+    cache_ok = True
+
+    def __init__(self, kind: type[Any] = str) -> None:
+        super().__init__()
+        self.kind = kind
+
+    def coerce_compared_value(self, op: Any, value: Any) -> TypeEngine[Any]:
+        raise TypeError(
+            "An encrypted column can't be compared with a value, because each row is encrypted "
+            "differently. Store a hash of the value in another column to search for it."
+        )
+
+    def process_bind_param(self, value: Any, dialect: sa.Dialect) -> str | None:
+        del dialect
+        return None if value is None else encrypt_text(value, _encrypter(), "of a karu.orm model")
+
+    def process_result_value(self, value: Any, dialect: sa.Dialect) -> Any:
+        del dialect
+        return None if value is None else self.kind(decrypt_text(value, _encrypter()))
+
+
+def _encrypter() -> Any:
+    unit = current_unit()
+    encrypter = None if unit is None else getattr(unit.app, "encrypter", None)
+    if encrypter is None:
+        raise RuntimeError("Encrypted columns need a running app with an APP_KEY.")
+    return encrypter
+
+
 class Numeric(sa.TypeDecorator[Decimal]):
     """A ``Decimal``. ``sa.Numeric`` warns on SQLite, which has no exact numbers.
 
@@ -122,6 +162,7 @@ class Numeric(sa.TypeDecorator[Decimal]):
 
     impl = sa.Numeric
     cache_ok = True
+    python_type = Decimal
 
     def __init__(self, precision: int = 10, scale: int = 2) -> None:
         super().__init__(precision, scale)
@@ -153,6 +194,7 @@ class TimeOfDay(sa.TypeDecorator[time]):
 
     impl = sa.Time
     cache_ok = True
+    python_type = time
 
     def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
         return dialect.type_descriptor(

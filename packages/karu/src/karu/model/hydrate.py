@@ -12,10 +12,11 @@ from pydantic import MISSING
 
 from karu._internal.json import decode_json
 from karu._internal.scope import current_unit
+from karu.crypt._columns import encrypt_text
 from karu.crypt.types import Encrypted
 from karu.db.types import JSON
 from karu.model._defaults import fill_dataclass_defaults
-from karu.model._encrypted import decrypt_column_value, encrypt_column_value
+from karu.model._encrypted import decrypt_column_value
 from karu.model._helpers import strip_optional
 from karu.model.meta import ModelSpec, _supports_internal_slot, model_spec
 from karu.numeric.decimal import from_db as decimal_from_db
@@ -180,7 +181,7 @@ def _prepare_write_value(
                 f"Cannot encrypt {spec.model_cls.__name__}.{field_name}: no encrypter configured."
             )
         where = f"{spec.model_cls.__name__}.{field_name}"
-        return encrypt_column_value(value, encrypter, where)
+        return encrypt_text(value, encrypter, where)
     if field_name in spec.json_fields:
         return value.to_db_value() if isinstance(value, JSON) else JSON(value).to_db_value()
     return value

@@ -193,7 +193,7 @@ Wrap database tests in `RefreshDatabase` (from `karu.testing` or `client.refresh
 
 ## Models with SQLAlchemy (`karu.orm`)
 
-New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Events, factories, pagination, validation rules, search and login still need a `karu.model` class. A password or another secret does too: `karu.orm` models can't hide or encrypt a field yet, and they can't be turned into JSON.
+New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Events, factories, pagination, validation rules, search and login still need a `karu.model` class.
 
 The app has one base class. Each model picks the mixins that its table needs:
 
@@ -247,4 +247,7 @@ async with db.session(read_only=True) as session:
 - **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so.
 - **Soft deletes:** with `orm.SoftDeletes`, `await session.delete(post)` sets `deleted_at`, and doesn't cascade to related rows. Queries, relations and `update()` leave deleted rows out. A relation with `cascade="all, delete"` or `delete-orphan` raises an error instead of removing rows of such a model, unless you use `orm.force_delete()`. Deleting a parent for good doesn't see its already deleted children, so give the foreign key `on_delete="cascade"` or `on_delete="set null"` in the migration. Add `.execution_options(with_trashed=True)` to include them, and set `deleted_at = None` to restore one. `await orm.force_delete(session, post)` removes the row. A `delete(Post)` statement raises an error unless it has `.execution_options(force_delete=True)`. In the session that deleted a post, `session.get()` still returns it. `session.merge()` doesn't find deleted rows, also not for the relations that an object has loaded: use `session.add()`. Bulk updates with a list of rows and `insert().from_select()` can't leave deleted rows out, so they raise an error without `with_trashed=True`.
 - **Column types:** `datetime`, `time`, `Decimal` and `UUID` annotations use Karu's types, which store values as the query builder does. Use `orm.Json` for `json()` and `jsonb()` columns, and assign a new value to save a change.
+- **Secrets:** mark a column that must not leave the server, such as a password hash, with `mapped_column(info=orm.HIDDEN)`. `mapped_column(orm.EncryptedText)` encrypts text with `APP_KEY` before it is stored, and `orm.EncryptedText(SecretStr)` reads it back as a `SecretStr`. Both kinds stay out of JSON, Pydantic dumps, the API document and logs. An encrypted column can't be searched.
+- **JSON** has the columns and relations that are loaded. A related object leaves out the other side of its relation (`back_populates`), so `author.posts` doesn't repeat the author. Override `__karu_json__` to return something else, or use a Pydantic model for a response with a fixed shape. The API document describes the columns, not the relations. Fields that aren't columns or relations are left out.
+- **Jobs and queued events** can't hold a model. Pass its `id` and load it in the job.
 - Two model objects are equal only if they are the same object. `repr()` shows the loaded columns.

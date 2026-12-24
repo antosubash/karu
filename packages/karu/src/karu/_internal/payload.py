@@ -91,7 +91,7 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
         }
     if isinstance(value, list | tuple | set | frozenset | deque):
         return [_plain(item, excluded, in_model) for item in value]
-    if in_model:
+    if in_model or getattr(value, "__karu_refuse_queue__", False):
         _refuse_hidden_columns(value)
     if (
         dataclasses.is_dataclass(value)
@@ -105,11 +105,15 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
 
 
 def _refuse_hidden_columns(value: Any) -> None:
-    if getattr(value, "_karu_hidden_fields", ()):
+    if getattr(value, "__karu_refuse_queue__", False) or getattr(value, "_karu_hidden_fields", ()):
         raise _hidden_columns_error(type(value))
 
 
 def _hidden_columns_error(model: type[Any]) -> TypeError:
+    if getattr(model, "__karu_refuse_queue__", False):
+        return TypeError(
+            f"A queue doesn't store a database model ({model.__qualname__}): pass its id."
+        )
     return TypeError(
         f"{model.__qualname__} has hidden columns, which a queue doesn't store, and "
         "saving a copy without them would erase them: pass its id."

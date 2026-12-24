@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, ClassVar, NoReturn, dataclass_transform
+from typing import Any, ClassVar, dataclass_transform
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,6 +18,7 @@ from sqlalchemy.orm import (
 )
 
 from karu.dates import now
+from karu.orm._output import Output
 from karu.orm.types import Numeric, TimeOfDay, UtcDateTime, Uuid
 from karu.strings.ids import ulid, uuid7
 
@@ -33,14 +34,15 @@ class _KeywordDataclass(MappedAsDataclass, kw_only=True, eq=False, repr=False):
     """Tells type checkers that the generated ``__init__`` takes keywords only."""
 
 
-class Model(_KeywordDataclass, kw_only=True, eq=False, repr=False):
+class Model(Output, _KeywordDataclass, kw_only=True, eq=False, repr=False):
     """What every model of an app shares. Use it with ``DeclarativeBase``, once per app::
 
         class Base(orm.Model, DeclarativeBase):
             pass
 
     A model is a dataclass with keyword arguments. Two models are equal only if they are the same
-    object, so they can be used in sets.
+    object, so they can be used in sets. JSON and logs leave out columns that are marked with
+    ``info=orm.HIDDEN`` or encrypted.
     """
 
     type_annotation_map: ClassVar[dict[Any, Any]] = {
@@ -50,19 +52,6 @@ class Model(_KeywordDataclass, kw_only=True, eq=False, repr=False):
         Decimal: Numeric,
         UUID: Uuid,
     }
-
-    def __karu_json__(self) -> NoReturn:
-        raise TypeError(
-            f"{type(self).__name__} can't be turned into JSON yet. Pass the values to include."
-        )
-
-    def __repr__(self) -> str:
-        """Show the loaded columns. Reading others would need the database."""
-        state = sa.inspect(self, raiseerr=False)
-        if state is None:
-            return object.__repr__(self)
-        loaded = [attr.key for attr in state.mapper.column_attrs if attr.key not in state.unloaded]
-        return f"{type(self).__name__}({', '.join(f'{k}={getattr(self, k)!r}' for k in loaded)})"
 
 
 def _created_or_now(context: Any) -> datetime:

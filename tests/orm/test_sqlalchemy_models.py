@@ -27,7 +27,7 @@ from sqlalchemy.orm import (
 )
 
 from karu import model, orm
-from karu._internal.json import SecretStr, encode_json_str
+from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
 from karu.schema import Blueprint, Schema
@@ -413,8 +413,3 @@ async def test_decimals_compare_with_computed_values(handle: DB) -> None:
         assert (await s.scalars(sa.select(total).having(total > Decimal(10)))).all() == [57]
         doubled = sa.select(Post.title).where(Post.price * 2 > Decimal("14.5"))
         assert (await s.scalars(doubled)).all() == ["x"]
-
-
-def test_json_is_refused_until_fields_can_be_hidden() -> None:
-    with pytest.raises(TypeError, match="Post can't be turned into JSON yet"):
-        encode_json_str({"post": Post(title="x")})

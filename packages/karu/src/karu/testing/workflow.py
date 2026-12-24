@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Self
 
 from karu.workflow.manager import WorkflowManager
 from karu.workflow.store import MemoryWorkflowStore
-from karu.workflow.types import WorkflowRun, workflow_name_of
+from karu.workflow.types import WorkflowRun, clean_signal_name, workflow_name_of
 
 __all__ = ["WorkflowFake", "fake_workflows"]
 
@@ -38,26 +37,20 @@ class _RecordingWorkflowManager(WorkflowManager):
         name = workflow_name_of(workflow_cls_or_name)
         if name not in self._registry and isinstance(workflow_cls_or_name, type):
             self.register(workflow_cls_or_name)
-        rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else uuid.uuid4().hex
-        data = dict(payload) if payload is not None else {}
-        await self._store.create_run(
-            run_id=rid,
-            name=name,
-            payload=data,
-            parent_run_id=parent_run_id,
+        rid = await super().start(
+            workflow_cls_or_name,
+            payload,
+            run_id=run_id,
             queue=queue,
-            now=self._now(),
+            parent_run_id=parent_run_id,
         )
-        self._fake.started.append((rid, name, data))
+        self._fake.started.append((rid, name, dict(payload) if payload is not None else {}))
         return rid
 
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
-        sig_name = name.strip()
-        if not sig_name:
-            raise ValueError("Signal name must be a non-empty string.")
-        self._fake.signaled.append((run_id, sig_name, payload))
+        self._fake.signaled.append((run_id, clean_signal_name(name), payload))
         if await self._store.get_run(run_id) is not None:
-            await self._store.record_signal(run_id, sig_name, payload, now=self._now())
+            await super().signal(run_id, name, payload)
 
     async def cancel(self, run_id: str) -> WorkflowRun:
         self._fake.cancelled.append(run_id)

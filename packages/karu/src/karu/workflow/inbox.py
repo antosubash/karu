@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
+from karu.workflow.types import clean_signal_name
+
 if TYPE_CHECKING:
     from karu.workflow.engine import WorkflowContext
 
@@ -31,11 +33,8 @@ class Inbox[T]:
         *,
         schema: type[T] | None = None,
     ) -> None:
-        cleaned = signal_name.strip()
-        if not cleaned:
-            raise ValueError("Workflow inbox signal name must be a non-empty string.")
         self._ctx = ctx
-        self._name = cleaned
+        self._name = clean_signal_name(signal_name)
         self._schema = schema
         self._adapter: TypeAdapter[Any] | None = TypeAdapter(schema) if schema is not None else None
 

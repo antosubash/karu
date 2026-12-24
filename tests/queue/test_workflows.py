@@ -237,6 +237,8 @@ async def test_workflow_deterministic_replay_after_crash(tmp_path: Path, store_k
                     ("now", "now:1"),
                     ("uuid", "uuid:1"),
                     ("step", "charge"),
+                    ("step_failed", "ship #1"),
+                    ("retry", failed.lease_token),
                     ("step", "ship"),
                 ]
     finally:

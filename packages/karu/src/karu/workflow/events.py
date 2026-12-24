@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from karu._internal.scope import after_commit
+from karu._internal.scope import _find_reporter, after_commit
 from karu.workflow.types import WorkflowRun
 
-__all__ = ["RunCancelled", "RunCompleted", "RunFailed", "announce_end"]
+__all__ = ["RunCancelled", "RunCompleted", "RunFailed", "announce_end", "once_committed"]
 
 _logger = logging.getLogger("karu.workflow")
 
@@ -49,6 +50,13 @@ def _event_for(run: WorkflowRun) -> RunCompleted | RunFailed | RunCancelled:
     return RunCancelled(run.id, run.name, run.error)
 
 
+async def once_committed(fn: Callable[[], Awaitable[None]]) -> None:
+    """Await ``fn`` now, or leave it to the open transaction to run after its commit."""
+    pending = after_commit(fn)
+    if inspect.isawaitable(pending):
+        await pending
+
+
 async def announce_end(events: Any, run: WorkflowRun, *, app: Any = None) -> None:
     """Send the event for a run that just ended, once an open transaction commits.
 
@@ -63,14 +71,10 @@ async def announce_end(events: Any, run: WorkflowRun, *, app: Any = None) -> Non
             if inspect.isawaitable(sent):
                 await sent
         except Exception as exc:
-            from karu._internal.scope import _find_reporter
-
             reporter = _find_reporter(app) if app is not None else None
             if reporter is None:
                 _logger.exception("A listener failed for workflow run %s.", run.id)
             else:
                 await reporter.report(exc, phase="workflow.event", run_id=run.id)
 
-    pending = after_commit(_send)
-    if inspect.isawaitable(pending):
-        await pending
+    await once_committed(_send)

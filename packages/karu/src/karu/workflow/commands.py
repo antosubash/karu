@@ -26,6 +26,7 @@ __all__ = [
 ]
 
 _VALID_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
+_SECRET_EVENTS = frozenset({"claim_token", "resume_url"})
 
 
 def _get_manager(c: ConsoleContext) -> Any:
@@ -128,7 +129,14 @@ class WorkflowInspectCommand:
         c.table(("Field", "Value"), summary_rows, title=f"Workflow Run {run.id}")
         if events:
             event_rows = [
-                (str(ev.seq), ev.kind, ev.key, ev.payload_json, ev.created_at.isoformat())
+                (
+                    str(ev.seq),
+                    ev.kind,
+                    ev.key,
+                    # Whoever has the token or link can resume the run.
+                    "<hidden>" if ev.kind in _SECRET_EVENTS else ev.payload_json,
+                    ev.created_at.isoformat(),
+                )
                 for ev in events
             ]
             c.table(("Seq", "Kind", "Key", "Payload", "Created"), event_rows, title="History")

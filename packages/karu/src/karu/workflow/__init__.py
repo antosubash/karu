@@ -34,6 +34,7 @@ from karu.workflow.types import (
     InvalidClaimTokenError,
     RunFilter,
     RunSummary,
+    StepFailedError,
     Workflow,
     WorkflowCancelledError,
     WorkflowError,
@@ -63,6 +64,7 @@ __all__ = [
     "RunFilter",
     "RunSummary",
     "RunWorkflowJob",
+    "StepFailedError",
     "Workflow",
     "WorkflowCancelCommand",
     "WorkflowCancelledError",
@@ -127,7 +129,7 @@ async def cancel(run_id: str) -> WorkflowRun:
 
 
 async def retry(run_id: str) -> WorkflowRun:
-    """Retry a failed or cancelled run on the active App's ``WorkflowManager``."""
+    """Retry a failed, cancelled, or stranded run on the active App's ``WorkflowManager``."""
     app = require_app("karu.workflow.retry")
     run: WorkflowRun = await app.workflows.retry(run_id)
     return run

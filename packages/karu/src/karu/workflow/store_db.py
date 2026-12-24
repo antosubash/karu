@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from karu import dates as karu_date
+from karu._internal.clock import ensure_utc
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.strings import validate_sql_identifier
@@ -32,11 +33,7 @@ _PRUNE_CHUNK = 500
 
 
 def _parse_dt(value: Any) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    return karu_date.parse(str(value))
+    return None if value is None else karu_date.parse(value)
 
 
 def _row_to_run(row: Mapping[str, Any]) -> WorkflowRun:
@@ -113,8 +110,7 @@ class DatabaseWorkflowStore:
         if value is None:
             return None
         if self._resolve_db().dialect.name == "sqlite":
-            dt = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-            return dt.astimezone(UTC).isoformat()
+            return ensure_utc(value).isoformat()
         return value
 
     async def create_run(
@@ -277,7 +273,7 @@ class DatabaseWorkflowStore:
         until = self._now(now) + timedelta(seconds=lease_seconds)
         res = await self._resolve_db().exec(
             f"UPDATE {self._runs_table} SET leased_until = :leased_until "  # noqa: S608
-            "WHERE id = :id AND lease_token = :lease_token RETURNING id",
+            "WHERE id = :id AND lease_token = :lease_token AND status = 'running' RETURNING id",
             {"id": run_id, "lease_token": lease_token, "leased_until": self._db_dt(until)},
         )
         return bool(res.rows)
@@ -372,7 +368,7 @@ class DatabaseWorkflowStore:
                     "name": name,
                     "payload_json": encode_json_str(payload),
                     "consumed_at": None,
-                    "created_at": ts,
+                    "created_at": self._db_dt(ts),
                 }
             )
         )
@@ -447,12 +443,12 @@ class DatabaseWorkflowStore:
         )
         return row is not None
 
-    async def _apply_status_update(
+    async def transition_status(
         self,
         run_id: str,
         status: WorkflowStatus,
         *,
-        expected_statuses: Sequence[WorkflowStatus] | None,
+        expected_statuses: Sequence[WorkflowStatus],
         lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
@@ -490,13 +486,11 @@ class DatabaseWorkflowStore:
             # result; one that is up for grabs again does not.
             sets.append("lease_token = NULL")
 
-        where_sql = "id = :id"
-        if expected_statuses is not None:
-            placeholders, status_params = _status_params(expected_statuses)
-            if not placeholders:
-                return None
-            params.update(status_params)
-            where_sql += f" AND status IN ({placeholders})"
+        placeholders, status_params = _status_params(expected_statuses)
+        if not placeholders:
+            return None
+        params.update(status_params)
+        where_sql = f"id = :id AND status IN ({placeholders})"
         if lease_token is not None:
             where_sql += " AND lease_token = :lease_token"
             params["lease_token"] = lease_token
@@ -506,57 +500,3 @@ class DatabaseWorkflowStore:
         if not res.rows:
             return None
         return _row_to_run(res.rows[0])
-
-    async def transition_status(
-        self,
-        run_id: str,
-        status: WorkflowStatus,
-        *,
-        expected_statuses: Sequence[WorkflowStatus],
-        lease_token: str | None = None,
-        result: Any = _UNSET,
-        error: str | None = _UNSET,
-        wake_at: datetime | None = _UNSET,
-        waiting_signal: str | None = _UNSET,
-        completed_at: datetime | None = _UNSET,
-        now: datetime | None = None,
-    ) -> WorkflowRun | None:
-        return await self._apply_status_update(
-            run_id,
-            status,
-            expected_statuses=expected_statuses,
-            lease_token=lease_token,
-            result=result,
-            error=error,
-            wake_at=wake_at,
-            waiting_signal=waiting_signal,
-            completed_at=completed_at,
-            now=now,
-        )
-
-    async def update_status(
-        self,
-        run_id: str,
-        status: WorkflowStatus,
-        *,
-        result: Any = _UNSET,
-        error: str | None = _UNSET,
-        wake_at: datetime | None = _UNSET,
-        waiting_signal: str | None = _UNSET,
-        completed_at: datetime | None = _UNSET,
-        now: datetime | None = None,
-    ) -> WorkflowRun:
-        updated = await self._apply_status_update(
-            run_id,
-            status,
-            expected_statuses=None,
-            result=result,
-            error=error,
-            wake_at=wake_at,
-            waiting_signal=waiting_signal,
-            completed_at=completed_at,
-            now=now,
-        )
-        if updated is None:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-        return updated

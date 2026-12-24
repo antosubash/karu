@@ -26,6 +26,9 @@ class RunWorkflowJob:
     # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
     # dead worker.
     timeout = 3600.0
+    # For a store or queue that is briefly down: a workflow's own errors don't fail the job.
+    tries = 10
+    backoff = (1.0, 10.0, 60.0)
 
     run_id: str
     # The end of the sleep or timeout this job was queued for; None for every other wake-up.

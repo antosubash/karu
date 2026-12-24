@@ -22,6 +22,7 @@ __all__ = [
     "InvalidClaimTokenError",
     "RunFilter",
     "RunSummary",
+    "StepFailedError",
     "Workflow",
     "WorkflowCancelledError",
     "WorkflowError",
@@ -31,6 +32,9 @@ __all__ = [
     "WorkflowRun",
     "WorkflowStatus",
     "WorkflowTimeoutError",
+    "clean_name",
+    "clean_signal_name",
+    "error_text",
     "fatal",
     "workflow_name_of",
 ]
@@ -48,6 +52,8 @@ ACTIVE_STATUSES: frozenset[str] = frozenset({"pending", "running", "waiting"})
 TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
 #: How long a claimed run belongs to one worker unless that worker renews its lease.
 DEFAULT_LEASE_SECONDS = 60.0
+#: The longest signal name and history key that fit their database columns.
+MAX_KEY_LENGTH = 255
 _UNSET: Any = object()
 
 
@@ -92,8 +98,53 @@ class FatalStepError(WorkflowError):
     """Raised inside a workflow step to abort immediately without retrying remaining tries."""
 
 
+class StepFailedError(WorkflowError):
+    """Raised by a step or parallel branch that failed for good.
+
+    Every later turn raises it again without running the step, so a workflow that handles it takes
+    the same path each time. ``__cause__`` is the original exception, but only in the turn in which
+    the step failed: decide on ``step``, ``error`` and ``fatal`` instead.
+    """
+
+    def __init__(self, step: str, error: str, *, fatal: bool = False) -> None:
+        self.step = step
+        self.error = error
+        self.fatal = fatal
+        super().__init__(f"Workflow step {step!r} failed: {error}")
+
+
 class InvalidClaimTokenError(WorkflowError):
     """Raised when a workflow resume claim token is malformed, tampered, or expired."""
+
+
+def _storable(text: str) -> str:
+    """Replace what a database can't store: PostgreSQL refuses NUL, and UTF-8 lone surrogates."""
+    return text.encode("utf-8", "replace").decode("utf-8").replace("\x00", "?")
+
+
+def clean_name(name: str, *, label: str) -> str:
+    """Return ``name`` without surrounding spaces, refusing an empty or unstorable one."""
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValueError(f"Workflow {label} must be a non-empty string.")
+    if _storable(cleaned) != cleaned:
+        raise ValueError(f"Workflow {label} {cleaned!r} holds a character that can't be stored.")
+    return cleaned
+
+
+def clean_signal_name(name: str) -> str:
+    """Like ``clean_name``, for a signal: its name must fit its database column too."""
+    cleaned = clean_name(name, label="signal name")
+    if len(cleaned) > MAX_KEY_LENGTH:
+        raise ValueError(f"Workflow signal name is longer than {MAX_KEY_LENGTH} characters.")
+    return cleaned
+
+
+def error_text(exc: BaseException) -> str:
+    """Describe ``exc`` in text that every database can store."""
+    named = isinstance(exc, (StepFailedError, WorkflowCancelledError))
+    text = str(exc) if named else f"{type(exc).__name__}: {exc}"
+    return _storable(text)
 
 
 def fatal(message: str) -> NoReturn:
@@ -105,16 +156,28 @@ class WorkflowLeaseLostError(WorkflowError):
     """Raised when a worker writes to a run that another worker has taken over."""
 
 
-class _TurnLostError(BaseException):
-    """Internal control-flow signal ending a turn whose run another worker has taken over.
+class _TurnEndedError(BaseException):
+    """Internal control flow that ends a turn before its workflow has returned.
 
     A ``BaseException``, like ``asyncio.CancelledError``, so a workflow's own error handling does
-    not mistake it for a failed step or child.
+    not mistake it for a failed step, wait or child.
     """
 
 
-class _SuspendWorkflowError(Exception):
-    """Internal control-flow signal suspending a workflow turn until a timer, signal, or child."""
+class _TurnLostError(_TurnEndedError):
+    """The run was cancelled, or another worker has taken it over."""
+
+
+class _StoreFailedError(_TurnEndedError):
+    """The store could not be read or written."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        super().__init__(str(error))
+
+
+class _SuspendWorkflowError(_TurnEndedError):
+    """The run waits for a timer, signal, or child."""
 
     def __init__(
         self,

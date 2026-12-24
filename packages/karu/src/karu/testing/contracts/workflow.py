@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from karu.testing.contracts._helpers import require_capability as check
-from karu.workflow.types import WorkflowError, WorkflowLeaseLostError, WorkflowNotFoundError
+from karu.workflow.types import WorkflowError, WorkflowLeaseLostError
 
 __all__ = ["contract_workflow_store"]
 
@@ -124,9 +124,10 @@ async def contract_workflow_store(store: Any) -> None:
 
     # Waiting transition & wake_at/waiting_signal persistence
     wake_time = base_time + timedelta(minutes=5)
-    waiting = await store.update_status(
+    waiting = await store.transition_status(
         run_id,
         "waiting",
+        expected_statuses=("running",),
         wake_at=wake_time,
         waiting_signal="confirm",
         now=base_time + timedelta(seconds=3),
@@ -153,9 +154,10 @@ async def contract_workflow_store(store: Any) -> None:
     )
     check(child.parent_run_id == run_id, "parent_run_id must be persisted")
 
-    completed = await store.update_status(
+    completed = await store.transition_status(
         run_id,
         "completed",
+        expected_statuses=("running",),
         result={"ok": True, "count": 2},
         now=base_time + timedelta(seconds=10),
     )
@@ -190,13 +192,10 @@ async def contract_workflow_store(store: Any) -> None:
         f"list_runs(offset=1) mismatch: all={all_two!r}, offset={offset_one!r}",
     )
 
-    # Missing run update raises WorkflowNotFoundError
-    try:
-        await store.update_status("missing-workflow-run-id", "cancelled")
-    except WorkflowNotFoundError:
-        pass
-    else:
-        raise AssertionError("update_status() on missing run must raise WorkflowNotFoundError")
+    missing = await store.transition_status(
+        "missing-workflow-run-id", "cancelled", expected_statuses=("pending",)
+    )
+    check(missing is None, "transition_status() on missing run must return None")
 
     await _check_stranded(store, base_time)
     await _check_pruning(store, base_time)
@@ -272,6 +271,9 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
         "drain_signals(event_key=...) must record the batch in the history",
     )
 
+    (await store.get_run(run_id)).payload["changed"] = True
+    check((await store.get_run(run_id)).payload == {}, "a returned payload must be a copy")
+
     waiting = await store.transition_status(
         run_id, "waiting", expected_statuses=("running",), lease_token=second.lease_token
     )
@@ -279,6 +281,16 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
         waiting is not None and waiting.lease_token is None and waiting.leased_until is None,
         "a suspended run must give up its lease",
     )
+
+    third = await store.claim_run(run_id, now=base_time)
+    check(third is not None, "claim_run() must claim a waiting run")
+    await store.transition_status(run_id, "cancelled", expected_statuses=("running",))
+    check(
+        await store.renew_lease(run_id, third.lease_token, now=base_time) is False,
+        "renew_lease() must return False for a cancelled run",
+    )
+    in_flight = await store.record_event(run_id, "step", "last", 1, lease_token=third.lease_token)
+    check(in_flight.decode_payload() == 1, "a cancelled run must save the step still in flight")
 
 
 async def _check_stranded(store: Any, start: datetime) -> None:

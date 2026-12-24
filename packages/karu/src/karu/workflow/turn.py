@@ -1,0 +1,187 @@
+"""One turn of a workflow run: replay its history, go on until it waits or ends, and save that."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncGenerator
+from typing import TYPE_CHECKING, Any
+
+from karu._internal.json import encode_json_str
+from karu.workflow.engine import WorkflowContext
+from karu.workflow.job import QUEUE_TIMER_FIRST
+from karu.workflow.types import (
+    _UNSET,
+    TERMINAL_STATUSES,
+    WorkflowCancelledError,
+    WorkflowRun,
+    WorkflowStatus,
+    _StoreFailedError,
+    _SuspendWorkflowError,
+    _TurnLostError,
+    error_text,
+)
+
+if TYPE_CHECKING:
+    from karu.workflow.manager import WorkflowManager
+
+__all__ = ["run_turn"]
+
+_logger = logging.getLogger("karu.workflow")
+
+
+async def run_turn(manager: WorkflowManager, run: WorkflowRun) -> WorkflowRun | None:
+    """Execute one turn of ``run``, which the caller has claimed, and return its new state."""
+    async with _holding(manager, run):
+        workflow_cls = manager._registry.get(run.name)
+        if workflow_cls is None:
+            error = f"WorkflowError: Workflow {run.name!r} is not registered."
+            return await _finish(manager, run, "failed", error=error)
+        ctx = WorkflowContext(run, manager, await manager.store.list_events(run.id))
+        async with manager._tracer().start_span(
+            "workflow.run", {"karu.workflow.name": run.name, "karu.workflow.run_id": run.id}
+        ) as span:
+            return await _execute(manager, run, workflow_cls, ctx, span)
+
+
+async def _execute(
+    manager: WorkflowManager, run: WorkflowRun, workflow_cls: type[Any], ctx: Any, span: Any
+) -> WorkflowRun | None:
+    status: WorkflowStatus = "completed"
+    result: Any = _UNSET
+    error: str | None = None
+    try:
+        result = await workflow_cls().run(ctx, dict(run.payload))
+        encode_json_str(result)
+    except asyncio.CancelledError:
+        raise
+    except BaseException as exc:
+        # Without ctx.ended, only an ordinary exception is the workflow's own failure.
+        if ctx.ended is None and not isinstance(exc, Exception):
+            raise
+        status = "cancelled" if isinstance(exc, WorkflowCancelledError) else "failed"
+        result, error = _UNSET, error_text(exc)
+        if ctx.ended is None and status == "failed":
+            span.record_exception(exc)
+
+    # Decides also when the workflow caught the exception and went on.
+    if isinstance(ctx.ended, _TurnLostError):
+        return await manager.store.get_run(run.id)
+    if isinstance(ctx.ended, _StoreFailedError):
+        raise ctx.ended.error
+    if isinstance(ctx.ended, _SuspendWorkflowError):
+        span.set_attribute("karu.workflow.status", "waiting")
+        return await _wait(manager, run, ctx.ended)
+    span.set_attribute("karu.workflow.status", status)
+    return await _finish(manager, run, status, result=result, error=error)
+
+
+async def _wait(
+    manager: WorkflowManager, run: WorkflowRun, reason: _SuspendWorkflowError
+) -> WorkflowRun | None:
+    """Save what the run waits for, and make sure that something wakes it up."""
+    # Queue a long timer before saving the wait: a worker that dies in between then leaves a run
+    # that is taken over, not one that sleeps forever.
+    early = reason.wake_at is not None and reason.wake_at - manager._now() >= QUEUE_TIMER_FIRST
+    if early:
+        if (await manager.status(run.id)).status != "running":  # cancelled
+            return await manager.store.get_run(run.id)
+        await _enqueue(manager, run, reason)
+    updated = await manager.store.transition_status(
+        run.id,
+        "waiting",
+        expected_statuses=("running",),
+        lease_token=run.lease_token,
+        wake_at=reason.wake_at,
+        waiting_signal=reason.waiting_signal,
+        now=manager._now(),
+    )
+    if updated is None:
+        return await manager.store.get_run(run.id)
+    if await _has_arrived(manager, run, reason):
+        await manager._enqueue(run.id, workflow_name=run.name, queue=run.queue)
+    elif reason.wake_at is not None and not early:
+        await _enqueue(manager, run, reason)
+    return updated
+
+
+async def _enqueue(
+    manager: WorkflowManager, run: WorkflowRun, reason: _SuspendWorkflowError
+) -> None:
+    await manager._enqueue(run.id, workflow_name=run.name, queue=run.queue, wake_at=reason.wake_at)
+
+
+async def _has_arrived(
+    manager: WorkflowManager, run: WorkflowRun, reason: _SuspendWorkflowError
+) -> bool:
+    """Whether the signal or child came while the wait was being saved, too early to wake it."""
+    if reason.waiting_signal is not None:
+        return await manager.store.has_pending_signal(run.id, reason.waiting_signal)
+    if reason.waiting_child_id is not None:
+        child = await manager.store.get_run(reason.waiting_child_id)
+        return child is not None and child.status in TERMINAL_STATUSES
+    return False
+
+
+async def _finish(
+    manager: WorkflowManager,
+    run: WorkflowRun,
+    status: WorkflowStatus,
+    *,
+    result: Any = _UNSET,
+    error: str | None = None,
+) -> WorkflowRun | None:
+    now = manager._now()
+    updated = await manager.store.transition_status(
+        run.id,
+        status,
+        expected_statuses=("running",),
+        lease_token=run.lease_token,
+        result=result,
+        error=error,
+        wake_at=None,
+        waiting_signal=None,
+        completed_at=now,
+        now=now,
+    )
+    if updated is None:
+        return await manager.store.get_run(run.id)
+    await manager._after_end(updated)
+    return updated
+
+
+@contextlib.asynccontextmanager
+async def _holding(manager: WorkflowManager, run: WorkflowRun) -> AsyncGenerator[None]:
+    """Keep ``run`` leased for the block, and hand it back if the block fails.
+
+    That happens on worker shutdown, a job timeout, and a store or queue that is down.
+    """
+    renewal = asyncio.create_task(_renew_until_cancelled(manager, run))
+    try:
+        yield
+    except BaseException:
+        # If this fails too, the lease expires on its own.
+        with contextlib.suppress(Exception):
+            await manager.store.transition_status(
+                run.id,
+                "pending",
+                expected_statuses=("running",),
+                lease_token=run.lease_token,
+                now=manager._now(),
+            )
+        raise
+    finally:
+        renewal.cancel()
+        await asyncio.gather(renewal, return_exceptions=True)
+
+
+async def _renew_until_cancelled(manager: WorkflowManager, run: WorkflowRun) -> None:
+    """Renew the lease until it is lost; a store that can't be reached doesn't end the turn."""
+    while True:
+        await asyncio.sleep(manager._lease_seconds / 3)
+        try:
+            if not await manager._renew_lease(run):
+                return
+        except Exception:
+            _logger.exception("Could not renew the lease of workflow run %s.", run.id)

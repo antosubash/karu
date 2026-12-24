@@ -76,7 +76,8 @@ _REPR_FIELD_RE = re.compile(
     r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))""",
     re.DOTALL,
 )
-_QUERY_FIELD_RE = re.compile(r"([?&])([^?&=#\s'\"]{1,64})=([^&#\s'\"]+)")
+_QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]{1,64})=")
+_QUERY_VALUE_RE = re.compile(r"[^&#\s'\"]+")
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -199,17 +200,23 @@ class _Scrubber:
 
     def _scrub_text(self, text: str) -> str:
         """Redact credentials in URLs, ``Authorization`` values and query strings."""
-
-        def redact(match: re.Match[str]) -> str:
-            start, name, _ = match.groups()
-            secret = _names_secret(name, self._extra_keys)
-            return f"{start}{name}={REDACTED}" if secret else match.group()
-
         cleaned = _POSTGRES_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
         cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
         cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
         cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
-        return _QUERY_FIELD_RE.sub(redact, cleaned)
+        return self._scrub_query(cleaned)
+
+    def _scrub_query(self, text: str) -> str:
+        # Only secret values are skipped over: another one can be a URL with its own query.
+        parts: list[str] = []
+        done = 0
+        for field in _QUERY_NAME_RE.finditer(text):
+            if field.start() < done or not _names_secret(field.group(1), self._extra_keys):
+                continue
+            if value := _QUERY_VALUE_RE.match(text, field.end()):
+                parts += text[done : field.end()], REDACTED
+                done = value.end()
+        return "".join((*parts, text[done:]))
 
     def _scrub_repr(self, text: str) -> str:
         """Redact ``password='...'`` and ``'password': '...'``, as fields and items are shown."""

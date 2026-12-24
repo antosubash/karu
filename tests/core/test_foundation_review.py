@@ -556,6 +556,10 @@ def test_query_secrets_follow_the_same_names_as_keys() -> None:
     shown = scrub_value(f"GET {url}")
     assert not any(secret in shown for secret in ("a1", "b1", "c1"))
     assert shown.endswith("&page=2")
+    nested = scrub_value("https://h/login?next=/reset?token=a?1&to=https://k/?api_key=b1")
+    assert nested == (
+        f"https://h/login?next=/reset?token={log.REDACTED}&to=https://k/?api_key={log.REDACTED}"
+    )
 
 
 def test_a_database_url_is_shown_without_its_password() -> None:
@@ -572,14 +576,26 @@ def test_a_new_app_key_replaces_every_old_one(tmp_path: Path, lines: str) -> Non
     assert dotenv_values(env_path) == {"APP_KEY": "new", "X": "1"}
 
 
-@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999"])
+@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999", "1" * 400 + ".0"])
 async def test_numbers_that_json_cannot_hold_are_a_bad_request(number: str) -> None:
-    async def store(request: Request) -> Any:
+    class Order(pydantic.BaseModel):
+        price: float
+
+    async def read(request: Request) -> Any:
         return json_response(await request.json())
 
-    app = App(Options(routes=Routes(bare=lambda r: r.post("/n", store))))
-    async with TestClient(app) as client:
-        res = await client.post(
-            "/n", content=f'{{"x": [{number}]}}', headers={"content-type": "application/json"}
-        )
-    assert res.status_code == 400
+    async def check(request: Request) -> Any:
+        return json_response(await request.validate(Order))
+
+    def routes(r: Any) -> None:
+        r.post("/read", read)
+        r.post("/check", check)
+
+    async with TestClient(App(Options(routes=Routes(bare=routes)))) as client:
+        for path in ("/read", "/check"):
+            res = await client.post(
+                path,
+                content=f'{{"price": {number}}}',
+                headers={"content-type": "application/json", "accept": "application/json"},
+            )
+            assert res.status_code == 400

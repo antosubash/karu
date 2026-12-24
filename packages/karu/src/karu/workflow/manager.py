@@ -151,10 +151,8 @@ class WorkflowManager:
         if not queue_mgr.registry.is_registered(RunWorkflowJob.__karu_job_name__):
             queue_mgr.register_job(RunWorkflowJob)
         target_queue = self._queue_for(workflow_name, queue)
-        if delay is not None and delay > 0.0:
-            default_drv = queue_mgr.use()
-            if getattr(default_drv, "supports_retry", True) is False:
-                return
+        if delay is not None and delay > 0.0 and queue_mgr.runs_inline():
+            return
         await queue_mgr.dispatch(
             RunWorkflowJob(run_id, None if wake_at is None else wake_at.isoformat()),
             queue=target_queue,

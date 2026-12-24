@@ -29,8 +29,9 @@ from karu.db.engine import create_async_db_engine
 from karu.db.tx_context import _db_tx_map
 from karu.event import Dispatcher, ListenerRegistration
 from karu.event.commands import EventListCommand
+from karu.queue import QueueManager
 from karu.task import Tick, TickRunner
-from karu.testing import EventFake
+from karu.testing import EventFake, QueueFake
 
 # ---------------------------------------------------------------------------
 # karu.lottery
@@ -427,6 +428,28 @@ async def test_event_fake_assertions_except_and_cleanup() -> None:
         fake_except.assert_dispatched_times(_UserRegistered, 1)
 
     assert real_calls == ["d2:other-app", "user:a@example.com"]
+
+
+async def test_event_and_queue_fakes_can_be_entered_twice() -> None:
+    dispatcher = Dispatcher()
+    ran: list[Any] = []
+    dispatcher.listen(_UserRegistered, ran.append)
+    event = _UserRegistered(email="a@example.com")
+    events = EventFake(dispatcher, except_=[_UserRegistered])
+    async with events:
+        with events:
+            await dispatcher.dispatch(event)
+        await dispatcher.dispatch(event)
+    assert ran == [event, event]
+    assert dispatcher.interceptor is None
+
+    manager = QueueManager()
+    jobs = QueueFake(manager)
+    async with jobs:
+        with jobs:
+            pass
+        assert manager.interceptor is not None
+    assert manager.interceptor is None
 
 
 async def test_listen_queued_with_after_commit() -> None:

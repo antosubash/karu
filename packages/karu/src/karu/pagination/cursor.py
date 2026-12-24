@@ -98,12 +98,12 @@ class Cursor:
 
 @dataclass(frozen=True, slots=True)
 class ScrollMetadata:
-    """Cursor metadata formatted for infinite-scroll UI clients."""
+    """Where a page sits among its pages, for infinite-scroll UI clients."""
 
     page_name: str
-    previous_page: str | None
-    next_page: str | None
-    current_page: str | None
+    previous_page: str | int | None
+    next_page: str | int | None
+    current_page: str | int | None
 
 
 @dataclass(slots=True)

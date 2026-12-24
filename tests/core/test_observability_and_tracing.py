@@ -614,7 +614,7 @@ async def test_queue_bulk_preserves_atomicity_with_tracing_and_sync_failure_metr
 
         assert app.metrics is not None
         rendered = app.metrics.render()
-        assert 'karu_queue_jobs_total{queue="default",status="dispatched"} 5' in rendered
+        assert 'karu_queue_jobs_total{queue="default",status="dispatched"} 6' in rendered
         assert 'karu_queue_jobs_total{queue="default",status="failed"} 3' in rendered
 
 
@@ -848,3 +848,5 @@ async def test_observability_boundary_helpers_and_pending_count_collector() -> N
         assert app.metrics is not None
         rendered = await app.metrics.render_async()
         assert 'karu_queue_depth{queue="default"} 7\n' in rendered
+        app.queue.default_queue = "main"
+        assert 'karu_queue_depth{queue="main"} 0\n' in await app.metrics.render_async()

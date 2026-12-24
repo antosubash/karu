@@ -10,14 +10,12 @@ goes wrong in between, a superseded job may run once too often, but no job is lo
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, replace
 from typing import Any
 
-from karu._internal.json import encode_json_str
 from karu.cache.stores_extra import DiscardStore
 from karu.queue._job_options import job_options_of
-from karu.queue.contracts import JobEnvelope, QueueError, now_ts
+from karu.queue.contracts import JobEnvelope, QueueError, job_cache_key, now_ts
 
 __all__ = ["claim_debounced", "debounce_key_for", "plan_debounce", "record_debounce"]
 
@@ -34,8 +32,8 @@ def debounce_key_for(job_obj: Any, job_name: str) -> str:
     """Return the cache key of the job's debounce group."""
     custom = getattr(job_obj, "debounce_id", None)
     group = custom() if callable(custom) else custom
-    raw = encode_json_str([job_name] if group is None else [job_name, str(group)])
-    return f"karu:q:debounce:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+    parts = [job_name] if group is None else [job_name, str(group)]
+    return job_cache_key("debounce", *parts)
 
 
 @dataclass(frozen=True, slots=True)

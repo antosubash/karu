@@ -117,8 +117,6 @@ async def test_shared_immutable_mime_map_between_static_view_and_vite(tmp_path: 
     assert storage_routes.SANDBOX_CSP is SANDBOX_CSP
     assert web_static.STATIC_MIME_TYPES is STATIC_MIME_TYPES
     assert web_static.UNSANDBOXED_STATIC_EXTS is UNSANDBOXED_STATIC_EXTS
-    assert view_assets.STATIC_MIME_TYPES is STATIC_MIME_TYPES
-    assert view_assets.UNSANDBOXED_STATIC_EXTS is UNSANDBOXED_STATIC_EXTS
     assert not hasattr(vite_assets, "_MIME_TYPES")
     assert not hasattr(vite_assets, "_UNSANDBOXED_EXTS")
     with pytest.raises(TypeError):
@@ -317,14 +315,11 @@ async def test_starter_notes_empty_title_message(tmp_path: Path, bad_title: str 
     async with TestClient(opts) as client:
         assert (await client.command().run("migrate")).exit_code == 0
         version = client.app.inertia.version()
-        page = await client.get(
-            "/notes", headers={"X-Inertia": "true", "X-Inertia-Version": version}
-        )
-        csrf = page.assert_inertia("Notes").page["props"]["csrf_token"]
+        (await client.get("/notes")).assert_inertia("Notes")
         post = await client.post(
             "/notes",
             headers={
-                "X-CSRF-TOKEN": csrf,
+                "X-XSRF-TOKEN": client.cookies["XSRF-TOKEN"],
                 "X-Inertia": "true",
                 "X-Inertia-Version": version,
                 "Referer": "http://localhost/notes",

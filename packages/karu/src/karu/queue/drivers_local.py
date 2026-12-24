@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import traceback
 import uuid
 from collections import deque
 from collections.abc import Sequence
@@ -10,15 +9,37 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from karu._internal.protocols import Clock
-from karu.queue.contracts import JobEnvelope, now_ts
+from karu.queue.contracts import JobEnvelope, failed_record, make_receipt, now_ts
 
 __all__ = ["DiscardDriver", "MemoryDriver", "SyncDriver"]
 
 
-class SyncDriver:
+class DiscardDriver:
+    """No-op queue driver that drops all pushed jobs silently."""
+
+    async def push(self, envelope: JobEnvelope) -> str:
+        return envelope.id
+
+    async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
+        return None
+
+    async def ack(self, receipt_id: str) -> bool:
+        return True
+
+    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> bool:
+        return True
+
+    async def size(self, queue: str = "default") -> int:
+        return 0
+
+    async def clear(self, queue: str = "default") -> int:
+        return 0
+
+
+class SyncDriver(DiscardDriver):
     """Execute pushed jobs inline inside an isolated UnitScope (honoring manager hooks)."""
 
-    supports_retry: bool = False
+    runs_inline: bool = True
 
     def __init__(self, manager: Any) -> None:
         self._manager = manager
@@ -32,52 +53,15 @@ class SyncDriver:
             updated,
             driver=self,
             receipt_id=updated.id,
-            connection="sync",
+            connection=self._manager.connection_of(self),
             rethrow=True,
         )
         return updated.id
 
-    async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
-        return None
-
-    async def ack(self, receipt_id: str) -> None:
-        return None
-
-    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
-        return None
-
-    async def size(self, queue: str = "default") -> int:
-        return 0
-
-    async def clear(self, queue: str = "default") -> int:
-        return 0
-
-
-class DiscardDriver:
-    """No-op queue driver that drops all pushed jobs silently."""
-
-    async def push(self, envelope: JobEnvelope) -> str:
-        return envelope.id
-
-    async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
-        return None
-
-    async def ack(self, receipt_id: str) -> None:
-        return None
-
-    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
-        return None
-
-    async def size(self, queue: str = "default") -> int:
-        return 0
-
-    async def clear(self, queue: str = "default") -> int:
-        return 0
-
 
 @dataclass(slots=True)
 class _MemItem:
-    receipt_id: str
+    job_id: str
     envelope: JobEnvelope
     reserved_at: float | None = None
 
@@ -92,32 +76,39 @@ class MemoryDriver:
         self._reserved: dict[str, _MemItem] = {}
         self._failed: dict[str, dict[str, Any]] = {}
 
+    @property
+    def retry_after(self) -> float:
+        """Seconds until a reservation that isn't renewed lapses."""
+        return self._retry_after
+
     async def push(self, envelope: JobEnvelope) -> str:
-        receipt_id = envelope.id or uuid.uuid4().hex
-        item = _MemItem(receipt_id=receipt_id, envelope=envelope)
+        job_id = envelope.id or uuid.uuid4().hex
+        item = _MemItem(job_id=job_id, envelope=envelope)
         self._queues.setdefault(envelope.queue, deque()).append(item)
-        return receipt_id
+        return job_id
 
     async def bulk(self, envelopes: Sequence[JobEnvelope]) -> list[str]:
         return [await self.push(env) for env in envelopes]
 
-    def _reclaim_expired(self, queue_set: set[str], now: float) -> None:
-        stale = now - self._retry_after
-        to_reclaim = [
+    def _lapsed(self, queues: Sequence[str]) -> list[str]:
+        stale = now_ts(self._clock) - self._retry_after
+        return [
             rid
             for rid, item in self._reserved.items()
-            if item.envelope.queue in queue_set
+            if item.envelope.queue in queues
             and item.reserved_at is not None
             and item.reserved_at <= stale
         ]
-        for rid in to_reclaim:
+
+    def _reclaim_expired(self, queues: Sequence[str]) -> None:
+        for rid in self._lapsed(queues):
             item = self._reserved.pop(rid)
             item.reserved_at = None
             self._queues.setdefault(item.envelope.queue, deque()).appendleft(item)
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
         now = now_ts(self._clock)
-        self._reclaim_expired(set(queues), now)
+        self._reclaim_expired(queues)
         for qname in queues:
             q = self._queues.get(qname)
             if not q:
@@ -128,20 +119,31 @@ class MemoryDriver:
                     updated = replace(item.envelope, attempts=item.envelope.attempts + 1)
                     item.envelope = updated
                     item.reserved_at = now
-                    self._reserved[item.receipt_id] = item
-                    return item.receipt_id, updated
+                    receipt_id = make_receipt(item.job_id, updated.attempts)
+                    self._reserved[receipt_id] = item
+                    return receipt_id, updated
         return None
 
-    async def ack(self, receipt_id: str) -> None:
-        self._reserved.pop(receipt_id, None)
+    async def renew(self, receipt_id: str) -> bool:
+        item = self._reserved.get(receipt_id)
+        if item is None:
+            return False
+        item.reserved_at = now_ts(self._clock)
+        return True
 
-    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
-        self._reserved.pop(receipt_id, None)
+    async def ack(self, receipt_id: str) -> bool:
+        return self._reserved.pop(receipt_id, None) is not None
+
+    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> bool:
+        item = self._reserved.pop(receipt_id, None)
+        if item is None:
+            return False
         now = now_ts(self._clock)
         updated = replace(envelope, available_at=now + max(0.0, float(delay)))
         self._queues.setdefault(updated.queue, deque()).append(
-            _MemItem(receipt_id=receipt_id, envelope=updated)
+            _MemItem(job_id=item.job_id, envelope=updated)
         )
+        return True
 
     async def size(self, queue: str = "default") -> int:
         return len(self._queues.get(queue, ()))
@@ -152,9 +154,8 @@ class MemoryDriver:
     async def clear(self, queue: str = "default") -> int:
         q = self._queues.pop(queue, None)
         removed = len(q) if q is not None else 0
-        reserved_keys = [rid for rid, it in self._reserved.items() if it.envelope.queue == queue]
-        for rid in reserved_keys:
-            self._reserved.pop(rid, None)
+        for rid in self._lapsed([queue]):
+            del self._reserved[rid]
             removed += 1
         return removed
 
@@ -166,18 +167,11 @@ class MemoryDriver:
         *,
         connection: str = "memory",
     ) -> str:
-        self._reserved.pop(receipt_id, None)
-        fail_uuid = uuid.uuid4().hex
-        formatted = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-        self._failed[fail_uuid] = {
-            "uuid": fail_uuid,
-            "connection": connection,
-            "queue": envelope.queue,
-            "payload": envelope.to_json(),
-            "exception": formatted,
-            "failed_at": now_ts(self._clock),
-        }
-        return fail_uuid
+        if self._reserved.pop(receipt_id, None) is None:
+            return ""
+        record = failed_record(envelope, exc, connection=connection, failed_at=now_ts(self._clock))
+        self._failed[record["uuid"]] = record
+        return str(record["uuid"])
 
     async def failed_jobs(self) -> list[dict[str, Any]]:
         return list(self._failed.values())

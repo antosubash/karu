@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from app.handlers.notes import NoteForm
 from app.models import Note
 from karu import model
-from karu.i18n import gettext as _
+from karu.validation import validate_request
 from karu.web import Request, Response, created, json_response
 
 
@@ -35,12 +36,5 @@ async def show(request: Request) -> Response:
 
 async def store(request: Request) -> Response:
     """Create a new note row via JSON API and return it."""
-    payload = await request.json()
-    if not isinstance(payload, dict):
-        return json_response({"error": _("JSON object body is required")}, status=422)
-    raw_title = payload.get("title")
-    title = raw_title.strip() if isinstance(raw_title, str) else ""
-    if not title:
-        return json_response({"error": _("title is required")}, status=422)
-    note = await model.create(Note, {"title": title, "body": payload.get("body")})
-    return created(note)
+    form = await validate_request(request, NoteForm)
+    return created(await model.create(Note, form.model_dump()))

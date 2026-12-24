@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from karu._internal.checks import positive_seconds
 from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.queue.contracts import (
     JobEnvelope,
     JobReleasedError,
     NextJobMiddleware,
     QueueError,
-    validate_unique_for,
 )
 
 __all__ = ["RateLimited", "WithoutOverlapping"]
@@ -41,7 +41,7 @@ class WithoutOverlapping:
         cache: Any = None,
     ) -> None:
         self._key_fn = key_fn
-        self._expires_after = validate_unique_for(expires_after)
+        self._expires_after = positive_seconds("expires_after", expires_after)
         self._release_delay = max(0.0, float(release_delay))
         self._dont_release = bool(dont_release)
         self._cache = cache
@@ -79,7 +79,7 @@ class RateLimited:
             raise ValueError("max_attempts must be >= 1.")
         self._key_fn = key_fn
         self._max_attempts = int(max_attempts)
-        self._decay_seconds = validate_unique_for(decay_seconds)
+        self._decay_seconds = positive_seconds("decay_seconds", decay_seconds)
         self._release_delay = (
             self._decay_seconds if release_delay is None else max(0.0, float(release_delay))
         )

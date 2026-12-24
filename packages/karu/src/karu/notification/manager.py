@@ -45,7 +45,6 @@ class SendNotificationJob:
     """Allowlisted JSON-only queue job delivering a queued notification channel."""
 
     __karu_job_name__ = "karu.notification.send"
-    queue = "default"
     after_commit = True
 
     channel: str
@@ -55,7 +54,7 @@ class SendNotificationJob:
     backoff: float | tuple[float, ...] = field(
         default=(1.0, 5.0, 30.0), kw_only=True, repr=False, compare=False
     )
-    timeout: float = field(default=60.0, kw_only=True, repr=False, compare=False)
+    timeout: float | None = field(default=None, kw_only=True, repr=False, compare=False)
     notifiable: Any = field(default=None, kw_only=True, repr=False, compare=False)
     notification: Any = field(default=None, kw_only=True, repr=False, compare=False)
 

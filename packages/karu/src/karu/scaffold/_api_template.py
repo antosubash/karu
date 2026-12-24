@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karu.scaffold._common import MIGRATIONS_INIT, TESTS_CONFTEST
+from karu.scaffold._common import GITIGNORE, MAIN_PY, MIGRATIONS_INIT, TESTS_CONFTEST
 
 __all__ = ["API_TEMPLATE_FILES"]
 
@@ -32,16 +32,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "# MAIL_FROM_NAME={{app_name}}\n"
         "# Optional extras: karu[sqlite,redis,mail,schedule,testing]\n"
     ),
-    ".gitignore": (
-        ".env\n"
-        "__pycache__/\n"
-        "*.pyc\n"
-        ".pytest_cache/\n"
-        ".ruff_cache/\n"
-        ".venv/\n"
-        "storage/*.db*\n"
-        "storage/logs/\n"
-    ),
+    ".gitignore": GITIGNORE,
     "README.md": (
         "# {{app_name}}\n\n"
         "Headless JSON API built with Karu (pure Python, no Node/Vite).\n\n"
@@ -53,14 +44,7 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "uv run pytest\n"
         "```\n"
     ),
-    "main.py": (
-        '"""CLI entrypoint for the {{app_name}} headless Karu API."""\n\n'
-        "from __future__ import annotations\n\n"
-        "import karu\n\n"
-        "from app.bootstrap import create_options\n\n"
-        'if __name__ == "__main__":\n'
-        "    raise SystemExit(karu.run(create_options()))\n"
-    ),
+    "main.py": MAIN_PY,
     "app/database/migrations/__init__.py": MIGRATIONS_INIT,
     "app/__init__.py": '"""{{app_name}} headless JSON API package."""\n',
     "app/bootstrap.py": (

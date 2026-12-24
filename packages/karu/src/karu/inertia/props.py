@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from karu import dates
+from karu._internal.json import prepare_for_json
 
 __all__ = [
     "JS_MAX_SAFE_INT",
@@ -36,17 +37,13 @@ JS_MAX_SAFE_INT = 9_007_199_254_740_991
 
 
 @dataclass(frozen=True, slots=True)
-class LazyProp:
-    """Prop excluded on initial visit and evaluated on partial reloads requesting it."""
-
-    fn: Callable[[], Any]
-
-
-@dataclass(frozen=True, slots=True)
 class OptionalProp:
-    """Inertia v3 optional prop excluded on initial visit and evaluated on partial reload."""
+    """Prop left out of full visits and evaluated on partial reloads that want it."""
 
     fn: Callable[[], Any]
+
+
+LazyProp = OptionalProp  # the name older Inertia versions use
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +71,11 @@ class MergeProp:
 
 @dataclass(frozen=True, slots=True)
 class ScrollProp:
-    """Infinite-scroll prop carrying a CursorPaginator or plain value plus scroll metadata."""
+    """Infinite-scroll prop: a paginator, or a callable returning one."""
 
     value: Any
     wrapper: str = "data"
-    page_name: str = "cursor"
+    page_name: str | None = None
     current_cursor: str | None = None
 
 
@@ -92,18 +89,14 @@ class OnceProp:
     fresh: bool = False
 
 
-def lazy(fn: Callable[[], Any]) -> LazyProp:
-    """Wrap a callable as a lazy Inertia prop."""
-    if not callable(fn):
-        raise TypeError("inertia.lazy() expects a callable.")
-    return LazyProp(fn=fn)
-
-
 def optional(fn: Callable[[], Any]) -> OptionalProp:
     """Wrap a callable as an optional Inertia prop."""
     if not callable(fn):
         raise TypeError("inertia.optional() expects a callable.")
     return OptionalProp(fn=fn)
+
+
+lazy = optional  # the name older Inertia versions use
 
 
 def always(value: Any) -> AlwaysProp:
@@ -132,10 +125,15 @@ def scroll(
     value: Any,
     *,
     wrapper: str = "data",
-    page_name: str = "cursor",
+    page_name: str | None = None,
     current_cursor: str | None = None,
 ) -> ScrollProp:
-    """Wrap a CursorPaginator (or callable/dict) as an Inertia v3 infinite-scroll prop."""
+    """Wrap a paginator (or a callable returning one) as an infinite-scroll prop.
+
+    ``page_name`` is the query parameter the client asks for the next page with. It defaults to
+    ``cursor`` for a ``CursorPaginator`` and to ``page`` for the offset paginators.
+    ``current_cursor`` applies to a ``CursorPaginator`` only.
+    """
     return ScrollProp(
         value=value,
         wrapper=wrapper,
@@ -184,17 +182,14 @@ def resolve_expires_ms(
 
 
 def preserve_big_integers(obj: Any) -> Any:
-    """Recursively stringify exact ints (not bools) exceeding JS MAX_SAFE_INTEGER."""
-    if isinstance(obj, bool):
-        return obj
-    if isinstance(obj, int) and type(obj) is int:
-        if abs(obj) > JS_MAX_SAFE_INT:
-            return str(obj)
-        return obj
-    if isinstance(obj, dict):
-        return {k: preserve_big_integers(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [preserve_big_integers(item) for item in obj]
-    if isinstance(obj, tuple):
-        return [preserve_big_integers(item) for item in obj]
-    return obj
+    """Return ``obj`` as plain JSON data with ints beyond JS_MAX_SAFE_INT as strings.
+
+    Models, dataclasses and paginators are converted too, so their ints are covered.
+    """
+    return prepare_for_json(obj, convert=_stringify_big_int)
+
+
+def _stringify_big_int(value: Any) -> Any:
+    if type(value) is int and abs(value) > JS_MAX_SAFE_INT:  # not bool
+        return str(value)
+    return value

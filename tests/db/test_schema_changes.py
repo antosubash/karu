@@ -801,3 +801,18 @@ async def test_keywords_in_comments_do_not_stop_a_rebuild(sqlite_db: DB) -> None
     )
     await Schema(sqlite_db).alter("t", lambda t: t.drop_column("x"))
     assert not await Schema(sqlite_db).has_column("t", "x")
+
+
+async def test_column_types_read_before_the_commit_are_not_kept(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("t", lambda t: t.id())
+    await sqlite_db.table("t").insert({"id": 1})
+
+    async def read() -> None:
+        await sqlite_db.table("t").get()
+
+    at = datetime(2026, 1, 1)
+    async with s.transaction():
+        await s.alter("t", lambda t: t.datetime("at").default(at))
+        await asyncio.create_task(read(), context=contextvars.Context())
+    assert await sqlite_db.table("t").value("at") == at

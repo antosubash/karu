@@ -144,8 +144,11 @@ class DB:
                 if driver.in_transaction:  # the commit failed, and the pragma needs none
                     await driver.rollback()
                 await driver.execute("PRAGMA foreign_keys = ON")
-            except Exception as exc:  # closed, as after a cancelled statement
+            except BaseException as exc:
                 await conn.invalidate(exc)
+                if not isinstance(exc, Exception):
+                    raise
+                # Otherwise the connection was closed, as after a cancelled statement.
             finally:
                 await conn.close()
 

@@ -67,7 +67,14 @@ class Schema:
                 verify_pg_index_row(idx_name, table, idx.unique, row)
 
     async def _run_ddl(self, fn: Callable[[Any], Any], sql_hint: str) -> None:
-        """Run ``fn(sync_conn)`` as a write and forget the column types it may have changed."""
+        """Run ``fn(sync_conn)`` as a write and forget the column types it may have changed.
+
+        Until a transaction commits, other connections can still read the old ones, so forget
+        them once more then.
+        """
+        tx = self.db.active_tx()
+        if tx is not None:
+            tx.after_commit(self.db.forget_column_types)
         try:
             await self.db._run_write(
                 lambda c: c.run_sync(fn), sql_hint=sql_hint, undo_on_error=True

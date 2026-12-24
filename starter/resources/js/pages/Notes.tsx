@@ -11,39 +11,19 @@ type NoteItem = {
 
 type NotesProps = {
   notes: NoteItem[];
-  csrf_token: string;
-  flash?: { status?: string };
 };
 
-function firstError(value: unknown): string | null {
-  if (typeof value === "string" && value.trim()) {
-    return value;
-  }
-  if (Array.isArray(value) && typeof value[0] === "string") {
-    return value[0];
-  }
-  return null;
-}
-
-export default function Notes({ notes, csrf_token, flash }: NotesProps) {
+export default function Notes({ notes }: NotesProps) {
   const { _, ngettext } = useI18n();
-  const page = usePage<NotesProps>();
+  const { flash } = usePage();
+  const flashStatus = typeof flash.status === "string" ? flash.status : null;
   const form = useForm({ title: "", body: "" });
-
-  const pageFlash = page.flash as Record<string, unknown> | undefined;
-  const flashStatus =
-    typeof pageFlash?.status === "string" ? pageFlash.status : flash?.status;
-
-  const pageErrors = page.props.errors as Record<string, unknown> | undefined;
-  const titleError =
-    firstError(form.errors.title) ?? firstError(pageErrors?.title);
-  const bodyError =
-    firstError(form.errors.body) ?? firstError(pageErrors?.body);
+  const titleError = form.errors.title?.[0];
+  const bodyError = form.errors.body?.[0];
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     form.post("/notes", {
-      headers: { "X-CSRF-TOKEN": csrf_token },
       preserveScroll: true,
       onSuccess: () => form.reset(),
     });
@@ -82,8 +62,6 @@ export default function Notes({ notes, csrf_token, flash }: NotesProps) {
         <section className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
           <h2 className="text-base font-semibold text-white">{_("Create a note")}</h2>
           <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-            <input type="hidden" name="_token" value={csrf_token} />
-
             <div>
               <label
                 htmlFor="note-title"

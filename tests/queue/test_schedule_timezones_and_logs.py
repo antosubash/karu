@@ -137,13 +137,13 @@ async def test_schedule_run_prints_skip_reason_and_list_shows_one_server() -> No
 # --- clinic#6: timezones -----------------------------------------------------------------
 
 
-def test_scheduled_task_timezone_controls_cron_matching() -> None:
+async def test_scheduled_task_timezone_controls_cron_matching() -> None:
     sched = Schedule()
     london = sched.call(_fine).daily_at("18:00").timezone("Europe/London")
     utc = sched.call(_fine).daily_at("18:00")
     summer_17_utc = datetime(2026, 7, 1, 17, 0, tzinfo=UTC)  # 18:00 BST
-    assert london.is_due(summer_17_utc)
-    assert not utc.is_due(summer_17_utc)
+    assert await london.is_due(summer_17_utc)
+    assert not await utc.is_due(summer_17_utc)
     assert london.next_due(summer_17_utc).isoformat() == "2026-07-02T18:00:00+01:00"
     with pytest.raises(ValueError, match="Unknown timezone"):
         sched.call(_fine).timezone("Mars/Olympus")
@@ -156,7 +156,7 @@ async def test_schedule_defaults_to_app_timezone() -> None:
     env = Env({"APP_TIMEZONE": "Asia/Kolkata"})
     async with TestClient(Options(env=env, schedule=sched)) as c:
         [task] = c.app.schedule.events()
-        assert task.is_due(datetime(2026, 1, 5, 2, 30, tzinfo=UTC))  # 08:00 IST
+        assert await task.is_due(datetime(2026, 1, 5, 2, 30, tzinfo=UTC))  # 08:00 IST
         listed = json.loads((await c.command().run("schedule:list", "--json")).output)
     assert listed[0]["timezone"] == "Asia/Kolkata"
     assert listed[0]["next_due"].endswith("+05:30")

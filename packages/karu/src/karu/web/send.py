@@ -131,6 +131,7 @@ async def send_file(
     status = resp.status
     left: int | None = None
     sent = False
+    body_ended = False
 
     async def _send(message: MutableMapping[str, Any]) -> None:
         nonlocal status, left, sent
@@ -154,7 +155,14 @@ async def send_file(
         await send(out)
 
     async def _receive() -> MutableMapping[str, Any]:
+        nonlocal body_ended
         message = await receive()
+        if message["type"] == "http.request" and not message.get("more_body", False):
+            if body_ended:
+                # Middleware that replays the body never reports a disconnect. FileResponse asks
+                # again without a pause, so wait here; it cancels this once the file is out.
+                await asyncio.Event().wait()
+            body_ended = True
         # Servers also report a disconnect once the whole response is out: that one is no abort.
         if disconnect_event is not None and message["type"] == "http.disconnect" and not sent:
             disconnect_event.set()

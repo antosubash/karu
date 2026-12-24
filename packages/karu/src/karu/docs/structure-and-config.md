@@ -179,7 +179,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `sms` | `SMS_DRIVER` (`"log"`), `SMS_FROM`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `VONAGE_API_KEY`, `VONAGE_API_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID` |
 | `slack` | `SLACK_DRIVER` (`"log"`), `SLACK_WEBHOOK_URL`, `SLACK_BOT_TOKEN`, `SLACK_DEFAULT_CHANNEL`, `SLACK_SIGNING_SECRET` |
 | `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE`, `MEILISEARCH_HOST`, `MEILISEARCH_KEY`, `TYPESENSE_HOST`, `TYPESENSE_KEY`, `TURBOPUFFER_API_KEY`, `TURBOPUFFER_REGION` (`"gcp-us-central1"`), `SEARCH_ALLOW_HTTP` (`False`) |
-| `workflow` | `WORKFLOW_STORE` (`"memory"`; supports `"memory"`, `"database"`), `WORKFLOW_QUEUE` |
+| `workflow` | `WORKFLOW_STORE` (`"database"`, needs `workflows_migration()`; `"memory"` in tests and for runs you can lose), `WORKFLOW_QUEUE` |
 | `metrics` | `METRICS_ENABLED` (`False`), `METRICS_PATH` (`"/metrics"`), `METRICS_AUTH_TOKEN` (`""`) |
 | `openapi` | `OPENAPI_ENABLED` (`False`), `OPENAPI_TITLE` (`""`), `OPENAPI_VERSION` (`"1.0.0"`), `OPENAPI_PATH` (`"/openapi.json"`), `OPENAPI_DOCS_PATH` (`"/docs"`), `OPENAPI_SCALAR_PATH` (`"/scalar"`) |
 

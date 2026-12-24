@@ -567,9 +567,11 @@ async def test_workflow_signal_race_during_suspension_wakes_immediately(
                 orig_consume = store.consume_signal
                 injected = False
 
-                async def _racing_consume(run_id: str, name: str) -> tuple[bool, Any]:
+                async def _racing_consume(
+                    run_id: str, name: str, **kwargs: Any
+                ) -> tuple[bool, Any]:
                     nonlocal injected
-                    found, val = await orig_consume(run_id, name)
+                    found, val = await orig_consume(run_id, name, **kwargs)
                     if not found and not injected:
                         injected = True
                         # Signal arrives after consume_signal returns False while run is "running"
@@ -716,7 +718,7 @@ async def test_workflow_validation_and_cli_error_boundaries(tmp_path: Path) -> N
                 ok_id = await karu.workflow.start(ValidationWf, {"mode": "ok"})
                 await _drain_worker(app)
                 assert (await karu.workflow.status(ok_id)).status == "completed"
-                with pytest.raises(WorkflowError, match="Only failed or cancelled"):
+                with pytest.raises(WorkflowError, match="is 'completed' and can't be retried"):
                     await karu.workflow.retry(ok_id)
 
                 # workflow:list invalid CLI flags

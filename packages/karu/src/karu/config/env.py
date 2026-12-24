@@ -36,6 +36,7 @@ _DEFAULT_TESTING_ENV: dict[str, str] = {
     "CACHE_DRIVER": "memory",
     "SESSION_DRIVER": "memory",
     "QUEUE_DRIVER": "sync",
+    "WORKFLOW_STORE": "memory",
     "LOG_CHANNEL": "discard",
     # Deterministic, non-secret key so EncryptCookies/cookie sessions work in tests.
     "APP_KEY": TESTING_DEFAULT_APP_KEY,

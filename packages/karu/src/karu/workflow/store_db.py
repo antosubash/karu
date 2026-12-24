@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from karu import date as karu_date
@@ -12,9 +13,11 @@ from karu._internal.protocols import Clock
 from karu._internal.strings import validate_sql_identifier
 from karu.workflow.types import (
     _UNSET,
+    DEFAULT_LEASE_SECONDS,
     TERMINAL_STATUSES,
     WorkflowError,
     WorkflowEvent,
+    WorkflowLeaseLostError,
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowStatus,
@@ -54,6 +57,8 @@ def _row_to_run(row: Mapping[str, Any]) -> WorkflowRun:
         updated_at=updated_at,
         completed_at=_parse_dt(row.get("completed_at")),
         queue=None if row.get("queue") is None else str(row["queue"]),
+        lease_token=None if row.get("lease_token") is None else str(row["lease_token"]),
+        leased_until=_parse_dt(row.get("leased_until")),
     )
 
 
@@ -66,6 +71,12 @@ def _row_to_event(row: Mapping[str, Any]) -> WorkflowEvent:
         payload_json=str(row["payload_json"]),
         created_at=_parse_dt(row["created_at"]) or karu_date.now(),
     )
+
+
+def _status_params(statuses: Sequence[WorkflowStatus]) -> tuple[str, dict[str, Any]]:
+    """Return the bind placeholders and parameters for a ``status IN (...)`` list."""
+    params: dict[str, Any] = {f"exp_st_{idx}": st for idx, st in enumerate(statuses)}
+    return ", ".join(f":{key}" for key in params), params
 
 
 async def create_workflow_tables(
@@ -98,6 +109,8 @@ async def create_workflow_tables(
             bp.timestamp_tz("created_at")
             bp.timestamp_tz("updated_at")
             bp.timestamp_tz("completed_at").nullable()
+            bp.string("lease_token", 32).nullable()
+            bp.timestamp_tz("leased_until").nullable()
             bp.index(("status", "updated_at"), name=f"{runs}_status_idx")
             bp.index(("parent_run_id",), name=f"{runs}_parent_idx")
 
@@ -264,16 +277,47 @@ class DatabaseWorkflowStore:
         run_id: str,
         *,
         expected_statuses: Sequence[WorkflowStatus] = ("pending", "waiting"),
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
     ) -> WorkflowRun | None:
-        return await self._apply_status_update(
-            run_id,
-            "running",
-            expected_statuses=expected_statuses,
-            wake_at=None,
-            waiting_signal=None,
-            now=now,
+        ts = self._now(now)
+        placeholders, params = _status_params(expected_statuses)
+        claimable = "(status = 'running' AND (leased_until IS NULL OR leased_until <= :now))"
+        if placeholders:
+            claimable = f"(status IN ({placeholders}) OR {claimable})"
+        sql = (
+            f"UPDATE {self._runs_table} SET status = 'running', wake_at = NULL, "  # noqa: S608
+            "waiting_signal = NULL, lease_token = :lease_token, leased_until = :leased_until, "
+            f"updated_at = :updated_at WHERE id = :id AND {claimable} RETURNING *"
         )
+        res = await self._resolve_db().exec(
+            sql,
+            {
+                **params,
+                "id": run_id,
+                "now": self._db_dt(ts),
+                "updated_at": self._db_dt(ts),
+                "lease_token": uuid.uuid4().hex,
+                "leased_until": self._db_dt(ts + timedelta(seconds=lease_seconds)),
+            },
+        )
+        return _row_to_run(res.rows[0]) if res.rows else None
+
+    async def renew_lease(
+        self,
+        run_id: str,
+        lease_token: str,
+        *,
+        lease_seconds: float = DEFAULT_LEASE_SECONDS,
+        now: datetime | None = None,
+    ) -> bool:
+        until = self._now(now) + timedelta(seconds=lease_seconds)
+        res = await self._resolve_db().exec(
+            f"UPDATE {self._runs_table} SET leased_until = :leased_until "  # noqa: S608
+            "WHERE id = :id AND lease_token = :lease_token RETURNING id",
+            {"id": run_id, "lease_token": lease_token, "leased_until": self._db_dt(until)},
+        )
+        return bool(res.rows)
 
     async def record_event(
         self,
@@ -282,29 +326,13 @@ class DatabaseWorkflowStore:
         key: str,
         payload: Any,
         *,
+        lease_token: str | None = None,
         now: datetime | None = None,
     ) -> WorkflowEvent:
-        existing_run = await self.get_run(run_id)
-        if existing_run is None:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-        ts = self._now(now)
         encoded = encode_json_str(payload)
-        sql = (
-            f"INSERT INTO {self._history_table} "  # noqa: S608
-            "(run_id, kind, event_key, payload_json, created_at) "
-            "VALUES (:run_id, :kind, :event_key, :payload_json, :created_at) "
-            "ON CONFLICT (run_id, kind, event_key) DO NOTHING"
-        )
-        await self._resolve_db().exec(
-            sql,
-            {
-                "run_id": run_id,
-                "kind": kind,
-                "event_key": key,
-                "payload_json": encoded,
-                "created_at": self._db_dt(ts),
-            },
-        )
+        async with self._resolve_db().transaction():
+            await self._lock_run(run_id, lease_token)
+            await self._insert_event(run_id, kind, key, encoded, self._now(now))
         row: dict[str, Any] | None = await (
             self._resolve_db()
             .table(self._history_table)
@@ -319,6 +347,35 @@ class DatabaseWorkflowStore:
                 f"Failed to read recorded event ({kind}, {key}) for {run_id!r}."
             )
         return _row_to_event(row)
+
+    async def _lock_run(self, run_id: str, lease_token: str | None) -> None:
+        """Lock the run's row for this transaction, so no other worker can claim it meanwhile."""
+        row = await self._resolve_db().exec(
+            f"UPDATE {self._runs_table} SET id = id WHERE id = :id "  # noqa: S608
+            "RETURNING lease_token",
+            {"id": run_id},
+        )
+        if not row.rows:
+            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
+        if lease_token is not None and row.rows[0]["lease_token"] != lease_token:
+            raise WorkflowLeaseLostError(f"Another worker took over workflow run {run_id!r}.")
+
+    async def _insert_event(
+        self, run_id: str, kind: str, key: str, encoded: str, ts: datetime
+    ) -> None:
+        await self._resolve_db().exec(
+            f"INSERT INTO {self._history_table} "  # noqa: S608
+            "(run_id, kind, event_key, payload_json, created_at) "
+            "VALUES (:run_id, :kind, :event_key, :payload_json, :created_at) "
+            "ON CONFLICT (run_id, kind, event_key) DO NOTHING",
+            {
+                "run_id": run_id,
+                "kind": kind,
+                "event_key": key,
+                "payload_json": encoded,
+                "created_at": self._db_dt(ts),
+            },
+        )
 
     async def list_events(self, run_id: str) -> list[WorkflowEvent]:
         rows: list[dict[str, Any]] = await (
@@ -357,7 +414,14 @@ class DatabaseWorkflowStore:
             )
         )
 
-    async def consume_signal(self, run_id: str, name: str) -> tuple[bool, Any]:
+    async def consume_signal(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> tuple[bool, Any]:
         ts = self._now()
         tbl = self._signals_table
         sql = (
@@ -367,14 +431,27 @@ class DatabaseWorkflowStore:
             f"AND consumed_at IS NULL ORDER BY id ASC LIMIT 1"
             f") AND consumed_at IS NULL RETURNING payload_json"
         )
-        res = await self._resolve_db().exec(
-            sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
-        )
-        if not res.rows:
-            return False, None
-        return True, decode_json(str(res.rows[0]["payload_json"]))
+        async with self._resolve_db().transaction():
+            await self._lock_run(run_id, lease_token)
+            res = await self._resolve_db().exec(
+                sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
+            )
+            if not res.rows:
+                return False, None
+            payload = decode_json(str(res.rows[0]["payload_json"]))
+            if event_key is not None:
+                encoded = encode_json_str({"timed_out": False, "payload": payload})
+                await self._insert_event(run_id, "signal", event_key, encoded, ts)
+        return True, payload
 
-    async def drain_signals(self, run_id: str, name: str) -> list[Any]:
+    async def drain_signals(
+        self,
+        run_id: str,
+        name: str,
+        *,
+        event_key: str | None = None,
+        lease_token: str | None = None,
+    ) -> list[Any]:
         ts = self._now()
         tbl = self._signals_table
         sql = (
@@ -382,13 +459,18 @@ class DatabaseWorkflowStore:
             f"WHERE run_id = :run_id AND name = :name AND consumed_at IS NULL "
             f"RETURNING id, payload_json"
         )
-        res = await self._resolve_db().exec(
-            sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
-        )
-        if not res.rows:
-            return []
-        ordered = sorted(res.rows, key=lambda r: int(r["id"]))
-        return [decode_json(str(row["payload_json"])) for row in ordered]
+        async with self._resolve_db().transaction():
+            await self._lock_run(run_id, lease_token)
+            res = await self._resolve_db().exec(
+                sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
+            )
+            ordered = sorted(res.rows, key=lambda r: int(r["id"]))
+            items = [decode_json(str(row["payload_json"])) for row in ordered]
+            if event_key is not None:
+                await self._insert_event(
+                    run_id, "signal_drain", event_key, encode_json_str(items), ts
+                )
+        return items
 
     async def has_pending_signal(self, run_id: str, name: str) -> bool:
         row: dict[str, Any] | None = await (
@@ -408,6 +490,7 @@ class DatabaseWorkflowStore:
         status: WorkflowStatus,
         *,
         expected_statuses: Sequence[WorkflowStatus] | None,
+        lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
@@ -437,17 +520,23 @@ class DatabaseWorkflowStore:
             sets.append("completed_at = :completed_at")
             params["completed_at"] = self._db_dt(ts)
 
+        if status != "running":
+            sets.append("leased_until = NULL")
+        if status in ("pending", "waiting"):
+            # A finished or cancelled run keeps its token, so a step still in flight can save its
+            # result; one that is up for grabs again does not.
+            sets.append("lease_token = NULL")
+
         where_sql = "id = :id"
         if expected_statuses is not None:
-            statuses = tuple(expected_statuses)
-            if not statuses:
+            placeholders, status_params = _status_params(expected_statuses)
+            if not placeholders:
                 return None
-            placeholders: list[str] = []
-            for idx, st in enumerate(statuses):
-                key = f"exp_st_{idx}"
-                placeholders.append(f":{key}")
-                params[key] = st
-            where_sql = f"id = :id AND status IN ({', '.join(placeholders)})"
+            params.update(status_params)
+            where_sql += f" AND status IN ({placeholders})"
+        if lease_token is not None:
+            where_sql += " AND lease_token = :lease_token"
+            params["lease_token"] = lease_token
 
         sql = f"UPDATE {self._runs_table} SET {', '.join(sets)} WHERE {where_sql} RETURNING *"  # noqa: S608
         res = await self._resolve_db().exec(sql, params)
@@ -461,6 +550,7 @@ class DatabaseWorkflowStore:
         status: WorkflowStatus,
         *,
         expected_statuses: Sequence[WorkflowStatus],
+        lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
         wake_at: datetime | None = _UNSET,
@@ -472,6 +562,7 @@ class DatabaseWorkflowStore:
             run_id,
             status,
             expected_statuses=expected_statuses,
+            lease_token=lease_token,
             result=result,
             error=error,
             wake_at=wake_at,

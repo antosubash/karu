@@ -7,13 +7,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from karu.testing.contracts._helpers import require_capability as check
-from karu.workflow.types import WorkflowError, WorkflowNotFoundError
+from karu.workflow.types import WorkflowError, WorkflowLeaseLostError, WorkflowNotFoundError
 
 __all__ = ["contract_workflow_store"]
 
 
 async def contract_workflow_store(store: Any) -> None:
-    """Exercise ``WorkflowStore``: runs, atomic claim, idempotent events, signals, statuses."""
+    """Exercise ``WorkflowStore``: runs, atomic claim, leases, events, signals, statuses."""
     base_time = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
     run_id = f"wf-{uuid.uuid4().hex[:12]}"
     child_id = f"wf-child-{uuid.uuid4().hex[:12]}"
@@ -53,6 +53,8 @@ async def contract_workflow_store(store: Any) -> None:
         run_id, expected_statuses=("pending", "waiting"), now=base_time
     )
     check(second_claim is None, "second concurrent claim_run() on running run must return None")
+
+    await _check_leases(store, base_time)
 
     # Idempotent record_event + lazy decode_payload()
     ev1 = await store.record_event(run_id, "step", "charge", {"tx": "tx_1"}, now=base_time)
@@ -195,3 +197,82 @@ async def contract_workflow_store(store: Any) -> None:
         pass
     else:
         raise AssertionError("update_status() on missing run must raise WorkflowNotFoundError")
+
+
+async def _check_leases(store: Any, base_time: datetime) -> None:
+    """A dead worker's run can be claimed again, and its old lease can no longer write to it."""
+    run_id = f"wf-lease-{uuid.uuid4().hex[:12]}"
+    await store.create_run(run_id=run_id, name="contract.lease", payload={}, now=base_time)
+    first = await store.claim_run(run_id, lease_seconds=60, now=base_time)
+    check(first is not None and bool(first.lease_token), "claim_run() must return a lease_token")
+    check(first.leased_until == base_time + timedelta(seconds=60), "leased_until mismatch")
+
+    renewed = await store.renew_lease(
+        run_id, first.lease_token, lease_seconds=60, now=base_time + timedelta(seconds=30)
+    )
+    check(renewed is True, "renew_lease() must succeed for the lease holding the run")
+    early = await store.claim_run(run_id, now=base_time + timedelta(seconds=89))
+    check(early is None, "claim_run() must respect a renewed lease")
+    second = await store.claim_run(run_id, now=base_time + timedelta(seconds=90))
+    check(second is not None, "claim_run() must claim a running run whose lease expired")
+    check(second.lease_token != first.lease_token, "each claim must get a fresh lease_token")
+
+    check(
+        await store.renew_lease(run_id, first.lease_token, now=base_time) is False,
+        "renew_lease() must return False for a lost lease",
+    )
+    stale = await store.transition_status(
+        run_id, "completed", expected_statuses=("running",), lease_token=first.lease_token
+    )
+    check(stale is None, "transition_status() must ignore a lost lease")
+    try:
+        await store.record_event(run_id, "step", "late", 1, lease_token=first.lease_token)
+    except WorkflowLeaseLostError:
+        pass
+    else:
+        raise AssertionError("record_event() must raise for a lost lease")
+
+    await store.record_signal(run_id, "go", {"n": 1}, now=base_time)
+    try:
+        await store.consume_signal(run_id, "go", event_key="go:1", lease_token=first.lease_token)
+    except WorkflowLeaseLostError:
+        pass
+    else:
+        raise AssertionError("consume_signal() must raise for a lost lease")
+    taken = await store.consume_signal(
+        run_id, "go", event_key="go:1", lease_token=second.lease_token
+    )
+    check(taken == (True, {"n": 1}), "consume_signal() must return the signal's payload")
+    events = await store.list_events(run_id)
+    check(
+        [(e.kind, e.key, e.decode_payload()) for e in events]
+        == [("signal", "go:1", {"timed_out": False, "payload": {"n": 1}})],
+        "consume_signal(event_key=...) must record the signal in the history",
+    )
+
+    await store.record_signal(run_id, "batch", 1, now=base_time)
+    await store.record_signal(run_id, "batch", 2, now=base_time)
+    try:
+        await store.drain_signals(run_id, "batch", event_key="b:1", lease_token=first.lease_token)
+    except WorkflowLeaseLostError:
+        pass
+    else:
+        raise AssertionError("drain_signals() must raise for a lost lease")
+    for event_key, expected in (("b:1", [1, 2]), ("b:2", [])):
+        batch = await store.drain_signals(
+            run_id, "batch", event_key=event_key, lease_token=second.lease_token
+        )
+        check(batch == expected, "a lost lease must not take signals from drain_signals()")
+    check(
+        [(e.kind, e.key, e.decode_payload()) for e in (await store.list_events(run_id))[1:]]
+        == [("signal_drain", "b:1", [1, 2]), ("signal_drain", "b:2", [])],
+        "drain_signals(event_key=...) must record the batch in the history",
+    )
+
+    waiting = await store.transition_status(
+        run_id, "waiting", expected_statuses=("running",), lease_token=second.lease_token
+    )
+    check(
+        waiting is not None and waiting.lease_token is None and waiting.leased_until is None,
+        "a suspended run must give up its lease",
+    )

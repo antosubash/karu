@@ -158,10 +158,10 @@ class WorkflowCancelCommand:
 
 
 class WorkflowRetryCommand:
-    """Retry a failed or cancelled durable workflow run."""
+    """Retry a failed, cancelled, or stranded durable workflow run."""
 
     name = "workflow:retry"
-    description = "Retry a failed or cancelled durable workflow run."
+    description = "Retry a failed, cancelled, or stranded durable workflow run."
     usage = "workflow:retry <run_id>"
 
     async def handle(self, c: ConsoleContext) -> int:

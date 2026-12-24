@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Filter-only search fields:** fields in `__search_filter_only__` can be filtered, sorted and faceted, but search text doesn't match them. Run `search:import` after adding it, for documents that are already stored.
 - **`karu.storage.store_upload()`:** stores an upload under a new random name, with an extension that follows its content.
 - **Public disk in a bucket:** `STORAGE_PUBLIC_DRIVER=s3` moves the `public` disk to `S3_BUCKET` under `S3_PUBLIC_PREFIX`, with `STORAGE_PUBLIC_URL` as the CDN address.
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
+- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 
 ### Changed
 
@@ -25,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A signed storage link works when the disk is mounted inside a route group with a prefix.
 - A missing S3 bucket raises `StorageError` naming the cause, instead of `FileNotFoundError` or a generic error.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
-
+- **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
 
 ## [0.2.1] - 2026-12-24
 

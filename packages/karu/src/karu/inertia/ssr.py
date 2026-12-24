@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Mapping
@@ -49,6 +50,7 @@ class SSRClient:
         self._url = url
         self._timeout = timeout
         self._transport = transport
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._http = self._new_client()
         self._logger = logger
 
@@ -60,6 +62,14 @@ class SSRClient:
             .keepalive(_KEEPALIVE_SECONDS)
             .with_transport(self._transport)
         )
+
+    def _client(self) -> Client:
+        """The client of the running event loop: open connections can't move to another one."""
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop = loop
+            self._http = self._new_client()
+        return self._http
 
     @property
     def url(self) -> str:
@@ -78,17 +88,13 @@ class SSRClient:
     async def render(self, page_dict: Mapping[str, Any]) -> SSRResponse | None:
         """Render page_dict via SSR; return None on any network, status, or payload error."""
         try:
-            resp = await self._http.post(
+            resp = await self._client().post(
                 self._url,
                 content=encode_json(page_dict),
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
             )
         except (HttpConnectionError, httpx.HTTPError, ValueError, TypeError) as exc:
             self._warn(f"SSR request failed for {self._url}: {exc}", error=str(exc))
-            return None
-        except RuntimeError as exc:  # the kept connections belong to an event loop that has ended
-            self._http = self._new_client()
-            self._warn(f"SSR connection was lost for {self._url}: {exc}", error=str(exc))
             return None
 
         if resp.status != 200:
@@ -120,4 +126,5 @@ class SSRClient:
 
     async def close(self) -> None:
         """Close the connections kept open between pages."""
-        await self._http.close()
+        if self._loop is asyncio.get_running_loop():
+            await self._http.close()

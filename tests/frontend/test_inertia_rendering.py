@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -343,17 +344,21 @@ async def test_error_hooks_can_redirect_or_answer_with_another_error(
         resp.assert_status(404).assert_inertia("Error").where("message", "Nothing here.")
 
 
-async def test_ssr_recovers_from_connections_of_an_event_loop_that_ended() -> None:
-    calls = 0
-
+def test_an_ssr_client_opens_new_connections_in_another_event_loop() -> None:
     def answer(_request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise RuntimeError("Event loop is closed")
         return httpx.Response(200, json={"head": [], "body": "<p>hi</p>"})
 
     ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(answer))
-    assert await ssr.render({"component": "Show"}) is None
-    assert await ssr.render({"component": "Show"}) is not None
-    await ssr.close()
+
+    async def visit() -> list[object]:
+        used = []
+        for _ in range(2):
+            assert await ssr.render({"component": "Show"}) is not None
+            used.append(ssr._http)
+        await ssr.close()
+        return used
+
+    first, second = asyncio.run(visit()), asyncio.run(visit())
+    assert first[0] is first[1]
+    assert second[0] is second[1]
+    assert first[0] is not second[0]

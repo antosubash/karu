@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from karu.head.head import Head
     from karu.web.request import Request
 
-__all__ = ["INERTIA_FLASH_KEY", "Page", "resolve_page_dict"]
+__all__ = ["INERTIA_FLASH_KEY", "Page", "relative_url", "resolve_page_dict"]
 
 INERTIA_FLASH_KEY = "_inertia_flash"
 
@@ -86,7 +86,8 @@ def _take_session_flash(request: Request) -> dict[str, Any]:
     return dict(flashed) if isinstance(flashed, Mapping) else {}
 
 
-def _format_request_url(request: Request) -> str:
+def relative_url(request: Request) -> str:
+    """Return the path and query of ``request``, as the client knows the page."""
     # Percent-encoded, as the browser sent it. Two leading slashes would name another host.
     path = "/" + request.raw_path.decode("latin-1").lstrip("/")
     return f"{path}?{request.query_string}" if request.query_string else path
@@ -294,7 +295,7 @@ async def resolve_page_dict(
     payload: dict[str, Any] = {
         "component": page.component,
         "props": props,
-        "url": page.url if page.url is not None else _format_request_url(request),
+        "url": page.url if page.url is not None else relative_url(request),
         "version": page.version if page.version is not None else default_version,
         **resolver.metadata(),
     }

@@ -19,6 +19,7 @@ from karu.inertia.ssr import SSRClient
 from karu.view.assets import VendorAssets
 from karu.view.engine import ViewEngine
 from karu.vite.vite import Vite
+from karu.web.redirect import encode_location
 from karu.web.response import Response, json_response, redirect
 from karu.web.response import html as html_response
 
@@ -46,7 +47,10 @@ class _RenderableMarkup(Markup):
 
 
 def validate_inertia_location(url: str) -> str:
-    """Validate an X-Inertia-Location target against control chars and dangerous schemes."""
+    """Validate an X-Inertia-Location target against control chars and dangerous schemes.
+
+    Returns it percent-encoded, ready for the header.
+    """
     if not isinstance(url, str) or not url:
         raise ValueError("Inertia location URL must be a non-empty string.")
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
@@ -65,10 +69,10 @@ def validate_inertia_location(url: str) -> str:
             raise ValueError(f"Invalid Inertia location authority: {url!r}.")
         if parsed.username is not None or parsed.password is not None:
             raise ValueError("Inertia location URL must not include userinfo.")
-        return stripped
+        return encode_location(stripped)
     if parsed.netloc or not stripped.startswith("/"):
         raise ValueError(f"Relative Inertia location must start with '/': {url!r}.")
-    return stripped
+    return encode_location(stripped)
 
 
 def _keyed_head_tags(head: Head) -> list[str]:

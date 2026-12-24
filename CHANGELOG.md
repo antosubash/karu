@@ -41,7 +41,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Inertia pages:**
   - Head tags set with `head=Head(...)` now change on each visit to another URL, not only on the first page load. **Breaking:** add `serverHead: true` to `createInertiaApp` in `resources/js/app.tsx`, or Inertia's client removes these tags when the page starts. Print them in the root view with `{{ inertia_head }}`. The prop name `head` is now reserved.
   - `InertiaMiddleware(render_errors=True)` reports server errors, and runs the app's own `Errors(render=...)` before it falls back to the `Error` page. Before, a `500` or `503` shown on that page was never reported.
-  - Page URLs stay percent-encoded, so paths with spaces or non-ASCII letters no longer cause wrong history entries or reload loops.
+  - Page URLs stay percent-encoded, so paths with spaces or non-ASCII letters no longer cause wrong history entries or reload loops. `inertia.location()` accepts them too.
   - A flash value set and shown in the same request no longer appears again on the next page.
   - `inertia.scroll()` also takes `Paginator` and `SimplePaginator`. A value without pages now raises `TypeError` instead of sending scroll data that never loads more.
   - Partial reloads with a dotted path in `only` or `except`, such as `only: ["auth.notes"]`, or with just `except`, load the right props.

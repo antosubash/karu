@@ -186,6 +186,19 @@ async def test_the_version_conflict_tells_the_client_the_new_version(tmp_path: P
     assert resp.headers["X-Inertia-Version"] == "v1"
 
 
+@pytest.mark.parametrize("path", ["/x/%E0%AE%95", "/x/a%3Fb?q=%E0%AE%95"])
+async def test_the_version_conflict_reloads_the_same_encoded_url(tmp_path: Path, path: str) -> None:
+    app = _app(tmp_path, lambda router: router.get("/x/{name}", lambda _request: Response()))
+    async with TestClient(app) as client:
+        resp = await client.get(path, headers={"X-Inertia": "true", "X-Inertia-Version": "old"})
+    assert resp.assert_status(409).headers["X-Inertia-Location"] == f"http://localhost{path}"
+
+
+def test_locations_are_percent_encoded() -> None:
+    assert inertia.location("/க").headers["location"] == "/%E0%AE%95"
+    assert inertia.validate_inertia_location("/a%20b?q=க") == "/a%20b?q=%E0%AE%95"
+
+
 async def test_server_errors_are_reported_and_shown_on_the_error_page(tmp_path: Path) -> None:
     reported: list[BaseException] = []
 

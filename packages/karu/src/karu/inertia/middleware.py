@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from karu._internal.errors import HttpError
 from karu._internal.scope import get_attr_without_masking
+from karu.inertia.page import relative_url
 from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
 from karu.web.errors import Errors, handle_error
@@ -75,7 +76,7 @@ class InertiaMiddleware:
         if sess is not None:
             sess.reflash()
         request.set_reason("inertia-version-mismatch")
-        resp = location_response(request.full_url, request)
+        resp = location_response(request.root + relative_url(request), request)
         # The version tells the client why, so a background reload can skip the full page load.
         return resp.with_header("X-Inertia-Version", version)
 

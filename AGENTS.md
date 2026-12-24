@@ -12,7 +12,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
   - **Zero global state:** Every unit of work runs in an isolated `ContextVar` `UnitScope` (`__slots__`) with separate `_tx_scope` and copy-on-write `_log_attrs`. **Never** call `structlog.configure()`, `structlog.contextvars.*`, `dotenv.load_dotenv()`, or `trace.set_tracer_provider()`.
   - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations(MigrationContext.configure(sync_conn))` inside `run_sync` *(never SQLAlchemy ORM sessions or global `alembic.op`)*.
   - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) beneath a thin Karu facade (`Sometimes[T]`, `SecretStr`, fail-closed `Encrypted[T]`, `html_safe_json_dumps()`).
-  - **AI:** Pydantic AI agents, unwrapped, behind the optional `karu[ai]` extra. Only `karu.ai` and its test helpers import `pydantic_ai`, and never when `karu` itself is imported.
+  - **AI:** Pydantic AI agents, unwrapped, behind the optional `karu[ai]` extra. Only `karu.ai` and its test helpers import `pydantic_ai`, and never when `karu` itself is imported (`TYPE_CHECKING` imports are fine).
   - **Views / HTTP / Crypto / Hash / Logs / Storage / CLI:** Sync Jinja2 (`enable_async=False`), `httpx`, `cryptography` (HKDF-SHA256 + AES-256-GCM AAD), bounded-pool `argon2-cffi`, per-`App` `structlog.wrap_logger()`, `obstore`, `click`, `rich`.
 
 ## Workspace Layout

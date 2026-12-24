@@ -31,6 +31,7 @@ from karu.web.input import (
     extract_bearer_token,
     format_full_url,
     format_request_root,
+    media_type,
     negotiate_media_type,
     parse_cookies,
     wants_json_accept,
@@ -203,7 +204,7 @@ class Request(RequestExtMixin):
     @property
     def content_type(self) -> str:
         """The body's media type in lower case, without parameters such as ``charset``."""
-        return self._headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        return media_type(self._headers)
 
     def path_value(self, name: str, default: str = "") -> str:
         return self._path_params.get(name, default)

@@ -243,7 +243,7 @@ async def validate_request[T](
             bag = header_bag
     precog = is_precognition_request(r)
     validate_only = parse_validate_only(r) if precog else None
-    content_type = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    content_type = r.content_type
 
     if query_only:
         from karu.web.form import multidict_to_dict

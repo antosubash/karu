@@ -35,7 +35,7 @@ function Conversation({
 
   useEffect(() => {
     if (outdated) {
-      router.reload({ only: ["messages"] });
+      router.reload({ only: ["chat_id", "messages"] });
     }
     // Only when the page is shown again, not after each message.
   }, []);

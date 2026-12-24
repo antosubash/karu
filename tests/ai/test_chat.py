@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic_ai import Agent
+from pydantic_ai import Agent, UsageLimits
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -296,6 +296,21 @@ async def test_request_limit_counts_one_message_not_the_conversation(client: Tes
             await client.post("/chat", json=_body(f"q{i}"), headers=ADA)
         fake.assert_prompted(times=52)
     assert len((await client.get("/chat/c1", headers=ADA)).json()) == 104
+
+
+async def test_usage_limits_apply_to_each_message(start: ClientFactory) -> None:
+    async def handler(r: web.Request) -> web.Response:
+        limits = UsageLimits(request_limit=1, output_tokens_limit=3)
+        return await ai.chat(r, agent, scope="ada", usage_limits=limits)
+
+    client = await start(handler=handler)
+    with client.fake_ai("two words"):
+        for i in range(4):
+            answer = await client.post("/chat", json=_body(f"q{i}"))
+            assert [e for e in _events(answer.text) if e["type"] == "error"] == []
+    with client.fake_ai("far more words than the limit allows"):
+        answer = await client.post("/chat", json=_body("long"))
+        assert [e for e in _events(answer.text) if e["type"] == "error"]
 
 
 async def test_leaving_keeps_answers_that_follow_an_interrupted_tool_call(

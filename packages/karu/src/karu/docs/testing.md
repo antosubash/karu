@@ -45,7 +45,7 @@ async def test_over_tcp() -> None:
 - Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Request modes: `acting_as(user)` and `without_csrf()` (see below).
-- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_workflows()`, `lottery(sequence)`.
+- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, `fake_workflows()`, `lottery(sequence)`.
 - WebSockets: `async with client.websocket(path, headers=None, cookies=None, timeout=5.0) as ws:` drives a WebSocket route in-process (sends the client's cookie jar, so session auth applies) with `send_text`/`send_json`/`send_bytes`, `receive`/`receive_text`/`receive_json`, and `close(code)`. A server close (or a rejected handshake on enter) raises `WebSocketClosed` with `.code`.
 
 `TestResponse` assertions:

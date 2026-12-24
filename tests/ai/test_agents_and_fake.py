@@ -166,6 +166,17 @@ async def test_run_is_traced_by_the_apps_tracer(make_app: AppFactory) -> None:
     assert span.attributes["karu.ai.output_tokens"] > 0
 
 
+async def test_a_continued_conversation_traces_each_run_on_its_own(make_app: AppFactory) -> None:
+    tracer = RecordingTracer()
+    app = make_app(ai_model=TestModel(call_tools=[]), tracer=tracer)
+    async with app.scope():
+        first = await support.run("hi")
+        second = await support.run("hi", conversation=first.conversation)
+    one, two = (s.attributes["karu.ai.output_tokens"] for s in tracer.spans if s.name == "ai.run")
+    assert one == first.usage.output_tokens
+    assert one + two == second.usage.output_tokens
+
+
 @pytest.mark.parametrize("trace_content", [False, True])
 async def test_opentelemetry_spans_hold_text_only_when_asked(
     make_app: AppFactory, trace_content: bool

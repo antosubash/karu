@@ -85,7 +85,7 @@ MIGRATIONS = (ai.conversations_migration(),)
 - **Leaving.** When the client disconnects or presses stop, the run stops and the partial answer is saved.
 - **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on.
 - **Two messages at once.** A message sent while another is being answered waits for its turn. With several server processes that can't be guaranteed: if another process changed the conversation in the meantime, the later answer is not saved, and the client is asked to reload.
-- **Limits.** One message may cause up to 50 model requests. Pass `usage_limits=` for other limits, which count the whole conversation.
+- **Limits.** One message may cause up to 50 model requests. Pass `usage_limits=` for other limits, for example `UsageLimits(total_tokens_limit=20_000)`. They apply to each message on its own, not to the whole conversation.
 
 Other keyword arguments, such as `deps`, `model`, `instructions`, and `timeout`, go to the agent's run.
 

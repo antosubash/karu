@@ -35,11 +35,6 @@ class AIManager:
         self._conversations: ConversationStore | None = None
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
-    @property
-    def override(self) -> Model | None:
-        """The model that serves every agent instead of its own; only the test fake sets it."""
-        return None
-
     def intercept(self, ctx: RunContext[Any], messages: Sequence[ModelMessage]) -> Model | None:
         """Called before each model request; the test fake records it and returns its model."""
         del ctx, messages
@@ -59,13 +54,11 @@ class AIManager:
     @property
     def configured(self) -> bool:
         """Whether the app has a default model, so a page can say so before anyone asks."""
-        return self.override is not None or bool(self._default_model())
+        return bool(self._default_model())
 
     @property
     def model(self) -> Model:
         """The app's default model, from ``Options.ai_model`` or ``AI_MODEL``."""
-        if self.override is not None:
-            return self.override
         default = self._default_model()
         if not default:
             raise AIError(
@@ -75,10 +68,12 @@ class AIManager:
             )
         return self.resolve_model(default)
 
+    def select_model(self, own: Model | None) -> Model:
+        """The model for an agent: the one it names itself, or else the app's default."""
+        return self.model if own is None else own
+
     def resolve_model(self, model: Model | str) -> Model:
         """Return ``model``, building and caching it when it is a ``provider:model`` name."""
-        if self.override is not None:
-            return self.override
         if not isinstance(model, str):
             return model
         if model not in self._models:

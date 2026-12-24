@@ -6,6 +6,8 @@ from collections.abc import Collection, Sequence
 from datetime import timedelta
 from typing import Literal
 
+from karu import date as karu_date
+
 __all__ = ["duration_flag", "flag_value", "has_flag", "parse_options", "positional_args"]
 
 
@@ -31,6 +33,7 @@ def duration_flag(
         return None
     try:
         duration = timedelta(**{unit: float(raw)})
+        karu_date.now() - duration  # overflows when it reaches back before the first date
     except (ValueError, OverflowError):
         duration = timedelta(-1)
     if duration < timedelta(0):

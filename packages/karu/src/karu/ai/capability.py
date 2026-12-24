@@ -30,11 +30,7 @@ for _setting in ("PYDANTIC_AI_NO_BANNER", "PYDANTIC_AI_NO_VERSION_CHECK"):
 
 
 def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
-    # An agent that names its own model keeps it; AI_MODEL is the default for the others.
-    manager = require_app("ai.Karu()").ai
-    if manager.override is None and ctx.model is not None:
-        return ctx.model
-    return manager.model
+    return require_app("ai.Karu()").ai.select_model(ctx.model)
 
 
 class Karu(AbstractCapability[Any]):
@@ -69,9 +65,11 @@ class Karu(AbstractCapability[Any]):
             return await self._run_tools_safely(app, ctx, handler)
         name = (ctx.agent.name if ctx.agent is not None else None) or "agent"
         async with active_tracer().start_span("ai.run", {"karu.ai.agent": name}) as span:
+            # A continued conversation starts from what it used before.
+            input_before, output_before = ctx.usage.input_tokens, ctx.usage.output_tokens
             result = await self._run_tools_safely(app, ctx, handler)
-            span.set_attribute("karu.ai.input_tokens", result.usage.input_tokens)
-            span.set_attribute("karu.ai.output_tokens", result.usage.output_tokens)
+            span.set_attribute("karu.ai.input_tokens", result.usage.input_tokens - input_before)
+            span.set_attribute("karu.ai.output_tokens", result.usage.output_tokens - output_before)
             return result
 
     async def _run_tools_safely(self, app: Any, ctx: RunContext[Any], handler: Any) -> Any:

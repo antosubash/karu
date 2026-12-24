@@ -78,8 +78,13 @@ class _FakeAIManager(AIManager):
         self._fake = fake
         self._model = model
 
-    @property
-    def override(self) -> Model:
+    def _default_model(self) -> Model:
+        return self._model
+
+    def select_model(self, own: Model | None) -> Model:
+        return self._model
+
+    def resolve_model(self, model: Model | str) -> Model:
         return self._model
 
     @property

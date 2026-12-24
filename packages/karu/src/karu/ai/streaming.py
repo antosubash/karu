@@ -7,6 +7,7 @@ import contextlib
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import replace
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import pydantic
@@ -36,6 +37,17 @@ REQUESTS_PER_MESSAGE = 50
 SAVE_TIMEOUT = 10.0
 _CONVERSATION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,191}")
 _SDK_VERSION = 6
+#: Every limit that adds up over a run, and the usage it is checked against.
+_LIMITED_USAGE = MappingProxyType(
+    {
+        "request_limit": "requests",
+        "tool_calls_limit": "tool_calls",
+        "input_tokens_limit": "input_tokens",
+        "output_tokens_limit": "output_tokens",
+        "total_tokens_limit": "total_tokens",
+        "cost_limit": "cost",
+    }
+)
 _FAILED = "Something went wrong while answering. Please try again."
 _OUTDATED = "This conversation is out of date. Reload it and try again."
 
@@ -98,8 +110,8 @@ async def chat(
     ``scope`` (the signed-in user by default); history sent by the client is not trusted. When the
     client leaves, the run stops and what it produced so far is saved. A run that fails is not.
 
-    ``usage_limits`` counts the whole conversation; by default each message may cause up to 50
-    model requests. ``run_options`` (``deps``, ``model``, ``instructions``, ``timeout``, ...) go to
+    ``usage_limits`` applies to each message on its own; the default is 50 model requests.
+    ``run_options`` (``deps``, ``model``, ``instructions``, ``timeout``, ...) go to
     the agent's run.
     """
     if request.content_type != "application/json":
@@ -148,7 +160,11 @@ async def chat(
             chunks = adapter.encode_stream(
                 adapter.run_stream(
                     cancellation_token=token,
-                    usage_limits=usage_limits or await _limit_message(store, conversation_id),
+                    usage_limits=await _limit_message(
+                        store,
+                        conversation_id,
+                        usage_limits or UsageLimits(request_limit=REQUESTS_PER_MESSAGE),
+                    ),
                     on_cancel=save_interrupted,
                     **run_options,
                 )
@@ -163,10 +179,19 @@ async def chat(
     )
 
 
-async def _limit_message(store: ConversationStore, conversation_id: str) -> UsageLimits:
+async def _limit_message(
+    store: ConversationStore, conversation_id: str, limits: UsageLimits
+) -> UsageLimits:
+    """Count ``limits`` from what the conversation used before; Pydantic AI counts all of it."""
     record = await store.read_record(conversation_id)
-    used = 0 if record is None else record.usage.requests
-    return UsageLimits(request_limit=used + REQUESTS_PER_MESSAGE)
+    if record is None:
+        return limits
+    raised = {
+        limit: value + (getattr(record.usage, used) or 0)
+        for limit, used in _LIMITED_USAGE.items()
+        if (value := getattr(limits, limit)) is not None
+    }
+    return replace(limits, **raised)
 
 
 async def _until_client_leaves(

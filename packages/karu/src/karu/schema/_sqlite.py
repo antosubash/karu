@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from collections import Counter
 from collections.abc import Generator, Sequence
 from typing import Any
 
@@ -77,14 +78,24 @@ def sqlite_has_referencing_fks(sync_conn: Any, table: str) -> bool:
     return False
 
 
-def sqlite_foreign_key_violations(sync_conn: Any) -> list[str]:
-    """Return a "child -> parent" line for each row whose parent is missing."""
-    found: list[str] = []
-    for table in sa.inspect(sync_conn).get_table_names():
+def sqlite_foreign_key_violations(conn: Any) -> Counter[tuple[str, tuple[Any, ...]]]:
+    """Count the references to each missing row, as (table, key).
+
+    These stay the same when a rebuild renumbers the rows and keys of the referencing table.
+    """
+    found: Counter[tuple[str, tuple[Any, ...]]] = Counter()
+    for table in sa.inspect(conn).get_table_names():
+        name = _quote(table)
         # A key to a column without a unique index raises an error, and fails every insert anyway.
         with contextlib.suppress(OperationalError):
-            rows = sync_conn.exec_driver_sql(f"PRAGMA foreign_key_check({_quote(table)})")
-            found += [f"{child} -> {parent}" for child, _, parent, _ in rows]
+            broken = conn.exec_driver_sql(f"PRAGMA foreign_key_check({name})").fetchall()
+            keys: dict[int, list[str]] = {}
+            for key in conn.exec_driver_sql(f"PRAGMA foreign_key_list({name})") if broken else ():
+                keys.setdefault(key[0], []).append(key[3])
+            for _, rowid, parent, key_id in broken:
+                stmt = sa.select(*map(sa.column, keys[key_id])).select_from(sa.table(table))
+                row = conn.execute(stmt.where(sa.literal_column("rowid") == rowid)).first()
+                found[parent, tuple(row or ())] += 1
     return found
 
 
@@ -178,6 +189,23 @@ def _rebuild(
         conn.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
     for sql in replay:
         conn.exec_driver_sql(sql)
+    if dropped:
+        _check_views(conn, table)
+
+
+def _check_views(conn: Any, table: str) -> None:
+    """Refuse to leave a view behind that uses a dropped column."""
+    views = conn.exec_driver_sql("SELECT name, sql FROM sqlite_master WHERE type = 'view'")
+    for name, sql in views.fetchall():
+        if table.lower() not in _words(sql):
+            continue
+        try:
+            conn.execute(sa.select(sa.literal_column("*")).select_from(sa.table(name)).limit(0))
+        except OperationalError as exc:
+            raise DialectCapabilityError(
+                f"View {name!r} no longer works after dropping columns from {table!r}; drop the "
+                "view first."
+            ) from exc
 
 
 def _changed(bp: Blueprint) -> set[str]:

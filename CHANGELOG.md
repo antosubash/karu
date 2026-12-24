@@ -42,6 +42,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - Reads and bulk inserts through `db.table(...)` do less work per query and per row.
   - `without_foreign_key_constraints()` runs its block in one transaction, as it already did on PostgreSQL. The database extras need `alembic>=1.18.2` and `sqlalchemy>=2.0.28`.
 - **Breaking: `db.use_write_pdo()` is now `db.use_writer()`**, and the column modifier `unsigned()`, which did nothing, is gone. So is the unused `lock=` argument of `Migrator()`; pass it to `run()` or `fresh()`.
+- **Breaking: guessed table names use real plurals:** `t.foreign_id("status_id").constrained()` references `statuses`, and `person_id` references `people`. Pass the table name if yours differs.
 - **Breaking: bulk writes refuse what they can't apply:** `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` when the query has `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. They used to ignore it and change every matching row.
 - **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.
 - **Typed `@job`:** A decorated class keeps its type, and a decorated function is typed as a factory for its job.

@@ -266,6 +266,8 @@ class Query(QueryWriteMixin):
 
     def _select_only(self, col: str) -> Query:
         """Select one column or alias; the other clauses keep the aliases they use."""
+        if self.unions:  # the parts must keep selecting the same columns
+            return self
         aliases = select_aliases(self)
         chosen = (
             RawExpr(f"{aliases[col].sql} AS {col}", aliases[col].params) if col in aliases else col

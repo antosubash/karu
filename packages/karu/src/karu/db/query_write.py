@@ -106,8 +106,17 @@ class QueryWriteMixin:
         bound: list[dict[str, Any]] | None = rows
         if any(isinstance(val, sa.ClauseElement) for row in rows for val in row.values()):
             stmt, bound = stmt.values(rows), None  # SQL expressions can't be parameters
+
+        async def _run(conn: Any) -> ExecResult:
+            if rows[0]:
+                return await exec_stmt(conn, stmt, bound)
+            # Without columns, a list of rows would set every known column to NULL.
+            results = [await exec_stmt(conn, stmt.values({})) for _ in rows]
+            returned = tuple(row for res in results for row in res.rows)
+            return ExecResult(sum(r.rowcount for r in results), results[-1].lastrowid, returned)
+
         return await self.db._run_write(
-            lambda c: exec_stmt(c, stmt, bound),
+            _run,
             sql_hint=f"{verb} INTO {self.table_name}",
             params_hint=f"{len(rows)} rows",
             idempotent=idempotent,

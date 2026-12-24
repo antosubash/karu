@@ -385,3 +385,31 @@ async def test_joined_tables_with_the_same_column_need_a_select(db: DB) -> None:
 async def test_returning_may_be_none(db: DB) -> None:
     numbers = await _numbers(db)
     assert (await numbers.insert({"id": 9, "a": 1, "b": 1}, returning=None)).rows == ()
+
+
+async def test_uuid_values_match_text_columns(db: DB) -> None:
+    users = db.table("qs_users")
+    await users.insert({"id": 50, "name": "u", "org": 1, "key": UUID(_UUID)})
+    assert await users.where("key", UUID(_UUID)).where("id", 50).count() == 1
+    assert await users.where_in("key", [UUID(_UUID)]).where("id", 50).count() == 1
+
+
+async def test_unions_of_several_columns_with_limited_arms(db: DB) -> None:
+    pairs = (await _numbers(db)).select("id", raw("a as n"))
+    last = pairs.order_by("id", "desc").limit(1)
+    assert await pairs.where("id", 1).union(last).order_by("id").pluck("id") == [1, 5]
+    mixed = pairs.where("id", 1).union_all(last).union(pairs.where("id", 2))
+    assert await mixed.count() == 3
+
+
+async def test_unused_raw_parameters_are_ignored(db: DB) -> None:
+    assert await db.scalar("SELECT 1", {"unused": Decimal(1)}) == 1
+
+
+async def test_rows_without_values_get_the_defaults(db: DB) -> None:
+    await Schema(db).create("defaults", lambda t: (t.id(), t.integer("n").default(3)))
+    table = db.table("defaults")
+    await table.where("n", 1).count()
+    assert (await table.insert_many([{}, {}], returning=["n"])).rows == ({"n": 3}, {"n": 3})
+    await table.insert({})
+    assert await table.pluck("n") == [3, 3, 3]

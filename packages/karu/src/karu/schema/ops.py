@@ -231,12 +231,14 @@ def alter_postgres_sync(sync_conn: Any, bp: Blueprint) -> None:
     ops = Operations(MigrationContext.configure(sync_conn))
     for name in bp.dropped_indexes:
         ops.drop_index(short_name(name), table_name=bp.table)
-    for name in (*dropped_fk_names(sync_conn, bp), *replaced_fk_names(sync_conn, bp)):
+    for name in dropped_fk_names(sync_conn, bp):
         ops.drop_constraint(name, bp.table, type_="foreignkey")
     for col_name in bp.dropped_columns:
         ops.drop_column(bp.table, col_name)
     for old_name, new_name in bp.renamed_columns:
         ops.alter_column(bp.table, old_name, new_column_name=new_name)
+    for name in replaced_fk_names(sync_conn, bp):
+        ops.drop_constraint(name, bp.table, type_="foreignkey")
     for col in bp.columns:
         if col.is_change and col.generated_expr is not None:
             raise DialectCapabilityError(

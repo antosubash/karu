@@ -410,7 +410,7 @@ async def test_a_migration_that_breaks_foreign_keys_is_undone(sqlite_db: DB) -> 
         await schema.db.table("teams").delete()
 
     migrator = Migrator(sqlite_db, [Migration("break", up)])
-    with pytest.raises(ForeignKeyViolationError, match="members -> teams"):
+    with pytest.raises(ForeignKeyViolationError, match="teams \\(1,\\)"):
         await migrator.run()
     assert await s.has_column("teams", "name")
     assert await sqlite_db.table("teams").count() == 1
@@ -501,3 +501,80 @@ async def test_foreign_keys_without_a_chosen_name_are_dropped_by_the_generated_o
     )
     await s.alter("members", lambda t: t.drop_foreign("fk_members_team_id"))
     assert await s.foreign_keys("members") == []
+
+
+async def test_a_new_self_reference_is_refused_in_a_plain_transaction(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("nodes", lambda t: t.id())
+    await sqlite_db.table("nodes").insert_many([{"id": 1}, {"id": 2}])
+
+    async def add_parent() -> None:
+        await s.alter(
+            "nodes",
+            lambda t: (
+                t.foreign_id("parent_id").default(1).constrained("nodes", on_delete="cascade")
+            ),
+        )
+
+    with pytest.raises(DialectCapabilityError):
+        async with sqlite_db.transaction():
+            await add_parent()
+    async with s.transaction():
+        await add_parent()
+    assert await sqlite_db.table("nodes").count() == 2
+
+
+async def test_a_new_orphan_is_found_when_an_old_one_is_removed(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await _parent_and_child(s)
+    async with s.without_foreign_key_constraints():
+        await sqlite_db.table("members").insert({"id": 3, "team_id": 9})
+    await sqlite_db.table("members").where("id", 2).delete()
+    with pytest.raises(ForeignKeyViolationError):
+        async with s.transaction():
+            await sqlite_db.table("members").where("id", 3).delete()
+            await sqlite_db.table("teams").delete()
+
+
+async def test_a_key_can_be_renamed_dropped_and_declared_in_one_change(db: DB) -> None:
+    s = Schema(db)
+    await _parent_and_child(s)
+    await s.alter(
+        "members",
+        lambda t: (
+            t.drop_foreign("fk_members_team_id"),
+            t.foreign_id("team_id").nullable().constrained(on_delete="set null").change(),
+        ),
+    )
+    await s.alter(
+        "members",
+        lambda t: (
+            t.rename_column("team_id", "group_id"),
+            t.foreign_id("group_id").nullable().constrained("teams", on_delete="cascade").change(),
+        ),
+    )
+    (key,) = await s.foreign_keys("members")
+    assert key["constrained_columns"] == ["group_id"]
+    assert key["options"]["ondelete"].lower() == "cascade"
+
+
+async def test_a_column_used_by_a_view_is_not_dropped(db: DB) -> None:
+    s = Schema(db)
+    await s.create("notes", lambda t: (t.id(), t.text("b").nullable(), t.text("c").nullable()))
+    await db.exec("CREATE VIEW note_list AS SELECT id, b FROM notes")
+    with pytest.raises(DBError):
+        await s.alter("notes", lambda t: t.drop_column("b"))
+    await s.alter("notes", lambda t: t.drop_column("c"))
+    assert await db.select("SELECT b FROM note_list") == []
+
+
+async def test_column_types_are_read_again_after_a_rollback(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("notes", lambda t: (t.id(), t.string("day")))
+    await sqlite_db.table("notes").insert({"id": 1, "day": "2026-01-01"})
+    with pytest.raises(LookupError):
+        async with s.transaction():
+            await s.alter("notes", lambda t: t.date("day").change())
+            await sqlite_db.table("notes").first()
+            raise LookupError
+    assert await sqlite_db.table("notes").value("day") == "2026-01-01"

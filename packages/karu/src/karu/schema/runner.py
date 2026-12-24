@@ -27,7 +27,6 @@ from karu.schema.ops import (
     concurrent_index_name,
     concurrent_index_sql,
     create_table_sync,
-    foreign_keys,
     has_sync_alter_ops,
     verify_pg_index_row,
 )
@@ -86,9 +85,10 @@ class Schema:
                 await self._run_ddl(alter, hint)
             return
         if tx is not None and sqlite_needs_rebuild(bp):
+            declared = [*bp.foreign_keys, *(col.fk_ref for col in bp.columns if col.fk_ref)]
             fk_on = bool((await tx.conn.exec_driver_sql("PRAGMA foreign_keys")).scalar())
             if fk_on and (
-                any(fk.ref_table == bp.table for fk in foreign_keys(bp))
+                any(fk.ref_table == bp.table for fk in declared)
                 or await tx.conn.run_sync(lambda sc: sqlite_has_referencing_fks(sc, bp.table))
             ):
                 raise DialectCapabilityError(
@@ -220,10 +220,9 @@ class Schema:
             before = await tx.conn.run_sync(sqlite_foreign_key_violations)
             yield
             after = await tx.conn.run_sync(sqlite_foreign_key_violations)
-            if len(after) > len(before):  # a rebuild can renumber rows, so only count them
-                raise ForeignKeyViolationError(
-                    f"Foreign key check failed: {', '.join(sorted(set(after)))}"
-                )
+            if after - before:
+                rows = ", ".join(f"{parent} {key}" for parent, key in after - before)
+                raise ForeignKeyViolationError(f"Rows refer to missing ones: {rows}")
 
     @contextlib.asynccontextmanager
     async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:

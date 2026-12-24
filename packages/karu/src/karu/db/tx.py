@@ -229,6 +229,7 @@ async def open_savepoint(
                 await savepoint.rollback()
         finally:
             existing.pop_rollback()
+            existing.db.forget_column_types()
             existing._owner_task = prev_owner
         await existing.notify_rollback()
         existing.db._raise_mapped(exc)
@@ -271,6 +272,7 @@ async def open_root_tx(
                     await sa_tx.rollback()
             finally:
                 tx.pop_rollback()
+                db.forget_column_types()
                 reset_db_tx(tokens)
             await tx.notify_rollback()
             db._raise_mapped(exc)

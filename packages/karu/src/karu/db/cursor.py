@@ -23,9 +23,10 @@ async def open_db_cursor(
     retry_safe: bool = False,
 ) -> AsyncGenerator[AsyncIterator[dict[str, Any]]]:
     """Open a streaming cursor bound to tx or a standalone connection."""
-    stmt, bound = (
-        coerce_sql(sql, params) if isinstance(sql, (str, RawExpr)) else (sql, dict(params or {}))
-    )
+    if isinstance(sql, (str, RawExpr)):
+        stmt, bound = coerce_sql(sql, params, db.dialect.name)
+    else:
+        stmt, bound = sql, dict(params or {})
     tx = db.active_tx()
     start, err = time.perf_counter(), None
     if tx is not None:

@@ -140,10 +140,16 @@ class DB:
         driver: Any = (await conn.get_raw_connection()).driver_connection
 
         async def release() -> None:
-            await driver.execute("PRAGMA foreign_keys = ON")
-            await conn.close()
+            try:
+                await driver.execute("PRAGMA foreign_keys = ON")
+            finally:
+                await conn.close()
 
-        await driver.execute("PRAGMA foreign_keys = OFF")
+        try:
+            await driver.execute("PRAGMA foreign_keys = OFF")
+        except BaseException:
+            await release()
+            raise
         async with self._root_transaction(conn, release) as tx:
             yield tx
 
@@ -255,7 +261,7 @@ class DB:
         force_writer: bool = False,
         retry_safe: bool = False,
     ) -> list[dict[str, Any]]:
-        stmt, bound = coerce_sql(sql, params)
+        stmt, bound = coerce_sql(sql, params, self.dialect.name)
         return await self._run_read(
             lambda c: fetch_all(c, stmt, bound),
             sql_hint=stmt,
@@ -298,7 +304,7 @@ class DB:
         force_writer: bool = False,
         retry_safe: bool = False,
     ) -> Any:
-        stmt, bound = coerce_sql(sql, params)
+        stmt, bound = coerce_sql(sql, params, self.dialect.name)
         return await self._run_read(
             lambda c: fetch_scalar(c, stmt, bound),
             sql_hint=stmt,
@@ -314,7 +320,7 @@ class DB:
         *,
         idempotent: bool = False,
     ) -> ExecResult:
-        stmt, bound = coerce_sql(sql, params)
+        stmt, bound = coerce_sql(sql, params, self.dialect.name)
         return await self._run_write(
             lambda c: exec_stmt(c, stmt, bound),
             sql_hint=stmt,

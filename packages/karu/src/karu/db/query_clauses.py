@@ -323,23 +323,36 @@ def _order_and_limit(stmt: Any, query: Any, ref: Callable[[str | RawExpr], Any])
     return stmt
 
 
-def _derived(stmt: Any) -> Any:
-    return sa.select(sa.literal_column("*")).select_from(stmt.subquery())
+def _derived(stmt: Any, columns: tuple[Any, ...]) -> Any:
+    """Select ``columns`` from a subquery. SQLAlchemy counts them when it combines a union."""
+    names = [_output_name(col) for col in columns]
+    listed = [sa.column(name) for name in names if name]
+    if not listed or len(listed) < len(names):
+        listed = [sa.literal_column("*")]
+    return sa.select(*listed).select_from(stmt.subquery())
 
 
-def _union_stmt(first: Any, unions: tuple[tuple[Any, bool], ...]) -> Any:
+def _output_name(col: str | RawExpr) -> str | None:
+    if isinstance(col, RawExpr):
+        match = _ALIASED.match(col.sql)
+        return match["alias"] if match else None
+    name = col.split(".")[-1]
+    return None if name == "*" else name
+
+
+def _union_stmt(first: Any, query: Any) -> Any:
     """Combine left to right. Arms that need parentheses become subqueries, as SQLite has none."""
 
     def combine(parts: list[Any], keep_all: bool) -> Any:
         return sa.union_all(*parts) if keep_all else sa.union(*parts)
 
-    parts, current = [first], unions[0][1]
-    for other, keep_all in unions:
+    parts, current = [first], query.unions[0][1]
+    for other, keep_all in query.unions:
         if keep_all is not current:
-            parts, current = [_derived(combine(parts, current))], keep_all
+            parts, current = [_derived(combine(parts, current), query.columns)], keep_all
         stmt = other.to_select()
         nested = other.unions or other.orders or other._limit is not None or other._offset
-        parts.append(_derived(stmt) if nested else stmt)
+        parts.append(_derived(stmt, other.columns) if nested else stmt)
     return combine(parts, current)
 
 
@@ -376,7 +389,7 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
         def output_ref(name: str | RawExpr) -> Any:
             return ref(name) if isinstance(name, RawExpr) else sa.column(name.split(".")[-1])
 
-        return _order_and_limit(_union_stmt(stmt, query.unions), query, output_ref)
+        return _order_and_limit(_union_stmt(stmt, query), query, output_ref)
 
     aliases = select_aliases(query)
     stmt = _order_and_limit(

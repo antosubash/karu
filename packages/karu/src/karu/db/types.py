@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from datetime import time as time_of_day
 from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
+from uuid import UUID
 
 from karu._internal.json import Sometimes, _UnsetType, decode_json, encode_json_str
 
@@ -202,7 +203,7 @@ def to_db_value(val: Any) -> Any:
 
 
 def to_sqlite_value(val: Any) -> Any:
-    """Return dates, times and Decimals as the text SQLite stores and compares them as.
+    """Return dates, times, Decimals and UUIDs as the text SQLite stores and compares them as.
 
     Datetimes with a time zone become UTC, so that the text sorts correctly.
     """
@@ -214,7 +215,7 @@ def to_sqlite_value(val: Any) -> Any:
         if not val.is_finite():
             raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
         return format(val, "f")
-    return val
+    return str(val) if isinstance(val, UUID) else val
 
 
 def coerce_dialect_value(val: Any, dialect_name: str) -> Any:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import math
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -71,6 +73,28 @@ def visible_fields(obj: Any) -> dict[str, Any]:
         hidden |= frozenset(getattr(obj, "_karu_relation_fields", ())) - loaded
     names = (field.name for field in dataclasses.fields(obj))
     return {n: getattr(obj, n) for n in names if n not in hidden and not n.startswith("_karu_")}
+
+
+#: The models whose hidden fields Pydantic left out, while a queue stores an event.
+_dropped: ContextVar[list[type[Any]] | None] = ContextVar("karu_dropped_fields", default=None)
+
+
+def drop_hidden(owner: type[Any], _value: object = None) -> bool:
+    """Note that a dump leaves out a hidden field of ``owner``. Pydantic asks before each one."""
+    if (dropped := _dropped.get()) is not None:
+        dropped.append(owner)
+    return True
+
+
+@contextlib.contextmanager
+def dropped_fields() -> Generator[list[type[Any]]]:
+    """Collect the models that lose hidden fields in the dumps of this block."""
+    dropped: list[type[Any]] = []
+    token = _dropped.set(dropped)
+    try:
+        yield dropped
+    finally:
+        _dropped.reset(token)
 
 
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:

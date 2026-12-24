@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Annotated, Any
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Generic, TypeVar
 
 import pytest
-from pydantic import BaseModel, field_serializer, model_serializer, model_validator
+from pydantic import BaseModel, RootModel, field_serializer, model_serializer, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import model
 from karu._internal.json import encode_json_str
 from karu._internal.payload import to_payload
+
+T = TypeVar("T")
 
 
 @model.dataclass
@@ -65,7 +67,7 @@ def test_hidden_fields_are_still_validated() -> None:
 
 
 @model.dataclass
-class Checked[T](model.Model):
+class Checked(model.Model, Generic[T]):  # noqa: UP046 - 3.12 can't resolve Checked[T]
     id: int = 0
     value: T | None = None
     token: Annotated[str, model.hidden()] = "checked-secret"
@@ -118,6 +120,13 @@ def test_queued_events_refuse_a_custom_dump_without_the_hidden_fields() -> None:
         def _id(self, member: Member) -> int:
             return member.id
 
+    class Summary(BaseModel):
+        member: Member
+
+        @field_serializer("member")
+        def _id(self, member: Member) -> dict[str, int]:
+            return {"id": member.id}
+
     class Whole(BaseModel):
         member: Member
 
@@ -130,9 +139,46 @@ def test_queued_events_refuse_a_custom_dump_without_the_hidden_fields() -> None:
 
         @model_serializer(mode="wrap")
         def _dump(self, dump: Any) -> Any:
-            return dump(self)
+            return {"data": dump(self)}
+
+    class Mapped(BaseModel):
+        anything: Any
+
+        @field_serializer("anything")
+        def _by_id(self, anything: Any) -> Any:
+            return {"found": anything}
 
     assert to_payload(ById(member=Member(id=5))) == {"member": 5}
-    for event in (Whole(member=Member()), Custom(members=[Member()])):
+    assert to_payload(Summary(member=Member(id=5))) == {"member": {"id": 5}}
+    for event in (
+        Whole(member=Member()),
+        Custom(members=[Member()]),
+        Mapped(anything=Wrapper(Member())),
+        Mapped(anything=RootModel[list[Member]]([Member()])),
+    ):
         with pytest.raises(TypeError, match="pass its id"):
             to_payload(event)
+
+
+@model.dataclass
+@pydantic_dataclass
+class Early:
+    id: int = 0
+    later: Annotated[Later | None, model.BelongsTo("Later")] = field(default=None, init=False)
+    token: Annotated[str, model.hidden()] = "early-secret"
+    digest: Annotated[str, model.hidden()] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.digest = "digest-secret"
+
+
+@pydantic_dataclass
+class Later:
+    id: int = 0
+
+
+def test_pydantic_dataclasses_that_name_a_later_class() -> None:
+    class Holder(BaseModel):
+        early: Early
+
+    assert "secret" not in Holder(early=Early()).model_dump_json()

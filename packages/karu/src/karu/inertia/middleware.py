@@ -101,9 +101,10 @@ class InertiaMiddleware:
                 except ClientDisconnectedError:
                     raise
                 except HttpError as raised:  # the hook answers with another error
-                    if raised is exc or raised.status_code not in _INERTIA_ERROR_STATUSES:
-                        raise
-                    return await cls._error_response(mgr, request, raised, use_hook=False)
+                    if raised is not exc:
+                        if raised.status_code not in _INERTIA_ERROR_STATUSES:
+                            raise
+                        return await cls._error_response(mgr, request, raised, use_hook=False)
                 except Exception as broken:  # a broken hook must not replace the Error page
                     await request.report(broken, phase="errors.render")
                 if isinstance(custom, Response):

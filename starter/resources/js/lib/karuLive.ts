@@ -56,6 +56,7 @@ export function karuLive({
   let socketId: string | null = null;
   let reconnectTimer: number | undefined;
   let failedAttempts = 0;
+  let hasConnected = false;
   let reportStatus: (connected: boolean) => void = () => {};
 
   const isListening = (channel: string): boolean =>
@@ -71,6 +72,7 @@ export function karuLive({
   // confirm every channel first means no event can fall between that reload and the subscription.
   const settle = (channel: string): void => {
     if (unconfirmed.delete(channel) && unconfirmed.size === 0) {
+      hasConnected = true;
       reportStatus(true);
     }
   };
@@ -174,6 +176,10 @@ export function karuLive({
       }
       forgetSocket();
       reportStatus(false);
+      if (!hasConnected) {
+        // Inertia only reloads after a connection it has seen working.
+        listeners.forEach((listener) => delayed.add(listener.channel));
+      }
       const delay = retryDelay(failedAttempts);
       failedAttempts += 1;
       reconnectTimer = window.setTimeout(() => {
@@ -201,7 +207,13 @@ export function karuLive({
       listeners.add(listener);
       if (socketId !== null) {
         if (isNewChannel) {
-          void subscribe(listener.channel);
+          // A page change adds the new page's channels before it drops the old ones. Waiting lets
+          // the old ones go first, so both don't count towards the server's limit.
+          queueMicrotask(() => {
+            if (socketId !== null && isListening(listener.channel)) {
+              void subscribe(listener.channel);
+            }
+          });
         }
       } else if (socket === null && reconnectTimer === undefined) {
         connect();

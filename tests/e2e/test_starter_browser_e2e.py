@@ -311,6 +311,31 @@ async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
     assert page_errors == []
 
 
+@pytest.mark.e2e
+async def test_live_props_reload_when_the_first_connection_fails(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    sockets: list[int] = []
+
+    async def refuse_first(ws: Any) -> None:
+        sockets.append(1)
+        if len(sockets) == 1:
+            async with app.scope():
+                await model.create(Note, {"title": "Added before connecting", "body": None})
+            await ws.close()
+        else:
+            ws.connect_to_server()
+
+    await page.route_web_socket("**/ws", refuse_first)
+    await page.goto(f"{base_url}/live-notes/notes")
+    await page.get_by_role("heading", name="Added before connecting").wait_for()
+    assert len(sockets) == 2
+    assert page_errors == []
+
+
 async def test_e2e_guards_fail_in_ci_and_preserve_unexpected_errors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

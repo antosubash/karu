@@ -9,10 +9,12 @@ import math
 import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NoReturn
 
 from karu import date as karu_date
+from karu._internal.json import encode_json_str
 from karu._internal.protocols import NoOpTracer
 from karu.workflow.inbox import Inbox
 from karu.workflow.tokens import sign_claim_token
@@ -65,10 +67,20 @@ def _parse_iso(raw: str) -> datetime:
     return karu_date.parse(raw)
 
 
-# The context and names of the innermost step attempt or parallel group running in this task.
-_name_scope: ContextVar[tuple[WorkflowContext, set[tuple[str, str]]] | None] = ContextVar(
-    "karu_workflow_name_scope", default=None
-)
+@dataclass(slots=True)
+class _NameScope:
+    """The names used by one step attempt or parallel group, and who that is (``owner``)."""
+
+    ctx: WorkflowContext
+    owner: tuple[str, ...]
+    outer: _NameScope | None
+    names: set[tuple[str, str]] = field(default_factory=set)
+
+    def is_within(self, owner: tuple[str, ...]) -> bool:
+        return self.owner == owner or (self.outer is not None and self.outer.is_within(owner))
+
+
+_name_scope: ContextVar[_NameScope | None] = ContextVar("karu_workflow_name_scope", default=None)
 
 
 class WorkflowContext:
@@ -87,6 +99,7 @@ class WorkflowContext:
         }
         self._counters: dict[str, int] = {}
         self._used: set[tuple[str, str]] = set()
+        self._freed: dict[tuple[str, str], tuple[str, ...]] = {}
         self._write_lock = asyncio.Lock()
 
     @property
@@ -101,33 +114,50 @@ class WorkflowContext:
     def workflow_name(self) -> str:
         return self._run.name
 
+    def _scope(self) -> _NameScope | None:
+        scope = _name_scope.get()
+        return scope if scope is not None and scope.ctx is self else None
+
     def _use_once(self, kind: str, key: str) -> None:
         """Reject a second operation under ``key``, which would silently replay the first one."""
-        if (kind, key) in self._used:
+        scope = self._scope()
+        freed_by = self._freed.get((kind, key))
+        taken = freed_by is not None and (scope is None or not scope.is_within(freed_by))
+        if taken or (kind, key) in self._used:
             raise WorkflowError(
                 f"Workflow {kind} {key!r} is used twice in {self._run.name!r}: give each {kind} "
                 "its own name (in a loop, include the index)."
             )
         self._used.add((kind, key))
-        scope = _name_scope.get()
-        if scope is not None and scope[0] is self:
-            scope[1].add((kind, key))
+        if scope is not None:
+            scope.names.add((kind, key))
 
     @contextlib.contextmanager
-    def _freeing_names_on_failure(self) -> Generator[None]:
-        """Let the block be tried again: when it raises, the names it used can be used again."""
-        names: set[tuple[str, str]] = set()
-        outer = _name_scope.get()
-        token = _name_scope.set((self, names))
+    def _freeing_names_on_failure(self, *owner: str) -> Generator[None]:
+        """When the block raises, let another try by the same ``owner`` use its names again."""
+        scope = _NameScope(self, owner, self._scope())
+        token = _name_scope.set(scope)
         try:
             yield
         except BaseException:
-            self._used -= names
+            self._used -= scope.names
+            self._freed.update(dict.fromkeys(scope.names, owner))
             raise
         finally:
             _name_scope.reset(token)
-        if outer is not None and outer[0] is self:
-            outer[1].update(names)
+        if scope.outer is not None:
+            scope.outer.names.update(scope.names)
+
+    def _remember(self, kind: str, key: str, payload: Any) -> None:
+        """Keep an event the store recorded with a signal read, for a retry within this turn."""
+        self._history[(kind, key)] = WorkflowEvent(
+            seq=0,
+            run_id=self._run.id,
+            kind=kind,
+            key=key,
+            payload_json=encode_json_str(payload),
+            created_at=self._now_dt(),
+        )
 
     def _next_key(self, prefix: str, explicit: str | None) -> str:
         if explicit is not None:
@@ -188,7 +218,7 @@ class WorkflowContext:
         )
         backoff_schedule = _parse_backoff(backoff)
 
-        with self._freeing_names_on_failure():
+        with self._freeing_names_on_failure("step", step_name):
             self._use_once("step", step_name)
             result: T = await self._run_step(
                 step_name, fn, tries=tries, backoff=backoff_schedule, timeout=timeout_seconds
@@ -227,7 +257,7 @@ class WorkflowContext:
                 for attempt in range(1, tries + 1):
                     attempts = attempt
                     try:
-                        with self._freeing_names_on_failure():
+                        with self._freeing_names_on_failure("step", step_name):
                             raw = fn()
                             if inspect.isawaitable(raw):
                                 value = (
@@ -316,7 +346,8 @@ class WorkflowContext:
             event = await self._record("step", branch_key, value)
             return event.decode_payload()
 
-        with self._freeing_names_on_failure():
+        group = (key.removeprefix(group_key) for key, _ in resolved)
+        with self._freeing_names_on_failure("parallel", *group):
             for branch_key, _ in resolved:
                 self._use_once("step", branch_key)
             tasks = [asyncio.create_task(_run_branch(k, fn)) for k, fn in resolved]
@@ -350,6 +381,7 @@ class WorkflowContext:
                 )
         except WorkflowLeaseLostError as exc:
             raise _TurnLostError(str(exc)) from exc
+        self._remember("signal_drain", drain_key, items)
         return items
 
     async def claim_token(
@@ -430,6 +462,7 @@ class WorkflowContext:
         except WorkflowLeaseLostError as exc:
             raise _TurnLostError(str(exc)) from exc
         if found:
+            self._remember("signal", event_key, {"timed_out": False, "payload": payload})
             return payload
 
         if deadline is not None and self._now_dt() >= deadline:

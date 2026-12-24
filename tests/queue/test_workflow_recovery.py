@@ -441,29 +441,89 @@ async def test_retried_attempts_replay_the_steps_they_already_finished() -> None
         name = "retry.nested"
 
         async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
-            async def branch() -> Any:
-                return await ctx.step("inner", lambda: calls.append("inner") or "token")
+            async def save(name: str) -> Any:
+                return await ctx.step(name, lambda: calls.append(name) or name)
 
             async def flaky() -> Any:
-                token = await branch()
+                token = await save("token")
                 calls.append("outer")
                 if calls.count("outer") < 3:
                     raise ConnectionError("try again")
                 return token
 
-            def broken() -> Any:
-                raise ConnectionError("branch")
+            def sometimes() -> str:
+                calls.append("sometimes")
+                if calls.count("sometimes") < 2:
+                    raise ConnectionError("branch")
+                return "ok"
 
-            with contextlib.suppress(ConnectionError):
-                await ctx.parallel(branch, broken)
-            return await ctx.step("outer", flaky, tries=3)
+            async def group() -> list[Any]:
+                return await ctx.parallel(lambda: save("branch"), sometimes)
+
+            try:
+                results = await group()
+            except ConnectionError:
+                results = await group()
+            return [*results, await ctx.step("outer", flaky, tries=3)]
 
     manager = WorkflowManager(workflows=(Nested,))
     run_id = await manager.start(Nested)
     await manager.run_once(run_id)
     run = await manager.status(run_id)
-    assert (run.status, run.result) == ("completed", "token"), run.error
-    assert calls == ["inner", "outer", "outer", "outer"]
+    assert (run.status, run.result) == ("completed", ["branch", "ok", "token"]), run.error
+    assert [calls.count(name) for name in ("branch", "token", "outer")] == [1, 1, 3]
+
+
+@pytest.mark.parametrize("kind", ["drain", "receive"])
+async def test_retried_attempt_replays_the_signals_it_already_read(kind: str) -> None:
+    attempts: list[Any] = []
+
+    class Read(Workflow):
+        name = "retry.read"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            async def read() -> Any:
+                inbox = ctx.inbox("go")
+                got = await (inbox.drain(key="k") if kind == "drain" else inbox.receive(key="k"))
+                attempts.append(got)
+                if len(attempts) == 1:
+                    raise ConnectionError("try again")
+                return got
+
+            return await ctx.step("read", read, tries=2)
+
+    manager = WorkflowManager(workflows=(Read,))
+    run_id = await manager.start(Read)
+    await manager.signal(run_id, "go", 1)
+    await manager.signal(run_id, "go", 2)
+    await manager.run_once(run_id)
+    run = await manager.status(run_id)
+    assert run.status == "completed", run.error
+    assert attempts == ([[1, 2], [1, 2]] if kind == "drain" else [1, 1])
+
+
+async def test_another_step_cannot_pick_up_a_failed_steps_inner_result() -> None:
+    class Fallback(Workflow):
+        name = "retry.fallback"
+
+        async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            async def primary() -> Any:
+                await ctx.step("fetch", lambda: "primary")
+                raise ConnectionError("down")
+
+            async def fallback() -> Any:
+                return await ctx.step("fetch", lambda: "fallback")
+
+            with contextlib.suppress(ConnectionError):
+                await ctx.step("primary", primary)
+            return await ctx.step("fallback", fallback)
+
+    manager = WorkflowManager(workflows=(Fallback,))
+    run_id = await manager.start(Fallback)
+    await manager.run_once(run_id)
+    run = await manager.status(run_id)
+    assert run.status == "failed"
+    assert "'fetch' is used twice" in (run.error or "")
 
 
 async def test_worker_that_lost_its_run_stops_retrying_the_step() -> None:

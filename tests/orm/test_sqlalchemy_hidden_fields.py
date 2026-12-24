@@ -205,6 +205,38 @@ def test_many_to_many_models_and_hidden_composites() -> None:
     }
 
 
+def test_a_model_that_an_override_writes_keeps_its_relations() -> None:
+    class Own(orm.Model, DeclarativeBase):
+        pass
+
+    class User(Own):
+        __tablename__ = "users"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        comments: Mapped[list[Comment]] = relationship(init=False, back_populates="author")
+
+    class Post(Own):
+        __tablename__ = "posts"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        author_id: Mapped[int | None] = mapped_column(sa.ForeignKey("users.id"), init=False)
+        author: Mapped[User] = relationship()
+
+    class Comment(Own):
+        __tablename__ = "comments"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        author_id: Mapped[int | None] = mapped_column(sa.ForeignKey("users.id"), init=False)
+        post_id: Mapped[int | None] = mapped_column(sa.ForeignKey("posts.id"), init=False)
+        author: Mapped[User] = relationship(back_populates="comments")
+        post: Mapped[Post] = relationship()
+
+        def __karu_json__(self) -> dict[str, Any]:
+            return {"post": self.post.__karu_json__()}
+
+    writer = User(id=1)
+    Comment(id=1, author=writer, post=Post(id=5, author=User(id=2)))
+    shown = decode_json(encode_json_str(writer))["comments"][0]["post"]
+    assert shown["author"]["id"] == 2
+
+
 def test_a_column_that_is_added_later_can_be_hidden() -> None:
     class Own(orm.Model, DeclarativeBase):
         pass

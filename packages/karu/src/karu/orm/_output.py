@@ -41,8 +41,8 @@ _SERIALIZATION = core_schema.wrap_serializer_function_ser_schema(
 
 #: The models whose JSON is being written, from the outermost one to the innermost one.
 _inside: ContextVar[tuple[Any, ...]] = ContextVar("karu_json_inside", default=())
-#: The name of the relation that leads back from the innermost model to the one around it.
-_back: ContextVar[str | None] = ContextVar("karu_json_back", default=None)
+#: The innermost model, and its relation that leads back to the model around it.
+_back: ContextVar[tuple[Any, str | None]] = ContextVar("karu_json_back", default=(None, None))
 
 
 class Output:
@@ -65,10 +65,10 @@ class Output:
         state = sa.inspect(self)
         hidden = hidden_names(state.mapper)
         values = _columns(state)
-        inside, back = (*_inside.get(), self), _back.get()
+        inside, (written, back) = (*_inside.get(), self), _back.get()
         for relation in state.mapper.relationships:
             name = relation.key
-            if name in state.dict and name not in hidden and name != back:
+            if name in state.dict and name not in hidden and (written, back) != (self, name):
                 value = _written(state.dict[name], inside, relation)
                 if value is not _LEFT_OUT:
                     values[name] = value
@@ -147,23 +147,28 @@ def _columns(state: Any) -> dict[str, Any]:
 
 def _written(value: Any, inside: tuple[Any, ...], relation: RelationshipProperty[Any]) -> Any:
     """Return the JSON of a relation's value, or ``_LEFT_OUT``."""
-    outer, back = _inside.set(inside), _back.set(relation.back_populates)
+    token = _inside.set(inside)
     try:
-        return _related(value)
+        return _related(value, relation.back_populates)
     finally:
-        _back.reset(back)
-        _inside.reset(outer)
+        _inside.reset(token)
 
 
-def _related(value: Any) -> Any:
+def _related(value: Any, back: str | None) -> Any:
     if isinstance(value, Mapping):
-        shown = {key: _related(item) for key, item in value.items()}
+        shown = {key: _related(item, back) for key, item in value.items()}
         return {key: item for key, item in shown.items() if item is not _LEFT_OUT}
     if isinstance(value, list | set):
-        return [item for item in map(_related, value) if item is not _LEFT_OUT]
+        return [item for item in (_related(v, back) for v in value) if item is not _LEFT_OUT]
     if any(value is outer for outer in _inside.get()):
         return _LEFT_OUT
-    return value.__karu_json__() if isinstance(value, Output) else value
+    if not isinstance(value, Output):
+        return value
+    token = _back.set((value, back))
+    try:
+        return value.__karu_json__()
+    finally:
+        _back.reset(token)
 
 
 def _column_schema(column: sa.ColumnElement[Any]) -> core_schema.CoreSchema:

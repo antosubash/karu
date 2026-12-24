@@ -51,7 +51,7 @@ class Request(RequestExtMixin):
     __slots__ = (
         "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only", "_json_value",
         "_limits", "_method", "_path", "_path_params", "_query_params", "_raw_path", "_raw_query",
-        "_receive", "_route_name", "_route_pattern", "_scope", "_transforms",
+        "_receive", "_route_domain", "_route_name", "_route_pattern", "_scope", "_transforms",
     )  # fmt: skip
 
     def __init__(
@@ -85,7 +85,7 @@ class Request(RequestExtMixin):
         self._cookies: dict[str, str] | None = None
         self._query_params: QueryParams | None = None
         self._path_params: dict[str, str] = {}
-        self._route_name = self._route_pattern = ""
+        self._route_name = self._route_pattern = self._route_domain = ""
         self._json_only = json_only
         self._json_loaded = self._precognitive = False
         self._reason: str | None = None
@@ -127,7 +127,8 @@ class Request(RequestExtMixin):
 
     @property
     def full_url(self) -> str:
-        return format_full_url(self.root, self._path, self.query_string)
+        """Return the URL as sent: still percent-encoded, so it is safe in a ``Location``."""
+        return format_full_url(self.root, self._raw_path.decode("latin-1"), self.query_string)
 
     @property
     def is_inertia(self) -> bool:
@@ -183,6 +184,11 @@ class Request(RequestExtMixin):
         return self._route_pattern
 
     @property
+    def route_domain(self) -> str:
+        """The ``domain(...)`` of the matched route, or "" when it answers on any host."""
+        return self._route_domain
+
+    @property
     def limits(self) -> Limits:
         return self._limits
 
@@ -199,6 +205,7 @@ class Request(RequestExtMixin):
         name: str,
         pattern: str,
         path_params: dict[str, str],
+        domain: str = "",
         limits: Limits | None = None,
         json_only: bool | None = None,
         precognitive: bool = False,
@@ -208,7 +215,7 @@ class Request(RequestExtMixin):
         ``json_only=None`` keeps what the API prefix decided.
         """
         self._route_name, self._route_pattern, self._path_params = name, pattern, path_params
-        self._precognitive = precognitive
+        self._route_domain, self._precognitive = domain, precognitive
         if json_only is not None:
             self._json_only = json_only
         cap = None

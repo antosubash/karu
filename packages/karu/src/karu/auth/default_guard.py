@@ -22,6 +22,6 @@ def default_session_guard(app: Any) -> SessionGuard[Any]:
                 "App.session_guard requires Options(users=ModelUsers(...)) "
                 "(or pass an explicit guard to Authenticate)."
             )
-        guard = SessionGuard(app.users)
+        guard = SessionGuard(app.users, hasher=app.hasher)
         app._session_guard = guard
     return guard

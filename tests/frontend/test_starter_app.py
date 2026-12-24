@@ -137,6 +137,9 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
             {**valid_reg, "password": False},
             {**valid_reg, "password": ""},
             {**valid_reg, "name": ["Ada"]},
+            {**valid_reg, "email": "not-an-email"},
+            {**valid_reg, "password": "x"},
+            {**valid_reg, "password": "x" * 2000},
         ):
             (
                 await client.post(
@@ -173,7 +176,8 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
             }
         )
 
-        # Logout without CSRF fails with 419, then succeeds with CSRF token.
+        # Logging in gave the session a new CSRF token. Logout fails with 419 without it.
+        csrf_token = (await client.get("/api/auth/csrf")).json()["csrf_token"]
         (await client.post("/api/auth/logout")).assert_status(419)
         (await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token})).assert_status(
             204
@@ -183,16 +187,15 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
         # After session invalidation, refresh CSRF token and log back in.
         csrf_res2 = await client.get("/api/auth/csrf")
         csrf_token2 = csrf_res2.json()["csrf_token"]
-        # Verify JSON null password does not match a literal "None" password.
+        # Verify JSON null password does not match a literal password.
         literal_none = await client.post(
             "/api/auth/register",
             headers={"X-CSRF-TOKEN": csrf_token2},
-            json={"name": "Null Test", "email": "null@example.com", "password": "None"},
+            json={"name": "Null Test", "email": "null@example.com", "password": "None-None"},
         )
         literal_none.assert_status(201)
-        (
-            await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token2})
-        ).assert_status(204)
+        fresh = (await client.get("/api/auth/csrf")).json()["csrf_token"]
+        (await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": fresh})).assert_status(204)
         csrf_token3 = (await client.get("/api/auth/csrf")).json()["csrf_token"]
         (
             await client.post(
@@ -200,17 +203,16 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
                 headers={"X-CSRF-TOKEN": csrf_token3},
                 json={"email": "null@example.com", "password": None},
             )
-        ).assert_status(401)
+        ).assert_status(422)
         (
             await client.post(
                 "/api/auth/login",
                 headers={"X-CSRF-TOKEN": csrf_token3},
-                json={"email": "null@example.com", "password": "None"},
+                json={"email": "null@example.com", "password": "None-None"},
             )
         ).assert_ok()
-        (
-            await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": csrf_token3})
-        ).assert_status(204)
+        fresh = (await client.get("/api/auth/csrf")).json()["csrf_token"]
+        (await client.post("/api/auth/logout", headers={"X-CSRF-TOKEN": fresh})).assert_status(204)
         csrf_token4 = (await client.get("/api/auth/csrf")).json()["csrf_token"]
 
         # Non-object login body fails cleanly with 422.

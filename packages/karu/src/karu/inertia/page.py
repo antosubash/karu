@@ -39,6 +39,17 @@ def _without_path(data: Any, path: list[str]) -> Any:
     return {key: value for key, value in data.items() if key != first}
 
 
+def _at_paths(data: Any, paths: list[list[str]]) -> Any:
+    """Return only the parts of plain JSON ``data`` at ``paths``."""
+    if not isinstance(data, dict) or [] in paths:
+        return data
+    return {
+        key: _at_paths(value, below)
+        for key, value in data.items()
+        if (below := [path[1:] for path in paths if path[0] == key])
+    }
+
+
 def split_csv_header(raw: str) -> set[str]:
     return {item.strip() for item in raw.split(",") if item.strip()}
 
@@ -157,11 +168,7 @@ class _PropResolver:
         self.live_props: dict[str, dict[str, Any]] = {}
 
     def _wants(self, key: str) -> bool:
-        """Whether this visit asks for ``key``: a full visit does, unless the prop itself opts out.
-
-        A dotted path such as ``auth.notes`` asks for the whole ``auth`` prop, which the client
-        merges into the one it has.
-        """
+        """Whether this visit asks for ``key``, or, as with ``auth.notes``, for a part of it."""
         if not self.partial:
             return True
         asked = not self.only or any(
@@ -172,7 +179,7 @@ class _PropResolver:
     def _extends(self, key: str) -> bool:
         """Whether the client should add ``key`` to the items it has, rather than replace them.
 
-        Not when it asked for a path inside the prop: the items sent along are the ones it has.
+        Not when it asked for a path inside the prop, which replaces what it has there.
         """
         whole = not self.partial or not self.only or key in self.only
         return whole and key not in self.reset
@@ -180,11 +187,15 @@ class _PropResolver:
     async def add(self, key: str, raw: Any) -> None:
         """Resolve one prop into ``props`` and the metadata the client needs for it."""
         await self._resolve(key, raw)
-        if self.partial and key in self.props:
-            for path in self.excluded:
-                if path.startswith(f"{key}."):
-                    data = prepare_for_json(self.props[key])
-                    self.props[key] = _without_path(data, path.split(".")[1:])
+        if not self.partial or key not in self.props:
+            return
+        inside = [path.split(".")[1:] for path in self.only if path.startswith(f"{key}.")]
+        if inside and key not in self.only:
+            self.props[key] = _at_paths(prepare_for_json(self.props[key]), inside)
+        for path in self.excluded:
+            if path.startswith(f"{key}."):
+                data = prepare_for_json(self.props[key])
+                self.props[key] = _without_path(data, path.split(".")[1:])
 
     async def _resolve(self, key: str, raw: Any) -> None:
         if isinstance(raw, LiveProp):

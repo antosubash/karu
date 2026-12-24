@@ -21,8 +21,10 @@ type LogAttrs = tuple[tuple[str, Any], ...]
 
 DB_STICKY_PREFIX = "karu_db_sticky:"
 DB_STICKY_ALL_KEY = "*"
+DB_STICKY_ALL_EXTRA = f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}"
 
 __all__ = [
+    "DB_STICKY_ALL_EXTRA",
     "DB_STICKY_ALL_KEY",
     "DB_STICKY_PREFIX",
     "FinishCallback",
@@ -49,6 +51,8 @@ __all__ = [
     "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
     "override_locale",
+    "reading_from_primary",
+    "reads_from_primary",
     "require_app",
     "require_unit",
     "reset_tx",
@@ -107,6 +111,9 @@ _tx_scope: contextvars.ContextVar[TransactionScopeProtocol | None] = contextvars
 _tx_suppressed: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "karu_tx_suppressed", default=False
 )
+_primary_reads: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
+    "karu_db_primary_reads", default=frozenset()
+)
 _log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar("karu_log_attrs", default=())
 _hidden_log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar(
     "karu_hidden_log_attrs", default=()
@@ -132,6 +139,24 @@ def require_unit(fn_name: str, *, hint: str | None = None) -> UnitScope:
             f"`async with app.scope(): ...` (`client.scope()` in tests){extra}."
         )
     return unit
+
+
+@contextlib.contextmanager
+def reading_from_primary(key: str = DB_STICKY_ALL_KEY) -> Generator[None]:
+    """Send reads of the database with this identity, or of all, to the primary.
+
+    ``karu.db.writer()`` is the public form; this one works without SQLAlchemy installed.
+    """
+    token = _primary_reads.set(_primary_reads.get() | {key})
+    try:
+        yield
+    finally:
+        _primary_reads.reset(token)
+
+
+def reads_from_primary(db_identity: str) -> bool:
+    """Return True inside ``reading_from_primary()`` for this database."""
+    return not _primary_reads.get().isdisjoint((DB_STICKY_ALL_KEY, db_identity))
 
 
 def current_app() -> App | None:

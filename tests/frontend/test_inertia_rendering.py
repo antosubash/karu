@@ -75,8 +75,10 @@ def _partial(*, only: str = "", exclude: str = "") -> dict[str, str]:
 # -- props ---------------------------------------------------------------------------------
 
 
-async def test_a_dotted_path_asks_for_the_prop_that_holds_it(tmp_path: Path) -> None:
-    app = _page_app(tmp_path, {"auth": inertia.optional(lambda: {"notes": [1]}), "other": 1})
+async def test_a_dotted_path_asks_for_that_part_of_the_prop(tmp_path: Path) -> None:
+    app = _page_app(
+        tmp_path, {"auth": inertia.optional(lambda: {"notes": [1], "user": 2}), "other": 1}
+    )
     async with TestClient(app) as client:
         props = (await _visit(client, **_partial(only="auth.notes")))["props"]
     assert props["auth"] == {"notes": [1]}
@@ -92,11 +94,14 @@ async def test_a_partial_reload_can_exclude_part_of_a_prop(tmp_path: Path) -> No
 
 async def test_reloading_part_of_a_list_prop_does_not_repeat_its_items(tmp_path: Path) -> None:
     pages = Paginator(items=[1, 2], total=2, per_page=2, current_page=1)
-    props = {"feed": inertia.scroll(pages), "log": inertia.merge({"rows": [1]})}
+    props = {"feed": inertia.scroll(pages), "log": inertia.merge({"rows": [1], "total": 9})}
     async with TestClient(_page_app(tmp_path, props)) as client:
-        nested = await _visit(client, **_partial(only="feed.meta,log.rows"))
+        nested = await _visit(client, **_partial(only="feed.meta,log.total"))
         whole = await _visit(client, **_partial(only="feed,log"))
     assert "mergeProps" not in nested
+    # Sending "rows" too would replace the rows that the page has collected so far.
+    assert nested["props"]["log"] == {"total": 9}
+    assert nested["props"]["feed"] == {}
     assert whole["mergeProps"] == ["feed.data", "log"]
 
 

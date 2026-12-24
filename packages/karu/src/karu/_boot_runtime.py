@@ -284,6 +284,7 @@ async def shutdown_runtime(app: Any) -> None:
         "_views",
         "_vite",
         "_inertia",
+        "_session_guard",  # it holds the hasher that is closed below
     ):
         setattr(app, attr, None)
     targets: list[tuple[str, Any, bool]] = [

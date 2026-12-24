@@ -17,7 +17,8 @@ from sqlalchemy.orm import (
 from sqlalchemy.util.concurrency import in_greenlet
 
 from karu.dates import now
-from karu.orm.model import SoftDeletes
+from karu.orm._lifecycle import Changes
+from karu.orm.model import Model, SoftDeletes
 
 __all__ = ["ModelSession", "force_delete"]
 
@@ -32,6 +33,7 @@ class ModelSession(Session):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self.changes = Changes()
         self.removing: object | None = None
         self.removing_rows = False
 
@@ -74,18 +76,30 @@ async def force_delete(session: AsyncSession, instance: object) -> None:
     await session.run_sync(lambda sync: cast(ModelSession, sync).force_delete(instance))
 
 
-@event.listens_for(SoftDeletes, "before_delete", propagate=True)
-def _refuse_lost_rows(_mapper: object, _connection: object, instance: object) -> None:
-    """Stop a relation's cascade, which deletes rows without calling ``session.delete()``."""
+@event.listens_for(ModelSession, "before_flush")
+def _before_flush(session: ModelSession, _context: object, _instances: object) -> None:
+    session.changes.before_flush(session)
+
+
+@event.listens_for(ModelSession, "after_flush_postexec")
+def _after_flush(session: ModelSession, _context: object) -> None:
+    session.changes.after_flush()
+
+
+@event.listens_for(Model, "before_delete", propagate=True)
+def _before_delete(_mapper: object, _connection: object, instance: Model) -> None:
+    """See a relation's cascade, which deletes rows without calling ``session.delete()``."""
     session = object_session(instance)
-    if isinstance(session, ModelSession) and not (
-        session.removing_rows or session.removing is instance
-    ):
+    if not isinstance(session, ModelSession):
+        return
+    allowed = session.removing_rows or session.removing is instance
+    if isinstance(instance, SoftDeletes) and not allowed:
         name = type(instance).__name__
         raise TypeError(
             f"A relation's cascade would delete a {name} for good. Delete it with "
             "session.delete(), or remove its row with orm.force_delete()."
         )
+    session.changes.before_delete(instance)
 
 
 @event.listens_for(ModelSession, "do_orm_execute")

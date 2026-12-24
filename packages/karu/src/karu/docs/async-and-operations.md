@@ -44,7 +44,7 @@ async def audit_account_created(event: Created) -> None:
 r.listen(Created, audit_account_created)
 ```
 
-For logic that belongs to one model, define hook methods on the model instead (sync or async, no arguments): `before_create`/`after_create`, `before_update`/`after_update`, `before_save`/`after_save`, `before_delete`/`after_delete`, `before_restore`/`after_restore`. Bulk writes (`model.insert_many`, `db.table(...).insert/update/delete`) fire **no** model events or hooks. `karu.model.muted(Account)` suppresses both for the block.
+For logic that belongs to one model, define hook methods on the model instead (sync or async, no arguments): `before_create`/`after_create`, `before_update`/`after_update`, `before_save`/`after_save`, `before_delete`/`after_delete`, `before_restore`/`after_restore`. Bulk writes (`model.insert_many`, `db.table(...).insert/update/delete`) fire **no** model events or hooks. `karu.model.muted(Account)` suppresses both for the block. Models with `karu.orm` send the same events, also importable from there, when their session sends its changes.
 
 ## Tasks and Ticks (`karu.task`)
 

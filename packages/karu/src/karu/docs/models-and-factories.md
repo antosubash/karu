@@ -193,7 +193,7 @@ Wrap database tests in `RefreshDatabase` (from `karu.testing` or `client.refresh
 
 ## Models with SQLAlchemy (`karu.orm`)
 
-New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Events, factories, pagination, validation rules, search and login still need a `karu.model` class.
+New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Factories, pagination, validation rules, search and login still need a `karu.model` class.
 
 The app has one base class. Each model picks the mixins that its table needs:
 
@@ -249,5 +249,6 @@ async with db.session(read_only=True) as session:
 - **Column types:** `datetime`, `time`, `Decimal` and `UUID` annotations use Karu's types, which store values as the query builder does. Use `orm.Json` for `json()` and `jsonb()` columns, and assign a new value to save a change.
 - **Secrets:** mark a column that must not leave the server, such as a password hash, with `mapped_column(info=orm.HIDDEN)`. `mapped_column(orm.EncryptedText)` encrypts text with `APP_KEY` before it is stored, and `orm.EncryptedText(SecretStr)` reads it back as a `SecretStr`. Both kinds stay out of JSON, Pydantic dumps, the API document and logs. An encrypted column can't be searched.
 - **JSON** has the columns and relations that are loaded. A related object leaves out the other side of its relation (`back_populates`), so `author.posts` doesn't repeat the author. Override `__karu_json__` to return something else, or use a Pydantic model for a response with a fixed shape. The API document describes the columns, not the relations. Fields that aren't columns or relations are left out.
+- **Events:** saving sends `orm.Creating`, `orm.Created` and the other [model events](async-and-operations.md), and calls hook methods such as `before_create()`. They happen when the session sends its changes, inside the transaction. An error in a listener stops the save. Statements that change many rows send no events. `orm.muted(Post)` turns events and hooks off for a block.
 - **Jobs and queued events** can't hold a model. Pass its `id` and load it in the job.
 - Two model objects are equal only if they are the same object. `repr()` shows the loaded columns.

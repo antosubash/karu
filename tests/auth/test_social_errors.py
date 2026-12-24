@@ -12,7 +12,7 @@ import httpx2
 import pytest
 from joserfc import jwt
 from joserfc.errors import InvalidKeyIdError
-from joserfc.jwk import KeySet, OctKey, RSAKey
+from joserfc.jwk import ECKey, KeySet, OctKey, RSAKey
 
 from karu import Options, Routes
 from karu._internal.json import SecretStr
@@ -46,7 +46,7 @@ SHARED_KEY = OctKey.generate_key(256)
 NEW_KEY = RSAKey.generate_key(2048, {"kid": "key-2"})
 
 
-def _published(*keys: RSAKey) -> dict[str, Any]:
+def _published(*keys: RSAKey | ECKey) -> dict[str, Any]:
     return dict(KeySet(list(keys)).as_dict(private=False))
 
 
@@ -347,8 +347,8 @@ async def test_signing_keys_are_kept_until_the_provider_replaces_them() -> None:
             await keys.decode(client, new, 3600)
 
 
-async def test_signing_keys_that_cannot_be_read_are_skipped() -> None:
-    published = _published(SIGNING_KEY)
+async def test_unusable_keys_beside_the_signing_key_are_skipped() -> None:
+    published = _published(ECKey.generate_key("P-384", {"kid": "key-1"}), SIGNING_KEY)
     published["keys"] += [
         {"kty": "EC", "crv": "BP-256", "kid": "x", "x": "AA", "y": "AA"},
         {"kty": "EC", "crv": "P-256", "kid": "y", "x": "AA", "y": "AA"},
@@ -416,17 +416,21 @@ def test_manager_and_missing_config() -> None:
         manager.driver("google").redirect(None)  # ty: ignore[invalid-argument-type]
 
 
-async def test_a_new_key_without_an_id_is_fetched() -> None:
+@pytest.mark.parametrize(
+    ("new", "alg"),
+    [(RSAKey.generate_key(2048), "RS256"), (ECKey.generate_key("P-256"), "ES256")],
+)
+async def test_a_new_key_without_an_id_is_fetched(new: Any, alg: str) -> None:
     from karu.auth.social._authlib import SigningKeys
 
-    old, new = (RSAKey.generate_key(2048) for _ in range(2))
+    old = RSAKey.generate_key(2048)
     published = [_published(old)]
     transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json=published[-1]))
     keys = SigningKeys("https://idp.example.test/keys")
     async with httpx2.AsyncClient(transport=transport) as client:
         await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "1"}, old), 0)
         published.append(_published(new))
-        token = await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "2"}, new), 0)
+        token = await keys.decode(client, jwt.encode({"alg": alg}, {"sub": "2"}, new), 0)
     assert token.claims == {"sub": "2"}
 
 

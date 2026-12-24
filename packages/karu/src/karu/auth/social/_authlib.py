@@ -11,7 +11,13 @@ from authlib.integrations.httpx_client import AsyncOAuth2Client, OAuthError
 from authlib.oauth2 import OAuth2Client
 from authlib.oidc.core import CodeIDToken
 from joserfc import jwt
-from joserfc.errors import BadSignatureError, InvalidKeyIdError, JoseError
+from joserfc.errors import (
+    BadSignatureError,
+    InvalidKeyCurveError,
+    InvalidKeyIdError,
+    InvalidKeyTypeError,
+    JoseError,
+)
 from joserfc.jwk import JWKRegistry, Key, KeySet
 from joserfc.jws import JWSRegistry
 
@@ -27,6 +33,7 @@ __all__ = [
 # Signed with the provider's private key only. HS256 would accept its public key as a secret.
 _ALGORITHMS = ["RS256", "ES256"]
 _CLOCK_SKEW = 120
+_WRONG_KEY = (BadSignatureError, InvalidKeyCurveError, InvalidKeyIdError, InvalidKeyTypeError)
 _KEYS_MAX_AGE = 3600
 
 
@@ -67,7 +74,7 @@ class SigningKeys:
         if self._keys is not None and now - self._fetched_at < _KEYS_MAX_AGE:
             try:
                 return self._decode(id_token, self._keys)
-            except (InvalidKeyIdError, BadSignatureError):
+            except _WRONG_KEY:
                 pass  # Providers replace their keys every few weeks, not all under a new id.
         self._keys, self._fetched_at = await self._fetch(client), now
         return self._decode(id_token, self._keys)
@@ -81,14 +88,16 @@ class SigningKeys:
         # These are public, so the person's access token stays out of the request.
         resp = await client.get(self._url, auth=None)
         resp.raise_for_status()
-        # A provider can add a key that joserfc can't read; the others must keep working.
-        readable: list[Key] = []
+        # Leave out keys that can't have signed the token or that joserfc can't read: one of them
+        # would fail the whole set, or be picked instead of the right key.
+        usable: list[Key] = []
         for key in resp.json()["keys"]:
             with contextlib.suppress(JoseError, KeyError, TypeError, ValueError):
-                readable.append(JWKRegistry.import_key(key))
-        if not readable:
-            raise ValueError("The provider has no signing key that joserfc can read.")
-        return KeySet(readable)
+                if key["kty"] == "RSA" or (key["kty"] == "EC" and key["crv"] == "P-256"):
+                    usable.append(JWKRegistry.import_key(key))
+        if not usable:
+            raise ValueError("The provider has no usable signing key.")
+        return KeySet(usable)
 
 
 def check_claims(

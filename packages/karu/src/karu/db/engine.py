@@ -117,13 +117,20 @@ def create_async_db_engine(
 
 
 async def open_connection(engine: AsyncEngine, dialect_name: str) -> AsyncConnection:
-    """Check a connection out of the pool, raising connection failures as ``DBError``."""
-    try:
-        return await engine.connect()
-    except BaseException as exc:
-        if not _is_connect_exc(exc):
-            raise
-        raise translate_db_error(exc, dialect_name) from exc
+    """Check a connection out of the pool, raising connection failures as ``DBError``.
+
+    The pool replaces its own stale connections; this retries a new one that is dropped once.
+    """
+    for attempt in range(2):
+        try:
+            return await engine.connect()
+        except BaseException as exc:
+            if not _is_connect_exc(exc):
+                raise
+            if attempt == 0 and is_connection_lost(exc):
+                continue
+            raise translate_db_error(exc, dialect_name) from exc
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 async def open_cursor_stream(

@@ -150,6 +150,8 @@ def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
         if sqlstate == "23502":
             return NotNullViolationError(str(exc))
     name = getattr(_extract_orig(exc) or exc, "sqlite_errorname", None)
+    if name == "SQLITE_CONSTRAINT_TRIGGER" and "foreign key constraint failed" in _message_of(exc):
+        name = "SQLITE_CONSTRAINT_FOREIGNKEY"  # how SQLite reports ON DELETE RESTRICT
     violation = _SQLITE_VIOLATIONS.get(name) if isinstance(name, str) else None
     return violation(str(exc)) if violation is not None else None
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 from typing import Any
 
 import click
@@ -361,3 +362,31 @@ def test_db_seed_accepts_both_names_of_the_seeder_option() -> None:
 
     for flag in ("--seeder", "--class"):
         assert parse_params(DbSeedCommand(), [flag, "UserSeeder"])["seeder"] == "UserSeeder"
+
+
+def test_a_bare_isolated_option_leaves_the_next_argument_alone() -> None:
+    command = _Declared()
+    parsed = parse_params(command, ["--isolated", "bob", "--", "--isolated"])
+    assert parsed["isolated"] == 0
+    assert parsed["words"] == ("bob", "--isolated")
+
+
+async def test_files_opened_by_click_are_open_while_the_command_runs(tmp_path: Path) -> None:
+    seen: list[Any] = []
+
+    class _Reads:
+        name = "demo:read"
+        description = "Read a file."
+        params = (click.Argument(["source"], type=click.File("r")),)
+
+        async def handle(self, c: ConsoleContext) -> int:
+            seen.extend([c.params["source"], c.params["source"].read()])
+            return 0
+
+    path = tmp_path / "prices.csv"
+    path.write_text("a,1")
+    runner, _ = _runner(_Reads())
+    assert await runner.arun(["demo:read", str(path)], enter_app=False) == 0
+    source, content = seen
+    assert content == "a,1"
+    assert source.closed

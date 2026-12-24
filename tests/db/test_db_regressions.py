@@ -20,6 +20,7 @@ from karu.db import (
     ConnectionLostError,
     DBError,
     DialectCapabilityError,
+    ForeignKeyViolationError,
     InvalidIdentifierError,
     TransactionConcurrencyError,
     in_transaction,
@@ -501,3 +502,64 @@ async def test_live_postgres_where_date_and_schema_guards() -> None:
         await s.drop_if_exists("reg_events")
     finally:
         await db.close()
+
+
+async def test_sqlite_restricted_delete_is_a_foreign_key_violation(tmp_path: Path) -> None:
+    db = await _sqlite_file_db(tmp_path / "restrict.db")
+    try:
+        await db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY)")
+        await db.exec("CREATE TABLE c (p_id INTEGER REFERENCES p(id) ON DELETE RESTRICT)")
+        await db.table("p").insert({"id": 1})
+        await db.table("c").insert({"p_id": 1})
+        with pytest.raises(ForeignKeyViolationError):
+            await db.table("p").where("id", 1).delete()
+    finally:
+        await db.close()
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+async def test_partial_index_condition_is_used_as_written(backend: str, tmp_path: Path) -> None:
+    online = backend == "postgres"
+    if online:
+        db = open_db(DatabaseConfig(url=SecretStr(require_postgres())))
+        listing = "SELECT indexdef AS sql FROM pg_indexes WHERE indexname = 'idx_reg_colon'"
+    else:
+        db = await _sqlite_file_db(tmp_path / "partial.db")
+        listing = "SELECT sql FROM sqlite_master WHERE name = 'idx_reg_colon'"
+    schema = Schema(db)
+    try:
+        await schema.drop_if_exists("reg_colon")
+        await schema.create("reg_colon", lambda t: (t.id(), t.string("path", 40)))
+        await schema.alter(
+            "reg_colon",
+            lambda t: t.index(
+                ("path",), name="idx_reg_colon", where="path LIKE ':tmp%'", online=online
+            ),
+        )
+        rows = await db.select(listing)
+        assert "':tmp%'" in rows[0]["sql"]
+    finally:
+        await schema.drop_if_exists("reg_colon")
+        await db.close()
+
+
+async def test_a_dropped_new_connection_is_retried_once() -> None:
+    from karu.db.engine import open_connection
+
+    attempts: list[int] = []
+
+    class _Engine:
+        def __init__(self, failures: int) -> None:
+            self._failures = failures
+
+        async def connect(self) -> str:
+            attempts.append(1)
+            if len(attempts) <= self._failures:
+                raise ConnectionResetError("server closed the connection")
+            return "connection"
+
+    assert await open_connection(cast(Any, _Engine(1)), "postgresql") == cast(Any, "connection")
+    attempts.clear()
+    with pytest.raises(ConnectionLostError):
+        await open_connection(cast(Any, _Engine(9)), "postgresql")
+    assert len(attempts) == 2

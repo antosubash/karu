@@ -85,7 +85,7 @@ def _create_index(
     kw: dict[str, Any] = {"unique": idx.unique, **options}
     if idx.where:
         key = "postgresql_where" if dialect_name == "postgresql" else "sqlite_where"
-        kw[key] = sa.text(idx.where)
+        kw[key] = sa.literal_column(idx.where)  # text() would read ":word" as a parameter
     ops.create_index(name, table, list(idx.columns), **kw)
 
 

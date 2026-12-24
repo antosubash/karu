@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx2
 import pytest
 
 from karu import Options, Routes
 from karu.routing import Router
 from karu.testing import TestClient, live_server
-from karu.web import Request, Response, json_response
+from karu.web import Request, Response, file, json_response
 
 pytestmark = pytest.mark.integration
 
@@ -44,3 +46,27 @@ async def test_live_server_accepts_env_overrides_and_rejects_env_with_app() -> N
         with pytest.raises(TypeError):
             async with live_server(client.app, env={"A": "b"}):
                 pass
+
+
+async def test_a_finished_download_is_not_reported_as_aborted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "report.txt"
+    path.write_bytes(b"x" * 200_000)
+    statuses: list[int] = []
+
+    async def download(_req: Request) -> Response:
+        return file(path)
+
+    monkeypatch.setattr(
+        "karu.web.kernel.record_http_finish", lambda _app, **kw: statuses.append(kw["status"])
+    )
+    options = Options(routes=Routes(api=lambda r: r.get("/report", download)))
+    async with (
+        live_server(options) as server,
+        httpx2.AsyncClient(base_url=server.url) as http,
+    ):
+        for _ in range(3):
+            response = await http.get("/api/report")
+            assert len(response.content) == 200_000
+    assert statuses == [200, 200, 200]

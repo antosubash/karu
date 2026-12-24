@@ -16,6 +16,7 @@ from karu import App, OpenAPIConfig, Options, Routes, SecretStr
 from karu._internal.routepattern import parse_pattern
 from karu.console import Console
 from karu.openapi import generate_openapi
+from karu.openapi.schema import SchemaRegistry
 from karu.routing import Router
 from karu.testing import TestClient
 from karu.web import Request, Response, text
@@ -448,3 +449,25 @@ async def test_optional_path_param_nullable_annotation_and_mutually_recursive_re
         ]
     finally:
         await app.close()
+
+
+async def test_a_type_pydantic_cannot_describe_leaves_the_rest_of_the_document() -> None:
+    class Good(BaseModel):
+        name: str
+
+    class Broken(BaseModel):
+        name: str
+
+        @classmethod
+        def __get_pydantic_json_schema__(cls, _schema: Any, _handler: Any) -> Any:
+            raise ValueError("no schema")
+
+    class Unresolved(BaseModel):
+        other: "Missing"  # noqa: F821, UP037  # ty: ignore[unresolved-reference]
+
+    registry = SchemaRegistry()
+    broken, unresolved, good = (registry.schema_for(t) for t in (Broken, Unresolved, Good))
+    components = registry.resolve()
+    assert broken == unresolved == {}
+    assert good == {"$ref": "#/components/schemas/Good"}
+    assert list(components) == ["Good"]

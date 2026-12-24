@@ -10,11 +10,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Union, cast, get_args, get_origin
 from uuid import UUID
 
-from pydantic import (
-    PydanticSchemaGenerationError,
-    PydanticUndefinedAnnotation,
-    TypeAdapter,
-)
+from pydantic import BaseModel, TypeAdapter
 from pydantic import SecretStr as PydanticSecretStr
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
 from pydantic_core import core_schema
@@ -176,11 +172,14 @@ class SchemaRegistry:
         redacted = _is_secret_or_redacted(_unwrap_annotation(tp))
         if redacted is not None:
             return redacted
-        schema: dict[str, Any] = {}
         try:
             adapter = TypeAdapter(tp)
-        except (PydanticSchemaGenerationError, PydanticUndefinedAnnotation):
-            return schema  # Pydantic can't describe it, so the document allows anything
+            adapter.json_schema(mode=mode, schema_generator=_KaruJsonSchemaGenerator)
+        except Exception:
+            # Pydantic or the type's own schema hook can't describe it, so allow anything here
+            # instead of losing the whole document in resolve().
+            return {}
+        schema: dict[str, Any] = {}
         self._pending.append((mode, adapter, schema))
         return schema
 

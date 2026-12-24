@@ -3,23 +3,40 @@
 from __future__ import annotations
 
 import dataclasses
+from collections import deque
+from collections.abc import Generator
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NoReturn
 from uuid import UUID
 
 import pydantic
 import pydantic_core
 from pydantic import MISSING
+from pydantic_core import core_schema
 
 
 class SecretStr(pydantic.SecretStr):
-    """Pydantic's ``SecretStr``, which Karu's JSON encoder refuses instead of writing asterisks."""
+    """Pydantic's ``SecretStr``, refused in JSON instead of written as asterisks."""
 
     __karu_refuse_json__: ClassVar[bool] = True
 
     def __bool__(self) -> bool:
         return bool(self._secret_value)
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: pydantic.GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        schema = super().__get_pydantic_core_schema__(source, handler)
+        schema["serialization"] = core_schema.plain_serializer_function_ser_schema(
+            _refuse_secret, return_schema=core_schema.str_schema(), when_used="json"
+        )
+        return schema
+
+
+def _refuse_secret(value: object) -> NoReturn:
+    raise TypeError(f"Refusing to serialize secret value of type {type(value).__name__} to JSON.")
 
 
 def _is_secret_refusal(obj: Any) -> bool:
@@ -39,7 +56,7 @@ def _prepare_for_json(obj: Any) -> Any:
     if obj is None or obj is MISSING or type(obj) in (bool, int, float, str):
         return obj
     if _is_secret_refusal(obj):
-        raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
+        _refuse_secret(obj)
     if bool(getattr(type(obj), "__karu_hidden__", False)):
         return MISSING
     if isinstance(obj, Decimal):
@@ -63,7 +80,7 @@ def _prepare_for_json(obj: Any) -> Any:
             if prepared is not MISSING:
                 out[str(k)] = prepared
         return out
-    if isinstance(obj, (list, tuple)):
+    if isinstance(obj, (list, tuple, set, frozenset, deque, Generator)):
         return [item for item in (_prepare_for_json(v) for v in obj) if item is not MISSING]
     to_json = getattr(type(obj), "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
@@ -90,7 +107,7 @@ def _prepare_for_json(obj: Any) -> Any:
 
 def _json_fallback(obj: Any) -> Any:
     if _is_secret_refusal(obj):
-        raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
+        _refuse_secret(obj)
     if isinstance(obj, Decimal):
         return _format_decimal(obj)
     if isinstance(obj, (datetime, date)):

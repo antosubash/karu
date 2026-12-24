@@ -291,3 +291,19 @@ def test_a_response_among_the_return_types_is_not_described() -> None:
     assert _infer_return_type({"return": Response | _Special}) is None
     assert _infer_return_type({"return": Note | Response}) is Note
     assert _infer_return_type({"return": Note | None}) == Note | None
+
+
+async def test_the_served_document_is_strict_json() -> None:
+    class _Limits(BaseModel):
+        top: float = float("inf")
+
+    async def save(request: Request, body: _Limits) -> Response:
+        return json_response(None)
+
+    options = Options(
+        openapi=OpenAPIConfig(enabled=True), routes=Routes(api=lambda r: r.post("/limits", save))
+    )
+    async with TestClient(options) as client:
+        text = (await client.get("/openapi.json")).text
+    assert "/api/limits" in text
+    assert "Infinity" not in text

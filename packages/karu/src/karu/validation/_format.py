@@ -17,7 +17,6 @@ from karu.validation.rule import FieldError, FieldRule
 __all__ = [
     "call_hook",
     "extract_pydantic_errors",
-    "field_label",
     "model_labels",
     "model_rules",
     "path_has_failed",
@@ -63,10 +62,6 @@ def model_labels(cls: Any) -> Mapping[str, str]:
     return labels if isinstance(labels, Mapping) else {}
 
 
-def field_label(labels: Mapping[str, str], path: str) -> str:
-    return labels.get(path, path)
-
-
 def _apply_overrides(
     field_path: str,
     err_type: str,
@@ -76,7 +71,7 @@ def _apply_overrides(
 ) -> str:
     for key in (f"{field_path}.{err_type}", field_path, err_type):
         if key in messages:
-            return messages[key].replace(":attribute", field_label(labels, field_path))
+            return messages[key].replace(":attribute", labels.get(field_path, field_path))
     if (label := labels.get(field_path)) is not None:
         return tr("The {field} field: {message}", field=label, message=default_msg)
     return default_msg

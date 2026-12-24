@@ -8,7 +8,7 @@ from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, Literal, get_args, get_origin
 
-from pydantic import MISSING, RootModel, TypeAdapter
+from pydantic import MISSING, BaseModel, RootModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, to_json
 
@@ -48,21 +48,25 @@ class Dumped:
     data: Any
 
 
-def as_plain(value: Any) -> Any:
+def as_plain(value: Any, *, only_set: bool = False) -> Any:
     """Return a validated value with mappings and lists in place of models, as input has them.
 
     Pydantic's own ``model_dump()`` would apply serializers, which say how to show a value.
+    ``only_set`` leaves out the fields of Pydantic models that have their default.
     """
     if isinstance(value, RootModel):
-        return as_plain(value.root)
+        return as_plain(value.root, only_set=only_set)
     if isinstance(value, Mapping):
-        return {key: as_plain(item) for key, item in value.items()}
+        return {key: as_plain(item, only_set=only_set) for key, item in value.items()}
     if names := field_infos(type(value)):
         found = dict(getattr(value, "__pydantic_extra__", None) or {})
+        if only_set and isinstance(value, BaseModel):
+            names = [name for name in names if name in value.model_fields_set]
         found |= {name: getattr(value, name, MISSING) for name in names}
-        return {name: as_plain(item) for name, item in found.items() if item is not MISSING}
+        kept = {name: item for name, item in found.items() if item is not MISSING}
+        return {name: as_plain(item, only_set=only_set) for name, item in kept.items()}
     if _is_list(value) or isinstance(value, (set, frozenset)):
-        return [as_plain(item) for item in value]
+        return [as_plain(item, only_set=only_set) for item in value]
     return value
 
 
@@ -183,6 +187,51 @@ def _target(
     return FieldTarget(".".join(map(str, path)), names, annotation, value, item, outer, info)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Step:
+    """The way from a value to one field in it."""
+
+    name: str
+    keys: InputKeys
+    """Where the input has the field, by its name or an alias."""
+    annotation: Any
+    value: Any
+    info: FieldInfo | None
+    rest: list[Any]
+    """The segments that are still to follow."""
+
+
+def _step(node: Any, tp: Any, segments: list[Any], outer: Any, *, by_name: bool) -> _Step:
+    """Find the field that the first of ``segments`` refers to, or all of them joined by dots."""
+    segment, rest = segments[0], segments[1:]
+    whole = "" if _EVERY in rest else ".".join(segments)
+    name = _find_field(tp, segment, outer)
+    if name is None and whole and (name := _find_field(tp, whole, outer)) is not None:
+        rest = []
+    if name is None:
+        if whole and isinstance(node, Mapping) and whole in node and segment not in node:
+            segment, rest = whole, []
+        value = _read(node, (segment,))
+        return _Step(segment, (segment,), _item_type(tp, segment), value, None, rest)
+    info = field_infos(tp, outer)[name]
+    candidates = input_keys(tp, name, info, outer)
+    if by_name and info.validation_alias is not None:
+        candidates = [(name,)]
+    found = ((keys, _read(node, keys)) for keys in candidates)
+    keys, value = next((pair for pair in found if pair[1] is not UNRESOLVED), (None, UNRESOLVED))
+    can_have_it = isinstance(node, Mapping) or _is_list(node)
+    declared = info if can_have_it else None
+    return _Step(name, keys or candidates[0], annotation_of(info), value, declared, rest)
+
+
+def _items_of(node: Any) -> list[tuple[str, Any]]:
+    if isinstance(node, Mapping):
+        return [(str(key), value) for key, value in node.items()]
+    if _is_list(node) or isinstance(node, (set, frozenset)):
+        return [(str(index), value) for index, value in enumerate(node)]
+    return []
+
+
 def locate(
     cls: Any,
     data: Any,
@@ -223,50 +272,25 @@ def locate(
                 branches[names] = _branch_of(union, node, outer)
             tp = branches[names]
         outer = config_owner(tp, outer)
-        segment, rest = segments[0], segments[1:]
+        segment = segments[0]
         if segment is _EVERY:
-            items = (
-                node.items()
-                if isinstance(node, Mapping)
-                else enumerate(node)
-                if _is_list(node) or isinstance(node, (set, frozenset))
-                else ()
-            )
-            for key, value in items:
-                step = str(key)
-                child_type = _item_type(tp, step)
-                inner = _target((*path, step), (*names, step), child_type, value, outer)
-                yield from _walk(value, child_type, rest, (*path, step), inner.names, inner, outer)
+            rest = segments[1:]
+            for key, value in _items_of(node):
+                child = _item_type(tp, key)
+                inner = _target((*path, key), (*names, key), child, value, outer)
+                yield from _walk(value, child, rest, (*path, key), inner.names, inner, outer)
             return
         is_index = _is_list(node) and segment.isdecimal()
         has_fields = isinstance(node, Mapping) or (_is_list(node) and hasattr(tp, "_fields"))
         if item and node is not UNRESOLVED and not is_index and not has_fields:
             return  # an item of another shape, which Pydantic has already judged
-        name = _find_field(tp, segment, outer)
-        if name is None and _EVERY not in rest:  # perhaps an alias that contains dots
-            name = _find_field(tp, ".".join(segments), outer)
-            rest = rest if name is None else []
-        joined = ".".join(map(str, segments)) if _EVERY not in rest else segment
-        if name is None and isinstance(node, Mapping) and joined in node and segment not in node:
-            segment, rest = joined, []  # an undeclared key that contains dots
-        if name is None:
-            info, name, child, candidates = None, segment, _item_type(tp, segment), [(segment,)]
-        else:
-            info = field_infos(tp, outer)[name]
-            child = annotation_of(info)
-            candidates = input_keys(tp, name, info, outer)
-            if by_name and info.validation_alias is not None:
-                candidates = [(name,)]
-        for keys in candidates:
-            if (value := _read(node, keys)) is not UNRESOLVED:
-                break
-        else:
-            keys, value = candidates[0], UNRESOLVED
+        step = _step(node, tp, segments, outer, by_name=by_name)
+        path, names = (*path, *step.keys), (*names, step.name)
         if is_index:
-            item = _target((*path, *keys), (*names, name), child, value, outer)
-        if not isinstance(node, Mapping) and not _is_list(node):  # nothing that has the field
-            info = None
-        yield from _walk(value, child, rest, (*path, *keys), (*names, name), item, outer, info)
+            item = _target(path, names, step.annotation, step.value, outer)
+        yield from _walk(
+            step.value, step.annotation, step.rest, path, names, item, outer, step.info
+        )
 
     if isinstance(pattern, str):
         pattern = [_EVERY if part == "*" else part for part in pattern.split(".")]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import re
 import warnings
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Union, get_args, get_type_hints
 
 from starlette.datastructures import UploadFile
@@ -188,6 +188,51 @@ def _format_servers(cfg: OpenAPIConfig) -> list[dict[str, Any]]:
     return servers
 
 
+def _path_parameters(
+    segments: tuple[Segment, ...], param_types: Mapping[str, str], hints: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": seg.value,
+            "in": "path",
+            "required": True,
+            "schema": path_param_schema(seg.value, param_types.get(seg.value), hints),
+        }
+        for seg in segments
+        if seg.kind != "static"
+    ]
+
+
+def _request_body(spec: Any, meta: OpenAPIMeta, registry: SchemaRegistry) -> dict[str, Any]:
+    inferred_type = "multipart/form-data" if _is_multipart(spec) else "application/json"
+    content_type = meta.request_content_type or inferred_type
+    return {"required": True, "content": {content_type: {"schema": registry.schema_for(spec)}}}
+
+
+def _sorted_paths(
+    paths: Mapping[str, dict[str, dict[str, Any]]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for path, item in sorted(paths.items()):
+        known = [method for method in _METHOD_ORDER if method in item]
+        out[path] = {method: item[method] for method in (*known, *sorted(item.keys() - known))}
+    return out
+
+
+def _build_components(
+    app: Any, cfg: OpenAPIConfig, registry: SchemaRegistry, used_schemes: Collection[str]
+) -> dict[str, Any]:
+    components: dict[str, Any] = {}
+    if schemas := registry.resolve():
+        components["schemas"] = schemas
+    schemes = {name: dict(spec) for name, spec in (cfg.security_schemes or {}).items()}
+    for name in used_schemes:
+        schemes.setdefault(name, _security_scheme(app, name))
+    if schemes:
+        components["securitySchemes"] = dict(sorted(schemes.items()))
+    return components
+
+
 def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str, Any]:
     """Generate a deterministic OpenAPI 3.1.0 document dict from a Karu App."""
     cfg = config or configured_openapi(app.options, app.config)
@@ -250,19 +295,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             if oa_path in excluded:
                 continue
 
-            path_params: list[dict[str, Any]] = []
-            for seg in variant_segments:
-                if seg.kind == "static":
-                    continue
-                ptype = route.param_types.get(seg.value)
-                path_params.append(
-                    {
-                        "name": seg.value,
-                        "in": "path",
-                        "required": True,
-                        "schema": path_param_schema(seg.value, ptype, hints),
-                    }
-                )
+            path_params = _path_parameters(variant_segments, route.param_types, hints)
             all_params = [*path_params, *query_params]
 
             path_item = paths_map.setdefault(oa_path, {})
@@ -310,13 +343,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                 if body_spec is None and method in _BODY_METHODS:
                     body_spec = inferred_body
                 if body_spec is not None:
-                    content_type = meta.request_content_type or (
-                        "multipart/form-data" if _is_multipart(body_spec) else "application/json"
-                    )
-                    op["requestBody"] = {
-                        "required": True,
-                        "content": {content_type: {"schema": registry.schema_for(body_spec)}},
-                    }
+                    op["requestBody"] = _request_body(body_spec, meta, registry)
 
                 op_responses = {code: dict(val) for code, val in responses.items()}
                 if (
@@ -327,14 +354,6 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     op_responses["422"] = {"description": status_phrase(422)}
                 op["responses"] = dict(sorted(op_responses.items()))
                 path_item[m_lower] = op
-
-    sorted_paths: dict[str, dict[str, dict[str, Any]]] = {}
-    for path in sorted(paths_map):
-        item = paths_map[path]
-        ordered_methods = [m for m in _METHOD_ORDER if m in item] + sorted(
-            m for m in item if m not in _METHOD_ORDER
-        )
-        sorted_paths[path] = {m: item[m] for m in ordered_methods}
 
     info: dict[str, Any] = {
         "title": cfg.title or app.config.app.name or "Karu API",
@@ -352,23 +371,9 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         doc["servers"] = servers
     if cfg.tags:
         doc["tags"] = [dict(tag) for tag in cfg.tags]
-    doc["paths"] = sorted_paths
+    doc["paths"] = _sorted_paths(paths_map)
 
-    components: dict[str, Any] = {}
-    schemas = registry.resolve()
-    if schemas:
-        components["schemas"] = schemas
-    security_schemes: dict[str, dict[str, Any]] = (
-        {name: dict(spec) for name, spec in cfg.security_schemes.items()}
-        if cfg.security_schemes
-        else {}
-    )
-    for name in used_schemes:
-        security_schemes.setdefault(name, _security_scheme(app, name))
-    if security_schemes:
-        components["securitySchemes"] = {
-            name: security_schemes[name] for name in sorted(security_schemes)
-        }
+    components = _build_components(app, cfg, registry, used_schemes)
     if components:
         doc["components"] = components
 

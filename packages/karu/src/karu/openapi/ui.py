@@ -6,7 +6,7 @@ import html as html_lib
 from functools import partial
 from typing import TYPE_CHECKING
 
-from karu._internal.json import encode_json, html_safe_json_dumps
+from karu._internal.json import encode_client_json, html_safe_json_dumps
 from karu._internal.routepattern import normalize_uri
 from karu.openapi.config import OpenAPIConfig
 from karu.openapi.generator import generate_openapi
@@ -117,7 +117,7 @@ def mount_openapi_routes(
     async def _serve_spec(request: Request) -> Response:
         nonlocal document
         if document is None:
-            document = encode_json(generate_openapi(request.app, config=config))
+            document = encode_client_json(generate_openapi(request.app, config=config))
         return Response(body=document, media_type="application/json")
 
     async def _serve_page(page: str, _request: Request) -> Response:

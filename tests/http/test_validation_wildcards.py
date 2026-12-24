@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, NamedTuple
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel, Field, Json, field_serializer, field_validator, model_validator
@@ -154,3 +155,53 @@ async def test_an_error_never_points_at_another_item() -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Names, {"xs": ["B", "A"]}, rule, validate_only=["xs.1"], precognitive=True)
     assert list(caught.value.errors) == ["xs"]
+
+
+async def test_items_that_the_list_changes_are_checked_as_received() -> None:
+    class _Tags(BaseModel):
+        tags: list[str]
+
+        @field_validator("tags")
+        @classmethod
+        def _lower(cls, value: list[str]) -> list[str]:
+            return [item.lower() for item in value]
+
+    assert await _paths(_Tags, {"tags": ["A"]}, field("tags.*", In(["a"]))) == []
+    assert await _paths(_Tags, {"tags": ["A"]}, field("tags.*", In(["b"]))) == ["tags"]
+
+
+async def test_an_added_item_is_checked_with_the_fields_beside_it() -> None:
+    class _Row(BaseModel):
+        kind: str
+        val: str | None = None
+        uid: UUID = Field(default_factory=uuid4)
+
+    class _Rows(BaseModel):
+        rows: list[_Row]
+
+        @model_validator(mode="after")
+        def _add(self) -> _Rows:
+            self.rows.insert(0, _Row(kind="bad"))
+            return self
+
+    rule = field("rows.*.val", RequiredIf("rows.*.kind", "bad"))
+    assert await _paths(_Rows, {"rows": [{"kind": "ok"}]}, rule) == ["rows"]
+    # The sent item keeps its own index, although it has moved and has a random default.
+    data = {"rows": [{"kind": "ok", "val": "x"}, {"kind": "ok", "val": "y"}]}
+    assert await _paths(_Rows, data, field("rows.*.val", NotIn(["y"]))) == ["rows.1.val"]
+
+
+async def test_a_list_inside_an_item_may_be_filtered() -> None:
+    class _Post(BaseModel):
+        tags: list[str]
+
+        @field_validator("tags")
+        @classmethod
+        def _drop_first(cls, value: list[str]) -> list[str]:
+            return value[1:]
+
+    class _Posts(BaseModel):
+        posts: list[_Post]
+
+    data = {"posts": [{"tags": ["ok", "evil"]}]}
+    assert await _paths(_Posts, data, field("posts.*.tags.*", In(["ok"]))) == ["posts.0.tags"]

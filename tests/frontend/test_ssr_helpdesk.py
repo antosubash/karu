@@ -14,12 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import MISSING, BaseModel
 from rich.console import Console as RichConsole
 from starlette.datastructures import UploadFile
 
 from karu import Options, Routes
-from karu._internal.json import Sometimes
 from karu.config.env import Env, read_testing_env
 from karu.console.builtin import InfoCommand, RouteListCommand, default_commands
 from karu.console.command import ConsoleContext
@@ -165,7 +164,7 @@ async def test_merges_pydantic_defaults_without_clobbering_none_or_unset() -> No
     class _TagAttachForm(BaseModel):
         title: str
         new_tag_color: str = "teal"
-        note: Sometimes[str] = Sometimes()
+        note: str | MISSING = MISSING
 
         @classmethod
         def rules(cls) -> tuple[Any, ...]:
@@ -176,10 +175,10 @@ async def test_merges_pydantic_defaults_without_clobbering_none_or_unset() -> No
                 ),
             )
 
-    # Omitted default field uses "teal"; omitted Sometimes field stays absent.
+    # Omitted default field uses "teal"; omitted MISSING field stays absent.
     parsed = await validate(_TagAttachForm, {"title": "Docs"})
     assert parsed.new_tag_color == "teal"
-    assert not parsed.note.is_set
+    assert parsed.note is MISSING
     assert seen_ctx["val"] is None
     assert "note" not in seen_ctx["data"]
     assert seen_ctx["data"]["new_tag_color"] == "teal"

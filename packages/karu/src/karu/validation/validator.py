@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from pydantic import TypeAdapter
+from pydantic import MISSING, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from karu._internal.json import UNSET, Sometimes, decode_json
+from karu._internal.json import decode_json
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
@@ -46,7 +46,7 @@ def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
 
 
 def _merge_validated_defaults(raw: Mapping[str, Any], validated: Any) -> Mapping[str, Any]:
-    """Fill omitted top-level keys in raw from Phase 1 validated defaults (skipping UNSET)."""
+    """Fill omitted top-level keys in raw from Phase 1 validated defaults (skipping MISSING)."""
     defaults = to_plain_mapping(validated, None)
     if not defaults:
         return raw
@@ -55,7 +55,7 @@ def _merge_validated_defaults(raw: Mapping[str, Any], validated: Any) -> Mapping
     for key, val in defaults.items():
         if key in merged:
             continue
-        if val is UNSET or (isinstance(val, Sometimes) and not val.is_set):
+        if val is MISSING:
             continue
         merged[key] = val
         changed = True

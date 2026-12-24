@@ -153,7 +153,7 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 
 ## JSON encoding (`karu.jsonlib`)
 
-`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
+`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `MISSING` values, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 

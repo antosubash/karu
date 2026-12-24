@@ -9,31 +9,26 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import MISSING, BaseModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from karu._internal.json import Sometimes
+__all__ = ["UNRESOLVED", "annotation_at_path", "db_bind_value", "parse_at_path"]
 
-__all__ = ["MISSING", "annotation_at_path", "db_bind_value", "parse_at_path"]
-
-MISSING: Any = object()
+UNRESOLVED: Any = object()
 _NUMERIC_SCALARS: tuple[type[Any], ...] = (int, float, Decimal)
 
 
 def _unwrap(tp: Any) -> Any:
-    """Strip Annotated / Optional / Sometimes wrappers to the effective declared type."""
+    """Strip Annotated / Optional / MISSING wrappers to the effective declared type."""
     while True:
         origin = get_origin(tp)
         if origin is Annotated:
             tp = get_args(tp)[0]
         elif origin in (Union, types.UnionType):
-            non_none = [a for a in get_args(tp) if a is not type(None)]
-            if len(non_none) != 1:
+            declared = [a for a in get_args(tp) if a is not type(None) and a is not MISSING]
+            if len(declared) != 1:
                 return tp
-            tp = non_none[0]
-        elif origin is Sometimes:
-            args = get_args(tp)
-            tp = args[0] if args else Any
+            tp = declared[0]
         else:
             return tp
 
@@ -44,20 +39,20 @@ def _field_type(owner: Any, name: str) -> Any:
         info = fields.get(name) or next(
             (f for f in fields.values() if name in (f.alias, f.validation_alias)), None
         )
-        return info.annotation if info is not None else MISSING
+        return info.annotation if info is not None else UNRESOLVED
     if isinstance(owner, type) and (
         dataclasses.is_dataclass(owner) or hasattr(owner, "__annotations__")
     ):
         try:
             hints = get_type_hints(owner, include_extras=True)
         except Exception:
-            return MISSING
-        return hints.get(name, MISSING)
-    return MISSING
+            return UNRESOLVED
+        return hints.get(name, UNRESOLVED)
+    return UNRESOLVED
 
 
 def annotation_at_path(cls: Any, path: str) -> Any:
-    """Return the declared annotation at a concrete dotted path ("lines.0.id"), else MISSING."""
+    """Return the declared annotation at a concrete dotted path ("lines.0.id"), else UNRESOLVED."""
     current: Any = cls
     for segment in path.split("."):
         current = _unwrap(current)
@@ -65,17 +60,17 @@ def annotation_at_path(cls: Any, path: str) -> Any:
         args = get_args(current)
         if segment.isdigit() and origin is not None and isinstance(origin, type):
             if issubclass(origin, Mapping):
-                current = args[1] if len(args) == 2 else MISSING
+                current = args[1] if len(args) == 2 else UNRESOLVED
             elif issubclass(origin, Sequence) or origin in (list, tuple, set, frozenset):
-                current = args[0] if args else MISSING
+                current = args[0] if args else UNRESOLVED
             else:
-                return MISSING
+                return UNRESOLVED
         elif origin is not None and isinstance(origin, type) and issubclass(origin, Mapping):
-            current = args[1] if len(args) == 2 else MISSING
+            current = args[1] if len(args) == 2 else UNRESOLVED
         else:
             current = _field_type(current, segment)
-        if current is MISSING:
-            return MISSING
+        if current is UNRESOLVED:
+            return UNRESOLVED
     return current
 
 
@@ -85,23 +80,23 @@ def _adapter(tp: Any) -> TypeAdapter[Any]:
 
 
 def parse_at_path(cls: Any, path: str, value: Any) -> Any:
-    """Validate value against the declared type at path; return MISSING if impossible/invalid."""
+    """Validate value against the declared type at path; return UNRESOLVED if impossible/invalid."""
     if cls is None or not path:
-        return MISSING
+        return UNRESOLVED
     tp = annotation_at_path(cls, path)
-    if tp is MISSING:
-        return MISSING
+    if tp is UNRESOLVED:
+        return UNRESOLVED
     try:
         try:
             adapter = _adapter(tp)
         except TypeError:  # unhashable annotation metadata: build uncached
             adapter = TypeAdapter(tp)
     except Exception:
-        return MISSING
+        return UNRESOLVED
     try:
         return adapter.validate_python(value)
     except (PydanticValidationError, TypeError, ValueError):
-        return MISSING
+        return UNRESOLVED
 
 
 def db_bind_value(cls: Any, path: str, value: Any) -> Any:
@@ -113,10 +108,10 @@ def db_bind_value(cls: Any, path: str, value: Any) -> Any:
     if not isinstance(value, str) or cls is None:
         return value
     tp = annotation_at_path(cls, path)
-    if tp is MISSING:
+    if tp is UNRESOLVED:
         return value
     target = _unwrap(tp)
     if target is bool or (isinstance(target, type) and issubclass(target, _NUMERIC_SCALARS)):
         parsed = parse_at_path(cls, path, value)
-        return value if parsed is MISSING else parsed
+        return value if parsed is UNRESOLVED else parsed
     return value

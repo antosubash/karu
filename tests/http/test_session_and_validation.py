@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 import pytest
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import MISSING, BaseModel, Field, TypeAdapter
 from starlette.datastructures import UploadFile
 
 from karu._internal.clock import FrozenClock
 from karu._internal.errors import ForbiddenError
-from karu._internal.json import SecretStr, Sometimes
+from karu._internal.json import SecretStr
 from karu.app import App
 from karu.config.models import Config, DatabaseConfig, HashingConfig, SessionConfig
 from karu.cookie import Cookie
@@ -477,28 +477,27 @@ async def test_start_session_cookie_store_and_csrf_middleware() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. Validation: Sometimes, raw JSON fast path, authorize(), Phase 2 skip
+# 4. Validation: MISSING, raw JSON fast path, authorize(), Phase 2 skip
 # ---------------------------------------------------------------------------
 
 
 class _PatchPayload(BaseModel):
-    name: Sometimes[str] = Sometimes()
-    nickname: Sometimes[str | None] = Sometimes()
+    name: str | MISSING = MISSING
+    nickname: str | MISSING | None = MISSING
 
 
-async def test_sometimes_omitted_vs_null() -> None:
+async def test_missing_omitted_vs_null() -> None:
     omitted = await validate(_PatchPayload, {})
-    assert not omitted.name.is_set
-    assert not omitted.nickname.is_set
+    assert omitted.name is MISSING
+    assert omitted.nickname is MISSING
 
     explicit_null = await validate(_PatchPayload, {"nickname": None})
-    assert not explicit_null.name.is_set
-    assert explicit_null.nickname.is_set
-    assert explicit_null.nickname.value is None
+    assert explicit_null.name is MISSING
+    assert explicit_null.nickname is None
 
     with pytest.raises(ValidationError) as exc_info:
         await validate(_PatchPayload, {"name": None})
-    assert "name" in exc_info.value.errors
+    assert set(exc_info.value.errors) == {"name"}
 
 
 async def test_raw_json_fast_path(monkeypatch: pytest.MonkeyPatch) -> None:

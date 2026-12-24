@@ -19,14 +19,8 @@ __all__ = [
 ]
 
 
-def _is_internal_union_branch(part: str) -> bool:
-    return part == "is-instance[Sometimes]" or part.startswith(
-        ("function-after[Sometimes(", "function-after[Sometimes,")
-    )
-
-
 def format_loc(loc: Sequence[int | str]) -> str:
-    cleaned = [str(part) for part in loc if not _is_internal_union_branch(str(part))]
+    cleaned = [str(part) for part in loc]
     return ".".join(cleaned) if cleaned else "__root__"
 
 
@@ -69,8 +63,6 @@ def extract_pydantic_errors(
     failed_paths: set[str] = set()
     for err in exc.errors(include_url=False):
         raw_loc = err.get("loc", ())
-        if any(str(part) == "is-instance[Sometimes]" for part in raw_loc):
-            continue
         path = format_loc(raw_loc)
         field_err = (err.get("ctx") or {}).get("error")
         if isinstance(getattr(field_err, "field", None), str) and isinstance(field_err, ValueError):

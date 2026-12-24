@@ -34,7 +34,7 @@ Key exports in `karu.validation`:
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
-> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` are re-exported from `karu.validation` (canonical definition in `karu._internal.json`) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`.
+> **Omitted vs explicit `null`:** Declare the field as `nickname: str | None | MISSING = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `model.update()`, `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
 >
 > **`pydantic.EmailStr`:** Karu installs `pydantic` without the `[email]` extra. Using `EmailStr` requires adding `email-validator` (`uv add email-validator` or `pydantic[email]`), or validating email format with `Custom(...)`.
 >

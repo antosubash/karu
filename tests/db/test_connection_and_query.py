@@ -10,10 +10,11 @@ from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
+from pydantic import MISSING
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError
 
-from karu._internal.json import UNSET, SecretStr, Sometimes
+from karu._internal.json import SecretStr
 from karu._internal.scope import after_commit, current_tx, enter_unit
 from karu.config.models import DatabaseConfig
 from karu.db import (
@@ -547,11 +548,11 @@ async def test_json_vector_and_decimal() -> None:
     @dataclasses.dataclass
     class Patch:
         name: str
-        bio: Sometimes[str] = dataclasses.field(default_factory=lambda: Sometimes(UNSET))
+        bio: str | MISSING = MISSING
         meta: JSON[dict[str, Any]] = dataclasses.field(default_factory=lambda: JSON({"a": 1}))
         _karu_internal: str = "skip"
 
-    extracted = values(Patch(name="Ada", meta=JSON({"ok": True, "omit": Sometimes(UNSET)})))
+    extracted = values(Patch(name="Ada", meta=JSON({"ok": True, "omit": MISSING})))
     assert extracted == {"name": "Ada", "meta": '{"ok":true}'}
 
     with pytest.raises(TypeError, match="secret"):

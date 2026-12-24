@@ -375,9 +375,17 @@ async def test_colliding_recursive_models_do_not_duplicate_on_reuse() -> None:
     try:
         spec = generate_openapi(app)
         schemas = spec["components"]["schemas"]
-        assert "Node" in schemas
-        assert "Node_2" in schemas
-        assert "Node_3" not in schemas
+        # One component each, named after the module path because the class names collide.
+        assert len(schemas) == 2
+        assert all(name.endswith("___locals___Node") for name in schemas)
+        assert {frozenset(s["properties"]) for s in schemas.values()} == {
+            frozenset({"a", "child"}),
+            frozenset({"b", "child"}),
+        }
+        for path, own in (("/api/a", "a"), ("/api/b1", "b")):
+            content = spec["paths"][path]["get"]["responses"]["200"]["content"]
+            ref = content["application/json"]["schema"]["$ref"].rpartition("/")[2]
+            assert own in schemas[ref]["properties"]
     finally:
         await app.close()
 
@@ -432,11 +440,11 @@ async def test_optional_path_param_nullable_annotation_and_mutually_recursive_re
         assert page_param["schema"] == {"type": "integer"}
 
         schemas = spec["components"]["schemas"]
-        assert "Node" in schemas
-        assert "Edge" in schemas
-        assert "Node_2" in schemas
-        assert "Edge_2" in schemas
-        assert "Node_3" not in schemas
-        assert "Edge_3" not in schemas
+        assert sorted(name.rpartition("___")[2] for name in schemas) == [
+            "Edge",
+            "Edge",
+            "Node",
+            "Node",
+        ]
     finally:
         await app.close()

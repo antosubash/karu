@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from karu._internal.json import UNSET, SecretStr, Sometimes
+from pydantic import MISSING
+
+from karu._internal.json import SecretStr
 from karu._internal.scope import enter_unit
 from karu.db import (
     DB,
@@ -49,7 +51,7 @@ class _RecordingObserver(BaseTransactionObserver):
 @dataclass(frozen=True, slots=True)
 class _PayloadRow:
     name: str
-    optional_field: Sometimes[str]
+    optional_field: str | MISSING
     _karu_internal: str = "skip"
 
 
@@ -146,7 +148,7 @@ async def contract_transactions_and_savepoints(db: DB) -> None:
 
 
 async def contract_json_decimal_and_listeners(db: DB) -> None:
-    """Verify JSON secret fail-closed, Sometimes UNSET omission, Decimal, and QueryListener."""
+    """Verify JSON secret fail-closed, MISSING omission, Decimal, and QueryListener."""
     events: list[QueryEvent] = []
     db.on_query(events.append)
 
@@ -161,9 +163,9 @@ async def contract_json_decimal_and_listeners(db: DB) -> None:
         ),
     )
 
-    extracted = values(_PayloadRow(name="alpha", optional_field=Sometimes(UNSET)))
+    extracted = values(_PayloadRow(name="alpha", optional_field=MISSING))
     require_capability(
-        extracted == {"name": "alpha"}, f"UNSET/_karu_* omission failed: {extracted}"
+        extracted == {"name": "alpha"}, f"MISSING/_karu_* omission failed: {extracted}"
     )
 
     refused = False

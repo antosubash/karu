@@ -44,10 +44,10 @@ class ValidationContext:
         e.g. ``int`` / ``Decimal`` / nested models. Returns ``default`` (or the raw value) when
         the path has no declared type or the value does not validate.
         """
-        from karu.validation._typed import MISSING, parse_at_path
+        from karu.validation._typed import UNRESOLVED, parse_at_path
 
         out = parse_at_path(self.model, self.field_path, value)
-        if out is MISSING:
+        if out is UNRESOLVED:
             return value if default is _MISSING else default
         return out
 

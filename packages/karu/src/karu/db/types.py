@@ -9,7 +9,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from karu._internal.json import Sometimes, _UnsetType, decode_json, encode_json
+from pydantic import MISSING
+
+from karu._internal.json import decode_json, encode_json
 
 __all__ = [
     "JSON",
@@ -199,9 +201,9 @@ def _coerce_value(val: Any) -> Any:
 def values(obj: Any) -> dict[str, Any]:
     """Extract column-value pairs from a mapping or dataclass instance.
 
-    Skips ``_karu_*`` internal dataclass fields, omits ``UNSET`` / unset
-    ``Sometimes`` wrappers, unwraps set ``Sometimes`` values, encodes ``JSON``
-    via Karu's secret-safe codec, and formats ``Vector`` literals.
+    Skips ``_karu_*`` internal dataclass fields, omits values that are
+    Pydantic's ``MISSING``, encodes ``JSON`` via Karu's secret-safe codec, and
+    formats ``Vector`` literals.
     """
     raw_items: list[tuple[str, Any]]
     if isinstance(obj, Mapping):
@@ -217,11 +219,7 @@ def values(obj: Any) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
     for key, val in raw_items:
-        if isinstance(val, _UnsetType):
+        if val is MISSING:
             continue
-        if isinstance(val, Sometimes):
-            if not val.is_set:
-                continue
-            val = val.value
         out[key] = _coerce_value(val)
     return out

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -323,6 +324,112 @@ async def test_recover_twice_runs_each_step_once(tmp_path: Path, store_kind: str
         assert (await karu.workflow.status(never_started)).result == "rested"
         client.travel(timedelta(hours=1))
         assert await client.app.workflows.recover() == 0
+
+
+class LongNap(Workflow):
+    name = "ops.long_nap"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        await ctx.sleep(86400)
+        await ctx.wait_for_signal("go", timeout=3600)
+        await ctx.sleep(86400)
+        return "rested"
+
+
+@STORES
+async def test_extra_wake_ups_do_not_multiply(tmp_path: Path, store_kind: str) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, queue):
+        client.app.workflows.register(LongNap)
+        rid = await karu.workflow.start(LongNap)
+        for _ in range(5):  # the workers are behind, so each sweep adds a job
+            client.travel(timedelta(minutes=5))
+            assert await client.app.workflows.recover() == 1
+        assert await queue.size() == 6
+        await _drain(client)
+        assert await queue.size() == 1
+
+        client.travel(timedelta(days=1))
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).waiting_signal == "go"
+        await karu.workflow.signal(rid, "go")
+        await karu.workflow.signal(rid, "go")
+        await _drain(client)
+        client.travel(timedelta(hours=2))  # the timeout of the finished wait
+        await _drain(client)
+        assert await queue.size() == 1
+        client.travel(timedelta(days=1))
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).result == "rested"
+
+
+@STORES
+async def test_a_lost_worker_never_loses_the_timer(
+    tmp_path: Path, store_kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def die(*_: Any, **__: Any) -> None:
+        raise asyncio.CancelledError
+
+    async with _running_app(tmp_path, store_kind) as (client, queue):
+        rid = await karu.workflow.start(Napper)
+        await queue.clear()
+        manager = client.app.workflows
+        with monkeypatch.context() as patch:
+            patch.setattr(type(manager.store), "transition_status", die)
+            with pytest.raises(asyncio.CancelledError):
+                await manager.run_once(rid)
+        assert await queue.size() == 1
+        client.travel(timedelta(seconds=120))
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).result == "rested"
+
+
+class TimedWait(Workflow):
+    name = "ops.timed_wait"
+
+    async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        if "nap" in payload:
+            await ctx.sleep(payload["nap"])
+            return "rested"
+        return await ctx.wait_for_signal("go", timeout=3600)
+
+
+@STORES
+@pytest.mark.parametrize("failures", [1, 3])
+@pytest.mark.parametrize("payload", [{"nap": 4}, {"nap": 60}, {}])
+async def test_a_failed_push_does_not_strand_the_run(
+    tmp_path: Path,
+    store_kind: str,
+    failures: int,
+    payload: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _running_app(tmp_path, store_kind) as (client, queue):
+        client.app.workflows.register(TimedWait)
+        rid = await karu.workflow.start(TimedWait, payload)
+        push, left = queue.push, [failures]
+
+        async def flaky(*args: Any, **kwargs: Any) -> Any:
+            if left[0]:
+                left[0] -= 1
+                raise ConnectionError("queue is down")
+            return await push(*args, **kwargs)
+
+        monkeypatch.setattr(queue, "push", flaky)
+        for _ in range(4):  # the job's own retries
+            await _drain(client)
+            client.travel(timedelta(seconds=10))
+        # A nap of 4 seconds is over by the first retry, so it needs no second push.
+        assert left == [0] or payload == {"nap": 4}
+        if failures == 3 and payload == {"nap": 60}:
+            client.travel(timedelta(seconds=120))
+            assert await client.app.workflows.recover() == 1
+            await _drain(client)
+        if not payload:
+            await karu.workflow.signal(rid, "go", "yes")
+        client.travel(timedelta(seconds=120))
+        await _drain(client)
+        run = await karu.workflow.status(rid)
+        assert (run.status, run.result) == ("completed", "rested" if payload else "yes")
 
 
 @STORES

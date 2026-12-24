@@ -70,12 +70,13 @@ def keeps_nothing(cache: Any) -> bool:
 
 
 async def plan_debounce(
-    manager: Any, job_obj: Any, envelope: JobEnvelope, *, driver: Any
+    manager: Any, job_obj: Any, envelope: JobEnvelope, *, driver: Any, replaced: bool = False
 ) -> JobEnvelope:
     """Return ``envelope`` as it should be queued, with ``max_wait`` applied to its delay.
 
     Once the group has waited for ``max_wait``, the result has no debounce key: that job runs
-    even if newer dispatches arrive before a busy worker gets to it.
+    even if newer dispatches arrive before a busy worker gets to it. ``replaced`` marks a job that
+    a later one in the same bulk dispatch replaces, so ``max_wait`` doesn't apply to it.
     """
     manager.require_shared_cache(driver, "Debounced jobs")
     if keeps_nothing(manager.cache):
@@ -84,11 +85,12 @@ async def plan_debounce(
     options = job_options_of(job_obj)
     max_wait = options["max_wait"]
     window = envelope.available_at - envelope.created_at
-    own_delay = window > options["debounce_for"]
+    # The window went through epoch-sized floats, which are only exact to about a microsecond.
+    own_delay = window > options["debounce_for"] + 0.001
     # A dispatch that waited for its transaction counts from the commit.
     now = now_ts(manager.clock)
     envelope = replace(envelope, created_at=now, available_at=now + window)
-    if max_wait is None or own_delay:
+    if max_wait is None or own_delay or replaced:
         return envelope
     since = now if state is None or state.pending_since is None else state.pending_since
     limit = since + max_wait

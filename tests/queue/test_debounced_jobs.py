@@ -197,6 +197,32 @@ async def test_max_wait_holds_when_workers_are_behind(setup: Setup) -> None:
     assert await setup.after(30) == ["1:145"]
 
 
+async def test_bulk_after_max_wait_still_runs_only_the_latest(setup: Setup) -> None:
+    await setup.dispatch(1, "old")
+    setup.clock.travel(timedelta(seconds=500))
+    await setup.queue.bulk([Reindex(1, note) for note in ("a", "b", "c")])
+    assert await setup.after(0) == ["1:c"]
+    assert await setup.after(60) == []
+
+
+async def test_max_wait_applies_to_a_fractional_window() -> None:
+    clock = FrozenClock(datetime(2026, 7, 1, tzinfo=UTC))
+    cache = CacheManager({"default": MemoryStore(clock=clock)}, clock=clock)
+    queue = QueueManager({"q": MemoryDriver(clock=clock)}, default="q", cache=cache, clock=clock)
+    seen: list[int] = []
+
+    @queue.register_job
+    @job(debounce_for=0.2, max_wait=1)
+    async def fractional(n: int) -> None:
+        seen.append(n)
+
+    for n in range(15):
+        await queue.dispatch(fractional(n=n))
+        clock.travel(timedelta(seconds=0.1))
+        await Worker(queue, stop_when_empty=True, log_jobs=False).run()
+    assert len(seen) == 1
+
+
 async def test_a_longer_own_delay_is_kept_and_remembered(setup: Setup) -> None:
     day = 86400.0
     assert await setup.queue.dispatch(Reindex(1, "alone"), delay=3600) is not None

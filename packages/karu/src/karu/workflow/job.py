@@ -1,0 +1,65 @@
+"""The queue job that runs one turn of a workflow."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from karu._internal.scope import require_app
+from karu.queue.contracts import JobReleasedError
+
+__all__ = ["QUEUE_TIMER_FIRST", "RunWorkflowJob"]
+
+#: A timer at least this long is queued before its run is saved as waiting. A shorter one could
+#: arrive while the run is still being saved, so it is queued afterwards.
+QUEUE_TIMER_FIRST = timedelta(seconds=5)
+
+
+@dataclass(slots=True)
+class RunWorkflowJob:
+    """Allowlisted JSON-only queue job driving one deterministic workflow turn."""
+
+    __karu_job_name__ = "karu.workflow.run"
+    queue = "default"
+    after_commit = True
+    # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
+    # dead worker.
+    timeout = 3600.0
+
+    run_id: str
+    # The end of the sleep or timeout this job was queued for; None for every other wake-up.
+    wake_at: str | None = None
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"run_id": self.run_id, "wake_at": self.wake_at}
+
+    async def handle(self) -> None:
+        app = require_app("karu.workflow.run")
+        if await self._has_nothing_to_do(app.workflows):
+            return
+        run = await app.workflows.run_once(self.run_id)
+        if run is not None and run.status == "running":
+            # Keep this wake-up until the lease is up: if the worker holding the run is dead, it is
+            # the only one left.
+            raise JobReleasedError(
+                delay=app.workflows._seconds_until_free(run),
+                reason=f"Workflow run {self.run_id} is held.",
+            )
+
+    async def _has_nothing_to_do(self, workflows: Any) -> bool:
+        """Whether this wake-up came too early and the run's own timer job will still arrive.
+
+        Running such a turn would queue another timer job, so every extra wake-up would add one
+        that repeats at each later sleep.
+        """
+        run = await workflows.store.get_run(self.run_id)
+        if run is None or run.status != "waiting" or run.wake_at is None:
+            return False
+        if run.wake_at - workflows._now() < QUEUE_TIMER_FIRST:
+            return False  # due, or so short that its timer may not have been queued
+        if self.wake_at is not None and datetime.fromisoformat(self.wake_at) == run.wake_at:
+            return False  # this is the timer job, on a worker whose clock is ahead
+        return run.waiting_signal is None or not await workflows.store.has_pending_signal(
+            self.run_id, run.waiting_signal
+        )

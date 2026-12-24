@@ -22,7 +22,8 @@ async def recover_runs(
 ) -> int:
     """Queue every stranded run again and return how many there were.
 
-    A wake-up too many is harmless: only one worker can claim a run, and finished steps replay.
+    A wake-up too many is harmless: only one worker can claim a run, finished steps replay, and a
+    job that finds nothing to do ends without queueing another.
     """
     if grace < timedelta(0):
         raise ValueError("grace must not be negative.")

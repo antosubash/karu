@@ -39,7 +39,7 @@ def _page(title: str, body: str, *, status: int = 200) -> Response:
 def _http_error(exc: Exception) -> HttpError:
     if isinstance(exc, InvalidClaimTokenError):
         return InvalidSignatureError("This link is invalid or has expired.")
-    return NotFoundError("This link was already used, or its workflow has ended.")
+    return NotFoundError("This link no longer works: its workflow has ended.")
 
 
 async def _confirm(r: Request) -> Response:
@@ -60,7 +60,11 @@ async def _resume(r: Request) -> Response:
         await r.app.workflows.resume_with_link(r.path_params["token"])
     except (InvalidClaimTokenError, WorkflowNotFoundError) as exc:
         raise _http_error(exc) from exc
-    return _page("Thank you", "<p>Your response was received.</p>", status=202)
+    return _page(
+        "Thank you",
+        "<p>Your response was sent. If this was already decided, the first answer counts.</p>",
+        status=202,
+    )
 
 
 def resume_routes(r: Any, *, path: str = "/workflows/resume") -> None:

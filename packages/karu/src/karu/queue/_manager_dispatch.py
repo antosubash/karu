@@ -163,6 +163,7 @@ async def _push_items(
     acquired_locks: list[JobEnvelope] = []
     ready_envs: list[JobEnvelope] = []
     debounced: list[tuple[str, JobEnvelope]] = []
+    last_of_group = {env.debounce_key: env.id for _, env, _, _ in items}
     try:
         for job_obj, env, unique, unique_for in items:
             if unique:
@@ -172,7 +173,13 @@ async def _push_items(
                 acquired_locks.append(acquired)
                 ready_envs.append(acquired)
             elif env.debounce_key is not None and not isinstance(drv, SyncDriver):
-                planned = await plan_debounce(manager, job_obj, env, driver=drv)
+                planned = await plan_debounce(
+                    manager,
+                    job_obj,
+                    env,
+                    driver=drv,
+                    replaced=last_of_group[env.debounce_key] != env.id,
+                )
                 debounced.append((env.debounce_key, planned))
                 ready_envs.append(planned)
             elif env.debounce_key is not None:

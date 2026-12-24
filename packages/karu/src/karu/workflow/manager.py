@@ -1,4 +1,4 @@
-"""Per-App WorkflowManager and allowlisted RunWorkflowJob queue driver."""
+"""Per-App WorkflowManager: starts, runs, signals and queries durable workflow runs."""
 
 from __future__ import annotations
 
@@ -7,17 +7,15 @@ import contextlib
 import logging
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock, NoOpTracer
-from karu._internal.scope import require_app
-from karu.queue.contracts import JobReleasedError
 from karu.tracing.context import active_tracer, resolve_app_tracer
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.events import announce_end
+from karu.workflow.job import QUEUE_TIMER_FIRST, RunWorkflowJob
 from karu.workflow.maintenance import (
     PRUNE_AFTER,
     RECOVER_GRACE,
@@ -56,34 +54,6 @@ from karu.workflow.types import (
 __all__ = ["RunWorkflowJob", "WorkflowManager"]
 
 _logger = logging.getLogger("karu.workflow")
-
-
-@dataclass(slots=True)
-class RunWorkflowJob:
-    """Allowlisted JSON-only queue job driving one deterministic workflow turn."""
-
-    __karu_job_name__ = "karu.workflow.run"
-    queue = "default"
-    after_commit = True
-    # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
-    # dead worker.
-    timeout = 3600.0
-
-    run_id: str
-
-    def to_payload(self) -> dict[str, Any]:
-        return {"run_id": self.run_id}
-
-    async def handle(self) -> None:
-        app = require_app("karu.workflow.run")
-        run = await app.workflows.run_once(self.run_id)
-        if run is not None and run.status == "running":
-            # Keep this wake-up until the lease is up: if the worker holding the run is dead, it is
-            # the only one left.
-            raise JobReleasedError(
-                delay=app.workflows._seconds_until_free(run),
-                reason=f"Workflow run {self.run_id} is held.",
-            )
 
 
 class WorkflowManager:
@@ -170,8 +140,9 @@ class WorkflowManager:
         *,
         workflow_name: str,
         queue: str | None = None,
-        delay: float | None = None,
+        wake_at: datetime | None = None,
     ) -> None:
+        delay = None if wake_at is None else max(0.0, (wake_at - self._now()).total_seconds())
         if self._queue_resolver is None:
             return
         queue_mgr = self._queue_resolver()
@@ -185,7 +156,7 @@ class WorkflowManager:
             if getattr(default_drv, "supports_retry", True) is False:
                 return
         await queue_mgr.dispatch(
-            RunWorkflowJob(run_id=run_id),
+            RunWorkflowJob(run_id, None if wake_at is None else wake_at.isoformat()),
             queue=target_queue,
             delay=delay,
         )
@@ -537,6 +508,30 @@ class WorkflowManager:
             except _SuspendWorkflowError as susp:
                 if span is not None:
                     span.set_attribute("karu.workflow.status", "waiting")
+                # Queue a long timer before saving the wait: a worker that dies in between then
+                # leaves a run that is taken over, not one that sleeps forever.
+                early = susp.wake_at is not None and susp.wake_at - self._now() >= QUEUE_TIMER_FIRST
+                if early and (await self.status(run_id)).status == "running":  # not cancelled
+                    try:
+                        await self._enqueue(
+                            run_id,
+                            workflow_name=claimed.name,
+                            queue=claimed.queue,
+                            wake_at=susp.wake_at,
+                        )
+                    except Exception:
+                        # Save the wait as already due, so that a retry of this job, a signal or
+                        # recover() continues the run. Its real end is in the history.
+                        await self._store.transition_status(
+                            run_id,
+                            "waiting",
+                            expected_statuses=("running",),
+                            lease_token=claimed.lease_token,
+                            wake_at=self._now(),
+                            waiting_signal=susp.waiting_signal,
+                            now=self._now(),
+                        )
+                        raise
                 updated = await self._store.transition_status(
                     run_id,
                     "waiting",
@@ -559,10 +554,12 @@ class WorkflowManager:
                     if child_run is not None and child_run.status in TERMINAL_STATUSES:
                         await self._enqueue(run_id, workflow_name=claimed.name, queue=claimed.queue)
                         requeued_immediately = True
-                if susp.wake_at is not None and not requeued_immediately:
-                    delay = max(0.0, (susp.wake_at - self._now()).total_seconds())
+                if susp.wake_at is not None and not early and not requeued_immediately:
                     await self._enqueue(
-                        run_id, workflow_name=claimed.name, queue=claimed.queue, delay=delay
+                        run_id,
+                        workflow_name=claimed.name,
+                        queue=claimed.queue,
+                        wake_at=susp.wake_at,
                     )
                 return updated
             except _TurnLostError:

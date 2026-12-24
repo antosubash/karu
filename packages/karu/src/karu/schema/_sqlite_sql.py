@@ -130,24 +130,49 @@ def table_sql(conn: Any, table: str) -> str:
 
 
 _UNIQUE = re.compile(
-    rf"\s*constraint\s+({_QUOTED.pattern}|[\w$]+)\s+unique\s*\((?P<on>.*)\)[^)]*", re.I | re.S
+    rf"\bconstraint\s+(?P<name>{_QUOTED.pattern}|[\w$]+)\s+unique\s*(?=\()|{_TOKEN.pattern}",
+    re.IGNORECASE,
 )
+
+
+def _listed_columns(sql: str) -> list[str]:
+    """Return the names in the parentheses that ``sql`` starts with."""
+    names: list[str] = []
+    for match in re.finditer(rf"{_QUOTED.pattern}|[\w$]+|[,)]", sql):
+        if match[0] == ")":
+            break
+        if match[0] != ",":
+            names.append(_unquoted(match[0]))
+    return names
 
 
 def unique_constraints(conn: Any, table: str) -> list[dict[str, Any]]:
     """List the unique constraints of a table on any database.
 
-    On SQLite, SQLAlchemy finds one constraint per set of columns, and mixes up quoted names.
+    SQLAlchemy finds one constraint per set of columns on SQLite, and mixes up quoted names. So
+    SQLite says here which columns are unique, and the SQL of the table only gives the names.
     """
-    inspector = sa.inspect(conn)
-    found: list[dict[str, Any]] = [dict(rule) for rule in inspector.get_unique_constraints(table)]
+    found: list[dict[str, Any]] = [
+        dict(rule) for rule in sa.inspect(conn).get_unique_constraints(table)
+    ]
     if conn.dialect.name != "sqlite":
         return found
-    stored = {col["name"].lower(): col["name"] for col in inspector.get_columns(table)}
+    enforced: dict[tuple[str, ...], list[str]] = {}
+    for index in conn.exec_driver_sql(f"PRAGMA index_list({quote(table)})").mappings().all():
+        if index["origin"] == "u":
+            info = conn.exec_driver_sql(f"PRAGMA index_info({quote(index['name'])})")
+            on = [row["name"] for row in info.mappings()]
+            enforced[tuple(name.lower() for name in on)] = on
+    sql = _TOKEN.sub(
+        lambda m: " " if m[0].startswith(("--", "/*")) else m[0], table_sql(conn, table)
+    )
     named: list[dict[str, Any]] = []
-    for definition in _definitions(table_sql(conn, table)):
-        if match := _UNIQUE.fullmatch(definition):
-            parts = (_DEFINED_NAME.match(part) for part in match["on"].split(","))
-            columns = [stored[_unquoted(part[1]).lower()] for part in parts if part]
-            named.append({"name": _unquoted(match[1]), "column_names": columns})
-    return [*(rule for rule in found if rule["name"] is None), *named]
+    for match in _UNIQUE.finditer(sql):
+        if match["name"]:
+            key = tuple(name.lower() for name in _listed_columns(sql[match.end() :]))
+            if key in enforced:
+                named.append({"name": _unquoted(match["name"]), "column_names": enforced[key]})
+    unnamed = [rule for rule in found if rule["name"] is None]
+    known = [rule["column_names"] for rule in (*unnamed, *named)]
+    rest = [{"name": None, "column_names": on} for on in enforced.values() if on not in known]
+    return [*unnamed, *rest, *named]

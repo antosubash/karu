@@ -277,3 +277,18 @@ async def test_a_unique_rule_that_a_foreign_key_needs_is_kept(db: DB) -> None:
         await s.alter("p", lambda t: t.drop_unique("uq_p_code"))
     await db.table("p").insert({"code": "x"})
     await db.table("c").insert({"code": "x"})
+
+
+async def test_unusual_sql_of_unique_rules_is_read(sqlite_db: DB) -> None:
+    db, s = sqlite_db, Schema(sqlite_db)
+    await db.exec(
+        "CREATE TABLE t (id INTEGER, x INTEGER, \"a,b\" TEXT DEFAULT 'constraint q unique (x)', "
+        "CONSTRAINT one CHECK (x > 0) CONSTRAINT two UNIQUE (x) /* CONSTRAINT no UNIQUE (id) */ "
+        'CONSTRAINT three UNIQUE ("a,b", x))'
+    )
+    expected = [("two", ["x"]), ("three", ["a,b", "x"])]
+    rules = await s.unique_constraints("t")
+    assert [(r["name"], r["column_names"]) for r in rules] == expected
+    await s.alter("t", lambda t: t.drop_column("id"))
+    rules = await s.unique_constraints("t")
+    assert sorted((r["name"], r["column_names"]) for r in rules) == sorted(expected)

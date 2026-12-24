@@ -303,5 +303,5 @@ def query(
 
 
 def without_syncing_to_search() -> _WithoutSyncingContext:
-    """Suppress search indexing in the current task and the tasks it starts."""
+    """Suppress search indexing in the current task and unit of work."""
     return _WithoutSyncingContext()

@@ -6,7 +6,68 @@ on:
   pull_request:
 
 jobs:
+  # Decides what a pull request needs:
+  #   docs   only documentation changed: the tests that read it, on the oldest Python
+  #   tests  only tests changed, maybe with documentation: everything but the browser tests
+  #   all    anything else, every push to main, and a pull request that is based on another one:
+  #          its base can change to main later, which doesn't start a new run
+  # A file that no rule names means "all". Keep it that way: a slow run beats a missed test.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # On a pull request HEAD is the merge commit, and its first parent is the base branch.
+          fetch-depth: 2
+      - id: scope
+        shell: bash # with pipefail, so a failed git diff fails the job
+        env:
+          BASE_REF: ${{ github.base_ref }} # empty on a push
+        run: |
+          run=all
+          if [ "$BASE_REF" = main ]; then
+            # --no-renames lists the old path too, so code moved into docs/ still counts as code.
+            run="$(git diff --name-only --no-renames HEAD^1 HEAD | {
+              run=docs
+              while IFS= read -r file; do
+                echo "$file" >&2
+                case "$file" in
+                  docs/*.md | packages/karu/src/karu/docs/*.md) ;;
+                  */.agents/skills/*.md | starter/README.md) ;;
+                  tests/e2e/*) run=all; break ;;
+                  tests/*/*.py) run=tests ;;
+                  */*) run=all; break ;;
+                  *.md) ;;
+                  *) run=all; break ;;
+                esac
+              done
+              cat >/dev/null
+              echo "$run"
+            })"
+          fi
+          echo "Running: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  docs:
+    needs: scope
+    if: needs.scope.outputs.run == 'docs'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.12" # the guides' examples must compile on it
+
+      - run: uv sync --frozen --dev
+      - run: uv run ruff format --check .
+      - run: uv run pytest -m docs
+
   check:
+    needs: scope
+    if: needs.scope.outputs.run != 'docs'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -133,6 +194,8 @@ jobs:
         run: uv run --with pip-audit pip-audit --desc on
 
   e2e:
+    needs: scope
+    if: needs.scope.outputs.run == 'all'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

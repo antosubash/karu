@@ -7,6 +7,7 @@ import io
 from pathlib import Path
 from typing import Any
 
+import pytest
 from rich.console import Console as RichConsole
 
 from karu.console.builtin import default_commands, standalone_commands
@@ -68,6 +69,7 @@ async def test_make_notification_workflow_mail_policy_generate_valid_python(
     assert (await check_ability(policy_cls.view, post, user=other)).allowed is False
 
 
+@pytest.mark.docs
 async def test_docs_search_helper_and_cli_command() -> None:
     hits = search_docs("UnitScope", limit=5)
     assert hits
@@ -104,6 +106,7 @@ async def test_docs_search_helper_and_cli_command() -> None:
     assert "--karu-source" in flag_output
 
 
+@pytest.mark.docs
 def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> None:
     from click.testing import CliRunner
 

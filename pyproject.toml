@@ -67,6 +67,7 @@ addopts = "-q"
 markers = [
     "integration: tests using real sockets or external services",
     "benchmark: hot-path performance benchmarks",
+    "docs: tests that read the guides, READMEs or skills; CI runs only these for a docs change",
     "e2e: real-browser Playwright end-to-end tests",
 ]
 

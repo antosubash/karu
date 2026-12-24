@@ -274,6 +274,7 @@ async def test_database_cache_store_hints_create_cache_tables_when_missing(tmp_p
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.docs
 def test_docs_cover_cache_tables_testclient_host_and_stream_proxy() -> None:
     assert "create_cache_tables" in read_doc("database-and-migrations.md")
     assert "create_cache_tables" in read_doc("async-and-operations.md")

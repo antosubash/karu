@@ -416,7 +416,7 @@ def test_signing_keys_need_an_issuer() -> None:
 
 
 def test_missing_extra_is_named_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delattr("karu.auth.social._authlib")
+    monkeypatch.delattr("karu.auth.social._authlib", raising=False)
     monkeypatch.setitem(sys.modules, "karu.auth.social._authlib", None)
     with pytest.raises(ImportError, match=r"karu\[social\]"):
         GoogleProvider(CONFIG)

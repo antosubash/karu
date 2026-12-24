@@ -32,7 +32,15 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 - Lint: `uv run ruff check .`
 - Format check / fix: `uv run ruff format --check .` / `uv run ruff format .`
 - Type check: `uv run ty check packages/karu/src tests starter`
-- Run tests: `uv run pytest`
+- Run all tests: `uv run pytest -n 4`
+- Run the documentation tests: `uv run pytest -m docs`
+
+## Which Tests to Run
+
+- **Only documentation changed** (guides, READMEs, skills): the documentation tests. CI runs only these too.
+- **Code changed:** while you work, the test files of the part you change. Run all tests once, before you open the pull request, and after that only what a fix touches.
+- CI runs everything for a code change, everything but the browser tests when only tests changed, and always everything on `main` and for a pull request based on another one. The rules are in the `scope` job of `.github/workflows/ci.yml`.
+- Mark a test that reads a guide, README or skill with `@pytest.mark.docs`, or CI skips it for a documentation change.
 
 ## Conventions
 

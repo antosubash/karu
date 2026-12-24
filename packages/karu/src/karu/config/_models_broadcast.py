@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from karu.config._names import normalize_names
 from karu.config.env import Env
 
 __all__ = ["BROADCAST_DRIVERS", "BroadcastConfig", "broadcast_from_env", "server_workers_from_env"]
@@ -27,13 +28,16 @@ class BroadcastConfig:
     #: CORS_ALLOWED_ORIGINS are always allowed.
     allowed_origins: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        normalize_names(self, "driver")
+
 
 def broadcast_from_env(env: Env, base: BroadcastConfig) -> BroadcastConfig:
     """Read BROADCAST_DRIVER/REDIS_CONNECTION/PREFIX/OUTBOX_SIZE/QUEUE/QUEUE_CONNECTION,
     BROADCAST_HISTORY/HISTORY_TTL, BROADCAST_PRESENCE_TTL/PRESENCE_HEARTBEAT and
     BROADCAST_ALLOWED_ORIGINS."""
     return BroadcastConfig(
-        driver=env.string("BROADCAST_DRIVER", base.driver).strip().lower(),
+        driver=env.string("BROADCAST_DRIVER", base.driver),
         redis_connection=env.string("BROADCAST_REDIS_CONNECTION", base.redis_connection).strip(),
         prefix=env.string("BROADCAST_PREFIX", base.prefix).strip(),
         outbox_size=env.int_("BROADCAST_OUTBOX_SIZE", base.outbox_size),

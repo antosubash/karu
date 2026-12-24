@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from karu._internal.redis_config import configured_urls
 from karu.broadcast.broadcaster import Broadcaster
 from karu.broadcast.context import broadcast_on_app, excluded_socket
 from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver
@@ -55,10 +56,8 @@ def validate_broadcast_config(opts: Any, cfg: Any, errors: list[Exception]) -> N
                     "letters, digits and _ - . : { }."
                 )
             )
-        named = set((opts.redis_urls or {}).keys())
-        has_default = bool(cfg.redis.url.get_secret_value().strip())
         conn = bcfg.redis_connection or "default"
-        if conn not in named and not (conn == "default" and has_default):
+        if conn not in configured_urls(opts, cfg):
             errors.append(
                 ValueError(
                     f"BROADCAST_DRIVER is 'redis' but Redis connection {conn!r} is not configured "

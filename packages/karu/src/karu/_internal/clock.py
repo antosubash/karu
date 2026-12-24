@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from karu._internal.protocols import Clock
 
-__all__ = ["FrozenClock", "SystemClock", "clock_timestamp", "ensure_utc"]
+__all__ = ["AppClockProxy", "FrozenClock", "SystemClock", "clock_timestamp", "ensure_utc"]
 
 
 class SystemClock:
@@ -19,6 +19,18 @@ class SystemClock:
 
     def now(self) -> datetime:
         return datetime.now(UTC)
+
+
+class AppClockProxy:
+    """Delegates clock lookups to the owning App so TestClient travel/freeze applies."""
+
+    __slots__ = ("_app",)
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+
+    def now(self) -> datetime:
+        return self._app.clock.now()
 
 
 class FrozenClock:

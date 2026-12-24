@@ -37,14 +37,12 @@ async def test_reverb_start_uses_defaults_and_graceful_server(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        on_exit: Any = None
-
-        def __init__(self, config: Any) -> None:
+        def __init__(self, config: Any, *, on_exit: Any = None) -> None:
             captured["config"] = config
+            captured["on_exit"] = on_exit
 
         async def serve(self) -> None:
             captured["served"] = True
-            captured["on_exit"] = self.on_exit
 
     monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
 
@@ -66,14 +64,12 @@ async def test_reverb_start_custom_flags_and_invalid_port(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        on_exit: Any = None
-
-        def __init__(self, config: Any) -> None:
+        def __init__(self, config: Any, *, on_exit: Any = None) -> None:
             captured["config"] = config
+            captured["on_exit"] = on_exit
 
         async def serve(self) -> None:
             captured["served"] = True
-            captured["on_exit"] = self.on_exit
 
     monkeypatch.setattr(reverb_commands, "GracefulServer", _FakeServer)
 

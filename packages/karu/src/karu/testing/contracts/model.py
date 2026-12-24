@@ -1,4 +1,4 @@
-"""Reusable cross-DB contract suite for Karu Phase 2b models and relationships."""
+"""Reusable cross-DB contract suite for Karu models and relationships."""
 
 from __future__ import annotations
 

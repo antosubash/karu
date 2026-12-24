@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from karu._internal.redis_config import configured_urls
 from karu.config._paths import anchor_sqlite_url
 from karu.config.models import DatabaseConfig
-from karu.web.response import Response, json_response
+from karu.web.response import Response, json_response, text
 
-__all__ = ["DEFAULT_READINESS_TIMEOUT", "build_readiness_response"]
+__all__ = ["DEFAULT_READINESS_TIMEOUT", "build_readiness_response", "probe_response"]
 
 DEFAULT_READINESS_TIMEOUT = 2.0
 _DEFAULT_DB_URL = DatabaseConfig().url.get_secret_value()
@@ -39,14 +40,10 @@ def _has_configured_redis(app: Any) -> bool:
     if existing is not None:
         names = getattr(existing, "names", None)
         return "default" in names() if callable(names) else False
-    cfg = getattr(app, "config", None)
-    redis_cfg = getattr(cfg, "redis", None)
-    url = getattr(redis_cfg, "url", None)
-    if url is not None and str(url.get_secret_value()).strip():
-        return True
-    opts = getattr(app, "options", None)
-    redis_urls = getattr(opts, "redis_urls", None)
-    return isinstance(redis_urls, dict) and "default" in redis_urls
+    options, config = getattr(app, "options", None), getattr(app, "config", None)
+    if options is None or config is None:
+        return False
+    return "default" in configured_urls(options, config)
 
 
 async def _check_db(app: Any, timeout: float) -> str:
@@ -86,3 +83,16 @@ async def build_readiness_response(
     if all(state == "ok" for state in checks.values()):
         return json_response({"status": "ok", "checks": checks}, status=200)
     return json_response({"status": "degraded", "checks": checks}, status=503)
+
+
+async def probe_response(
+    app: Any, method: str, path: str, *, health: str | None, ready: str | None
+) -> Response | None:
+    """Answer the health and readiness probes; ``None`` when the request is for neither."""
+    if method not in ("GET", "HEAD"):
+        return None
+    if path == health:
+        return text("ok")
+    if path == ready:
+        return await build_readiness_response(app)
+    return None

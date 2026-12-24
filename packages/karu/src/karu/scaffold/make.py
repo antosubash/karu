@@ -17,7 +17,6 @@ from karu.scaffold._make_base import (
     class_name,
     database_dir,
     make_params,
-    pluralize,
     snake_case,
     target_dir,
     uses_flat_layout,
@@ -30,6 +29,7 @@ from karu.scaffold.make_extras import (
     MakePolicyCommand,
     MakeWorkflowCommand,
 )
+from karu.strings.inflect import plural
 
 __all__ = [
     "MakeCommandCommand",
@@ -64,7 +64,7 @@ class MakeModelCommand:
         if name is None:
             return 1
         snake = snake_case(name)
-        table = c.params["table"] or pluralize(snake)
+        table = c.params["table"] or plural(snake)
         models_dir = target_dir(c, "app/models")
         app_dir = models_dir.parent
         if not write_new_file(

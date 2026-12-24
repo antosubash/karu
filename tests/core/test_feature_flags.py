@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.console import Console as RichConsole
 
 import karu
 from karu import App, Options, Registrar, Routes, ScopeError, StartupError, feature
 from karu.config.env import read_testing_env
+from karu.console import Console
 from karu.feature import (
     GLOBAL_SCOPE_KEY,
     DatabaseFeatureStore,
@@ -805,13 +808,14 @@ async def test_name_normalization_validation_and_undefined_memo() -> None:
 
 
 async def test_feature_fake_and_command_additional_surface() -> None:
-    from karu.console.command import ConsoleContext
     from karu.feature.commands import FeaturePurgeCommand
     from karu.testing import fake_features
 
-    # FeaturePurgeCommand without an app returns exit code 1
-    ctx = ConsoleContext(app=None)
-    assert await FeaturePurgeCommand().handle(ctx) == 1
+    # FeaturePurgeCommand without an app ends with exit code 1
+    out = io.StringIO()
+    console = Console(defaults=(FeaturePurgeCommand(),), console=RichConsole(file=out, width=100))
+    assert await console.arun(["feature:purge"]) == 1
+    assert "requires an application instance" in out.getvalue()
 
     async def _async_flag(_scope: Any) -> bool:
         return True

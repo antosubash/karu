@@ -1,12 +1,12 @@
-"""Internal boot-time assembly, validation, and lazy Phase 3 runtime helpers for App."""
+"""Boot-time assembly and validation of what the app and its packages register."""
 
 from __future__ import annotations
 
-import inspect
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from types import MappingProxyType
 from typing import Any
 
+from karu._internal.callables import call_with_accepted
 from karu.config.models import Config, CORSConfig
 from karu.log.logger import LogHandler
 from karu.middleware.base import MiddlewareStack, MiddlewareStacks
@@ -25,20 +25,14 @@ __all__ = [
     "merge_errors",
     "normalize_log_handlers",
     "register_and_validate_routes",
+    "resolve_metrics_config",
+    "resolve_openapi_config",
     "validate_commands_and_services",
     "validate_features",
     "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
     "validate_seeders_and_morphs",
 ]
-
-
-def invoke_hook(fn: Callable[..., Any], *args: Any) -> Any:
-    try:
-        param_count = len(inspect.signature(fn).parameters)
-    except (TypeError, ValueError):
-        return fn(*args)
-    return fn(*args[:param_count])
 
 
 def normalize_log_handlers(
@@ -115,12 +109,48 @@ def build_middleware_stacks(
         hooks.append(options.middleware)
     for hook in hooks:
         try:
-            invoke_hook(hook, stacks, cfg)
+            call_with_accepted(hook, stacks, cfg)
         except Exception as exc:
             errors.append(exc)
     for stack in (stacks.global_, stacks.web, stacks.api, stacks.bare, stacks.reverb):
         _validate_cors_items(stack.items(), errors)
     return stacks
+
+
+def resolve_metrics_config(opts: Any, cfg: Any) -> Any:
+    """Resolve effective MetricsConfig: explicit Options.metrics wins over METRICS_* env vars."""
+    if opts.metrics is not None:
+        return opts.metrics if opts.metrics.enabled else None
+    mcfg = cfg.metrics
+    if not mcfg.enabled:
+        return None
+    from karu.metrics.config import MetricsConfig
+
+    raw_token = mcfg.auth_token.get_secret_value()
+    return MetricsConfig(
+        path=mcfg.path,
+        enabled=True,
+        auth_token=mcfg.auth_token if raw_token != "" else None,
+    )
+
+
+def resolve_openapi_config(opts: Any, cfg: Any) -> Any:
+    """Resolve effective OpenAPIConfig: explicit Options.openapi wins over OPENAPI_* env vars."""
+    if opts.openapi is not None:
+        return opts.openapi if opts.openapi.enabled else None
+    ocfg = cfg.openapi
+    if not ocfg.enabled:
+        return None
+    from karu.openapi.config import OpenAPIConfig
+
+    return OpenAPIConfig(
+        title=ocfg.title,
+        version=ocfg.version,
+        spec_path=ocfg.path,
+        swagger_path=ocfg.docs_path,
+        scalar_path=ocfg.scalar_path,
+        enabled=True,
+    )
 
 
 def register_and_validate_routes(
@@ -133,7 +163,7 @@ def register_and_validate_routes(
 
     for hook in web_hooks:
         try:
-            invoke_hook(hook, router, cfg)
+            call_with_accepted(hook, router, cfg)
         except Exception as exc:
             errors.append(exc)
     api_prefix = options.routes.api_prefix.strip()
@@ -142,12 +172,12 @@ def register_and_validate_routes(
             group = router.stack("api").json_only(True)
             if api_prefix and api_prefix != "/":
                 group = group.prefix(api_prefix)
-            group.group(lambda r, _h=hook: invoke_hook(_h, r, cfg))
+            group.group(lambda r, _h=hook: call_with_accepted(_h, r, cfg))
         except Exception as exc:
             errors.append(exc)
     for hook in bare_hooks:
         try:
-            router.stack("bare").group(lambda r, _h=hook: invoke_hook(_h, r, cfg))
+            router.stack("bare").group(lambda r, _h=hook: call_with_accepted(_h, r, cfg))
         except Exception as exc:
             errors.append(exc)
 
@@ -162,8 +192,6 @@ def register_and_validate_routes(
             )
 
         router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path:path}", _serve_vendor_asset))
-
-    from karu._boot_v020 import resolve_metrics_config, resolve_openapi_config
 
     try:
         openapi_cfg = resolve_openapi_config(options, cfg)
@@ -309,7 +337,7 @@ def validate_jobs_and_schedule(
     all_jobs = (*registrar.job_items, *options.jobs)
     seen_jobs: set[str] = set()
     for item in all_jobs:
-        if not inspect.isclass(item) and not callable(item):
+        if not isinstance(item, type) and not callable(item):
             errors.append(TypeError(f"Job registration must be a class or callable, got {item!r}."))
             continue
         name = job_name_of(item)

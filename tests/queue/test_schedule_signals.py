@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-from typing import ClassVar
 
 from karu._internal.signals import stop_on_signals
+from karu.console.command import ConsoleContext
 
 
 async def test_stop_on_signals_sets_event_on_sigterm_and_restores() -> None:
@@ -52,14 +52,8 @@ async def test_schedule_work_handles_sigterm() -> None:
         clock = _Clock()
         schedule = _Sched()
 
-    class _Ctx:
-        params: ClassVar[dict[str, object]] = {"interval": 30.0, "quiet": False}
-        app = _App()
-
-        def info(self, *_a: object) -> None: ...
-        def error(self, *_a: object) -> None: ...
-
-    task = asyncio.create_task(ScheduleWorkCommand().handle(_Ctx()))  # ty: ignore[invalid-argument-type]
+    ctx = ConsoleContext(app=_App(), params={"interval": 30.0, "quiet": False})
+    task = asyncio.create_task(ScheduleWorkCommand().handle(ctx))
     await asyncio.sleep(0.1)
     os.kill(os.getpid(), signal.SIGTERM)
     assert await asyncio.wait_for(task, timeout=2) == 0

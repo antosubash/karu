@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from karu import _boot_runtime
+from karu._internal.clock import AppClockProxy
 
 if TYPE_CHECKING:
     from karu.migrate.migration import Migrator
@@ -27,7 +27,7 @@ class ToolsAppMixin:
     def migrator(self) -> Migrator:
         from karu.migrate.migration import Migrator
 
-        clock = _boot_runtime.AppClockProxy(self)
+        clock = AppClockProxy(self)
         return Migrator(self.db, self.migrations, schema_dump=self.options.schema_dump, clock=clock)
 
     def seeder(self, *, mute_events: bool = False) -> SeedRunner:

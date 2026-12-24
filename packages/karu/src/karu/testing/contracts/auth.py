@@ -102,9 +102,8 @@ async def contract_users_provider[U: Authenticatable](
         reloaded is not None and reloaded.auth_password() == new_hash,
         "update_password() must persist the new password hash for subsequent lookups",
     )
-    other_copy = (
-        reloaded or existing_user
-    )  # a second copy: ``existing_user`` doesn't see what it changes
+    # A change made through a second copy, which ``existing_user`` may not know about.
+    other_copy = reloaded or existing_user
     check(
         await users.update_password(other_copy, f"{new_hash}_3", verified=new_hash) is True,
         "update_password(verified=...) must replace the hash it names",

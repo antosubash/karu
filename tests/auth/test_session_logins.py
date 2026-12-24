@@ -725,13 +725,13 @@ async def test_other_devices_are_not_logged_out_with_a_password_that_was_replace
         assert await site.app.hasher.check("brand-new-password", stored)
 
 
-async def test_password_change_can_require_the_current_password() -> None:
+async def test_change_password_requires_the_current_password() -> None:
     async def change(request: Request) -> Response:
         guard = request.app.session_guard
         customer = await guard.authenticate_request(request)
         with pytest.raises(UnauthorizedError, match="Current password is incorrect"):
-            await guard.update_password(customer, "new-password", current_password="wrong")
-        await guard.update_password(customer, "new-password", current_password=PASSWORD)
+            await guard.change_password(customer, "wrong", "new-password")
+        await guard.change_password(customer, PASSWORD, "new-password")
         return no_content()
 
     async with _site(handlers={"/change": change}) as site:
@@ -758,7 +758,7 @@ async def test_password_reset_just_before_the_write_is_not_undone(
 
         monkeypatch.setattr(site.users, "update_password", reset_first)
         if change_password:
-            await guard.update_password(customer, "mine-now", current_password=PASSWORD)
+            await guard.change_password(customer, PASSWORD, "mine-now")
         else:
             await guard.logout_other_devices(request, PASSWORD)
         return no_content()

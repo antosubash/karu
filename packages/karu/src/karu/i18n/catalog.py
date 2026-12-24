@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from karu._internal.json import encode_json_str
+from karu._internal.quality import split_quality
 from karu.i18n._plurals import plural_table
 from karu.i18n._po import (
     TranslationFileError,
@@ -151,6 +152,7 @@ class Translations:
         loaded = _Loaded(locales=(self.default, *others), signature=signature)
         problems: list[str] = []
         compiled: dict[Path, gettext.GNUTranslations] = {}
+        for_browser: dict[Path, dict[str, Any]] = {}
 
         def compile_file(path: Path) -> gettext.GNUTranslations | None:
             if path not in compiled:
@@ -180,11 +182,14 @@ class Translations:
             frontend: list[dict[str, Any]] = []
             for name in names:
                 path = own[name] / "LC_MESSAGES" / f"{FRONTEND_DOMAIN}.po" if name in own else None
-                if path is not None and path.is_file() and compile_file(path) is not None:
-                    try:
-                        frontend.append(_frontend_catalog(path))
-                    except TranslationFileError as exc:
-                        problems.append(str(exc))
+                if path is None or not path.is_file():
+                    continue
+                try:
+                    if path not in for_browser:
+                        for_browser[path] = _frontend_catalog(path)
+                    frontend.append(for_browser[path])
+                except TranslationFileError as exc:
+                    problems.append(str(exc))
             loaded.frontend[locale] = _frontend_prop(locale, loaded.locales, frontend)
         if problems:
             raise TranslationFileError("\n".join(dict.fromkeys(problems)))
@@ -283,18 +288,7 @@ def _frontend_catalog(path: Path) -> dict[str, Any]:
 
 def _parse_accept_language(header: str) -> list[str]:
     """Return the header's language tags, most preferred first, without those at ``q=0``."""
-    weighted: list[tuple[float, str]] = []
-    for item in header.split(",")[:32]:
-        tag, *params = (part.strip() for part in item.split(";"))
-        quality = 1.0
-        for param in params:
-            name, _, value = param.partition("=")
-            if name.strip().lower() == "q":
-                try:
-                    quality = float(value)
-                except ValueError:
-                    quality = 0.0
-        if tag and 0 < quality <= 1:
-            weighted.append((quality, tag))
-    weighted.sort(key=lambda pair: pair[0], reverse=True)
-    return [tag for _, tag in weighted]
+    items = [split_quality(item) for item in header.split(",")[:32]]
+    accepted = [(quality, tag) for tag, quality, _ in items if tag and quality > 0]
+    accepted.sort(key=lambda pair: pair[0], reverse=True)
+    return [tag for _, tag in accepted]

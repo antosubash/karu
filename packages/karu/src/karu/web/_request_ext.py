@@ -19,6 +19,7 @@ class RequestExtMixin:
     if TYPE_CHECKING:
         _app: Any
         _session: Any
+        _vary: tuple[str, ...]
         _precognitive: bool
         _request_id: str
         _cookies: dict[str, str] | None
@@ -48,6 +49,15 @@ class RequestExtMixin:
         """Record why a guard short-circuited; the first reason wins."""
         if getattr(self, "_reason", None) is None:
             object.__setattr__(self, "_reason", code)
+
+    @property
+    def vary(self) -> tuple[str, ...]:
+        """Request headers that decided what this response says."""
+        return getattr(self, "_vary", ())
+
+    def add_vary(self, header: str) -> None:
+        """Name ``header`` in the ``Vary`` header of whatever answers, error pages included."""
+        object.__setattr__(self, "_vary", (*self.vary, header))
 
     @property
     def precognitive(self) -> bool:

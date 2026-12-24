@@ -29,6 +29,7 @@ __all__ = [
     "ngettext",
     "npgettext",
     "pgettext",
+    "placeholders",
     "preferred_locale",
     "set_locale",
     "tr",
@@ -53,6 +54,11 @@ def fill(text: str, values: Mapping[str, Any]) -> str:
         lambda m: str(values[m[1]]) if m[1] in values else m[0],
         text,
     )
+
+
+def placeholders(text: str) -> set[str]:
+    """Return the names that ``fill`` replaces in ``text``."""
+    return set(_PLACEHOLDER_RE.findall(text))
 
 
 def get_translations() -> Translations | None:

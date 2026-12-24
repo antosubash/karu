@@ -28,9 +28,7 @@ _SKIPPED_ANYWHERE: Final = frozenset({"__pycache__", "node_modules"})
 # Only at the top of the app: inside it, these are ordinary names.
 _SKIPPED_AT_ROOT: Final = frozenset({"build", "dist", "locales", "public", "storage", "tests"})
 _SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte")
-_SCRIPT_CALL_RE: Final = re.compile(
-    r"(?<![\w$])(_|gettext_noop|gettext|ngettext|pgettext|npgettext)\s*\("
-)
+_SCRIPT_CALL_RE: Final = re.compile(rf"(?<![\w$])({'|'.join(_FUNCTIONS)})\s*\(")
 _SCRIPT_STRING_RE: Final = re.compile(
     r"""\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)\s*([,)])""",
     re.DOTALL,
@@ -63,7 +61,13 @@ class Extraction:
     messages: dict[str, dict[tuple[str | None, str], Message]] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
-    def add(self, domain: str, where: str, name: str, strings: tuple[str, ...]) -> None:
+    def add(self, domain: str, path: str, call: Call) -> None:
+        """Record one call, as a message or as a problem."""
+        line, name, strings = call
+        where = f"{path}:{line}"
+        if strings is None:
+            self.problems.append(f"{where}: {name}(): {_NOT_LITERAL}")
+            return
         context, rest = (strings[0], strings[1:]) if "pgettext" in name else (None, strings)
         plural = rest[1] if len(rest) > 1 else None
         found = self.messages.setdefault(domain, {})
@@ -71,7 +75,6 @@ class Extraction:
         if plural is not None and message.plural not in (None, plural):
             self.problems.append(f"{where}: {rest[0]!r} already has the plural {message.plural!r}")
         message.plural = message.plural or plural
-        path = where.rpartition(":")[0]
         if path not in message.references:
             message.references.append(path)
 
@@ -164,21 +167,14 @@ def _scan_python(path: Path, where: str, out: Extraction) -> None:
         out.problems.append(f"{where}: {exc}")
         return
     too_early = _module_level_calls(tree)
-    for line, name, strings in scan_calls(tree, _FUNCTIONS):
-        if strings is None:
-            out.problems.append(f"{where}:{line}: {name}(): {_NOT_LITERAL}")
-            continue
-        if line in too_early and name != "gettext_noop":
+    for call in scan_calls(tree, _FUNCTIONS):
+        line, name, strings = call
+        if strings is not None and line in too_early and name != "gettext_noop":
             out.problems.append(f"{where}:{line}: {name}(): {_TOO_EARLY}")
-        out.add("messages", f"{where}:{line}", name, strings)
+        out.add("messages", where, call)
 
 
-def _scan_template(env: jinja2.Environment, path: Path, where: str, out: Extraction) -> None:
-    try:
-        tree = env.parse(path.read_text(encoding="utf-8"))
-    except (OSError, jinja2.TemplateSyntaxError, UnicodeDecodeError) as exc:
-        out.problems.append(f"{where}: {exc}")
-        return
+def _template_calls(tree: nodes.Template) -> Iterator[Call]:
     for call in tree.find_all(nodes.Call):
         if not isinstance(call.node, nodes.Name) or call.node.name not in _FUNCTIONS:
             continue
@@ -188,9 +184,19 @@ def _scan_template(env: jinja2.Environment, path: Path, where: str, out: Extract
             a.value for a in args if isinstance(a, nodes.Const) and isinstance(a.value, str)
         )
         if len(strings) == _FUNCTIONS[name]:
-            out.add("messages", f"{where}:{call.lineno}", name, strings)
+            yield call.lineno, name, strings
         elif any(map(_is_template_text, args)):
-            out.problems.append(f"{where}:{call.lineno}: {name}(): {_NOT_LITERAL}")
+            yield call.lineno, name, None
+
+
+def _scan_template(env: jinja2.Environment, path: Path, where: str, out: Extraction) -> None:
+    try:
+        tree = env.parse(path.read_text(encoding="utf-8"))
+    except (OSError, jinja2.TemplateSyntaxError, UnicodeDecodeError) as exc:
+        out.problems.append(f"{where}: {exc}")
+        return
+    for call in _template_calls(tree):
+        out.add("messages", where, call)
 
 
 def _unescape_script(text: str) -> str:
@@ -234,11 +240,8 @@ def _scan_script_file(path: Path, where: str, out: Extraction) -> None:
     except (OSError, UnicodeDecodeError) as exc:
         out.problems.append(f"{where}: {exc}")
         return
-    for line, name, strings in scan_script(source):
-        if strings is None:
-            out.problems.append(f"{where}:{line}: {name}(): {_NOT_LITERAL}")
-        else:
-            out.add("frontend", f"{where}:{line}", name, strings)
+    for call in scan_script(source):
+        out.add("frontend", where, call)
 
 
 def _walk(root: Path) -> Iterable[Path]:
@@ -266,11 +269,10 @@ def extract_app(root: Path, views: Any) -> Extraction:
         elif path.suffix in _SCRIPT_SUFFIXES:
             _scan_script_file(path, where, out)
     views_dir = Path(views.views_dir)
-    if views_dir.is_dir():
-        for path in sorted(p for p in views_dir.rglob("*") if p.is_file()):
-            if path.suffix not in (".html", ".jinja", ".jinja2", ".txt"):
-                continue
-            inside = path.is_relative_to(root)
-            where = (path.relative_to(root) if inside else path).as_posix()
-            _scan_template(views.env, path, where, out)
+    for name in views.env.list_templates():
+        if "::" in name:  # A package's own view.
+            continue
+        path = views_dir / name
+        where = (path.relative_to(root) if path.is_relative_to(root) else path).as_posix()
+        _scan_template(views.env, path, where, out)
     return out

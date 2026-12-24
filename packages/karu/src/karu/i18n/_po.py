@@ -13,16 +13,20 @@ if TYPE_CHECKING:
     from babel.messages.catalog import Catalog, Message
 
 __all__ = [
+    "MessageKey",
     "TranslationFileError",
     "compile_po",
     "forms",
     "is_translated",
+    "message_key",
     "message_texts",
     "new_po",
     "plural_expression",
     "read_po",
     "write_po",
 ]
+
+type MessageKey = tuple[str | None, str]
 
 _INSTALL: Final = 'Translations need Babel: install the extra with `uv add "karu[i18n]"`.'
 
@@ -36,6 +40,11 @@ def message_texts(message: Message) -> tuple[str, str | None]:
     if isinstance(message.id, str):
         return message.id, None
     return message.id[0], message.id[1]
+
+
+def message_key(message: Message) -> MessageKey:
+    """Return the context and the text, which together tell messages apart in a file."""
+    return message.context, message_texts(message)[0]
 
 
 def forms(message: Message) -> list[str]:

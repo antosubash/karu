@@ -87,6 +87,7 @@ class InertiaManager:
         error_component: str = "Error",
         app_env: str = "production",
         logger: Any = None,
+        translations: Translations | None = None,
     ) -> None:
         self.views = views
         self.vite = vite
@@ -105,7 +106,7 @@ class InertiaManager:
         self._logger = logger
         self.shared: dict[str, Any] = {}
         #: The app's languages; when set, every page receives the ``i18n`` prop.
-        self.translations: Translations | None = None
+        self.translations = translations
 
     def version(self) -> str:
         """Return the current asset version string."""
@@ -295,7 +296,7 @@ def build_inertia_manager(app: Any) -> InertiaManager:
     else:
         ssr_client = None
     devtools = DevToolsRecorder(allowed_hosts=cfg.devtools_hosts, app_env=app.config.app.env)
-    manager = InertiaManager(
+    return InertiaManager(
         app.views,
         app.vite,
         app.head_config,
@@ -306,7 +307,5 @@ def build_inertia_manager(app: Any) -> InertiaManager:
         devtools=devtools,
         app_env=app.config.app.env,
         logger=app.logger,
+        translations=app.translations if app.translations.enabled else None,
     )
-    if app.translations.enabled:
-        manager.translations = app.translations
-    return manager

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 from collections.abc import Collection, Iterator
 from pathlib import Path
 from typing import Final
@@ -56,7 +57,8 @@ def _http_details(modules: Collection[ast.Module]) -> Iterator[str]:
                 pass
 
 
-def framework_messages() -> list[Message]:
+@functools.cache
+def framework_messages() -> tuple[Message, ...]:
     """Return every message in the ``karu`` domain, without duplicates, sorted by text."""
     found: dict[str, Message] = {}
     modules = _framework_code()
@@ -69,4 +71,4 @@ def framework_messages() -> list[Message]:
         found.setdefault(text, Message(text))
     for singular, plural in pydantic_messages():
         found.setdefault(singular, Message(singular, plural=plural))
-    return sorted(found.values(), key=lambda m: m.msgid)
+    return tuple(sorted(found.values(), key=lambda m: m.msgid))

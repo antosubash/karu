@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Container, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,14 +11,17 @@ from karu._internal.fs import resolve_app_root
 from karu.i18n._extract import Extraction, Message, extract_app
 from karu.i18n._framework import framework_messages
 from karu.i18n._po import (
+    MessageKey,
     forms,
     is_translated,
+    message_key,
     message_texts,
     new_po,
     plural_expression,
     read_po,
     write_po,
 )
+from karu.i18n._translate import placeholders
 from karu.i18n.catalog import (
     FRAMEWORK_DOMAIN,
     FRONTEND_DOMAIN,
@@ -41,13 +43,14 @@ __all__ = [
     "UpdateResult",
     "check_app",
     "check_locale",
+    "choose_locales",
     "collect",
+    "locales_root",
     "package_texts",
     "update_file",
 ]
 
-_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_]\w*)\}")
-type Domains = dict[str, list[Message]]
+type Domains = dict[str, Sequence[Message]]
 type Identity = tuple[str | None, str, str | None]
 
 
@@ -66,25 +69,34 @@ class CheckReport:
 
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    locales: list[str] = field(default_factory=list)
 
 
-def check_app(app: Any, locales: Sequence[str] | None = None) -> CheckReport:
-    """Check ``locales``, or every language in the app's ``locales_path``."""
-    path = app.translations.path
+def locales_root(app: Any) -> Path:
+    """Return the app's ``locales`` folder, or raise ``ValueError`` when it has none."""
+    path = app.translations.path if app is not None else None
     if path is None:
         raise ValueError(
             "Set Options(locales_path=...) to the folder that holds your translations."
         )
+    return path
+
+
+def choose_locales(root: Path, names: Iterable[str]) -> list[str]:
+    """Return the languages in ``names``, or every one that has a folder in ``root``."""
+    return list(dict.fromkeys(map(normalize_locale, names))) or list(find_locales(root))
+
+
+def check_app(app: Any, names: Iterable[str] = ()) -> CheckReport:
+    """Check the languages in ``names``, or every one in the app's ``locales_path``."""
+    root = locales_root(app)
     domains, problems = collect(resolve_app_root(app), app.views)
-    report = CheckReport(problems)
-    found_locales = find_locales(path)
+    report = CheckReport(problems, locales=choose_locales(root, names))
     default = app.translations.default
-    if not found_locales:
-        report.notes.append(f"{path}: no translations yet")
-    if not (_is_english(default) or found_locales.keys() & set(parents(default))):
-        report.problems.append(f"APP_LOCALE is {default!r}, but {path} has no such language")
-    for locale in map(normalize_locale, locales or found_locales):
-        found = check_locale(path, locale, domains)
+    if not _is_english(default) and find_locales(root).keys().isdisjoint(parents(default)):
+        report.problems.append(f"APP_LOCALE is {default!r}, but {root} has no such language")
+    for locale in report.locales:
+        found = check_locale(root, locale, domains)
         report.problems.extend(found.problems)
         report.notes.extend(found.notes)
     return report
@@ -94,14 +106,14 @@ def _is_english(locale: str) -> bool:
     return locale.split("-")[0] == "en"
 
 
-def package_texts(translations: Translations) -> set[tuple[str | None, str]]:
+def package_texts(translations: Translations) -> set[MessageKey]:
     """Return the messages of the app's packages, which the app's own file may override."""
     paths = [
         path
         for root in translations.package_paths
         for path in root.glob(f"*/LC_MESSAGES/{MESSAGES_DOMAIN}.po")
     ]
-    return {(m.context, message_texts(m)[0]) for path in paths for m in read_po(path) if m.id}
+    return {message_key(m) for path in paths for m in read_po(path) if m.id}
 
 
 def collect(root: Path, views: object) -> tuple[Domains, list[str]]:
@@ -114,13 +126,36 @@ def collect(root: Path, views: object) -> tuple[Domains, list[str]]:
     return domains, found.problems
 
 
+def _template(locale: str, messages: Iterable[Message]) -> Catalog:
+    """Return ``messages`` as a file without translations, for Babel to merge."""
+    template = new_po(locale)
+    for m in messages:
+        # Without line numbers, so that moving code doesn't change every translation file.
+        locations: Any = [(reference, None) for reference in m.references]
+        template.add(
+            m.msgid if m.plural is None else (m.msgid, m.plural),
+            locations=locations,
+            context=m.context,
+        )
+    return template
+
+
+def _revive(po: Catalog, wanted: Container[MessageKey], known: Container[MessageKey]) -> None:
+    """Bring back unused translations whose text is in the code again."""
+    for key, old in list(po.obsolete.items()):
+        if message_key(old) in wanted:
+            if message_key(old) not in known:
+                po[old.id] = old
+            del po.obsolete[key]
+
+
 def update_file(
     root: Path,
     locale: str,
     domain: str,
     messages: Sequence[Message],
     *,
-    keep: Container[tuple[str | None, str]] = (),
+    keep: Container[MessageKey] = (),
 ) -> UpdateResult | None:
     """Write ``messages`` to the locale's file, keeping every translation and comment.
 
@@ -136,27 +171,13 @@ def update_file(
         frontend_plurals(po, path)
     else:
         plural_expression(po, path)
-    template = new_po(locale)
     wanted = {(m.context, m.msgid) for m in messages}
-    for m in messages:
-        # Without line numbers, so that moving code doesn't change every translation file.
-        locations: Any = [(reference, None) for reference in m.references]
-        template.add(
-            m.msgid if m.plural is None else (m.msgid, m.plural),
-            locations=locations,
-            context=m.context,
-        )
+    known = {message_key(m) for m in po if m.id}
+    template = _template(locale, messages)
     for old in po:
-        identity = (old.context, message_texts(old)[0])
-        if old.id and identity in keep and identity not in wanted:
+        if old.id and message_key(old) in keep and message_key(old) not in wanted:
             template.add(old.id, context=old.context)
-    known = {(m.context, message_texts(m)[0]) for m in po if m.id}
-    for key, old in list(po.obsolete.items()):
-        identity = (old.context, message_texts(old)[0])
-        if identity in wanted and identity not in known:
-            po[old.id] = old
-        if identity in wanted:
-            del po.obsolete[key]
+    _revive(po, wanted, known)
     # Fuzzy matching would guess translations from texts that only look alike.
     po.update(template, no_fuzzy_matching=True, update_creation_date=False)
     for key, old in list(po.obsolete.items()):
@@ -169,11 +190,11 @@ def update_file(
 
 
 def _placeholders(texts: Iterable[str | None]) -> set[str]:
-    return {name for text in texts if text for name in _PLACEHOLDER_RE.findall(text)}
+    return {name for text in texts if text for name in placeholders(text)}
 
 
-def _names(placeholders: Iterable[str]) -> str:
-    return ", ".join(f"{{{name}}}" for name in sorted(placeholders))
+def _names(names: Iterable[str]) -> str:
+    return ", ".join(f"{{{name}}}" for name in sorted(names))
 
 
 def _check_placeholders(message: BabelMessage, where: str, *, strict: bool) -> list[str]:

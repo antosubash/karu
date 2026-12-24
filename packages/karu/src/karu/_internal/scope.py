@@ -61,16 +61,7 @@ __all__ = [
 class UnitScope:
     """Isolated per-unit-of-work state stored in a single ContextVar."""
 
-    __slots__ = (
-        "app",
-        "clock",
-        "extras",
-        "finisher",
-        "locale",
-        "locale_negotiated",
-        "once",
-        "request",
-    )
+    __slots__ = ("app", "clock", "extras", "finisher", "locale", "once", "request")
 
     def __init__(
         self,
@@ -88,8 +79,6 @@ class UnitScope:
         self.finisher: Finisher | None = finisher
         self.request: Any = request
         self.locale: str | None = locale
-        #: Whether the response depends on the ``Accept-Language`` header.
-        self.locale_negotiated = False
         self.extras: dict[str, Any] | None = None
 
     def ensure_once(self) -> OnceStore:

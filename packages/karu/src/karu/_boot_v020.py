@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
@@ -84,15 +83,13 @@ def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Excep
     _validate_search_config(opts, cfg, errors)
 
 
-def build_translations(opts: Any, cfg: Any, env: Any, registrar: Any) -> Any:
+def build_translations(app: Any, registrar: Any) -> Any:
     """Load every language at boot. Raises ``TranslationFileError`` or ``ValueError``."""
+    from karu._internal.fs import resolve_app_dir
     from karu.i18n.catalog import Translations
 
-    path = None
-    if opts.locales_path is not None:
-        path = Path(opts.locales_path)
-        if not path.is_absolute():
-            path = (Path(env.root) if env.root is not None else Path.cwd()) / path
+    raw, cfg = app.options.locales_path, app.config
+    path = None if raw is None else resolve_app_dir(app, raw, fallback_cwd=True)
     return Translations(
         path,
         default=cfg.app.locale,

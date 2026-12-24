@@ -46,8 +46,7 @@ class SetLocale:
             unit.locale = saved
             return await next(r)
         unit.locale = translations.negotiate(r.headers.get("accept-language", ""))
-        # The kernel adds the Vary header, which error responses need as well.
-        unit.locale_negotiated = True
+        r.add_vary("Accept-Language")
         return await next(r)
 
 

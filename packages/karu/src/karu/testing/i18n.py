@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from karu.i18n._check import check_app
-
 if TYPE_CHECKING:
     from karu.app import App
 
@@ -17,6 +15,8 @@ def assert_translations_complete(app: App, *locales: str) -> None:
 
     This is ``i18n:check`` as a test. It checks every language unless ``locales`` names some.
     """
+    from karu.i18n._check import check_app  # Loads Jinja, which many apps never use.
+
     problems = check_app(app, locales).problems
     if problems:
         raise AssertionError("Translations are incomplete:\n" + "\n".join(problems))

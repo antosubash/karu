@@ -30,8 +30,9 @@ _SAMPLE_CONTEXT: Final[dict[str, Any]] = {
 # Mistakes in the program, or messages Karu shows without Pydantic's own text.
 _NOT_FOR_USERS: Final = re.compile(
     r"value_error|assertion_error|recursion_|.*_argument|arguments_type|multiple_argument_values"
-    r"|frozen_(?:field|instance)|callable_type|dataclass_exact_type|default_factory"
-    r"|(?:missing_sentinel|ellipsis)_error|iteration_error|complex_|fraction_"
+    r"|is_instance_of|is_subclass_of|no_such_attribute|needs_python_object|dataclass_exact_type"
+    r"|frozen_(?:field|instance)|callable_type|default_factory|iteration_error"
+    r"|(?:missing_sentinel|ellipsis)_error|complex_|fraction_"
 )
 # Pydantic words these differently for JSON input, and offers no public way to list them.
 _JSON_TEMPLATES: Final = (

@@ -299,8 +299,8 @@ class Kernel:
                         )
                     if resp is not None:
                         resp = apply_reason(resp, req, debug=debug, env=env)
-                        if unit.locale_negotiated:
-                            resp = resp.with_vary("Accept-Language")
+                        for header in req.vary:
+                            resp = resp.with_vary(header)
                         if "x-request-id" not in resp.headers:
                             resp = resp.with_header("X-Request-Id", request_id)
                         status = await self._emit(

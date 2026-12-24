@@ -137,7 +137,7 @@ class App(
 
         translations: Any = None
         try:
-            translations = build_translations(opts, self.config, self.env, registrar)
+            translations = build_translations(self, registrar)
         except (KaruError, ValueError) as exc:
             errors.append(exc)
 

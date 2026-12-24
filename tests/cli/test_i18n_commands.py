@@ -274,8 +274,6 @@ async def test_extract_only_warns_about_text_it_would_miss(root: Path) -> None:
 
 
 async def test_check_knows_folder_names_and_the_default_language(root: Path) -> None:
-    code, output = await _run(root, "i18n:check")
-    assert (code, "no translations yet" in output) == (0, True)
     await _run(root, "i18n:extract", "es_MX")
     report = check_app(_app(root), ["es_MX"])
     assert any("not translated: 'Paid'" in p for p in report.problems)

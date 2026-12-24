@@ -50,7 +50,7 @@ class Request(RequestExtMixin):
         "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
         "_json_value", "_limits", "_method", "_path", "_path_params", "_precognitive",
         "_query_params", "_raw_path", "_raw_query", "_reason", "_receive", "_request_id",
-        "_route_name", "_route_pattern", "_scope", "_session", "_transforms",
+        "_route_name", "_route_pattern", "_scope", "_session", "_transforms", "_vary",
     )  # fmt: skip
 
     def __init__(
@@ -86,6 +86,7 @@ class Request(RequestExtMixin):
         self._route_name = self._route_pattern = ""
         self._json_only = self._json_loaded = self._precognitive = False
         self._session: Any = None
+        self._vary: tuple[str, ...] = ()
         self._transforms: list[InputTransform] = []
         self._json_value: Any = None
         self._form_data: FormData | None = None

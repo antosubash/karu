@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from po_files import HEADER, pair, write_po
+from pydantic_core._pydantic_core import list_all_errors
 
 from karu import App, Options
 from karu._internal.errors import StartupError
@@ -17,23 +19,7 @@ from karu.i18n._extract import scan_script
 from karu.i18n._framework import framework_messages
 from karu.i18n._plurals import plural_table
 from karu.i18n._po import new_po
-
-HEADER = (
-    'msgid ""\nmsgstr ""\n'
-    '"Content-Type: text/plain; charset=UTF-8\\n"\n'
-    '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"\n\n'
-)
-
-
-def write_po(root: Path, locale: str, body: str, domain: str = "messages") -> Path:
-    path = root / locale / "LC_MESSAGES" / f"{domain}.po"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(HEADER + body, encoding="utf-8")
-    return path
-
-
-def pair(msgid: str, msgstr: str) -> str:
-    return f'msgid "{msgid}"\nmsgstr "{msgstr}"\n\n'
+from karu.i18n._pydantic import _NOT_FOR_USERS, pydantic_messages
 
 
 def test_only_finished_translations_are_used(tmp_path: Path) -> None:
@@ -245,3 +231,12 @@ def test_framework_messages_cover_rules_errors_and_pydantic() -> None:
         assert text in found, text
     assert found["The password must be at least {n} character."] is not None
     assert not [text for text in found if "{expected_plural}" in text]
+
+
+def test_no_message_of_a_new_pydantic_version_is_left_out() -> None:
+    texts = {singular for singular, _ in pydantic_messages()}
+    for error in list_all_errors():
+        if _NOT_FOR_USERS.match(error["type"]):
+            continue
+        for template in (error["message_template_python"], error.get("message_template_json")):
+            assert template is None or template.replace("{expected_plural}", "") in texts, error

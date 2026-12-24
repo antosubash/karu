@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pytest
+from po_files import HEADER, pair, write_po
 from pydantic import BaseModel, Field
 
 from app.bootstrap import STARTER_ROOT, create_options
@@ -47,17 +48,6 @@ from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
 from karu.web import NotFoundError, Request, Response, json, stream
 from karu.workflow import Workflow
-
-HEADER = (
-    'msgid ""\nmsgstr ""\n'
-    '"Content-Type: text/plain; charset=UTF-8\\n"\n'
-    '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"\n\n'
-)
-
-
-def pair(msgid: str, msgstr: str) -> str:
-    return f'msgid "{msgid}"\nmsgstr "{msgstr}"\n\n'
-
 
 SPANISH = (
     pair("Hello {name}", "Hola {name}")
@@ -169,11 +159,9 @@ def _routes(router: Router, cfg: Config) -> None:
 @pytest.fixture
 def options(tmp_path: Path) -> Options:
     locales, views = tmp_path / "locales", tmp_path / "views"
-    folder = locales / "es" / "LC_MESSAGES"
-    folder.mkdir(parents=True)
     domains = {"messages": SPANISH, "karu": FRAMEWORK, "frontend": pair("Save", "Guardar")}
     for domain, body in domains.items():
-        (folder / f"{domain}.po").write_text(HEADER + body, encoding="utf-8")
+        write_po(locales, "es", body, domain)
     views.mkdir()
     (views / "app.html").write_text('<html lang="{{ locale() }}">{{ inertia_body }}</html>')
     (views / "note.txt").write_text(
@@ -469,10 +457,7 @@ def test_preferred_locale_reads_attributes_methods_and_mappings() -> None:
 async def test_a_package_brings_translations_the_app_can_override(
     options: Options, tmp_path: Path
 ) -> None:
-    folder = tmp_path / "package" / "es" / "LC_MESSAGES"
-    folder.mkdir(parents=True)
-    body = HEADER + pair("Invoice", "Factura") + pair("Hi", "Paquete")
-    (folder / "messages.po").write_text(body, encoding="utf-8")
+    write_po(tmp_path / "package", "es", pair("Invoice", "Factura") + pair("Hi", "Paquete"))
 
     class Billing:
         name = "billing"

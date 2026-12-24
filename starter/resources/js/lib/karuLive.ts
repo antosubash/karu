@@ -1,4 +1,4 @@
-import { http, type LiveChannel, type LiveEventHandler, type LiveTransport } from "@inertiajs/core";
+import { http, HttpResponseError, type LiveChannel, type LiveEventHandler, type LiveTransport } from "@inertiajs/core";
 
 export interface KaruLiveOptions {
   /** WebSocket path or absolute ws(s):// URL. */
@@ -19,8 +19,21 @@ interface Frame {
   data?: { socket_id?: string };
 }
 
-const RECONNECT_BASE_MS = 1_000;
-const RECONNECT_MAX_MS = 30_000;
+const RETRY_BASE_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
+
+function retryDelay(failedAttempts: number): number {
+  return Math.min(RETRY_BASE_MS * 2 ** failedAttempts, RETRY_MAX_MS);
+}
+
+/** Whether the server refused the channel, rather than being unable to answer right now. */
+function isRefusal(error: unknown): boolean {
+  if (!(error instanceof HttpResponseError)) {
+    return false;
+  }
+  const { status } = error.response;
+  return status < 500 && status !== 429;
+}
 
 function wireName({ type, name }: LiveChannel): string {
   return type === "public" ? name : `${type}-${name}`;
@@ -66,7 +79,7 @@ export function karuLive({
     settle(channel);
   };
 
-  const subscribe = async (channel: string): Promise<void> => {
+  const subscribe = async (channel: string, failedTries = 0): Promise<void> => {
     unconfirmed.add(channel);
     if (!/^(private|presence)-/.test(channel)) {
       send("karu:subscribe", { channel });
@@ -85,9 +98,18 @@ export function karuLive({
         send("karu:subscribe", { channel, ...JSON.parse(response.data) });
       }
     } catch (error) {
-      if (usedSocketId === socketId) {
-        reject(channel, error);
+      if (usedSocketId !== socketId) {
+        return;
       }
+      if (isRefusal(error)) {
+        reject(channel, error);
+        return;
+      }
+      window.setTimeout(() => {
+        if (usedSocketId === socketId && isListening(channel)) {
+          void subscribe(channel, failedTries + 1);
+        }
+      }, retryDelay(failedTries));
     }
   };
 
@@ -139,7 +161,7 @@ export function karuLive({
       }
       forgetSocket();
       reportStatus(false);
-      const delay = Math.min(RECONNECT_BASE_MS * 2 ** failedAttempts, RECONNECT_MAX_MS);
+      const delay = retryDelay(failedAttempts);
       failedAttempts += 1;
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = undefined;

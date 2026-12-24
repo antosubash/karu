@@ -281,6 +281,32 @@ async def test_live_props_reload_on_broadcast_and_after_a_lost_connection(
     assert page_errors == []
 
 
+@pytest.mark.e2e
+async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    app.reverb.authorize("private-notes", lambda _requester: True)
+    answers: list[int] = []
+
+    async def unavailable_once(route: Any) -> None:
+        answers.append(1)
+        await (route.fulfill(status=503) if len(answers) == 1 else route.continue_())
+
+    await page.route("**/broadcasting/auth", unavailable_once)
+    await page.goto(f"{base_url}/live-notes/private-notes", wait_until="networkidle")
+    async with asyncio.timeout(10):
+        while "private-notes" not in app.reverb.channels():
+            await asyncio.sleep(0.02)
+    assert len(answers) == 2
+
+    await _add_note_and_broadcast(app, "Heard after a retry", "private-notes")
+    await page.get_by_role("heading", name="Heard after a retry").wait_for()
+    assert page_errors == []
+
+
 async def test_e2e_guards_fail_in_ci_and_preserve_unexpected_errors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

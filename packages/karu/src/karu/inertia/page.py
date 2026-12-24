@@ -39,15 +39,26 @@ def _without_path(data: Any, path: list[str]) -> Any:
     return {key: value for key, value in data.items() if key != first}
 
 
-def _at_paths(data: Any, paths: list[list[str]]) -> Any:
-    """Return only the parts of plain JSON ``data`` at ``paths``."""
-    if not isinstance(data, dict) or [] in paths:
-        return data
-    return {
-        key: _at_paths(value, below)
-        for key, value in data.items()
-        if (below := [path[1:] for path in paths if path[0] == key])
-    }
+def _at_paths(data: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
+    """Return only the parts of plain JSON ``data`` at ``paths``.
+
+    A path into a list finds nothing: the client can only replace a list as a whole.
+    """
+    found: dict[str, Any] = {}
+    for key, value in data.items():
+        below = [path[1:] for path in paths if path[0] == key]
+        if not below:
+            continue
+        if [] in below or not isinstance(value, dict | list):
+            found[key] = value
+        elif isinstance(value, dict):
+            found[key] = _at_paths(value, below)
+    return found
+
+
+def _inside(key: str, paths: set[str]) -> list[str]:
+    """Return the dotted ``paths`` that lead to a part of the prop ``key``."""
+    return [path for path in paths if path.startswith(f"{key}.")]
 
 
 def split_csv_header(raw: str) -> set[str]:
@@ -169,33 +180,29 @@ class _PropResolver:
 
     def _wants(self, key: str) -> bool:
         """Whether this visit asks for ``key``, or, as with ``auth.notes``, for a part of it."""
+        return self._wants_all(key) or (
+            self.partial and key not in self.excluded and bool(_inside(key, self.only))
+        )
+
+    def _wants_all(self, path: str) -> bool:
+        """Whether this visit asks for everything at ``path``, less any exclusions inside it."""
         if not self.partial:
             return True
-        asked = not self.only or any(
-            path == key or path.startswith(f"{key}.") for path in self.only
-        )
-        return asked and key not in self.excluded
-
-    def _extends(self, key: str) -> bool:
-        """Whether the client should add ``key`` to the items it has, rather than replace them.
-
-        Not when it asked for a path inside the prop, which replaces what it has there.
-        """
-        whole = not self.partial or not self.only or key in self.only
-        return whole and key not in self.reset
+        parts = path.split(".")
+        holders = {".".join(parts[:end]) for end in range(1, len(parts) + 1)}
+        return (not self.only or bool(holders & self.only)) and not holders & self.excluded
 
     async def add(self, key: str, raw: Any) -> None:
         """Resolve one prop into ``props`` and the metadata the client needs for it."""
         await self._resolve(key, raw)
-        if not self.partial or key not in self.props:
+        if not self.partial or key not in self.props or isinstance(raw, AlwaysProp):
             return
-        inside = [path.split(".")[1:] for path in self.only if path.startswith(f"{key}.")]
-        if inside and key not in self.only:
-            self.props[key] = _at_paths(prepare_for_json(self.props[key]), inside)
-        for path in self.excluded:
-            if path.startswith(f"{key}."):
-                data = prepare_for_json(self.props[key])
-                self.props[key] = _without_path(data, path.split(".")[1:])
+        if not self._wants_all(key):
+            data = {key: prepare_for_json(self.props.pop(key))}
+            self.props |= _at_paths(data, [path.split(".") for path in self.only])
+        for path in _inside(key, self.excluded):
+            data = {key: prepare_for_json(self.props[key])}
+            self.props |= _without_path(data, path.split("."))
 
     async def _resolve(self, key: str, raw: Any) -> None:
         if isinstance(raw, LiveProp):
@@ -216,7 +223,8 @@ class _PropResolver:
                 await self._add_once(key, raw)
             case MergeProp():
                 self.props[key] = await eval_prop_value(raw.value)
-                if self._extends(key):
+                # A requested path inside the prop replaces what the client has there.
+                if self._wants_all(key) and key not in self.reset:
                     (self.deep_merge_props if raw.deep else self.merge_props).append(key)
             case ScrollProp():
                 await self._add_scroll(key, raw)
@@ -228,16 +236,22 @@ class _PropResolver:
     async def _add_once(self, key: str, prop: OnceProp) -> None:
         once_key = prop.key or key
         entry: dict[str, Any] = {"prop": key}
-        self.once_props[once_key] = entry
         named = self.partial and bool(self.only)
         if once_key in self.held_once_keys and not (named or prop.fresh):
+            self.once_props[once_key] = entry
             return  # the client fills in the value and expiry it already has
         self.props[key] = await eval_prop_value(prop.fn)
+        if self.partial and (not self._wants_all(key) or _inside(key, self.excluded)):
+            return  # the parts left out are as old as before, so the client keeps its expiry
+        self.once_props[once_key] = entry
         expires_ms = resolve_expires_ms(prop.expires)
         if expires_ms is not None:
             entry["expiresAt"] = expires_ms
 
     async def _add_scroll(self, key: str, prop: ScrollProp) -> None:
+        target = f"{key}.{prop.wrapper}" if prop.wrapper else key
+        if not self._wants_all(target):
+            return  # the prop holds nothing but its items
         page = await eval_prop_value(prop.value)
         if not callable(getattr(page, "scroll_metadata", None)):
             raise TypeError(
@@ -259,8 +273,7 @@ class _PropResolver:
         }
         items = list(page.items)
         self.props[key] = {prop.wrapper: items} if prop.wrapper else items
-        if self._extends(key):
-            target = f"{key}.{prop.wrapper}" if prop.wrapper else key
+        if key not in self.reset:
             (self.prepend_props if self.prepend else self.merge_props).append(target)
 
     def metadata(self) -> dict[str, Any]:

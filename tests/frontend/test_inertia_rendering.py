@@ -101,8 +101,49 @@ async def test_reloading_part_of_a_list_prop_does_not_repeat_its_items(tmp_path:
     assert "mergeProps" not in nested
     # Sending "rows" too would replace the rows that the page has collected so far.
     assert nested["props"]["log"] == {"total": 9}
-    assert nested["props"]["feed"] == {}
+    assert "feed" not in nested["props"]
+    assert "scrollProps" not in nested  # it would move the page back to the first items
     assert whole["mergeProps"] == ["feed.data", "log"]
+
+
+async def test_a_path_into_a_list_does_not_replace_the_list(tmp_path: Path) -> None:
+    props = {"log": inertia.merge([1, 2]), "box": inertia.merge({"rows": [1]}), "user": None}
+    async with TestClient(_page_app(tmp_path, props)) as client:
+        sent = (await _visit(client, **_partial(only="log.0,box.rows.0,user.name")))["props"]
+    assert "log" not in sent
+    assert sent["box"] == {}
+    assert sent["user"] is None
+
+
+async def test_scroll_items_and_position_travel_together(tmp_path: Path) -> None:
+    pages = Paginator(items=[1, 2], total=2, per_page=2, current_page=1)
+    async with TestClient(_page_app(tmp_path, {"feed": inertia.scroll(pages)})) as client:
+        without = await _visit(client, **_partial(exclude="feed.data"))
+        items = await _visit(client, **_partial(only="feed.data"))
+    assert "feed" not in without["props"]
+    assert not {"scrollProps", "mergeProps"} & without.keys()
+    assert items["props"]["feed"] == {"data": [1, 2]}
+    assert items["mergeProps"] == ["feed.data"]
+    assert items["scrollProps"]["feed"]["currentPage"] == 1
+
+
+async def test_reloading_part_of_a_once_prop_does_not_renew_it(tmp_path: Path) -> None:
+    settings = inertia.once(lambda: {"theme": "dark", "plan": "pro"}, expires=60)
+    async with TestClient(_page_app(tmp_path, {"settings": settings})) as client:
+        part = await _visit(client, **_partial(only="settings.theme"))
+        rest = await _visit(client, **_partial(exclude="settings.plan"))
+        whole = await _visit(client, **_partial(only="settings"))
+    for page in (part, rest):
+        assert page["props"]["settings"] == {"theme": "dark"}
+        assert "onceProps" not in page
+    assert "expiresAt" in whole["onceProps"]["settings"]
+
+
+async def test_an_always_prop_is_always_sent_whole(tmp_path: Path) -> None:
+    auth = {"notes": 1, "permissions": [2]}
+    async with TestClient(_page_app(tmp_path, {"auth": inertia.always(auth)})) as client:
+        for paths in (_partial(only="auth.notes"), _partial(exclude="auth.permissions")):
+            assert (await _visit(client, **paths))["props"]["auth"] == auth
 
 
 async def test_a_partial_reload_with_only_exclusions_gets_all_other_props(tmp_path: Path) -> None:

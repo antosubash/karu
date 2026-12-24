@@ -34,6 +34,7 @@ from karu.model._columns import (
 from karu.model._columns import (
     supports_internal_slot as _supports_internal_slot,
 )
+from karu.model._pydantic import hide_from_pydantic
 
 __all__ = [
     "Column",
@@ -289,6 +290,7 @@ def dataclass[M](
         target_any.__karu_hidden_fields__ = spec.hidden_fields
         target_any._karu_relation_fields = rel_names
         target_any.__karu_relation_fields__ = rel_names
+        hide_from_pydantic(target, spec.hidden_fields)
         return target
 
     return wrap(cls) if cls is not None else wrap

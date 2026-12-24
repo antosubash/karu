@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import math
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -66,6 +68,38 @@ def _json_key(key: Any) -> str:
     return str(key)
 
 
+def visible_fields(obj: Any) -> dict[str, Any]:
+    """Return a dataclass's fields without a model's hidden ones and relations not loaded."""
+    hidden: frozenset[str] = frozenset(getattr(obj, "_karu_hidden_fields", ()))
+    loaded: frozenset[str] | None = getattr(obj, "_karu_loaded_relations", None)
+    if loaded is not None:
+        hidden |= frozenset(getattr(obj, "_karu_relation_fields", ())) - loaded
+    names = (field.name for field in dataclasses.fields(obj))
+    return {n: getattr(obj, n) for n in names if n not in hidden and not n.startswith("_karu_")}
+
+
+#: The models whose hidden fields Pydantic left out, while a queue stores an event.
+_dropped: ContextVar[list[type[Any]] | None] = ContextVar("karu_dropped_fields", default=None)
+
+
+def drop_hidden(owner: type[Any], _value: object = None) -> bool:
+    """Note that a dump leaves out a hidden field of ``owner``. Pydantic asks before each one."""
+    if (dropped := _dropped.get()) is not None:
+        dropped.append(owner)
+    return True
+
+
+@contextlib.contextmanager
+def dropped_fields() -> Generator[list[type[Any]]]:
+    """Collect the models that lose hidden fields in the dumps of this block."""
+    dropped: list[type[Any]] = []
+    token = _dropped.set(dropped)
+    try:
+        yield dropped
+    finally:
+        _dropped.reset(token)
+
+
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
     if obj is MISSING or (
@@ -108,20 +142,8 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
         return prepare(to_json(obj))
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        hidden: frozenset[str] = frozenset(getattr(obj, "_karu_hidden_fields", ()))
-        loaded: frozenset[str] | None = getattr(obj, "_karu_loaded_relations", None)
-        relations: frozenset[str] = frozenset(getattr(obj, "_karu_relation_fields", ()))
-        out = {}
-        for field in dataclasses.fields(obj):
-            if field.name.startswith("_karu_") or field.name in hidden:
-                continue
-            if loaded is not None and field.name in relations and field.name not in loaded:
-                continue
-            val = getattr(obj, field.name)
-            prepared = prepare(val)
-            if prepared is not MISSING:
-                out[field.name] = prepared
-        return out
+        prepared_fields = {name: prepare(value) for name, value in visible_fields(obj).items()}
+        return {name: val for name, val in prepared_fields.items() if val is not MISSING}
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare(obj.model_dump(mode="python"))
     if isinstance(obj, Enum):

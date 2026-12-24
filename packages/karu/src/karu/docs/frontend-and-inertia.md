@@ -34,13 +34,13 @@ def configure_views(engine: ViewEngine) -> None:
 
 
 def web_routes(r: Router) -> None:
-    r.get("/static/{path...}", public_asset_handler("public"))
+    r.get("/static/{path:path}", public_asset_handler("public"))
 
 
 options = Options(routes=Routes(web=web_routes), configure_views=configure_views)
 ```
 
-`public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default. The captured `{path...}` is resolved from the public root, so on `"/static/{path...}"` the URL is `/static/js/app.js`; when the route is mounted at an allowed directory itself (`"/js/{path...}"`), the captured path is relative to it and `/js/app.js` serves `public/js/app.js`. Its `404`s carry `X-Karu-Reason: asset-prefix-not-allowed` (path outside `allow_prefixes`) or `asset-not-found` in debug/testing.
+`public_asset_handler()` enforces realpath containment, `X-Content-Type-Options: nosniff`, configurable `Cache-Control`, blocked dotfiles (including symlink targets resolving to dotfiles), sandbox CSP for active types (e.g. SVG/HTML/JSON), and `allow_prefixes=("css/", "js/", "images/", "fonts/")` by default. The captured `{path:path}` is resolved from the public root, so on `"/static/{path:path}"` the URL is `/static/js/app.js`; when the route is mounted at an allowed directory itself (`"/js/{path:path}"`), the captured path is relative to it and `/js/app.js` serves `public/js/app.js`. Its `404`s carry `X-Karu-Reason: asset-prefix-not-allowed` (path outside `allow_prefixes`) or `asset-not-found` in debug/testing.
 
 > **`stacks.web` starts empty:** `App` populates only `stacks.global_` by default. For classic Jinja2 SSR forms, flash messages, and session auth, explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` (plus optional `ViaGuard(..., is_optional=True)`) on `stacks.web` in `Options(middleware=...)`. Otherwise `csrf_token()`, `csrf_field()`, `old()`, `flash()`, and `error()` silently return empty values / `None`.
 >
@@ -66,7 +66,7 @@ options = Options(middleware=configure_middleware)
 `Vite` (`app.vite`) resolves assets from `public/build/manifest.json` in production and switches to HMR when `public/hot` exists locally:
 
 - Properties / methods: `is_hmr`, `manifest()`, `clear_cache()`, `version()`, `react_refresh()`, `tags(*entrypoints)`.
-- Static build serving: `build_asset_handler(public_path="public")` (exported from `karu.vite`) serves `public/build/{path...}` with realpath containment, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, and sandbox CSP for active types such as SVG/HTML/JSON.
+- Static build serving: `build_asset_handler(public_path="public")` (exported from `karu.vite`) serves `public/build/{path:path}` with realpath containment, `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`, and sandbox CSP for active types such as SVG/HTML/JSON.
 - In `local` and `testing` environments, `vite()` returns empty markup (`""`) when neither `public/hot` nor `public/build/manifest.json` exists so templates do not need conditional `has_assets` flags. In `production`/`staging`, a missing manifest raises `FileNotFoundError`.
 - **Manifest caching:** outside `local`, the parsed manifest and the asset `version()` (also the Inertia version) are cached per `Vite` instance and revalidated with one `stat()` of `manifest.json` per call, so running `pnpm build` on a live server is picked up without a restart (open Inertia pages get a `409` and reload). With several servers, deploy the same build everywhere before switching traffic; `clear_cache()` forces a re-read.
 - **HMR (`public/hot`):** the hot file holds the dev server URL **including its base**, e.g. `http://127.0.0.1:5173/build/`; `tags()` and `react_refresh()` join `@vite/client`, entrypoints and `@react-refresh` onto it. A bare origin (`http://127.0.0.1:5173`, written by older scaffolds) is read as `<origin>/<build_dir>` because Karu's scaffold serves the dev server under the same `/build/` base it builds with; to serve from `/`, write `http://127.0.0.1:5173/`.
@@ -116,11 +116,11 @@ from karu.inertia import InertiaMiddleware, defer, render
 from karu.web import Request, Response
 
 
-async def dashboard(r: Request) -> Response:
-    return await render("Dashboard", {"stats": defer(lambda: load_stats())}, r=r)
+async def dashboard(request: Request) -> Response:
+    return await render("Dashboard", {"stats": defer(lambda: load_stats())}, request=request)
 ```
 
-`render(component, props, *, r=None)` takes `r` as a keyword argument (not the first positional argument).
+`render(component, props, *, request=None)` takes `request` as a keyword argument (not the first positional argument).
 
 Key exports in `karu.inertia`:
 
@@ -146,13 +146,13 @@ from karu.inertia import broadcast_live, live, render
 from karu.web import Request, Response
 
 
-async def orders_page(r: Request) -> Response:
+async def orders_page(request: Request) -> Response:
     return await render(
         "Orders",
         {
             "orders": live("private-orders", lambda: load_orders(), throttle_ms=250),
         },
-        r=r,
+        request=request,
     )
 
 

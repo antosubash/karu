@@ -17,8 +17,7 @@ from karu.openapi import generate_openapi, openapi, render_scalar_ui, render_swa
 from karu.routing import Router
 from karu.testing import TestClient
 from karu.validation import Sometimes
-from karu.web import Request, Response, text
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response, text
 
 
 class Address(BaseModel):
@@ -54,8 +53,8 @@ class ListQuery(BaseModel):
     limit: int = Field(default=20, alias="per_page")
 
 
-async def _ok(r: Request) -> Response:
-    del r
+async def _ok(request: Request) -> Response:
+    del request
     return text("ok")
 
 
@@ -73,28 +72,28 @@ async def test_openapi_disabled_by_default_and_when_enabled_false() -> None:
 
 
 async def test_openapi_document_structure_path_params_and_pydantic_hoisting() -> None:
-    async def get_user(r: Request) -> UserOut:
+    async def get_user(request: Request) -> UserOut:
         """Fetch a user by ID.
 
         Returns the full user record including address.
         """
-        del r
+        del request
         return UserOut(id=1, email="a@b.test", address=Address(city="Vienna", zip_code="1010"))
 
-    async def create_user(r: Request, body: UserCreate) -> UserOut:
-        del r, body
+    async def create_user(request: Request, body: UserCreate) -> UserOut:
+        del request, body
         return UserOut(id=1, email="a@b.test", address=Address(city="Vienna", zip_code="1010"))
 
-    async def list_users(r: Request) -> list[UserOut]:
-        del r
+    async def list_users(request: Request) -> list[UserOut]:
+        del request
         return []
 
-    async def get_by_uuid(r: Request) -> Response:
-        del r
+    async def get_by_uuid(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
-    async def get_by_slug(r: Request, token: UUID) -> Response:
-        del r, token
+    async def get_by_slug(request: Request, token: UUID) -> Response:
+        del request, token
         return json_response({"ok": True})
 
     async def ws_echo(ws: Any) -> None:
@@ -219,17 +218,17 @@ async def test_route_openapi_and_decorator_overrides_and_safe_secret_types() -> 
         deprecated=True,
         security=({"bearerAuth": ()},),
     )
-    async def store_secret(r: Request) -> Response:
-        del r
+    async def store_secret(request: Request) -> Response:
+        del request
         return json_response({"ok": True}, status=201)
 
     @openapi(include_in_schema=False)
-    async def hidden_handler(r: Request) -> Response:
-        del r
+    async def hidden_handler(request: Request) -> Response:
+        del request
         return text("secret")
 
-    async def annotated_list(r: Request) -> Response:
-        del r
+    async def annotated_list(request: Request) -> Response:
+        del request
         return json_response([])
 
     def _api(router: Router) -> None:

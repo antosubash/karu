@@ -142,8 +142,8 @@ class Router:
         """Register a GET/HEAD route that renders a named Jinja2 view template."""
         payload = dict(data) if data is not None else None
 
-        async def _view_handler(r: Request) -> Response:
-            return r.app.views.view(template, payload)
+        async def _view_handler(request: Request) -> Response:
+            return request.app.views.view(template, payload)
 
         return self.get(uri, _view_handler)
 
@@ -156,8 +156,8 @@ class Router:
         """Register a GET/HEAD route that renders an Inertia component."""
         payload = dict(props) if props is not None else None
 
-        async def _inertia_handler(r: Request) -> Response:
-            return await r.app.inertia.render(r, component, payload)
+        async def _inertia_handler(request: Request) -> Response:
+            return await request.app.inertia.render(request, component, payload)
 
         return self.get(uri, _inertia_handler)
 

@@ -108,14 +108,14 @@ async def verify_id_token(
 
 
 async def consume_pending_atomic(
-    r: Request,
+    request: Request,
     pending_key: str,
     provider_name: str,
     client_id: str,
     now: float,
 ) -> dict[str, Any]:
     """Validate, single-use pop, persist removal, and replay-guard OAuth pendingLogin."""
-    sess = r.session
+    sess = request.session
     if sess is None:
         raise OAuthError("OAuth callback requires an active session.")
     pending = sess.pull(pending_key)
@@ -129,18 +129,18 @@ async def consume_pending_atomic(
     if not isinstance(expires_at, (int, float)) or now > float(expires_at):
         raise OAuthError("OAuth pending login state has expired.")
     expected_state = str(pending.get("state", ""))
-    provided_state = r.query_params.get("state", "")
+    provided_state = request.query_params.get("state", "")
     if not expected_state or not hmac.compare_digest(
         expected_state.encode("utf-8"), provided_state.encode("utf-8")
     ):
         raise OAuthError("Invalid OAuth state parameter.")
 
     remaining_ttl = max(1.0, float(expires_at) - now)
-    app = r.app
+    app = request.app
     if app is not None:
         from karu.session._resolve import request_session_store
 
-        store = request_session_store(r)
+        store = request_session_store(request)
         if (
             store is not None
             and not isinstance(store, CookieSessionStore)

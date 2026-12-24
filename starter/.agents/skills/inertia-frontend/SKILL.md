@@ -49,15 +49,15 @@ Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `
 
 ## Inertia v3 (`karu.inertia`)
 
-Attach `InertiaMiddleware(render_errors=True)` on the `web` stack and return pages with `await render(component, props, r=r)`:
+Attach `InertiaMiddleware(render_errors=True)` on the `web` stack and return pages with `await render(component, props, request=request)`:
 
 ```python
 from karu.inertia import InertiaMiddleware, defer, flash, render
 from karu.web import Request, Response
 
 
-async def dashboard(r: Request) -> Response:
-    return await render("Dashboard", {"stats": defer(lambda: load_stats())}, r=r)
+async def dashboard(request: Request) -> Response:
+    return await render("Dashboard", {"stats": defer(lambda: load_stats())}, request=request)
 ```
 
 - Initial HTML responses embed the page payload in `<script data-page="app" type="application/json">...</script>` (escaped safely via `html_safe_json_dumps()`).

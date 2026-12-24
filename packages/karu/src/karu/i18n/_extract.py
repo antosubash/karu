@@ -44,7 +44,7 @@ _SCRIPT_PIECE_RE: Final = re.compile(
     re.DOTALL,
 )
 # What can stand before a value, at the start ("") or after an operator that picks one.
-_SCRIPT_BEFORE_VALUE: Final = ("", "(", "?", ":", "|", "+")
+_SCRIPT_BEFORE_VALUE: Final = ("", "(", "?", ":", "|", "&", "+")
 _SCRIPT_ESCAPE_RE: Final = re.compile(
     r"\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r?\n)|(.))", re.DOTALL
 )

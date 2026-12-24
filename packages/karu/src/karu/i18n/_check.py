@@ -119,10 +119,12 @@ def package_texts(translations: Translations) -> set[MessageKey]:
 def collect(root: Path, views: object) -> tuple[Domains, list[str]]:
     """Return the messages of each domain, and the calls that could not be read."""
     found: Extraction = extract_app(root, views)
-    domains: Domains = {FRAMEWORK_DOMAIN: framework_messages()}
-    for name in (MESSAGES_DOMAIN, FRONTEND_DOMAIN):
+    domains: Domains = {}
+    # The frontend comes first: a language it can't show is refused before any file is written.
+    for name in (FRONTEND_DOMAIN, MESSAGES_DOMAIN):
         messages = found.messages.get(name, {}).values()
         domains[name] = sorted(messages, key=lambda m: (m.msgid, m.context or ""))
+    domains[FRAMEWORK_DOMAIN] = framework_messages()
     return domains, found.problems
 
 

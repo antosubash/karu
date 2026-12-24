@@ -13,6 +13,7 @@ from karu._internal.errors import StartupError
 from karu.app import App
 from karu.config.env import find_root
 from karu.console.runner import Console
+from karu.log.stdlib import forward_stdlib_logs
 from karu.options import Options
 
 __all__ = ["run"]
@@ -61,4 +62,8 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
             print("(re-run with --traceback or KARU_TRACEBACK=1 for a traceback)", file=sys.stderr)
         return 1
     console = Console(app=app, commands=app.commands)
-    return console.run(args)
+    undo_log_forwarding = forward_stdlib_logs(app)
+    try:
+        return console.run(args)
+    finally:
+        undo_log_forwarding()

@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Sequence
 
 __all__ = ["flag_value", "has_flag", "parse_options", "positional_args"]
+
+
+_NEGATIVE_NUMBER_RE = re.compile(r"-\.?\d")
+
+
+def is_value(arg: str) -> bool:
+    """Whether ``arg`` can be an option's value: not another option, but ``-5`` and ``-`` are."""
+    return not arg.startswith("-") or arg == "-" or _NEGATIVE_NUMBER_RE.match(arg) is not None
 
 
 def flag_value(args: Sequence[str], name: str, default: str | None = None) -> str | None:
@@ -51,19 +60,31 @@ def positional_args(args: Sequence[str], *, value_flags: Collection[str] = ()) -
     return result
 
 
-def parse_options(args: Sequence[str]) -> dict[str, str | bool]:
+def parse_options(
+    args: Sequence[str], *, value_options: Collection[str] = ()
+) -> dict[str, str | bool]:
     """Map ``--name=value`` to ``{"name": "value"}`` and a bare ``--flag``/``-f`` to ``True``.
 
-    Space-separated values (``--limit 5``) stay ambiguous with positionals, so they are not
-    consumed here; read them with :func:`flag_value`. Everything after ``--`` is ignored.
+    ``--limit 5`` gives ``{"limit": "5"}`` when ``limit`` is in ``value_options``. For any other
+    option the next argument could be a positional, so it is left alone and the option is
+    ``True``. Everything after ``--`` is ignored.
     """
     options: dict[str, str | bool] = {}
-    for arg in args:
+    skip_next = False
+    for idx, arg in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
         if arg == "--":
             break
         if not arg.startswith("-") or arg == "-":
             continue
         name, sep, value = arg.lstrip("-").partition("=")
-        if name:
+        if not name:
+            continue
+        if not sep and name in value_options and idx + 1 < len(args) and is_value(args[idx + 1]):
+            options[name] = args[idx + 1]
+            skip_next = True
+        else:
             options[name] = value if sep else True
     return options

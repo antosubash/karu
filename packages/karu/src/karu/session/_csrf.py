@@ -24,21 +24,21 @@ class ValidateCSRFToken:
     def __init__(self, *, except_: Sequence[str] = ()) -> None:
         self._except: tuple[str, ...] = tuple(except_)
 
-    async def _provided_token(self, r: Request) -> str | None:
-        csrf_tok = r.headers.get("x-csrf-token")
+    async def _provided_token(self, request: Request) -> str | None:
+        csrf_tok = request.headers.get("x-csrf-token")
         if csrf_tok:
             return csrf_tok.strip()
-        xsrf_tok = r.headers.get("x-xsrf-token")
+        xsrf_tok = request.headers.get("x-xsrf-token")
         if xsrf_tok:
             return unquote(xsrf_tok.strip())
-        content_type = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type in ("application/x-www-form-urlencoded", "multipart/form-data"):
-            form = await r.form()
+            form = await request.form()
             raw = form.get("_token")
             return raw if isinstance(raw, str) and raw else None
         if content_type == "application/json" or content_type.endswith("+json"):
             try:
-                payload = await r.json()
+                payload = await request.json()
             except Exception:
                 return None
             if isinstance(payload, dict):
@@ -46,31 +46,31 @@ class ValidateCSRFToken:
                 return raw if isinstance(raw, str) and raw else None
         return None
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        if r.method in _SAFE_METHODS or match_path_patterns(r.path, self._except):
-            return await next(r)
-        if isinstance(r.scope, dict) and r.scope.get(CSRF_SKIP_SCOPE_KEY) is True:
-            return await next(r)  # set only by TestClient.without_csrf(); servers never do
-        sess = r.session
+    async def handle(self, request: Request, next: Next) -> Response:
+        if request.method in _SAFE_METHODS or match_path_patterns(request.path, self._except):
+            return await next(request)
+        if isinstance(request.scope, dict) and request.scope.get(CSRF_SKIP_SCOPE_KEY) is True:
+            return await next(request)  # set only by TestClient.without_csrf(); servers never do
+        sess = request.session
         if sess is None:
             raise CSRFTokenMismatchError("CSRF token mismatch: no active session.")
-        provided = await self._provided_token(r)
+        provided = await self._provided_token(request)
         expected = sess.token()
         if not provided or not hmac.compare_digest(
             provided.encode("utf-8"), expected.encode("utf-8")
         ):
-            raise _mismatch(r)
-        return await next(r)
+            raise _mismatch(request)
+        return await next(request)
 
 
-def _mismatch(r: Request) -> CSRFTokenMismatchError:
+def _mismatch(request: Request) -> CSRFTokenMismatchError:
     """Name the common cause: the browser/client sent no session cookie at all."""
-    cfg = getattr(getattr(r.app, "config", None), "session", None)
+    cfg = getattr(getattr(request.app, "config", None), "session", None)
     cookie = str(getattr(cfg, "cookie", "karu_session"))
-    if cookie in r.cookies:
+    if cookie in request.cookies:
         return CSRFTokenMismatchError()
     values, reason = {"cookie": cookie}, "csrf-session-missing"
-    if bool(getattr(cfg, "secure", False)) and not r.is_secure:
+    if bool(getattr(cfg, "secure", False)) and not request.is_secure:
         return CSRFTokenMismatchError(
             "CSRF token mismatch. The request carried no session cookie ({cookie}). "
             "SESSION_SECURE_COOKIE is true but this request is plain http, so the Secure "

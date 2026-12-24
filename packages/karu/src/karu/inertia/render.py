@@ -19,9 +19,8 @@ from karu.inertia.ssr import SSRClient
 from karu.view.assets import VendorAssets
 from karu.view.engine import ViewEngine
 from karu.vite.vite import Vite
-from karu.web.response import Response, redirect
+from karu.web.response import Response, json_response, redirect
 from karu.web.response import html as html_response
-from karu.web.response import json as json_response
 
 if TYPE_CHECKING:
     from karu.config.models import InertiaConfig
@@ -140,13 +139,11 @@ class InertiaManager:
                 merged.update(req_shared)
         return merged
 
-    def flash(self, key: str, value: Any, *, r: Request | None = None) -> None:
+    def flash(self, key: str, value: Any, *, request: Request | None = None) -> None:
         """Flash a single key/value pair into the active session under _inertia_flash."""
-        req = r
-        if req is None:
-            unit = require_unit("inertia.flash")
-            req = unit.request
-        sess = getattr(req, "session", None)
+        if request is None:
+            request = require_unit("inertia.flash").request
+        sess = getattr(request, "session", None)
         if sess is None or not callable(getattr(sess, "flash", None)):
             raise RuntimeError("inertia.flash() requires an active session on the request.")
         current = sess.get(INERTIA_FLASH_KEY) if callable(getattr(sess, "get", None)) else None
@@ -154,15 +151,14 @@ class InertiaManager:
         bucket[key] = value
         sess.flash(INERTIA_FLASH_KEY, bucket)
 
-    def location(self, url: str, *, r: Request | None = None) -> Response:
+    def location(self, url: str, *, request: Request | None = None) -> Response:
         """Return 409 X-Inertia-Location for XHR visits or 303 redirect for full visits."""
         safe_url = validate_inertia_location(url)
-        req = r
-        if req is None:
+        if request is None:
             unit = current_unit()
-            req = unit.request if unit is not None else None
-        if req is not None and req.headers.get("x-inertia", "").lower() == "true":
-            req.set_reason("inertia-location")
+            request = unit.request if unit is not None else None
+        if request is not None and request.headers.get("x-inertia", "").lower() == "true":
+            request.set_reason("inertia-location")
             return (
                 Response(status=409, body=b"")
                 .with_header("X-Inertia-Location", safe_url)
@@ -172,7 +168,7 @@ class InertiaManager:
 
     async def render(
         self,
-        r: Request,
+        request: Request,
         component: str,
         props: Mapping[str, Any] | None = None,
         *,
@@ -188,23 +184,23 @@ class InertiaManager:
             head=head,
             view_data=dict(view_data) if view_data is not None else {},
         )
-        return await self.render_page(r, page)
+        return await self.render_page(request, page)
 
-    async def render_page(self, r: Request, page: Page) -> Response:
+    async def render_page(self, request: Request, page: Page) -> Response:
         """Render a Page descriptor as an Inertia v3 XHR JSON payload or initial HTML view."""
         page_dict = await resolve_page_dict(
             page,
-            r,
+            request,
             shared_props=self._merged_shared(),
             default_version=self.version(),
             default_encrypt_history=self.cfg.encrypt_history,
         )
-        is_xhr = r.headers.get("x-inertia", "").lower() == "true"
+        is_xhr = request.headers.get("x-inertia", "").lower() == "true"
         props_keys = tuple(page_dict["props"].keys())
         if is_xhr:
             self.devtools.record(
-                host=r.host,
-                method=r.method,
+                host=request.host,
+                method=request.method,
                 url=page_dict["url"],
                 component=page.component,
                 status=page.status,
@@ -259,8 +255,8 @@ class InertiaManager:
         root_view = page.root_view or self.cfg.root_view
         rendered_html = self.views.render(root_view, context)
         self.devtools.record(
-            host=r.host,
-            method=r.method,
+            host=request.host,
+            method=request.method,
             url=page_dict["url"],
             component=page.component,
             status=page.status,

@@ -19,12 +19,12 @@ SESSION_STORE_SCOPE_KEY = "karu.session_store"
 __all__ = ["SESSION_STORE_SCOPE_KEY", "request_session_store", "resolve_session_store"]
 
 
-def request_session_store(r: Request) -> Any:
-    """Return the active session store attached to r.scope, else r.app._session_store."""
-    active = r.scope.get(SESSION_STORE_SCOPE_KEY)
+def request_session_store(request: Request) -> Any:
+    """Return the session store attached to the request scope, else the App's own store."""
+    active = request.scope.get(SESSION_STORE_SCOPE_KEY)
     if active is not None:
         return active
-    return getattr(r.app, "_session_store", None) if r.app is not None else None
+    return getattr(request.app, "_session_store", None) if request.app is not None else None
 
 
 def _cache_resolved(app: Any, key: tuple[Any, ...], factory: Any) -> SessionStore:
@@ -42,20 +42,20 @@ def _cache_resolved(app: Any, key: tuple[Any, ...], factory: Any) -> SessionStor
     return store
 
 
-def _record_scope_store(r: Request, store: SessionStore) -> SessionStore:
-    if isinstance(r.scope, dict):
-        r.scope[SESSION_STORE_SCOPE_KEY] = store
+def _record_scope_store(request: Request, store: SessionStore) -> SessionStore:
+    if isinstance(request.scope, dict):
+        request.scope[SESSION_STORE_SCOPE_KEY] = store
     return store
 
 
-def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionStore:
+def resolve_session_store(request: Request, scfg: Any, cookie_name: str) -> SessionStore:
     """Resolve a SessionStore lazily from explicit app._session_store or scfg.driver."""
-    app = r.app
+    app = request.app
     if app is None:
         raise RuntimeError("StartSession(store=None) requires an active App on the request.")
     existing = getattr(app, "_session_store", None)
     if existing is not None:
-        return _record_scope_store(r, existing)
+        return _record_scope_store(request, existing)
 
     driver = str(getattr(scfg, "driver", "cookie")).strip().lower()
     clock = AppClockProxy(app)
@@ -66,15 +66,15 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
                 "SESSION_DRIVER='cookie' requires an active Encrypter (set APP_KEY)."
             )
         return _record_scope_store(
-            r, CookieSessionStore(encrypter, cookie_name=cookie_name, clock=clock)
+            request, CookieSessionStore(encrypter, cookie_name=cookie_name, clock=clock)
         )
     if driver == "database":
         from karu.session.database import DatabaseSessionStore
 
-        return _record_scope_store(r, DatabaseSessionStore(app.db, clock=clock))
+        return _record_scope_store(request, DatabaseSessionStore(app.db, clock=clock))
     if driver == "memory":
         return _record_scope_store(
-            r,
+            request,
             _cache_resolved(app, ("memory", cookie_name), lambda: MemorySessionStore(clock=clock)),
         )
     if driver == "file":
@@ -89,7 +89,7 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
             sessions_dir = base / "storage" / "sessions"
         key = ("file", str(sessions_dir.resolve()))
         return _record_scope_store(
-            r, _cache_resolved(app, key, lambda: FileSessionStore(sessions_dir, clock=clock))
+            request, _cache_resolved(app, key, lambda: FileSessionStore(sessions_dir, clock=clock))
         )
     if driver == "redis":
         from karu.redis.stores import RedisSessionStore
@@ -104,7 +104,7 @@ def resolve_session_store(r: Request, scfg: Any, cookie_name: str) -> SessionSto
         prefix = str(getattr(scfg, "prefix", "") or "karu_sess:")
         key = ("redis", conn_name, prefix)
         return _record_scope_store(
-            r,
+            request,
             _cache_resolved(
                 app,
                 key,

@@ -34,6 +34,7 @@ __all__ = [
     "UnitScope",
     "after_commit",
     "bind_tx",
+    "change_locale",
     "chosen_locale",
     "create_background_context",
     "current_app",
@@ -207,6 +208,13 @@ def chosen_locale() -> str | None:
         return override
     unit = _unit_scope.get()
     return unit.locale if unit is not None else None
+
+
+def change_locale(unit: UnitScope, locale: str) -> None:
+    """Use ``locale`` for the rest of ``unit``, and of the ``use_locale`` block around the call."""
+    unit.locale = locale
+    if _locale_override.get() is not None:
+        _locale_override.set(locale)
 
 
 @contextlib.contextmanager

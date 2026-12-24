@@ -15,9 +15,8 @@ from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
 from karu.web.request import Request
-from karu.web.response import Response
+from karu.web.response import Response, json_response
 from karu.web.response import html as html_response
-from karu.web.response import json as json_response
 
 type ErrorReportHook = Callable[[BaseException, Request], Awaitable[Any] | Any]
 type ErrorRenderHook = Callable[
@@ -93,23 +92,23 @@ def _render_prod_html(status: int, detail: str) -> Response:
 
 
 def _render_debug_html(
-    r: Request,
+    request: Request,
     exc: BaseException,
     status: int,
     detail: str,
 ) -> Response:
     exc_name = html.escape(type(exc).__name__, quote=True)
-    raw_msg = _scrub_secret_text(str(exc), r.headers)
+    raw_msg = _scrub_secret_text(str(exc), request.headers)
     safe_msg = html.escape(raw_msg, quote=True)
     safe_detail = html.escape(detail, quote=True)
-    safe_method = html.escape(r.method, quote=True)
-    safe_path = html.escape(r.path, quote=True)
+    safe_method = html.escape(request.method, quote=True)
+    safe_path = html.escape(request.path, quote=True)
     raw_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    safe_tb = html.escape(_scrub_secret_text(raw_tb, r.headers), quote=True)
+    safe_tb = html.escape(_scrub_secret_text(raw_tb, request.headers), quote=True)
 
     header_rows = "".join(
         f"<tr><th>{html.escape(k, quote=True)}</th><td>{html.escape(v, quote=True)}</td></tr>"
-        for k, v in scrub_headers(r.headers)
+        for k, v in scrub_headers(request.headers)
     )
     body = (
         "<!doctype html>"
@@ -126,7 +125,7 @@ def _render_debug_html(
 
 
 def render_error(
-    r: Request,
+    request: Request,
     exc: BaseException,
     *,
     debug: bool = False,
@@ -143,30 +142,30 @@ def render_error(
         detail = tr("Internal Server Error")
         headers = {}
 
-    is_inertia = r.headers.get("x-inertia", "").lower() == "true"
+    is_inertia = request.headers.get("x-inertia", "").lower() == "true"
     is_precog = bool(isinstance(exc, ValidationError) and getattr(exc, "precognitive", False))
-    sess = r.session
+    sess = request.session
     has_flash_session = sess is not None and callable(getattr(sess, "flash_errors", None))
-    is_json_only = bool(getattr(r, "_json_only", False))
+    is_json_only = bool(getattr(request, "_json_only", False))
     if (
         isinstance(exc, ValidationError)
         and has_flash_session
         and not is_precog
-        and ((is_inertia and not is_json_only) or not r.expects_json())
+        and ((is_inertia and not is_json_only) or not request.expects_json())
     ):
         bag = exc.bag
         if bag == "default":
-            bag = r.headers.get("x-inertia-error-bag", "").strip() or bag
+            bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
         sess.flash_errors(exc.errors, bag=bag)
         old_input = getattr(exc, "old_input", None)
         if old_input and callable(getattr(sess, "flash_input", None)):
             sess.flash_input(old_input)
-        resp = redirect_back(r).with_status(303)
+        resp = redirect_back(request).with_status(303)
         for k, v in headers.items():
             resp = resp.with_header(k, v)
         return resp
 
-    if r.expects_json() or is_precog:
+    if request.expects_json() or is_precog:
         if isinstance(exc, ValidationError):
             return json_response(
                 {"message": detail, "errors": exc.errors},
@@ -176,15 +175,15 @@ def render_error(
         payload: dict[str, Any] = {"message": detail}
         if debug and not isinstance(exc, HttpError):
             payload["exception"] = type(exc).__name__
-            payload["message"] = _scrub_secret_text(str(exc), r.headers) or detail
+            payload["message"] = _scrub_secret_text(str(exc), request.headers) or detail
         return json_response(payload, status=status, headers=headers)
 
     show_debug = debug and (not isinstance(exc, HttpError) or status >= 500)
-    themed = None if show_debug else render_error_view(r, exc, status, detail)
+    themed = None if show_debug else render_error_view(request, exc, status, detail)
     if themed is not None:
         resp = themed
     elif debug:
-        resp = _render_debug_html(r, exc, status, detail)
+        resp = _render_debug_html(request, exc, status, detail)
     else:
         resp = _render_prod_html(status, detail)
     for k, v in headers.items():
@@ -193,7 +192,7 @@ def render_error(
 
 
 async def handle_error(
-    r: Request,
+    request: Request,
     exc: BaseException,
     *,
     debug: bool = False,
@@ -201,26 +200,26 @@ async def handle_error(
 ) -> Response:
     """Invoke optional ignore/report/render hooks before falling back to render_error."""
     if isinstance(exc, HttpError) and exc.reason:
-        r.set_reason(exc.reason)
+        request.set_reason(exc.reason)
     should_ignore = errors_cfg is not None and isinstance(exc, errors_cfg.ignore)
     should_report = not should_ignore and (not isinstance(exc, HttpError) or exc.status_code >= 500)
 
     if should_report:
         if errors_cfg is not None and errors_cfg.report is not None:
             try:
-                res = errors_cfg.report(exc, r)
+                res = errors_cfg.report(exc, request)
                 if inspect.isawaitable(res):
                     await res
             except Exception as report_exc:
-                await r.report(report_exc, phase="errors.report")
+                await request.report(report_exc, phase="errors.report")
         else:
-            await r.report(exc, phase="http", method=r.method, path=r.path)
+            await request.report(exc, phase="http", method=request.method, path=request.path)
 
     if errors_cfg is not None and errors_cfg.render is not None:
-        rendered = errors_cfg.render(r, exc)
+        rendered = errors_cfg.render(request, exc)
         if inspect.isawaitable(rendered):
             rendered = await rendered
         if isinstance(rendered, Response):
             return rendered
 
-    return render_error(r, exc, debug=debug, errors_cfg=errors_cfg)
+    return render_error(request, exc, debug=debug, errors_cfg=errors_cfg)

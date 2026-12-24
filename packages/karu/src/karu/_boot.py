@@ -153,13 +153,13 @@ def register_and_validate_routes(
 
     if registrar.vendor_asset_dirs:
 
-        async def _serve_vendor_asset(r: Any) -> Any:
-            return r.app.vendor_assets.serve_response(
-                r.path_value("ns"),
-                r.path_value("path"),
+        async def _serve_vendor_asset(request: Any) -> Any:
+            return request.app.vendor_assets.serve_response(
+                request.path_value("ns"),
+                request.path_value("path"),
             )
 
-        router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path...}", _serve_vendor_asset))
+        router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path:path}", _serve_vendor_asset))
 
     from karu._boot_v020 import resolve_metrics_config, resolve_openapi_config
 

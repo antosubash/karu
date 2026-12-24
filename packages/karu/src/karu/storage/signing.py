@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote_to_bytes, urlencode
 
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.crypt.types import MissingKeyError
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.storage.contracts import ExpiredSignatureError, InvalidSignatureError, SignedRequest
 from karu.storage.path_safety import normalize_storage_path
 

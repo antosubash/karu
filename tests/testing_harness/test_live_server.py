@@ -8,14 +8,14 @@ import pytest
 from karu import Options, Routes
 from karu.routing import Router
 from karu.testing import TestClient, live_server
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 pytestmark = pytest.mark.integration
 
 
 def _options() -> Options:
     async def hello(req: Request) -> Response:
-        return json({"host": req.headers.get("host"), "env": req.app.config.app.env})
+        return json_response({"host": req.headers.get("host"), "env": req.app.config.app.env})
 
     def routes(r: Router) -> None:
         r.get("/hello", hello)

@@ -105,10 +105,10 @@ def test_browser_plural_table_agrees_with_gettext(locale: str) -> None:
 
 
 def test_locale_names_are_normalized() -> None:
-    names = ["pt_br", "PT-BR", "es", "zh_hant_tw", "es-419", "en_US.UTF-8", "ca@valencia"]
-    tags = ["pt-BR", "pt-BR", "es", "zh-Hant-TW", "es-419", "en-US", "ca"]
+    names = ["pt_br", "PT-BR", "es", "zh_hant_tw", "es-419", "en_US.UTF-8"]
+    tags = ["pt-BR", "pt-BR", "es", "zh-Hant-TW", "es-419", "en-US"]
     assert [normalize_locale(n) for n in names] == tags
-    for bad in ("", "../etc", "e", "es/.."):
+    for bad in ("", "../etc", "e", "es/..", "sr@latin"):
         with pytest.raises(ValueError, match="Invalid locale"):
             normalize_locale(bad)
 
@@ -135,7 +135,7 @@ def test_language_negotiation(tmp_path: Path) -> None:
         "es-MX,es;q=0.9": "es",
         "de, fr;q=0.4, es;q=0.8": "es",
         "pt": "pt-BR",
-        "pt-PT": None,
+        "pt-PT": "pt-BR",
         "es;q=0, fr;q=0.1": "fr",
         "*": "en",
         "de, *;q=0.1": "en",
@@ -221,13 +221,13 @@ def test_script_scanner_finds_text_behind_comments_and_choices() -> None:
     source = r"""
     _(/* a button */ "Save"); ngettext( // Translators: a badge
       "{n} new", /* more */ "{n} news" /* end */, n); _(busy ? "Saving" : "Save");
-    _((x) ? ("A") : b); _(title || "Untitled"); _("Hi " + name);
+    _((x) ? ("A") : b); _(title || "Untitled"); _("Hi " + name); _(ok && "Yes");
     _(labels["title"]); _(t.get("title")); _(status === "x" ? a : b); _(find({ a: "b" }));
     """
     assert [strings for _, _, strings in scan_script(source)] == [
         ("Save",),
         ("{n} new", "{n} news"),
-        *[None] * 4,
+        *[None] * 5,
     ]
 
 
@@ -257,6 +257,15 @@ def test_chinese_readers_get_their_script(tmp_path: Path) -> None:
     assert match("zh-TW", "zh", "zh_Hant") == "zh-Hant"
     assert match("zh-Hant", "zh_CN", "zh_TW") == "zh-TW"
     assert [match("zh-TW", "zh"), match("zh", "zh_Hant")] == ["zh", "zh-Hant"]
+    assert match("zh-TW", "zh_Hans") is None
+
+
+def test_another_region_is_better_than_another_language(tmp_path: Path) -> None:
+    write_po(tmp_path, "es", "")
+    write_po(tmp_path, "pt_BR", "")
+    translations = Translations(tmp_path, default="en-US")
+    assert translations.negotiate("en-GB,es;q=0.5") == "en-US"
+    assert translations.negotiate("pt-PT,es;q=0.4") == "pt-BR"
 
 
 def test_framework_messages_cover_rules_errors_and_pydantic() -> None:

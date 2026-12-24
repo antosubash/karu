@@ -77,8 +77,8 @@ class HandleCORS:
             except re.error as exc:
                 raise ValueError(f"Invalid CORS origin pattern {pattern!r}: {exc}") from exc
 
-    def _matches_path(self, r: Request) -> bool:
-        return bool(self.paths) and r.is_(*self.paths)
+    def _matches_path(self, request: Request) -> bool:
+        return bool(self.paths) and request.is_(*self.paths)
 
     def _match_origin(self, origin: str) -> str | None:
         if not origin:
@@ -93,8 +93,10 @@ class HandleCORS:
                 return origin
         return None
 
-    def _is_preflight(self, r: Request) -> bool:
-        return r.method == "OPTIONS" and bool(r.headers.get("access-control-request-method"))
+    def _is_preflight(self, request: Request) -> bool:
+        return request.method == "OPTIONS" and bool(
+            request.headers.get("access-control-request-method")
+        )
 
     def _apply_common_vary(self, resp: Response, *, preflight: bool) -> Response:
         resp = resp.with_vary("Origin")
@@ -103,13 +105,13 @@ class HandleCORS:
             resp = resp.with_vary("Access-Control-Request-Headers")
         return resp
 
-    def _handle_preflight(self, r: Request, origin: str) -> Response:
+    def _handle_preflight(self, request: Request, origin: str) -> Response:
         matched = self._match_origin(origin) if origin else None
         if matched is None:
             resp = text("CORS origin denied.", status=403)
             return self._apply_common_vary(resp, preflight=True)
 
-        req_method = r.headers.get("access-control-request-method", "").strip().upper()
+        req_method = request.headers.get("access-control-request-method", "").strip().upper()
         if (
             self.allowed_methods
             and "*" not in self.allowed_methods
@@ -127,7 +129,7 @@ class HandleCORS:
             if "*" in self.allowed_headers and not self.allow_credentials:
                 resp = resp.with_header("Access-Control-Allow-Headers", "*")
             else:
-                req_hdrs = r.headers.get("access-control-request-headers", "")
+                req_hdrs = request.headers.get("access-control-request-headers", "")
                 allow_hdrs = (
                     req_hdrs
                     if "*" in self.allowed_headers and req_hdrs
@@ -140,15 +142,15 @@ class HandleCORS:
             resp = resp.with_header("Access-Control-Max-Age", str(self.max_age))
         return self._apply_common_vary(resp, preflight=True)
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        if not self._matches_path(r):
-            return await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        if not self._matches_path(request):
+            return await next(request)
 
-        origin = r.headers.get("origin", "").strip()
-        if self._is_preflight(r):
-            return self._handle_preflight(r, origin)
+        origin = request.headers.get("origin", "").strip()
+        if self._is_preflight(request):
+            return self._handle_preflight(request, origin)
 
-        resp = await next(r)
+        resp = await next(request)
         resp = self._apply_common_vary(resp, preflight=False)
         if not origin:
             return resp

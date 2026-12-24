@@ -7,7 +7,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, tzinfo
 from typing import Any, Literal, Self
 
-from karu.date._tz import resolve_timezone
+from karu.dates._tz import resolve_timezone
 from karu.queue.job import job_name_of
 from karu.schedule._events import (
     ScheduledTaskFailed,

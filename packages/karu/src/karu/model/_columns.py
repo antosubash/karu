@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, cast, get_args, get_origin, get_type_hints
 
 from karu.model._helpers import contains_wrapper, strip_optional, unwrap_annotated
-from karu.str.case import snake
-from karu.str.inflect import plural
+from karu.strings.case import snake
+from karu.strings.inflect import plural
 
 __all__ = [
     "MODEL_INTERNAL_SLOTS",

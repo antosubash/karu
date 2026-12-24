@@ -51,8 +51,7 @@ from karu.session import (
 from karu.testing import TestClient
 from karu.testing.services import require_postgres, require_redis
 from karu.validation import CurrentPassword, field, scrub_old_input
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
 def _fast_env(**extra: str) -> dict[str, str]:
@@ -146,21 +145,21 @@ async def test_oauth_id_token_validation_and_atomic_single_use_state() -> None:
     def api(router: Router) -> None:
         mw = (EncryptCookies(), StartSession(store))
 
-        async def start(r: Request) -> Response:
+        async def start(request: Request) -> Response:
             prov = _StubOAuth(cfg, transport=transport)
-            resp = prov.redirect(r)
+            resp = prov.redirect(request)
             q = parse_qs(urlsplit(resp.headers["location"]).query)
             expected_nonce_box["nonce"] = q["nonce"][0]
             return resp
 
-        async def cb_concurrent(r: Request) -> Response:
+        async def cb_concurrent(request: Request) -> Response:
             prov = _StubOAuth(cfg, transport=transport, allow_unverified_id_token=True)
-            u = await prov.user(r)
+            u = await prov.user(request)
             return json_response({"id": u.id})
 
-        async def cb_verified(r: Request) -> Response:
+        async def cb_verified(request: Request) -> Response:
             prov = _StubOAuth(cfg, transport=transport, id_token_verifier=_verifier)
-            u = await prov.user(r)
+            u = await prov.user(request)
             return json_response({"id": u.id})
 
         def _grp(g: Router) -> None:
@@ -442,8 +441,8 @@ async def test_session_guard_rejects_unencrypted_remember_cookie() -> None:
 
         def api(router: Router) -> None:
             # NO EncryptCookies middleware!
-            async def who(r: Request) -> Response:
-                u = await guard.authenticate_request(r)
+            async def who(request: Request) -> Response:
+                u = await guard.authenticate_request(request)
                 return json_response({"id": None if u is None else u.id})
 
             router.middleware(StartSession(store)).group(lambda g: g.get("/who", who))
@@ -491,8 +490,8 @@ async def test_current_password_calls_request_user_method() -> None:
         def api(router: Router) -> None:
             mw = (EncryptCookies(), StartSession(store), Authenticate(guard))
 
-            async def check_pw(r: Request) -> Response:
-                await r.validate(_PwPayload, field("current_password", CurrentPassword()))
+            async def check_pw(request: Request) -> Response:
+                await request.validate(_PwPayload, field("current_password", CurrentPassword()))
                 return json_response({"ok": True})
 
             router.middleware(*mw).group(lambda g: g.post("/check-pw", check_pw))
@@ -596,15 +595,15 @@ async def test_precognition_opt_in_session_purity_and_non_ascii_csrf() -> None:
     def api(router: Router) -> None:
         mw = (EncryptCookies(), StartSession(store), ValidateCSRFToken())
 
-        async def csrf_tok(r: Request) -> Response:
-            return json_response({"token": r.session.token()})
+        async def csrf_tok(request: Request) -> Response:
+            return json_response({"token": request.session.token()})
 
-        async def non_precog(r: Request) -> Response:
-            body = await r.validate(_Item)
+        async def non_precog(request: Request) -> Response:
+            body = await request.validate(_Item)
             return json_response({"executed": True, "name": body.name})
 
-        async def precog_route(r: Request) -> Response:
-            body = await r.validate(_Item)
+        async def precog_route(request: Request) -> Response:
+            body = await request.validate(_Item)
             return json_response({"executed": True, "name": body.name})
 
         def _grp(g: Router) -> None:
@@ -771,6 +770,7 @@ async def test_bounded_close_and_exception_safe_shutdown_order() -> None:
             "_hasher": _SyncBoom(),
             "_db": _Boom("db", fail=False),
             "_owns_db": True,
+            "_hooks_to_stop": (),
         },
     )()
     await shutdown_runtime(fake_app)
@@ -778,7 +778,7 @@ async def test_bounded_close_and_exception_safe_shutdown_order() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 18. Starter auth has zero module-level instances & uses karu.date.now()
+# 18. Starter auth has zero module-level instances & uses karu.dates.now()
 # ---------------------------------------------------------------------------
 
 

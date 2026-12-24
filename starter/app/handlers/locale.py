@@ -9,8 +9,8 @@ from karu.i18n import remember_locale
 from karu.web import Request, Response, back
 
 
-async def update(r: Request) -> Response:
+async def update(request: Request) -> Response:
     """Remember the chosen language, then reload the whole page in it."""
     with suppress(ValueError):  # Anything else keeps the current language.
-        remember_locale(r, str(await r.input("locale", "")))
-    return inertia.location(back(r).headers["location"], r=r)
+        remember_locale(request, str(await request.input("locale", "")))
+    return inertia.location(back(request).headers["location"], request=request)

@@ -15,13 +15,13 @@ from karu.options import Options, Routes
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 
 def _json_app() -> Options:
     async def envelope(req: Request) -> Response:
         del req
-        return json(
+        return json_response(
             {
                 "error": {"code": "invalid", "fields": {"lines.1.account_id": ["required"]}},
                 "data": [{"id": 1, "name": "a", "tags": ["x"]}, {"id": 2, "name": "b"}],
@@ -88,16 +88,16 @@ def _inertia_app(tmp_path: Path, *, version: str | None = "v1") -> App:
     )
     (tmp_path / "public").mkdir()
 
-    async def home(r: Request) -> Response:
-        return await r.app.inertia.render(r, "Home", {"title": "hi", "posts": [1, 2]})
+    async def home(request: Request) -> Response:
+        return await request.app.inertia.render(request, "Home", {"title": "hi", "posts": [1, 2]})
 
-    async def missing(r: Request) -> Response:
-        del r
+    async def missing(request: Request) -> Response:
+        del request
         raise NotFoundError("Nope")
 
-    async def submit(r: Request) -> Response:
-        del r
-        return json({"ok": True})
+    async def submit(request: Request) -> Response:
+        del request
+        return json_response({"ok": True})
 
     def routes(r: Router) -> None:
         r.get("/", home)

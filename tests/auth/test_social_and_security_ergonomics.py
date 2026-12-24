@@ -35,8 +35,7 @@ from karu.middleware import SecurityHeaders
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import HttpFake, TestClient
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 from karu.web import text as text_response
 
 
@@ -64,11 +63,11 @@ async def test_oauth_uses_active_http_fake_and_explicit_transport_wins() -> None
     store = MemorySessionStore()
 
     def web_routes(router: Router) -> None:
-        async def start(r: Request) -> Response:
-            return provider.redirect(r)
+        async def start(request: Request) -> Response:
+            return provider.redirect(request)
 
-        async def cb(r: Request) -> Response:
-            user = await provider.user(r)
+        async def cb(request: Request) -> Response:
+            user = await provider.user(request)
             return json_response({"id": user.id, "email": user.email})
 
         router.middleware(EncryptCookies(), StartSession(store)).group(
@@ -148,17 +147,17 @@ async def test_verify_id_token_fails_closed_without_verifier() -> None:
     opt_in_provider = _FakeOAuth(cfg, allow_unverified_id_token=True)
 
     def web_routes(router: Router) -> None:
-        async def start(r: Request) -> Response:
-            resp = strict_provider.redirect(r)
+        async def start(request: Request) -> Response:
+            resp = strict_provider.redirect(request)
             nonce_box["nonce"] = parse_qs(urlsplit(resp.headers["location"]).query)["nonce"][0]
             return resp
 
-        async def cb_strict(r: Request) -> Response:
-            u = await strict_provider.user(r)
+        async def cb_strict(request: Request) -> Response:
+            u = await strict_provider.user(request)
             return json_response({"id": u.id})
 
-        async def cb_opt_in(r: Request) -> Response:
-            u = await opt_in_provider.user(r)
+        async def cb_opt_in(request: Request) -> Response:
+            u = await opt_in_provider.user(request)
             return json_response({"id": u.id})
 
         router.middleware(EncryptCookies(), StartSession(store)).group(

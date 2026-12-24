@@ -119,7 +119,7 @@ async def test_response_status_without_body_and_raw_response_and_multi_method() 
             }
         )
         router.match(["PUT", "PATCH"], "/items/{id:int}", _ok).openapi(response_status=202)
-        router.get("/files/{path...}", _ok).openapi(summary="Download file")
+        router.get("/files/{path:path}", _ok).openapi(summary="Download file")
 
     app = App(Options(routes=Routes(api=_api), openapi=OpenAPIConfig()))
     try:
@@ -383,8 +383,8 @@ async def test_colliding_recursive_models_do_not_duplicate_on_reuse() -> None:
 
 
 async def test_optional_path_param_nullable_annotation_and_mutually_recursive_reuse() -> None:
-    async def show_posts(r: Request, page: int | None = None) -> Response:
-        del r, page
+    async def show_posts(request: Request, page: int | None = None) -> Response:
+        del request, page
         return text("ok")
 
     def _make_pair_a() -> type[BaseModel]:

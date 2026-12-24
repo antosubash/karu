@@ -10,8 +10,7 @@ from karu.openapi import generate_openapi, openapi
 from karu.rate import Throttle
 from karu.routing import Router
 from karu.validation import HandlePrecognition
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
 class ArticleCreate(BaseModel):
@@ -28,8 +27,8 @@ class ExplicitBody(BaseModel):
     custom: str
 
 
-async def _dummy_user(r: Request) -> dict[str, int]:
-    del r
+async def _dummy_user(request: Request) -> dict[str, int]:
+    del request
     return {"id": 1}
 
 
@@ -37,26 +36,26 @@ async def test_openapi_infers_in_body_validate_and_validate_query_models() -> No
     class LocalQuery(BaseModel):
         q: str
 
-    async def create_article(r: Request) -> Response:
-        data = await r.validate(ArticleCreate)
+    async def create_article(request: Request) -> Response:
+        data = await request.validate(ArticleCreate)
         return json_response({"title": data.title}, status=201)
 
-    async def search_articles(r: Request) -> Response:
-        query = await r.validate_query(ArticleFilter)
+    async def search_articles(request: Request) -> Response:
+        query = await request.validate_query(ArticleFilter)
         return json_response({"page": query.page})
 
-    async def local_search(r: Request) -> Response:
-        query = await r.validate_query(LocalQuery)
+    async def local_search(request: Request) -> Response:
+        query = await request.validate_query(LocalQuery)
         return json_response({"q": query.q})
 
-    async def non_pydantic_validate(r: Request) -> Response:
+    async def non_pydantic_validate(request: Request) -> Response:
         # Must not crash or emit a schema when the argument is not a BaseModel subclass
-        data = await r.validate(dict)  # type: ignore[arg-type]
+        data = await request.validate(dict)  # type: ignore[arg-type]
         return json_response({"ok": bool(data)})
 
-    async def multi_validate(r: Request) -> Response:
-        first = await r.validate(ArticleCreate)
-        _second = await r.validate(ExplicitBody)
+    async def multi_validate(request: Request) -> Response:
+        first = await request.validate(ArticleCreate)
+        _second = await request.validate(ExplicitBody)
         return json_response({"title": first.title})
 
     def _api(router: Router) -> None:
@@ -104,20 +103,20 @@ async def test_openapi_infers_in_body_validate_and_validate_query_models() -> No
 
 
 async def test_openapi_middleware_introspection_and_explicit_override_precedence() -> None:
-    async def protected_handler(r: Request) -> Response:
-        del r
+    async def protected_handler(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
-    async def via_protected(r: Request) -> Response:
-        del r
+    async def via_protected(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
-    async def via_optional(r: Request) -> Response:
-        del r
+    async def via_optional(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
-    async def throttled_precog(r: Request) -> Response:
-        del r
+    async def throttled_precog(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
     @openapi(
@@ -125,8 +124,8 @@ async def test_openapi_middleware_introspection_and_explicit_override_precedence
         security=(),
         responses={401: {"description": "Custom 401"}},
     )
-    async def overridden_handler(r: Request) -> Response:
-        data = await r.validate(ArticleCreate)
+    async def overridden_handler(request: Request) -> Response:
+        data = await request.validate(ArticleCreate)
         return json_response({"title": data.title})
 
     def _api(router: Router) -> None:

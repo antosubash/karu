@@ -167,8 +167,8 @@ async def test_router_specificity_405_auto_options_and_fallback() -> None:
     async def static_user(_r: web.Request) -> web.Response:
         return web.text("me")
 
-    async def dynamic_user(r: web.Request) -> web.Response:
-        return web.text(f"user:{r.path_value('id')}")
+    async def dynamic_user(request: web.Request) -> web.Response:
+        return web.text(f"user:{request.path_value('id')}")
 
     async def create_user(_r: web.Request) -> web.Response:
         return web.text("created", status=201)
@@ -237,23 +237,23 @@ def test_router_aggregates_all_boot_errors() -> None:
 async def test_nested_resource_singleton_and_route_keyable_url_for() -> None:
     calls: list[str] = []
 
-    async def tag_mw(r: web.Request, nxt: Any) -> web.Response:
-        calls.append(f"mw:{r.route_name}")
-        return await nxt(r)
+    async def tag_mw(request: web.Request, nxt: Any) -> web.Response:
+        calls.append(f"mw:{request.route_name}")
+        return await nxt(request)
 
     class CommentHandlers:
-        async def index(self, r: web.Request) -> web.Response:
-            return web.text(f"comments:{r.path_value('post')}")
+        async def index(self, request: web.Request) -> web.Response:
+            return web.text(f"comments:{request.path_value('post')}")
 
-        async def show(self, r: web.Request) -> web.Response:
-            return web.text(f"comment:{r.path_value('post')}:{r.path_value('comment')}")
+        async def show(self, request: web.Request) -> web.Response:
+            return web.text(f"comment:{request.path_value('post')}:{request.path_value('comment')}")
 
-        async def destroy(self, r: web.Request) -> web.Response:
-            return web.text(f"del:{r.path_value('comment')}")
+        async def destroy(self, request: web.Request) -> web.Response:
+            return web.text(f"del:{request.path_value('comment')}")
 
     class MetaHandlers:
-        async def show(self, r: web.Request) -> web.Response:
-            return web.text(f"meta:{r.path_value('post')}")
+        async def show(self, request: web.Request) -> web.Response:
+            return web.text(f"meta:{request.path_value('post')}")
 
     router = Router()
     router.resource(
@@ -338,12 +338,14 @@ async def test_bounded_receive_peek_and_lossless_replay_over_64k() -> None:
 async def test_spoof_methods_header_form_multipart_query_and_safety() -> None:
     router = Router()
 
-    async def echo(r: web.Request) -> web.Response:
-        if r.headers.get("content-type", "").startswith(("application/x-www-form", "multipart/")):
-            form = await r.form()
+    async def echo(request: web.Request) -> web.Response:
+        if request.headers.get("content-type", "").startswith(
+            ("application/x-www-form", "multipart/")
+        ):
+            form = await request.form()
             name = form.get("name", "")
-            return web.text(f"{r.method}:{name}")
-        return web.text(r.method)
+            return web.text(f"{request.method}:{name}")
+        return web.text(request.method)
 
     router.put("/items", echo)
     router.patch("/items", echo)
@@ -443,7 +445,7 @@ async def test_cors_preflight_no_reflection_and_vary_origin() -> None:
     router = Router()
 
     async def ping(_r: web.Request) -> web.Response:
-        return web.json({"ok": True})
+        return web.json_response({"ok": True})
 
     router.get("/api/ping", ping)
     cors = HandleCORS(
@@ -573,11 +575,11 @@ async def test_trust_hosts_security_headers_and_cache_headers() -> None:
 async def test_trim_and_convert_empty_strings_lazy_json_form_query() -> None:
     router = Router()
 
-    async def inspect_json(r: web.Request) -> web.Response:
-        return web.json(await r.json())
+    async def inspect_json(request: web.Request) -> web.Response:
+        return web.json_response(await request.json())
 
-    async def inspect_all(r: web.Request) -> web.Response:
-        return web.json(await r.all_input())
+    async def inspect_all(request: web.Request) -> web.Response:
+        return web.json_response(await request.all_input())
 
     router.post("/json", inspect_json)
     router.post("/all", inspect_all)
@@ -835,11 +837,11 @@ async def test_buffered_order_head_health_file_and_debug_scrub(tmp_path: Path) -
 
     router = Router()
 
-    async def buffered(r: web.Request) -> web.Response:
+    async def buffered(request: web.Request) -> web.Response:
         unit = current_unit()
         if unit is not None and unit.finisher is not None:
             unit.finisher.register(lambda: order.append("on_finish"), snapshot_for_finish())
-        r.after_response(lambda: order.append("after_response"))
+        request.after_response(lambda: order.append("after_response"))
         return web.text("hello-world")
 
     async def dl(_r: web.Request) -> web.Response:
@@ -862,10 +864,10 @@ async def test_buffered_order_head_health_file_and_debug_scrub(tmp_path: Path) -
     app = FakeApp(config=cfg, logger=create_logger(cfg.log, env="local", stream=log_buf))
     global_hit = False
 
-    async def spy_mw(r: web.Request, nxt: Any) -> web.Response:
+    async def spy_mw(request: web.Request, nxt: Any) -> web.Response:
         nonlocal global_hit
         global_hit = True
-        return await nxt(r)
+        return await nxt(request)
 
     stacks = MiddlewareStacks(global_=MiddlewareStack([middleware_func(spy_mw)]))
     kernel = web.Kernel(app, router.compile(), stacks)
@@ -936,8 +938,8 @@ async def test_kernel_lifespan_and_server_config_max_body() -> None:
     cfg = Config(server=ServerConfig(max_body_bytes=5))
     router = Router()
 
-    async def echo(r: web.Request) -> web.Response:
-        return web.text((await r.body()).decode())
+    async def echo(request: web.Request) -> web.Response:
+        return web.text((await request.body()).decode())
 
     router.post("/echo", echo)
     kernel = web.Kernel(

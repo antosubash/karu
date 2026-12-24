@@ -34,8 +34,8 @@ class SecurityHeaders:
         self._permissions_policy = permissions_policy
         self._hsts = hsts
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        resp = await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        resp = await next(request)
         if self._frame_options and "x-frame-options" not in resp.headers:
             resp = resp.with_header("X-Frame-Options", self._frame_options)
         if self._content_type_options and "x-content-type-options" not in resp.headers:
@@ -46,7 +46,7 @@ class SecurityHeaders:
             resp = resp.with_header("Referrer-Policy", self._referrer_policy)
         if self._permissions_policy and "permissions-policy" not in resp.headers:
             resp = resp.with_header("Permissions-Policy", self._permissions_policy)
-        if self._hsts and r.is_secure and "strict-transport-security" not in resp.headers:
+        if self._hsts and request.is_secure and "strict-transport-security" not in resp.headers:
             resp = resp.with_header("Strict-Transport-Security", self._hsts)
         return resp
 
@@ -109,8 +109,8 @@ class TrustHosts:
             return True
         return self._is_trusted(hostname)
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        if not self.allows_host(r.hostname):
-            r.set_reason("untrusted-host")
+    async def handle(self, request: Request, next: Next) -> Response:
+        if not self.allows_host(request.hostname):
+            request.set_reason("untrusted-host")
             raise BadRequestError("Untrusted host header.")
-        return await next(r)
+        return await next(request)

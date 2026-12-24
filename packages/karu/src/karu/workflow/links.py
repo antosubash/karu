@@ -43,14 +43,14 @@ def _http_error(exc: Exception) -> HttpError:
     return NotFoundError("This link no longer works: its workflow has ended.")
 
 
-async def _confirm(r: Request) -> Response:
+async def _confirm(request: Request) -> Response:
     """Ask before resuming: mail scanners and link previews open links on their own."""
     try:
-        link = await r.app.workflows.check_resume_link(r.path_params["token"])
+        link = await request.app.workflows.check_resume_link(request.path_params["token"])
     except (InvalidClaimTokenError, WorkflowNotFoundError) as exc:
         raise _http_error(exc) from exc
     # Only needed when the route sits behind ValidateCSRFToken.
-    csrf = "" if r.session is None else escape(r.session.token())
+    csrf = "" if request.session is None else escape(request.session.token())
     hidden = f'<input type="hidden" name="_token" value="{csrf}">' if csrf else ""
     button = f'<button type="submit">{escape(link.label)}</button>'
     return _page(
@@ -59,9 +59,9 @@ async def _confirm(r: Request) -> Response:
     )
 
 
-async def _resume(r: Request) -> Response:
+async def _resume(request: Request) -> Response:
     try:
-        await r.app.workflows.resume_with_link(r.path_params["token"])
+        await request.app.workflows.resume_with_link(request.path_params["token"])
     except (InvalidClaimTokenError, WorkflowNotFoundError) as exc:
         raise _http_error(exc) from exc
     thanks = tr("Your response was sent. If this was already decided, the first answer counts.")

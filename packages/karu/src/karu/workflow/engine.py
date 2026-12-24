@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NoReturn
 
-from karu import date as karu_date
+from karu import dates as karu_date
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import NoOpTracer
 from karu.workflow.inbox import Inbox

@@ -136,19 +136,19 @@ class OAuthProvider:
             follow_redirects=False, transport=resolve_http_transport(self._transport), timeout=15.0
         )
 
-    def redirect(self, r: Request, *, scopes: Sequence[str] = ()) -> Response:
+    def redirect(self, request: Request, *, scopes: Sequence[str] = ()) -> Response:
         """Initiate the OAuth2 redirect using this provider's default config."""
-        return self.redirect_with(r, self._require_config(), scopes=scopes)
+        return self.redirect_with(request, self._require_config(), scopes=scopes)
 
     def redirect_with(
         self,
-        r: Request,
+        request: Request,
         cfg: OAuthConfig,
         *,
         scopes: Sequence[str] = (),
     ) -> Response:
         """Initiate OAuth2 redirect using dynamic cfg and bind pendingLogin in session."""
-        sess = r.session
+        sess = request.session
         if sess is None:
             raise OAuthError("OAuth redirect requires an active session.")
         validate_oauth_url(self.authorize_url, allow_http_for_testing=self._allow_http)
@@ -183,33 +183,33 @@ class OAuthProvider:
             params["code_challenge_method"] = "S256"
         return redirect(f"{self.authorize_url}?{urlencode(params)}", status=302)
 
-    async def _consume_pending(self, r: Request, cfg: OAuthConfig) -> dict[str, Any]:
+    async def _consume_pending(self, request: Request, cfg: OAuthConfig) -> dict[str, Any]:
         return await consume_pending_atomic(
-            r,
+            request,
             PENDING_LOGIN_SESSION_KEY,
             self.name,
             cfg.client_id,
             clock_timestamp(self._clock),
         )
 
-    async def user(self, r: Request) -> SocialUser:
+    async def user(self, request: Request) -> SocialUser:
         """Complete the OAuth2 callback using this provider's default config."""
-        return await self.user_with(r, self._require_config())
+        return await self.user_with(request, self._require_config())
 
-    async def user_with(self, r: Request, cfg: OAuthConfig) -> SocialUser:
+    async def user_with(self, request: Request, cfg: OAuthConfig) -> SocialUser:
         """Verify and pop pendingLogin, exchange code with PKCE, and fetch SocialUser."""
         validate_oauth_url(self.token_url, allow_http_for_testing=self._allow_http)
         validate_oauth_url(self.userinfo_url, allow_http_for_testing=self._allow_http)
-        pending = await self._consume_pending(r, cfg)
+        pending = await self._consume_pending(request, cfg)
 
-        denied = r.query_params.get("error", "")
+        denied = request.query_params.get("error", "")
         if denied:
             # Such as "access_denied" when the person presses Cancel. Anyone can put text here.
             known = denied if _ERROR_CODE.fullmatch(denied) else "unknown error"
             raise OAuthError(
                 "The OAuth provider refused the login: {reason}.", values={"reason": known}
             )
-        code = r.query_params.get("code", "")
+        code = request.query_params.get("code", "")
         if not code:
             raise OAuthError("Missing OAuth authorization code.")
 

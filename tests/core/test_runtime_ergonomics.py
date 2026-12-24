@@ -49,7 +49,7 @@ from karu.session import (
 from karu.testing import RefreshDatabase, TestClient
 from karu.validation import UNSET, Sometimes
 from karu.web import Request
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 # ---------------------------------------------------------------------------
 # DX-006: Lazy RedisSessionStore, redis.asyncio, and DatabaseDriver exports

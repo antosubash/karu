@@ -34,8 +34,7 @@ from karu.search.engines import (
     PgVectorSearchEngine,
 )
 from karu.testing import TestClient
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 from karu.workflow import DatabaseWorkflowStore, workflows_migration
 
 
@@ -214,12 +213,12 @@ def test_tracing_env_passes_sample_ratio_and_headers_to_otel_config(
 async def test_require_feature_middleware_flows() -> None:
     assert RequireFeature is MiddlewareRequireFeature
 
-    async def ok_handler(r: Request) -> Response:
-        del r
+    async def ok_handler(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
-    def custom_inactive(r: Request, names: tuple[str, ...]) -> Response:
-        del r
+    def custom_inactive(request: Request, names: tuple[str, ...]) -> Response:
+        del request
         return json_response({"disabled": list(names)}, status=403)
 
     def web(router: Any) -> None:
@@ -328,15 +327,15 @@ async def test_require_feature_boundaries_and_async_callbacks() -> None:
     with pytest.raises(TypeError, match="on_inactive"):
         RequireFeature("beta", on_inactive=bad_callable)
 
-    async def ok_handler(r: Request) -> Response:
-        del r
+    async def ok_handler(request: Request) -> Response:
+        del request
         return json_response({"ok": True})
 
-    async def async_scope(r: Request) -> str | None:
-        return r.headers.get("x-org")
+    async def async_scope(request: Request) -> str | None:
+        return request.headers.get("x-org")
 
-    async def one_arg_inactive(r: Request) -> Response:
-        return json_response({"path": r.path}, status=418)
+    async def one_arg_inactive(request: Request) -> Response:
+        return json_response({"path": request.path}, status=418)
 
     def web(router: Any) -> None:
         router.middleware(

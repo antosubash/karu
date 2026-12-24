@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import traceback
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, overload
+from typing import Any, Self, overload
 
 
 class KaruError(Exception):
@@ -23,39 +23,59 @@ class ClientDisconnectedError(KaruError):
     """Raised when the client disconnects before the request body stream completes."""
 
 
-class StartupError(KaruError):
-    """Aggregates all configuration and registration errors discovered at boot."""
+class StartupError(KaruError, ExceptionGroup[Exception]):
+    """Every configuration and registration error found at boot, as an ``ExceptionGroup``.
+
+    Handle single kinds with ``except*``; ``errors`` is the same tuple as ``exceptions``.
+    """
 
     @overload
-    def __init__(self, errors: str, /) -> None: ...
+    def __new__(cls, errors: str, /) -> Self: ...
     @overload
-    def __init__(self, errors: BaseException, /) -> None: ...
+    def __new__(cls, errors: Exception, /) -> Self: ...
     @overload
-    def __init__(self, errors: Iterable[BaseException], /) -> None: ...
-    def __init__(self, errors: str | BaseException | Iterable[BaseException], /) -> None:
-        """Accept a message, a single exception, or a sequence of exceptions."""
+    def __new__(cls, errors: Iterable[Exception], /) -> Self: ...
+    def __new__(cls, errors: str | Exception | Iterable[Exception], /) -> Self:
+        """Accept a message, a single exception, or a non-empty sequence of exceptions."""
+        items: tuple[Exception, ...]
         if isinstance(errors, str):
-            items: tuple[BaseException, ...] = (ValueError(errors),)
-        elif isinstance(errors, BaseException):
+            items = (ValueError(errors),)
+        elif isinstance(errors, Exception):
             items = (errors,)
         else:
             items = tuple(errors)
-        self.errors: tuple[BaseException, ...] = items
-        super().__init__(self._format_message())
+        return super().__new__(cls, _startup_message(items), items)
 
-    def _format_message(self) -> str:
-        count = len(self.errors)
-        noun = "error" if count == 1 else "errors"
-        lines = [f"Karu failed to start ({count} {noun}):"]
-        for idx, err in enumerate(self.errors, start=1):
-            loc = ""
-            if err.__traceback__ is not None:
-                frames = traceback.extract_tb(err.__traceback__)
-                if frames:
-                    top = frames[-1]
-                    loc = f" ({top.filename}:{top.lineno} in {top.name})"
-            lines.append(f"  {idx}. {type(err).__name__}: {err}{loc}")
-        return "\n".join(lines)
+    def __init__(self, errors: str | Exception | Iterable[Exception], /) -> None:
+        """Everything is set in ``__new__``, as for any ``ExceptionGroup``."""
+
+    @property
+    def errors(self) -> tuple[Exception, ...]:
+        return self.exceptions
+
+    def __str__(self) -> str:
+        return self.message
+
+    def derive(self, excs: Sequence[Exception], /) -> StartupError:
+        return StartupError(excs)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (type(self), (self.exceptions,))
+
+
+def _startup_message(errors: Sequence[Exception]) -> str:
+    count = len(errors)
+    noun = "error" if count == 1 else "errors"
+    lines = [f"Karu failed to start ({count} {noun}):"]
+    for idx, err in enumerate(errors, start=1):
+        loc = ""
+        if err.__traceback__ is not None:
+            frames = traceback.extract_tb(err.__traceback__)
+            if frames:
+                top = frames[-1]
+                loc = f" ({top.filename}:{top.lineno} in {top.name})"
+        lines.append(f"  {idx}. {type(err).__name__}: {err}{loc}")
+    return "\n".join(lines)
 
 
 class HttpError(KaruError):

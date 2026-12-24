@@ -35,4 +35,4 @@ The app is in English and Spanish. The switcher on the welcome page changes the 
 
 ## Authentication Wiring
 
-`app/bootstrap.py` wires `Options(users=auth.user_provider())` as the single user-provider declaration used by `Authenticate()` (`r.app.session_guard`) and WebSocket auth. `StartSession()` in `app/routes/api.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/database/migrations/`).
+`app/bootstrap.py` wires `Options(users=auth.user_provider())` as the single user-provider declaration used by `Authenticate()` (`request.app.session_guard`) and WebSocket auth. `StartSession()` in `app/routes/api.py` resolves its store from `SESSION_DRIVER` (set `SESSION_DRIVER=database` to use the `sessions` table migrated by `app/database/migrations/`).

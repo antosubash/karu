@@ -56,39 +56,43 @@ class Throttle:
         """Build middleware resolving rate limits from ``app.rate_limiter.limiter(name)``."""
         return cls(name=name, key_fn=key_fn, limiter=limiter, prefix=prefix)
 
-    def _resolve_limiter(self, r: Request) -> RateLimiter:
+    def _resolve_limiter(self, request: Request) -> RateLimiter:
         if self._limiter is not None:
             return self._limiter
-        app_limiter = get_attr_without_masking(r.app, "rate_limiter") if r.app is not None else None
+        app_limiter = (
+            get_attr_without_masking(request.app, "rate_limiter")
+            if request.app is not None
+            else None
+        )
         if app_limiter is None:
             raise RuntimeError("Throttle middleware requires a RateLimiter or app.rate_limiter.")
         return app_limiter
 
-    def _identity(self, r: Request) -> str:
-        return self._key_fn(r) if self._key_fn is not None else r.ip_network
+    def _identity(self, request: Request) -> str:
+        return self._key_fn(request) if self._key_fn is not None else request.ip_network
 
-    def _resolve_key(self, r: Request) -> str:
-        return f"{self._prefix}:{self._identity(r)}"
+    def _resolve_key(self, request: Request) -> str:
+        return f"{self._prefix}:{self._identity(request)}"
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        limiter = self._resolve_limiter(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        limiter = self._resolve_limiter(request)
         if self._name is not None:
             rule_fn = limiter.limiter(self._name)
             if rule_fn is None:
                 raise KeyError(f"Rate limiter {self._name!r} is not registered.")
-            resolved = rule_fn(r)
+            resolved = rule_fn(request)
             if inspect.isawaitable(resolved):
                 resolved = await resolved
             if resolved is None or resolved.unlimited:
-                return await next(r)
+                return await next(request)
             max_attempts = max(0, int(resolved.max_attempts))
             decay_seconds = clamp_decay(resolved.decay_seconds)
-            identity = resolved.key if resolved.key else self._identity(r)
+            identity = resolved.key if resolved.key else self._identity(request)
             key = f"{self._prefix}:{self._name}:{identity}"
         else:
             max_attempts = self._max_attempts
             decay_seconds = self._decay_seconds
-            key = self._resolve_key(r)
+            key = self._resolve_key(request)
         quota = await limiter.attempt(key, max_attempts, decay_seconds)
         if not quota.allowed:
             retry_after = max(1, math.ceil(quota.retry_after))
@@ -100,7 +104,7 @@ class Throttle:
             "X-RateLimit-Remaining": str(quota.remaining),
         }
         try:
-            resp = await next(r)
+            resp = await next(request)
         except HttpError as exc:  # the hit still counts, so 4xx/5xx responses carry it too
             for name, value in limit_headers.items():
                 exc.headers.setdefault(name, value)

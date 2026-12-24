@@ -225,12 +225,12 @@ def test_info_does_not_wrap_long_paths() -> None:
 
 
 class _Tag:
-    async def handle(self, r: Request, next: Next) -> Response:
-        return await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        return await next(request)
 
 
-async def _ok(r: Request) -> Response:
-    del r
+async def _ok(request: Request) -> Response:
+    del request
     return text("ok")
 
 
@@ -332,3 +332,48 @@ async def test_console_formats_missing_extra_runtime_error_cleanly() -> None:
 
     with pytest.raises(RuntimeError, match="real bug"):
         await runner.arun(["demo:boom"], enter_app=False)
+
+
+async def test_space_separated_option_values_reach_c_options() -> None:
+    seen: list[dict[str, object]] = []
+
+    class Greet:
+        name = "greet"
+        description = "x"
+        usage = "greet <name> [--times=<n>] [--to <who>] [--loud]"
+
+        async def handle(self, c: ConsoleContext) -> int:
+            seen.append({k: v for k, v in c.options.items() if k not in ("show", "isolated")})
+            return 0
+
+    class Declared(Greet):
+        name = "declared"
+        usage = "declared <name>"
+        value_options = ("times",)
+
+    console = Console(commands=[Greet(), Declared()])
+    for argv in (
+        ["greet", "--times", "3", "bob"],
+        ["greet", "--times=3", "--loud", "bob"],
+        ["greet", "--times", "-.2", "--to", "ann"],
+        ["greet", "--times", "--loud"],
+        ["declared", "--times", "3", "bob"],
+    ):
+        assert await console.arun(argv) == 0
+    assert seen == [
+        {"times": "3"},
+        {"times": "3", "loud": True},
+        {"times": "-.2", "to": "ann"},
+        {"times": True, "loud": True},
+        {"times": "3"},
+    ]
+
+
+def test_value_options_are_accepted_without_listing_them_twice() -> None:
+    from karu.console._validate import unknown_option, value_options
+    from karu.seed.commands import DbSeedCommand
+
+    command = DbSeedCommand()
+    assert unknown_option(command, ["--class", "UserSeeder", "--force"]) is None
+    assert unknown_option(command, ["--clas", "UserSeeder"]) is not None
+    assert value_options(command) >= {"class", "seeder"}  # declared, and shown in ``usage``

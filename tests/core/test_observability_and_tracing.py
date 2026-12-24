@@ -24,7 +24,7 @@ from karu.queue import Worker
 from karu.routing import Router
 from karu.testing import HttpFake, RecordedSpan, RecordingTracer, TestClient
 from karu.tracing import OTelConfig, OTelTracer
-from karu.web import Request, Response, json, text
+from karu.web import Request, Response, json_response, text
 
 
 def _test_env(**overrides: str) -> Env:
@@ -143,7 +143,7 @@ async def test_metrics_endpoint_bearer_auth_and_openapi_exclusion() -> None:
 async def test_metrics_http_route_cardinality_and_multi_app_isolation() -> None:
     def web_routes(r: Router) -> None:
         async def show_user(req: Request) -> Response:
-            return json({"id": req.path_value("id")})
+            return json_response({"id": req.path_value("id")})
 
         r.get("/users/{id}", show_user)
 
@@ -277,7 +277,7 @@ async def test_recording_tracer_automatic_spans_and_secret_safety() -> None:
                 client = Client().with_token("bearer-secret-token")
                 out = await client.get("https://alice:url-secret-pw@api.example.com/v1/items")
                 await req.app.queue.dispatch(_EmailJob(recipient="u@example.com"), queue="mail")
-                return json({"row": row["id"], "upstream": out.status})
+                return json_response({"row": row["id"], "upstream": out.status})
 
         r.get("/flow/{slug}", run_flow)
 

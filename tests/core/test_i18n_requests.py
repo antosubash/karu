@@ -46,7 +46,7 @@ from karu.session import StartSession
 from karu.testing import TestClient
 from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
-from karu.web import NotFoundError, Request, Response, json, stream
+from karu.web import NotFoundError, Request, Response, json_response, stream
 from karu.workflow import Workflow
 
 SPANISH = (
@@ -97,50 +97,50 @@ class Signup(BaseModel):
         return {"code": gettext("Hi")}
 
 
-async def _state(r: Request) -> Response:
-    del r
-    return json({"locale": current_locale(), "text": gettext("Hello {name}", name="Ana")})
+async def _state(request: Request) -> Response:
+    del request
+    return json_response({"locale": current_locale(), "text": gettext("Hello {name}", name="Ana")})
 
 
-async def _choose(r: Request) -> Response:
-    remember_locale(r, r.query_params["to"])
-    return json({"locale": current_locale()})
+async def _choose(request: Request) -> Response:
+    remember_locale(request, request.query_params["to"])
+    return json_response({"locale": current_locale()})
 
 
-async def _signup(r: Request) -> Response:
-    await r.validate(Signup)
-    return json({})
+async def _signup(request: Request) -> Response:
+    await request.validate(Signup)
+    return json_response({})
 
 
-async def _missing(r: Request) -> Response:
-    del r
+async def _missing(request: Request) -> Response:
+    del request
     raise NotFoundError()
 
 
-async def _broken(r: Request) -> Response:
-    del r
+async def _broken(request: Request) -> Response:
+    del request
     raise RuntimeError("oops")
 
 
-async def _no_model(r: Request) -> Response:
-    del r
+async def _no_model(request: Request) -> Response:
+    del request
     raise model_not_found(_Person)
 
 
-async def _reworded(r: Request) -> Response:
+async def _reworded(request: Request) -> Response:
     try:
-        return await _no_model(r)
+        return await _no_model(request)
     except NotFoundError as exc:
         exc.detail = "No such order"
         raise
 
 
-async def _page(r: Request) -> Response:
-    return await inertia.render("Home", {}, r=r)
+async def _page(request: Request) -> Response:
+    return await inertia.render("Home", {}, request=request)
 
 
-async def _stream(r: Request) -> Response:
-    del r
+async def _stream(request: Request) -> Response:
+    del request
 
     async def chunks() -> AsyncGenerator[str]:
         await asyncio.sleep(0)
@@ -293,6 +293,14 @@ async def test_functions_plurals_and_contexts(options: Options) -> None:
         assert gettext("Hello {name}", name="{name.__class__}") == "Hola {name.__class__}"
         with pytest.raises(ValueError, match="Unsupported locale"):
             set_locale("de")
+
+
+async def test_set_locale_works_inside_use_locale(options: Options) -> None:
+    async with App(options) as app, app.scope():
+        with use_locale("es"):
+            set_locale("en")
+            assert current_locale() == "en"
+        assert current_locale() == "en"
 
 
 async def test_use_locale_does_not_leak_into_sibling_tasks(options: Options) -> None:

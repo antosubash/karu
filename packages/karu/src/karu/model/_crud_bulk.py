@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.db import DB, UniqueViolationError
 from karu.model._helpers import base_table_query, resolve_db
 from karu.model.hydrate import dehydrate_insert, dehydrate_update, hydrate_row

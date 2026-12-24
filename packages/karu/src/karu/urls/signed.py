@@ -10,7 +10,7 @@ from urllib.parse import unquote_to_bytes
 from karu._internal.errors import ExpiredSignatureError, InvalidSignatureError
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.crypt.types import MissingKeyError
-from karu.date import now as date_now
+from karu.dates import now as date_now
 
 SIGNATURE_PARAM = "signature"
 EXPIRES_PARAM = "expires"

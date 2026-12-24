@@ -146,6 +146,7 @@ def test_scaffold_has_migrations_registry_and_base_path(tmp_path: Path, kind: st
     assert "migrations=MIGRATIONS" in bootstrap
     assert "base_path=" in bootstrap
     assert "def create_options(env: Env | None = None)" in bootstrap
+    assert "def create_app() -> App:" in bootstrap
     example = (target / ".env.example").read_text(encoding="utf-8")
     assert "database.sqlite3" not in example
 

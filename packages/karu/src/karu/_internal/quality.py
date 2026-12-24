@@ -6,7 +6,7 @@ __all__ = ["split_quality"]
 
 
 def split_quality(item: str) -> tuple[str, float, int]:
-    """Split ``text/html;level=1;q=0.5`` into its value, its weight, and its other parameters."""
+    """Return the value, the weight, and the number of other parameters of one item."""
     value, *params = (part.strip() for part in item.split(";"))
     quality, others = 1.0, 0
     for param in params:

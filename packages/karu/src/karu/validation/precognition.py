@@ -9,8 +9,7 @@ from karu.i18n._translate import translate_detail
 from karu.middleware.base import Next
 from karu.validation.errors import ValidationError
 from karu.web.request import Request
-from karu.web.response import Response, no_content
-from karu.web.response import json as json_response
+from karu.web.response import Response, json_response, no_content
 
 __all__ = [
     "HandlePrecognition",
@@ -38,16 +37,16 @@ class PrecognitionShortCircuit(Exception):  # noqa: N818 - control-flow signal, 
         super().__init__("Precognition validation passed.")
 
 
-def is_precognition_request(r: Request) -> bool:
+def is_precognition_request(request: Request) -> bool:
     """Return True when the matched route opts into Precognition and the header is set."""
-    if not bool(getattr(r, "precognitive", False)):
+    if not bool(getattr(request, "precognitive", False)):
         return False
-    return r.headers.get("precognition", "").strip().lower() == "true"
+    return request.headers.get("precognition", "").strip().lower() == "true"
 
 
-def parse_validate_only(r: Request) -> tuple[str, ...] | None:
+def parse_validate_only(request: Request) -> tuple[str, ...] | None:
     """Parse Precognition-Validate-Only header into a tuple of field names/patterns."""
-    raw = r.headers.get("precognition-validate-only", "").strip()
+    raw = request.headers.get("precognition-validate-only", "").strip()
     if not raw:
         return None
     fields = tuple(part.strip() for part in raw.split(",") if part.strip())
@@ -77,12 +76,12 @@ def filter_precognition_errors(
 class HandlePrecognition:
     """Middleware translating Precognition validation outcomes into 204 or 422 responses."""
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        if not is_precognition_request(r):
-            return await next(r)
-        validate_only = parse_validate_only(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        if not is_precognition_request(request):
+            return await next(request)
+        validate_only = parse_validate_only(request)
         try:
-            resp: Response = await next(r)
+            resp: Response = await next(request)
         except PrecognitionShortCircuit as signal:
             return signal.response
         except ValidationError as exc:

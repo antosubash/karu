@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from karu import Options, Registrar, Routes
+from karu import App, Options, Registrar, Routes
 from karu.auth import ModelUsers
 from karu.config import Env
 
@@ -44,3 +44,8 @@ def create_options(env: Env | None = None) -> Options:
         public_path=str(APP_ROOT / "public"),
         locales_path=str(APP_ROOT / "locales"),
     )
+
+
+def create_app() -> App:
+    """Build the App for an ASGI server (uvicorn --factory)."""
+    return App(create_options())

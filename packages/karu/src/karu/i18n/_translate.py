@@ -9,6 +9,7 @@ from collections.abc import Generator, Mapping
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.scope import (
+    change_locale,
     chosen_locale,
     current_unit,
     get_attr_without_masking,
@@ -101,7 +102,7 @@ def set_locale(locale: str) -> None:
     if matched is None:
         known = ", ".join(translations.locales) if translations is not None else "none"
         raise ValueError(f"Unsupported locale {locale!r} (available: {known}).")
-    unit.locale = matched
+    change_locale(unit, matched)
 
 
 @contextlib.contextmanager

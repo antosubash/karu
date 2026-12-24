@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from karu._internal.errors import KaruError
 from karu._internal.protocols import Clock
 from karu.cache.store import LockTimeoutError
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 from karu.schema.dump import load_schema_dump, parse_dump_migrations

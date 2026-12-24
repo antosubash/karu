@@ -10,6 +10,7 @@ from karu.broadcast.context import broadcast_on_app, excluded_socket
 from karu.broadcast.drivers import LocalDriver, LogDriver, NullDriver
 from karu.broadcast.redis_driver import RedisDriver
 from karu.config._models_broadcast import BROADCAST_DRIVERS
+from karu.package import Hook
 from karu.reverb import ChannelHub
 
 __all__ = ["BroadcastAppMixin", "init_broadcast_state", "validate_broadcast_config"]
@@ -111,7 +112,7 @@ def init_broadcast_state(app: Any, registrar: Any) -> None:
         await hub.close()  # graceful presence leave is announced before the driver stops
         await app._broadcaster.stop()
 
-    app._shutdown_hooks = (_stop_broadcasting, *tuple(getattr(app, "_shutdown_hooks", ())))
+    app._shutdown_hooks = (Hook(_stop_broadcasting, framework=True), *app._shutdown_hooks)
 
 
 class BroadcastAppMixin:

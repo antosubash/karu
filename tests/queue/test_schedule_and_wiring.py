@@ -32,6 +32,7 @@ from karu.schedule import (
 )
 from karu.task import Tick
 from karu.testing import CommandTester, TestClient, run_lifespan
+from karu.web import json_response
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,13 +301,12 @@ async def test_test_client_fakes_lottery_and_package_registrar() -> None:
             r.schedule(lambda s: s.job(_SendReceiptJob(order_id=1)).daily().name("daily-receipt"))
 
     def api(router: Router) -> None:
-        async def place(r: Any) -> Any:
-            from karu.web import json
+        async def place(request: Any) -> Any:
 
-            await r.app.events.dispatch(_OrderPlaced(order_id=7, customer="Grace"))
-            await r.app.queue.dispatch(_SendReceiptJob(order_id=7), queue="mail")
+            await request.app.events.dispatch(_OrderPlaced(order_id=7, customer="Grace"))
+            await request.app.queue.dispatch(_SendReceiptJob(order_id=7), queue="mail")
             won = odds(1, 10).choose()
-            return json({"won": won})
+            return json_response({"won": won})
 
         router.post("/place", place)
 

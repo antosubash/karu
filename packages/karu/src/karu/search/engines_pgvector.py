@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Literal
 
-from karu import date as karu_date
+from karu import dates as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu.search.engines_db import _SqlSearchEngineBase
 from karu.search.engines_memory import _compute_facets, _matches_filters, _sort_scored_rows

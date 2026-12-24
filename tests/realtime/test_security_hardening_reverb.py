@@ -18,8 +18,7 @@ from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import TestClient
 from karu.testing.websocket import WebSocketClosed
-from karu.web import Request, Response, WebSocket
-from karu.web import json as json_response
+from karu.web import Request, Response, WebSocket, json_response
 
 
 @dataclass
@@ -73,8 +72,8 @@ class _Users:
 async def test_sec04_reverb_serve_enforces_authenticate_viaguard_and_throttle() -> None:
     store = MemorySessionStore()
 
-    async def login(r: Request) -> Response:
-        r.session.user_id = 1
+    async def login(request: Request) -> Response:
+        request.session.user_id = 1
         return json_response({"ok": True})
 
     async def ws_endpoint(ws: WebSocket) -> None:

@@ -30,27 +30,27 @@ class NoteForm(BaseModel):
         return value
 
 
-async def index(r: Request) -> Response:
+async def index(request: Request) -> Response:
     """Render the Inertia Notes page with persisted notes and CSRF token."""
     paginator = await model.query(Note).order_by("id", "desc").paginate(page=1, per_page=50)
-    csrf_token = r.session.token() if r.session is not None else ""
+    csrf_token = request.session.token() if request.session is not None else ""
     return await inertia.render(
         "Notes",
         {"notes": list(paginator.items), "csrf_token": csrf_token},
-        r=r,
+        request=request,
     )
 
 
-async def store(r: Request) -> Response:
+async def store(request: Request) -> Response:
     """Validate and persist a note submitted via the Inertia web form."""
     try:
-        form = await validate_request(r, NoteForm)
+        form = await validate_request(request, NoteForm)
     except ValidationError as exc:
-        if r.session is not None:
-            r.session.flash_errors(exc.errors, bag=exc.bag)
+        if request.session is not None:
+            request.session.flash_errors(exc.errors, bag=exc.bag)
             if exc.old_input:
-                r.session.flash_input(exc.old_input)
-        return back(r, fallback="/notes").with_status(303)
+                request.session.flash_input(exc.old_input)
+        return back(request, fallback="/notes").with_status(303)
     await model.create(Note, {"title": form.title.strip(), "body": form.body})
-    inertia.flash("status", _("Note saved."), r=r)
+    inertia.flash("status", _("Note saved."), request=request)
     return redirect("/notes", status=303)

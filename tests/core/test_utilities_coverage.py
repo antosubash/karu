@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from karu import App, Options, inspiring, lottery, number, numeric
-from karu import str as kstr
+from karu import strings as kstr
 from karu._internal.clock import FrozenClock
 from karu._internal.errors import (
     ExpiredSignatureError,
@@ -27,7 +27,7 @@ from karu.once import once, once_for
 from karu.urls.generator import Generator, ResolvedRoute
 from karu.urls.signed import canonical_message, sign_bytes, verify
 
-# --- karu.str ---
+# --- karu.strings ---
 
 
 def test_str_case_slug_mask_limit_and_wildcards() -> None:

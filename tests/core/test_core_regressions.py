@@ -32,7 +32,7 @@ from karu.testing import StorageFake, TestClient
 from karu.testing._cookies import ScopedCookieJar, parse_cookie_expiry_updates
 from karu.testing.contracts.storage import contract_disk_operations
 from karu.web import Request, Response, WebSocket, text
-from karu.web import json as json_resp
+from karu.web import json_response as json_resp
 
 
 async def _run_ws(
@@ -401,8 +401,10 @@ async def test_cache_stores_factories_and_shutdown_hooks_run_once() -> None:
 
 
 async def test_post_json_and_scoped_cookie_jar_edge_cases() -> None:
-    async def echo(r: Request) -> Response:
-        return json_resp({"ctype": r.headers.get("content-type", ""), "body": await r.json()})
+    async def echo(request: Request) -> Response:
+        return json_resp(
+            {"ctype": request.headers.get("content-type", ""), "body": await request.json()}
+        )
 
     def routes(r: Router) -> None:
         r.post("/echo", echo)

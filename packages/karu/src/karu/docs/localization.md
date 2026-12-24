@@ -41,7 +41,7 @@ locales/es/LC_MESSAGES/frontend.po   text in JavaScript and TypeScript
 locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Karu
 ```
 
-Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
+Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. `i18n:extract` keeps translations and comments, but not the extra `X-...` headers and previous texts (`#|`) that some tools add. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
 
 `APP_LOCALE` (`"en"`) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add a `locales/en/LC_MESSAGES/` folder with only a `.gitkeep` file, because Git doesn't store empty folders.
 
@@ -75,7 +75,7 @@ Jinja templates have the same functions as globals, plus `locale()`: `<html lang
 `SetLocale` takes the first one the app has:
 
 1. `preferred_locale` on the signed-in user, an attribute or a method
-2. the language saved with `remember_locale(r, "es")`, which the session keeps
+2. the language saved with `remember_locale(request, "es")`, which the session keeps
 3. the browser's `Accept-Language` header
 4. `APP_LOCALE`
 
@@ -91,10 +91,10 @@ from karu.i18n import remember_locale
 from karu.web import Request, Response, back
 
 
-async def update(r: Request) -> Response:
+async def update(request: Request) -> Response:
     with suppress(ValueError):  # not a language of this app
-        remember_locale(r, str(await r.input("locale", "")))
-    return inertia.location(back(r).headers["location"], r=r)
+        remember_locale(request, str(await request.input("locale", "")))
+    return inertia.location(back(request).headers["location"], request=request)
 ```
 
 `inertia.location()` reloads the whole page, so `<html lang>` changes too. If your users have a `preferred_locale`, save the choice there as well, because it comes first.

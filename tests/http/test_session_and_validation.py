@@ -73,7 +73,7 @@ from karu.validation import (
     validate,
 )
 from karu.web.kernel import Kernel
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 from karu.web.response import text as text_response
 
 
@@ -367,9 +367,9 @@ async def test_encrypt_cookies_tamper_aad_and_except() -> None:
     enc = Encrypter(generate_key())
     router = Router()
 
-    async def read_set(r: Any) -> Any:
+    async def read_set(request: Any) -> Any:
         return (
-            json_response({"cookies": r.cookies})
+            json_response({"cookies": request.cookies})
             .with_cookie(Cookie("secret_c", "alpha", secure=False))
             .with_cookie(Cookie("plain_c", "beta", secure=False))
         )
@@ -410,12 +410,14 @@ async def test_start_session_cookie_store_and_csrf_middleware() -> None:
     store = CookieSessionStore(enc, "karu_session")
     router = Router()
 
-    async def form_get(r: Any) -> Any:
-        return json_response({"token": r.session.token(), "count": r.session.get("count", 0)})
+    async def form_get(request: Any) -> Any:
+        return json_response(
+            {"token": request.session.token(), "count": request.session.get("count", 0)}
+        )
 
-    async def form_post(r: Any) -> Any:
-        r.session.put("count", r.session.get("count", 0) + 1)
-        return json_response({"ok": True, "count": r.session.get("count")})
+    async def form_post(request: Any) -> Any:
+        request.session.put("count", request.session.get("count", 0) + 1)
+        return json_response({"ok": True, "count": request.session.get("count")})
 
     router.get("/form", form_get)
     router.post("/submit", form_post)
@@ -516,8 +518,8 @@ async def test_raw_json_fast_path(monkeypatch: pytest.MonkeyPatch) -> None:
 
     router = Router()
 
-    async def create(r: Any) -> Any:
-        item = await r.validate(_Item)
+    async def create(request: Any) -> Any:
+        item = await request.validate(_Item)
         return json_response({"email": str(item.email), "qty": item.qty})
 
     router.post("/items", create)
@@ -555,11 +557,11 @@ async def test_authorize_fail_closed_and_403() -> None:
             return False
 
     router = Router()
-    router.post("/none", lambda r: _val(r, _NoneAuth))
-    router.post("/deny", lambda r: _val(r, _DenyAuth))
+    router.post("/none", lambda request: _val(request, _NoneAuth))
+    router.post("/deny", lambda request: _val(request, _DenyAuth))
 
-    async def _val(r: Any, cls: type[Any]) -> Any:
-        await r.validate(cls)
+    async def _val(request: Any, cls: type[Any]) -> Any:
+        await request.validate(cls)
         return json_response({"ok": True})
 
     kernel = _asgi_app(router)
@@ -795,17 +797,17 @@ async def test_browser_validation_redirect_scrubs_secrets_and_flashes_bag() -> N
     store = MemorySessionStore()
     router = Router()
 
-    async def submit(r: Any) -> Any:
-        await r.validate(_RegisterForm, bag="register")
+    async def submit(request: Any) -> Any:
+        await request.validate(_RegisterForm, bag="register")
         return text_response("created")
 
-    async def show_form(r: Any) -> Any:
+    async def show_form(request: Any) -> Any:
         return json_response(
             {
-                "errors": r.errors("register"),
-                "old_name": r.old("name"),
-                "old_password": r.old("password"),
-                "old_cvv": r.old("card_cvv"),
+                "errors": request.errors("register"),
+                "old_name": request.old("name"),
+                "old_password": request.old("password"),
+                "old_cvv": request.old("card_cvv"),
             }
         )
 
@@ -869,8 +871,8 @@ async def test_precognition_short_circuit_and_validate_only() -> None:
         name: str = Field(min_length=2)
         email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-    async def signup(r: Any) -> Any:
-        data = await r.validate(
+    async def signup(request: Any) -> Any:
+        data = await request.validate(
             _Signup,
             field(
                 "email",
@@ -925,8 +927,8 @@ async def test_precognition_short_circuit_handled_by_kernel_directly() -> None:
 
     router = Router()
 
-    async def ping(r: Any) -> Any:
-        payload = await r.validate(_Ping)
+    async def ping(request: Any) -> Any:
+        payload = await request.validate(_Ping)
         side_effects.append(payload.msg)
         return json_response({"msg": payload.msg})
 

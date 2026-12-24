@@ -22,7 +22,7 @@ from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
 from karu.view import ViewEngine, view
-from karu.web import Errors, Request, Response, html, json, public_asset_handler
+from karu.web import Errors, Request, Response, html, json_response, public_asset_handler
 
 _HTML_ACCEPT = {"Accept": "text/html"}
 
@@ -35,7 +35,7 @@ _HTML_ACCEPT = {"Accept": "text/html"}
 async def test_start_session_uses_custom_errors_renderer() -> None:
     store = MemorySessionStore()
 
-    def custom_render(r: Request, exc: BaseException) -> Response | None:
+    def custom_render(request: Request, exc: BaseException) -> Response | None:
         if isinstance(exc, (ForbiddenError, NotFoundError)):
             return html(
                 f"<div class='branded'>{exc.status_code}:{exc.detail}</div>", status=exc.status_code
@@ -162,7 +162,7 @@ async def test_view_helpers_and_configure_views(tmp_path: Path) -> None:
             return view("form")
 
         async def show_event(req: Request) -> Response:
-            return json({"id": req.path_int("id")})
+            return json_response({"id": req.path_int("id")})
 
         async def submit_form(req: Request) -> Response:
             req.session.flash("success", "Saved!")
@@ -250,7 +250,7 @@ async def test_public_asset_handler_serves_and_blocks_escapes(tmp_path: Path) ->
     (pub / "css" / "dotlink.css").symlink_to(pub / ".env")
 
     def routes(r: Router) -> None:
-        r.get("/static/{path...}", public_asset_handler(pub))
+        r.get("/static/{path:path}", public_asset_handler(pub))
 
     async with TestClient(Options(routes=Routes(bare=routes))) as client:
         css = await client.get("/static/css/app.css")
@@ -317,7 +317,7 @@ async def test_concurrent_session_snapshots_do_not_bleed() -> None:
 async def test_path_int_returns_404_on_non_integer() -> None:
     def routes(r: Router) -> None:
         async def show(req: Request) -> Response:
-            return json({"id": req.path_int("id")})
+            return json_response({"id": req.path_int("id")})
 
         r.get("/events/{id}", show)
 

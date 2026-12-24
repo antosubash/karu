@@ -54,7 +54,7 @@ from karu.storage import (
 )
 from karu.testing import CommandTester, TestClient
 from karu.view import ViewEngine
-from karu.web import Request, Response, file, json, public_asset_handler, text
+from karu.web import Request, Response, file, json_response, public_asset_handler, text
 from karu.web.send import send_file
 
 
@@ -208,7 +208,8 @@ async def test_send_file_etag_and_304(tmp_path: Path) -> None:
 
     def web_routes(r: Router) -> None:
         r.get(
-            "/static/{path...}", public_asset_handler(tmp_path, cache_control="public, max-age=60")
+            "/static/{path:path}",
+            public_asset_handler(tmp_path, cache_control="public, max-age=60"),
         )
 
         async def custom_file(_req: Request) -> Response:
@@ -400,7 +401,7 @@ def test_inline_related_attachment_disposition() -> None:
 async def test_throttle_429_includes_ratelimit_headers() -> None:
     def routes(r: Router) -> None:
         async def ping(_req: Request) -> Response:
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.get("/ping", ping).middleware(Throttle(max_attempts=1, decay_seconds=60.0))
 

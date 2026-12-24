@@ -21,8 +21,7 @@ from karu.factory import Factory
 from karu.options import Options, Routes
 from karu.routing import Router
 from karu.testing import TestClient
-from karu.web import Request
-from karu.web import json as json_response
+from karu.web import Request, json_response
 
 
 @model.dataclass(kw_only=True, slots=True)

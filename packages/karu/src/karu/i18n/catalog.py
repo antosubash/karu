@@ -51,9 +51,11 @@ _logger = logging.getLogger("karu.i18n")
 
 def normalize_locale(raw: str) -> str:
     """Return ``raw`` as a language tag: ``pt_br`` and ``pt_BR.UTF-8`` both become ``pt-BR``."""
-    text = re.split("[.@]", raw.strip(), maxsplit=1)[0]
+    text = raw.strip().partition(".")[0]
     if not _LOCALE_RE.fullmatch(text):
-        raise ValueError(f"Invalid locale {raw!r}; expected a name such as 'es' or 'pt-BR'.")
+        raise ValueError(
+            f"Invalid locale {raw!r}; expected a name such as 'es', 'pt-BR' or 'sr-Latn'."
+        )
     language, *rest = re.split(r"[-_]", text)
     parts = [language.lower()]
     for part in rest:
@@ -220,7 +222,7 @@ class Translations:
     def match(self, locale: str) -> str | None:
         """Return the supported language that best fits ``locale``, or ``None``.
 
-        ``es-MX`` matches ``es``, a bare ``pt`` matches ``pt-BR``, and ``zh-TW`` matches
+        ``es-MX`` matches ``es``, ``pt`` and ``pt-PT`` match ``pt-BR``, and ``zh-TW`` matches
         ``zh-Hant`` before ``zh``, which is read as simplified Chinese.
         """
         try:
@@ -234,9 +236,10 @@ class Translations:
         for candidate in (*same_script, *parents(wanted)):
             if candidate in self.locales:
                 return candidate
-        if "-" not in wanted:
-            return next((x for x in self.locales if x.split("-")[0] == wanted), None)
-        return None
+        language = wanted.split("-")[0]
+        if script and wanted != language:
+            return None  # The other way to write Chinese doesn't help this reader.
+        return next((x for x in self.locales if x.split("-")[0] == language), None)
 
     def negotiate(self, accept_language: str) -> str | None:
         """Return the best supported language for an ``Accept-Language`` header."""

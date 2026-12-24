@@ -21,8 +21,8 @@ def _auth_props() -> dict[str, Any]:
 class ShareInertiaProps:
     """Share props every Inertia page receives."""
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        if auth_user() is None and r.app is not None and r.app.users is not None:
-            await r.app.session_guard.authenticate_request(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        if auth_user() is None and request.app is not None and request.app.users is not None:
+            await request.app.session_guard.authenticate_request(request)
         inertia.share_request("auth", _auth_props)
-        return await next(r)
+        return await next(request)

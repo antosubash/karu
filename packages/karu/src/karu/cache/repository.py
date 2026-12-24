@@ -26,6 +26,21 @@ async def _invoke_factory(factory: FactoryFn[Any]) -> Any:
     return await result if inspect.isawaitable(result) else result
 
 
+def _settle_failure(fut: asyncio.Future[Any], exc: BaseException) -> None:
+    """Pass ``exc`` to the callers waiting on ``fut``, or let one take over if we were cancelled.
+
+    A ``CancelledError`` raised inside the factory is a result like any other error.
+    """
+    if fut.done():
+        return
+    task = asyncio.current_task()
+    if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
+        fut.cancel()
+        return
+    fut.set_exception(exc)
+    fut.exception()  # mark it retrieved: there may be no waiters
+
+
 class Repository:
     """High-level cache repository with remember, single-flight flexible SWR, and locks."""
 
@@ -149,25 +164,29 @@ class Repository:
     async def _compute_single_flight(
         self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
     ) -> Any:
-        existing = self._inflight.get(key)
-        if existing is not None:
-            return await asyncio.shield(existing)
+        while (existing := self._inflight.get(key)) is not None:
+            # wait() leaves the shared future alone when this caller is cancelled. A cancelled
+            # future means the computing caller went away, so one of the waiters takes over.
+            await asyncio.wait({existing})
+            if not existing.cancelled():
+                return existing.result()
+            if self._inflight.get(key) is existing:
+                del self._inflight[key]  # its owner is still cleaning up
         fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._inflight[key] = fut
         try:
             value = await _invoke_factory(factory)
             await self._write_flexible(key, value, fresh_ttl, stale_ttl)
         except BaseException as exc:
-            if not fut.done():
-                fut.set_exception(exc)
-                fut.exception()
+            _settle_failure(fut, exc)
             raise
         else:
             if not fut.done():
                 fut.set_result(value)
             return value
         finally:
-            self._inflight.pop(key, None)
+            if self._inflight.get(key) is fut:
+                del self._inflight[key]
 
     def _schedule_refresh(
         self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
@@ -183,14 +202,10 @@ class Repository:
             try:
                 value = await _invoke_factory(factory)
                 await self._write_flexible(key, value, fresh_ttl, stale_ttl)
-            except asyncio.CancelledError:
-                if not fut.done():
-                    fut.cancel()
-                raise
             except BaseException as exc:
-                if not fut.done():
-                    fut.set_exception(exc)
-                    fut.exception()
+                _settle_failure(fut, exc)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
                 if isinstance(exc, Exception):
                     _logger.exception("Background cache refresh failed for key %r.", key)
             else:

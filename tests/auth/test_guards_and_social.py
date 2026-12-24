@@ -89,8 +89,7 @@ from karu.session import (
 )
 from karu.testing import TestClient
 from karu.testing.services import require_postgres, require_redis
-from karu.web import Request, Response, no_content
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response, no_content
 
 
 @model.dataclass(kw_only=True, slots=True, table="auth_users")
@@ -166,25 +165,28 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
     def api(router: Router) -> None:
         mw = (EncryptCookies(), StartSession(store))
 
-        async def login_handler(r: Request) -> Response:
-            old_sid = r.session.id
-            payload = await r.json()
+        async def login_handler(request: Request) -> Response:
+            old_sid = request.session.id
+            payload = await request.json()
             u = await guard.attempt(
-                r, payload["email"], payload["password"], remember=bool(payload.get("remember"))
+                request,
+                payload["email"],
+                payload["password"],
+                remember=bool(payload.get("remember")),
             )
             if u is None:
                 raise UnauthorizedError()
             return apply_pending_auth_cookies(
-                json_response({"old_sid": old_sid, "new_sid": r.session.id, "id": u.id})
+                json_response({"old_sid": old_sid, "new_sid": request.session.id, "id": u.id})
             )
 
-        async def me_handler(r: Request) -> Response:
-            current = r.user(AuthUser)
+        async def me_handler(request: Request) -> Response:
+            current = request.user(AuthUser)
             assert current is not None
             return json_response({"id": current.id, "via_remember": via_remember()})
 
-        async def logout_handler(r: Request) -> Response:
-            await guard.logout(r)
+        async def logout_handler(request: Request) -> Response:
+            await guard.logout(request)
             return apply_pending_auth_cookies(no_content())
 
         def _api_group(g: Router) -> None:
@@ -290,9 +292,9 @@ async def test_attempt_throttled_ipv6_64_and_dummy_check_order() -> None:
     assert k1 == k2 and k1.startswith("login:") and len(k1) == 6 + 64
 
     def api(router: Router) -> None:
-        async def login_handler(r: Request) -> Response:
+        async def login_handler(request: Request) -> Response:
             u = await guard.attempt_throttled(
-                r, "ghost@example.com", "bad", max_attempts=2, decay_seconds=60.0
+                request, "ghost@example.com", "bad", max_attempts=2, decay_seconds=60.0
             )
             return json_response({"ok": u is not None}, status=401 if u is None else 200)
 
@@ -408,25 +410,25 @@ async def test_via_or_session_optional_and_redirect_intended() -> None:
         AuthUser, {"name": "Tok", "email": "tok@example.com", "password": "x"}, db=db
     )
 
-    def api_key(r: Request) -> Any:
-        return token_user if r.bearer_token() == "secret-tok" else None
+    def api_key(request: Request) -> Any:
+        return token_user if request.bearer_token() == "secret-tok" else None
 
     def web(router: Router) -> None:
         mw = (EncryptCookies(), StartSession(store))
 
-        async def who(r: Request) -> Response:
-            u = r.user(AuthUser)
+        async def who(request: Request) -> Response:
+            u = request.user(AuthUser)
             return json_response({"user": u.email if u else None})
 
-        async def intended(r: Request) -> Response:
-            return redirect_intended(r, fallback="/home")
+        async def intended(request: Request) -> Response:
+            return redirect_intended(request, fallback="/home")
 
-        async def set_intended(r: Request) -> Response:
-            r.session.put("url.intended", r.query_params.get("u", ""))
+        async def set_intended(request: Request) -> Response:
+            request.session.put("url.intended", request.query_params.get("u", ""))
             return json_response({"ok": True})
 
-        async def guest_only(r: Request) -> Response:
-            del r
+        async def guest_only(request: Request) -> Response:
+            del request
             return json_response({"guest": True})
 
         def _web_group(g: Router) -> None:
@@ -481,12 +483,12 @@ async def test_password_reset_and_sha256_email_verification() -> None:
     auth_events: list[Any] = []
 
     def web(router: Router) -> None:
-        async def verify_route(r: Request) -> Response:
-            changed = await verify_email_request(r, u)
+        async def verify_route(request: Request) -> Response:
+            changed = await verify_email_request(request, u)
             return json_response({"verified": changed})
 
-        async def verified_only(r: Request) -> Response:
-            del r
+        async def verified_only(request: Request) -> Response:
+            del request
             return json_response({"ok": True})
 
         router.get("/verify/{id}/{hash}", verify_route).name("verification.verify")
@@ -633,20 +635,20 @@ async def test_oauth2_pending_login_pkce_https_and_providers() -> None:
     cfg_ms = OAuthConfig("cid-ms", SecretStr("sec-ms"), "https://app.example.com/cb/microsoft")
 
     def _wrap_start(provider: Any, cfg: OAuthConfig) -> Any:
-        async def _start(r: Request) -> Response:
-            return provider.redirect_with(r, cfg)
+        async def _start(request: Request) -> Response:
+            return provider.redirect_with(request, cfg)
 
         return _start
 
     def _wrap_cb(provider: Any, cfg: OAuthConfig) -> Any:
-        async def _cb(r: Request) -> Response:
-            u = await provider.user_with(r, cfg)
+        async def _cb(request: Request) -> Response:
+            u = await provider.user_with(request, cfg)
             return json_response({"id": u.id, "email": u.email, "name": u.name})
 
         return _cb
 
-    async def _peek(r: Request) -> Response:
-        return json_response({"present": r.session.has(PENDING_LOGIN_SESSION_KEY)})
+    async def _peek(request: Request) -> Response:
+        return json_response({"present": request.session.has(PENDING_LOGIN_SESSION_KEY)})
 
     def web(router: Router) -> None:
         router.middleware(EncryptCookies(), StartSession(store)).group(

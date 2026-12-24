@@ -12,7 +12,7 @@ from karu._internal.strings import simple_singularize
 from karu.model._helpers import strip_optional
 from karu.model._target_resolve import resolve_relation_target
 from karu.model.meta import model_spec
-from karu.str.case import snake
+from karu.strings.case import snake
 
 __all__ = [
     "ResolvedRelation",

@@ -28,7 +28,7 @@ from karu.storage import (
     mount_storage_routes,
 )
 from karu.testing import ProcessFake, StorageFake, TestClient
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 # ---------------------------------------------------------------------------
 # LIVE-004: Storage HTTP Range streaming
@@ -184,7 +184,7 @@ async def test_named_rate_limiters_per_app_and_limit_none() -> None:
 
     def api_routes(r: Router) -> None:
         async def ping(_req: Request) -> Response:
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.get("/limited", ping).middleware(Throttle.named("api"))
         r.get("/unlimited", ping).middleware(Throttle(name="bypass"))
@@ -374,7 +374,7 @@ async def test_test_client_post_json() -> None:
     def api_routes(r: Router) -> None:
         async def echo(req: Request) -> Response:
             body = await req.json()
-            return json({"received": body, "ctype": req.headers.get("content-type", "")})
+            return json_response({"received": body, "ctype": req.headers.get("content-type", "")})
 
         r.post("/echo", echo)
 

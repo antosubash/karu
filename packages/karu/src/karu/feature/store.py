@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from karu import date as karu_date
+from karu import dates as karu_date
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.strings import validate_sql_identifier

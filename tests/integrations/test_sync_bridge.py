@@ -37,7 +37,7 @@ from karu.package import Registrar
 from karu.routing import Router
 from karu.testing import HttpFake, TestClient
 from karu.web import SECRET_HEADERS, Request, Response, scrub_headers
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 
 def _console_ctx(app: Any, args: tuple[str, ...] = ()) -> tuple[ConsoleContext, io.StringIO]:
@@ -278,11 +278,11 @@ async def test_transport_error_without_message_formats_type_method_and_url() -> 
 
 
 async def test_route_list_includes_stack_and_global_middleware_counts() -> None:
-    async def mw_a(r: Request, nxt: Next) -> Response:
-        return await nxt(r)
+    async def mw_a(request: Request, nxt: Next) -> Response:
+        return await nxt(request)
 
-    async def mw_b(r: Request, nxt: Next) -> Response:
-        return await nxt(r)
+    async def mw_b(request: Request, nxt: Next) -> Response:
+        return await nxt(request)
 
     def _middleware(stacks: MiddlewareStacks) -> None:
         stacks.api.append(mw_a, mw_b)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gettext
 import io
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -60,13 +61,28 @@ def is_translated(message: Message) -> bool:
     return bool(strings) and all(strings) and not message.fuzzy
 
 
+def _known_locale(locale: str) -> str | None:
+    """Return the closest name Babel has data for: ``es`` for ``es-FR``.
+
+    Babel leaves the plural rule out of the files it writes for any other name.
+    """
+    from babel.core import localedata
+
+    parts = re.split("[-_]", locale)
+    names = ("_".join(parts[:end]) for end in range(len(parts), 0, -1))
+    return next((name for name in names if localedata.exists(name)), None)
+
+
 def new_po(locale: str) -> Catalog:
     """Return an empty catalog with the plural rule of ``locale``."""
     try:
         from babel.messages.catalog import Catalog
     except ImportError as exc:
         raise TranslationFileError(_INSTALL) from exc
-    return Catalog(locale=locale.replace("-", "_"), header_comment="", fuzzy=False)
+    known = _known_locale(locale)
+    if known is None:
+        raise TranslationFileError(f"Babel has no plural rule for the language {locale!r}.")
+    return Catalog(locale=known, header_comment="", fuzzy=False)
 
 
 def read_po(path: Path) -> Catalog:
@@ -76,7 +92,7 @@ def read_po(path: Path) -> Catalog:
     except ImportError as exc:
         raise TranslationFileError(_INSTALL) from exc
     # The folder names the language, for files without a header.
-    locale = path.parent.parent.name.replace("-", "_")
+    locale = _known_locale(path.parent.parent.name)
     try:
         content = path.read_bytes()
         catalog = pofile.read_po(io.BytesIO(content), locale=locale, abort_invalid=True)
@@ -84,6 +100,8 @@ def read_po(path: Path) -> Catalog:
         raise TranslationFileError(f"{path}:{exc.lineno + 1}: {exc}") from None
     except (OSError, ValueError, LookupError, IndexError) as exc:
         raise TranslationFileError(f"{path}: {exc}") from None
+    if catalog.locale is None:  # The header names one that Babel doesn't know.
+        catalog.locale = locale
     if b"Plural-Forms:" not in content and any(m.pluralizable for m in catalog):
         # Babel would assume the language's usual rule, and drop translations that don't fit it.
         rule = catalog.plural_forms

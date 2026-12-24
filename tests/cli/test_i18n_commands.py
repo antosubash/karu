@@ -288,4 +288,29 @@ async def test_extract_refuses_a_plural_rule_browsers_cannot_use(root: Path) -> 
     (root / "Page.tsx").write_text('ngettext("{n} order", "{n} orders", n)')
     code, output = await _run(root, "i18n:extract", "kw")
     assert (code, "not supported in the browser" in output) == (1, True)
-    _app(root)  # still starts
+    assert _app(root).translations.locales == ("en",)
+
+
+async def test_a_language_babel_does_not_know_uses_the_plurals_of_its_parent(root: Path) -> None:
+    for _ in range(2):  # The second run reads what the first one wrote.
+        code, output = await _run(root, "i18n:extract", "es-FR")
+        assert code == 0, output
+    path = root / "locales" / "es_FR" / "LC_MESSAGES" / "messages.po"
+    assert "Plural-Forms: nplurals=3" in path.read_text(encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace("Language: es", "Language: es_FR"))
+    await _run(root, "i18n:extract")
+    assert "Plural-Forms: nplurals=3" in path.read_text(encoding="utf-8")
+    code, output = await _run(root, "i18n:extract", "tlh")
+    assert (code, "no plural rule" in output) == (1, True)
+
+
+def test_check_reads_the_apps_folder_from_anywhere(
+    root: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "locales" / "es" / "LC_MESSAGES").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
+    env = read_testing_env({"APP_KEY": generate_key()})
+    locales = str(root / "locales")
+    app = App(dataclasses.replace(_options(root), env=env, locales_path=locales))
+    with pytest.raises(AssertionError, match="missing; run i18n:extract es"):
+        assert_translations_complete(app)

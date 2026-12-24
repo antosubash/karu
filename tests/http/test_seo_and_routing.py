@@ -310,9 +310,9 @@ async def test_session_files_path_override_keeps_cookie_path(tmp_path: Path) -> 
     def _mw(stacks: MiddlewareStacks) -> None:
         stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())
 
-    async def _set(r: Request) -> Response:
-        assert r.session is not None
-        r.session.put("hello", "world")
+    async def _set(request: Request) -> Response:
+        assert request.session is not None
+        request.session.put("hello", "world")
         return text("ok")
 
     def _web(router: Router) -> None:

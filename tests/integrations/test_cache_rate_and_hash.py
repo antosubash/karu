@@ -544,3 +544,54 @@ async def test_hasher_argon2_bcrypt_cap_bounded_and_password_rule() -> None:
     errs = rule.validate("short")
     assert len(errs) >= 4
     assert len(PasswordRule().max(5).validate("toolong")) == 1
+
+
+async def test_flexible_waiters_survive_a_cancelled_caller() -> None:
+    repo = CacheManager()
+    started = asyncio.Event()
+    calls = 0
+
+    async def slow() -> int:
+        nonlocal calls
+        calls += 1
+        started.set()
+        await asyncio.sleep(0.02)
+        return calls
+
+    first = asyncio.create_task(repo.flexible("k", 10, 10, slow))
+    await started.wait()
+    waiters = [asyncio.create_task(repo.flexible("k", 10, 10, slow)) for _ in range(3)]
+    await asyncio.sleep(0)
+    first.cancel()
+    waiters[1].cancel()  # a cancelled waiter must not affect the others either
+    done = await asyncio.gather(first, *waiters, return_exceptions=True)
+    assert isinstance(done[0], asyncio.CancelledError)
+    assert isinstance(done[2], asyncio.CancelledError)
+    assert [done[1], done[3]] == [2, 2]
+    assert calls == 2
+
+
+async def test_flexible_shares_a_cancellation_that_comes_from_the_factory() -> None:
+    repo = CacheManager()
+    calls = 0
+
+    async def upstream_cancelled() -> int:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    done = await asyncio.gather(
+        *(repo.flexible("k", 10, 10, upstream_cancelled) for _ in range(5)), return_exceptions=True
+    )
+    assert all(isinstance(x, asyncio.CancelledError) for x in done)
+    assert calls == 1
+
+
+async def test_flexible_takes_over_from_a_refresh_that_is_still_cleaning_up() -> None:
+    repo = CacheManager().register("other", MemoryStore())
+    abandoned: asyncio.Future[object] = asyncio.get_running_loop().create_future()
+    abandoned.cancel()
+    repo._inflight["k"] = abandoned
+    async with asyncio.timeout(1):
+        assert await repo.flexible("k", 10, 10, lambda: 7) == 7

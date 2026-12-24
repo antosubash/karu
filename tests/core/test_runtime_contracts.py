@@ -308,7 +308,9 @@ def test_host_patterns_and_route_conflict_matrix() -> None:
     p_static = parse_pattern("/users/active")
     p_param = parse_pattern("/users/{id}")
     p_other_param = parse_pattern("/users/{user}")
-    p_wild = parse_pattern("/files/{path...}")
+    with pytest.raises(ValueError, match=r"\{path:path\}"):
+        parse_pattern("/files/{path...}")
+    p_wild = parse_pattern("/files/{path:path}")
     p_wild_static = parse_pattern("/files/health")
     p_ambig_a = parse_pattern("/users/{a}/posts")
     p_ambig_b = parse_pattern("/users/active/{b}")

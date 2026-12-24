@@ -9,7 +9,7 @@ from pathlib import Path
 from karu._internal.fs import resolve_app_root
 from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._common import MIGRATIONS_INIT
 from karu.scaffold._make_base import (

@@ -13,7 +13,7 @@ from datetime import date as dt_date
 
 from karu._internal.clock import ensure_utc
 from karu._internal.scope import current_unit
-from karu.date._tz import app_timezone, resolve_timezone
+from karu.dates._tz import app_timezone, resolve_timezone
 
 __all__ = [
     "add_days",

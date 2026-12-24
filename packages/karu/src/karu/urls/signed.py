@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from urllib.parse import unquote_to_bytes
 
 from karu._internal.errors import ExpiredSignatureError, InvalidSignatureError
+from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu._internal.signing import sign_message, verify_message
 from karu.crypt.types import MissingKeyError
@@ -88,9 +89,10 @@ def _parse_expires(raw_val: bytes) -> int:
         text = raw_val.decode("ascii")
     except UnicodeDecodeError as exc:
         raise InvalidSignatureError("Invalid expires parameter.") from exc
-    if not text or not text.isdigit():
+    expires = parse_digits(text)
+    if expires is None:
         raise InvalidSignatureError("Invalid expires parameter.")
-    return int(text)
+    return expires
 
 
 def verify(

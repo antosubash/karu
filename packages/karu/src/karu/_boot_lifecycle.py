@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
+from karu._boot_tracing import restart_tracer
 from karu._internal.errors import StartupError
 from karu.config.env import is_production_env
 
@@ -60,6 +61,7 @@ async def start_app(app: Any, *, hooks: bool = True) -> None:
     from contextlib import AsyncExitStack
 
     app.stop_event.clear()
+    restart_tracer(app)
     app._background.reopen()
     app._exit_stack = AsyncExitStack()
     await app._exit_stack.__aenter__()
@@ -68,9 +70,9 @@ async def start_app(app: Any, *, hooks: bool = True) -> None:
     try:
         if hooks:
             await run_startup_hooks(app)
-    except Exception as exc:
+    except BaseException as exc:  # also a cancelled startup, which nothing else cleans up
         await app._shutdown()
-        if isinstance(exc, StartupError):
+        if isinstance(exc, StartupError) or not isinstance(exc, Exception):
             raise
         raise StartupError([exc]) from exc
 

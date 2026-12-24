@@ -8,6 +8,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, unquote_plus, unquote_to_bytes, urlencode, urlsplit
 
+from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.crypt.types import MissingKeyError
 from karu.dates import now as date_now
@@ -22,7 +23,6 @@ from karu.storage.path_safety import normalize_storage_path
 STORAGE_URL_DOMAIN = "storage-url"
 
 _RESERVED_PARAMS = frozenset({b"signature", b"expires", b"filename", b"content_type"})
-_MAX_EXPIRES_DIGITS = 12
 
 __all__ = [
     "STORAGE_URL_DOMAIN",
@@ -214,10 +214,9 @@ def verify_storage_request(
         expires_text = params[b"expires"].decode("ascii")
     except UnicodeDecodeError as exc:
         raise InvalidSignatureError("Invalid signature or expires encoding.") from exc
-    # Checked before the signature, and int() raises on very long input.
-    if not expires_text.isdigit() or len(expires_text) > _MAX_EXPIRES_DIGITS:
+    expires_ts = parse_digits(expires_text)
+    if expires_ts is None:
         raise InvalidSignatureError("Invalid expires parameter.")
-    expires_ts = int(expires_text)
 
     filename = _decode_param(params[b"filename"], "filename") if b"filename" in params else None
     signed_ct = (

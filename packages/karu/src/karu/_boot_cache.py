@@ -60,9 +60,6 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
 
 
 def _build_redis_cache_store(app: Any, clock: Any, *, required: bool = True) -> Any | None:
-    url = app.config.cache.url.get_secret_value().strip()
-    if url and "cache" not in app.redis.names():
-        app.redis.add("cache", url)
     names = app.redis.names()
     conn_name = "cache" if "cache" in names else ("default" if "default" in names else None)
     if conn_name is None:

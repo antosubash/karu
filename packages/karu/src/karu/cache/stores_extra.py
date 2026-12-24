@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from karu.cache.store import Envelope, advance_window, now_ts, pull_from
+from karu.cache.stores_local import MemoryStore
 
 __all__ = ["DiscardStore", "FailoverStore"]
 
@@ -190,3 +191,8 @@ class DiscardStore:
 
     async def force_release_lock(self, name: str) -> None:
         return None
+
+
+def has_local_locks(cache: Any) -> bool:
+    """Whether another process can hold the same lock of ``cache`` (a ``CacheManager``)."""
+    return isinstance(cache.use().store, (MemoryStore, DiscardStore))

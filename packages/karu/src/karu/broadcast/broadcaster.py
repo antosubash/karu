@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Sequence
 from typing import Any, Protocol
 
-from karu._internal.json import decode_json, encode_json
+from karu._internal.json import decode_json, encode_client_json
 from karu._internal.payload import to_payload
 from karu.broadcast.channels import Channel, channel_name
 from karu.broadcast.contracts import BroadcastDriver, BroadcastMessage
@@ -26,7 +26,7 @@ def _payload_of(event: Any) -> Any:
     shape = getattr(event, "broadcast_with", None)
     raw = shape() if callable(shape) else to_payload(event, computed=True)
     # Round-trip through the fail-closed encoder: SecretStr / Encrypted values are refused.
-    return decode_json(encode_json(dict(raw) if not isinstance(raw, dict) else raw))
+    return decode_json(encode_client_json(dict(raw) if not isinstance(raw, dict) else raw))
 
 
 class Broadcaster:
@@ -122,7 +122,7 @@ class Broadcaster:
         message = BroadcastMessage(
             channels=tuple(dict.fromkeys(channel_name(c) for c in channels)),
             event=event,
-            data=decode_json(encode_json(data)),
+            data=decode_json(encode_client_json(data)),
             except_socket=except_socket if is_valid_socket_id(except_socket) else None,
         )
         await self.publish_message(message)

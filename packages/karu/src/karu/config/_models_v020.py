@@ -112,8 +112,8 @@ def metrics_from_env(env: Env, base: MetricsEnvConfig) -> MetricsEnvConfig:
 
 def openapi_from_env(env: Env, base: OpenAPIEnvConfig) -> OpenAPIEnvConfig:
     """Load OpenAPIEnvConfig from OPENAPI_* env vars."""
-    raw_docs = env.string("OPENAPI_DOCS_PATH", base.docs_path or "")
-    raw_scalar = env.string("OPENAPI_SCALAR_PATH", base.scalar_path or "")
+    raw_docs = env.get("OPENAPI_DOCS_PATH", base.docs_path or "")
+    raw_scalar = env.get("OPENAPI_SCALAR_PATH", base.scalar_path or "")
     return OpenAPIEnvConfig(
         enabled=env.bool_("OPENAPI_ENABLED", base.enabled),
         title=env.string("OPENAPI_TITLE", base.title),

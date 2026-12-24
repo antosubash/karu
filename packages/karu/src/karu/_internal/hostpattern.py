@@ -8,12 +8,18 @@ from functools import lru_cache
 from urllib.parse import urlsplit
 
 
+def parse_digits(value: str) -> int | None:
+    """Read an unsigned number from a request; ``None`` when it is not one.
+
+    ``int()`` alone raises for other digits that ``isdigit()`` accepts and for very long text.
+    """
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 20 else None
+
+
 def parse_port(value: str) -> int | None:
-    """Parse a TCP port, or None unless it is 1-5 ASCII digits between 1 and 65535."""
-    if not (value.isascii() and value.isdigit() and len(value) <= 5):
-        return None
-    port = int(value)
-    return port if 1 <= port <= 65535 else None
+    """Parse a TCP port, or None unless it is a number between 1 and 65535."""
+    port = parse_digits(value)
+    return port if port is not None and 1 <= port <= 65535 else None
 
 
 def is_valid_host(value: str) -> bool:

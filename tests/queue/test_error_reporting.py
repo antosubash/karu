@@ -9,6 +9,7 @@ from typing import Any
 import structlog
 from structlog.testing import LogCapture
 
+from karu import Options
 from karu._boot_runtime import AppErrorReporter
 from karu.queue import (
     Batch,
@@ -23,6 +24,7 @@ from karu.queue import (
 
 class _App:
     def __init__(self) -> None:
+        self.options = Options()
         self.cap = LogCapture()
         self.logger = structlog.wrap_logger(None, processors=[self.cap])
         self.error_reporter = AppErrorReporter(self)

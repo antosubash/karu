@@ -45,8 +45,8 @@ def _is_karu_script() -> bool:
 class _KaruGroup(click.Group):
     """Standalone commands run here; anything else is handed to the app's own entry file.
 
-    ``karu queue:work`` inside a project ``exec``s ``python main.py queue:work`` (like
-    ``php artisan``), replacing this process so supervisors' signals reach the worker.
+    ``karu queue:work`` inside a project ``exec``s ``python main.py queue:work``,
+    replacing this process so supervisors' signals reach the worker.
     """
 
     def resolve_command(
@@ -56,7 +56,7 @@ class _KaruGroup(click.Group):
         if name is not None and _is_karu_script() and self.get_command(ctx, name) is None:
             entry = app_entry()
             if entry is not None:
-                # The user ran `karu` in their own project: run its entry file, like artisan.
+                # The user ran `karu` in their own project: run its entry file.
                 os.execv(sys.executable, [sys.executable, str(entry), *args])  # noqa: S606
         return super().resolve_command(ctx, args)
 

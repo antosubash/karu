@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
 
-from karu._internal.json import encode_json, encode_json_str
+from karu._internal.json import encode_client_json
 
 if TYPE_CHECKING:
     from karu.web.response import Response
@@ -49,7 +49,7 @@ def _encode_data(data: Any) -> str:
         return data.decode("utf-8")
     if isinstance(data, str):
         return data
-    return encode_json_str(data)
+    return encode_client_json(data).decode()
 
 
 def format_sse_item(item: Any) -> bytes:
@@ -128,7 +128,7 @@ def json_stream(
     """Stream newline-delimited JSON (NDJSON) items."""
     return _stream_response(
         gen,
-        lambda item: encode_json(item) + b"\n",
+        lambda item: encode_client_json(item) + b"\n",
         status=status,
         media_type="application/x-ndjson",
         headers=headers,

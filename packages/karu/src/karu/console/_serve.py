@@ -16,8 +16,9 @@ from typing import Any
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
+from karu._internal.scope import current_unit
 from karu.log.logger import shows_errors_on_stderr
-from karu.log.stdlib import StdlibLogHandler
+from karu.log.stdlib import RedactingFormatter, StdlibLogHandler
 
 __all__ = ["GracefulServer", "build_uvicorn_config"]
 
@@ -62,6 +63,28 @@ def _point_to_the_log() -> None:
         )
 
 
+@contextlib.contextmanager
+def _redacted_last_resort() -> Generator[None]:
+    """Redact the startup errors that ``logging`` prints when nothing configured it.
+
+    That is the case for an app with its own ``Options.logger``.
+    """
+    log = logging.getLogger("uvicorn.error")
+    if log.hasHandlers():
+        yield
+        return
+    unit = current_unit()  # the console runs the serving command inside the app's scope
+    secret_keys = unit.app.options.log_secret_keys if unit is not None else ()
+    handler = logging.StreamHandler()
+    handler.setLevel(logging.WARNING)
+    handler.setFormatter(RedactingFormatter(secret_keys))
+    log.addHandler(handler)
+    try:
+        yield
+    finally:
+        log.removeHandler(handler)
+
+
 class GracefulServer(uvicorn.Server):
     """``uvicorn.Server`` that does not re-raise the captured SIGTERM/SIGINT after shutdown.
 
@@ -82,7 +105,8 @@ class GracefulServer(uvicorn.Server):
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         try:
-            await super().startup(sockets=sockets)
+            with _redacted_last_resort():
+                await super().startup(sockets=sockets)
         finally:
             if not self.started:
                 _point_to_the_log()

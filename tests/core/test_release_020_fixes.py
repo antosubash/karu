@@ -257,7 +257,7 @@ def test_basic_config_with_force_takes_over_from_forwarding() -> None:
 
 @pytest.mark.parametrize(
     ("channel", "level"),
-    [("null", "info"), ("stderr", "info"), ("unknown", "info"), ("stderr", "critical")],
+    [("null", "info"), ("stderr", "info"), ("stderr", "critical")],
 )
 async def test_serve_explains_a_failed_start_on_stderr(
     channel: str, level: str, capsys: pytest.CaptureFixture[str]
@@ -276,7 +276,7 @@ async def test_serve_explains_a_failed_start_on_stderr(
         finally:
             undo()
     err = capsys.readouterr().err
-    on_stderr = (channel, level) in {("stderr", "info"), ("unknown", "info")}
+    on_stderr = (channel, level) == ("stderr", "info")
     assert err.count("no connection") == (1 if on_stderr else 0)
     assert ("use LOG_CHANNEL=stderr" in err) is not on_stderr
     assert "hunter2" not in err

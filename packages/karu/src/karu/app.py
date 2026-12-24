@@ -9,10 +9,18 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, cast
 
-from karu import _boot, _boot_lifecycle, _boot_phase5, _boot_phase6, _boot_runtime, _boot_tools
+from karu import (
+    _boot,
+    _boot_lifecycle,
+    _boot_phase5,
+    _boot_phase6,
+    _boot_runtime,
+    _boot_tools,
+    _boot_tracing,
+)
 from karu._internal.clock import SystemClock
 from karu._internal.errors import KaruError, StartupError
-from karu._internal.protocols import Clock, NoOpTracer, TelemetryTracer
+from karu._internal.protocols import Clock, TelemetryTracer
 from karu._internal.scope import UnitScope, enter_unit, require_app
 from karu.background import BackgroundFn, BackgroundGroup
 from karu.broadcast import _boot as _boot_broadcast
@@ -106,33 +114,7 @@ class App(
         _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
         _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
 
-        otel_config: Any = None
-        resolved_tracer: TelemetryTracer = NoOpTracer()
-        if opts.tracer is not None:
-            from karu.tracing.otel import OTelConfig
-
-            if isinstance(opts.tracer, OTelConfig):
-                try:
-                    opts.tracer.validate()
-                    otel_config = opts.tracer
-                except ValueError as exc:
-                    errors.append(exc)
-            else:
-                resolved_tracer = opts.tracer
-        elif self.config.tracing.enabled:
-            from karu.tracing.otel import OTelConfig
-
-            env_otel = OTelConfig(
-                service_name=self.config.tracing.service_name,
-                otlp_endpoint=self.config.tracing.endpoint or None,
-                headers=self.config.tracing.headers,
-                sample_ratio=self.config.tracing.sample_ratio,
-            )
-            try:
-                env_otel.validate()
-                otel_config = env_otel
-            except ValueError as exc:
-                errors.append(exc)
+        self._tracer_source = _boot_tracing.resolve_tracer_config(opts, self.config, errors)
 
         from karu._boot_v020 import build_translations, resolve_metrics_config
 
@@ -146,19 +128,12 @@ class App(
         if errors:
             raise StartupError(errors)
 
-        if otel_config is not None:
-            from karu.tracing.otel import OTelTracer
-
-            try:
-                resolved_tracer = OTelTracer.from_config(otel_config)
-            except (ImportError, ValueError) as exc:
-                raise StartupError([exc]) from exc
-
         self.logger: Any = app_logger
         self.translations: Translations = translations
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
-        self.tracer: TelemetryTracer = resolved_tracer
+        self.tracer: TelemetryTracer = _boot_tracing.build_tracer(self._tracer_source)
+        self._tracer_stopped = False
         self.metrics: MetricsRegistry | None = None
         self._builtin_metrics: BuiltinMetrics | None = None
         resolved_metrics = resolve_metrics_config(opts, self.config)
@@ -320,21 +295,10 @@ class App(
                 with contextlib.suppress(Exception):
                     await stack.aclose()
             await _boot_runtime.shutdown_runtime(self)
-            self._shutdown_tracer()
+            _boot_tracing.stop_tracer(self)
             self._started = False
             self._stop_log_forwarding()
             self._close_logger_sink()
-
-    def _shutdown_tracer(self) -> None:
-        shutdown_fn = getattr(self.tracer, "shutdown", None)
-        if callable(shutdown_fn):
-            with contextlib.suppress(Exception):
-                shutdown_fn()
-            return
-        flush_fn = getattr(self.tracer, "force_flush", None)
-        if callable(flush_fn):
-            with contextlib.suppress(Exception):
-                flush_fn()
 
     def _close_logger_sink(self) -> None:
         sink = getattr(self.logger, "_logger", None)

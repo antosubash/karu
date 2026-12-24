@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import FunctionModel
 
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note
 from app.routes import api, web
-from karu import App, Routes, broadcast, inertia, model
+from karu import App, Routes, broadcast, db, inertia
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
 from karu.inertia import broadcast_live, live
@@ -75,13 +76,18 @@ def _import_playwright_async() -> Any:
         pytest.skip(f"playwright not installed: {exc}")
 
 
+async def _add_note(title: str) -> None:
+    async with db.session() as session:
+        session.add(Note(title=title))
+
+
 async def _live_notes(request: Request) -> Response:
     """The starter's Notes page, with ``notes`` as a live prop on the channel in the URL."""
 
     async def titles() -> list[dict[str, Any]]:
-        return [
-            {"id": n.id, "title": n.title, "body": n.body} for n in await model.query(Note).get()
-        ]
+        async with db.session(read_only=True) as session:
+            notes = (await session.scalars(sa.select(Note))).all()
+        return [{"id": n.id, "title": n.title, "body": n.body} for n in notes]
 
     notes = live(request.path_params["channel"], titles, throttle_ms=0)
     return await inertia.render("Notes", {"notes": notes}, request=request)
@@ -221,7 +227,7 @@ async def test_starter_notes_csrf_validation_and_flash_round_trip(
 
 async def _add_note_and_broadcast(app: App, title: str, channel: str) -> None:
     async with app.scope():
-        await model.create(Note, {"title": title, "body": None})
+        await _add_note(title)
         await broadcast_live(channel)
 
 
@@ -251,7 +257,7 @@ async def test_live_props_reload_on_broadcast_and_after_a_lost_connection(
     # Drop the socket, and add a note that no broadcast announces: only the reload that follows
     # the new connection can bring it in.
     async with app.scope():
-        await model.create(Note, {"title": "Added while offline", "body": None})
+        await _add_note("Added while offline")
     for conn in list(app.reverb._by_socket.values()):
         await conn.ws.close()
     await page.get_by_role("heading", name="Added while offline").wait_for()
@@ -295,7 +301,7 @@ async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
         answers.append(1)
         if len(answers) == 2:  # announced by no event that this page could have heard
             async with app.scope():
-                await model.create(Note, {"title": "Added while waiting", "body": None})
+                await _add_note("Added while waiting")
         await (route.fulfill(status=503) if len(answers) == 1 else route.continue_())
 
     await page.route("**/broadcasting/auth", unavailable_once)
@@ -324,7 +330,7 @@ async def test_live_props_reload_when_the_first_connection_fails(
         sockets.append(1)
         if len(sockets) == 1:
             async with app.scope():
-                await model.create(Note, {"title": "Added before connecting", "body": None})
+                await _add_note("Added before connecting")
             await ws.close()
         else:
             ws.connect_to_server()

@@ -3,28 +3,27 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
 
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
 from karu import dates as karu_date
-from karu import model
+from karu import orm
 
 
-@model.dataclass(kw_only=True, slots=True, table="users")
-class User(model.Model):
+class User(orm.Timestamps, Base):
     """Persisted user account implementing explicit Karu auth protocols."""
 
-    id: Annotated[int | None, model.pk()] = None
-    name: str
-    email: str
-    password: Annotated[str, model.hidden()]
-    remember_token_hash: Annotated[str | None, model.hidden()] = None
-    email_verified_at: datetime | None = None
-    created_at: Annotated[datetime | None, model.created_at_col()] = None
-    updated_at: Annotated[datetime | None, model.updated_at_col()] = None
+    __tablename__ = "users"
 
-    def auth_id(self) -> int | str:
-        if self.id is None:
-            raise ValueError("Cannot authenticate an unsaved User without an id.")
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    remember_token_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
+    email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
+
+    def auth_id(self) -> int:
         return self.id
 
     def auth_password(self) -> str:

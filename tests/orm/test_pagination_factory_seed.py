@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -488,35 +488,8 @@ async def test_seeder_order_filter_mute_and_db_seed_command() -> None:
         await db.close()
 
 
-class _Alpha:
-    pass
-
-
-class _Beta:
-    pass
-
-
-def test_app_boot_validates_seeders_and_morphs() -> None:
+def test_app_boot_validates_seeders() -> None:
     s1 = seeder("dup", lambda _db: None)
     s2 = seeder("dup", lambda _db: None)
     with pytest.raises(StartupError, match="Duplicate seeder name"):
         App(Options(seeders=(s1, s2)))
-
-    class _BadPkgA:
-        def register(self, r: Any) -> None:
-            r.morphs({"item": _Alpha})
-
-    class _BadPkgB:
-        def register(self, r: Any) -> None:
-            r.morphs({"item": _Beta})
-
-    with pytest.raises(StartupError, match="Conflicting morph alias"):
-        App(Options(packages=(_BadPkgA(), _BadPkgB())))
-
-    with pytest.raises(StartupError, match="Conflicting morph aliases"):
-        App(Options(morphs={"a": _Alpha, "b": _Alpha}))
-
-    ok_app = App(Options(morphs={"alpha": _Alpha}))
-    assert ok_app.morphs["alpha"] is _Alpha
-    with pytest.raises(TypeError):
-        cast(dict[str, Any], ok_app.morphs)["beta"] = _Beta

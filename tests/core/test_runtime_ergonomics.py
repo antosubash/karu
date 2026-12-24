@@ -8,14 +8,14 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 from urllib.parse import quote
 
 import pytest
 from rich.console import Console as RichConsole
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes
-from karu import model as kmodel
+from karu import App, Options, Routes, orm
 from karu._internal.scope import current_unit, without_transaction
 from karu.cache.database import DatabaseStore, create_cache_tables
 from karu.config.env import read_testing_env
@@ -23,7 +23,6 @@ from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.crypt import generate_key
 from karu.migrate import Migration
-from karu.model.relations import BelongsTo, HasMany
 from karu.process import PendingProcess
 from karu.queue import (
     DiscardDriver,
@@ -260,40 +259,22 @@ async def test_lazy_start_session_drivers(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# DX-012: Forward-ref HasMany/BelongsTo & app.scope() in SeedRunner/RefreshDatabase
+# DX-012: app.scope() in SeedRunner/RefreshDatabase
 # ---------------------------------------------------------------------------
-
-
-@kmodel.dataclass
-class _FwdClient(kmodel.Model):
-    id: Annotated[int, kmodel.pk()]
-    invoices: Annotated[list[_FwdInvoice], HasMany()] = ()  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
-
-
-@kmodel.dataclass
-class _FwdInvoice(kmodel.Model):
-    id: Annotated[int, kmodel.pk()]
-    client_id: int
-    client: Annotated[_FwdClient | None, BelongsTo()] = None
-
-
-def test_forward_ref_relation_annotations() -> None:
-    client_spec = kmodel.model_spec(_FwdClient)
-    inv_spec = kmodel.model_spec(_FwdInvoice)
-    assert "invoices" in client_spec.relation_fields
-    assert isinstance(client_spec.relation_fields["invoices"], HasMany)
-    assert "client" in inv_spec.relation_fields
-    assert isinstance(inv_spec.relation_fields["client"], BelongsTo)
 
 
 async def test_seeder_enters_app_scope_for_encrypted_fields(tmp_path: Path) -> None:
     db_path = tmp_path / "seed_dx012.sqlite"
     seen_units: list[bool] = []
 
-    @kmodel.dataclass(table="secrets_dx012")
-    class SecretItem(kmodel.Model):
-        id: Annotated[int, kmodel.pk()]
-        note: Annotated[str, kmodel.encrypted()]
+    class Base(orm.Model, DeclarativeBase):
+        pass
+
+    class SecretItem(Base):
+        __tablename__ = "secrets_dx012"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        note: Mapped[str] = mapped_column(orm.EncryptedText)
 
     async def up(schema: Schema) -> None:
         def bp(t: Blueprint) -> None:
@@ -304,7 +285,8 @@ async def test_seeder_enters_app_scope_for_encrypted_fields(tmp_path: Path) -> N
 
     async def run_seed(db: Any) -> None:
         seen_units.append(current_unit() is not None)
-        await kmodel.create(SecretItem, {"note": "top-secret-value"}, db=db)
+        async with db.session() as session:
+            session.add(SecretItem(note="top-secret-value"))
 
     app = App(
         Options(

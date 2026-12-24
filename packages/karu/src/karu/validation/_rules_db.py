@@ -63,25 +63,15 @@ def _resolve_target(
         return target, column or leaf
     if isinstance(target, str):
         return _validate_identifier(target), _validate_identifier(column or leaf)
-    spec = getattr(target, "__karu_model_spec__", None)
-    if spec is None:
-        raise TypeError(f"Expected table name or Karu model class, got {target!r}.")
-    raw_col = column or leaf
-    mapped_col = spec.field_to_column.get(raw_col, raw_col)
-    return _validate_identifier(str(spec.table)), _validate_identifier(str(mapped_col))
+    raise TypeError(f"Expected a table name or a SQLAlchemy model, got {target!r}.")
 
 
-def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tuple[str, Any]:
-    spec = getattr(target, "__karu_model_spec__", None)
-    if hasattr(ignore, "__karu_model_spec__"):
-        ig_spec = ignore.__karu_model_spec__
-        return str(ig_spec.pk_column), getattr(ignore, ig_spec.pk_field)
+def _ignore_pair(ignore: Any, ignore_column: str) -> tuple[str, Any]:
+    """Return the column and value of the row that a rule on a table name leaves out."""
     if is_mapped(type(ignore)):
         from karu.validation._rules_models import ignored_key
 
         return ignored_key(ignore)
-    if spec is not None and ignore_column == "id":
-        return str(spec.pk_column), ignore
     return _validate_identifier(ignore_column), ignore
 
 
@@ -202,7 +192,7 @@ class Unique(_RowRule):
         elif self._ignore is not None:
             import sqlalchemy as sa
 
-            ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target)
+            ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column)
             if isinstance(ig_val, str):  # often a route parameter, whatever the column's type
                 forms = [ig_val]
                 with contextlib.suppress(ValueError):

@@ -5,12 +5,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Annotated
 
 import pytest
 from pydantic import BaseModel
 
-from karu import Options, Routes, model
+from karu import Options, Routes
 from karu._internal.errors import ForbiddenError, NotFoundError, ScopeError
 from karu._internal.json import SecretStr
 from karu.auth import set_current_user
@@ -88,14 +87,7 @@ async def test_start_session_uses_custom_errors_renderer() -> None:
 # ---------------------------------------------------------------------------
 
 
-@model.dataclass(table="ssr_events")
-class SSREvent(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    title: str = ""
-    city: str = ""
-
-
-async def test_model_query_where_raw_binds_params_safely() -> None:
+async def test_query_where_raw_binds_params_safely() -> None:
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     try:
         await db.exec(
@@ -107,16 +99,14 @@ async def test_model_query_where_raw_binds_params_safely() -> None:
         )
 
         found = (
-            await model.query(SSREvent, db=db)
+            await db.table("ssr_events")
             .where_raw("(LOWER(title) LIKE :q OR LOWER(city) LIKE :q)", {"q": "%vienna%"})
             .get()
         )
-        assert [e.title for e in found] == ["PyCon"]
+        assert [e["title"] for e in found] == ["PyCon"]
 
         # Injection attempt is bound as literal text and matches nothing
-        malicious = (
-            await model.query(SSREvent, db=db).where_raw("title = :q", {"q": "' OR '1'='1"}).get()
-        )
+        malicious = await db.table("ssr_events").where_raw("title = :q", {"q": "' OR '1'='1"}).get()
         assert malicious == []
     finally:
         await db.close()

@@ -8,11 +8,13 @@ import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
-from uuid import UUID
+from enum import IntEnum, StrEnum
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from pydantic import BaseModel
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import (
@@ -26,11 +28,13 @@ from sqlalchemy.orm import (
     selectinload,
 )
 
-from karu import model, orm
+from karu import orm
 from karu._internal.json import SecretStr
+from karu._internal.protocols import RouteKeyable
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
 from karu.schema import Blueprint, Schema
+from karu.validation import Exists, Unique, ValidationError, field, validate
 
 
 class Base(orm.Model, DeclarativeBase):
@@ -55,21 +59,6 @@ class Post(orm.Uuid7Key, orm.SoftDeletes, orm.Timestamps, Base):
     active: Mapped[bool] = mapped_column(default=True)
     meta: Mapped[dict[str, Any] | None] = mapped_column(orm.Json, default=None)
     author: Mapped[Author | None] = relationship(init=False, back_populates="posts")
-
-
-@model.dataclass(kw_only=True, table="sa_posts")
-class OldPost(model.Model):
-    id: Annotated[str | None, model.uuid7_pk()] = None
-    title: str
-    author_id: str | None = None
-    price: Decimal | None = None
-    opens: time | None = None
-    day: date | None = None
-    active: bool = True
-    meta: Annotated[dict[str, Any] | None, model.json_col()] = None
-    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
-    created_at: Annotated[datetime | None, model.created_at_col()] = None
-    updated_at: Annotated[datetime | None, model.updated_at_col()] = None
 
 
 def _posts(t: Blueprint) -> None:
@@ -102,6 +91,7 @@ async def handle(db_url: str) -> AsyncIterator[DB]:
         await db.close()
 
 
+CREATED = datetime(2026, 3, 1, 9, 30, tzinfo=UTC)
 VALUES: dict[str, Any] = {
     "title": "x",
     "price": Decimal("1234567890.25"),
@@ -120,31 +110,36 @@ async def _stored(db: DB, key: object) -> dict[str, Any]:
     )
 
 
-async def test_both_kinds_of_model_store_the_same_values(handle: DB) -> None:
-    old = await model.create(OldPost, VALUES, db=handle)
+async def _insert(db: DB, values: dict[str, Any]) -> str:
+    """Write a row with the query builder, as an app without models would."""
+    key = str(uuid4())
+    row = values | {"id": key, "meta": json.dumps(values["meta"])}
+    await db.table("sa_posts").insert(row | {"created_at": CREATED, "updated_at": CREATED})
+    return key
+
+
+async def test_a_model_and_the_query_builder_store_the_same_values(handle: DB) -> None:
+    written = await _insert(handle, VALUES)
     async with handle.session() as s:
         new = Post(**VALUES)
         s.add(new)
-    before, after = await _stored(handle, old.id), await _stored(handle, new.id)
+    before, after = await _stored(handle, written), await _stored(handle, new.id)
     assert json.loads(before.pop("meta")) == json.loads(after.pop("meta")) == VALUES["meta"]
     assert before | {"id": ""} == after | {"id": ""}
 
 
-async def test_each_kind_of_model_reads_and_finds_rows_of_the_other(handle: DB) -> None:
-    old = await model.create(OldPost, VALUES, db=handle)
+async def test_a_model_reads_and_finds_rows_of_the_query_builder(handle: DB) -> None:
+    written = await _insert(handle, VALUES)
     async with handle.session() as s:
         s.add(Post(**VALUES))
     async with handle.session(read_only=True) as s:
-        found = await s.get_one(Post, UUID(str(old.id)))
+        found = await s.get_one(Post, UUID(written))
         assert {name: getattr(found, name) for name in VALUES} == VALUES
-        assert found.created_at == old.created_at
+        assert found.created_at == CREATED
         for name, value in VALUES.items():
             if name != "meta":
                 query = sa.select(Post).where(getattr(Post, name) == value)
                 assert len((await s.scalars(query)).all()) == 2, name
-    for row in await model.query(OldPost, db=handle).get():
-        assert {name: getattr(row, name) for name in VALUES} == VALUES
-        assert await model.find(OldPost, row.id, db=handle) == row
 
 
 async def test_many_digits_are_stored_as_the_query_builder_stores_them(handle: DB) -> None:
@@ -413,3 +408,133 @@ async def test_decimals_compare_with_computed_values(handle: DB) -> None:
         assert (await s.scalars(sa.select(total).having(total > Decimal(10)))).all() == [57]
         doubled = sa.select(Post.title).where(Post.price * 2 > Decimal("14.5"))
         assert (await s.scalars(doubled)).all() == ["x"]
+
+
+class RouteBase(orm.Model, DeclarativeBase):
+    pass
+
+
+class RoutePost(orm.Uuid7Key, RouteBase):
+    __tablename__ = "route_posts"
+
+
+class RoutePage(RouteBase):
+    __tablename__ = "route_pages"
+    __route_key__ = "slug"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    slug: Mapped[str]
+
+
+def test_a_model_stands_for_its_key_in_a_url() -> None:
+    post = RoutePost()
+    page = RoutePage(slug="about")
+
+    assert (post.route_key_name(), post.route_key()) == ("id", str(post.id))
+    assert (page.route_key_name(), page.route_key()) == ("slug", "about")
+    assert isinstance(page, RouteKeyable)
+
+
+class StoredState(StrEnum):
+    DRAFT = "draft"
+    LIVE = "live"
+
+
+class StoredRank(IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+class KindBase(orm.Model, DeclarativeBase):
+    pass
+
+
+class Sized(KindBase):
+    __tablename__ = "sa_sized"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    size: Mapped[int]
+    state: Mapped[StoredState] = mapped_column(default=StoredState.DRAFT)
+    rank: Mapped[StoredRank | None] = mapped_column(default=None)
+
+
+async def test_enums_and_large_numbers_are_stored_as_before(db_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    big = 6_000_000_000
+    try:
+        await Schema(db).create(
+            "sa_sized",
+            lambda t: (
+                t.id(),
+                t.big_integer("size"),
+                t.string("state", 10),
+                t.integer("rank").nullable(),
+            ),
+        )
+        # The form that 0.1.0 and the query builder store.
+        await db.table("sa_sized").insert(
+            {"id": big, "size": big, "state": "live", "rank": StoredRank.HIGH.value}
+        )
+        async with db.session() as s:
+            old = await s.get_one(Sized, big)
+            assert (old.size, old.state, old.rank) == (big, StoredState.LIVE, StoredRank.HIGH)
+            old.size += 1
+            s.add(Sized(size=big, state=StoredState.DRAFT, rank=StoredRank.LOW))
+        async with db.session(read_only=True) as s:
+            assert await s.scalar(sa.select(Sized.size).where(Sized.id == big)) == big + 1
+            drafts = sa.select(Sized.size).where(Sized.state == StoredState.DRAFT)
+            assert await s.scalar(drafts) == big
+            page = await orm.cursor_paginate(s, sa.select(Sized), order_by=Sized.state, per_page=1)
+            rest = await orm.cursor_paginate(
+                s, sa.select(Sized), order_by=Sized.state, per_page=1, cursor=page.next_cursor
+            )
+            assert [r.state for r in (*page.items, *rest.items)] == ["draft", "live"]
+        stored = await db.table("sa_sized").where("size", big).first()
+        assert stored is not None
+        assert (stored["state"], stored["rank"]) == ("draft", 1)
+    finally:
+        await db.close()
+
+
+class _Choice(BaseModel):
+    value: str
+
+
+async def _refused(db: DB, value: str, rule: Any) -> bool:
+    try:
+        await validate(_Choice, {"value": value}, field("value", rule), db=db)
+    except ValidationError:
+        return True
+    return False
+
+
+async def test_enum_columns_compare_like_the_columns_they_are(db_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    try:
+        await Schema(db).create(
+            "sa_sized",
+            lambda t: (t.id(), t.big_integer("size"), t.string("state", 10), t.integer("rank")),
+        )
+        async with db.session() as s:
+            s.add(Sized(size=1, state=StoredState.LIVE, rank=StoredRank.LOW))
+        state: Any = Sized.state
+        rank: Any = Sized.rank
+        async with db.session(read_only=True) as s:
+            for found, expected in (
+                (state == "live", 1),
+                (state == "bogus", 0),
+                (state != "bogus", 1),
+                (state.in_(["bogus"]), 0),
+                (state.in_(["live", "bogus"]), 1),
+                (state.like("li%"), 1),
+                (state.startswith("li"), 1),
+                (state.contains("iv"), 1),
+                (rank > 0, 1),
+                (rank == 1, 1),
+            ):
+                assert len((await s.scalars(sa.select(Sized).where(found))).all()) == expected
+        assert await _refused(db, "1", Unique(Sized, "rank"))
+        assert not await _refused(db, "1", Exists(Sized, "rank"))
+        assert not await _refused(db, "live", Exists(Sized, "state", where={"rank": "1"}))
+    finally:
+        await db.close()

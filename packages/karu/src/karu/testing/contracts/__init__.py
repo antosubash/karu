@@ -22,12 +22,6 @@ from karu.testing.contracts.db_session import contract_db_session_replicas, cont
 from karu.testing.contracts.feature import contract_feature_store
 from karu.testing.contracts.hash import contract_hasher
 from karu.testing.contracts.mail import contract_mail_transport
-from karu.testing.contracts.model import (
-    contract_model_aggregates_and_writes,
-    contract_model_crud_and_refresh,
-    contract_model_morphs_and_json,
-    contract_model_relationships,
-)
 from karu.testing.contracts.notification import contract_notification_channel
 from karu.testing.contracts.orm import contract_orm_models
 from karu.testing.contracts.queue import contract_queue_driver
@@ -57,10 +51,6 @@ __all__ = [
     "contract_hasher",
     "contract_json_decimal_and_listeners",
     "contract_mail_transport",
-    "contract_model_aggregates_and_writes",
-    "contract_model_crud_and_refresh",
-    "contract_model_morphs_and_json",
-    "contract_model_relationships",
     "contract_notification_channel",
     "contract_orm_models",
     "contract_postgres_concurrent_index",

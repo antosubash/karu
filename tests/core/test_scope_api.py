@@ -14,7 +14,6 @@ from karu import App, Options, ScopeError, require_app
 from karu._internal.errors import KaruError
 from karu.config.env import read_testing_env
 from karu.crypt.encrypter import generate_key
-from karu.model.relations import morph_alias_to_class
 from karu.task.ticks import Tick
 
 
@@ -40,15 +39,6 @@ async def test_db_current_without_scope_and_without_db(tmp_path: Path) -> None:
 
     with pytest.raises(ScopeError, match=r"async with app\.scope\(\)"):
         kdb.current()
-
-
-def test_unknown_morph_alias_names_scope_and_morphs() -> None:
-    with pytest.raises(ValueError) as ei:
-        morph_alias_to_class("nope")
-    msg = str(ei.value)
-    assert "Options.morphs" in msg
-    assert "app.scope()" in msg
-    assert "morphs=" in msg
 
 
 def test_redirect_route_and_via_messages() -> None:

@@ -7,12 +7,12 @@ import secrets
 import subprocess
 import sys
 from pathlib import Path
-from typing import Annotated
 
 import pytest
 from click.testing import CliRunner
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes, orm
 from karu._internal.errors import StartupError
 from karu._internal.json import SecretStr
 from karu.auth import Authenticatable, ModelUsers
@@ -102,16 +102,23 @@ async def test_cache_driver_failover_and_invalid(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# BLOG-002: Authenticatable.remember_token() alias with model.hidden(name=...)
+# BLOG-002: Authenticatable.remember_token() alias with a column of another name
 # ---------------------------------------------------------------------------
 
 
-@model.dataclass(table="blog_users")
-class _BlogUser(model.Model):
-    email: str
-    password_hash: str
-    id: Annotated[int | None, model.pk()] = None
-    remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _BlogUser(_Base):
+    __tablename__ = "blog_users"
+
+    email: Mapped[str]
+    password_hash: Mapped[str]
+    id: Mapped[int | None] = mapped_column(primary_key=True, default=None)
+    remember_token_hash: Mapped[str | None] = mapped_column(
+        "remember_token", info=orm.HIDDEN, default=None
+    )
 
     def auth_id(self) -> int | str:
         return self.id if self.id is not None else 0
@@ -133,7 +140,7 @@ def test_authenticatable_remember_token_alias() -> None:
     assert user.remember_token() == "tok-sha256"
     users = ModelUsers(_BlogUser)
     assert users._remember_token_field == "remember_token_hash"
-    assert _BlogUser.__karu_model_spec__.field_to_column["remember_token_hash"] == "remember_token"
+    assert _BlogUser.__table__.c["remember_token"] is not None
 
 
 # ---------------------------------------------------------------------------

@@ -42,7 +42,7 @@ class Base(orm.Model, DeclarativeBase):
 
 class Writer(Base):
     __tablename__ = "page_writers"
-    __route_key__: ClassVar[str] = "name"
+    __route_key__: ClassVar[str | None] = "name"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str]

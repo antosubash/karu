@@ -14,7 +14,7 @@ MAX_FILE_LINES = 600
 
 BANNED_MODULE_PREFIXES = ("alembic.op", "sqlalchemy.orm", "pickle")
 # Where SQLAlchemy's ORM belongs. Everything else opens sessions with `db.session()`.
-ORM_MODULES = ("db/_session.py", "orm/", "testing/contracts/")
+ORM_MODULES = ("db/_session.py", "orm/", "testing/contracts/", "_starter_template/")
 BANNED_IMPORT_NAMES = frozenset(
     {
         "BaseHTTPMiddleware",

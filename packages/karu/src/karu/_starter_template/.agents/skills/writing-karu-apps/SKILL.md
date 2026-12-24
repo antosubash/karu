@@ -17,7 +17,7 @@ Key guides in `karu.docs`: `documentation.md`, `structure-and-config.md`, and `h
 ## Core Rules
 
 - **Zero global mutable state:** Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Never call `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
-- **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, morphs, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
+- **Explicit `Options` wiring:** Declare routes, middleware, drivers, migrations, seeders, commands, listeners, jobs, ticks, schedule, packages, and services on `karu.Options`. `App(options)` aggregates all boot errors into one `StartupError`.
 - **Lean handlers:** Keep handlers as thin `async def handler(request: Request) -> Response` functions that validate input, delegate business logic to domain modules/services, and return `karu.web` responses (`json_response`, `created`, `no_content`, `text`, `html`, `redirect`, `back`, `event_stream`; `abort(status)` raises an `HttpError` and goes through `Errors(render=...)`).
 - **Modular plugins:** Bundle reusable features as `Package` classes implementing `register(self, r: Registrar) -> None`.
 - **Strict Starlette boundary:** Never use `BaseHTTPMiddleware` or `StaticFiles`; use Karu's pure ASGI `Kernel`, `Router`, and explicit route handlers. Gate feature-flagged routes with `karu.feature.RequireFeature(*features, scope=..., status=404)`.
@@ -31,7 +31,7 @@ app/
   bootstrap.py             # create_options(env: Env | None = None) -> Options
   routes/                  # web.py, api.py, channels.py: one register() function each
   handlers/                # one module per resource (index, show, store, ...)
-  models/                  # @model.dataclass models and their policies
+  models/                  # SQLAlchemy models (karu.orm) and their policies
   services.py              # shared clients, built once: Services.build(env), services()
   middleware.py            # props shared with every Inertia page (scaffolded apps)
   commands/                # COMMANDS tuple, plus schedule.py

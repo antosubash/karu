@@ -7,13 +7,13 @@ import contextlib
 import time
 from collections.abc import AsyncGenerator, Callable, Sequence
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
 import pytest
 from argon2.exceptions import VerificationError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes, model, orm
+from karu import App, Options, Routes, orm
 from karu.auth import (
     Authenticate,
     LoggedIn,
@@ -85,20 +85,6 @@ class _Login:
         self.email_verified_at = datetime.now().astimezone()
 
 
-@model.dataclass(kw_only=True, table="customers")
-class Customer(_Login, model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: str
-    remember_token_hash: str | None = None
-    email_verified_at: datetime | None = None
-
-
-@model.dataclass(kw_only=True, table="admins")
-class Admin(Customer):
-    pass
-
-
 def _mapped_classes() -> dict[str, type[Any]]:
     class Base(orm.Model, DeclarativeBase):
         pass
@@ -122,19 +108,11 @@ def _mapped_classes() -> dict[str, type[Any]]:
 
 
 MAPPED = _mapped_classes()
-
-
-@pytest.fixture(params=["karu.model", "sqlalchemy"], autouse=True)
-def _user_classes(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run every test with both kinds of model."""
-    if request.param == "sqlalchemy":
-        for name, cls in MAPPED.items():
-            monkeypatch.setitem(globals(), name, cls)
+Customer: Any = MAPPED["Customer"]
+Admin: Any = MAPPED["Admin"]
 
 
 async def _create(cls: type[Any], values: dict[str, Any], *, db: DB) -> Any:
-    if cls not in MAPPED.values():
-        return await model.create(cls, values, db=db)
     async with db.session() as session:
         session.add(made := cls(**values))
     return made
@@ -1033,15 +1011,19 @@ async def test_account_without_a_password_is_a_failed_login() -> None:
 
 
 async def test_password_field_can_be_named_differently_from_its_column() -> None:
-    @model.dataclass(kw_only=True, table="customers")
-    class Account(model.Model):
-        id: Annotated[int | None, model.pk()] = None
-        email: str
-        password_hash: Annotated[str, model.hidden(name="password")]
-        remember_token_hash: str | None = None
+    class Base(orm.Model, DeclarativeBase):
+        pass
+
+    class Account(Base):
+        __tablename__ = "customers"
+
+        id: Mapped[int] = mapped_column(primary_key=True, default=None)
+        email: Mapped[str]
+        password_hash: Mapped[str] = mapped_column("password", info=orm.HIDDEN)
+        remember_token_hash: Mapped[str | None] = mapped_column(default=None)
 
         def auth_id(self) -> int:
-            return self.id or 0
+            return self.id
 
         def auth_password(self) -> str:
             return self.password_hash

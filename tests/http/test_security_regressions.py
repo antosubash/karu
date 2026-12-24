@@ -7,15 +7,16 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, cast
+from typing import Any, ClassVar, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx2
 import pytest
 from pydantic import AliasChoices, AliasPath, BaseModel, Field
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import Options, Routes, model
+from karu import Options, Routes, orm
 from karu._boot_runtime import shutdown_runtime
 from karu._internal.clock import FrozenClock
 from karu._internal.errors import StartupError
@@ -68,13 +69,24 @@ def _make_pg_schema_url(pg_url: str, schema_name: str) -> str:
     return f"{pg_url}?options=-csearch_path%3D{schema_name}"
 
 
-@model.dataclass(kw_only=True, slots=True, table="users")
-class _RegUser(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str
-    email: str
-    password: str
-    remember_token_hash: str | None = None
+async def _create[M](db: Any, kind: type[M], values: dict[str, Any]) -> M:
+    async with db.session() as s:
+        s.add(row := kind(**values))
+    return row
+
+
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _RegUser(_Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    email: Mapped[str]
+    password: Mapped[str]
+    remember_token_hash: Mapped[str | None] = mapped_column(default=None)
 
     def auth_id(self) -> int | str:
         assert self.id is not None
@@ -183,9 +195,7 @@ async def test_password_reset_hashing_failure_and_pg_concurrency() -> None:
         await create_password_reset_tokens_table(schema)
         users = ModelUsers(_RegUser, remember_token_col="remember_token_hash", db=db)
         initial_pw = await hasher.make("initial-pass-1")
-        await model.create(
-            _RegUser, {"name": "A", "email": "a@example.com", "password": initial_pw}, db=db
-        )
+        await _create(db, _RegUser, {"name": "A", "email": "a@example.com", "password": initial_pw})
 
         issued: list[str] = []
 
@@ -373,9 +383,7 @@ async def test_session_guard_rejects_unencrypted_remember_cookie() -> None:
 
         opts = Options(env=read_testing_env(_fast_env()), db=db, routes=Routes(api=api))
         async with TestClient(opts) as client:
-            u = await model.create(
-                _RegUser, {"name": "A", "email": "a@e.test", "password": "x"}, db=db
-            )
+            u = await _create(db, _RegUser, {"name": "A", "email": "a@e.test", "password": "x"})
             await users.update_remember_token(u, "raw-remember-tok")
             res = await client.get(
                 "/api/who",
@@ -423,9 +431,7 @@ async def test_current_password_calls_request_user_method() -> None:
         opts = Options(env=read_testing_env(_fast_env()), db=db, routes=Routes(api=api))
         async with TestClient(opts) as client:
             pw_hash = await client.app.hasher.make("correct-horse")
-            u = await model.create(
-                _RegUser, {"name": "A", "email": "a@e.test", "password": pw_hash}, db=db
-            )
+            u = await _create(db, _RegUser, {"name": "A", "email": "a@e.test", "password": pw_hash})
             client.acting_as(u)
 
             bad = await client.post(

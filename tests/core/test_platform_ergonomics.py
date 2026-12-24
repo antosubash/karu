@@ -8,14 +8,14 @@ import warnings
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
 from rich.console import Console as RichConsole
 from starlette.datastructures import MutableHeaders
 
-from karu import App, Options, Routes, model, process
+from karu import App, Options, Routes, process
 from karu._internal.clock import FrozenClock
 from karu._internal.json import SecretStr
 from karu.auth.social import OAuthConfig, SocialUser
@@ -97,33 +97,6 @@ async def test_factory_for_table_custom_and_no_pk() -> None:
         row = await log_factory.create(db=db)
         assert row == {"event": "boot"}
         assert await db.table("audit_log").count() == 1
-    finally:
-        await db.close()
-
-
-async def test_model_explicit_encrypter_outside_scope() -> None:
-    from karu.config import DatabaseConfig
-
-    @model.dataclass(table="secret_notes")
-    class SecretNote(model.Model):
-        body: Annotated[str, model.encrypted()]
-        id: Annotated[int | None, model.pk()] = None
-
-    enc = Encrypter(generate_key())
-    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
-    try:
-        await Schema(db).create("secret_notes", lambda t: (t.id(), t.text("body")))
-        cipher = enc.encrypt_string("top-secret", domain="crypt")
-        await db.table("secret_notes").insert({"body": cipher})
-
-        items = await model.query(SecretNote, db=db, encrypter=enc).get()
-        assert [item.body for item in items] == ["top-secret"]
-
-        found = await model.find(SecretNote, 1, db=db, encrypter=enc)
-        assert found is not None and found.body == "top-secret"
-
-        found_req = await model.find_or_fail(SecretNote, 1, db=db, encrypter=enc)
-        assert found_req.body == "top-secret"
     finally:
         await db.close()
 

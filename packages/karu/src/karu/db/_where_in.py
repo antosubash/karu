@@ -12,11 +12,7 @@ __all__ = ["compile_in", "in_values"]
 
 
 def in_values(vals: Any) -> Any:
-    """Return a tuple of values, or a one-column Query when given a Query / ModelQuery."""
-    effective = getattr(vals, "_effective_query", None)
-    if callable(effective):  # ModelQuery: select its primary key unless columns were chosen
-        query = effective()
-        return query if query.columns else query.select(vals.spec.pk_column)
+    """Return a tuple of values, or a one-column Query when given a Query."""
     if callable(getattr(vals, "to_select", None)):
         if len(vals.columns) != 1 or vals.columns[0] == "*":
             raise ValueError("where_in() subqueries must select exactly one column.")

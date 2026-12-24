@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,7 +45,6 @@ class Registrar:
         self.service_items: list[Any] = []
         self.migration_items: list[Any] = []
         self.seeder_items: list[Any] = []
-        self.morph_items: dict[str, type[Any]] = {}
         self.listener_items: list[Any] = []
         self.job_items: list[Any] = []
         self.tick_items: list[Any] = []
@@ -136,16 +135,6 @@ class Registrar:
 
     def seeders(self, *items: Any) -> None:
         self.seeder_items.extend(items)
-
-    def morphs(self, mapping: Mapping[str, type[Any]]) -> None:
-        for alias, cls in mapping.items():
-            existing = self.morph_items.get(alias)
-            if existing is not None and existing is not cls:
-                self.problems.append(
-                    ValueError(f"Conflicting morph alias {alias!r}: {existing!r} vs {cls!r}.")
-                )
-            else:
-                self.morph_items[alias] = cls
 
     def listen(
         self,

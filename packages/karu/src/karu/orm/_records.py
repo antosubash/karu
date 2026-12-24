@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
-from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import object_session, selectin_polymorphic, undefer
 from sqlalchemy.orm.attributes import set_committed_value
 
-from karu.pagination.cursor import Cursor
+from karu.orm.types import stored
+from karu.pagination.cursor import Cursor, InvalidCursorError
 
 __all__ = [
     "database_of",
@@ -32,14 +32,18 @@ def database_of(record: object) -> Any:
 
 def key_of(record: Any) -> str:
     """Return a record's primary key as text that a queue can hold."""
-    key = type(record).__mapper__.primary_key_from_instance(record)
-    # SQLAlchemy's Enum takes a member's name too.
-    return Cursor(values=tuple(v.name if isinstance(v, Enum) else v for v in key)).encode()
+    mapper = type(record).__mapper__
+    key = zip(mapper.primary_key, mapper.primary_key_from_instance(record), strict=True)
+    return Cursor(values=tuple(stored(column, value) for column, value in key)).encode()
 
 
-async def find_by_key(db: Any, model_cls: type[Any], key: str) -> Any:
+async def find_by_key(db: Any, model_cls: type[Any], key: Any) -> Any:
     """Return the current record for a ``key_of()``, or ``None``. Deleted ones are left out."""
-    columns, values = _compared(model_cls, Cursor.decode(key).values)
+    try:
+        parts = Cursor.decode(key).values
+    except InvalidCursorError:  # as a job that 0.1.0 queued holds it
+        parts = (key["uuid"] if isinstance(key, dict) else key,)
+    columns, values = _compared(model_cls, parts)
     same = [column == value for column, value in zip(columns, values, strict=True)]
     async with db.session(read_only=True) as session:
         return (await session.scalars(_whole(model_cls).where(*same))).unique().first()

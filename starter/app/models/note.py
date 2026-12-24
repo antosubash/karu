@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Annotated
+from sqlalchemy.orm import Mapped, mapped_column
 
-from karu import model
+from app.models.base import Base
+from karu import orm
 
 
-@model.dataclass(kw_only=True, slots=True, table="notes")
-class Note(model.Model):
+class Note(orm.Timestamps, Base):
     """Persisted note record."""
 
-    id: Annotated[int | None, model.pk()] = None
-    title: str
-    body: str | None = None
-    created_at: Annotated[datetime | None, model.created_at_col()] = None
-    updated_at: Annotated[datetime | None, model.updated_at_col()] = None
+    __tablename__ = "notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    title: Mapped[str]
+    body: Mapped[str | None] = mapped_column(default=None)

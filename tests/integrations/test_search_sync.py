@@ -8,14 +8,15 @@ import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, ScopeError, SecretStr, StartupError, model
+from karu import App, Options, ScopeError, SecretStr, StartupError, orm
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
-from karu.db import open_db
+from karu.db import DB, current, open_db
 from karu.migrate import Migration
 from karu.queue import MemoryDriver, Worker
 from karu.schema import Schema
@@ -26,13 +27,19 @@ from karu.search import (
     without_syncing_to_search,
 )
 from karu.search.types import extract_document
+from karu.strings.ids import uuid7
 from karu.testing import CommandTester, fake_search
 
 
-@model.dataclass(table="notes")
-class _Note(model.Model):
-    title: str
-    id: Annotated[str | None, model.uuid7_pk()] = None
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _Note(_Base):
+    __tablename__ = "notes"
+
+    title: Mapped[str]
+    id: Mapped[str] = mapped_column(primary_key=True, default_factory=lambda: str(uuid7()))
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -59,9 +66,12 @@ class _PinnedNote(_Note):
         return {"title": "From the subclass"}
 
 
-@model.dataclass(table="drafts")
 class _Draft(_Note):
-    pass
+    __tablename__ = "drafts"
+    __mapper_args__ = {"concrete": True}  # noqa: RUF012
+
+    title: Mapped[str] = mapped_column()
+    id: Mapped[str] = mapped_column(primary_key=True, default_factory=lambda: str(uuid7()))
 
 
 async def _create_notes(schema: Schema) -> None:
@@ -97,8 +107,24 @@ async def app(tmp_path: Path) -> AsyncIterator[App]:
         await app.close()
 
 
+async def _insert[M](cls: type[M], title: str, db: DB | None = None) -> M:
+    async with (db or current()).session() as s:
+        s.add(row := cast(Any, cls)(title=title))
+    return row
+
+
+async def _delete(row: _Note, db: DB | None = None) -> None:
+    async with (db or current()).session() as s:
+        await s.delete(row)
+
+
+async def _save(row: _Note) -> None:
+    async with current().session() as s:
+        s.add(row)
+
+
 async def _create(title: str) -> _Note:
-    return await model.create(_Note, {"title": title})
+    return await _insert(_Note, title)
 
 
 async def _titles(app: App) -> set[str]:
@@ -110,7 +136,7 @@ async def test_documents_are_stored_under_the_key_they_are_removed_by(app: App) 
     note = await _create("Kept under search_key()")
     [hit] = (await app.search.search(_Note)).hits
     assert hit.id == hit.document["id"] == f"note-{note.id}"
-    await model.delete(note)
+    await _delete(note)
     assert await _titles(app) == set()
 
 
@@ -211,8 +237,8 @@ async def test_queued_syncs_that_run_late_index_the_current_row(tmp_path: Path) 
 
             stale = [_stale_job(note) for note in (kept, removed)]
             kept.title = "New title"
-            await model.save(kept)
-            await model.delete(removed)
+            await _save(kept)
+            await _delete(removed)
             await _work()
             for job in stale:
                 await job.handle()
@@ -223,8 +249,9 @@ async def test_queued_syncs_that_run_late_index_the_current_row(tmp_path: Path) 
 
 def _stale_job(note: _Note) -> Any:
     from karu.search import SearchSyncJob
+    from karu.search._models import record_key
 
-    return SearchSyncJob("notes", note.search_key(), note.id)
+    return SearchSyncJob("notes", note.search_key(), record_key(note))
 
 
 async def test_queued_sync_indexes_records_of_another_database(tmp_path: Path) -> None:
@@ -234,9 +261,9 @@ async def test_queued_sync_indexes_records_of_another_database(tmp_path: Path) -
         async with app.scope():
             await app.migrator().run()
             await _create_notes(Schema(other))
-            note = await model.create(_Note, {"title": "Elsewhere"}, db=other)
+            note = await _insert(_Note, "Elsewhere", other)
             assert await _titles(app) == {"Elsewhere"}
-            await model.delete(note, db=other)
+            await _delete(note, db=other)
             assert await _titles(app) == set()
     finally:
         await other.close()
@@ -265,11 +292,11 @@ async def test_records_of_a_subclass(tmp_path: Path, queue: str) -> None:
             await Schema(app.db).create(
                 "drafts", lambda t: (t.string("id").primary(), t.string("title"))
             )
-            await model.create(_Draft, {"title": "In a table of its own"})
+            await _insert(_Draft, "In a table of its own")
             for db in (app.db, other):
-                pinned = await model.create(_PinnedNote, {"title": "Pinned"}, db=db)
+                pinned = await _insert(_PinnedNote, "Pinned", db)
                 assert await _titles(app) == {"Pinned"}
-                await model.delete(pinned, db=db)
+                await _delete(pinned, db=db)
                 assert await _titles(app) == set()
     finally:
         await other.close()
@@ -283,7 +310,7 @@ async def test_a_subclass_is_indexed_alike_by_every_path(
         return {"title": self.title, "type": type(self).__name__}
 
     monkeypatch.setattr(_Note, "to_searchable_array", _whole_record)
-    await model.create(_PinnedNote, {"title": "Pinned"})
+    await _insert(_PinnedNote, "Pinned")
     synced = (await app.search.search(_Note)).hits
     assert synced[0].document["type"] == "_Note"
     assert (await CommandTester(app).run("search:import")).exit_code == 0
@@ -297,13 +324,30 @@ async def test_entering_the_fake_twice_restores_the_real_manager(app: App) -> No
     assert app.search is real
 
 
-def test_documents_leave_out_what_a_subclass_hides(monkeypatch: pytest.MonkeyPatch) -> None:
-    @model.dataclass(table="notes")
-    class Private(_Note):
-        token: Annotated[str, model.hidden()] = "secret"
+def test_documents_leave_out_what_a_subclass_hides() -> None:
+    class Base(orm.Model, DeclarativeBase):
+        pass
 
-    monkeypatch.setattr(_Note, "to_searchable_array", asdict)
-    document = extract_document(Private(title="Shown", id="1"), model_cls=_Note)
+    class Note(Base):
+        __tablename__ = "notes"
+
+        id: Mapped[str] = mapped_column(primary_key=True)
+        title: Mapped[str]
+
+        @classmethod
+        def searchable_as(cls) -> str:
+            return "notes"
+
+        def search_key(self) -> str:
+            return self.id
+
+        def to_searchable_array(self) -> dict[str, Any]:
+            return asdict(cast(Any, self))
+
+    class Private(Note):
+        token: Mapped[str] = mapped_column(info=orm.HIDDEN, default="secret")
+
+    document = extract_document(Private(title="Shown", id="1"), model_cls=Note)
     assert document["title"] == "Shown"
     assert "token" not in document
 
@@ -355,7 +399,7 @@ async def test_a_record_deleted_while_its_job_runs_is_not_left_behind(
     upsert = app.search.engine.upsert
 
     async def _delete_before_writing(index: str, documents: Sequence[Mapping[str, Any]]) -> None:
-        await model.delete(note)
+        await _delete(note)
         await upsert(index, documents)
 
     monkeypatch.setattr(app.search.engine, "upsert", _delete_before_writing)
@@ -369,8 +413,9 @@ def test_record_keys_survive_the_queue() -> None:
     key = uuid.uuid4()
     # The database returns a UUID for a uuid column, whatever the field's annotation says.
     from_database = _Note(id=cast(Any, key), title="")
-    assert json.loads(json.dumps(record_key(from_database))) == {"uuid": str(key)}
-    assert record_key(_Note(id=str(key), title="")) == str(key)
+    stored = record_key(from_database)
+    assert json.loads(json.dumps(stored)) == stored
+    assert stored != record_key(_Note(id=str(key), title=""))
 
 
 async def test_import_reads_a_table_in_batches(app: App, monkeypatch: pytest.MonkeyPatch) -> None:

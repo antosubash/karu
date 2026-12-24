@@ -18,6 +18,7 @@ from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import open_db
 from karu.migrate import Migration
+from karu.orm._records import find_by_key
 from karu.queue import MemoryDriver, Worker
 from karu.schema import Schema
 from karu.search import MemorySearchEngine
@@ -304,3 +305,29 @@ async def test_models_of_another_database_are_indexed_at_once(app: App, tmp_path
         assert (await app.search.search(Note)).hits == ()
     finally:
         await other.close()
+
+
+async def test_keys_that_0_1_0_queued_are_still_found(tmp_path: Path) -> None:
+    class Base(orm.Model, DeclarativeBase):
+        pass
+
+    class Numbered(Base):
+        __tablename__ = "numbered"
+
+        id: Mapped[int] = mapped_column(primary_key=True)
+
+    class Keyed(orm.Uuid7Key, Base):
+        __tablename__ = "keyed"
+
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'old.db'}")))
+    try:
+        await Schema(db).create("numbered", lambda t: t.id())
+        await Schema(db).create("keyed", lambda t: t.uuid().primary())
+        async with db.session() as s:
+            s.add(Numbered(id=7))
+            s.add(keyed := Keyed())
+        assert (await find_by_key(db, Numbered, 7)).id == 7
+        for old in ({"uuid": str(keyed.id)}, str(keyed.id)):
+            assert (await find_by_key(db, Keyed, old)).id == keyed.id
+    finally:
+        await db.close()

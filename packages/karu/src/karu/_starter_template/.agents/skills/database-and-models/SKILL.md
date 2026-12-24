@@ -1,6 +1,6 @@
 ---
 name: database-and-models
-description: Use karu.db, karu.schema, forward-only karu.migrate, @model.dataclass models, relations, pagination, factories, seeders, and RefreshDatabase.
+description: Use karu.db, karu.schema, forward-only karu.migrate, SQLAlchemy models with karu.orm, relations, pagination, factories, seeders, and RefreshDatabase.
 ---
 
 # Database and Models (`v0.2.0`)
@@ -13,7 +13,7 @@ uv run python -c "from karu.docs import docs_dir; print(docs_dir())"
 
 Read `database-and-migrations.md` and `models-and-factories.md` inside `docs_dir()`. Requires `karu[sqlite]` or `karu[postgres]`.
 
-## `karu.db` (SQLAlchemy Core, Never ORM)
+## `karu.db` (query builder and raw SQL)
 
 - Open explicitly via `open_db(DatabaseConfig(...))` or let `app.db` create it from `DB_URL` / `DB_READ_URLS` / `DB_STICKY` (`True` by default).
 - Query builder (`db.table("posts")`) is **immutable** — every chained method returns a new query (`select`, `where`, `or_where`, `where_eq_if`, `where_contains_if`, `where_full_text`, `where_in` (values or a one-column subquery), `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_json`, `where_date`, `order_by`, `order_by_vector_distance`, `latest`, `oldest`, `group_by`, `having`, `limit`, `offset`, `lock_for_update`, `use_writer`, `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor` — an async context manager: `async with q.cursor() as rows: async for row in rows`).
@@ -46,50 +46,38 @@ migration = Migration(name="m20260101_create_posts", up=up)
 
 On SQLite, alterations use local Alembic `Operations` and `batch_alter_table` rebuilds (never global `alembic.op`). Run `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>`, and `schema:dump`.
 
-## `@model.dataclass` ORM (`karu.model`)
+## Models (`karu.orm`)
 
-Models are plain dataclasses decorated with `@model.dataclass(table="...")` (optionally subclassing `model.Model` for loaded-relation and connection helpers):
-
-- Column helpers: `pk`, `ulid_pk`, `uuid7_pk`, `Column`, `hidden`, `encrypted`, `json_col`, `pivot`, `created_at_col`, `updated_at_col`, `soft_delete_col`.
-- CRUD helpers: `query(Model)`, `find`, `find_or_fail`, `fresh`, `refresh`, `create`, `save`, `update`, `upsert`, `insert_many`, `first_or_create`, `update_or_create`, `update_or_insert`, `replicate`, `delete`, `restore`.
-- Bulk writes on `ModelQuery` (no model events): `update({...})`, `delete()` (soft when configured), `force_delete()`, `restore()`, `increment/decrement(field, amount)` (`Decimal` ok).
-- `model.key(instance) -> int` gives a saved model's PK without `int | None` (`model.key(doc, str)` for string keys).
-- `model.encrypted()` columns hold strings; annotate `SecretStr` / `Encrypted[str]` to read back a redacted wrapper (other value types raise `TypeError`).
-- Soft deletes exclude trashed rows automatically unless `.with_trashed()` or `.only_trashed()` is chained on `ModelQuery`.
-- Lifecycle events: `Creating`, `Created`, `Updating`, `Updated`, `Saving`, `Saved`, `Deleting`, `Deleted`, `Restoring`, `Restored` (suppress with `muted()`).
-
-### All 10 Relationships & Eager Loading
-
-1. `BelongsTo`
-2. `HasOne`
-3. `HasMany`
-4. `BelongsToMany`
-5. `HasOneOfMany`
-6. `HasOneThrough`
-7. `HasManyThrough`
-8. `MorphTo`
-9. `MorphMany`
-10. `MorphToMany`
-
-Register polymorphic aliases via `Options(morphs={"post": Post, "video": Video})` or `registrar.morphs(...)`. Declare relations as `Annotated[...]` dataclass fields (never `ClassVar[Rel]`), with `from __future__ import annotations` for forward/self references (or `target="Page"` / `target=lambda: Page`):
+Models are SQLAlchemy 2.1 models. The base class is in `app/models/base.py` (`class Base(orm.Model, DeclarativeBase)`).
 
 ```python
-parent: Annotated[Page | None, model.BelongsTo(foreign_key="parent_id")] = field(
-    default=None, init=False, repr=False
-)
-children: Annotated[list[Page], model.HasMany(foreign_key="parent_id")] = field(
-    default_factory=list, init=False, repr=False
-)
-tags: Annotated[list[Tag], model.BelongsToMany(table="page_tag")] = field(
-    default_factory=list, init=False, repr=False
-)
+import sqlalchemy as sa
+from app.models.base import Base
+from karu import orm
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+
+class Post(orm.Timestamps, orm.SoftDeletes, Base):
+    __tablename__ = "posts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    title: Mapped[str]
+    author_id: Mapped[int] = mapped_column(sa.ForeignKey("users.id"))
+    comments: Mapped[list["Comment"]] = relationship(init=False)
 ```
 
-Load relations explicitly with `load`, `load_where`, `load_many`, `load_many_where`, `load_missing`, `related`, and `resolve_relation`. Manage M2M links with `attach`, `attach_missing`, `detach`, `sync`, `toggle`, `create_related`, and `update_join_row`.
+- Sessions: `async with db.session() as session:` commits at the end of the block and rolls back on an error. `db.session(read_only=True)` refuses writes. A session shares the transaction of an open `db.transaction()`.
+- Models take keywords only. Put `init=False` on keys the database makes and on relations.
+- Relations are never loaded by themselves: add `options=[selectinload(Post.comments)]` to the query. Reading an unloaded one raises.
+- Hidden from output: `mapped_column(info=orm.HIDDEN)`. Encrypted: `orm.EncryptedText`. JSON: `orm.PydanticJSON(Type)`. Dates: `orm.UtcDateTime`.
+- Soft-deleted rows are left out; add `.execution_options(with_trashed=True)` to see them. `session.delete()` soft deletes, and `await orm.force_delete(session, post)` removes the row.
+- Events: listen for `Creating`, `Created`, `Updating`, ... in `karu.orm`, or define `before_create`, `after_save`, ... on the model. `orm.muted()` turns them off.
+- Lists: `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate`, `orm.cursor_paginate`. Route binding: `await orm.from_route(session, Post, request)`.
+- There is no relation to several kinds of model at once. Use one foreign key or link table per kind.
 
 ## Pagination, Factories, Seeders & `RefreshDatabase`
 
-- **`karu.pagination`:** `Paginator` (`.paginate()`), `SimplePaginator` (`.simple_paginate()`), `CursorPaginator` / `Cursor` (`.cursor_paginate()`), and `ScrollMetadata`. They serialize as their `to_dict()` (`items`, `total`, `per_page`, `current_page`, `last_page`, `from`, `to`, ... — see `models-and-factories.md`).
+- **`karu.pagination`:** `Paginator`, `SimplePaginator`, `CursorPaginator` / `Cursor` (from `orm.paginate` and friends, or the same methods on `db.table(...)`), and `ScrollMetadata`. They serialize as their `to_dict()` (`items`, `total`, `per_page`, `current_page`, `last_page`, `from`, `to`, ... — see `models-and-factories.md`).
 - **`karu.factory`:** `Factory.for_model(User, lambda f: {"name": f.name(), "email": f.email()}).unique("email")` (optional `karu[testing]` extra for Faker).
 - **`karu.seed`:** `Seeder`, `FunctionSeeder`, `UserSeeder = seeder("users", seed_users)` where `async def seed_users(db): ...` receives `db` positionally, registered on `Options(seeders=[...])` and executed via `db:seed [--force] [--seeder=<name>] [--mute-events]`.
 - **`RefreshDatabase`:** Use `async with client.refresh_database(seed=False, statement_savepoints=True):` in tests to migrate once, optionally seed once via `seed_once()`, strip replicas, and roll back via savepoints on teardown.

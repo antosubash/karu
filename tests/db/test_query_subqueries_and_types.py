@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import time
-from typing import Annotated
 
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import jsonlib as kjson
-from karu import model
+from karu import orm
 from karu._internal.json import SecretStr
 from karu.config import DatabaseConfig
 from karu.db import DB, open_db
@@ -18,17 +18,16 @@ from karu.schema import Blueprint, Schema
 from karu.testing.services import require_postgres
 
 
-@model.dataclass(kw_only=True, table="r5_slots")
-class _Slot(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    owner_id: int
-    starts: time
+class _Base(orm.Model, DeclarativeBase):
+    pass
 
 
-@model.dataclass(kw_only=True, table="r5_owners")
-class _Owner(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str
+class _Slot(_Base):
+    __tablename__ = "r5_slots"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    owner_id: Mapped[int]
+    starts: Mapped[time]
 
 
 @pytest.fixture(params=["sqlite", "postgres"])
@@ -56,16 +55,18 @@ async def db(request: pytest.FixtureRequest) -> AsyncIterator[DB]:
 
 async def test_time_column_round_trips_through_builder_and_models(db: DB) -> None:
     await db.table("r5_slots").insert({"owner_id": 1, "starts": time(9, 30)})
-    created = await model.create(_Slot, {"owner_id": 2, "starts": time(14, 5)}, db=db)
+    async with db.session() as session:
+        session.add(created := _Slot(owner_id=2, starts=time(14, 5)))
     rows = await db.table("r5_slots").order_by("id").get()
     assert [r["starts"] for r in rows] == [time(9, 30), time(14, 5)]
-    fresh = await model.find_or_fail(_Slot, model.key(created), db=db)
+    async with db.session(read_only=True) as session:
+        fresh = await session.get_one(_Slot, created.id)
     assert fresh.starts == time(14, 5)
     early = await db.table("r5_slots").where("starts", "<", time(12, 0)).pluck("owner_id")
     assert early == [1]
 
 
-async def test_where_in_accepts_query_and_model_query_subqueries(db: DB) -> None:
+async def test_where_in_accepts_query_subqueries(db: DB) -> None:
     for name in ("ann", "bob", "cy"):
         await db.table("r5_owners").insert({"name": name})
     for owner_id in (1, 3, 3):
@@ -74,9 +75,6 @@ async def test_where_in_accepts_query_and_model_query_subqueries(db: DB) -> None
     names = await db.table("r5_owners").where_in("id", sub).order_by("id").pluck("name")
     assert names == ["ann", "cy"]
     assert await db.table("r5_owners").where_not_in("id", sub).pluck("name") == ["bob"]
-    owners = model.query(_Owner, db=db).where("name", "!=", "cy")
-    slot_ids = await model.query(_Slot, db=db).where_in("owner_id", owners).pluck("id")
-    assert slot_ids == [1]
     with pytest.raises(ValueError, match="exactly one column"):
         db.table("r5_owners").where_in("id", db.table("r5_slots"))
 

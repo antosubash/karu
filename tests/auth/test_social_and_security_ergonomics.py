@@ -8,9 +8,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 import karu
-from karu import Options, Routes, config, crypt, model, web
+from karu import Options, Routes, config, crypt, orm, web
 from karu._internal import errors as internal_errors
 from karu._internal.json import SecretStr as InternalSecretStr
 from karu._internal.scope import current_unit as internal_current_unit
@@ -219,9 +220,14 @@ def test_via_guard_validates_resolvers_at_init() -> None:
 # ---------------------------------------------------------------------------
 
 
-@model.dataclass(table="missing_remember_users")
-class _MissingSetRemember:
-    id: int = 1
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _MissingSetRemember(_Base):
+    __tablename__ = "missing_remember_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
 
     def auth_id(self) -> int:
         return self.id

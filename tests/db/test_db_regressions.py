@@ -9,6 +9,7 @@ from decimal import Decimal
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, ClassVar, cast
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
@@ -19,6 +20,7 @@ from karu._internal.json import SecretStr, encode_json_str
 from karu._internal.scope import current_tx
 from karu.config.models import DatabaseConfig
 from karu.db import (
+    DB,
     ConnectionLostError,
     DBError,
     DialectCapabilityError,
@@ -615,3 +617,15 @@ async def test_optional_filters_skip_a_field_left_out_of_the_form(tmp_path: Path
             assert len(await skipped.get()) == 1
     finally:
         await db.close()
+
+
+async def test_strip_replicas_disposes_owned_replicas() -> None:
+    primary, first, second = AsyncMock(), AsyncMock(), AsyncMock()
+    memory = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    db = DB(primary, memory.dialect, read_engines=(first, second))
+    db.strip_replicas()
+    assert db.read_engines == ()
+    await db.close()
+    await memory.close()
+    for engine in (primary, first, second):
+        engine.dispose.assert_awaited_once()

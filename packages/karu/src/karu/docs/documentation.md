@@ -9,7 +9,7 @@
 1. [Structure and Configuration](structure-and-config.md) — `App`, `Options`, `Routes` (`/up`, `/ready`), `Package`/`Registrar`/`builder`, `config`, `log`, `metrics`, `tracing`, `crypt`, `date`, `str`, `number`, `numeric`, `once`, `background`, `on_finish`.
 2. [HTTP and Routing](http-and-routing.md) — `web`, `routing.Router`, `openapi`, groups, named routes, `urls` & signed URLs, `cookie`, `middleware`, and realtime (`reverb`, `reverb:start`, `broadcast`).
 3. [Database and Migrations](database-and-migrations.md) — `db` (`open_db`, query builder, transactions, sticky replicas, raw SQL), `schema` (`Schema`, `Blueprint`), and forward-only `migrate`.
-4. [Models and Factories](models-and-factories.md) — `model` (`@model.dataclass`, `Model`, `ModelQuery`, soft deletes, 10 relationship types, eager loading, `morphs`), `pagination`, `factory`, `seed`, `RefreshDatabase`, and `orm` (models with SQLAlchemy).
+4. [Models and Factories](models-and-factories.md) — `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events, relations), `pagination`, `factory`, `seed`, `RefreshDatabase`.
 5. [Validation and Security](validation-and-security.md) — `validation` (Pydantic v2, `MISSING`, `rule`, Precognition, `Unique`/`Exists`, file/image rules), `session`, `cache`, `redis`, `rate`, `hash`, and `auth` (including `auth.social`).
 6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
 7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
@@ -103,7 +103,7 @@ karu docs:search workflow
 | Area | Included in Core | Deferred to Future Packages |
 | --- | --- | --- |
 | Core & HTTP | `App`, `Options`, `Package`/`Registrar`, pure ASGI `Kernel`, `Router`, `openapi`, `Routes` (`/up`, `/ready`), `middleware`, `urls`, `cookie`, `console`, `config`, `log`, `metrics`, `tracing`, `crypt`, utilities | — |
-| Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `@model.dataclass`, 10 relations, `pagination`, `factory`, `seed` | — |
+| Database & ORM | `db` (SQLite, PostgreSQL, sticky replicas), `schema`, forward-only `migrate` (with concurrency lock), `orm` (SQLAlchemy models with timestamps, soft deletes, hidden and encrypted columns, events), `pagination`, `factory`, `seed` | — |
 | Auth & Security | `validation` + Precognition, `session`, `cache` (`flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, reset, verify, `auth.social`) | — |
 | Frontend | `view` (Jinja2 sync), `vite`, `head` & JSON-LD, `inertia` v3 (+ SSR + `karu.inertia.live()`), ASGI WebSockets, `karu.reverb` hub (`reverb:start`, bounded outboxes, socket ids, channel protocol) + `karu.broadcast` (`local`/`redis`/`log`/`null`), `karu new` | — |
 | Async & Ops | `event`, `task`, `Tick`, `TickRunner`, `lottery`, `inspiring`, `queue` (`sync`, `memory`, `database`, `redis`, `discard`), `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule` | — |

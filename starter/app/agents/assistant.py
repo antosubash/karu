@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pydantic_ai import Agent
+from sqlalchemy import select
 
 from app.models import Note
-from karu import ai, model
+from karu import ai, db
 
 assistant = Agent(
     name="assistant",
@@ -20,5 +21,7 @@ assistant = Agent(
 @assistant.tool_plain
 async def list_notes() -> list[str]:
     """The titles and texts of the ten newest notes."""
-    notes = await model.query(Note).order_by("id", "desc").limit(10).get()
+    async with db.session(read_only=True) as session:
+        query = select(Note).order_by(Note.id.desc()).limit(10)
+        notes = (await session.scalars(query)).all()
     return [f"{note.title}: {note.body or ''}" for note in notes]

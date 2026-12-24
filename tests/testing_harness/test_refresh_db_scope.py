@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import model
+from karu import db, orm
 from karu._internal.scope import current_unit
 from karu.migrate import Migration
 from karu.options import Options
@@ -15,10 +16,25 @@ from karu.schema import Schema
 from karu.testing import TestClient
 
 
-@model.dataclass(table="r5_notes")
-class R5Note(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    title: str = ""
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class R5Note(_Base):
+    __tablename__ = "r5_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    title: Mapped[str] = mapped_column(default="")
+
+
+async def _add(title: str) -> None:
+    async with db.session() as s:
+        s.add(R5Note(title=title))
+
+
+async def _count() -> int:
+    async with db.session(read_only=True) as s:
+        return await s.scalar(sa.select(sa.func.count()).select_from(R5Note)) or 0
 
 
 def _migration() -> Migration:
@@ -34,12 +50,12 @@ async def test_refresh_database_binds_a_scope_for_model_calls() -> None:
         async with client.refresh_database():
             unit = current_unit()
             assert unit is not None and unit.app is client.app
-            await model.create(R5Note, {"title": "a"})
-            assert await model.query(R5Note).count() == 1
+            await _add("a")
+            assert await _count() == 1
             (await client.get("/up")).assert_ok()
         assert current_unit() is None
         async with client.refresh_database():
-            assert await model.query(R5Note).count() == 0  # rolled back
+            assert await _count() == 0  # rolled back
 
 
 async def test_refresh_database_scope_can_be_disabled() -> None:
@@ -66,17 +82,17 @@ async def test_refresh_database_fresh_wipes_leftover_data_once(tmp_path: Path) -
     async with TestClient(opts, env={"DB_URL": url}) as client:
         await client.app.migrator().run()
         async with client.scope():
-            await model.create(R5Note, {"title": "seed"})
+            await _add("seed")
 
     async with TestClient(opts, env={"DB_URL": url}) as client, client.refresh_database():
-        assert await model.query(R5Note).count() == 1  # default: data is kept
+        assert await _count() == 1  # default: data is kept
 
     async with TestClient(opts, env={"DB_URL": url}) as client:
         async with client.refresh_database(fresh=True):
-            assert await model.query(R5Note).count() == 0
-            await model.create(R5Note, {"title": "in-test"})
+            assert await _count() == 0
+            await _add("in-test")
         async with client.refresh_database(fresh=True):  # once per DB: no second wipe
-            assert await model.query(R5Note).count() == 0
+            assert await _count() == 0
 
 
 async def test_refresh_database_fresh_refuses_production() -> None:

@@ -28,7 +28,7 @@ from pydantic import (
     model_serializer,
 )
 
-from karu import App, Options, StartupError, model
+from karu import App, Options, StartupError
 from karu._internal.payload import from_payload, to_payload
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
@@ -373,21 +373,6 @@ async def test_pydantic_models_and_enum_keys_are_rebuilt_as_they_were() -> None:
     assert from_payload(Nested, to_payload(with_card)) == nested.model_copy(update={"note": ""})
 
 
-@model.dataclass(table="patients")
-class Patient:
-    id: int = 0
-    name: str = ""
-    note: Annotated[str | None, model.hidden()] = None
-
-
-@dataclass
-class Visit:
-    patient: Patient
-
-
-type MaybePatient = Patient | None
-
-
 @dataclass
 class HasTypeOnlyField:
     a: int
@@ -395,18 +380,16 @@ class HasTypeOnlyField:
 
 
 @job
-def takes_unusual(patient: MaybePatient, visits: list[Visit], odd: HasTypeOnlyField) -> None:
-    ran.append((patient, visits, odd))
+def takes_unusual(odd: HasTypeOnlyField) -> None:
+    ran.append(odd)
 
 
 async def test_types_that_cannot_be_rebuilt_whole_arrive_as_dicts() -> None:
     mgr = manager(MemoryDriver())
     mgr.register_job(takes_unusual)
-    patient = Patient(id=1, name="a", note="hidden")
-    await mgr.dispatch(takes_unusual(patient, [Visit(patient)], HasTypeOnlyField(1)))
+    await mgr.dispatch(takes_unusual(HasTypeOnlyField(1)))
     await Worker(mgr, once=True).run()
-    stored = {"id": 1, "name": "a"}
-    assert ran == [(stored, [{"patient": stored}], {"a": 1, "other": None})]
+    assert ran == [{"a": 1, "other": None}]
 
 
 async def test_a_sync_batch_records_an_error_outside_the_jobs_body() -> None:
@@ -420,18 +403,6 @@ async def test_a_sync_batch_records_an_error_outside_the_jobs_body() -> None:
     stored = await mgr.batches.find(batch.id)
     assert stored is not None
     assert (stored.pending_jobs, stored.failed_jobs) == (0, 2)
-
-
-def test_models_with_hidden_columns_are_refused_where_a_copy_would_replace_them() -> None:
-    class Admitted(BaseModel):
-        patient: Any
-
-    patient = Patient(id=1, name="a", note="hidden")
-    for state in (Admitted(patient=[patient]), patient):
-        for excluded in (True, False):
-            with pytest.raises(TypeError, match="Patient has hidden columns"):
-                to_payload(state, excluded=excluded)
-    assert to_payload(patient, computed=True) == {"id": 1, "name": "a"}
 
 
 def test_a_model_serializer_does_not_hide_a_secret() -> None:

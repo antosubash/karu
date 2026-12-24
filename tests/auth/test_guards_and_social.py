@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes, orm
 from karu._internal.clock import FrozenClock
 from karu._internal.errors import (
     ForbiddenError,
@@ -88,14 +89,19 @@ from karu.testing import TestClient
 from karu.web import Request, Response, json_response, no_content
 
 
-@model.dataclass(kw_only=True, slots=True, table="auth_users")
-class AuthUser(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str
-    email: str
-    password: Annotated[str, model.hidden()]
-    remember_token_hash: Annotated[str | None, model.hidden()] = None
-    email_verified_at: datetime | None = None
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class AuthUser(_Base):
+    __tablename__ = "auth_users"
+
+    id: Mapped[int | None] = mapped_column(primary_key=True, default=None)
+    name: Mapped[str]
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    remember_token_hash: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
+    email_verified_at: Mapped[datetime | None] = mapped_column(default=None)
 
     def auth_id(self) -> int | str:
         assert self.id is not None
@@ -118,6 +124,17 @@ class AuthUser(model.Model):
 
     def mark_email_as_verified(self) -> None:
         self.email_verified_at = datetime.now(UTC)
+
+
+async def _create[M](db: Any, kind: type[M], values: dict[str, Any]) -> M:
+    async with db.session() as s:
+        s.add(row := kind(**values))
+    return row
+
+
+async def _find(db: Any, key: int | None) -> AuthUser | None:
+    async with db.session(read_only=True) as s:
+        return await s.get(AuthUser, key)
 
 
 async def _create_auth_tables(db: Any) -> None:
@@ -202,10 +219,8 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
     try:
         async with TestClient(opts) as client:
             pw_hash = await client.app.hasher.make("secret-pass-123")
-            u = await model.create(
-                AuthUser,
-                {"name": "Ada", "email": "ada@example.com", "password": pw_hash},
-                db=db,
+            u = await _create(
+                db, AuthUser, {"name": "Ada", "email": "ada@example.com", "password": pw_hash}
             )
             assert isinstance(u, Authenticatable)
             assert isinstance(u, MustVerifyEmail)
@@ -221,7 +236,7 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
             assert any(isinstance(e, Attempting) for e in events)
             assert any(isinstance(e, LoggedIn) and e.remember for e in events)
 
-            reloaded = await model.find(AuthUser, u.id, db=db)
+            reloaded = await _find(db, u.id)
             assert reloaded is not None and reloaded.remember_token_hash is not None
             assert len(reloaded.remember_token_hash) == 64
 
@@ -238,7 +253,7 @@ async def test_session_rotation_remember_me_and_via_remember() -> None:
             # Logout clears remember hash in DB.
             out = await client.post("/api/logout")
             out.assert_status(204)
-            after = await model.find(AuthUser, u.id, db=db)
+            after = await _find(db, u.id)
             assert after is not None and after.remember_token_hash is None
             assert any(isinstance(e, LoggedOut) for e in events)
     finally:
@@ -249,8 +264,8 @@ async def test_remember_token_uses_sha256_not_raw() -> None:
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     await _create_auth_tables(db)
     users = ModelUsers(AuthUser, remember_token_col="remember_token_hash", db=db)
-    u = await model.create(
-        AuthUser, {"name": "Grace", "email": "grace@example.com", "password": "hash"}, db=db
+    u = await _create(
+        db, AuthUser, {"name": "Grace", "email": "grace@example.com", "password": "hash"}
     )
     raw = secrets.token_urlsafe(32)
     await users.update_remember_token(u, raw)
@@ -345,8 +360,8 @@ async def test_via_or_session_optional_and_redirect_intended() -> None:
     store = MemorySessionStore()
     users = ModelUsers(AuthUser, remember_token_col="remember_token_hash", db=db)
     guard = SessionGuard(users)
-    token_user = await model.create(
-        AuthUser, {"name": "Tok", "email": "tok@example.com", "password": "x"}, db=db
+    token_user = await _create(
+        db, AuthUser, {"name": "Tok", "email": "tok@example.com", "password": "x"}
     )
 
     def api_key(request: Request) -> Any:
@@ -415,8 +430,8 @@ async def test_password_reset_and_sha256_email_verification() -> None:
     users = ModelUsers(AuthUser, remember_token_col="remember_token_hash", db=db)
     hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
     pw_hash = await hasher.make("old-password")
-    u = await model.create(
-        AuthUser, {"name": "Eve", "email": "eve@example.com", "password": pw_hash}, db=db
+    u = await _create(
+        db, AuthUser, {"name": "Eve", "email": "eve@example.com", "password": pw_hash}
     )
     sent: list[tuple[Any, str, str]] = []
     auth_events: list[Any] = []

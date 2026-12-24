@@ -30,8 +30,7 @@ def _resolve_pk_name(obj: Any, pk_name: str | None = None, *, explicit: bool = F
         mapper = type(obj).__mapper__
         keys = [mapper.get_property_by_column(column).key for column in mapper.primary_key]
         return keys[0] if len(keys) == 1 else default_pk
-    spec = getattr(type(obj), "__karu_model_spec__", None)
-    return getattr(spec, "primary_key", default_pk) if spec is not None else default_pk
+    return default_pk
 
 
 def _extract_pk(obj: Any, pk_name: str | None = None, *, explicit: bool = False) -> Any:

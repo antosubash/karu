@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
 import pytest
 from pydantic import MISSING
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, model
+from karu import App, Options, db, orm
 from karu import search as karu_search
 from karu.config.env import read_testing_env
 from karu.migrate import Migration
@@ -135,12 +135,33 @@ async def test_workflow_runs_cleanly_with_tracing_disabled() -> None:
 # --- Search auto-sync, where_eq_if(), query(), Decimal ---
 
 
-@model.dataclass(table="search_products")
-class _Product(model.Model):
-    name: str
-    category: str
-    price: int
-    id: Annotated[int | None, model.pk()] = None
+async def _create[M](kind: type[M], values: dict[str, Any]) -> M:
+    async with db.session() as s:
+        s.add(row := kind(**values))
+    return row
+
+
+async def _save(row: Any) -> None:
+    async with db.session() as s:
+        s.add(row)
+
+
+async def _delete(row: Any) -> None:
+    async with db.session() as s:
+        await s.delete(row)
+
+
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _Product(_Base):
+    __tablename__ = "search_products"
+
+    name: Mapped[str]
+    category: Mapped[str]
+    price: Mapped[int]
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -181,7 +202,7 @@ async def test_search_model_auto_sync_direct_and_without_syncing(tmp_path: Path)
             await app.migrator().run()
 
             # Created -> auto-indexed
-            p = await model.create(
+            p = await _create(
                 _Product, {"name": "Espresso Machine", "category": "coffee", "price": 299}
             )
             res = (
@@ -201,13 +222,13 @@ async def test_search_model_auto_sync_direct_and_without_syncing(tmp_path: Path)
 
             # Updated -> auto-reindexed
             p.name = "Pro Espresso Grinder"
-            await model.save(p)
+            await _save(p)
             res_upd = await karu_search.query(_Product, "grinder").get()
             assert res_upd.total == 1
 
             # without_syncing_to_search() suppresses auto-indexing
             with without_syncing_to_search():
-                hidden = await model.create(
+                hidden = await _create(
                     _Product, {"name": "Hidden Kettle", "category": "tea", "price": 50}
                 )
             res_hidden = await karu_search.query(_Product, "kettle").get()
@@ -215,7 +236,7 @@ async def test_search_model_auto_sync_direct_and_without_syncing(tmp_path: Path)
             assert hidden.id is not None
 
             # Deleted -> auto-removed
-            await model.delete(p)
+            await _delete(p)
             res_del = await karu_search.query(_Product, "grinder").get()
             assert res_del.total == 0
     finally:
@@ -243,9 +264,7 @@ async def test_search_model_auto_sync_queued(tmp_path: Path) -> None:
     try:
         async with app.scope():
             await app.migrator().run()
-            p = await model.create(
-                _Product, {"name": "Queued Mug", "category": "cups", "price": 15}
-            )
+            p = await _create(_Product, {"name": "Queued Mug", "category": "cups", "price": 15})
             # Not indexed synchronously yet; queued onto 'search-idx'
             assert (await karu_search.query(_Product, "mug").get()).total == 0
             assert await mem_queue.size("search-idx") == 1
@@ -259,7 +278,7 @@ async def test_search_model_auto_sync_queued(tmp_path: Path) -> None:
             await worker.run()
             assert (await karu_search.query(_Product, "mug").get()).total == 1
 
-            await model.delete(p)
+            await _delete(p)
             assert await mem_queue.size("search-idx") == 1
             await worker.run()
             assert (await karu_search.query(_Product, "mug").get()).total == 0
@@ -307,11 +326,11 @@ async def test_search_module_query_helper_with_engine() -> None:
         await app.close()
 
 
-@model.dataclass(table="soft_products")
-class _SoftProduct(model.Model):
-    name: str
-    id: Annotated[int | None, model.pk()] = None
-    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
+class _SoftProduct(orm.SoftDeletes, _Base):
+    __tablename__ = "soft_products"
+
+    name: Mapped[str]
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -327,7 +346,7 @@ class _SoftProduct(model.Model):
 async def _soft_products_up(s: Schema) -> None:
     await s.create(
         "soft_products",
-        lambda t: (t.id(), t.string("name"), t.soft_deletes()),
+        lambda t: (t.id(), t.string("name"), t.soft_deletes_tz()),
     )
 
 
@@ -348,7 +367,7 @@ async def test_search_direct_sync_defers_until_commit_and_honors_rollback(tmp_pa
     try:
         async with app.scope():
             await app.migrator().run()
-            existing = await model.create(
+            existing = await _create(
                 _Product, {"name": "Committed Grinder", "category": "coffee", "price": 100}
             )
             assert (await karu_search.query(_Product, "committed").get()).total == 1
@@ -356,12 +375,12 @@ async def test_search_direct_sync_defers_until_commit_and_honors_rollback(tmp_pa
             # Rolled-back create, update, and delete must not pollute the search index
             with pytest.raises(RuntimeError, match="boom"):
                 async with app.db.transaction():
-                    await model.create(
+                    await _create(
                         _Product, {"name": "Phantom Kettle", "category": "tea", "price": 40}
                     )
                     existing.name = "Phantom Renamed"
-                    await model.save(existing)
-                    await model.delete(existing)
+                    await _save(existing)
+                    await _delete(existing)
                     raise RuntimeError("boom")
 
             assert (await karu_search.query(_Product, "phantom").get()).total == 0
@@ -370,7 +389,7 @@ async def test_search_direct_sync_defers_until_commit_and_honors_rollback(tmp_pa
             # without_syncing_to_search() inside a committed transaction suppresses syncing
             async with app.db.transaction():
                 with without_syncing_to_search():
-                    await model.create(
+                    await _create(
                         _Product, {"name": "Suppressed Brewer", "category": "coffee", "price": 80}
                     )
             assert (await karu_search.query(_Product, "suppressed").get()).total == 0
@@ -408,15 +427,16 @@ async def test_search_soft_delete_and_restore_auto_sync(tmp_path: Path, queue_na
                     )
                     await worker.run()
 
-            item = await model.create(_SoftProduct, {"name": "Restorable Dripper"})
+            item = await _create(_SoftProduct, {"name": "Restorable Dripper"})
             await _drain()
             assert (await karu_search.query(_SoftProduct, "dripper").get()).total == 1
 
-            await model.delete(item)
+            await _delete(item)
             await _drain()
             assert (await karu_search.query(_SoftProduct, "dripper").get()).total == 0
 
-            await model.restore(item)
+            item.deleted_at = None
+            await _save(item)
             await _drain()
             assert (await karu_search.query(_SoftProduct, "dripper").get()).total == 1
     finally:

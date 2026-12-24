@@ -7,16 +7,17 @@ import io
 import shutil
 import subprocess
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, cast
+from typing import Any, cast
 
 import pytest
 from rich.console import Console as RichConsole
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 import karu
-from karu import App, Options, current_app, model, queue, require_app
+from karu import App, Options, current_app, orm, queue, require_app
 from karu._internal.errors import ScopeError
 from karu._internal.json import SecretStr
 from karu.auth import ModelUsers, SessionGuard
@@ -32,168 +33,7 @@ from karu.storage import S3Config, S3Disk
 from karu.testing import TestClient
 
 # ---------------------------------------------------------------------------
-# Module-level forward-ref & self-ref models (WIKI-002)
 # ---------------------------------------------------------------------------
-
-
-@model.dataclass(table="wiki_workspaces")
-class WikiWorkspace(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str = ""
-    pages: Annotated[list[WikiPage], model.HasMany(foreign_key="workspace_id")] = field(
-        default_factory=list, init=False, repr=False
-    )
-
-
-@model.dataclass(table="wiki_pages")
-class WikiPage(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    workspace_id: int = 0
-    parent_id: int | None = None
-    title: str = ""
-    workspace: Annotated[WikiWorkspace | None, model.BelongsTo(foreign_key="workspace_id")] = field(
-        default=None, init=False, repr=False
-    )
-    parent: Annotated[WikiPage | None, model.BelongsTo(foreign_key="parent_id")] = field(
-        default=None, init=False, repr=False
-    )
-    children: Annotated[list[WikiPage], model.HasMany(foreign_key="parent_id")] = field(
-        default_factory=list, init=False, repr=False
-    )
-
-
-@model.dataclass(table="wiki_clients")
-class WikiClient(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str = ""
-    invoices: Annotated[list[WikiInvoice], model.HasMany(foreign_key="client_id")] = field(
-        default_factory=list, init=False, repr=False
-    )
-
-
-@model.dataclass(table="wiki_invoices")
-class WikiInvoice(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    client_id: int = 0
-    number: str = ""
-    client: Annotated[WikiClient | None, model.BelongsTo(foreign_key="client_id")] = field(
-        default=None, init=False, repr=False
-    )
-
-
-@model.dataclass(table="wiki_explicit_nodes")
-class WikiExplicitNode(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    parent_id: int | None = None
-    name: str = ""
-    parent: Annotated[
-        Any,
-        model.BelongsTo(target="WikiExplicitNode", foreign_key="parent_id"),
-    ] = field(default=None, init=False, repr=False)
-    children: Annotated[
-        Any,
-        model.HasMany(target=lambda: WikiExplicitNode, foreign_key="parent_id"),
-    ] = field(default_factory=list, init=False, repr=False)
-
-
-# ---------------------------------------------------------------------------
-# WIKI-001: Misplaced relation descriptors raise a clear TypeError
-# ---------------------------------------------------------------------------
-
-
-def test_classvar_and_bare_relation_descriptors_raise_type_error() -> None:
-    with pytest.raises(TypeError, match="class attribute"):
-
-        @model.dataclass(table="bad_pages_1")
-        class BadPage1(model.Model):
-            id: Annotated[int | None, model.pk()] = None
-            tags: ClassVar[model.BelongsToMany] = model.BelongsToMany(table="page_tag")
-
-    with pytest.raises(TypeError, match="class attribute"):
-
-        @model.dataclass(table="bad_pages_2")
-        class BadPage2(model.Model):
-            id: Annotated[int | None, model.pk()] = None
-            children = model.HasMany(foreign_key="parent_id")  # type: ignore[var-annotated]
-
-    with pytest.raises(TypeError, match="ClassVar"):
-
-        @model.dataclass(table="bad_pages_3")
-        class BadPage3(model.Model):
-            id: Annotated[int | None, model.pk()] = None
-            tags: ClassVar[Annotated[list[WikiPage], model.HasMany(foreign_key="parent_id")]]
-
-
-# ---------------------------------------------------------------------------
-# WIKI-002: Forward-ref, self-ref, string target=, and callable target= load()
-# ---------------------------------------------------------------------------
-
-
-async def test_forward_and_self_ref_relations_load() -> None:
-    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
-    try:
-        await db.exec(
-            "CREATE TABLE wiki_workspaces ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)"
-        )
-        await db.exec(
-            "CREATE TABLE wiki_pages ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "workspace_id INTEGER NOT NULL, "
-            "parent_id INTEGER, "
-            "title TEXT NOT NULL)"
-        )
-        await db.exec(
-            "CREATE TABLE wiki_clients (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)"
-        )
-        await db.exec(
-            "CREATE TABLE wiki_invoices ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "client_id INTEGER NOT NULL, "
-            "number TEXT NOT NULL)"
-        )
-        await db.exec(
-            "CREATE TABLE wiki_explicit_nodes ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "parent_id INTEGER, "
-            "name TEXT NOT NULL)"
-        )
-
-        ws = await model.create(WikiWorkspace, {"name": "Engineering"}, db=db)
-        root = await model.create(WikiPage, {"workspace_id": ws.id, "title": "Root"}, db=db)
-        child = await model.create(
-            WikiPage, {"workspace_id": ws.id, "parent_id": root.id, "title": "Child"}, db=db
-        )
-
-        await model.load(ws, "pages", db=db)
-        assert {p.title for p in ws.pages} == {"Root", "Child"}
-
-        await model.load(root, "children", db=db)
-        assert [c.title for c in root.children] == ["Child"]
-
-        await model.load(child, "parent", db=db)
-        assert child.parent is not None and child.parent.title == "Root"
-
-        await model.load(child, "workspace", db=db)
-        assert child.workspace is not None and child.workspace.name == "Engineering"
-
-        cli = await model.create(WikiClient, {"name": "Acme"}, db=db)
-        inv = await model.create(WikiInvoice, {"client_id": cli.id, "number": "INV-1"}, db=db)
-        await model.load(cli, "invoices", db=db)
-        assert [i.number for i in cli.invoices] == ["INV-1"]
-        await model.load(inv, "client", db=db)
-        assert inv.client is not None and inv.client.name == "Acme"
-
-        n_root = await model.create(WikiExplicitNode, {"name": "N0"}, db=db)
-        n_child = await model.create(
-            WikiExplicitNode, {"parent_id": n_root.id, "name": "N1"}, db=db
-        )
-        await model.load(n_root, "children", db=db)
-        assert [c.name for c in n_root.children] == ["N1"]
-        await model.load(n_child, "parent", db=db)
-        assert n_child.parent is not None and n_child.parent.name == "N0"
-    finally:
-        await db.close()
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +41,16 @@ async def test_forward_and_self_ref_relations_load() -> None:
 # ---------------------------------------------------------------------------
 
 
-@model.dataclass(table="non_auth_users")
-class _NonAuthUser(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    email: str = ""
-    password: str = ""
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _NonAuthUser(_Base):
+    __tablename__ = "non_auth_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str] = mapped_column(default="")
+    password: Mapped[str] = mapped_column(default="")
 
     def get_auth_id(self) -> int | None:
         return self.id
@@ -220,7 +65,8 @@ async def test_verify_credentials_raises_for_non_authenticatable() -> None:
         )
         hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
         pw_hash = await hasher.make("secret123")
-        await model.create(_NonAuthUser, {"email": "alice@example.com", "password": pw_hash}, db=db)
+        async with db.session() as session:
+            session.add(_NonAuthUser(email="alice@example.com", password=pw_hash))
         guard = SessionGuard(cast(Any, ModelUsers(_NonAuthUser, db=db)), hasher=hasher)
         async with TestClient(Options(env=read_testing_env({}), db=db)) as client:
             assert await guard.validate("missing@example.com", "secret123") is False

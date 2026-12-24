@@ -34,7 +34,7 @@ Key exports in `karu.validation`:
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
-> **Omitted vs explicit `null`:** Declare the field as `nickname: str | None | MISSING = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `model.update()`, `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
+> **Omitted vs explicit `null`:** Declare the field as `nickname: str | None | MISSING = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
 >
 > **`pydantic.EmailStr`:** Karu installs `pydantic` without the `[email]` extra. Using `EmailStr` requires adding `email-validator` (`uv add email-validator` or `pydantic[email]`), or validating email format with `Custom(...)`.
 >
@@ -301,7 +301,7 @@ router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only ne
 - Email verification: `MustVerifyEmail`, `signed_verification_url`, `send_verification_email`, `await verify_email_request(request, user, *, users=None, events=None) -> bool`. It checks the link, calls `user.mark_email_as_verified()` and stores the fields that this changed through `users` (by default `Options.users`). For users from another provider, pass that one as `users=`. With a user provider that has no `mark_email_as_verified(user)`, save the user yourself.
 - Hashing helpers: `hash_email`, `hash_remember_token`, `hash_throttle_key`.
 
-> **The column behind `remember_token()`:** In a SQLAlchemy model, write `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)`. Because `Authenticatable` defines a method named `remember_token(self) -> str | None`, a `@model.dataclass` `User` cannot also declare a field named `remember_token`. In such a class, name the field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None`, pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
+> **The column behind `remember_token()`:** In a SQLAlchemy model, write `remember_token_hash: Mapped[str | None] = mapped_column("remember_token", info=orm.HIDDEN, default=None)`. The field can't be called `remember_token`, because `Authenticatable` has a method of that name. Pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
 >
 > **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx2` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
 

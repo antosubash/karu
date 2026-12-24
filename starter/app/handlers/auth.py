@@ -7,7 +7,7 @@ from typing import Annotated
 from pydantic import BaseModel, StringConstraints
 
 from app.models import User
-from karu import model
+from karu import db
 from karu.auth import SessionGuard, apply_pending_auth_cookies
 from karu.auth import user as auth_user
 from karu.db import UniqueViolationError
@@ -51,13 +51,14 @@ async def register(request: Request) -> Response:
     """Create a new user account, hash its password, and start an authenticated session."""
     form = await request.validate(
         RegisterForm,
-        field("email", Unique("users", "email")),
+        field("email", Unique(User)),
         field("password", Password(PasswordRule().min(8).max(255))),
     )
     hashed = await request.app.hasher.make(form.password)
-    values = {"name": form.name, "email": form.email, "password": hashed}
+    account = User(name=form.name, email=form.email, password=hashed)
     try:
-        account = await model.create(User, values)
+        async with db.session() as session:
+            session.add(account)
     except UniqueViolationError as exc:  # someone else took the address since the check above
         raise ValidationError({"email": [_("The email has already been taken.")]}) from exc
     await guard(request).login(request, account, remember=form.remember)

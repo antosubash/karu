@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
+from enum import Enum
 from typing import Any, ClassVar, dataclass_transform
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from sqlalchemy.orm import (
 
 from karu.dates import now
 from karu.orm._output import Output
-from karu.orm.types import Numeric, TimeOfDay, UtcDateTime, Uuid
+from karu.orm.types import EnumValue, Numeric, TimeOfDay, UtcDateTime, Uuid
 from karu.strings.ids import ulid, uuid7
 
 __all__ = ["Model", "SoftDeletes", "Timestamps", "UlidKey", "Uuid7Key"]
@@ -51,8 +52,11 @@ class Model(Output, _KeywordDataclass, kw_only=True, eq=False, repr=False):
 
     A model is a dataclass with keyword arguments. Two models are equal only if they are the same
     object, so they can be used in sets. JSON and logs leave out columns that are marked with
-    ``info=orm.HIDDEN`` or encrypted.
+    ``info=orm.HIDDEN`` or encrypted. A URL takes a model in place of its key, which is the
+    primary key or the attribute that ``__route_key__`` names.
     """
+
+    __route_key__: ClassVar[str | None] = None
 
     type_annotation_map: ClassVar[dict[Any, Any]] = {
         datetime: UtcDateTime,
@@ -60,7 +64,27 @@ class Model(Output, _KeywordDataclass, kw_only=True, eq=False, repr=False):
         time: TimeOfDay,
         Decimal: Numeric,
         UUID: Uuid,
+        Enum: EnumValue(),
+        # Karu's id() and big_integer() columns are 64 bits. SQLite has one kind of integer.
+        int: sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
     }
+
+    def route_key_name(self) -> str:
+        """Return the route parameter that ``url_for`` puts this model in."""
+        return type(self).__route_key__ or sa.inspect(type(self)).primary_key[0].name
+
+    def route_key(self) -> str | int:
+        """Return what ``url_for`` writes into a URL for this model."""
+        mapper = sa.inspect(type(self))
+        name = type(self).__route_key__
+        if name is None:
+            if len(mapper.primary_key) != 1:
+                raise TypeError(f"{type(self).__name__} needs __route_key__ to be put in a URL.")
+            name = mapper.get_property_by_column(mapper.primary_key[0]).key
+        value = getattr(self, name)
+        if value is None:
+            raise ValueError(f"{type(self).__name__}.{name} is None; cannot build a URL.")
+        return value if isinstance(value, str | int) else str(value)
 
 
 def _created_or_now(context: Any) -> datetime:

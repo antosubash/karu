@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Any
 
 import pydantic
 import pytest
@@ -22,7 +22,7 @@ from sqlalchemy.orm import (
     selectinload,
 )
 
-from karu import App, Options, model, orm
+from karu import App, Options, orm
 from karu._internal.json import SecretStr, decode_json, encode_json_str
 from karu._internal.payload import from_payload, to_payload
 from karu.config.env import read_testing_env
@@ -63,13 +63,6 @@ class Member(Base):
 
 class Admin(Member):
     """Single-table inheritance: the hidden columns are inherited."""
-
-
-@model.dataclass(kw_only=True, table="hidden_members")
-class OldMember(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    password: str
-    token: Annotated[str | None, model.encrypted()] = None
 
 
 @dataclass
@@ -341,21 +334,21 @@ def _db(app: App) -> DB:
     return app.db
 
 
-async def test_encrypted_columns_are_read_by_both_kinds_of_model(app: App) -> None:
+async def test_encrypted_columns_read_what_the_app_encrypter_wrote(app: App) -> None:
     async with app.scope():
-        old = await model.create(OldMember, {"password": "p", "token": "from-old"})
+        # The form that 0.1.0 stored.
+        assert app.encrypter is not None
+        old = app.encrypter.encrypt_string("from-old", domain="crypt")
+        await _db(app).table("hidden_members").insert({"id": 1, "password": "p", "token": old})
         async with _db(app).session() as s:
             wrapped: Any = Encrypted(SecretStr("from-new"))
-            new = Member(id=50, token=wrapped, pin=pydantic.SecretStr("1234"))
-            s.add(new)
+            s.add(Member(id=50, token=wrapped, pin=pydantic.SecretStr("1234")))
         stored = await _db(app).table("hidden_members").where("id", 50).first()
         assert stored is not None
         assert stored["token"].startswith("v1.")
         assert "1234" not in stored["pin"]
-        found = await model.find_or_fail(OldMember, 50)
-        assert found.token == "from-new"
         async with _db(app).session(read_only=True) as s:
-            assert (await s.get_one(Member, old.id)).token == "from-old"
+            assert (await s.get_one(Member, 1)).token == "from-old"
             member = await s.get_one(Member, 50)
             assert member.token == "from-new"
             assert member.pin == pydantic.SecretStr("1234")
@@ -401,3 +394,9 @@ async def test_errors_do_not_show_the_values(app: App) -> None:
         assert "member-secret" not in str(error.value)
         assert "token-secret" not in str(error.value)
         assert "12345" not in str(error.value)
+
+
+def test_a_broadcast_of_a_model_shows_only_what_a_response_would() -> None:
+    sent = to_payload(Member(id=1, password="p", token="t"), computed=True)
+
+    assert sent == {"id": 1, "team_id": None}

@@ -3,30 +3,22 @@
 from __future__ import annotations
 
 import dataclasses
-import importlib
-import sys
-import textwrap
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, assert_type
+from typing import assert_type
 
 import pytest
 
-from karu import App, Options, current_app, model, require_app, task
+from karu import App, Options, current_app, require_app, task
 from karu._internal.errors import ScopeError
 from karu._internal.json import SecretStr
 from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import DB, JSON, open_db
 from karu.factory import Factory
+from karu.factory._faker import make_fake
 from karu.head.head import Head
 from karu.testing import TestClient
-from karu.testing.contracts._model_schema import (
-    Author,
-    Comment,
-    Post,
-    create_contract_schema,
-)
 from karu.testing.services import require_postgres
 from karu.view._head_global import HeadGlobal
 
@@ -35,133 +27,11 @@ def _sqlite() -> DB:
     return open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
 
 
-# --- 1. create() with Mapping fills dataclass defaults ------------------------------------------
-
-
-@model.dataclass(kw_only=True, slots=True, table="fx_renders")
-class Render(model.Model):
-    id: Annotated[int | None, model.pk()] = None
+@dataclasses.dataclass
+class Render:
     name: str
     status: str = "queued"
-    note: str = dataclasses.field(default_factory=lambda: "n/a")
     tries: int = 3
-
-
-async def test_create_mapping_applies_dataclass_defaults() -> None:
-    db = _sqlite()
-    await db.exec(
-        "CREATE TABLE fx_renders (id INTEGER PRIMARY KEY, name TEXT NOT NULL, "
-        "status TEXT NOT NULL, note TEXT NOT NULL, tries INTEGER NOT NULL)"
-    )
-    try:
-        row = await model.create(Render, {"name": "a"}, db=db)
-        assert row.status == "queued"
-        assert row.tries == 3 and row.note == "n/a"
-        row2 = await model.create(Render, {"name": "b", "status": "done"}, db=db)
-        assert row2.status == "done"
-        n = await model.insert_many(Render, [{"name": "c"}, {"name": "d"}], db=db)
-        assert n == 2
-    finally:
-        await db.close()
-
-
-# --- 2. TYPE_CHECKING relation targets ----------------------------------------------------------
-
-
-async def test_relation_target_imported_only_under_type_checking(tmp_path: Path) -> None:
-    pkg = tmp_path / "fx_tc_pkg"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("")
-    (pkg / "scene.py").write_text(
-        textwrap.dedent(
-            """
-            from __future__ import annotations
-            from typing import TYPE_CHECKING, Annotated
-            from karu import model
-
-            if TYPE_CHECKING:
-                from fx_tc_pkg.shot import Shot
-
-
-            @model.dataclass(kw_only=True, slots=True, table="fx_scenes")
-            class Scene(model.Model):
-                id: Annotated[int | None, model.pk()] = None
-                name: str
-                shots: Annotated[list[Shot] | None, model.HasMany(foreign_key="scene_id")] = None
-            """
-        )
-    )
-    (pkg / "shot.py").write_text(
-        textwrap.dedent(
-            """
-            from __future__ import annotations
-            from typing import Annotated
-            from karu import model
-
-
-            @model.dataclass(kw_only=True, slots=True, table="fx_shots")
-            class Shot(model.Model):
-                id: Annotated[int | None, model.pk()] = None
-                scene_id: int
-                label: str
-            """
-        )
-    )
-    sys.path.insert(0, str(tmp_path))
-    try:
-        scene_mod = importlib.import_module("fx_tc_pkg.scene")
-        shot_mod = importlib.import_module("fx_tc_pkg.shot")
-        db = _sqlite()
-        await db.exec("CREATE TABLE fx_scenes (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-        await db.exec(
-            "CREATE TABLE fx_shots (id INTEGER PRIMARY KEY, scene_id INT NOT NULL, label TEXT)"
-        )
-        scene = await model.create(scene_mod.Scene, {"name": "s"}, db=db)
-        await model.create(shot_mod.Shot, {"scene_id": scene.id, "label": "x"}, db=db)
-        loaded = await model.query(scene_mod.Scene, db=db).with_("shots").first()
-        assert loaded is not None and [s.label for s in loaded.shots] == ["x"]
-        await db.close()
-    finally:
-        sys.path.remove(str(tmp_path))
-        for name in [m for m in sys.modules if m.startswith("fx_tc_pkg")]:
-            del sys.modules[name]
-
-
-async def test_unresolvable_relation_target_error_is_clear(tmp_path: Path) -> None:
-    pkg = tmp_path / "fx_bad_pkg"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text("")
-    (pkg / "m.py").write_text(
-        textwrap.dedent(
-            """
-            from __future__ import annotations
-            from typing import TYPE_CHECKING, Annotated
-            from karu import model
-
-            if TYPE_CHECKING:
-                from nowhere import Ghost
-
-
-            @model.dataclass(kw_only=True, slots=True, table="fx_bad")
-            class Bad(model.Model):
-                id: Annotated[int | None, model.pk()] = None
-                ghosts: Annotated[list[Ghost] | None, model.HasMany(foreign_key="bad_id")] = None
-            """
-        )
-    )
-    sys.path.insert(0, str(tmp_path))
-    try:
-        mod = importlib.import_module("fx_bad_pkg.m")
-        db = _sqlite()
-        await db.exec("CREATE TABLE fx_bad (id INTEGER PRIMARY KEY)")
-        await model.create(mod.Bad, {}, db=db)
-        with pytest.raises(ValueError, match="TYPE_CHECKING"):
-            await model.query(mod.Bad, db=db).with_("ghosts").get()
-        await db.close()
-    finally:
-        sys.path.remove(str(tmp_path))
-        for name in [m for m in sys.modules if m.startswith("fx_bad_pkg")]:
-            del sys.modules[name]
 
 
 # --- 3. Factory chain methods return Self -------------------------------------------------------
@@ -271,22 +141,6 @@ async def test_postgres_multirow_upsert_rowcount() -> None:
         await db.close()
 
 
-# --- 8. morph aliases with db= and no scope -----------------------------------------------------
-
-
-async def test_morph_alias_resolves_with_db_outside_scope() -> None:
-    opts = Options(env=read_testing_env(), morphs={"post": Post})
-    async with TestClient(App(opts)) as client:
-        db = client.app.db
-        await create_contract_schema(db)
-        a = await model.create(Author, {"name": "Ada"}, db=db)
-        post = await model.create(Post, {"author_id": a.id, "title": "T"}, db=db)
-        c = await model.create_related(post, Comment, {"body": "b"}, relation="comments", db=db)
-        assert c.commentable_type == "post"
-        got = await model.query(Comment, db=db).with_("commentable").first()
-        assert got is not None and got.commentable.title == "T"
-
-
 # --- 9. raw dict writes -------------------------------------------------------------------------
 
 
@@ -315,3 +169,12 @@ def test_head_global_usable_without_context(tmp_path: Path) -> None:
     assert engine.render("p", {}).startswith("[")  # no 500: the global acts as a default Head
     assert isinstance(engine.render("q", {}), str)  # head() still returns a fresh Head
     assert "Mine" in engine.render("p", {"head": Head().title("Mine")})  # context wins
+
+
+def test_unseeded_fakers_have_their_own_random_state() -> None:
+    first, second = make_fake(None), make_fake(None)
+    assert first.random is not second.random
+    before = second.random.getstate()
+    first.random_int(0, 1_000_000)
+    assert second.random.getstate() == before
+    assert make_fake(7).random_int(0, 1_000_000) == make_fake(7).random_int(0, 1_000_000)

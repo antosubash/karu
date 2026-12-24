@@ -37,7 +37,7 @@ def atomic_write(
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
-            if mode is not None:
+            if mode is not None and hasattr(os, "fchmod"):  # Windows has it from Python 3.13
                 os.fchmod(handle.fileno(), mode)
             handle.write(data)
         tmp_path.replace(target)
@@ -49,6 +49,7 @@ def atomic_write(
 @contextlib.contextmanager
 def file_lock(path: Path) -> Generator[None]:
     """Hold an exclusive lock on ``path``, across threads and processes. Blocks until it is free."""
+    path.parent.mkdir(parents=True, exist_ok=True)  # it may have been deleted while the app runs
     try:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     except PermissionError:  # another user, such as root, made the file: reading is enough

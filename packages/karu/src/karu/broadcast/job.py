@@ -16,7 +16,6 @@ class BroadcastJob:
     """JSON-only job for queued broadcasts (``broadcast_queued = True`` events)."""
 
     __karu_job_name__ = "karu.broadcast.publish"
-    queue = "default"
     tries = 3
     backoff = (1.0, 5.0, 30.0)
     timeout = 30.0

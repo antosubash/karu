@@ -4,10 +4,12 @@ from __future__ import annotations
 
 __all__ = [
     "ACK_SCRIPT",
+    "CLEAR_SCRIPT",
     "FAIL_SCRIPT",
     "POP_SCRIPT",
     "PUSH_SCRIPT",
     "RELEASE_SCRIPT",
+    "RENEW_SCRIPT",
 ]
 
 # KEYS: [payload_key, ready_list, delayed_zset, attempts_hash]
@@ -38,21 +40,18 @@ local stale = tonumber(ARGV[2])
 local prefix = ARGV[3]
 local owner = ARGV[4]
 
-local due = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now)
-if #due > 0 then
-  for i = 1, #due do
-    redis.call('RPUSH', KEYS[1], due[i])
-  end
-  redis.call('ZREM', KEYS[2], unpack(due))
+-- Bounded, so that one pop never blocks Redis for long; the next pops move the rest.
+local due = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now, 'LIMIT', 0, 500)
+for i = 1, #due do
+  redis.call('RPUSH', KEYS[1], due[i])
+  redis.call('ZREM', KEYS[2], due[i])
 end
 
-local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale)
-if #expired > 0 then
-  for i = 1, #expired do
-    redis.call('RPUSH', KEYS[1], expired[i])
-    redis.call('HDEL', KEYS[4], expired[i])
-  end
-  redis.call('ZREM', KEYS[3], unpack(expired))
+local expired = redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', stale, 'LIMIT', 0, 500)
+for i = 1, #expired do
+  redis.call('RPUSH', KEYS[1], expired[i])
+  redis.call('HDEL', KEYS[4], expired[i])
+  redis.call('ZREM', KEYS[3], expired[i])
 end
 
 while true do
@@ -73,16 +72,54 @@ while true do
 end
 """
 
-# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key]
+# The client sends a script again when the reply is lost. ACK and FAIL set a key of their own call
+# for a minute, so that the second run doesn't look like a lapsed reservation.
+
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key]
 # ARGV: [job_id, owner_token]
 ACK_SCRIPT = """
 if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
-  return 0
+  return redis.call('EXISTS', KEYS[5])
 end
 redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
+redis.call('SET', KEYS[5], '1', 'EX', 60)
+return 1
+"""
+
+# KEYS: [ready_list, delayed_zset, reserved_zset, owners_hash, attempts_hash]
+# ARGV: [stale_str, payload_prefix, limit_str]
+# Returns how many jobs were looked at (``limit`` when there may be more) and how many deleted.
+CLEAR_SCRIPT = """
+local limit = tonumber(ARGV[3])
+local ids = redis.call('LRANGE', KEYS[1], 0, limit - 1)
+redis.call('LTRIM', KEYS[1], #ids, -1)
+local sources = {{KEYS[2], '+inf'}, {KEYS[3], ARGV[1]}}
+for _, source in ipairs(sources) do
+  local found = redis.call('ZRANGEBYSCORE', source[1], '-inf', source[2], 'LIMIT', 0, limit - #ids)
+  for _, id in ipairs(found) do
+    redis.call('ZREM', source[1], id)
+    ids[#ids + 1] = id
+  end
+end
+local deleted = 0
+for _, id in ipairs(ids) do
+  redis.call('HDEL', KEYS[4], id)
+  redis.call('HDEL', KEYS[5], id)
+  deleted = deleted + redis.call('DEL', ARGV[2] .. id)
+end
+return { #ids, deleted }
+"""
+
+# KEYS: [reserved_zset, owners_hash]
+# ARGV: [job_id, owner_token, now_str]
+RENEW_SCRIPT = """
+if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
+  return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
 return 1
 """
 
@@ -106,16 +143,17 @@ end
 return 1
 """
 
-# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, failed_hash]
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key, failed_hash]
 # ARGV: [job_id, owner_token, fail_uuid, failed_json]
 FAIL_SCRIPT = """
 if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
-  return 0
+  return redis.call('EXISTS', KEYS[5])
 end
 redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
-redis.call('HSET', KEYS[5], ARGV[3], ARGV[4])
+redis.call('SET', KEYS[5], '1', 'EX', 60)
+redis.call('HSET', KEYS[6], ARGV[3], ARGV[4])
 return 1
 """

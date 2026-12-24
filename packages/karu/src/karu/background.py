@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from karu._internal.callables import await_if_needed
 from karu._internal.errors import ScopeError, ShutdownError
 from karu._internal.lifecycle import Finisher, OnceStore
 from karu._internal.scope import (
@@ -73,9 +73,7 @@ class BackgroundGroup:
         unit = current_unit()
         reporter = resolve_reporter(self._app)
         try:
-            result = fn()
-            if inspect.isawaitable(result):
-                await result
+            await await_if_needed(fn())
         except ShutdownError as exc:
             if not self._is_stopping():
                 await self._report(exc, reporter)

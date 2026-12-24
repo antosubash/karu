@@ -12,6 +12,7 @@ from karu._internal.callables import await_if_needed
 from karu._internal.json import copy_value, json_value
 from karu._internal.protocols import Clock
 from karu._internal.scope import create_background_context, current_unit, snapshot_for_finish
+from karu._internal.signals import being_cancelled
 from karu.cache.lock import AtomicLock
 from karu.cache.store import Envelope, now_ts, pull_from
 
@@ -37,8 +38,7 @@ def _settle_failure(fut: asyncio.Future[Any], exc: BaseException) -> None:
 
     A ``CancelledError`` raised inside the factory is a result like any other error.
     """
-    task = asyncio.current_task()
-    if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
+    if isinstance(exc, asyncio.CancelledError) and being_cancelled():
         fut.cancel()
         return
     fut.set_exception(exc)

@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.scope import current_app, require_app
+from karu.queue._make_job import MakeJobCommand
 from karu.queue.batch_redis import RedisBatchStore
 from karu.queue.chains import (
     Batch,
@@ -16,7 +17,6 @@ from karu.queue.chains import (
     PendingBatch,
 )
 from karu.queue.commands import (
-    MakeJobCommand,
     QueueClearCommand,
     QueueFailedCommand,
     QueueFlushCommand,
@@ -39,6 +39,7 @@ from karu.queue.contracts import (
     JobReleasedError,
     JobTimeoutError,
     QueueError,
+    Renewer,
     Sizer,
     UnknownJobError,
     escape_redis_glob,
@@ -120,6 +121,7 @@ __all__ = [
     "RedisBatchStore",
     "RedisDriver",
     "RedisQueueConnection",
+    "Renewer",
     "Sizer",
     "SyncDriver",
     "UnknownJobError",

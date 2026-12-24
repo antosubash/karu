@@ -13,6 +13,7 @@ from starlette.formparsers import FormParser, MultiPartException, MultiPartParse
 from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLargeError
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.json import decode_json
+from karu.web._nested import as_index, dotted_paths, nest_pairs, split_key
 from karu.web.body import BoundedReceive, Limits
 from karu.web.input import InputTransform, apply_transforms, is_json_media_type
 
@@ -24,6 +25,7 @@ __all__ = [
     "decode_request_json",
     "encode_raw_path",
     "extract_hostname",
+    "form_uploads",
     "is_blank_file",
     "lookup_dot",
     "match_path_patterns",
@@ -117,17 +119,54 @@ def lookup_dot(data: Mapping[str, Any], key: str, default: Any) -> Any:
     return current
 
 
+def _transformed(
+    items: Sequence[tuple[str, Any]], transforms: Sequence[InputTransform]
+) -> list[tuple[str, Any]]:
+    """Apply the input transforms to string values, each under its dotted path."""
+    if not transforms:
+        return list(items)
+    paths = dotted_paths(key for key, _ in items)
+    return [
+        (key, apply_transforms(value, transforms, path) if isinstance(value, str) else value)
+        for (key, value), path in zip(items, paths, strict=True)
+    ]
+
+
 def multidict_to_dict(
     items: list[tuple[str, Any]],
     transforms: Sequence[InputTransform],
+    limits: Limits | None = None,
 ) -> dict[str, Any]:
-    """Collapse multi-item query/form pairs into a dict, transforming string values."""
-    grouped: dict[str, list[Any]] = {}
-    for key, val in items:
-        if isinstance(val, str) and transforms:
-            val = apply_transforms(val, transforms, key)
-        grouped.setdefault(key, []).append(val)
-    return {k: vals[0] if len(vals) == 1 else vals for k, vals in grouped.items()}
+    """Collapse query or form pairs into a dict, transforming string values.
+
+    A repeated key gives a list, and ``a[]``, ``a[0]`` and ``a[b]`` give lists and dicts.
+    A file input that was left empty is left out.
+    """
+    limits = limits if limits is not None else Limits()
+    return nest_pairs(
+        _transformed(items, transforms),
+        skip=is_blank_file,
+        max_depth=limits.max_depth,
+        max_keys=limits.max_fields,
+        uncounted=UploadFile,  # the parser holds files to max_files
+    )
+
+
+def form_uploads(form: FormData, name: str) -> list[UploadFile]:
+    """Return the files sent as ``name``, ``name[]`` or ``name[0]``, ``name[1]`` and so on."""
+    found: list[tuple[int, UploadFile]] = []
+    for key, value in form.multi_items():
+        if not isinstance(value, UploadFile):
+            continue
+        if key == name:
+            found.append((0, value))
+            continue
+        base, *rest = split_key(key)
+        if base == name and len(rest) == 1:
+            index = 0 if rest[0] == "" else as_index(rest[0])
+            if index is not None:
+                found.append((index, value))
+    return [value for _, value in sorted(found, key=lambda entry: entry[0])]
 
 
 async def parse_form_data(
@@ -165,13 +204,7 @@ async def parse_form_data(
             raise PayloadTooLargeError(msg) from exc
         raise BadRequestError(msg) from exc
 
-    if not transforms:
-        return raw_form
-    transformed: list[tuple[str, str | UploadFile]] = [
-        (k, apply_transforms(v, transforms, k) if isinstance(v, str) else v)
-        for k, v in raw_form.multi_items()
-    ]
-    return FormData(transformed)
+    return FormData(_transformed(raw_form.multi_items(), transforms)) if transforms else raw_form
 
 
 async def decode_request_json(
@@ -200,9 +233,10 @@ async def merge_request_input(
     transforms: Sequence[InputTransform],
     load_json: Callable[[], Awaitable[Any]],
     load_form: Callable[[], Awaitable[FormData]],
+    limits: Limits | None = None,
 ) -> dict[str, Any]:
     """Merge transformed query params with JSON or form request input."""
-    merged = multidict_to_dict(list(query_params.multi_items()), transforms)
+    merged = multidict_to_dict(list(query_params.multi_items()), transforms, limits)
     if is_json_media_type(content_type):
         payload = await load_json()
         if isinstance(payload, Mapping):
@@ -210,9 +244,8 @@ async def merge_request_input(
     elif content_type in ("multipart/form-data", "application/x-www-form-urlencoded"):
         form = await load_form()
         for key in form:
-            merged.pop(key, None)  # the form wins over the query, also with an empty file input
-        items = [(key, val) for key, val in form.multi_items() if not is_blank_file(val)]
-        merged.update(multidict_to_dict(items, ()))
+            merged.pop(split_key(key)[0], None)  # the form wins, also with an empty file input
+        merged.update(multidict_to_dict(form.multi_items(), (), limits))
     return merged
 
 

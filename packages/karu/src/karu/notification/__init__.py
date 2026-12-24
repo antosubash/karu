@@ -13,6 +13,7 @@ from karu.notification.channels import (
     create_notifications_table,
     notifications_migration,
 )
+from karu.notification.inbox import NotificationInbox, StoredNotification
 from karu.notification.manager import (
     NotificationInterceptorFn,
     NotificationManager,
@@ -36,11 +37,13 @@ __all__ = [
     "Notification",
     "NotificationChannel",
     "NotificationError",
+    "NotificationInbox",
     "NotificationInterceptorFn",
     "NotificationManager",
     "SendNotificationJob",
     "SentNotification",
     "ShouldQueue",
+    "StoredNotification",
     "create_notifications_table",
     "notifications_migration",
     "resolve_route",

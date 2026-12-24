@@ -1,0 +1,193 @@
+"""One HTTP request/response exchange: errors become responses, then the result is sent."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, NamedTuple
+
+from karu._internal.errors import ClientDisconnectedError
+from karu._internal.protocols import ErrorReporterProtocol
+from karu._internal.scope import UnitScope, create_background_context, snapshot_for_finish
+from karu.middleware.base import Middleware, Next, compose
+from karu.validation.precognition import PrecognitionShortCircuit
+from karu.web.asgi import ensure_security_headers, keep_cookies_private, run_hook
+from karu.web.body import ASGIReceive, BoundedReceive
+from karu.web.errors import Errors, handle_error, is_server_error, report_error
+from karu.web.reasons import apply_reason
+from karu.web.request import Request
+from karu.web.response import Response
+from karu.web.send import ASGISend, send_buffered, send_file, send_stream
+
+__all__ = ["HttpExchange", "KernelSettings"]
+
+
+class KernelSettings(NamedTuple):
+    """Request limits and environment read from the App's config."""
+
+    max_body: int = 10 * 1024 * 1024
+    max_upload: int = 50 * 1024 * 1024
+    body_timeout: float = 60.0
+    debug: bool = False
+    env: str = "production"
+    access_level: str = ""
+
+
+def _catch_errors(
+    next_fn: Next, to_response: Callable[[Request, Exception], Awaitable[Response]]
+) -> Next:
+    """Wrap one pipeline step so that its errors reach the middleware around it as responses."""
+
+    async def _step(request: Request) -> Response:
+        try:
+            return await next_fn(request)
+        except ClientDisconnectedError:
+            raise
+        except Exception as exc:
+            return await to_response(request, exc)
+
+    return _step
+
+
+class HttpExchange:
+    """Run the global middleware for one request and send what it returns."""
+
+    def __init__(
+        self,
+        request: Request,
+        receive: ASGIReceive,
+        send: ASGISend,
+        bounded: BoundedReceive,
+        *,
+        settings: KernelSettings,
+        errors: Errors | None,
+        unit: UnitScope,
+        span: Any,
+        reporter: ErrorReporterProtocol | None,
+        stop_event: asyncio.Event | None,
+    ) -> None:
+        self._request = request
+        self._receive = receive
+        self._raw_send = send
+        self._bounded = bounded
+        self._settings = settings
+        self._errors = errors
+        self._unit = unit
+        self._span = span
+        self._reporter = reporter
+        self._stop_event = stop_event
+        self._response_started = False
+        self._needs_security_headers = False
+        self._answered = False
+        self.error_recorded = False
+        self.broken_off: Exception | None = None
+        """The error that ended a response after its status line had been sent."""
+
+    async def run(self, dispatch: Next, middleware: Sequence[Middleware]) -> int:
+        """Answer the request and return the status to log (499 when the client went away)."""
+        pipeline = _catch_errors(dispatch, self._to_response)
+        for mw in reversed(middleware):
+            pipeline = _catch_errors(compose((mw,), pipeline), self._to_outer_response)
+        try:
+            resp = await pipeline(self._request)
+            self._answered = True
+            return await self._send_or_error(resp)
+        except ClientDisconnectedError:
+            return 499
+        except Exception as exc:
+            self.broken_off = exc
+            self._record(exc)
+            await report_error(self._request, exc, self._errors)
+            return 500
+
+    async def run_hooks(self) -> None:
+        """Run ``after_response`` and ``background`` hooks, unless the client left before that."""
+        if not self._answered:
+            return
+        after_hooks = self._request.pop_after_response()
+        if after_hooks:
+            snap = snapshot_for_finish()
+            for fn in after_hooks:
+                await asyncio.create_task(
+                    run_hook(fn, self._reporter, "after_response"), context=snap
+                )
+        bg_tasks = self._request.pop_background_tasks()
+        if bg_tasks:
+            bg_ctx = create_background_context(self._unit)
+            for fn in bg_tasks:
+                await asyncio.create_task(
+                    run_hook(fn, self._reporter, "background"), context=bg_ctx
+                )
+
+    def _record(self, exc: Exception) -> None:
+        if is_server_error(exc):
+            self._span.record_exception(exc)
+            self.error_recorded = True
+
+    async def _to_response(self, request: Request, exc: Exception) -> Response:
+        if isinstance(exc, PrecognitionShortCircuit):
+            return exc.response
+        self._record(exc)
+        return await handle_error(request, exc, debug=self._settings.debug, errors_cfg=self._errors)
+
+    async def _to_outer_response(self, request: Request, exc: Exception) -> Response:
+        """Like ``_to_response``, for errors that ``SecurityHeaders`` may not have seen."""
+        self._needs_security_headers = True
+        return await self._to_response(request, exc)
+
+    async def _send_or_error(self, resp: Response) -> int:
+        try:
+            return await self._finalize_and_send(resp)
+        except Exception as exc:
+            if self._response_started or isinstance(exc, ClientDisconnectedError):
+                raise
+            # Nothing is sent yet, e.g. a missing file, so the client can still get an error.
+            return await self._finalize_and_send(await self._to_outer_response(self._request, exc))
+
+    async def _finalize_and_send(self, resp: Response) -> int:
+        request, settings = self._request, self._settings
+        if self._needs_security_headers:
+            resp = ensure_security_headers(resp)
+        resp = apply_reason(resp, request, debug=settings.debug, env=settings.env)
+        resp = keep_cookies_private(resp)
+        if "x-request-id" not in resp.headers:
+            resp = resp.with_header("X-Request-Id", request.request_id)
+
+        if resp.stream_factory is not None:
+            try:
+                status = await send_stream(
+                    self._send,
+                    self._bounded,
+                    resp,
+                    head_request=request.method == "HEAD",
+                    stop_event=self._stop_event,
+                )
+            finally:
+                await self._close_finisher()
+        else:
+            await self._close_finisher()
+            if resp.file_path is not None:
+                status = await send_file(
+                    dict(request.scope),
+                    self._receive,
+                    self._send,
+                    resp,
+                    disconnect_event=self._bounded.disconnected,
+                )
+            else:
+                status = await send_buffered(
+                    self._send, resp, head_request=request.method == "HEAD"
+                )
+        return 499 if self._bounded.disconnected.is_set() else status
+
+    async def _close_finisher(self) -> None:
+        if self._unit.finisher is not None:
+            await self._unit.finisher.close(self._reporter)
+
+    async def _send(self, message: dict[str, Any]) -> None:
+        try:
+            await self._raw_send(message)
+        except OSError as exc:  # how ASGI 2.4 servers say that the client is gone
+            self._bounded.disconnected.set()
+            raise ClientDisconnectedError("Client disconnected.") from exc
+        self._response_started = True

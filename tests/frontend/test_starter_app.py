@@ -217,3 +217,38 @@ async def test_starter_auth_register_login_me_csrf_and_logout(tmp_path: Path) ->
         login.assert_ok()
         assert login.json()["email"] == "ada@example.com"
         (await client.get("/api/auth/me")).assert_ok()
+
+
+async def test_starter_chat_page_streams_saves_and_starts_over(tmp_path: Path) -> None:
+    opts = create_options(
+        env=read_testing_env(
+            {
+                "APP_KEY": generate_key(),
+                "DB_URL": f"sqlite+aiosqlite:///{tmp_path / 'chat.db'}",
+                "AI_CONVERSATION_STORE": "database",
+                "SESSION_SECURE_COOKIE": "false",
+            }
+        )
+    )
+    async with TestClient(opts) as client:
+        (await client.command().run("migrate")).assert_success()
+        props = (await client.inertia().get("/chat")).assert_inertia("Chat").page["props"]
+        assert props["configured"] is False
+        assert props["messages"] == []
+        body = {
+            "id": props["chat_id"],
+            "trigger": "submit-message",
+            "messages": [{"id": "1", "role": "user", "parts": [{"type": "text", "text": "Hi"}]}],
+        }
+        with client.fake_ai("Hello there") as fake:
+            (await client.post("/chat", json=body)).assert_status(419)
+            headers = {"X-CSRF-TOKEN": props["csrf_token"]}
+            answer = await client.post("/chat", json=body, headers=headers)
+            assert '"type":"finish"' in answer.text
+            fake.assert_prompted("assistant", "Hi", times=1)
+        props = (await client.inertia().get("/chat")).assert_inertia("Chat").page["props"]
+        assert [m["parts"][0]["text"] for m in props["messages"]] == ["Hi", "Hello there"]
+        (await client.post("/conversations", headers=headers)).assert_status(303)
+        fresh = (await client.inertia().get("/chat")).assert_inertia("Chat").page["props"]
+        assert fresh["chat_id"] != props["chat_id"]
+        assert fresh["messages"] == []

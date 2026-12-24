@@ -1,0 +1,501 @@
+"""``ai.chat()``: streaming, ownership, saving on disconnect and safe errors."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from pydantic_ai import Agent, ModelRetry, UsageLimits
+from pydantic_ai.conversation_store import ConversationConflict
+from pydantic_ai.exceptions import ContentFilterError
+from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.test import TestModel
+
+from karu import App, Options, Routes, ai, web
+from karu.ai import streaming
+from karu.auth import set_current_user
+from karu.config.env import read_testing_env
+from karu.testing import TestClient
+
+agent = Agent(name="support", capabilities=[ai.Karu()], instructions="Be kind.")
+
+
+class _User:
+    def __init__(self, user_id: str) -> None:
+        self.id = user_id
+
+
+async def _chat(request: web.Request) -> web.Response:
+    if user_id := request.headers.get("x-user"):
+        set_current_user(_User(user_id))
+    return await ai.chat(request, agent)
+
+
+async def _history(request: web.Request) -> web.Response:
+    set_current_user(_User(request.headers["x-user"]))
+    return web.json_response(await ai.messages(request.path_value("id")))
+
+
+def _app(path: Path, env: dict[str, str] | None = None, *, handler: Any = _chat) -> App:
+    def routes(router: Any) -> None:
+        router.post("/chat", handler)
+        router.get("/chat/{id}", _history)
+
+    db = {"DB_URL": f"sqlite+aiosqlite:///{path}", "AI_CONVERSATION_STORE": "database"}
+    return App(
+        Options(
+            env=read_testing_env({**db, **(env or {})}),
+            migrations=(ai.conversations_migration(),),
+            routes=Routes(bare=routes),
+        )
+    )
+
+
+def _body(text: str, chat: str = "c1", message: str | None = None) -> dict[str, Any]:
+    part = {"type": "text", "text": text}
+    return {
+        "id": chat,
+        "trigger": "submit-message",
+        "messages": [{"id": message or f"m-{text}", "role": "user", "parts": [part]}],
+    }
+
+
+def _events(text: str) -> list[dict[str, Any]]:
+    lines = [line[6:] for line in text.splitlines() if line.startswith("data: ")]
+    return [json.loads(line) for line in lines if line != "[DONE]"]
+
+
+def _texts(messages: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    return [
+        (m["role"], "".join(p.get("text", "") for p in m["parts"] if p["type"] == "text"))
+        for m in messages
+    ]
+
+
+ADA = {"x-user": "ada"}
+
+
+type ClientFactory = Callable[..., Awaitable[TestClient]]
+
+
+@pytest.fixture
+async def start(tmp_path: Path) -> AsyncGenerator[ClientFactory]:
+    """Start a chat app with migrated tables: ``await start(env, handler=...)``."""
+    async with AsyncExitStack() as stack:
+
+        async def factory(env: dict[str, str] | None = None, **options: Any) -> TestClient:
+            app = _app(tmp_path / "chat.db", env, **options)
+            client = await stack.enter_async_context(TestClient(app))
+            async with client.scope():
+                await app.migrator().run()
+            return client
+
+        yield factory
+
+
+@pytest.fixture
+async def client(start: ClientFactory) -> TestClient:
+    return await start()
+
+
+def _record_reports(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> list[BaseException]:
+    """The exceptions the app reports from now on."""
+    reported: list[BaseException] = []
+
+    async def report(exc: BaseException, **context: Any) -> None:
+        reported.append(exc)
+
+    monkeypatch.setattr(client.app, "error_reporter", SimpleNamespace(report=report))
+    return reported
+
+
+async def _saved(client: TestClient) -> list[tuple[str, str]]:
+    return _texts((await client.get("/chat/c1", headers=ADA)).json())
+
+
+async def test_chat_streams_and_remembers(client: TestClient) -> None:
+    with client.fake_ai(["Hello Ada", "As I said, hello"]) as fake:
+        first = await client.post("/chat", json=_body("hi"), headers=ADA)
+        assert first.status_code == 200
+        assert first.headers["content-type"].startswith("text/event-stream")
+        assert first.headers["x-accel-buffering"] == "no"
+        deltas = [e["delta"] for e in _events(first.text) if e["type"] == "text-delta"]
+        assert "".join(deltas) == "Hello Ada"
+        await client.post("/chat", json=_body("again"), headers=ADA)
+        assert len(fake.prompts[1].messages) == 3
+    saved = await client.get("/chat/c1", headers=ADA)
+    assert _texts(saved.json()) == [
+        ("user", "hi"),
+        ("assistant", "Hello Ada"),
+        ("user", "again"),
+        ("assistant", "As I said, hello"),
+    ]
+    missing = await client.get("/chat/c1", headers={"x-user": "bob"})
+    assert missing.json() == []
+
+
+async def test_chat_rejects_what_it_should(client: TestClient) -> None:
+    with client.fake_ai() as fake:
+        await client.post("/chat", json=_body("hi"), headers=ADA)
+        other = await client.post("/chat", json=_body("steal"), headers={"x-user": "bob"})
+        assert other.status_code == 404
+        guest = await client.post("/chat", json=_body("hi"))
+        assert guest.status_code == 401
+        for bad in (
+            {"nope": 1},
+            _body("x", chat=""),
+            _body("x", chat="a" * 192),
+            _body("x", chat="a\x00b"),
+            _body("x", chat="new"),
+            {**_body("x", chat="empty"), "messages": []},
+        ):
+            refused = await client.post("/chat", json=bad, headers=ADA)
+            assert refused.status_code == 422
+        form = await client.post(
+            "/chat",
+            content=json.dumps(_body("x")),
+            headers={**ADA, "content-type": "text/plain"},
+        )
+        assert form.status_code == 415
+        fake.assert_prompted(times=1)
+
+
+async def _slow(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+    for i in range(500):
+        yield f"t{i} "
+        await asyncio.sleep(0.01)
+
+
+async def _leave_mid_answer(client: TestClient, body: dict[str, Any]) -> None:
+    async with client.stream("POST", "/chat", json=body, headers=ADA) as response:
+        seen = b""
+        async for chunk in response.aiter_bytes():
+            seen += chunk
+            if b"t3 " in seen:
+                break
+
+
+async def test_leaving_saves_the_partial_answer(client: TestClient) -> None:
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        await _leave_mid_answer(client, _body("long"))
+    [question, answer] = await _saved(client)
+    assert question == ("user", "long")
+    assert answer[1].startswith("t0 t1 t2 t3")
+    assert "t400" not in answer[1]
+    with client.fake_ai("Sure."):
+        more = await client.post("/chat", json=_body("go on"), headers=ADA)
+        assert "Sure." in "".join(e.get("delta", "") for e in _events(more.text))
+    assert len((await client.get("/chat/c1", headers=ADA)).json()) == 4
+
+
+async def test_leaving_an_edited_message_replaces_its_turn(client: TestClient) -> None:
+    with client.fake_ai(["one", "two"]):
+        await client.post("/chat", json=_body("first", message="a"), headers=ADA)
+        await client.post("/chat", json=_body("second", message="b"), headers=ADA)
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        await _leave_mid_answer(client, _body("second, edited", message="b"))
+    saved = await _saved(client)
+    assert [text for _, text in saved[:3]] == ["first", "one", "second, edited"]
+    assert saved[3][1].startswith("t0 ")
+    assert len(saved) == 4
+    async with client.scope():
+        record = await client.app.ai.conversations.read_record("c1")
+        assert record is not None
+        assert len(record.branches) == 1
+
+
+@pytest.mark.parametrize("debug", [False, True])
+async def test_failure_is_reported_and_hidden_outside_debug(
+    start: ClientFactory, monkeypatch: pytest.MonkeyPatch, debug: bool
+) -> None:
+    async def broken(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        yield "wait"
+        raise RuntimeError("key sk-123 refused")
+
+    client = await start({"APP_DEBUG": str(debug).lower()})
+    reported = _record_reports(client, monkeypatch)
+
+    with client.fake_ai(FunctionModel(stream_function=broken)):
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    [error] = [e for e in _events(failed.text) if e["type"] == "error"]
+    assert ("sk-123" in failed.text) is debug
+    assert error["errorText"]
+    assert [str(exc) for exc in reported] == ["key sk-123 refused"]
+    assert (await client.get("/chat/c1", headers=ADA)).json() == []
+
+
+async def test_a_broken_error_reporter_does_not_hide_the_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def report(exc: BaseException, **context: Any) -> None:
+        raise OSError("the error service is down")
+
+    monkeypatch.setattr(client.app, "error_reporter", SimpleNamespace(report=report))
+    with client.fake_ai([]):
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    events = [e["type"] for e in _events(failed.text)]
+    assert "error" in events
+    assert events[-1] == "finish"
+
+
+async def test_a_store_failure_before_the_run_is_an_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = client.app.ai.conversations
+    read, reads = store.read_record, 0
+
+    async def fails_the_second_time(conversation_id: str) -> Any:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise OSError("database gone")
+        return await read(conversation_id)
+
+    reported = _record_reports(client, monkeypatch)
+    monkeypatch.setattr(store, "read_record", fails_the_second_time)
+    with client.fake_ai() as fake:
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    events = [e["type"] for e in _events(failed.text)]
+    assert "error" in events
+    assert events[-1] == "finish"
+    assert [str(exc) for exc in reported] == ["database gone"]
+    fake.assert_nothing_prompted()
+
+
+async def test_a_refused_answer_is_an_error_but_not_reported(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        yield "par"
+        raise ContentFilterError("blocked: sk-123")
+
+    reported = _record_reports(client, monkeypatch)
+    with client.fake_ai(FunctionModel(stream_function=refuse)):
+        refused = await client.post("/chat", json=_body("hi"), headers=ADA)
+    [error] = [e for e in _events(refused.text) if e["type"] == "error"]
+    assert "declined" in error["errorText"]
+    assert "sk-123" not in refused.text
+    assert reported == []
+    assert await _saved(client) == []
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+async def test_a_timed_out_answer_that_is_not_saved_is_an_error(
+    start: ClientFactory, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, agent, scope="ada", timeout=0.1)
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise ConversationConflict("c1") if conflict else OSError("disk full")
+
+    client = await start(handler=handler)
+    reported = _record_reports(client, monkeypatch)
+    monkeypatch.setattr(client.app.ai.conversations, "save", refuse)
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        late = await client.post("/chat", json=_body("hi"))
+    [error] = [e for e in _events(late.text) if e["type"] == "error"]
+    assert ("out of date" in error["errorText"]) is conflict
+    assert len(reported) == (0 if conflict else 1)
+
+
+async def test_messages_leave_out_validation_feedback(start: ClientFactory) -> None:
+    checked = Agent(capabilities=[ai.Karu()])
+
+    @checked.output_validator
+    def mentions_ticket(text: str) -> str:
+        if "ticket" not in text:
+            raise ModelRetry("INTERNAL: mention the ticket")
+        return text
+
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, checked, scope="ada")
+
+    client = await start(handler=handler)
+    with client.fake_ai(["no", "ticket 7"]):
+        await client.post("/chat", json=_body("hi"))
+    async with client.scope():
+        saved = _texts(await ai.messages("c1", scope="ada"))
+    assert [text for role, text in saved if role == "user"] == ["hi"]
+    assert "INTERNAL" not in str(saved)
+    assert "ticket 7" in saved[-1][1]
+
+
+async def test_a_message_waits_for_the_answer_before_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class QuickKeepalive(streaming._Adapter):
+        def __init__(self, **options: Any) -> None:
+            super().__init__(**options, keepalive_interval=0.01)
+
+    monkeypatch.setattr(streaming, "_Adapter", QuickKeepalive)
+    gate = asyncio.Event()
+
+    async def answer(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        yield f"answer {len(messages)}"
+        await gate.wait()
+
+    with client.fake_ai(FunctionModel(stream_function=answer)) as fake:
+        first = asyncio.create_task(client.post("/chat", json=_body("tab 1"), headers=ADA))
+        async with asyncio.timeout(5):
+            while not fake.prompts:
+                await asyncio.sleep(0.01)
+        second = asyncio.create_task(client.post("/chat", json=_body("tab 2"), headers=ADA))
+        await asyncio.sleep(0.1)
+        assert len(fake.prompts) == 1
+        gate.set()
+        await first
+        waited, _, _ = (await second).text.partition("data: ")
+    assert ": keepalive" in waited  # or a proxy would close the waiting response
+    assert [text for _, text in await _saved(client)] == ["tab 1", "answer 1", "tab 2", "answer 3"]
+
+
+async def test_a_message_right_after_a_stop_is_kept(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = client.app.ai.conversations
+    save, saving = store.save, asyncio.Event()
+
+    async def slow_save(*args: Any, **kwargs: Any) -> Any:
+        saving.set()
+        await asyncio.sleep(0.1)
+        return await save(*args, **kwargs)
+
+    monkeypatch.setattr(store, "save", slow_save)
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        stopped = asyncio.create_task(_leave_mid_answer(client, _body("stopped")))
+        await saving.wait()
+    with client.fake_ai("kept"):
+        await client.post("/chat", json=_body("next"), headers=ADA)
+    await stopped
+    saved = [text for _, text in await _saved(client)]
+    assert [saved[0], *saved[2:]] == ["stopped", "next", "kept"]
+
+
+async def test_a_change_from_another_process_wins(client: TestClient) -> None:
+    store = client.app.ai.conversations
+
+    async def interrupted(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        yield "slow"
+        async with client.scope():
+            other = await store.load("c1")
+            assert other is not None
+            other.messages.append(ModelRequest(parts=[UserPromptPart("elsewhere")]))
+            await store.save(other, scope="user:ada")
+
+    with client.fake_ai("first"):
+        await client.post("/chat", json=_body("start"), headers=ADA)
+    with client.fake_ai(FunctionModel(stream_function=interrupted)):
+        late = await client.post("/chat", json=_body("late"), headers=ADA)
+    [error] = [e for e in _events(late.text) if e["type"] == "error"]
+    assert "out of date" in error["errorText"]
+    assert [text for _, text in await _saved(client)] == ["start", "first", "elsewhere"]
+
+
+async def test_request_limit_counts_one_message_not_the_conversation(client: TestClient) -> None:
+    with client.fake_ai("ok") as fake:
+        for i in range(52):
+            await client.post("/chat", json=_body(f"q{i}"), headers=ADA)
+        fake.assert_prompted(times=52)
+    assert len((await client.get("/chat/c1", headers=ADA)).json()) == 104
+
+
+async def test_usage_limits_apply_to_each_message(start: ClientFactory) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        limits = UsageLimits(request_limit=1, output_tokens_limit=3)
+        return await ai.chat(request, agent, scope="ada", usage_limits=limits)
+
+    client = await start(handler=handler)
+    with client.fake_ai("two words"):
+        for i in range(4):
+            answer = await client.post("/chat", json=_body(f"q{i}"))
+            assert [e for e in _events(answer.text) if e["type"] == "error"] == []
+    with client.fake_ai("far more words than the limit allows"):
+        answer = await client.post("/chat", json=_body("long"))
+        assert [e for e in _events(answer.text) if e["type"] == "error"]
+
+
+async def test_leaving_keeps_answers_that_follow_an_interrupted_tool_call(
+    start: ClientFactory,
+) -> None:
+    tool_agent = Agent(name="support", capabilities=[ai.Karu()])
+    started = asyncio.Event()
+
+    @tool_agent.tool_plain
+    async def look_up() -> str:
+        started.set()
+        await asyncio.sleep(30)
+        return "never"
+
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, tool_agent, scope="ada")
+
+    client = await start(handler=handler)
+    with client.fake_ai(TestModel()):
+        async with client.stream("POST", "/chat", json=_body("q1")) as response:
+            async for _ in response.aiter_bytes():
+                if started.is_set():
+                    break
+    with client.fake_ai("full answer"):
+        await client.post("/chat", json=_body("q2"))
+    with client.fake_ai(FunctionModel(stream_function=_slow)):
+        await _leave_mid_answer(client, _body("q3"))
+    async with client.scope():
+        saved = [text for _, text in _texts(await ai.messages("c1", scope="ada")) if text]
+        record = await client.app.ai.conversations.read_record("c1")
+    assert saved[:4] == ["q1", "q2", "full answer", "q3"]
+    assert saved[4].startswith("t0 ")
+    assert record is not None
+    assert not record.branches
+
+
+async def test_failing_to_save_an_interrupted_edit_keeps_the_old_turn(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with client.fake_ai("one"):
+        await client.post("/chat", json=_body("first", message="a"), headers=ADA)
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client.app.ai.conversations, "save", refuse)
+        with client.fake_ai(FunctionModel(stream_function=_slow)):
+            await _leave_mid_answer(client, _body("edited", message="a"))
+    saved = await _saved(client)
+    assert [text for _, text in saved] == ["first", "one"]
+
+
+async def test_messages_leave_out_the_system_prompt(start: ClientFactory) -> None:
+    prompted = Agent(system_prompt="SECRET", capabilities=[ai.Karu()])
+
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, prompted, scope="ada")
+
+    client = await start(handler=handler)
+    with client.fake_ai("hello"):
+        await client.post("/chat", json=_body("hi"))
+    async with client.scope():
+        saved = await ai.messages("c1", scope="ada")
+    assert _texts(saved) == [("user", "hi"), ("assistant", "hello")]
+
+
+async def test_outdated_requests_ask_for_a_reload_and_are_not_reported(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reported = _record_reports(client, monkeypatch)
+
+    with client.fake_ai("one"):
+        await client.post("/chat", json=_body("first"), headers=ADA)
+        regenerate = {**_body("unsaved"), "trigger": "regenerate-message"}
+        refused = await client.post("/chat", json=regenerate, headers=ADA)
+    [error] = [e for e in _events(refused.text) if e["type"] == "error"]
+    assert "Reload it" in error["errorText"]
+    assert reported == []

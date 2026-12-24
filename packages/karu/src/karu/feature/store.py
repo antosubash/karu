@@ -150,21 +150,16 @@ class DatabaseFeatureStore:
         return karu_date.now()
 
     async def _hint[T](self, op: Any) -> T:
-        from karu.db.errors import DBError
+        from karu.db.errors import missing_table_hint
 
-        try:
+        hint = (
+            f"Features table missing ({self._table}); "
+            "add `features_migration()` to Options.migrations or call "
+            "`await create_features_table(schema)` in a migration."
+        )
+        with missing_table_hint([self._table], hint):
             result: T = await op
             return result
-        except DBError as exc:
-            msg = str(exc).lower()
-            if ("no such table" in msg or "does not exist" in msg) and self._table.lower() in msg:
-                raise DBError(
-                    f"Features table missing ({self._table}); "
-                    "add `features_migration()` to Options.migrations or call "
-                    "`await create_features_table(schema)` in a migration. "
-                    f"Original error: {exc}"
-                ) from exc
-            raise
 
     async def get(self, name: str, scope_key: str) -> tuple[bool, Any]:
         row: dict[str, Any] | None = await self._hint(

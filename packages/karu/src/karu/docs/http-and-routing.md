@@ -22,7 +22,7 @@ Response builders exported by `karu.web`:
 
 Error helpers:
 
-- `abort(status, detail=None, *, reason=None)` / `abortf(status, fmt, *args, reason=None)` raise an `HttpError` (like Laravel's `abort()`), so the handler always stops and the error goes through `Errors(render=...)` and the default renderer like any raised error. `return abort(...)` still type-checks (`NoReturn`). `fail(exc)` raises `exc`.
+- `abort(status, detail=None, *, reason=None)` / `abortf(status, fmt, *args, reason=None)` raise an `HttpError`, so the handler always stops and the error goes through `Errors(render=...)` and the default renderer like any raised error. `return abort(...)` still type-checks (`NoReturn`). `fail(exc)` raises `exc`.
 - `HttpError(detail=None, *, status_code=None, headers=None, reason=None)` — subclass it or pass `reason=` for a per-instance `X-Karu-Reason` code.
 - `Errors` and `render_error` customize error rendering (see *Error rendering* below).
 
@@ -95,7 +95,7 @@ Key `Router` methods:
 
 ## OpenAPI 3.1 (`karu.openapi`)
 
-Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`:
+Enable automatic OpenAPI 3.1 schema generation and interactive docs by passing `OpenAPIConfig` (exported from `karu` and `karu.openapi`) to `Options(openapi=...)`, or by setting `OPENAPI_ENABLED=true` (plus optional `OPENAPI_TITLE`, `OPENAPI_VERSION`, `OPENAPI_PATH`, `OPENAPI_DOCS_PATH`, `OPENAPI_SCALAR_PATH`) in `.env` when `Options.openapi` is omitted:
 
 ```python
 from karu import App, OpenAPIConfig, Options, Routes
@@ -114,7 +114,7 @@ app = App(
 ```
 
 - Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
-- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas, and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `r.validate()` / `r.validate_query()` calls), route/stack middleware (`Authenticate` security schemes & `401`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
 - Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)
@@ -129,9 +129,9 @@ Every `App` owns one in-process hub at `app.reverb` (`ChannelHub`) and one `app.
 2. The server sends `{"event": "karu:connection_established", "data": {"socket_id": "..."}}`. Clients send that id back as the `X-Socket-ID` header on HTTP requests.
 3. Client frames: `{"event": "karu:subscribe", "data": {"channel", "auth"?, "channel_data"?, "since_seq"?}}`, `karu:unsubscribe`, `karu:ping` (→ `karu:pong`); anything else goes to `serve(ws, on_message=fn)` or gets `karu:error`. Replies: `karu_internal:subscription_succeeded` (presence: `{"presence": {"ids", "hash", "count"}}` — the cluster-wide roster; with history also `"seq"`, the channel's latest sequence number), `karu:subscription_error` (`403`), `karu_internal:resume_failed` (see below), and for presence peers `karu_internal:member_added` / `karu_internal:member_removed`. Channel names allow 1-200 of ASCII letters, digits and `_ - = @ , . ;` (no `:`).
 
-**Channel auth route.** Call `karu.broadcast.routes(router)` inside your web middleware group to register `POST /broadcasting/auth` (name `broadcasting.auth`); session, auth and CSRF middleware apply as for any route. Input (form or JSON): `socket_id`, `channel_name`. It runs the hub authorizers and returns `{"auth": "<hmac>"}` (+ `channel_data` for presence) — an HMAC-SHA256 over `socket_id:channel[:channel_data]` keyed by an HKDF subkey of `APP_KEY` (rotation-aware). Send it as `auth` in `karu:subscribe`; the socket verifies it without needing the session. `400` for malformed input, `403` when unauthorized. If a channel authorizer *raises*, the route answers `500` (as Laravel does; only a falsy result is `403`) and the normal error reporter logs it once with a note naming the channel.
+**Channel auth route.** Call `karu.broadcast.routes(router)` inside your web middleware group to register `POST /broadcasting/auth` (name `broadcasting.auth`); session, auth and CSRF middleware apply as for any route. Input (form or JSON): `socket_id`, `channel_name`. It runs the hub authorizers and returns `{"auth": "<hmac>"}` (+ `channel_data` for presence) — an HMAC-SHA256 over `socket_id:channel[:channel_data]` keyed by an HKDF subkey of `APP_KEY` (rotation-aware). Send it as `auth` in `karu:subscribe`; the socket verifies it without needing the session. `400` for malformed input, `403` when unauthorized. If a channel authorizer *raises*, the route answers `500` (only a falsy result is `403`) and the normal error reporter logs it once with a note naming the channel.
 
-**Broadcasting events (`karu.broadcast`).** An event opts in by defining `broadcast_on()` (protocol `BroadcastsOn`), returning channel names or `Channel("news")` / `PrivateChannel("orders.1")` / `PresenceChannel("room.1")`. Optional: `broadcast_as()` (event name, default class name), `broadcast_with()` (payload, default the event's JSON fields through the fail-closed encoder — `SecretStr` raises), `broadcast_when()`, class attributes `broadcast_queued = True` (publish from a `karu.broadcast.publish` queue job, like Laravel's `ShouldBroadcast`; otherwise it publishes synchronously, like `ShouldBroadcastNow`), `broadcast_queue`, `broadcast_connection`. Dispatching it with `karu.event.dispatch(event)` broadcasts after the dispatcher's listeners and, inside a transaction, after commit. Faked or muted events do not broadcast.
+**Broadcasting events (`karu.broadcast`).** An event opts in by defining `broadcast_on()` (protocol `BroadcastsOn`), returning channel names or `Channel("news")` / `PrivateChannel("orders.1")` / `PresenceChannel("room.1")`. Optional: `broadcast_as()` (event name, default class name), `broadcast_with()` (payload, default the event's JSON fields through the fail-closed encoder — `SecretStr` raises), `broadcast_when()`, class attributes `broadcast_queued = True` (publish from a `karu.broadcast.publish` queue job; otherwise it publishes synchronously), `broadcast_queue`, `broadcast_connection`. Dispatching it with `karu.event.dispatch(event)` broadcasts after the dispatcher's listeners and, inside a transaction, after commit. Faked or muted events do not broadcast.
 
 ```python
 @dataclass

@@ -1,8 +1,8 @@
-"""Database seeders for the Karu starter application."""
+"""The `notes` database seeder."""
 
 from __future__ import annotations
 
-from app.factories import NoteFactory
+from app.database.factories import NoteFactory
 from karu.db import DB
 from karu.seed import seeder
 

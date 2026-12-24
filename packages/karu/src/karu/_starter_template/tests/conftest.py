@@ -1,0 +1,20 @@
+"""Shared test setup for {{app_name}}: every test builds its own application."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+
+import pytest
+from karu.config import read_testing_env
+from karu.crypt import generate_key
+from karu.testing import TestClient
+
+from app.bootstrap import create_options
+
+
+@pytest.fixture
+async def client() -> AsyncGenerator[TestClient]:
+    """A client for the real application, configured for testing."""
+    env = read_testing_env({"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"})
+    async with TestClient(create_options(env)) as test_client:
+        yield test_client

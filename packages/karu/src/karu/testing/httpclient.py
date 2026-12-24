@@ -60,7 +60,7 @@ class HttpFake:
     ) -> Self:
         """Register wildcard URL pattern(s) mapped to a response or callable.
 
-        ``fake("api.test/*", response)`` or Laravel-style ``fake({"api.test/*": response, ...})``.
+        ``fake("api.test/*", response)`` or a mapping, ``fake({"api.test/*": response, ...})``.
         """
         if isinstance(pattern, Mapping):
             for key, value in pattern.items():

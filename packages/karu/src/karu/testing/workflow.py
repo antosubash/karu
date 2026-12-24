@@ -22,6 +22,7 @@ class _RecordingWorkflowManager(WorkflowManager):
             workflows=workflows,
             queue_resolver=None,
             clock=clock,
+            app=fake._app,
         )
         self._fake = fake
 
@@ -34,7 +35,6 @@ class _RecordingWorkflowManager(WorkflowManager):
         queue: str | None = None,
         parent_run_id: str | None = None,
     ) -> str:
-        _ = queue
         name = workflow_name_of(workflow_cls_or_name)
         if name not in self._registry and isinstance(workflow_cls_or_name, type):
             self.register(workflow_cls_or_name)
@@ -45,6 +45,7 @@ class _RecordingWorkflowManager(WorkflowManager):
             name=name,
             payload=data,
             parent_run_id=parent_run_id,
+            queue=queue,
             now=self._now(),
         )
         self._fake.started.append((rid, name, data))

@@ -46,7 +46,7 @@ Key exports in `karu.validation`:
 2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`).
 3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts). Rules are skipped for paths (and their children) that already failed Phase 1.
 
-Model hooks (all optional, plain methods/classmethods returning data — the Laravel FormRequest equivalents):
+Model hooks (all optional, plain methods/classmethods returning data):
 
 ```python
 class CreateBooking(BaseModel):
@@ -153,7 +153,7 @@ Exports:
 
 `stacks.web` starts empty — explicitly register `EncryptCookies()`, `StartSession()`, and `ValidateCSRFToken()` on `stacks.web` inside `Options(middleware=...)`. When `store=None` (the default), `StartSession()` lazily resolves the store from `SESSION_DRIVER` (`cookie`, `database`, `memory`, `file`, or `redis`), or you can pass an explicit store / `options.session_store`. Cookie attributes are configured via `SESSION_COOKIE`, `SESSION_LIFETIME`, `SESSION_SECURE_COOKIE`, `SESSION_HTTP_ONLY`, `SESSION_SAME_SITE`, `SESSION_DOMAIN`, `SESSION_PATH` (the HTTP cookie `Path`, default `"/"`), and `SESSION_PREFIX` (Redis key prefix, default `"karu_sess:"`; set per app when apps share a Redis). For `SESSION_DRIVER=file`, override the session directory with `SESSION_FILES_PATH` (defaults to `<env.root>/storage/sessions`; relative paths resolve against `env.root`).
 
-On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `419` ("Page Expired", as in Laravel) with header `X-CSRF-Error: token-mismatch`. When the request carried no session cookie at all, `X-Karu-Reason` is `csrf-session-missing` (instead of `csrf-token-mismatch`) and the message names the cookie and points at `SESSION_SECURE_COOKIE` (a `Secure` cookie is never sent back over plain `http`).
+On a `Session` instance, read data/flash keys with `session.get(key)` and the CSRF token with `session.token()` (there are no `get_flash()` or `csrf_token()` methods). `StartSession` issues the readable `XSRF-TOKEN` cookie on responses (not `ValidateCSRFToken`). On missing or invalid CSRF tokens, `ValidateCSRFToken` raises `CSRFTokenMismatchError`, which returns HTTP `419` ("Page Expired") with header `X-CSRF-Error: token-mismatch`. When the request carried no session cookie at all, `X-Karu-Reason` is `csrf-session-missing` (instead of `csrf-token-mismatch`) and the message names the cookie and points at `SESSION_SECURE_COOKIE` (a `Secure` cookie is never sent back over plain `http`).
 
 ## Cache (`karu.cache`) & Redis (`karu.redis`)
 

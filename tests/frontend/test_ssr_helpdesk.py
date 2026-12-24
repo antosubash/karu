@@ -278,7 +278,7 @@ def test_ssr_scaffold_env_mail_hints_and_smoke_assertion(tmp_path: Path) -> None
     ):
         assert line in env_example
 
-    smoke = (target / "tests" / "test_smoke.py").read_text(encoding="utf-8")
+    smoke = (target / "tests" / "feature" / "test_home.py").read_text(encoding="utf-8")
     assert 'home.assert_dont_see(\'name="_token" value=""\')' in smoke
     assert "home.assert_dont_see('value=\"\"')" not in smoke
 

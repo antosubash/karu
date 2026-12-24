@@ -72,7 +72,7 @@ Exports:
 
 - Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
 - Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
-- Redirects: **off by default** (as in `httpx`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on (Laravel's `Http::` follows by default); `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
+- Redirects: **off by default** (as in `httpx`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.
@@ -112,7 +112,7 @@ Top-level helpers in `karu.process`:
 
 - Configuration: `path(cwd)`, `timeout(seconds)`, `idle_timeout(seconds)`, `env(mapping)`, `input(data)`, `quietly(flag=True)`, `on_stdout(cb)`, `on_stderr(cb)`.
 - Execution: `run(args)`, `shell(cmd)`, `start(args)`, `start_shell(cmd)`, `pipe(steps_or_builder, *, input=None, stop_on_error=True)` (UTF-8 text chaining; binary stdout is decoded with UTF-8 replacement), `pool(tasks_or_builder)`.
-- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`. `ProcessTimeoutError` names the timeout and the command (`Process exceeded timeout of 0.5s. Command: sleep 30`); a failure inside `pool(...)` is prefixed with the step (`Pool step 'slow': ...`, also `exc.step`) and, like Laravel's pool, aborts `pool()` (other steps are cancelled and their results lost) — give each step its own `process.timeout(...)` and catch per step if you need partial results.
+- Types & errors: `OutputCallback`, `PendingProcess`, `RunningProcess`, `Pipe`, `PipeStep`, `Pool`, `PoolResults`, `Result`, `ProcessError`, `ProcessTimeoutError`. `ProcessTimeoutError` names the timeout and the command (`Process exceeded timeout of 0.5s. Command: sleep 30`); a failure inside `pool(...)` is prefixed with the step (`Pool step 'slow': ...`, also `exc.step`) and aborts `pool()` (other steps are cancelled and their results lost) — give each step its own `process.timeout(...)` and catch per step if you need partial results.
 
 ## Mail (`karu.mail`)
 
@@ -177,11 +177,12 @@ Per-`App` SMS manager (`app.sms` / `karu.sms.send(...)`) configured via `Options
 ```python
 from karu import sms
 
-await sms.send("+15551234567", "Your verification code is 123456")
+phone = sms.normalize("(555) 123-4567", default_country_code="1")
+await sms.send(phone, "Your verification code is 123456")
 ```
 
-- **Types:** `SmsMessage(to, body, *, from_=None, metadata=...)`, `SmsReceipt`, `SmsDriver`, `SmsError`, `SmsManager`.
-- **Drivers:** `LogSmsDriver` (default), `MemorySmsDriver`, `TwilioSmsDriver(account_sid, auth_token, from_number, ...)`, `VonageSmsDriver(api_key, api_secret, from_number, ...)`.
+- **Types & helpers:** `SmsMessage(to, body, *, from_=None, metadata=...)`, `PendingSms`, `SmsReceipt`, `SmsDriver`, `SmsError`, `SmsManager` (with fluent `app.sms.to(phone).send(body)` and driver switching via `app.sms.use(driver)`), and E.164 normalization via `karu.sms.normalize(phone, *, default_country_code=None)`.
+- **Drivers:** `LogSmsDriver` (default), `MemorySmsDriver`, `TwilioSmsDriver(account_sid, auth_token, from_number, ...)`, `VonageSmsDriver(api_key, api_secret, from_number, ...)`, `TelnyxSmsDriver(api_key, from_number="", *, messaging_profile_id=None, ...)` (`SMS_DRIVER=telnyx`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`).
 
 ## Slack (`karu.slack`)
 
@@ -205,7 +206,8 @@ await slack.send(
 ```
 
 - **Drivers:** `LogSlackDriver` (default), `MemorySlackDriver`, `WebhookSlackDriver(webhook_url, ...)`, `ApiSlackDriver(bot_token, default_channel=None, ...)`.
-- **Webhook verification:** `VerifySlackSignature(signing_secret, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, failing closed with `401`.
+- **OAuth v2:** Build install URLs with `authorize_url(client_id, *, scopes, redirect_uri, state, user_scopes=None)` and exchange callback codes with `await install(client_id, client_secret, code, *, redirect_uri=None) -> SlackOAuthInstall`.
+- **Interactive actions & webhook verification:** Route Block Kit actions with `SlackInteractionRouter` (`register(action_id, handler)`, `dispatch(interaction)`), `SlackInteraction`, `SlackAction`, and `SlackInteractionJob`. `VerifySlackSignature(signing_secret=None, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, falling back to `app.config.slack.signing_secret` (`SLACK_SIGNING_SECRET`) when `signing_secret` is omitted, and failing closed with `401`.
 
 ## Notifications (`karu.notification`)
 

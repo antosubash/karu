@@ -64,7 +64,13 @@ class VerifySlackSignature:
     def _resolve_secret(self, r: Request) -> str:
         secret = self._signing_secret
         if secret is None:
-            return ""
+            app = r.app
+            if app is None:
+                return ""
+            cfg = getattr(app, "config", None)
+            slack_cfg = getattr(cfg, "slack", None)
+            raw = getattr(slack_cfg, "signing_secret", None)
+            return unwrap_secret(raw).strip()
         if isinstance(secret, (str, SecretStr)):
             return unwrap_secret(secret).strip()
         return unwrap_secret(secret(r)).strip()

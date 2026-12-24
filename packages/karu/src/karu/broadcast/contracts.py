@@ -20,9 +20,8 @@ class BroadcastsOn(Protocol):
     - ``broadcast_as() -> str``: event name clients listen for (default: class name);
     - ``broadcast_with() -> Mapping[str, Any]``: payload (default: the event's JSON fields);
     - ``broadcast_when() -> bool``: return False to skip;
-    - ``broadcast_queued: bool`` class attribute: True publishes from a queue job
-      (Laravel's ``ShouldBroadcast``); False/absent publishes synchronously after commit
-      (``ShouldBroadcastNow``);
+    - ``broadcast_queued: bool`` class attribute: True publishes from a queue job;
+      False/absent publishes synchronously after commit;
     - ``broadcast_queue`` / ``broadcast_connection``: queue name / connection for queued ones.
     """
 

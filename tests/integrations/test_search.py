@@ -14,16 +14,19 @@ from karu import App, Options, SecretStr
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import open_db
+from karu.db.errors import DBError
 from karu.schema import Schema
 from karu.search import (
     DatabaseSearchEngine,
     MeilisearchEngine,
     MemorySearchEngine,
     NullSearchEngine,
+    PgVectorSearchEngine,
     SearchError,
     SearchQuery,
     TurbopufferEngine,
     TypesenseEngine,
+    create_pgvector_documents_table,
     create_search_documents_table,
     search_documents_migration,
 )
@@ -106,6 +109,21 @@ async def test_database_search_engine_contract_postgres(pg_schema_url: str) -> N
         st = await engine.status()
         assert st["engine"] == "database"
         assert st["dialect"] == "postgresql"
+    finally:
+        await db.close()
+
+
+@pytest.mark.integration
+async def test_pgvector_search_engine_contract_postgres(pg_schema_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(pg_schema_url)))
+    try:
+        try:
+            await db.exec("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
+        except DBError as exc:
+            pytest.skip(f"pgvector extension unavailable on Postgres server: {exc}")
+        await create_pgvector_documents_table(Schema(db), dimensions=3)
+        engine = PgVectorSearchEngine(db, metric="cosine")
+        await contract_search_engine(engine, vector_only=True)
     finally:
         await db.close()
 

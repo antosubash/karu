@@ -43,7 +43,7 @@ Column & primary-key helpers in `karu.model`:
 | `Annotated[SecretStr \| None, model.encrypted()]` (Karu or Pydantic `SecretStr`) | same | `SecretStr` (redacted repr, refuses JSON) |
 | `Annotated[Encrypted[str] \| None, model.encrypted()]` | same | `Encrypted[str]` (`.value`, refuses JSON) |
 
-`SecretStr` / `Encrypted` values are unwrapped before encryption (never stored as their `"**********"` mask). Any other value type (`int`, `dict`, `bytes`, ...) raises `TypeError` instead of being silently `str()`-ed — serialize it yourself first (e.g. `karu.json.dumps(...)`). Ciphertext is bound to the `"crypt"` domain and key, not to a table, column or row (same as Laravel's `encrypted` cast) so renaming columns never breaks decryption; do not treat a ciphertext copied between rows as tamper-evident.
+`SecretStr` / `Encrypted` values are unwrapped before encryption (never stored as their `"**********"` mask). Any other value type (`int`, `dict`, `bytes`, ...) raises `TypeError` instead of being silently `str()`-ed — serialize it yourself first (e.g. `karu.json.dumps(...)`). Ciphertext is bound to the `"crypt"` domain and key, not to a table, column or row so renaming columns never breaks decryption; do not treat a ciphertext copied between rows as tamper-evident.
 
 ## CRUD and `ModelQuery`
 
@@ -58,7 +58,7 @@ Top-level CRUD helpers in `karu.model` (pass `db=db` as a keyword argument):
 - Filters & scopes: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_in`, `where_not_in`, `where_null`, `where_not_null`, `where_between`, `where_date`, `where_json`, `when`, `scope`, `with_trashed`, `only_trashed`.
 - Ordering & locking: `order_by`, `latest`, `oldest`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
 - Execution: `get`, `first`, `first_or_fail`, `sole`, `find`, `find_or_fail`, `count`, `exists`, `pluck`, `value`, `sum`, `avg`, `min`, `max`, `chunk`, `cursor` (an async context manager: `async with model.query(Post).cursor() as posts: async for post in posts: ...`).
-- Bulk writes (one SQL statement over the matched rows; return the affected-row count; **no model events or hooks fire**, as with Laravel's `Model::where(...)->update()`): `update({"status": "archived"})` (field or column names; encrypted / JSON fields are encoded, `updated_at` is touched, unknown keys and the primary key raise `ValueError`), `delete()` (soft delete when the model has `soft_delete_col()`, otherwise a real `DELETE`), `force_delete()` (always `DELETE`; chain `.with_trashed()` to include trashed rows), `restore()` (trashed rows only), `increment(field, amount=1, extra=None)` / `decrement(...)` (`amount` may be a `Decimal`).
+- Bulk writes (one SQL statement over the matched rows; return the affected-row count; **no model events or hooks fire**): `update({"status": "archived"})` (field or column names; encrypted / JSON fields are encoded, `updated_at` is touched, unknown keys and the primary key raise `ValueError`), `delete()` (soft delete when the model has `soft_delete_col()`, otherwise a real `DELETE`), `force_delete()` (always `DELETE`; chain `.with_trashed()` to include trashed rows), `restore()` (trashed rows only), `increment(field, amount=1, extra=None)` / `decrement(...)` (`amount` may be a `Decimal`).
 - Subqueries: `where_in` / `where_not_in` also accept a `Query` selecting one column or another `ModelQuery` (its primary key is selected unless you chose columns): `model.query(Order).where_in("user_id", model.query(User).where("banned", True))`.
 - Relations (all return the same typed `ModelQuery[M]`): `with_(*rels)`, `with_where`, `with_required`, `has`, `has_where`, `doesnt_have`, `has_count_where(rel, op, n)`, `where_belongs_to`, and aggregates `with_count(rel, as_=None)`, `with_sum/avg/min/max(rel, col)`, `with_exists`. Aggregate values are read per row with `model.aggregate(row, "comments_count")` (default alias `<rel>_count`, or the `as_=` name); they are not attributes on the model.
 - Pagination: `paginate(page=1, per_page=15)`, `simple_paginate(page=1, per_page=15)`, `cursor_paginate(order_column=None, direction="asc", cursor=None, per_page=15)`.
@@ -142,7 +142,7 @@ Eager loading and relation helpers:
 - `ScrollMetadata` (used with Inertia `scroll()` props)
 - Query helpers: `paginate_query`, `simple_paginate_query`, `cursor_paginate_query`
 
-Every paginator has `.map(fn)` (e.g. to turn models into API resources, keeping the metadata) and `.to_dict()`, and serializes through `karu.web.json(...)` / `karu.json.dumps(...)` **as its `to_dict()`**. JSON payload shapes (`items` holds the page; there is no Laravel-style `data`/`links`/`meta` envelope — build one from these fields if your clients need it):
+Every paginator has `.map(fn)` (e.g. to turn models into API resources, keeping the metadata) and `.to_dict()`, and serializes through `karu.web.json(...)` / `karu.json.dumps(...)` **as its `to_dict()`**. JSON payload shapes (`items` holds the page; there is no `data`/`links`/`meta` envelope — build one from these fields if your clients need it):
 
 ```text
 Paginator (.paginate):         {"items": [...], "total": 42, "per_page": 15, "current_page": 2,

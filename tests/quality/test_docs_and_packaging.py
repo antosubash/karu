@@ -1,4 +1,4 @@
-"""Tests for Phase 8 bundled docs, starter agent skills, and v0.1.0 metadata."""
+"""Tests for Phase 8 bundled docs, starter agent skills, and v0.2.0 metadata."""
 
 from __future__ import annotations
 

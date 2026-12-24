@@ -12,7 +12,7 @@ export interface LivePropConfig {
 export type LivePropsMap = Record<string, LivePropConfig>;
 
 export interface UseLivePropsOptions {
-  /** WebSocket endpoint path or absolute ws(s):// URL (defaults to `/app`). */
+  /** WebSocket endpoint path or absolute ws(s):// URL (defaults to `/ws`). */
   url?: string;
   /** Authorization endpoint for private/presence channels (defaults to `/broadcasting/auth`). */
   authEndpoint?: string;
@@ -124,7 +124,7 @@ function matchLivePropsByDelay(
  */
 export function useLiveProps(options: UseLivePropsOptions = {}): void {
   const {
-    url = "/app",
+    url = "/ws",
     authEndpoint = "/broadcasting/auth",
     enabled = true,
     onConnected,

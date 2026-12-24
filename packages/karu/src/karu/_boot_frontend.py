@@ -1,0 +1,121 @@
+"""Lazy builders and App mixin for the frontend: views, Vite, head tags, Inertia, translations."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from karu._internal.fs import resolve_app_dir
+
+__all__ = ["FrontendAppMixin", "build_translations", "init_frontend_state"]
+
+
+def init_frontend_state(app: Any, registrar: Any) -> None:
+    """Attach the packages' views and assets, and the lazy state, onto App."""
+    app._view_namespaces = dict(registrar.view_namespaces)
+    app._vendor_asset_dirs = dict(registrar.vendor_asset_dirs)
+    app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
+
+
+def build_translations(app: Any, registrar: Any) -> Any:
+    """Load every language at boot. Raises ``TranslationFileError`` or ``ValueError``."""
+    from karu.i18n.catalog import Translations
+
+    raw, cfg = app.options.locales_path, app.config
+    path = None if raw is None else resolve_app_dir(app, raw, fallback_cwd=True)
+    return Translations(
+        path,
+        default=cfg.app.locale,
+        package_paths=tuple(reversed(registrar.translation_dirs)),
+        auto_reload=cfg.app.env == "local" or cfg.app.debug,
+    )
+
+
+def _public_dir(app: Any) -> Path:
+    return resolve_app_dir(app, app.options.public_path or app.config.views.public_path)
+
+
+def _build_head_config(app: Any) -> Any:
+    from karu.head.models import HeadConfig
+
+    opt = app.options.head
+    if callable(opt):
+        return opt(app.config)
+    return opt if isinstance(opt, HeadConfig) else HeadConfig(site_name=app.config.app.name)
+
+
+def _build_vendor_assets(app: Any) -> Any:
+    from karu.view.assets import VendorAssets
+
+    assets = VendorAssets(_public_dir(app))
+    for ns, path in app._vendor_asset_dirs.items():
+        assets.register(ns, path)
+    return assets
+
+
+def _build_vite(app: Any) -> Any:
+    from karu.vite.vite import Vite
+
+    return Vite(_public_dir(app), app_env=app.config.app.env)
+
+
+def _build_views(app: Any) -> Any:
+    from karu.head.head import Head
+    from karu.view._head_global import HeadGlobal
+    from karu.view.engine import ViewEngine
+
+    raw = app.options.views_path or app.config.views.path
+    engine = ViewEngine(
+        resolve_app_dir(app, raw), app_env=app.config.app.env, debug=app.config.app.debug
+    )
+    for ns, path in app._view_namespaces.items():
+        engine.register_namespace(ns, path)
+    engine.register_function("head", HeadGlobal(lambda: Head(app.head_config)))
+    engine.register_function("vite", app.vite.tags)
+    engine.register_function("vite_react_refresh", app.vite.react_refresh)
+    engine.register_function("vendor_asset", app.vendor_assets.asset_url)
+    if app.options.configure_views is not None:
+        app.options.configure_views(engine)
+    return engine
+
+
+class FrontendAppMixin:
+    """Lazy ``app.views``, ``app.vite``, ``app.head_config`` and ``app.inertia``."""
+
+    _views: Any
+    _vendor_assets: Any
+    _vite: Any
+    _head_config: Any
+    _inertia: Any
+
+    @property
+    def views(self) -> Any:
+        if self._views is None:
+            self._views = _build_views(self)
+        return self._views
+
+    @property
+    def vendor_assets(self) -> Any:
+        if self._vendor_assets is None:
+            self._vendor_assets = _build_vendor_assets(self)
+        return self._vendor_assets
+
+    @property
+    def vite(self) -> Any:
+        if self._vite is None:
+            self._vite = _build_vite(self)
+        return self._vite
+
+    @property
+    def head_config(self) -> Any:
+        if self._head_config is None:
+            self._head_config = _build_head_config(self)
+        return self._head_config
+
+    @property
+    def inertia(self) -> Any:
+        if self._inertia is None:
+            from karu.inertia.render import build_inertia_manager
+
+            self._inertia = build_inertia_manager(self)
+        return self._inertia

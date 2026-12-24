@@ -17,10 +17,18 @@ import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
 from karu._internal.scope import current_unit
+from karu.console._click import ValueOption
 from karu.log.logger import shows_errors_on_stderr
 from karu.log.stdlib import RedactingFormatter, StdlibLogHandler
 
-__all__ = ["GracefulServer", "build_uvicorn_config"]
+__all__ = ["HOST_OPTION", "GracefulServer", "build_uvicorn_config", "url_host"]
+
+HOST_OPTION = ValueOption(["--host"], help="Address to listen on (SERVER_HOST).")
+
+
+def url_host(host: str) -> str:
+    """``host`` as it is written in a URL: an IPv6 address goes in brackets."""
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
 def build_uvicorn_config(

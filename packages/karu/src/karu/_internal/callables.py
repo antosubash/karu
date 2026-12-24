@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["await_if_needed", "callable_name", "takes_positional"]
+__all__ = ["await_if_needed", "call_with_accepted", "callable_name", "takes_positional"]
 
 
 async def await_if_needed(result: Any) -> Any:
@@ -18,6 +18,18 @@ def callable_name(fn: Any) -> str:
     """Return a readable name for ``fn``, which may be a function, a partial or an instance."""
     name = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None)
     return str(name or type(fn).__qualname__)
+
+
+def call_with_accepted(fn: Callable[..., Any], *args: Any) -> Any:
+    """Call ``fn`` with as many of ``args`` as it has positional parameters for."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return fn(*args)
+    if any(p.kind is p.VAR_POSITIONAL for p in params):
+        return fn(*args)
+    positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+    return fn(*args[: len(positional)])
 
 
 def takes_positional(

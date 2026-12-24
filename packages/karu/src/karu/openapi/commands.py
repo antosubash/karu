@@ -34,9 +34,7 @@ class OpenAPIExportCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("openapi:export requires an application instance.")
-            return 1
+        c.require_app()
 
         base_cfg = getattr(getattr(c.app, "options", None), "openapi", None)
         cfg = base_cfg if isinstance(base_cfg, OpenAPIConfig) else OpenAPIConfig()

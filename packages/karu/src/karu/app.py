@@ -11,10 +11,11 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 from karu import (
     _boot,
+    _boot_frontend,
     _boot_lifecycle,
-    _boot_phase5,
-    _boot_phase6,
+    _boot_queue,
     _boot_runtime,
+    _boot_services,
     _boot_tools,
     _boot_tracing,
 )
@@ -28,11 +29,10 @@ from karu.config.env import Env, read_env
 from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
 from karu.event.dispatcher import Dispatcher
-from karu.feature.manager import FeatureManager
 from karu.log.stdlib import forward_stdlib_logs
 from karu.middleware.base import MiddlewareStacks
 from karu.options import Options
-from karu.package import Registrar
+from karu.package import Hook, Registrar
 from karu.routing.matcher import CompiledRouter, RouteTableEntry
 from karu.urls.generator import Generator
 from karu.web.body import ASGIReceive
@@ -59,13 +59,16 @@ def _base_path(opts: Options) -> Path | None:
 
 
 class App(
-    _boot_phase6.Phase6AppMixin,
-    _boot_runtime.Phase4AppMixin,
-    _boot_phase5.Phase5AppMixin,
+    _boot_services.ServicesAppMixin,
+    _boot_frontend.FrontendAppMixin,
+    _boot_queue.QueueAppMixin,
     _boot_broadcast.BroadcastAppMixin,
     _boot_tools.ToolsAppMixin,
 ):
     """Self-contained Karu ASGI 3.0 application with zero global mutable state."""
+
+    _shutdown_hooks: tuple[Hook, ...]
+    _hooks_to_stop: tuple[Hook, ...]  # what the next shutdown runs
 
     def __init__(self, options: Options | None = None) -> None:
         opts = Options() if options is None else options
@@ -109,18 +112,16 @@ class App(
         app_logger, encrypter, proxies = _boot_runtime.init_core_services(
             opts, self.config, self.env, registrar, errors
         )
-        _boot_phase5.validate_queue_config(opts, self.config, queue_conns, errors, jobs)
-        _boot_phase5.validate_queued_listeners(listeners, queue_conns, errors)
-        _boot_phase6.validate_phase6_config(opts, self.config, registrar, errors)
+        _boot_queue.validate_queue_config(opts, self.config, queue_conns, errors, jobs)
+        _boot_queue.validate_queued_listeners(listeners, queue_conns, errors)
+        _boot_services.validate_services_config(opts, self.config, registrar, errors)
         _boot_broadcast.validate_broadcast_config(opts, self.config, errors)
 
         self._tracer_source = _boot_tracing.resolve_tracer_config(opts, self.config, errors)
 
-        from karu._boot_v020 import build_translations, resolve_metrics_config
-
         translations: Any = None
         try:
-            translations = build_translations(self, registrar)
+            translations = _boot_frontend.build_translations(self, registrar)
         except (KaruError, ValueError) as exc:
             errors.append(exc)
 
@@ -136,7 +137,7 @@ class App(
         self._tracer_stopped = False
         self.metrics: MetricsRegistry | None = None
         self._builtin_metrics: BuiltinMetrics | None = None
-        resolved_metrics = resolve_metrics_config(opts, self.config)
+        resolved_metrics = _boot.resolve_metrics_config(opts, self.config)
         if resolved_metrics is not None:
             from karu.metrics.collectors import setup_app_metrics
 
@@ -154,7 +155,8 @@ class App(
         self._hasher: Any = None
         self._rate_limiter: Any = None
         self._social: Any = None
-        _boot_runtime.init_phase4_state(self, registrar)
+        _boot_runtime.init_core_state(self, registrar)
+        _boot_frontend.init_frontend_state(self, registrar)
         self._session_store: Any = opts.session_store
         self.users: Any = opts.users
         self.password_rule: Any = opts.password_rule
@@ -162,9 +164,8 @@ class App(
         for reg in listeners:
             self.events.add(reg)
         self._feature_defs: Mapping[str, Any] = feature_defs
-        self._features: FeatureManager | None = None
-        _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
-        _boot_phase6.init_phase6_state(self, registrar)
+        _boot_queue.init_queue_state(self, registrar, jobs, ticks, queue_conns)
+        _boot_services.init_services_state(self, registrar)
         _boot_broadcast.init_broadcast_state(self, registrar)
         self._hooks_to_stop = self._shutdown_hooks
         self._services: dict[type[Any], Any] = services_map
@@ -238,24 +239,17 @@ class App(
         return self._rate_limiter
 
     @property
+    def session_guard(self) -> Any:
+        """Default ``SessionGuard`` derived from ``Options.users`` (declare users once)."""
+        from karu.auth.default_guard import default_session_guard
+
+        return default_session_guard(self)
+
+    @property
     def social(self) -> SocialManager:
         if self._social is None:
             self._social = _boot_runtime.build_social(self)
         return self._social
-
-    @property
-    def features(self) -> FeatureManager:
-        if self._features is None:
-            from karu._boot_v020 import build_feature_manager
-
-            self._features = build_feature_manager(self)
-        return self._features
-
-    def swap_features(self, manager: FeatureManager) -> FeatureManager:
-        """Replace this App's FeatureManager and return the previous one."""
-        previous = self.features
-        self._features = manager
-        return previous
 
     def set_clock(self, clock: Clock) -> None:
         """Bind a new Clock (used by TestClient for deterministic travel/freeze)."""
@@ -287,7 +281,7 @@ class App(
     async def _shutdown(self) -> None:
         self.stop_event.set()
         try:
-            await _boot_phase5.shutdown_phase5(self)
+            await _boot_queue.shutdown_queue(self)
             await self._background.shutdown(self.config.server.shutdown_timeout)
         finally:
             if self._exit_stack is not None:

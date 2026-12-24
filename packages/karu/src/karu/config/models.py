@@ -12,29 +12,27 @@ from karu.config._models_broadcast import (
     broadcast_from_env,
     server_workers_from_env,
 )
-from karu.config._models_phase6 import (
-    FilesystemsConfig,
-    MailConfig,
-    filesystems_from_env,
-    mail_from_env,
-)
-from karu.config._models_queue import QueueConfig, queue_from_env
-from karu.config._models_redis import RedisConfig, redis_from_env
-from karu.config._models_v020 import (
-    AIConfig,
-    FeaturesConfig,
+from karu.config._models_endpoints import (
     MetricsEnvConfig,
     OpenAPIEnvConfig,
+    metrics_from_env,
+    openapi_from_env,
+)
+from karu.config._models_mail import MailConfig, mail_from_env
+from karu.config._models_queue import QueueConfig, queue_from_env
+from karu.config._models_redis import RedisConfig, redis_from_env
+from karu.config._models_services import (
+    AIConfig,
+    FeaturesConfig,
     SearchConfig,
     WorkflowConfig,
     ai_from_env,
     features_from_env,
-    metrics_from_env,
-    openapi_from_env,
     search_from_env,
-    tracing_headers_from_env,
     workflow_from_env,
 )
+from karu.config._models_storage import FilesystemsConfig, filesystems_from_env
+from karu.config._names import normalize_names
 from karu.config._paths import anchor_sqlite_url
 from karu.config.env import Env
 
@@ -162,6 +160,9 @@ class CacheConfig:
     prefix: str = "karu_cache"
     url: SecretStr = field(default_factory=lambda: SecretStr(""))
 
+    def __post_init__(self) -> None:
+        normalize_names(self, "driver")
+
 
 @dataclass(frozen=True, slots=True)
 class SessionConfig:
@@ -176,6 +177,7 @@ class SessionConfig:
     prefix: str = "karu_sess:"
 
     def __post_init__(self) -> None:
+        normalize_names(self, "driver")
         _require_choice("SessionConfig.same_site", self.same_site, SAME_SITE_MODES)
 
 
@@ -189,6 +191,7 @@ class HashingConfig:
     bcrypt_rounds: int = 12
 
     def __post_init__(self) -> None:
+        normalize_names(self, "driver")
         _require_choice("HashingConfig.driver", self.driver, HASH_DRIVERS)
 
 
@@ -236,6 +239,28 @@ class Config:
 
 def default() -> Config:  # framework defaults
     return Config()
+
+
+def _tracing_headers(env: Env) -> dict[str, str]:
+    """Parse TRACING_HEADERS (comma-separated ``key=value`` pairs) into a dict."""
+    raw = env.string("TRACING_HEADERS", "").strip()
+    if not raw:
+        return {}
+    headers: dict[str, str] = {}
+    for idx, entry in enumerate(raw.split(","), start=1):
+        part = entry.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            env.report(f"Invalid TRACING_HEADERS entry #{idx}: expected 'key=value'.")
+            continue
+        key, value = part.split("=", 1)
+        clean_key = key.strip()
+        if not clean_key:
+            env.report(f"Invalid TRACING_HEADERS entry #{idx}: header name cannot be empty.")
+            continue
+        headers[clean_key] = value.strip()
+    return headers
 
 
 def from_env(env: Env) -> Config:
@@ -289,7 +314,7 @@ def from_env(env: Env) -> Config:
                 "TRACING_IGNORE_INCOMING_HEADERS", base.tracing.ignore_incoming_headers
             ),
             sample_ratio=env.float_("TRACING_SAMPLE_RATIO", base.tracing.sample_ratio),
-            headers=tracing_headers_from_env(env),
+            headers=_tracing_headers(env),
         ),
         database=DatabaseConfig(
             url=SecretStr(

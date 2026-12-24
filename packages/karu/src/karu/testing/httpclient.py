@@ -12,6 +12,7 @@ import httpx2
 
 from karu.httpclient.response import HttpResponse
 from karu.testing._predicates import call_predicate
+from karu.testing._sequence import in_order
 
 __all__ = ["HttpFake", "current_http_fake"]
 
@@ -101,22 +102,8 @@ class HttpFake:
         repeat_last: bool = False,
     ) -> Self:
         """Register an ordered sequence of responses for ``pattern``."""
-        items = list(responses)
-        if not items:
-            raise ValueError("HttpFake.sequence() requires at least one response.")
-        index = 0
-
-        def _next(_request: httpx2.Request) -> httpx2.Response:
-            nonlocal index
-            if index < len(items):
-                chosen = items[index]
-                index += 1
-                return _clone_response(chosen)
-            if repeat_last:
-                return _clone_response(items[-1])
-            raise AssertionError(f"HTTP fake sequence exhausted for pattern {pattern!r}.")
-
-        return self.fake(pattern, _next)
+        take = in_order(responses, f"HTTP fake sequence for {pattern!r}", repeat_last=repeat_last)
+        return self.fake(pattern, lambda _request: _clone_response(take()))
 
     def prevent_stray_requests(self, flag: bool = True) -> Self:
         """Fail when an outbound request does not match any registered rule."""

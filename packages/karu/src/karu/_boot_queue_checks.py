@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from karu._internal.redis_config import configured_urls
 from karu.queue.connections import RedisQueueConnection
 
 __all__ = ["validate_cache_backed_jobs", "validate_redis_queue_connections"]
@@ -13,11 +14,7 @@ __all__ = ["validate_cache_backed_jobs", "validate_redis_queue_connections"]
 def validate_redis_queue_connections(
     opts: Any, cfg: Any, queue_connections: Mapping[str, Any], errors: list[Exception]
 ) -> None:
-    known = set(opts.redis_urls or {})
-    if cfg.redis.url.get_secret_value().strip():
-        known.add("default")
-    if cfg.cache.url.get_secret_value().strip():
-        known.add("cache")
+    known = configured_urls(opts, cfg)
     for name, item in queue_connections.items():
         if isinstance(item, RedisQueueConnection) and item.redis not in known:
             errors.append(
@@ -39,12 +36,12 @@ def validate_cache_backed_jobs(
     """Fail at boot when a unique or debounced job needs a shared cache and has a local one.
 
     ``QueueManager`` already refuses this at dispatch; the config makes it knowable at startup."""
-    driver = str(cfg.queue.driver).strip().lower()
+    driver = cfg.queue.driver
     instance = queue_connections.get(driver)
     shared = driver in ("redis", "database") or bool(getattr(instance, "is_shared", False))
     if opts.cache_stores:
         return
-    cache = str(cfg.cache.driver).strip().lower()
+    cache = cfg.cache.driver
     if cache == "discard" and driver not in ("sync", "discard"):
         if names := _jobs_with(jobs, "debounce_for"):
             errors.append(

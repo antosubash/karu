@@ -1,4 +1,4 @@
-"""Phase 5a boot validation, lazy runtime builders, queued events, and App mixin."""
+"""Boot checks, lazy builders and App mixin for the queue, schedule, ticks and workflows."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from karu._boot import invoke_hook
+from karu._boot import resolve_option_or_factory
 from karu._boot_queue_checks import validate_cache_backed_jobs, validate_redis_queue_connections
+from karu._internal.callables import call_with_accepted
+from karu._internal.redis_config import configured_urls, connection_for
 from karu.event.queued import (
     QueuedEventJob,
     validate_queued_listeners,
@@ -19,13 +21,13 @@ from karu.queue.connections import BUILTIN_QUEUE_CONNECTIONS, QUEUE_PREFIX_RE
 _logger = logging.getLogger("karu.runtime")
 
 __all__ = [
-    "Phase5AppMixin",
+    "QueueAppMixin",
     "build_queue_manager",
     "build_schedule",
     "build_workflows",
-    "init_phase5_state",
-    "shutdown_phase5",
-    "start_phase5",
+    "init_queue_state",
+    "shutdown_queue",
+    "start_ticks",
     "validate_queue_config",
     "validate_queued_listeners",
     "wire_queued_events",
@@ -62,31 +64,25 @@ def validate_queue_config(
         )
     validate_redis_queue_connections(opts, cfg, queue_connections, errors)
     validate_cache_backed_jobs(opts, cfg, jobs, queue_connections, errors)
-    driver = str(cfg.queue.driver).strip().lower()
+    driver = cfg.queue.driver
     if driver not in BUILTIN_QUEUE_CONNECTIONS and driver not in queue_connections:
         errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))
         return
     if driver == "redis" and "redis" not in queue_connections:
-        has_redis_url = bool(cfg.redis.url.get_secret_value().strip())
-        redis_urls = opts.redis_urls or {}
-        has_named = "queue" in redis_urls or "default" in redis_urls
-        if not (has_redis_url or has_named):
-            errors.append(
-                ValueError(
-                    "QUEUE_DRIVER is 'redis' but no Redis connection is configured "
-                    "(set REDIS_URL or pass options.redis_urls or options.queue_connections)."
-                )
-            )
+        try:
+            connection_for("queue", configured_urls(opts, cfg), setting="QUEUE_DRIVER")
+        except ValueError as exc:
+            errors.append(exc)
 
 
-def init_phase5_state(
+def init_queue_state(
     app: Any,
     registrar: Any,
     jobs: tuple[Any, ...],
     ticks: tuple[Any, ...],
     queue_connections: Mapping[str, Any],
 ) -> None:
-    """Attach Phase 5a lazy runtime state and queued event hook onto App."""
+    """Attach the lazy queue, schedule and workflow state, and queued events, onto App."""
     sched_hooks = list(registrar.schedule_hooks)
     if app.options.schedule is not None:
         sched_hooks.append(app.options.schedule)
@@ -105,6 +101,17 @@ def init_phase5_state(
     wire_queued_events(app)
 
 
+def register_framework_jobs(registry: Any) -> None:
+    """Register allowlisted JSON mail, notification, and search sync jobs once."""
+    from karu.mail.manager import SendMailJob
+    from karu.notification.manager import SendNotificationJob
+    from karu.search.sync import SearchSyncJob
+
+    for job_cls in (SendMailJob, SendNotificationJob, SearchSyncJob):
+        if not registry.is_registered(job_cls.__karu_job_name__):
+            registry.register(job_cls)
+
+
 def build_queue_manager(app: Any) -> Any:
     """Build the per-App QueueManager with allowlisted jobs and configured drivers."""
     from karu._boot_runtime import AppClockProxy
@@ -114,7 +121,7 @@ def build_queue_manager(app: Any) -> Any:
     from karu.queue.manager import QueueManager
     from karu.workflow.manager import RunWorkflowJob
 
-    driver_name = str(app.config.queue.driver).strip().lower()
+    driver_name = app.config.queue.driver
     retry_after = float(app.config.queue.retry_after)
     clock_proxy = AppClockProxy(app)
 
@@ -159,13 +166,7 @@ def build_queue_manager(app: Any) -> Any:
     elif driver_name == "redis" and "redis" not in drivers:
         from karu.queue.redis_driver import RedisDriver
 
-        names = app.redis.names()
-        conn_name = "queue" if "queue" in names else "default"
-        if conn_name not in names:
-            raise ValueError(
-                "QUEUE_DRIVER is 'redis' but no Redis connection is configured "
-                "(set REDIS_URL or pass options.redis_urls or options.queue_connections)."
-            )
+        conn_name = connection_for("queue", app.redis.names(), setting="QUEUE_DRIVER")
         manager.register_driver(
             "redis",
             RedisDriver(
@@ -204,14 +205,26 @@ def build_schedule(app: Any) -> Any:
 
     sched = Schedule(timezone=app.config.app.timezone)
     for hook in app._schedule_hooks:
-        invoke_hook(hook, sched, app.config)
+        call_with_accepted(hook, sched, app.config)
     return sched
+
+
+def build_workflow_store(app: Any) -> Any:
+    """Resolve the WorkflowStore from Options.workflow_store or WorkflowConfig."""
+    opt = app.options.workflow_store
+    if opt is not None:
+        return resolve_option_or_factory(opt, app)
+    if app.config.workflow.store == "database":
+        from karu._boot_runtime import AppClockProxy
+        from karu.workflow.store_db import DatabaseWorkflowStore
+
+        return DatabaseWorkflowStore(app, clock=AppClockProxy(app))
+    return None
 
 
 def build_workflows(app: Any) -> Any:
     """Create the per-App WorkflowManager lazily from Options, WorkflowConfig, and registrations."""
     from karu._boot_runtime import AppClockProxy
-    from karu._boot_v020 import build_workflow_store
     from karu.workflow.manager import WorkflowManager
 
     return WorkflowManager(
@@ -224,7 +237,7 @@ def build_workflows(app: Any) -> Any:
     )
 
 
-def start_phase5(app: Any, process: str | None = None) -> None:
+def start_ticks(app: Any, process: str | None = None) -> None:
     """Start the per-App TickRunner for the ticks placed in ``process`` (all when ``None``)."""
     ticks = tuple(t for t in app._ticks if t.runs_in(process))
     if not ticks:
@@ -236,8 +249,8 @@ def start_phase5(app: Any, process: str | None = None) -> None:
     app._tick_runner.start()
 
 
-async def shutdown_phase5(app: Any) -> None:
-    """Stop any running TickRunner cleanly and release Phase 5 references."""
+async def shutdown_queue(app: Any) -> None:
+    """Stop the running ticks and drop the queue and workflow managers."""
     runner = getattr(app, "_tick_runner", None)
     if runner is not None:
         app._tick_runner = None
@@ -251,8 +264,8 @@ async def shutdown_phase5(app: Any) -> None:
         app._workflows = None
 
 
-class Phase5AppMixin:
-    """Lazy Phase 5 runtime properties and tick lifecycle hooks mixed into App."""
+class QueueAppMixin:
+    """Lazy ``app.queue``, ``app.schedule`` and ``app.workflows``, and the tick loops."""
 
     _queue: Any
     _schedule: Any
@@ -263,6 +276,7 @@ class Phase5AppMixin:
     def queue(self) -> Any:
         if self._queue is None:
             self._queue = build_queue_manager(self)
+        register_framework_jobs(self._queue.registry)  # also when a test replaced the manager
         return self._queue
 
     @property
@@ -295,7 +309,7 @@ class Phase5AppMixin:
         ``process`` is the kind of process starting them (``"serve"``, ``"queue"``,
         ``"schedule"``, ...); only ticks placed there (``Tick.processes``) start. ``None`` starts
         every tick."""
-        start_phase5(self, process)
+        start_ticks(self, process)
 
     async def run_tick(self, name: str) -> None:
         """Run the named tick once inside an app scope, propagating its exceptions (tests)."""
@@ -304,4 +318,4 @@ class Phase5AppMixin:
         await run_tick(self, name)
 
     async def stop_ticks(self) -> None:
-        await shutdown_phase5(self)
+        await shutdown_queue(self)

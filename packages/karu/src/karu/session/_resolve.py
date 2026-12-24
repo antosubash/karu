@@ -57,7 +57,7 @@ def resolve_session_store(request: Request, scfg: Any, cookie_name: str) -> Sess
     if existing is not None:
         return _record_scope_store(request, existing)
 
-    driver = str(getattr(scfg, "driver", "cookie")).strip().lower()
+    driver = getattr(scfg, "driver", "cookie")
     clock = AppClockProxy(app)
     if driver == "cookie":
         encrypter = getattr(app, "encrypter", None)
@@ -92,15 +92,10 @@ def resolve_session_store(request: Request, scfg: Any, cookie_name: str) -> Sess
             request, _cache_resolved(app, key, lambda: FileSessionStore(sessions_dir, clock=clock))
         )
     if driver == "redis":
+        from karu._internal.redis_config import connection_for
         from karu.redis.stores import RedisSessionStore
 
-        names = app.redis.names()
-        conn_name = "session" if "session" in names else "default"
-        if conn_name not in names:
-            raise ValueError(
-                "SESSION_DRIVER is 'redis' but no Redis connection is configured "
-                "(set REDIS_URL or pass options.redis_urls)."
-            )
+        conn_name = connection_for("session", app.redis.names(), setting="SESSION_DRIVER")
         prefix = str(getattr(scfg, "prefix", "") or "karu_sess:")
         key = ("redis", conn_name, prefix)
         return _record_scope_store(

@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary
 
-from karu._boot_v020 import resolve_option_or_factory
+from karu._boot import resolve_option_or_factory
 from karu.ai._support import AIError, require_ai_extra
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ class AIManager:
         option = self._app.options.ai_conversation_store
         if option is not None:
             return resolve_option_or_factory(option, self._app)
-        if self._app.config.ai.conversation_store.strip().lower() == "memory":
+        if self._app.config.ai.conversation_store == "memory":
             from pydantic_ai.conversation_store import InMemoryConversationStore
 
             return InMemoryConversationStore()

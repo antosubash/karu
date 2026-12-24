@@ -85,7 +85,7 @@ class Hasher:
         bcrypt_rounds: int | None = None,
     ) -> None:
         self._cfg = cfg if cfg is not None else HashingConfig()
-        driver = self._cfg.driver.strip().lower()
+        driver = self._cfg.driver
         if driver == "argon2":
             driver = "argon2id"
         if driver not in ("argon2id", "bcrypt"):

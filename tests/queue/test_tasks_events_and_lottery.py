@@ -22,7 +22,7 @@ from karu._internal.scope import (
     merge_cow_attrs,
     set_log_attrs,
 )
-from karu.console import parse_params
+from karu.console import Console, parse_params
 from karu.console.command import ConsoleContext
 from karu.db import get_dialect
 from karu.db.connection import DB
@@ -550,9 +550,5 @@ async def test_event_list_command_renders_rich_table() -> None:
     assert "mail" in out
 
     missing_buf = StringIO()
-    missing_ctx = ConsoleContext(
-        app=None,
-        console=RichConsole(file=missing_buf, force_terminal=False, width=120),
-        params=parse_params(cmd),
-    )
-    assert await cmd.handle(missing_ctx) == 1
+    without_app = Console(defaults=(cmd,), console=RichConsole(file=missing_buf, width=120))
+    assert await without_app.arun([cmd.name]) == 1

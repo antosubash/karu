@@ -401,7 +401,7 @@ async def test_console_commands_and_click_cli(
     captured: dict[str, Any] = {}
 
     class _FakeServer:
-        def __init__(self, cfg: uvicorn.Config) -> None:
+        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None) -> None:
             captured["proxy_headers"] = cfg.proxy_headers
             captured["host"] = cfg.host
             captured["port"] = cfg.port

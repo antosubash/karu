@@ -73,9 +73,7 @@ class ScheduleRunCommand:
     description = "Run all due scheduled tasks once (exits 1 if any task failed)."
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("schedule:run requires an application instance.")
-            return 1
+        c.require_app()
         try:
             report = await c.app.schedule.run_due_report(c.app)
         except RuntimeError as exc:
@@ -116,9 +114,7 @@ class ScheduleWorkCommand:
     tick_process = "schedule"
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("schedule:work requires an application instance.")
-            return 1
+        c.require_app()
         interval: float | None = c.params["interval"]
         quiet = c.params["quiet"]
         try:
@@ -153,9 +149,7 @@ class ScheduleListCommand:
     params = (click.Option(["--json"], is_flag=True, help="Print JSON."),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("schedule:list requires an application instance.")
-            return 1
+        c.require_app()
         now = c.app.clock.now()
         tasks = c.app.schedule.events()
         try:

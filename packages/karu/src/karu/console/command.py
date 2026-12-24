@@ -6,12 +6,14 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast, runtime_checkable
 
+import click
 from rich.cells import cell_len
 from rich.console import Console as RichConsole
 from rich.console import RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from karu._internal.scope import get_attr_without_masking
 from karu.config.env import is_production_env
 
 type InputFn = Callable[[str], str]
@@ -92,6 +94,19 @@ class ConsoleContext:
     env_name: str = "production"
     force: bool = False
     non_interactive: bool = False
+
+    def require_app(self) -> Any:
+        """Return the app. Without one, the command ends with an error and exit code 1."""
+        if self.app is None:
+            raise click.ClickException("This command requires an application instance.")
+        return self.app
+
+    def require_service(self, attribute: str, label: str) -> Any:
+        """Return ``app.<attribute>``, or end the command with an error when the app has none."""
+        service = get_attr_without_masking(self.require_app(), attribute)
+        if service is None:
+            raise click.ClickException(f"{label} is not configured on this app.")
+        return service
 
     def echo(self, message: str = "") -> None:
         self.console.print(message, markup=False, emoji=False)

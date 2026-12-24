@@ -8,8 +8,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+import click
+
 from karu._internal.fs import resolve_app_root
-from karu.console._args import flag_value, positional_args
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.scaffold._registry import register_class
 from karu.strings.inflect import plural
@@ -21,6 +23,7 @@ __all__ = [
     "database_dir",
     "display_path",
     "ensure_package",
+    "make_params",
     "pluralize",
     "snake_case",
     "target_dir",
@@ -29,7 +32,19 @@ __all__ = [
 ]
 
 CLASS_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
-_VALUE_FLAGS = ("--dir", "--table", "--event", "--command")
+
+
+def make_params(*options: click.Parameter) -> tuple[click.Parameter, ...]:
+    """The ``NAME`` argument and ``--dir`` option of every generator, plus its own options."""
+    return (
+        click.Argument(["name"]),
+        *options,
+        ValueOption(
+            ["--dir", "directory"],
+            type=click.Path(file_okay=False, path_type=Path),
+            help="Where to write the file, instead of its usual folder.",
+        ),
+    )
 
 
 def snake_case(raw: str) -> str:
@@ -43,16 +58,12 @@ def pluralize(word: str) -> str:
     return plural(word)
 
 
-def class_name(c: ConsoleContext, usage: str, *, prefix: str = "") -> str | None:
-    """The validated ``<Name>`` positional argument (prints usage/error and returns None).
+def class_name(c: ConsoleContext, *, prefix: str = "") -> str | None:
+    """The validated ``NAME`` argument (prints an error and returns None).
 
     ``prefix`` is what the generator puts before the name in the module it writes.
     """
-    pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
-    if not pos:
-        c.error(f"Usage: {usage}")
-        return None
-    raw = pos[0]
+    raw: str = c.params["name"]
     name = raw[:1].upper() + raw[1:]
     if not CLASS_NAME_RE.fullmatch(name):
         c.error(f"Invalid name {raw!r}: use letters, digits and underscores (e.g. BlogPost).")
@@ -65,8 +76,7 @@ def class_name(c: ConsoleContext, usage: str, *, prefix: str = "") -> str | None
 
 def target_dir(c: ConsoleContext, default: str | Path) -> Path:
     """``--dir`` when given, else ``<app root>/<default>``."""
-    raw = flag_value(c.args, "--dir")
-    return Path(raw) if raw else resolve_app_root(c.app) / default
+    return c.params["directory"] or resolve_app_root(c.app) / default
 
 
 def uses_flat_layout(app_dir: Path) -> bool:
@@ -133,7 +143,7 @@ class SimpleMake:
     name = ""
     with_startup_hooks = False
     description = ""
-    usage = ""
+    params: tuple[click.Parameter, ...] = make_params()
     directory = ""
     package = True
     registry: str | None = None
@@ -195,7 +205,7 @@ class SimpleMake:
         return True
 
     async def handle(self, c: ConsoleContext) -> int:
-        name = class_name(c, self.usage, prefix=self.module_prefix)
+        name = class_name(c, prefix=self.module_prefix)
         if name is None:
             return 1
         snake = snake_case(name)

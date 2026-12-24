@@ -115,7 +115,6 @@ class MakeNotificationCommand(SimpleMake):
 
     name = "make:notification"
     description = "Create a Notification class under app/notifications."
-    usage = "make:notification <Name> [--dir=<path>]"
     directory = "app/notifications"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
@@ -129,7 +128,6 @@ class MakeWorkflowCommand(SimpleMake):
 
     name = "make:workflow"
     description = "Create a durable Workflow class under app/workflows."
-    usage = "make:workflow <Name> [--dir=<path>]"
     directory = "app/workflows"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
@@ -147,7 +145,6 @@ class MakeMailCommand(SimpleMake):
 
     name = "make:mail"
     description = "Create a Mailable class under app/mail."
-    usage = "make:mail <Name> [--dir=<path>]"
     directory = "app/mail"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
@@ -161,7 +158,6 @@ class MakePolicyCommand(SimpleMake):
 
     name = "make:policy"
     description = "Create an authorization Policy class under app/policies."
-    usage = "make:policy <Name> [--dir=<path>]"
     directory = "app/policies"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:

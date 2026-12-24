@@ -10,7 +10,7 @@ from typing import Any
 from unittest.mock import patch
 from urllib.request import Request as UrlRequest
 
-import httpx
+import httpx2
 import pytest
 
 from karu import App, Options, Routes, process
@@ -295,7 +295,7 @@ async def test_post_json_header_preservation_and_cookie_edge_cases() -> None:
     updates = parse_cookie_expiry_updates(
         "a=1; Max-Age=60; Secure; Partitioned; Path=/",
         now,
-        httpx.URL("https://app.example/"),
+        httpx2.URL("https://app.example/"),
     )
     assert len(updates) == 1
     assert updates[0][1] == now + timedelta(seconds=60)

@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from karu._internal.json import UNSET, encode_json, encode_json_str
+from pydantic import MISSING
+
+from karu._internal.json import encode_json, encode_json_str
 
 if TYPE_CHECKING:
     from karu.web.response import Response
@@ -35,7 +37,7 @@ class SSEEvent:
     dispatch as a message.
     """
 
-    data: Any = UNSET
+    data: Any = MISSING
     event: str | None = None
     id: str | None = None
     retry: int | None = None
@@ -63,7 +65,7 @@ def format_sse_item(item: Any) -> bytes:
             lines.append(f"event: {_strip_crlf(item.event, 'event')}")
         if item.retry is not None:
             lines.append(f"retry: {int(item.retry)}")
-        has_data = item.data is not UNSET
+        has_data = item.data is not MISSING
         if lines and not has_data and item.event is None:
             return ("\n".join(lines) + "\n\n").encode("utf-8")
         payload = _encode_data(item.data) if has_data else ""

@@ -17,12 +17,12 @@ from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
     coerce_sql,
-    connect_with_retry,
     exec_stmt,
     execute_standalone,
     fetch_all,
     fetch_scalar,
     is_db_exc,
+    open_connection,
 )
 from karu.db.errors import DBError, MultipleRowsError, NotFoundError, translate_db_error
 from karu.db.registry import TableRegistry
@@ -128,14 +128,14 @@ class DB:
             async with open_savepoint(existing) as tx:
                 yield tx
             return
-        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        conn = await open_connection(self.primary_engine, self.dialect.name)
         async with self._root_transaction(conn, conn.close) as tx:
             yield tx
 
     @contextlib.asynccontextmanager
     async def sqlite_transaction_without_foreign_keys(self) -> AsyncGenerator[TransactionScope]:
         """Open a root transaction on a connection that doesn't enforce foreign keys."""
-        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        conn = await open_connection(self.primary_engine, self.dialect.name)
         # Sent to the driver: SQLite ignores this pragma inside a transaction, which any
         # statement on ``conn`` would begin.
         driver: Any = (await conn.get_raw_connection()).driver_connection

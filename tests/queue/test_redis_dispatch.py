@@ -17,6 +17,7 @@ from karu import App, Options, Routes
 from karu.cache.commands import CacheClearCommand, CachePruneCommand
 from karu.cache.stores_extra import DiscardStore
 from karu.config.env import Env, read_testing_env
+from karu.console import parse_params
 from karu.console.builtin import default_commands
 from karu.console.command import ConsoleContext
 from karu.event.commands import EventListCommand
@@ -39,11 +40,12 @@ def _console_ctx(
     *,
     width: int = 80,
     force_terminal: bool = False,
+    command: Any,
 ) -> tuple[ConsoleContext, io.StringIO]:
     buf = io.StringIO()
     ctx = ConsoleContext(
         app=app,
-        args=args,
+        params=parse_params(command, args),
         console=RichConsole(
             file=buf,
             width=width,
@@ -68,11 +70,11 @@ async def test_cache_driver_discard_boots_and_drops_writes() -> None:
     assert await app.cache.flush() == 0
     assert await app.cache.prune() == 0
 
-    ctx_clear, buf_clear = _console_ctx(app)
+    ctx_clear, buf_clear = _console_ctx(app, command=CacheClearCommand())
     assert await CacheClearCommand().handle(ctx_clear) == 0
     assert "Cleared 0 cache entries" in buf_clear.getvalue()
 
-    ctx_prune, buf_prune = _console_ctx(app)
+    ctx_prune, buf_prune = _console_ctx(app, command=CachePruneCommand())
     assert await CachePruneCommand().handle(ctx_prune) == 0
     assert "Pruned 0 expired entries" in buf_prune.getvalue()
 
@@ -118,7 +120,7 @@ async def test_non_queued_listener_preserves_name() -> None:
             "dispatch.audit_order",
             "dispatch.email_order_confirmation_notification",
         ]
-        ctx, buf = _console_ctx(client.app, ("--json",))
+        ctx, buf = _console_ctx(client.app, ("--json",), command=EventListCommand())
         assert await EventListCommand().handle(ctx) == 0
         payload = json.loads(buf.getvalue())
         assert payload[0]["listener"] == "dispatch.audit_order"
@@ -156,14 +158,16 @@ async def test_queue_failed_tty_and_retry_missing_uuid(
     app = _AppStub()
     await mgr.dispatch(DispatchChargeJob(42))
 
-    work_ctx, _ = _console_ctx(app, ("--stop-when-empty",))
+    work_ctx, _ = _console_ctx(app, ("--stop-when-empty",), command=QueueWorkCommand())
     assert await QueueWorkCommand().handle(work_ctx) == 0
 
     failed = await drv.failed_jobs()
     assert len(failed) == 1
     fail_uuid = str(failed[0]["uuid"])
 
-    tty_ctx, tty_buf = _console_ctx(app, width=80, force_terminal=True)
+    tty_ctx, tty_buf = _console_ctx(
+        app, width=80, force_terminal=True, command=QueueFailedCommand()
+    )
     assert await QueueFailedCommand().handle(tty_ctx) == 0
     tty_out = tty_buf.getvalue()
     assert fail_uuid in tty_out
@@ -175,7 +179,9 @@ async def test_queue_failed_tty_and_retry_missing_uuid(
     assert f"{fail_uuid[:20]}" in tty_out
 
     # Unknown UUID exits 1 with clean ERROR line instead of uncaught traceback.
-    retry_missing_ctx, retry_missing_buf = _console_ctx(app, ("does-not-exist",))
+    retry_missing_ctx, retry_missing_buf = _console_ctx(
+        app, ("does-not-exist",), command=QueueRetryCommand()
+    )
     assert await QueueRetryCommand().handle(retry_missing_ctx) == 1
     err_out = retry_missing_buf.getvalue()
     assert "ERROR" in err_out
@@ -189,7 +195,7 @@ async def test_queue_failed_tty_and_retry_missing_uuid(
         raise QueueError(f"Unique lock held for {fail_id!r}.")
 
     monkeypatch.setattr(mgr, "retry_failed", _fail_retry)
-    retry_all_ctx, retry_all_buf = _console_ctx(app, ("all",))
+    retry_all_ctx, retry_all_buf = _console_ctx(app, ("all",), command=QueueRetryCommand())
     assert await QueueRetryCommand().handle(retry_all_ctx) == 1
     assert "ERROR" in retry_all_buf.getvalue()
     assert "Unique lock held" in retry_all_buf.getvalue()
@@ -219,7 +225,7 @@ async def test_cache_commands_registered_without_sqlalchemy(
 
     app = App(Options(env=Env(read_testing_env({"CACHE_DRIVER": "memory"}).as_dict())))
     await app.cache.put("a", 1, ttl=60)
-    ctx_clear, buf_clear = _console_ctx(app)
+    ctx_clear, buf_clear = _console_ctx(app, command=CacheClearCommand())
     assert await CacheClearCommand().handle(ctx_clear) == 0
     assert "Cleared" in buf_clear.getvalue()
     assert await app.cache.get("a") is None
@@ -263,13 +269,15 @@ async def test_event_and_schedule_list_formatting_and_filters() -> None:
         schedule=_schedule,
     )
     async with TestClient(opts) as client:
-        ev_tty_ctx, ev_tty_buf = _console_ctx(client.app, width=80, force_terminal=True)
+        ev_tty_ctx, ev_tty_buf = _console_ctx(
+            client.app, width=80, force_terminal=True, command=EventListCommand()
+        )
         assert await EventListCommand().handle(ev_tty_ctx) == 0
         ev_tty_out = ev_tty_buf.getvalue()
         assert "dispatch.email_order_confirmation_notification" in ev_tty_out
         assert "…" not in ev_tty_out
 
-        ev_json_ctx, ev_json_buf = _console_ctx(client.app, ("--json",))
+        ev_json_ctx, ev_json_buf = _console_ctx(client.app, ("--json",), command=EventListCommand())
         assert await EventListCommand().handle(ev_json_ctx) == 0
         ev_json = json.loads(ev_json_buf.getvalue())
         assert ev_json == [
@@ -283,7 +291,9 @@ async def test_event_and_schedule_list_formatting_and_filters() -> None:
             }
         ]
 
-        sc_tty_ctx, sc_tty_buf = _console_ctx(client.app, width=80, force_terminal=True)
+        sc_tty_ctx, sc_tty_buf = _console_ctx(
+            client.app, width=80, force_terminal=True, command=ScheduleListCommand()
+        )
         assert await ScheduleListCommand().handle(sc_tty_ctx) == 0
         sc_tty_out = sc_tty_buf.getvalue()
         assert "* * * * *" in sc_tty_out
@@ -294,7 +304,9 @@ async def test_event_and_schedule_list_formatting_and_filters() -> None:
         assert "Runs only when maintenance mode is off" in sc_tty_out
         assert "—" in sc_tty_out
 
-        sc_json_ctx, sc_json_buf = _console_ctx(client.app, ("--json",))
+        sc_json_ctx, sc_json_buf = _console_ctx(
+            client.app, ("--json",), command=ScheduleListCommand()
+        )
         assert await ScheduleListCommand().handle(sc_json_ctx) == 0
         sc_json = json.loads(sc_json_buf.getvalue())
         by_name = {item["name"]: item for item in sc_json}

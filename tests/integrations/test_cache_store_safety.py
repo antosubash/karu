@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import MISSING
 
 from karu._internal.clock import FrozenClock
-from karu._internal.json import SecretStr, Sometimes
+from karu._internal.json import SecretStr
 from karu.cache import (
     DatabaseStore,
     FailoverStore,
@@ -126,7 +127,7 @@ async def test_many_reads_long_key_lists(store: Any) -> None:
 
 
 async def test_unset_and_null_values_stay_readable(store: Any) -> None:
-    await store.put("unset", Sometimes(), 60)
+    await store.put("unset", MISSING, 60)
     assert await store.get("unset", "miss") is None
     assert await store.increment("unset", 2) == 2
 

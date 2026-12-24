@@ -80,7 +80,6 @@ def compile_full_text_clause(
     query: str,
     language: str,
     col_ref_fn: Any,
-    escape_like_fn: Any,
 ) -> ColumnElement[bool]:
     """Compile a full-text search predicate for PostgreSQL tsvector or SQLite LIKE fallback."""
     if dialect.name == "postgresql":
@@ -102,9 +101,8 @@ def compile_full_text_clause(
         return sa.false()
     token_preds: list[ColumnElement[bool]] = []
     for tok in tokens:
-        pattern = f"%{escape_like_fn(tok)}%"
         col_preds = [
-            col_ref_fn(registry, table_name, col).ilike(pattern, escape="\\") for col in columns
+            col_ref_fn(registry, table_name, col).icontains(tok, autoescape=True) for col in columns
         ]
         token_preds.append(sa.or_(*col_preds) if len(col_preds) > 1 else col_preds[0])
     return sa.and_(*token_preds) if len(token_preds) > 1 else token_preds[0]

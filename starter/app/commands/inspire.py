@@ -11,7 +11,6 @@ class Inspire:
 
     name = "inspire"
     description = "Display an inspiring quote."
-    usage = "inspire"
 
     async def handle(self, c: ConsoleContext) -> int:
         c.info(quote())

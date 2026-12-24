@@ -7,14 +7,18 @@ import io
 import json
 import os
 import re
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import pytest
+from pydantic import BaseModel
+from pydantic_core import PydanticSerializationError
 
 from karu import config, cookie, crypt, dates, log, urls
 from karu import strings as kstr
@@ -473,3 +477,23 @@ def test_urls_raw_path_signing_duplicates_ignore_rotation_and_route_keys() -> No
     perm = gen_rot.signed_route("users.posts.show", _PostKey("p1"), _UserKey(7))
     perm_parts = urlsplit(perm)
     gen_rot.verify(perm_parts.path.encode("ascii"), perm_parts.query.encode("ascii"))
+
+
+def test_models_and_sets_with_a_secret_are_refused_as_json() -> None:
+    class Key(Enum):
+        LIVE = SecretStr("sek")
+
+    with pytest.raises(TypeError, match="Refusing to serialize"):
+        encode_json({"key": Key.LIVE})
+
+    class Login(BaseModel):
+        token: SecretStr
+
+    login = Login(token=SecretStr("sek"))
+    assert login.model_dump()["token"].get_secret_value() == "sek"
+    for dump in (login.model_dump_json, lambda: login.model_dump(mode="json")):
+        with pytest.raises(PydanticSerializationError, match="Refusing to serialize"):
+            dump()
+    for values in ({SecretStr("sek")}, deque([SecretStr("sek")]), (SecretStr(v) for v in "ab")):
+        with pytest.raises(TypeError, match="Refusing to serialize"):
+            encode_json(values)

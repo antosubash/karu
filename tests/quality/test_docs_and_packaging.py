@@ -102,6 +102,8 @@ _OPTIONAL_EXTRA_ROOTS: tuple[str, ...] = (
     "faker",
     "croniter",
     "bcrypt",
+    "authlib",
+    "joserfc",
     "pydantic_ai",
 )
 
@@ -155,6 +157,12 @@ class BlockOptionalExtras(MetaPathFinder):
                 if spec is not None:
                     return spec
         return None
+
+    def find_distributions(self, *args, **kwargs):
+        for finder in self._inner:
+            find_distributions = getattr(finder, "find_distributions", None)
+            if find_distributions is not None:
+                yield from find_distributions(*args, **kwargs)
 
 sys.meta_path[:] = [BlockOptionalExtras(list(sys.meta_path))]
 

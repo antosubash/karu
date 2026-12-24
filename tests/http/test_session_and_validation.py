@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 import pytest
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import MISSING, BaseModel, Field, TypeAdapter
 from starlette.datastructures import UploadFile
 
 from karu._internal.clock import FrozenClock
 from karu._internal.errors import ForbiddenError
-from karu._internal.json import SecretStr, Sometimes
+from karu._internal.json import SecretStr
 from karu.app import App
 from karu.config.models import Config, DatabaseConfig, HashingConfig, SessionConfig
 from karu.cookie import Cookie
@@ -120,10 +120,10 @@ def _asgi_app(
 
 
 async def _httpx_client(asgi_app: Any) -> Any:
-    import httpx
+    import httpx2
 
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=asgi_app),
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=asgi_app),
         base_url="http://localhost",
         follow_redirects=False,
     )
@@ -477,28 +477,27 @@ async def test_start_session_cookie_store_and_csrf_middleware() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. Validation: Sometimes, raw JSON fast path, authorize(), Phase 2 skip
+# 4. Validation: MISSING, raw JSON fast path, authorize(), Phase 2 skip
 # ---------------------------------------------------------------------------
 
 
 class _PatchPayload(BaseModel):
-    name: Sometimes[str] = Sometimes()
-    nickname: Sometimes[str | None] = Sometimes()
+    name: str | MISSING = MISSING
+    nickname: str | MISSING | None = MISSING
 
 
-async def test_sometimes_omitted_vs_null() -> None:
+async def test_missing_omitted_vs_null() -> None:
     omitted = await validate(_PatchPayload, {})
-    assert not omitted.name.is_set
-    assert not omitted.nickname.is_set
+    assert omitted.name is MISSING
+    assert omitted.nickname is MISSING
 
     explicit_null = await validate(_PatchPayload, {"nickname": None})
-    assert not explicit_null.name.is_set
-    assert explicit_null.nickname.is_set
-    assert explicit_null.nickname.value is None
+    assert explicit_null.name is MISSING
+    assert explicit_null.nickname is None
 
     with pytest.raises(ValidationError) as exc_info:
         await validate(_PatchPayload, {"name": None})
-    assert "name" in exc_info.value.errors
+    assert set(exc_info.value.errors) == {"name"}
 
 
 async def test_raw_json_fast_path(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -786,6 +785,8 @@ async def test_browser_validation_redirect_scrubs_secrets_and_flashes_bag() -> N
             "password": "secret",
             "password_confirmation": "secret",
             "current_password": "old",
+            "new_password": "new",
+            "new_password_confirmation": "new",
             "api_key": "sk-123",
             "pin": "9999",
             "card_cvv": "123",
@@ -944,9 +945,9 @@ async def test_precognition_short_circuit_handled_by_kernel_directly() -> None:
 
 
 def test_test_response_assert_session_has() -> None:
-    import httpx
+    import httpx2
 
-    resp = httpx.Response(200, json={"ok": True})
+    resp = httpx2.Response(200, json={"ok": True})
     tr = TestResponse(resp, session_data={"user_id": 7, "flash": "hi"})
     tr.assert_session_has("user_id").assert_session_has("user_id", 7).assert_session_has(
         "flash", "hi"

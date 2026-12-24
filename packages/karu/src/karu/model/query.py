@@ -8,6 +8,8 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from dataclasses import dataclass, replace
 from typing import Any
 
+from pydantic import MISSING
+
 from karu._internal.errors import model_not_found
 from karu.db import DB, MultipleRowsError, Query, RawExpr
 from karu.db._where_in import in_values
@@ -105,7 +107,7 @@ class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
     def where_contains(self, col: str, needle: str) -> ModelQuery[M]:
         return self._with_base(self.base.where_contains(col, needle))
 
-    def where_contains_if(self, col: str, needle: str | None) -> ModelQuery[M]:
+    def where_contains_if(self, col: str, needle: str | MISSING | None) -> ModelQuery[M]:
         return self._with_base(self.base.where_contains_if(col, needle))
 
     def where_in(self, col: str, vals: Sequence[Any] | Query | ModelQuery[Any]) -> ModelQuery[M]:
@@ -135,7 +137,8 @@ class ModelQuery[M](QueryRelationsMixin, QueryWritesMixin):
         return self._with_base(self.base.where_raw(clause, params))
 
     def when(self, cond: Any, fn: Callable[[ModelQuery[M]], ModelQuery[M]]) -> ModelQuery[M]:
-        return fn(self) if cond else self
+        """Apply ``fn`` when ``cond`` is truthy and not a form field left out of the request."""
+        return fn(self) if cond and cond is not MISSING else self
 
     def scope(self, fn: Callable[..., ModelQuery[M]], *args: Any, **kwargs: Any) -> ModelQuery[M]:
         return fn(self, *args, **kwargs)

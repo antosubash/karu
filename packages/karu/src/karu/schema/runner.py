@@ -23,7 +23,7 @@ from karu.schema.ops import (
     VERIFY_PG_INDEX_SQL,
     alter_postgres_sync,
     concurrent_index_name,
-    concurrent_index_sql,
+    create_index_concurrently_sync,
     create_table_sync,
     has_sync_alter_ops,
     operations,
@@ -58,7 +58,7 @@ class Schema:
             autocommit = await conn.execution_options(isolation_level="AUTOCOMMIT")
             for idx in indexes:
                 idx_name = concurrent_index_name(table, idx)
-                await autocommit.exec_driver_sql(concurrent_index_sql(table, idx))
+                await autocommit.run_sync(create_index_concurrently_sync, table, idx)
                 row = (
                     (await autocommit.execute(sa.text(VERIFY_PG_INDEX_SQL), {"idx_name": idx_name}))
                     .mappings()

@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
+
+import click
 
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
-from karu.console._args import duration_flag, flag_value, positional_args
+from karu.console._click import Duration, ValueOption
 from karu.console.command import ConsoleContext
 from karu.workflow.types import (
     ACTIVE_STATUSES,
     TERMINAL_STATUSES,
     WorkflowError,
     WorkflowNotFoundError,
-    WorkflowStatus,
 )
 
 __all__ = [
@@ -40,37 +41,26 @@ class WorkflowListCommand:
 
     name = "workflow:list"
     description = "List durable workflow runs, optionally filtered by status."
-    usage = "workflow:list [--status=<status>] [--limit=50]"
+    params = (
+        ValueOption(
+            ["--status"],
+            type=click.Choice(sorted(_VALID_STATUSES), case_sensitive=False),
+            help="Only runs with this status.",
+        ),
+        ValueOption(
+            ["--limit"],
+            type=click.IntRange(min=1),
+            default=50,
+            show_default=True,
+            help="Maximum number of runs to show.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         mgr = _get_manager(c)
         if mgr is None:
             return 1
-        raw_status = flag_value(c.args, "--status")
-        status_filter: WorkflowStatus | None = None
-        if raw_status is not None:
-            cleaned = raw_status.strip().lower()
-            if cleaned not in _VALID_STATUSES:
-                c.error(
-                    f"Invalid workflow status {raw_status!r}; expected one of: "
-                    f"{', '.join(sorted(_VALID_STATUSES))}."
-                )
-                return 1
-            status_filter = cast(WorkflowStatus, cleaned)
-
-        raw_limit = flag_value(c.args, "--limit")
-        limit = 50
-        if raw_limit is not None:
-            try:
-                limit = int(raw_limit)
-            except ValueError:
-                c.error(f"Invalid --limit value: {raw_limit!r}.")
-                return 1
-            if limit < 1:
-                c.error("--limit must be >= 1.")
-                return 1
-
-        runs = await mgr.list_runs(status=status_filter, limit=limit)
+        runs = await mgr.list_runs(status=c.params["status"], limit=c.params["limit"])
         if not runs:
             c.info("No workflow runs found.")
             return 0
@@ -93,17 +83,13 @@ class WorkflowInspectCommand:
 
     name = "workflow:inspect"
     description = "Inspect a durable workflow run and its replay history."
-    usage = "workflow:inspect <run_id>"
+    params = (click.Argument(["run_id"]),)
 
     async def handle(self, c: ConsoleContext) -> int:
         mgr = _get_manager(c)
         if mgr is None:
             return 1
-        pos = positional_args(c.args)
-        if not pos:
-            c.error("Usage: workflow:inspect <run_id>")
-            return 1
-        run_id = pos[0]
+        run_id: str = c.params["run_id"]
         try:
             run = await mgr.status(run_id)
             events = await mgr.history(run_id)
@@ -140,18 +126,14 @@ class WorkflowCancelCommand:
 
     name = "workflow:cancel"
     description = "Cancel an active durable workflow run."
-    usage = "workflow:cancel <run_id>"
+    params = (click.Argument(["run_id"]),)
 
     async def handle(self, c: ConsoleContext) -> int:
         mgr = _get_manager(c)
         if mgr is None:
             return 1
-        pos = positional_args(c.args)
-        if not pos:
-            c.error("Usage: workflow:cancel <run_id>")
-            return 1
         try:
-            run = await mgr.cancel(pos[0])
+            run = await mgr.cancel(c.params["run_id"])
         except WorkflowNotFoundError as exc:
             c.error(str(exc))
             return 1
@@ -164,18 +146,14 @@ class WorkflowRetryCommand:
 
     name = "workflow:retry"
     description = "Retry a failed, cancelled, or stranded durable workflow run."
-    usage = "workflow:retry <run_id>"
+    params = (click.Argument(["run_id"]),)
 
     async def handle(self, c: ConsoleContext) -> int:
         mgr = _get_manager(c)
         if mgr is None:
             return 1
-        pos = positional_args(c.args)
-        if not pos:
-            c.error("Usage: workflow:retry <run_id>")
-            return 1
         try:
-            run = await mgr.retry(pos[0])
+            run = await mgr.retry(c.params["run_id"])
         except WorkflowError as exc:
             c.error(str(exc))
             return 1
@@ -188,7 +166,6 @@ class WorkflowRecoverCommand:
 
     name = "workflow:recover"
     description = "Queue again workflow runs that are overdue because their queue job was lost."
-    usage = "workflow:recover"
 
     async def handle(self, c: ConsoleContext) -> int:
         mgr = _get_manager(c)
@@ -204,17 +181,21 @@ class WorkflowPruneCommand:
 
     name = "workflow:prune"
     description = "Delete workflow runs that finished more than 24 hours ago."
-    usage = "workflow:prune [--hours=24]"
+    params = (
+        ValueOption(
+            ["--hours", "older_than"],
+            type=Duration("hours"),
+            default="24",
+            show_default=True,
+            metavar="HOURS",
+            help="Keep runs that finished less than this long ago.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         mgr = _get_manager(c)
         if mgr is None:
             return 1
-        try:
-            older_than = duration_flag(c.args, "--hours", "hours", default="24")
-        except ValueError as exc:
-            c.error(str(exc))
-            return 1
-        count = await mgr.prune(older_than=older_than)
+        count = await mgr.prune(older_than=c.params["older_than"])
         c.info(f"Deleted {count} finished workflow run(s).")
         return 0

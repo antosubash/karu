@@ -13,9 +13,9 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from pydantic import MISSING
 
 from karu import SecretStr
-from karu._internal.json import Sometimes
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, Vector, open_db
 from karu.schema import Schema
@@ -91,7 +91,6 @@ class _EngineCases:
             ({"box": {"a": [1], "b": 2}}, ["3"]),
             ({"id": 2}, ["2"]),
             ({"ratio": None}, ["1", "2", "3"]),
-            ({"price": Sometimes(Decimal("9.99"))}, ["1"]),
             ({"cost": {"amount": Decimal("9.99"), "currency": "EUR"}}, ["2"]),
             ({"tags": "new", "price": 100}, ["2"]),
         ],
@@ -263,7 +262,7 @@ class TestDatabaseEngineOnPostgres(_EngineCases):
 
 
 @pytest.mark.parametrize(
-    "value", [Sometimes(), float("nan"), Decimal("Infinity"), Decimal("1e999999999")]
+    "value", [MISSING, float("nan"), Decimal("Infinity"), Decimal("1e999999999")]
 )
 def test_a_filter_without_a_json_value_is_refused(value: Any) -> None:
     with pytest.raises(ValueError, match="owner"):

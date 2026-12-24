@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, TypedDict
 
 import pytest
 from pydantic import (
+    MISSING,
     Base64Bytes,
     BaseModel,
     BeforeValidator,
@@ -28,7 +29,6 @@ from pydantic import (
 )
 
 from karu import App, Options, StartupError, model
-from karu._internal.json import Sometimes
 from karu._internal.payload import from_payload, to_payload
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
@@ -296,7 +296,7 @@ def test_a_job_models_values_are_stored_as_they_are() -> None:
         price: Decimal
         wait: timedelta
         tags: set[str]
-        note: Sometimes[str] = Sometimes()
+        note: str | MISSING = MISSING
 
         @field_serializer("price")
         def _show(self, value: Decimal) -> str:

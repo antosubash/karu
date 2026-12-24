@@ -7,11 +7,12 @@ from collections.abc import Callable, Collection, Mapping, MutableMapping
 from typing import Any
 
 from karu._internal.json import SecretStr
+from karu._internal.password_fields import PASSWORD_FIELDS
 
 REDACTED = "[REDACTED]"
 _MAX_DEPTH = 16
 
-SECRET_KEYS: frozenset[str] = frozenset(
+SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
     {
         "api_key",
         "apikey",
@@ -22,12 +23,8 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "cookie",
         "credentials",
         "csrf_token",
-        "current_password",
         "database_url",
         "db_url",
-        "new_password",
-        "password",
-        "password_confirmation",
         "private_key",
         "proxy_authorization",
         "redis_url",
@@ -43,13 +40,12 @@ SECRET_KEYS: frozenset[str] = frozenset(
     }
 )
 
-_QUERY_SECRET_KEYS: tuple[str, ...] = (
+_QUERY_SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | {
     "access_token",
     "api_key",
-    "password",
     "secret",
     "token",
-)
+}
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@?#]*):([^/\s@?#]+)@")
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(

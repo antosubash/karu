@@ -1,4 +1,4 @@
-"""Immutable fluent async HTTP client built on httpx."""
+"""Immutable fluent async HTTP client built on httpx2."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Self
 
-import httpx
+import httpx2
 
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.protocols import NoOpTracer
@@ -49,8 +49,8 @@ class Client:
     _retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES
     _retry_non_idempotent: bool = False
     _follow_redirects: bool = False
-    _transport: httpx.AsyncBaseTransport | None = None
-    _client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    _transport: httpx2.AsyncBaseTransport | None = None
+    _client: httpx2.AsyncClient | None = field(default=None, repr=False, compare=False)
     _pool: ClientPool = field(default_factory=ClientPool, repr=False, compare=False)
 
     def _clone(self, **changes: Any) -> Self:
@@ -139,18 +139,18 @@ class Client:
     def with_follow_redirects(self, flag: bool = True) -> Self:
         return self._clone(_follow_redirects=flag)
 
-    def with_transport(self, transport: httpx.AsyncBaseTransport | None) -> Self:
+    def with_transport(self, transport: httpx2.AsyncBaseTransport | None) -> Self:
         return self._clone(_transport=transport)
 
-    def _build_client(self, transport: httpx.AsyncBaseTransport | None) -> httpx.AsyncClient:
-        timeout_cfg = httpx.Timeout(self._timeout, connect=self._connect_timeout)
-        return httpx.AsyncClient(
+    def _build_client(self, transport: httpx2.AsyncBaseTransport | None) -> httpx2.AsyncClient:
+        timeout_cfg = httpx2.Timeout(self._timeout, connect=self._connect_timeout)
+        return httpx2.AsyncClient(
             timeout=timeout_cfg,
             follow_redirects=self._follow_redirects,
             transport=transport,
         )
 
-    def _acquire_client(self) -> tuple[httpx.AsyncClient, bool]:
+    def _acquire_client(self) -> tuple[httpx2.AsyncClient, bool]:
         if self._transport is None and (transport := resolve_http_transport()) is not None:
             return self._build_client(transport), True
         if self._client is not None and not self._client.is_closed:

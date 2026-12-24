@@ -28,7 +28,7 @@ __all__ = [
     "alter_postgres_sync",
     "column_uniques",
     "concurrent_index_name",
-    "concurrent_index_sql",
+    "create_index_concurrently_sync",
     "create_indexes",
     "create_table_sync",
     "dropped_fk_names",
@@ -107,6 +107,12 @@ def idx_name(table: str, idx: IndexDef) -> str:
     )
 
 
+def _create_index(ops: Operations, table: str, idx: IndexDef, dialect: str, **options: Any) -> None:
+    if idx.where:
+        options[f"{dialect}_where"] = sql_text(idx.where)
+    ops.create_index(idx_name(table, idx), table, list(idx.columns), unique=idx.unique, **options)
+
+
 def fk_name(table: str, cols: Sequence[str], name: str | None = None) -> str:
     return name or short_name(f"fk_{table}_{'_'.join(cols)}")
 
@@ -123,10 +129,7 @@ def create_indexes(ops: Operations, bp: Blueprint, dialect: str) -> None:
     """Create the blueprint's indexes, except the ``online`` ones that run on their own."""
     on_columns = [IndexDef((c.name,), c.index_name) for c in bp.columns if c.is_indexed]
     for idx in (*on_columns, *(i for i in bp.indexes if not i.online)):
-        kw: dict[str, Any] = {"unique": idx.unique}
-        if idx.where:
-            kw[f"{dialect}_where"] = sql_text(idx.where)
-        ops.create_index(idx_name(bp.table, idx), bp.table, list(idx.columns), **kw)
+        _create_index(ops, bp.table, idx, dialect)
 
 
 def alter_kwargs(existing: dict[str, Any] | None, col: ColumnDef, dialect: str) -> dict[str, Any]:
@@ -277,12 +280,13 @@ def concurrent_index_name(table: str, idx: IndexDef) -> str:
     return validate_identifier(idx_name(table, idx))
 
 
-def concurrent_index_sql(table: str, idx: IndexDef) -> str:
-    """Build PostgreSQL CREATE [UNIQUE] INDEX CONCURRENTLY statement with validated identifiers."""
-    name = concurrent_index_name(table, idx)
-    cols = ", ".join(f'"{validate_identifier(c)}"' for c in idx.columns)
-    unique_kw = "UNIQUE " if idx.unique else ""
-    sql = f'CREATE {unique_kw}INDEX CONCURRENTLY IF NOT EXISTS "{name}" ON "{table}" ({cols})'
-    if idx.where:
-        sql += f" WHERE {idx.where}"
-    return sql
+def create_index_concurrently_sync(sync_conn: Any, table: str, idx: IndexDef) -> None:
+    """Create a PostgreSQL index with ``CONCURRENTLY`` (the connection must be in autocommit)."""
+    _create_index(
+        operations(sync_conn),
+        table,
+        idx,
+        "postgresql",
+        if_not_exists=True,
+        postgresql_concurrently=True,
+    )

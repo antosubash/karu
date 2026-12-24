@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 
 from karu import App, Options, Routes, model
@@ -538,32 +538,32 @@ async def test_oauth2_pending_login_pkce_https_and_providers() -> None:
         validate_oauth_url("http://insecure.example.com/auth")
     assert validate_oauth_url("http://127.0.0.1/auth", allow_http_for_testing=True)
 
-    seen_requests: list[httpx.Request] = []
+    seen_requests: list[httpx2.Request] = []
 
-    def handler(req: httpx.Request) -> httpx.Response:
+    def handler(req: httpx2.Request) -> httpx2.Response:
         seen_requests.append(req)
         url = str(req.url)
         if "oauth2.googleapis.com/token" in url:
-            return httpx.Response(200, json={"access_token": "g-tok", "expires_in": 3600})
+            return httpx2.Response(200, json={"access_token": "g-tok", "expires_in": 3600})
         if "openidconnect.googleapis.com/v1/userinfo" in url:
-            return httpx.Response(200, json={"sub": "g-1", "email": "g@example.com", "name": "G"})
+            return httpx2.Response(200, json={"sub": "g-1", "email": "g@example.com", "name": "G"})
         if "github.com/login/oauth/access_token" in url:
-            return httpx.Response(200, json={"access_token": "gh-tok"})
+            return httpx2.Response(200, json={"access_token": "gh-tok"})
         if "api.github.com/user/emails" in url:
-            return httpx.Response(
+            return httpx2.Response(
                 200, json=[{"email": "gh@example.com", "primary": True, "verified": True}]
             )
         if "api.github.com/user" in url:
-            return httpx.Response(200, json={"id": 42, "login": "octo", "avatar_url": "https://a"})
+            return httpx2.Response(200, json={"id": 42, "login": "octo", "avatar_url": "https://a"})
         if "login.microsoftonline.com" in url:
-            return httpx.Response(200, json={"access_token": "ms-tok"})
+            return httpx2.Response(200, json={"access_token": "ms-tok"})
         if "graph.microsoft.com" in url:
-            return httpx.Response(
+            return httpx2.Response(
                 200, json={"id": "ms-1", "mail": "ms@example.com", "displayName": "MS"}
             )
-        return httpx.Response(404)
+        return httpx2.Response(404)
 
-    transport = httpx.MockTransport(handler)
+    transport = httpx2.MockTransport(handler)
     store = MemorySessionStore()
     google = GoogleProvider(transport=transport)
     github = GitHubProvider(transport=transport)

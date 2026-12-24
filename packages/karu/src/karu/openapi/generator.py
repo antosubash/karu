@@ -362,7 +362,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     doc["paths"] = sorted_paths
 
     components: dict[str, Any] = {}
-    schemas = registry.schemas
+    schemas = registry.resolve()
     if schemas:
         components["schemas"] = schemas
     security_schemes: dict[str, dict[str, Any]] = (

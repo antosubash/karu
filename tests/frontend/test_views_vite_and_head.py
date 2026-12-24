@@ -14,6 +14,7 @@ from rich.console import Console as RichConsole
 
 from karu._internal.errors import ScopeError
 from karu._internal.scope import enter_unit
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.head import (
     Feed,
@@ -272,7 +273,7 @@ class TestVendorAssetsAndPublish:
         ctx = ConsoleContext(
             app=app,
             console=RichConsole(file=buf, force_terminal=False),
-            args=("--namespace=alpha",),
+            params=parse_params(cmd, ("--namespace=alpha",)),
         )
         assert await cmd.handle(ctx) == 0
 
@@ -291,7 +292,8 @@ class TestVendorAssetsAndPublish:
         ctx_force = ConsoleContext(
             app=app,
             console=RichConsole(file=StringIO(), force_terminal=False),
-            args=("--namespace=alpha", "--force"),
+            params=parse_params(cmd, ("--namespace=alpha",)),
+            force=True,
         )
         assert await cmd.handle(ctx_force) == 0
         assert published_view.read_text(encoding="utf-8") == "<div>v1</div>"

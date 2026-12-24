@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Generator
+from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from types import MappingProxyType
 
 from sqlalchemy.exc import DBAPIError
 
@@ -87,6 +87,17 @@ class InvalidIdentifierError(DBError):
     """Raised when an SQL identifier fails validation."""
 
 
+_SQLITE_VIOLATIONS: Mapping[str, type[DBError]] = MappingProxyType(
+    {
+        "SQLITE_CONSTRAINT_UNIQUE": UniqueViolationError,
+        "SQLITE_CONSTRAINT_PRIMARYKEY": UniqueViolationError,
+        "SQLITE_CONSTRAINT_ROWID": UniqueViolationError,
+        "SQLITE_CONSTRAINT_FOREIGNKEY": ForeignKeyViolationError,
+        "SQLITE_CONSTRAINT_NOTNULL": NotNullViolationError,
+    }
+)
+
+
 def _extract_orig(exc: BaseException) -> BaseException | None:
     orig = getattr(exc, "orig", None)
     if isinstance(orig, BaseException):
@@ -131,7 +142,7 @@ def is_connection_lost(exc: BaseException) -> bool:
     return any(marker in msg for marker in _DISCONNECT_SUBSTRINGS)
 
 
-def _translate_constraint(exc: BaseException, dialect: str, msg: str) -> DBError | None:
+def _translate_constraint(exc: BaseException, dialect: str) -> DBError | None:
     if dialect == "postgresql":
         sqlstate = _extract_sqlstate(exc)
         if sqlstate == "23505":
@@ -140,21 +151,18 @@ def _translate_constraint(exc: BaseException, dialect: str, msg: str) -> DBError
             return ForeignKeyViolationError(str(exc))
         if sqlstate == "23502":
             return NotNullViolationError(str(exc))
-    if "unique constraint failed" in msg:
-        return UniqueViolationError(str(exc))
-    if "foreign key constraint failed" in msg:
-        return ForeignKeyViolationError(str(exc))
-    if "not null constraint failed" in msg:
-        return NotNullViolationError(str(exc))
-    return None
+    name = getattr(_extract_orig(exc) or exc, "sqlite_errorname", None)
+    if name == "SQLITE_CONSTRAINT_TRIGGER" and "foreign key constraint failed" in _message_of(exc):
+        name = "SQLITE_CONSTRAINT_FOREIGNKEY"  # how SQLite reports ON DELETE RESTRICT
+    violation = _SQLITE_VIOLATIONS.get(name) if isinstance(name, str) else None
+    return violation(str(exc)) if violation is not None else None
 
 
 def translate_db_error(exc: BaseException, dialect: str) -> DBError:
     """Map a driver or SQLAlchemy exception to a typed DBError subclass."""
     if isinstance(exc, DBError):
         return exc
-    msg = _message_of(exc)
-    mapped: Any = _translate_constraint(exc, dialect, msg)
+    mapped = _translate_constraint(exc, dialect)
     if mapped is not None:
         return mapped
     if is_connection_lost(exc):

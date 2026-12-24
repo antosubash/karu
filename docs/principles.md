@@ -26,6 +26,33 @@ Reference baseline: `v0.5.0` (2026-12-22). The implementation plan was written a
 10. **Secure defaults.** Validation is not authorization, and authentication is not authorization. Proxies are untrusted until configured, and raw SQL is always parameterized.
 11. **Documentation ships with the code.** Guides are bundled and match the installed version, so people and coding agents read the right API instead of guessing.
 
+12. **Rely on what is already well built.** Karu is built to last and to be easy to maintain, so it owns only what makes it Karu. See [Own code or a package](#own-code-or-a-package).
+
+## Own code or a package
+
+Own what makes Karu Karu: the app, its scope, routing, wiring, and how the parts fit together. For everything else, look for help in this order:
+
+1. The Python standard library.
+2. A package Karu already installs, used more fully.
+3. A new package, if it passes every check below.
+4. Our own code, if it is small and stable, or if no package fits.
+
+A new package must:
+
+- solve a problem that is hard to get right, such as security, a protocol or a file format, or replace a large part of our code;
+- be widely used, released in the last 12 months, and backed by more than one person or an organization;
+- work with async code, every Python version Karu supports, and Karu's no-globals rule;
+- have a permissive license and bring few packages of its own;
+- go in an optional extra unless every app needs it.
+
+Let apps use the package's own API. Do not wrap it only to rename it. Record each new package and the reason below.
+
+| Package | Where | Why |
+| --- | --- | --- |
+| `httpx2` | Core, in place of `httpx` | The maintained successor of `httpx`, from the Pydantic team, with the same API |
+| `authlib` | Extra `karu[social]` | The OAuth and OpenID Connect protocol for social login. It replaces our own login exchange, and it checks id_tokens, which we could not do |
+| `joserfc` | Extra `karu[social]` | Authlib's own package for signed tokens. Karu calls it directly to check their signatures |
+
 ## Application conventions
 
 - **Resource handlers.** One module per resource, with `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy`. When an operation does not fit, add a sub-resource, not a new verb: publishing a post is `published_posts.store`.
@@ -67,7 +94,7 @@ One known exception: the `auth` handler in `starter/` uses `register`, `login`, 
 
 | Topic | Reference | Karu | Why |
 | --- | --- | --- | --- |
-| Foundations | Mostly the standard library | Own spine over established Python engines | Python's strength is its ecosystem |
+| Foundations | Mostly the standard library | Own spine over established Python packages, chosen by [these rules](#own-code-or-a-package) | Python's strength is its ecosystem |
 | Context | `ctx` is the first argument | A `ContextVar` scope for each unit of work | Idiomatic in async Python, with the same isolation |
 | Errors | Returned values | Typed exceptions | Idiomatic Python |
 | Databases | PostgreSQL, MySQL, MariaDB, SQLite | PostgreSQL and SQLite | Smaller scope for an experiment |

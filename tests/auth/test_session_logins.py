@@ -30,8 +30,8 @@ from karu.auth import (
     with_user,
 )
 from karu.auth import id as auth_id
-from karu.auth.social import OAuthError
-from karu.auth.social._security import consume_pending_atomic
+from karu.auth.social import GitHubProvider, OAuthConfig, OAuthError
+from karu.auth.social.oauth import PENDING_LOGIN_SESSION_KEY
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr, generate_key
 from karu.db import open_db
@@ -387,14 +387,16 @@ async def test_request_still_running_does_not_undo_logout(
 
 
 async def test_social_login_callback_does_not_undo_logout() -> None:
+    provider = GitHubProvider(OAuthConfig("c", SecretStr("s"), "https://app.example.test/cb"))
+
     async def callback(request: Request) -> Response:
         request.session.put(
-            "pending",
-            {"provider": "p", "client_id": "c", "state": "s", "expires_at": time.time() + 60},
+            PENDING_LOGIN_SESSION_KEY,
+            {"provider": "github", "client_id": "c", "state": "s", "expires_at": time.time() + 60},
         )
         await request.app.db.table("sessions").delete()  # a logout in another tab
         with pytest.raises(OAuthError, match="has ended"):
-            await consume_pending_atomic(request, "pending", "p", "c", time.time())
+            await provider.user(request)
         return no_content()
 
     async with _site("database", handlers={"/callback": callback}) as site:
@@ -716,6 +718,51 @@ async def test_other_devices_are_not_logged_out_with_a_password_that_was_replace
         new_hash = await request.app.hasher.make("brand-new-password")
         await request.app.users.update_password(other, new_hash)
         await guard.logout_other_devices(request, PASSWORD)
+        return no_content()
+
+    async with _site(handlers={"/others": logout_others}) as site:
+        await site.login()
+        assert await site.status("/others") == 401
+        stored = (await site.customer()).password
+        assert await site.app.hasher.check("brand-new-password", stored)
+
+
+async def test_change_password_requires_the_current_password() -> None:
+    async def change(request: Request) -> Response:
+        guard = request.app.session_guard
+        customer = await guard.authenticate_request(request)
+        with pytest.raises(UnauthorizedError, match="Current password is incorrect"):
+            await guard.change_password(customer, "wrong", "new-password")
+        await guard.change_password(customer, PASSWORD, "new-password")
+        return no_content()
+
+    async with _site(handlers={"/change": change}) as site:
+        await site.login()
+        assert await site.status("/change") == 204
+        assert await site.status("/me") == 200
+        stored = (await site.customer()).password
+        assert await site.app.hasher.check("new-password", stored)
+
+
+@pytest.mark.parametrize("change_password", [True, False])
+async def test_password_reset_just_before_the_write_is_not_undone(
+    monkeypatch: pytest.MonkeyPatch, change_password: bool
+) -> None:
+    async def logout_others(request: Request) -> Response:
+        guard = request.app.session_guard
+        customer = await guard.authenticate_request(request)
+        update_password = site.users.update_password
+
+        async def reset_first(customer: Customer, hashed: str, **options: Any) -> bool:
+            new_hash = await request.app.hasher.make("brand-new-password")
+            await update_password(await site.customer(), new_hash)
+            return await update_password(customer, hashed, **options)
+
+        monkeypatch.setattr(site.users, "update_password", reset_first)
+        if change_password:
+            await guard.change_password(customer, PASSWORD, "mine-now")
+        else:
+            await guard.logout_other_devices(request, PASSWORD)
         return no_content()
 
     async with _site(handlers={"/others": logout_others}) as site:

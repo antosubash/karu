@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import enum
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
@@ -168,7 +168,7 @@ class ColumnDef:
     def server_default(self, dialect_name: str) -> sa.ColumnElement[Any] | None:
         """Return the default as a literal, as a query would send it."""
         value = self.default_value
-        if isinstance(value, enum.Enum):
+        if isinstance(value, Enum):
             value = value.value
         value = coerce_dialect_value(value, dialect_name)
         return None if value is None else sa.literal(value)

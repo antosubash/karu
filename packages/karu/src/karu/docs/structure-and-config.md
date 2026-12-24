@@ -135,7 +135,7 @@ uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, 
 
 ## Standard library logging
 
-Records sent through Python's `logging`, by Karu, your app or a library, go to the app logger with a `logger` field when the process runs the app: any `main.py` command, or an ASGI server. The `karu` and `app` loggers follow `LOG_LEVEL`; other loggers keep Python's default, `WARNING`, because some libraries write full URLs at `INFO`. To see one, call `logging.getLogger("httpx").setLevel("INFO")`. Karu leaves logging alone if you configured it yourself before `karu.run()` or the server starts (the root logger has a handler) or passed `Options(logger=...)`. Later than that, for example in a command, `logging.basicConfig()` does nothing unless you pass `force=True`, because the root logger already has Karu's handler. If your own `log_handler` copies events to a stdlib logger, set `propagate = False` on that logger so they don't come back a second time.
+Records sent through Python's `logging`, by Karu, your app or a library, go to the app logger with a `logger` field when the process runs the app: any `main.py` command, or an ASGI server. The `karu` and `app` loggers follow `LOG_LEVEL`; other loggers keep Python's default, `WARNING`, because some libraries write full URLs at `INFO`. To see one, call `logging.getLogger("httpx2").setLevel("INFO")`. Karu leaves logging alone if you configured it yourself before `karu.run()` or the server starts (the root logger has a handler) or passed `Options(logger=...)`. Later than that, for example in a command, `logging.basicConfig()` does nothing unless you pass `force=True`, because the root logger already has Karu's handler. If your own `log_handler` copies events to a stdlib logger, set `propagate = False` on that logger so they don't come back a second time.
 
 ## `App` Lifecycle & Runtime Accessors
 
@@ -154,7 +154,7 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 
 ## JSON encoding (`karu.jsonlib`)
 
-`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
+`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `MISSING` values, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 
@@ -179,7 +179,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `cors` | `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_PATTERNS`, `CORS_ALLOWED_METHODS`, `CORS_ALLOWED_HEADERS`, `CORS_EXPOSED_HEADERS`, `CORS_ALLOW_CREDENTIALS` (`False`), `CORS_MAX_AGE` (`0`) |
 | `log` | `LOG_CHANNEL` (`"stderr"`), `LOG_LEVEL` (`"INFO"`), `LOG_PATH` (`"storage/logs/karu.log"`), `LOG_DAYS` (`14`), `LOG_FORMAT` (`""`; `"json"` or `"console"`), `LOG_ACCESS_LEVEL` (`""`) |
 | `tracing` | `TRACING_ENABLED` (`False`), `TRACING_SERVICE_NAME` (`"karu"`), `TRACING_ENDPOINT`, `TRACING_IGNORE_INCOMING_HEADERS` (`False`), `TRACING_SAMPLE_RATIO` (`1.0`), `TRACING_HEADERS` (comma-separated `key=value` OTLP headers) |
-| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`; relative SQLite paths resolve against the app root), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`), `DB_IDLE_PING` (`1s`) |
+| `database` | `DB_URL` (`"sqlite+aiosqlite:///storage/karu.db"`; relative SQLite paths resolve against the app root), `DB_READ_URLS`, `DB_STICKY` (`True`), `DB_POOL_SIZE` (`5`), `DB_MAX_OVERFLOW` (`10`) |
 | `cache` | `CACHE_DRIVER` (`"memory"`; supports `"memory"`, `"database"`, `"file"`, `"failover"`, `"discard"`, `"redis"`), `CACHE_PREFIX` (`"karu_cache"`), `CACHE_URL`, `CACHE_PATH` (`"<env.root>/storage/cache"` for `file`/`failover`) |
 | `session` | `SESSION_DRIVER` (`"cookie"`), `SESSION_COOKIE` (`"karu_session"`), `SESSION_LIFETIME` (`7200s`), `SESSION_SECURE_COOKIE` (`True`), `SESSION_HTTP_ONLY` (`True`), `SESSION_SAME_SITE` (`"lax"`), `SESSION_DOMAIN`, `SESSION_PATH` (`"/"`, HTTP cookie `Path`), `SESSION_PREFIX` (`"karu_sess:"`, Redis key prefix for `SESSION_DRIVER=redis`), `SESSION_FILES_PATH` (`"<env.root>/storage/sessions"` for `file`) |
 | `queue` | `QUEUE_DRIVER` (`"sync"`), `QUEUE_DEFAULT` (`"default"`), `QUEUE_RETRY_AFTER` (`90s`), `QUEUE_TIMEOUT` (`60s`), `QUEUE_PREFIX` (`"karu_q:"`; Redis key prefix, validated at boot) |

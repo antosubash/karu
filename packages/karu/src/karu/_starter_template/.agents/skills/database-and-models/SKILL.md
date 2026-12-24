@@ -51,6 +51,7 @@ On SQLite, alterations use local Alembic `Operations` and `batch_alter_table` re
 Models are SQLAlchemy 2.1 models. The base class is in `app/models/base.py` (`class Base(orm.Model, DeclarativeBase)`).
 
 ```python
+import sqlalchemy as sa
 from app.models.base import Base
 from karu import orm
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -71,7 +72,7 @@ class Post(orm.Timestamps, orm.SoftDeletes, Base):
 - Hidden from output: `mapped_column(info=orm.HIDDEN)`. Encrypted: `orm.EncryptedText`. JSON: `orm.PydanticJSON(Type)`. Dates: `orm.UtcDateTime`.
 - Soft-deleted rows are left out; add `.execution_options(with_trashed=True)` to see them. `session.delete()` soft deletes, and `await orm.force_delete(session, post)` removes the row.
 - Events: listen for `Creating`, `Created`, `Updating`, ... in `karu.orm`, or define `before_create`, `after_save`, ... on the model. `orm.muted()` turns them off.
-- Lists: `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate`, `orm.cursor_paginate`. Route binding: `orm.from_route(Post)`.
+- Lists: `await orm.paginate(session, query, page=1, per_page=15)`, `orm.simple_paginate`, `orm.cursor_paginate`. Route binding: `await orm.from_route(session, Post, request)`.
 - There is no relation to several kinds of model at once. Use one foreign key or link table per kind.
 
 ## Pagination, Factories, Seeders & `RefreshDatabase`

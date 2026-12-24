@@ -22,6 +22,7 @@ A model on your own machine works too, for example `AI_MODEL=ollama:qwen3` with 
 from app.models import Order
 from karu import ai, db
 from pydantic_ai import Agent
+from sqlalchemy import select
 
 support = Agent(
     name="support",

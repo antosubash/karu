@@ -15,8 +15,9 @@ __all__ = ["Scope", "active_scope", "failures_behind", "is_turn_end", "stored_ke
 _SEPARATOR = " > "
 
 
-#: Short enough that a stored key always starts with its scope's whole path.
-_MAX_PATH_LENGTH = 120
+#: Of a step's name in the path of what runs inside it. A stored key keeps its first 190 characters,
+#: so it starts with the whole path of its scope, unless steps are nested very deep.
+_MAX_STEP_LENGTH = 48
 
 
 def stored_key(key: str, limit: int = MAX_KEY_LENGTH) -> str:
@@ -24,6 +25,8 @@ def stored_key(key: str, limit: int = MAX_KEY_LENGTH) -> str:
     if len(key) <= limit:
         return key
     digest = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
+    if limit < MAX_KEY_LENGTH:
+        digest = digest[:16]
     return f"{key[: limit - len(digest) - 1]}~{digest}"
 
 
@@ -57,7 +60,7 @@ class Scope:
     def for_attempt(self, name: str, *, is_branch: bool) -> Scope:
         return Scope(
             self.ctx,
-            path=stored_key(self.key(name), _MAX_PATH_LENGTH) + _SEPARATOR,
+            path=self.path + stored_key(_escape(name), _MAX_STEP_LENGTH) + _SEPARATOR,
             outer=self,
             in_branch=self.in_branch or is_branch,
         )
@@ -90,7 +93,9 @@ def failures_behind(exc: BaseException | None) -> tuple[tuple[str, str], ...]:
         if isinstance(exc, WorkflowError) and exc._undoes:
             return exc._undoes
         if isinstance(exc, BaseExceptionGroup):
-            return tuple(event for inner in exc.exceptions for event in failures_behind(inner))
+            events = tuple(event for inner in exc.exceptions for event in failures_behind(inner))
+            if events:
+                return events
         exc = exc.__cause__
     return ()
 
@@ -100,8 +105,16 @@ def is_turn_end(exc: BaseException | None) -> bool:
 
     An error raised while handling the end of the turn counts as well.
     """
-    if exc is None or isinstance(exc, _TurnEndedError):
-        return exc is not None
-    if isinstance(exc, BaseExceptionGroup):
-        return all(is_turn_end(inner) for inner in exc.exceptions)
-    return is_turn_end(exc.__cause__) or is_turn_end(exc.__context__)
+    seen: set[int] = set()
+    links = [exc]
+    while links:
+        link = links.pop()
+        if link is None or id(link) in seen:
+            continue
+        seen.add(id(link))
+        if isinstance(link, _TurnEndedError):
+            return True
+        if isinstance(link, BaseExceptionGroup):
+            return all(is_turn_end(inner) for inner in link.exceptions)
+        links += (link.__cause__, link.__context__)
+    return False

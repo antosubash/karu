@@ -66,6 +66,8 @@ class Journal:
         self._active: set[Scope] = set()  # step attempts at work
         self._done = asyncio.Event()  # set, and replaced, whenever one of them is done
         self._write_lock = asyncio.Lock()
+        #: The last failure raised in each task that has not started anything after it.
+        self._raised: dict[asyncio.Task[Any] | None, tuple[str, str]] = {}
         for ev in events:
             self._undo_behind(ev)
 
@@ -86,6 +88,7 @@ class Journal:
         if self._ended is not None:
             await self._stop(self._ended)
         scope = self._check_open()
+        self._raised.pop(asyncio.current_task(), None)
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         if explicit is None:
@@ -97,7 +100,8 @@ class Journal:
             raise WorkflowError(
                 f"Workflow {kind} {name!r} is used twice in {self._run.name!r}: give each {kind} "
                 "its own name (in a loop, include the index), and limit a step with its own "
-                "timeout=, not with asyncio.timeout() around it."
+                "timeout=, not with asyncio.timeout() around it. A step that was cut off can't "
+                "be run again under its name."
             )
         scope.used.add((kind, name))
         key, attempt = stored_key(scope.key(name)), 1
@@ -110,8 +114,10 @@ class Journal:
     def _check_open(self) -> Scope:
         """Return the active scope, unless the workflow or step that it belongs to is over."""
         current = self._scope()
-        if any(scope.closed for scope in current.chain()):
-            for scope in current.chain():
+        chain = list(current.chain())
+        closed = [index for index, scope in enumerate(chain) if scope.closed]
+        if closed:
+            for scope in chain[: closed[-1] + 1]:  # those further out go on
                 scope.ended = True
             raise _ScopeClosedError(
                 f"Workflow {self._run.name!r} goes on after the workflow or step that it is in "
@@ -133,13 +139,20 @@ class Journal:
             due = self._now() if failure["final"] else karu_date.parse(failure["retry_at"])
             self._ended.wake_at = min(due, self._ended.wake_at or due)
 
+    def _step_error(self, event: WorkflowEvent) -> WorkflowError:
+        """The exception to raise for a step's final failure, noting who gets to hear of it."""
+        self._raised[asyncio.current_task()] = (event.kind, event.key)
+        return self._saved_error(event)
+
     def with_failures_beside(
         self, undoes: tuple[tuple[str, str], ...]
     ) -> tuple[tuple[str, str], ...]:
         """Add the steps that failed side by side with those in ``undoes``.
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
+        A flow that went on after its failure has handled it, though.
         """
+        unheard = set(self._raised.values())
         finals = [
             (event, failure)
             for event in self._history.values()
@@ -150,7 +163,8 @@ class Journal:
             for event, failure in finals
             if (event.kind, event.key) in undoes
             for other, others_failure in finals
-            if others_failure["scope"] == failure["scope"]
+            if (other.kind, other.key) in unheard
+            and others_failure["scope"] == failure["scope"]
             and other.seq > failure["began"]
             and event.seq > others_failure["began"]
         ]

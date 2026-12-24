@@ -134,7 +134,7 @@ class WorkflowContext(Journal):
             scope.attempts[name] += 1
             if failed is not None and failed.decode_payload()["final"]:
                 scope.used.discard(("step", name))
-                raise self._saved_error(failed)
+                raise self._step_error(failed)
         if saved is not None:
             return saved.decode_payload()
         if failed is not None:
@@ -191,7 +191,7 @@ class WorkflowContext(Journal):
                         )
                     if is_final:
                         span.record_exception(cause)
-                        stop = self._saved_error(failed)
+                        stop = self._step_error(failed)
                         scope.used.discard(("step", name))
                         break
             except _TurnEndedError as exc:

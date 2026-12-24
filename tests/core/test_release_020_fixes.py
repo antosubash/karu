@@ -16,6 +16,7 @@ import pytest
 from karu import App, Options, Registrar, StartupError
 from karu.config import read_testing_env
 from karu.config._paths import DB_URL_SCHEMES, db_url_problem
+from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.db import DialectCapabilityError, normalize_db_url
 from karu.log import create_logger
 from karu.log.stdlib import forward_stdlib_logs
@@ -247,3 +248,23 @@ def test_basic_config_with_force_takes_over_from_forwarding() -> None:
         assert len(root.handlers) == 1
         root.setLevel(logging.WARNING)
     assert "hello" in stream.getvalue()
+
+
+@pytest.mark.parametrize("channel", ["null", "stderr"])
+async def test_serve_prints_once_why_it_could_not_start(
+    channel: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail() -> None:
+        raise RuntimeError("no connection")
+
+    env = read_testing_env({"LOG_CHANNEL": channel})
+    app = App(Options(env=env, register=lambda r: r.on_startup(fail)))
+    with _bare_root_logger():
+        undo = forward_stdlib_logs(app)
+        config = build_uvicorn_config(app, host="127.0.0.1", port=0, shutdown_timeout=1)
+        try:
+            with pytest.raises(SystemExit):
+                await GracefulServer(config).serve()
+        finally:
+            undo()
+    assert capsys.readouterr().err.count("no connection") == 1

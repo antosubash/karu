@@ -6,6 +6,7 @@ import contextlib
 import inspect
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -15,12 +16,13 @@ from sqlalchemy.pool import AsyncAdaptedQueuePool
 
 from karu.db._sqlite import (
     MEMORY_POOL_TIMEOUT,
+    begin_as_writer,
     configure_sqlite_events,
     is_sqlite_memory,
 )
-from karu.db.dialect import ensure_sqlite_parent_dir, normalize_db_url
+from karu.db.dialect import VectorType, ensure_sqlite_parent_dir, normalize_db_url
 from karu.db.errors import is_connection_lost, translate_db_error
-from karu.db.types import ExecResult, RawExpr
+from karu.db.types import ExecResult, RawExpr, to_db_value, to_sqlite_number
 
 __all__ = [
     "PasswordProvider",
@@ -34,6 +36,7 @@ __all__ = [
     "is_sqlite_memory",
     "open_connection",
     "open_cursor_stream",
+    "rows_as_dicts",
     "stream_mappings",
 ]
 
@@ -102,6 +105,8 @@ def create_async_db_engine(
         if password_provider is not None:
             kwargs["async_creator"] = _build_psycopg_async_creator(sa_url, password_provider)
         engine = create_async_engine(sa_url, **kwargs)
+        dialect: Any = engine.dialect
+        dialect.ischema_names = {**dialect.ischema_names, "vector": VectorType}
 
     return engine, dialect_name
 
@@ -149,27 +154,24 @@ async def open_cursor_stream(
 
 
 async def execute_standalone[T](
+    db: Any,
     engine: AsyncEngine,
-    dialect_name: str,
     fn: Callable[[AsyncConnection], Awaitable[T]],
     *,
+    sql_hint: Any,
+    params_hint: Any,
     is_write: bool,
     is_replica: bool,
-    idempotent: bool,
-    retry_safe: bool = False,
-    emit: Callable[..., None],
-    sql_hint: str,
-    params_hint: Any,
-    raise_mapped: Callable[..., None],
+    retry: bool,
 ) -> T:
-    """Execute fn on a standalone connection with lost-connection retry policy."""
-    max_attempts = 2 if (idempotent or (not is_write and retry_safe)) else 1
+    """Execute fn on a standalone connection; ``retry`` runs it again after a lost connection."""
+    max_attempts = 2 if retry else 1
     for attempt in range(max_attempts):
         start, err, conn = time.perf_counter(), None, None
         try:
             conn = await engine.connect()
             if is_write:
-                async with conn.begin():
+                async with (await begin_as_writer(conn)).begin():
                     return await fn(conn)
             return await fn(conn)
         except BaseException as exc:
@@ -181,19 +183,26 @@ async def execute_standalone[T](
             if attempt + 1 < max_attempts and lost:
                 continue
             if conn is None and _is_connect_exc(exc):
-                raise translate_db_error(exc, dialect_name) from exc
-            raise_mapped(exc, only_db=True)
+                raise translate_db_error(exc, db.dialect.name) from exc
+            db._raise_mapped(exc)
         finally:
             if conn is not None:
                 await conn.close()
-            emit(sql_hint, params_hint, start, is_write=is_write, is_replica=is_replica, error=err)
+            db._emit(
+                sql_hint, params_hint, start, is_write=is_write, is_replica=is_replica, error=err
+            )
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-def coerce_sql(sql: str | RawExpr, params: Mapping[str, Any] | None) -> tuple[Any, dict[str, Any]]:
+def coerce_sql(
+    sql: str | RawExpr, params: Mapping[str, Any] | None, dialect_name: str
+) -> tuple[sa.TextClause, dict[str, Any]]:
     if isinstance(sql, RawExpr):
-        return sa.text(sql.sql), {**sql.params, **(params or {})}
-    return sa.text(sql), dict(params) if params is not None else {}
+        sql, params = sql.sql, {**sql.params, **(params or {})}
+    bound = {key: to_db_value(val) for key, val in (params or {}).items()}
+    if dialect_name == "sqlite":
+        bound = {k: to_sqlite_number(v) if isinstance(v, Decimal) else v for k, v in bound.items()}
+    return sa.text(sql), bound
 
 
 def is_db_exc(exc: BaseException) -> bool:
@@ -212,17 +221,34 @@ async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:
         await result.close()
 
 
+def rows_as_dicts(result: Any) -> list[dict[str, Any]]:
+    keys = tuple(result.keys())
+    columns = result.cursor.description
+    if len(columns) != len(keys):  # SQLAlchemy cached them before "*" got more columns
+        keys = tuple(column[0] for column in columns)
+    if len(set(keys)) < len(keys):  # refuses the names that two joined tables share
+        return [dict(row) for row in result.mappings()]
+    return [dict(zip(keys, row, strict=True)) for row in result]
+
+
 async def fetch_all(
-    conn: AsyncConnection, stmt: Any, bound: dict[str, Any]
+    conn: AsyncConnection, stmt: Any, bound: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
-    return [dict(row) for row in (await conn.execute(stmt, bound)).mappings().all()]
+    return rows_as_dicts(await conn.execute(stmt, bound))
 
 
-async def fetch_scalar(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) -> Any:
+async def fetch_scalar(
+    conn: AsyncConnection, stmt: Any, bound: dict[str, Any] | None = None
+) -> Any:
     return (await conn.execute(stmt, bound)).scalar_one_or_none()
 
 
-async def exec_stmt(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) -> ExecResult:
-    res = await conn.execute(stmt, bound)
-    rows = tuple(dict(r) for r in res.mappings().all()) if res.returns_rows else ()
-    return ExecResult(int(res.rowcount or 0), getattr(res, "lastrowid", None), rows)
+async def exec_stmt(
+    conn: AsyncConnection, stmt: Any, bound: dict[str, Any] | list[dict[str, Any]] | None = None
+) -> ExecResult:
+    """Run a write. A list of ``bound`` rows is sent in batches that fit the driver's limits."""
+    res = await conn.execute(stmt, bound, execution_options={"preserve_rowcount": True})
+    rows = tuple(rows_as_dicts(res)) if res.returns_rows else ()
+    # With RETURNING, SQLAlchemy counts the rows sent, not those ON CONFLICT DO NOTHING kept.
+    count = len(rows) if res.returns_rows else int(res.rowcount or 0)
+    return ExecResult(count, getattr(res, "lastrowid", None), rows)

@@ -131,7 +131,6 @@ class Migrator:
         schema_dump: str | None = None,
         table: str = "migrations",
         clock: Clock | None = None,
-        lock: Any = None,
     ) -> None:
         self.db = db
         self.schema = Schema(db)
@@ -139,7 +138,6 @@ class Migrator:
         self.schema_dump = schema_dump
         self.table = validate_identifier(table)
         self._clock = clock
-        self._lock = lock
 
     def _now(self) -> Any:
         return self._clock.now() if self._clock is not None else date_now()
@@ -196,13 +194,12 @@ class Migrator:
         await self.ensure_table()
         applied = await self._applied_rows()
         if not applied and not user_tables and self.schema_dump:
-            await load_schema_dump(self.db, self.schema_dump)
-            baseline = parse_dump_migrations(self.schema_dump)
-            if baseline:
-                async with self.db.transaction():
-                    for name in baseline:
-                        await self._record(name, 0)
-                applied = await self._applied_rows()
+            # In one transaction: tables without their records would run every migration again.
+            async with self.db.transaction():
+                await load_schema_dump(self.db, self.schema_dump)
+                for name in parse_dump_migrations(self.schema_dump):
+                    await self._record(name, 0)
+            applied = await self._applied_rows()
 
         pending = [mig for mig in self.migrations if mig.name not in applied]
         if not pending:
@@ -214,7 +211,7 @@ class Migrator:
                 await mig.up(self.schema)
                 await self._record(mig.name, next_batch)
             else:
-                async with self.db.transaction():
+                async with self.schema.transaction():
                     await mig.up(self.schema)
                     await self._record(mig.name, next_batch)
             ran.append(mig.name)
@@ -227,11 +224,10 @@ class Migrator:
         lock_timeout: float = 30.0,
         lock_ttl: float = 300.0,
     ) -> list[str]:
-        effective_lock = self._lock if lock is None else lock
         async with _acquire_migration_lock(
             self.db,
             self.table,
-            effective_lock,
+            lock,
             lock_timeout=lock_timeout,
             lock_ttl=lock_ttl,
         ):
@@ -244,11 +240,10 @@ class Migrator:
         lock_timeout: float = 30.0,
         lock_ttl: float = 300.0,
     ) -> list[str]:
-        effective_lock = self._lock if lock is None else lock
         async with _acquire_migration_lock(
             self.db,
             self.table,
-            effective_lock,
+            lock,
             lock_timeout=lock_timeout,
             lock_ttl=lock_ttl,
         ):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 from collections.abc import AsyncGenerator, Callable, Generator
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
@@ -62,6 +63,14 @@ async def pg_schema_url() -> AsyncGenerator[str]:
     """Create an isolated PostgreSQL schema for a test and drop it on teardown."""
     async with pg_schema() as url:
         yield url
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def db_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    """Return the URL of an empty database, once per supported dialect."""
+    if request.param == "postgresql":
+        return request.getfixturevalue("pg_schema_url")
+    return f"sqlite:///{tmp_path / 'test.db'}"
 
 
 @pytest.hookimpl(wrapper=True)

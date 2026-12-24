@@ -33,9 +33,9 @@ _UNCOUNTABLE = frozenset(
 
 _E_BEFORE_S = (
     *("ache", "avalanche", "cache", "cliche", "headache", "moustache", "niche", "quiche"),
-    *("auntie", "bookie", "brownie", "calorie", "cookie", "die", "foodie", "genie", "goalie"),
-    *("hoodie", "lie", "movie", "necktie", "newbie", "pie", "prairie", "rookie", "selfie"),
-    *("smoothie", "tie", "veggie", "zombie"),
+    *("auntie", "birdie", "bookie", "brownie", "calorie", "cookie", "die", "foodie", "genie"),
+    *("goalie", "hoodie", "lie", "movie", "necktie", "newbie", "pie", "prairie", "rookie"),
+    *("selfie", "smoothie", "tie", "veggie", "zombie"),
 )
 _ES_AFTER_O_OR_S = (
     *("echo", "embargo", "hero", "mosquito", "potato", "tomato", "torpedo", "veto"),
@@ -48,6 +48,7 @@ _IRREGULAR_PLURALS: dict[str, str] = {
     "bus": "buses",
     "cactus": "cacti",
     "calf": "calves",
+    "cache": "caches",
     "campus": "campuses",
     "child": "children",
     "crisis": "crises",

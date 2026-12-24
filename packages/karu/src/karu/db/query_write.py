@@ -1,29 +1,19 @@
-"""Write statement execution helpers (INSERT, UPSERT, UPDATE, DELETE) for Query."""
+"""Write statements (INSERT, UPSERT, UPDATE, DELETE) for Query."""
 
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
 
-from karu.db._write_result import exec_and_collect, measure_returning
-from karu.db.dialect import validate_identifier
-from karu.db.query_clauses import WhereClause, _combine_wheres, coerce_dialect_value
+from karu.db.engine import exec_stmt
+from karu.db.query_clauses import _combine_wheres
 from karu.db.types import ExecResult, values
 
-__all__ = [
-    "QueryWriteMixin",
-    "exec_chunk",
-    "exec_delete",
-    "exec_inc_dec",
-    "exec_insert",
-    "exec_insert_many",
-    "exec_update",
-    "exec_upsert",
-]
+__all__ = ["QueryWriteMixin", "exec_chunk"]
 
 
 class QueryWriteMixin:
@@ -34,8 +24,14 @@ class QueryWriteMixin:
     async def insert(
         self: Any, data: Any, *, returning: Sequence[str] | None = None, idempotent: bool = False
     ) -> ExecResult:
-        return await exec_insert(
-            self.db, self.table_name, data, returning=returning, idempotent=idempotent
+        row = _normalize_row(data)
+        tbl = self._table_with((*row, *(returning or ())))
+        stmt = _returning(sa.insert(tbl).values(row), tbl, returning)
+        return await self.db._run_write(
+            lambda c: exec_stmt(c, stmt),
+            sql_hint=f"INSERT INTO {self.table_name}",
+            params_hint=row,
+            idempotent=idempotent,
         )
 
     async def insert_many(
@@ -45,9 +41,12 @@ class QueryWriteMixin:
         returning: Sequence[str] | None = None,
         idempotent: bool = False,
     ) -> ExecResult:
-        return await exec_insert_many(
-            self.db, self.table_name, rows, returning=returning, idempotent=idempotent
-        )
+        normalized = _normalize_rows(rows, "insert_many")
+        if not normalized:
+            return ExecResult(rowcount=0)
+        tbl = self._table_with((*normalized[0], *(returning or ())))
+        stmt = _returning(sa.insert(tbl), tbl, returning)
+        return await self._write_rows("INSERT MANY", stmt, normalized, idempotent)
 
     async def upsert(
         self: Any,
@@ -58,226 +57,143 @@ class QueryWriteMixin:
         returning: Sequence[str] | None = None,
         idempotent: bool = False,
     ) -> ExecResult:
-        return await exec_upsert(
-            self.db,
-            self.table_name,
-            rows,
-            conflict_cols,
-            update_cols,
-            returning=returning,
-            idempotent=idempotent,
-        )
+        normalized = _normalize_rows(rows, "upsert")
+        if not normalized:
+            return ExecResult(rowcount=0)
+        tbl = self._table_with((*normalized[0], *conflict_cols, *update_cols, *(returning or ())))
+        stmt = self.db.dialect.build_upsert(tbl, conflict_cols, update_cols)
+        stmt = _returning(stmt, tbl, returning)
+        return await self._write_rows("UPSERT", stmt, normalized, idempotent)
 
     async def update(self: Any, data: Any, *, idempotent: bool = False) -> int:
-        _reject_joined_or_union(self, "update")
-        return await exec_update(self.db, self.table_name, self.wheres, data, idempotent=idempotent)
+        _check_writable(self, "update")
+        payload = _normalize_row(data)
+        if not payload:
+            return 0
+        stmt = sa.update(self._table_with(payload)).values(payload)
+        return await self._write_matching(f"UPDATE {self.table_name}", stmt, payload, idempotent)
 
     async def increment(
         self: Any, col: str, amount: int | float | Decimal = 1, extra: Any = None
     ) -> int:
-        _reject_joined_or_union(self, "increment")
-        return await exec_inc_dec(self.db, self.table_name, self.wheres, col, amount, extra)
+        _check_writable(self, "increment")
+        payload = {} if extra is None else _normalize_row(extra)
+        tbl = self._table_with((col, *payload))
+        payload[col] = tbl.c[col] + amount
+        hint = f"UPDATE {self.table_name} ({col} += {amount})"
+        return await self._write_matching(hint, sa.update(tbl).values(payload), {"delta": amount})
 
     async def decrement(
         self: Any, col: str, amount: int | float | Decimal = 1, extra: Any = None
     ) -> int:
-        _reject_joined_or_union(self, "decrement")
-        return await exec_inc_dec(self.db, self.table_name, self.wheres, col, -amount, extra)
+        _check_writable(self, "decrement")
+        return await self.increment(col, -amount, extra)
 
     async def delete(self: Any, *, idempotent: bool = False) -> int:
-        _reject_joined_or_union(self, "delete")
-        return await exec_delete(self.db, self.table_name, self.wheres, idempotent=idempotent)
+        _check_writable(self, "delete")
+        stmt = sa.delete(self._table_with(()))
+        return await self._write_matching(f"DELETE {self.table_name}", stmt, None, idempotent)
+
+    def _table_with(self: Any, cols: Iterable[str]) -> sa.Table:
+        """Return the table as subqueries see it, so that they correlate with the written rows."""
+        for name in cols:
+            self.db.registry.column(self.table_name, name)
+        return self.db.registry.table(self.table_name)
+
+    async def _write_rows(
+        self: Any, verb: str, stmt: Any, rows: list[dict[str, Any]], idempotent: bool
+    ) -> ExecResult:
+        bound: list[dict[str, Any]] | None = rows
+        if any(isinstance(val, sa.ClauseElement) for row in rows for val in row.values()):
+            stmt, bound = stmt.values(rows), None  # SQL expressions can't be parameters
+
+        async def _run(conn: Any) -> ExecResult:
+            if rows[0]:
+                return await exec_stmt(conn, stmt, bound)
+            # Without columns, a list of rows would set every known column to NULL.
+            results = [await exec_stmt(conn, stmt.values({})) for _ in rows]
+            returned = tuple(row for res in results for row in res.rows)
+            return ExecResult(sum(r.rowcount for r in results), results[-1].lastrowid, returned)
+
+        return await self.db._run_write(
+            _run,
+            sql_hint=f"{verb} INTO {self.table_name}",
+            params_hint=f"{len(rows)} rows",
+            idempotent=idempotent,
+            undo_on_error=len(rows) > 1,
+        )
+
+    async def _write_matching(
+        self: Any, sql_hint: str, stmt: Any, params_hint: Any, idempotent: bool = False
+    ) -> int:
+        db = self.db
+        predicate = _combine_wheres(self.wheres, db.registry, self.table_name, db.dialect)
+        if predicate is not None:
+            stmt = stmt.where(predicate)
+        res: ExecResult = await db._run_write(
+            lambda c: exec_stmt(c, stmt),
+            sql_hint=sql_hint,
+            params_hint=params_hint,
+            idempotent=idempotent,
+        )
+        return res.rowcount
 
 
-def _reject_joined_or_union(query: Any, op: str) -> None:
+def _check_writable(query: Any, op: str) -> None:
+    """Refuse query state that an UPDATE or DELETE would ignore, as it would hit other rows."""
     if query.joins or query.unions:
         raise ValueError(
             f"Joined or union queries do not support {op}(); use a where_exists() subquery instead."
         )
+    ignored = {
+        "limit()": query._limit is not None,
+        "offset()": query._offset is not None,
+        "group_by()": bool(query._group_by),
+        "having()": bool(query.havings),
+        "distinct()": query._distinct,
+    }
+    names = ", ".join(name for name, used in ignored.items() if used)
+    if names:
+        raise ValueError(
+            f"{op}() ignores {names}; select the rows with where_in() and a subquery instead."
+        )
+    for clause in query.wheres:
+        cols = clause.args[0] if clause.kind == "full_text" else clause.args[:1]
+        for col in cols:
+            table, dot, _ = col.partition(".") if isinstance(col, str) else ("", "", "")
+            if dot and table != query.table_name:
+                raise ValueError(
+                    f"{op}() on {query.table_name!r} can't filter on {col!r}; "
+                    "use a where_exists() subquery instead."
+                )
 
 
-def _validate_uniform_rows(rows: list[dict[str, Any]], op: str) -> list[str]:
-    first_cols = list(rows[0].keys())
-    expected = set(first_cols)
-    for idx, row in enumerate(rows[1:], start=1):
-        row_keys = set(row.keys())
-        if row_keys != expected:
-            missing = sorted(expected - row_keys)
-            extra = sorted(row_keys - expected)
-            raise ValueError(
-                f"All rows in {op}() must have the same set of columns "
-                f"(row {idx} missing={missing}, extra={extra})."
-            )
-    return first_cols
-
-
-def _normalize_row(data: Any, dialect_name: str = "sqlite") -> dict[str, Any]:
-    extracted = values(data)
-    out: dict[str, Any] = {}
-    for col, val in extracted.items():
-        validate_identifier(col)
+def _normalize_row(data: Any) -> dict[str, Any]:
+    out = values(data)
+    for col, val in out.items():
         if isinstance(val, dict):
             raise TypeError(
                 f"Column {col!r} was given a dict; the query builder does not JSON-encode. "
                 f"Wrap it as karu.db.JSON({{...}}) or write via a model with a json_col() field."
             )
-        out[col] = coerce_dialect_value(val, dialect_name)
     return out
 
 
-def _table_with_cols(table_name: str, col_names: Sequence[str]) -> Any:
-    validate_identifier(table_name)
-    unique_cols = list(dict.fromkeys(col_names))
-    for c in unique_cols:
-        validate_identifier(c)
-    return sa.table(table_name, *(sa.column(c) for c in unique_cols))
+def _normalize_rows(rows: Sequence[Any], op: str) -> list[dict[str, Any]]:
+    out = [_normalize_row(row) for row in rows]
+    for idx, row in enumerate(out):
+        if row.keys() != out[0].keys():
+            missing = sorted(out[0].keys() - row.keys())
+            extra = sorted(row.keys() - out[0].keys())
+            raise ValueError(
+                f"All rows in {op}() must have the same set of columns "
+                f"(row {idx} missing={missing}, extra={extra})."
+            )
+    return out
 
 
-async def exec_insert(
-    db: Any,
-    table_name: str,
-    data: Any,
-    *,
-    returning: Sequence[str] | None = None,
-    idempotent: bool = False,
-) -> ExecResult:
-    row = _normalize_row(data, db.dialect.name)
-    ret = tuple(validate_identifier(c) for c in returning) if returning else ()
-    tbl = _table_with_cols(table_name, (*row.keys(), *ret))
-    stmt: Any = sa.insert(tbl).values(row)
-    if ret:
-        stmt = stmt.returning(*(tbl.c[c] for c in ret))
-    return await db._run_write(
-        lambda c: exec_and_collect(c, stmt),
-        sql_hint=f"INSERT INTO {table_name}",
-        params_hint=row,
-        idempotent=idempotent,
-    )
-
-
-async def exec_insert_many(
-    db: Any,
-    table_name: str,
-    rows: Sequence[Any],
-    *,
-    returning: Sequence[str] | None = None,
-    idempotent: bool = False,
-) -> ExecResult:
-    normalized = [_normalize_row(r, db.dialect.name) for r in rows]
-    if not normalized:
-        return ExecResult(rowcount=0)
-    all_cols = _validate_uniform_rows(normalized, "insert_many")
-    ret = tuple(validate_identifier(c) for c in returning) if returning else ()
-    measured = measure_returning(db, ret, all_cols)
-    tbl = _table_with_cols(table_name, (*all_cols, *measured))
-    stmt: Any = sa.insert(tbl).values(normalized)
-    if measured:
-        stmt = stmt.returning(*(tbl.c[c] for c in measured))
-    return await db._run_write(
-        lambda c: exec_and_collect(c, stmt, hide_rows=not ret),
-        sql_hint=f"INSERT MANY INTO {table_name}",
-        params_hint=f"{len(normalized)} rows",
-        idempotent=idempotent,
-    )
-
-
-async def exec_upsert(
-    db: Any,
-    table_name: str,
-    rows: Sequence[Any],
-    conflict_cols: Sequence[str],
-    update_cols: Sequence[str] = (),
-    *,
-    returning: Sequence[str] | None = None,
-    idempotent: bool = False,
-) -> ExecResult:
-    normalized = [_normalize_row(r, db.dialect.name) for r in rows]
-    if not normalized:
-        return ExecResult(rowcount=0)
-    all_cols = _validate_uniform_rows(normalized, "upsert")
-    c_cols = tuple(validate_identifier(c) for c in conflict_cols)
-    u_cols = tuple(validate_identifier(c) for c in update_cols)
-    ret = tuple(validate_identifier(c) for c in returning) if returning else ()
-    measured = measure_returning(db, ret, c_cols or all_cols)
-    tbl = _table_with_cols(table_name, (*all_cols, *c_cols, *u_cols, *measured))
-    stmt = db.dialect.build_upsert(tbl, normalized, c_cols, u_cols, measured)
-    return await db._run_write(
-        lambda c: exec_and_collect(c, stmt, hide_rows=not ret),
-        sql_hint=f"UPSERT INTO {table_name}",
-        params_hint=f"{len(normalized)} rows",
-        idempotent=idempotent,
-    )
-
-
-async def exec_update(
-    db: Any,
-    table_name: str,
-    wheres: tuple[WhereClause, ...],
-    data: Any,
-    *,
-    idempotent: bool = False,
-) -> int:
-    payload = _normalize_row(data, db.dialect.name)
-    if not payload:
-        return 0
-    tbl = _table_with_cols(table_name, list(payload.keys()))
-    stmt: Any = sa.update(tbl).values(payload)
-    where_pred = _combine_wheres(wheres, None, table_name, db.dialect)
-    if where_pred is not None:
-        stmt = stmt.where(where_pred)
-    res: ExecResult = await db._run_write(
-        lambda c: exec_and_collect(c, stmt),
-        sql_hint=f"UPDATE {table_name}",
-        params_hint=payload,
-        idempotent=idempotent,
-    )
-    return res.rowcount
-
-
-async def exec_inc_dec(
-    db: Any,
-    table_name: str,
-    wheres: tuple[WhereClause, ...],
-    col: str,
-    delta: int | float | Decimal,
-    extra: Any = None,
-) -> int:
-    validate_identifier(col)
-    payload: dict[str, Any] = _normalize_row(extra, db.dialect.name) if extra is not None else {}
-    tbl = _table_with_cols(table_name, [col, *payload.keys()])
-    payload[col] = tbl.c[col] + delta
-    stmt: Any = sa.update(tbl).values(payload)
-    where_pred = _combine_wheres(wheres, None, table_name, db.dialect)
-    if where_pred is not None:
-        stmt = stmt.where(where_pred)
-    res: ExecResult = await db._run_write(
-        lambda c: exec_and_collect(c, stmt),
-        sql_hint=f"UPDATE {table_name} ({col} += {delta})",
-        params_hint={"delta": delta},
-        idempotent=False,
-    )
-    return res.rowcount
-
-
-async def exec_delete(
-    db: Any,
-    table_name: str,
-    wheres: tuple[WhereClause, ...],
-    *,
-    idempotent: bool = False,
-) -> int:
-    tbl = _table_with_cols(table_name, ())
-    stmt: Any = sa.delete(tbl)
-    where_pred = _combine_wheres(wheres, None, table_name, db.dialect)
-    if where_pred is not None:
-        stmt = stmt.where(where_pred)
-    res: ExecResult = await db._run_write(
-        lambda c: exec_and_collect(c, stmt),
-        sql_hint=f"DELETE {table_name}",
-        params_hint=None,
-        idempotent=idempotent,
-    )
-    return res.rowcount
+def _returning(stmt: Any, tbl: sa.Table, cols: Sequence[str] | None) -> Any:
+    return stmt.returning(*(tbl.c[c] for c in cols)) if cols else stmt
 
 
 async def exec_chunk(
@@ -285,14 +201,17 @@ async def exec_chunk(
 ) -> None:
     if size <= 0:
         raise ValueError("chunk size must be positive.")
-    offset = query._offset or 0
-    while True:
-        batch = await query.limit(size).offset(offset).get()
+    offset, remaining = query._offset or 0, query._limit
+    while remaining is None or remaining > 0:
+        take = size if remaining is None else min(size, remaining)
+        batch = await query.limit(take).offset(offset).get()
         if not batch:
             break
         res = fn(batch)
         if inspect.isawaitable(res):
             await res
-        if len(batch) < size:
+        if len(batch) < take:
             break
-        offset += size
+        offset += take
+        if remaining is not None:
+            remaining -= take

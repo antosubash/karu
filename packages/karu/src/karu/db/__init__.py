@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncGenerator, AsyncIterator, Generator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from typing import Any
 
 from karu._internal.errors import ScopeError
@@ -35,10 +35,7 @@ from karu.db.errors import (
 )
 from karu.db.query import Query
 from karu.db.registry import TableRegistry
-from karu.db.tx import TransactionScope
-from karu.db.tx import in_transaction as _in_tx
-from karu.db.tx import observe_transaction as _observe_tx
-from karu.db.tx import writer as _writer
+from karu.db.tx import TransactionScope, in_transaction, observe_transaction, writer
 from karu.db.types import (
     JSON,
     BaseTransactionObserver,
@@ -168,20 +165,6 @@ def table(name: str) -> Query:
 async def transaction() -> AsyncGenerator[TransactionScope]:
     async with current().transaction() as tx:
         yield tx
-
-
-def in_transaction(db: DB | None = None) -> bool:
-    return _in_tx(db)
-
-
-def observe_transaction(observer: TransactionObserver, db: DB | None = None) -> None:
-    _observe_tx(observer, db)
-
-
-@contextlib.contextmanager
-def writer(db: DB | None = None) -> Generator[None]:
-    with _writer(db):
-        yield
 
 
 async def select(

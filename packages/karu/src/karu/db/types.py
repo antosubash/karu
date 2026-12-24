@@ -7,11 +7,15 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from datetime import time as time_of_day
+from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
+from uuid import UUID
 
 from pydantic import MISSING
 
-from karu._internal.json import decode_json, encode_json
+from karu._internal.json import decode_json, encode_json_str
 
 __all__ = [
     "JSON",
@@ -22,8 +26,12 @@ __all__ = [
     "RawExpr",
     "TransactionObserver",
     "Vector",
+    "coerce_dialect_value",
     "emit_query_event",
     "raw",
+    "to_db_value",
+    "to_sqlite_number",
+    "to_sqlite_value",
     "values",
 ]
 
@@ -32,11 +40,9 @@ __all__ = [
 class ExecResult:
     """Result returned by write statements (INSERT, UPDATE, DELETE, raw exec).
 
-    ``rowcount`` is the number of rows the statement affected. For multi-row ``insert_many`` /
-    ``upsert`` it is derived from RETURNING when the driver reports ``-1`` (Postgres), so
-    ``ON CONFLICT DO NOTHING`` counts only rows actually inserted and ``DO UPDATE`` counts
-    inserted plus updated rows. Rows fetched only to measure the count are not exposed in ``rows``
-    unless ``returning=`` was requested.
+    ``rowcount`` is the number of rows the statement affected: ``ON CONFLICT DO NOTHING`` counts
+    only the rows it inserted, and ``DO UPDATE`` those it inserted or updated. ``rows`` holds what
+    ``returning=`` asked for. ``lastrowid`` is only known on SQLite, after writing one row.
     """
 
     rowcount: int
@@ -54,7 +60,7 @@ class JSON[T]:
 
     def to_db_value(self) -> str:
         """Encode the wrapped value as a JSON string, failing closed on secrets."""
-        return encode_json(self.value).decode("utf-8")
+        return encode_json_str(self.value)
 
     @classmethod
     def from_db_value(cls, raw: Any) -> JSON[Any]:
@@ -147,7 +153,7 @@ type QueryListener = Callable[[QueryEvent], Any]
 
 def emit_query_event(
     listeners: Sequence[QueryListener],
-    sql: str,
+    sql: Any,
     params: Any,
     start: float,
     dialect: str,
@@ -159,7 +165,7 @@ def emit_query_event(
     if not listeners:
         return
     ms = (time.perf_counter() - start) * 1000.0
-    evt = QueryEvent(sql, params, ms, dialect, is_write, is_replica, error)
+    evt = QueryEvent(str(sql), params, ms, dialect, is_write, is_replica, error)
     for listener in tuple(listeners):
         listener(evt)
 
@@ -193,12 +199,46 @@ class BaseTransactionObserver:
         return None
 
 
-def _coerce_value(val: Any) -> Any:
+def to_db_value(val: Any) -> Any:
+    """Encode ``JSON`` and ``Vector`` wrappers as the text the database reads."""
     if isinstance(val, JSON):
         return val.to_db_value()
     if isinstance(val, Vector):
         return val.to_pg_literal()
     return val
+
+
+def to_sqlite_value(val: Any) -> Any:
+    """Return dates, times, Decimals and UUIDs as the text SQLite stores and compares them as.
+
+    Datetimes with a time zone become UTC, so that the text sorts correctly.
+    """
+    if isinstance(val, datetime) and val.tzinfo is not None:
+        val = val.astimezone(UTC)
+    if isinstance(val, (datetime, date, time_of_day)):
+        return val.isoformat()
+    if isinstance(val, Decimal):
+        return format(_finite(val), "f")
+    return str(val) if isinstance(val, UUID) else val
+
+
+def to_sqlite_number(val: Decimal) -> float:
+    """Return a Decimal in raw SQL as a number, because it may be compared with an expression.
+
+    SQLite turns text into a number for a column, but not for one such as ``sum(price)``.
+    """
+    return float(_finite(val))
+
+
+def _finite(val: Decimal) -> Decimal:
+    if not val.is_finite():
+        raise ValueError(f"Cannot bind non-finite Decimal {val!r} to SQLite.")
+    return val
+
+
+def coerce_dialect_value(val: Any, dialect_name: str) -> Any:
+    """Return ``val`` as the database compares it."""
+    return to_sqlite_value(val) if dialect_name == "sqlite" else val
 
 
 def values(obj: Any) -> dict[str, Any]:
@@ -224,5 +264,5 @@ def values(obj: Any) -> dict[str, Any]:
     for key, val in raw_items:
         if val is MISSING:
             continue
-        out[key] = _coerce_value(val)
+        out[key] = to_db_value(val)
     return out

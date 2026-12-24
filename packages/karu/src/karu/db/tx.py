@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from karu._internal.scope import current_tx
-from karu.db.errors import TransactionConcurrencyError, translate_db_error
+from karu.db.errors import DBError, TransactionConcurrencyError, translate_db_error
 from karu.db.tx_context import (
     bind_db_tx,
     get_db_tx,
@@ -66,6 +66,7 @@ class TransactionScope:
         "db",
         "depth",
         "is_replica",
+        "savepoint_undone",
         "statement_savepoints",
     )
 
@@ -80,6 +81,7 @@ class TransactionScope:
         self.db = db
         self.conn = conn
         self.is_replica = is_replica
+        self.savepoint_undone = False
         self.depth: int = 1
         self._in_use: bool = False
         self._in_use_by: asyncio.Task[Any] | None = None
@@ -124,6 +126,11 @@ class TransactionScope:
         interleaved units wait their turn on a lock. Outside it, concurrent use is app misuse
         and still raises ``TransactionConcurrencyError``.
         """
+        if self.savepoint_undone:
+            raise DBError(
+                "A failed statement undid this `session.begin_nested()` block. "
+                "Leave the block before you use the database again."
+            )
         if not self.as_committed:
             with self.acquire_guard():
                 yield

@@ -111,12 +111,12 @@ async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
 - The query builder uses the same transaction inside the block. Call `await session.flush()` first if it must see changes that the session has not sent yet.
 - Loaded values stay readable after the block.
 - The database's errors are Karu's, such as `UniqueViolationError` for a duplicate. When `get_one()` or `one()` finds nothing, SQLAlchemy raises `NoResultFound`, which becomes `NotFoundError` (a 404 page) if it leaves the block.
-- To carry on after a failed statement, put it in `async with session.begin_nested():`. If that block raises, its query builder changes and `after_commit` callbacks are dropped too.
+- To carry on after a failed statement, put it in `async with session.begin_nested():`. If that block raises, its query builder changes and `after_commit` callbacks are dropped too. Catch the error outside that block: after a failed flush, the block refuses more work.
 - `await session.rollback()` undoes the whole block, query builder changes included. Leave the block after it.
 - Query listeners, tracing and sticky reads cover sessions too.
 - Use `UtcDateTime` for the columns that `timestamp_tz()` and `timestamps_tz()` create. It stores dates as the query builder does, always returns UTC, and refuses a date without a time zone. Adding a `timedelta` to such a column works on PostgreSQL only. SQLAlchemy's own `DateTime` drops the time zone on SQLite.
 
-`db.session(read_only=True)` is for blocks that only read. It refuses changes. When no transaction is open, it reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then.
+`db.session(read_only=True)` is for blocks that only read. It refuses to save objects. When no transaction is open, the database refuses changes from raw SQL as well, and the session reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then.
 
 ## Schema Builder (`karu.schema`)
 

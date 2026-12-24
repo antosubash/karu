@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, SessionTransaction
+from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
 from sqlalchemy.util import await_only
 
-from karu.db._session_events import restore_watch, watch
-from karu.db._sqlite import is_sqlite_memory
+from karu.db._session_events import watch_session
+from karu.db._sqlite import begin_as_reader, is_sqlite_memory
 from karu.db.engine import open_connection
+from karu.db.errors import DBError
 from karu.db.tx import TransactionScope
 
 __all__ = ["open_session"]
@@ -34,12 +35,6 @@ class _KaruSession(Session):
         self.savepoints: set[SessionTransaction] = set()
         self.committed: set[SessionTransaction] = set()
 
-    def get_bind(self, *args: Any, **kw: Any) -> Any:
-        # SQLAlchemy asks for the connection each time it is about to send something. Another
-        # session may have used it since.
-        watch(self.scope, read_only=self.read_only)
-        return super().get_bind(*args, **kw)
-
     def begin_nested(self) -> SessionTransaction:
         nested = super().begin_nested()
         self.connection()  # SQLAlchemy would send the SAVEPOINT with the next statement
@@ -47,6 +42,21 @@ class _KaruSession(Session):
         self.savepoints.add(nested)
         await_only(self.scope.notify_savepoint())
         return nested
+
+    def refuse_write(self) -> None:
+        if self.read_only:
+            raise DBError("This session is read-only. Open it with `db.session()` to change data.")
+
+
+@event.listens_for(_KaruSession, "before_flush")
+def _on_flush(session: _KaruSession, _context: Any, _instances: Any) -> None:
+    session.refuse_write()
+
+
+@event.listens_for(_KaruSession, "do_orm_execute")
+def _on_execute(state: ORMExecuteState) -> None:
+    if state.is_insert or state.is_update or state.is_delete:
+        cast(_KaruSession, state.session).refuse_write()
 
 
 @event.listens_for(_KaruSession, "after_commit")
@@ -58,20 +68,18 @@ def _on_commit(session: _KaruSession) -> None:
 
 @event.listens_for(_KaruSession, "after_rollback")
 def _on_rollback(session: _KaruSession) -> None:
-    # A failed flush undoes the savepoint before its block ends. What the query builder does
-    # until then is part of the outer transaction, and so are its callbacks.
-    _leave_savepoint(session, session.get_nested_transaction())
+    # A failed flush undoes the savepoint before its block ends. Until then, the query builder
+    # would change the outer transaction instead.
+    if session.get_nested_transaction() in session.savepoints:
+        session.scope.savepoint_undone = True
 
 
 @event.listens_for(_KaruSession, "after_transaction_end")
 def _on_end(session: _KaruSession, transaction: SessionTransaction) -> None:
-    _leave_savepoint(session, transaction)
-
-
-def _leave_savepoint(session: _KaruSession, transaction: SessionTransaction | None) -> None:
     if transaction not in session.savepoints:
         return
     session.savepoints.remove(transaction)
+    session.scope.savepoint_undone = False
     if transaction in session.committed:
         session.scope.pop_commit()
         await_only(session.scope.notify_release())
@@ -103,7 +111,7 @@ async def _read_connection(db: Any) -> AsyncGenerator[TransactionScope]:
     engine, is_replica = db._select_engine(is_write=False, force_writer=False)
     conn = await open_connection(engine, db.dialect.name)
     try:
-        yield TransactionScope(db, conn, is_replica=is_replica)
+        yield TransactionScope(db, await begin_as_reader(conn), is_replica=is_replica)
     except BaseException as exc:
         db._raise_mapped(exc)
     finally:
@@ -122,7 +130,7 @@ async def _bind(tx: TransactionScope, *, read_only: bool) -> AsyncGenerator[Asyn
         # Inside a savepoint, a failed session must not undo the outer transaction.
         join_transaction_mode="conditional_savepoint",
     )
-    with restore_watch(tx):
+    with watch_session(tx):
         async with session, session.begin():
             # Join the transaction here, not in a savepoint that a later statement may be in.
             await session.connection()

@@ -17,52 +17,39 @@ from sqlalchemy.engine import ExceptionContext
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.util import await_only
 
-from karu.db.errors import DBError, translate_db_error
+from karu.db.errors import translate_db_error
 from karu.db.tx import TransactionScope
 from karu.tracing.context import extract_sql_operation
 
-__all__ = ["configure_session_events", "restore_watch", "watch"]
+__all__ = ["configure_session_events", "watch_session"]
 
 _SESSION_OPTION = "karu_session"
 _TRANSACTION = frozenset({"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"})
 _READS = frozenset({"SELECT", "VALUES", "SHOW", "PRAGMA"})
-_MAY_WRITE = frozenset({"WITH", "EXPLAIN"})
-_WRITE_RE = re.compile(
-    r"\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|MERGE\s+INTO|DELETE\s+FROM"
-    r"|UPDATE\s.+?\sSET)\b",
-    re.IGNORECASE | re.DOTALL,
-)
-_QUOTED_RE = re.compile(
-    r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/|\$(\w*)\$.*?\$\1\$""", re.DOTALL
-)
+_WRITE_WORDS = re.compile(r"\b(?:INSERT|UPDATE|DELETE|MERGE|REPLACE)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
 class _Watched:
     db: Any
     tx: TransactionScope
-    read_only: bool
 
 
 def _is_write(sql: str) -> bool:
+    """Guess whether to read from the primary from now on. A wrong yes only costs a replica read."""
     sql = sql.lstrip("( \n")
     operation = extract_sql_operation(sql)
-    if operation in _MAY_WRITE:
-        return _WRITE_RE.search(_QUOTED_RE.sub(" x ", sql)) is not None
+    if operation in ("WITH", "EXPLAIN"):
+        return _WRITE_WORDS.search(sql) is not None
     return operation not in _READS
 
 
-def watch(tx: TransactionScope, *, read_only: bool) -> None:
-    """Watch what is sent on the connection of ``tx`` from now on."""
-    conn: Any = tx.conn.sync_connection
-    conn.execution_options(**{_SESSION_OPTION: _Watched(tx.db, tx, read_only)})
-
-
 @contextlib.contextmanager
-def restore_watch(tx: TransactionScope) -> Generator[None]:
-    """Give the connection back to the outer session, or to none, when the block ends."""
+def watch_session(tx: TransactionScope) -> Generator[None]:
+    """Watch the statements that a session sends on the connection of ``tx``."""
     conn: Any = tx.conn.sync_connection
     before = conn.get_execution_options().get(_SESSION_OPTION)
+    conn.execution_options(**{_SESSION_OPTION: _Watched(tx.db, tx)})
     try:
         yield
     finally:
@@ -77,9 +64,6 @@ def _run(cursor: Any, statement: str, params: Any, context: Any, method: str) ->
         or extract_sql_operation(statement) in _TRANSACTION
     ):
         return False  # SQLAlchemy runs it
-    is_write = _is_write(statement)
-    if is_write and watched.read_only:
-        raise DBError("This session is read-only. Open it with `db.session()` to change data.")
     args = (cursor, statement) if method == "do_execute_no_params" else (cursor, statement, params)
     send = getattr(context.dialect, method)
     await_only(
@@ -87,7 +71,7 @@ def _run(cursor: Any, statement: str, params: Any, context: Any, method: str) ->
             lambda conn: conn.run_sync(lambda _: send(*args, context=context)),
             sql_hint=statement,
             params_hint=params,
-            is_write=is_write,
+            is_write=_is_write(statement),
             tx=watched.tx,
         )
     )

@@ -153,7 +153,7 @@ async def test_two_tasks_cannot_share_a_transaction(notes: DB) -> None:
 async def test_read_only_session_refuses_changes(notes: DB, change: str) -> None:
     async with notes.session() as s:
         s.add(Note(label="a"))
-    with pytest.raises(DBError, match="read-only"):
+    with pytest.raises(DBError, match=r"(?i)read-?only"):
         async with notes.session(read_only=True) as s:
             if change == "add":
                 s.add(Note(label="b"))
@@ -390,21 +390,6 @@ async def test_date_arithmetic(notes: DB) -> None:
         assert (await s.scalars(query)).all() == ["a"]
 
 
-async def test_sqlite_insert_or_ignore_after_with_is_a_write(tmp_path: Path) -> None:
-    handle = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'x.db'}")))
-    try:
-        await _create_table(handle)
-        for sql in (
-            "WITH q AS (SELECT 1) INSERT OR IGNORE INTO session_notes (label) SELECT * FROM q",
-            "WITH q AS (SELECT 'b' AS l) REPLACE INTO session_notes (label) SELECT l FROM q",
-        ):
-            with pytest.raises(DBError, match="read-only"):
-                async with handle.session(read_only=True) as s:
-                    await s.execute(sa.text(sql))
-    finally:
-        await handle.close()
-
-
 async def test_read_only_belongs_to_one_session(notes: DB) -> None:
     async with notes.session() as s, notes.session(read_only=True) as r:
         assert (await r.scalars(sa.select(Note))).all() == []
@@ -420,18 +405,60 @@ async def test_read_only_belongs_to_one_session(notes: DB) -> None:
     assert await _labels(notes) == ["a", "b"]
 
 
-async def test_callbacks_after_a_caught_error_in_begin_nested(notes: DB) -> None:
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_connection_can_write_again_after_a_read_only_session(
+    db_url: str, cancelled: bool
+) -> None:
+    handle = open_db(DatabaseConfig(url=SecretStr(db_url), pool_size=1, max_overflow=0))
+    try:
+        await _create_table(handle)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(0.1 if cancelled else 5):
+                async with handle.session(read_only=True) as s:
+                    await s.scalars(sa.select(Note))
+                    if cancelled:
+                        await asyncio.sleep(5)
+        for label in ("a", "b", "c"):
+            async with handle.session() as s:
+                s.add(Note(label=label))
+        assert await _labels(handle) == ["a", "b", "c"]
+    finally:
+        await handle.close()
+
+
+async def test_undone_begin_nested_refuses_more_work(notes: DB) -> None:
     ran: list[str] = []
     async with notes.session() as s:
         s.add(Note(label="a"))
         tx = notes.active_tx()
         assert tx is not None
-        async with s.begin_nested():
-            tx.after_commit(lambda: ran.append("lost"))
-            s.add(Note(label="a"))
-            with pytest.raises(UniqueViolationError):
-                await s.flush()
-            await notes.table("session_notes").insert({"label": "b"})
-            tx.after_commit(lambda: ran.append("kept"))
+        with pytest.raises(DBError, match="Leave the block"):
+            async with s.begin_nested():
+                tx.after_commit(lambda: ran.append("lost"))
+                s.add(Note(label="a"))
+                with pytest.raises(UniqueViolationError):
+                    await s.flush()
+                await notes.table("session_notes").insert({"label": "lost"})
+        await notes.table("session_notes").insert({"label": "b"})
+        tx.after_commit(lambda: ran.append("kept"))
     assert ran == ["kept"]
     assert await _labels(notes) == ["a", "b"]
+
+
+async def test_undone_begin_nested_around_a_transaction_saves_nothing(notes: DB) -> None:
+    ran: list[str] = []
+    with pytest.raises(DBError):
+        async with notes.session() as s:
+            s.add(Note(label="a"))
+            tx = notes.active_tx()
+            assert tx is not None
+            with pytest.raises(DBError):
+                async with s.begin_nested():
+                    tx.after_commit(lambda: ran.append("lost"))
+                    async with notes.transaction():
+                        s.add(Note(label="a"))
+                        with pytest.raises(UniqueViolationError):
+                            await s.flush()
+            await notes.table("session_notes").insert({"label": "b"})
+    assert ran == []
+    assert await _labels(notes) == []

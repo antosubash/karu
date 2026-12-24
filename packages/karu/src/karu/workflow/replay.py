@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections import Counter
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any
 
 from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError, _TurnEndedError
 
-__all__ = ["Scope", "active_scope", "failures_behind", "is_turn_end", "stored_key"]
+__all__ = [
+    "Scope",
+    "active_scope",
+    "failures_behind",
+    "is_own_cancellation",
+    "is_turn_end",
+    "stored_key",
+    "without_turn_end",
+]
 
 _SEPARATOR = " > "
 
@@ -46,8 +56,10 @@ class Scope:
     ended: bool = False
     #: Whether the workflow or attempt is over, so that nothing may start in this scope any more.
     closed: bool = False
-    #: The last event of the run when an operation was last started here.
+    #: The last event that this turn had reached when an operation was last started here.
     last_used: int = 0
+    #: Where the attempt runs, while it does.
+    task: asyncio.Task[Any] | None = None
     used: set[tuple[str, str]] = field(default_factory=set)
     counts: Counter[str] = field(default_factory=Counter)
     #: How many attempts of each step this turn has gone through.
@@ -66,6 +78,10 @@ class Scope:
             outer=self,
             in_branch=self.in_branch or is_branch,
         )
+
+    def operation(self) -> Scope:
+        """A scope for one operation other than a step, to wait for it as for a step at work."""
+        return Scope(self.ctx, path=self.path, outer=self, in_branch=self.in_branch)
 
     def chain(self) -> Iterator[Scope]:
         """This scope and those around it, innermost first."""
@@ -91,7 +107,9 @@ def failures_behind(exc: BaseException | None) -> tuple[tuple[str, str], ...]:
     workflow handled before it ran into another error stays: undoing it would send the replay down
     another path than the rest of its history.
     """
-    while exc is not None:
+    seen: set[int] = set()  # an exception can be its own cause
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
         if isinstance(exc, WorkflowError) and exc._undoes:
             return exc._undoes
         if isinstance(exc, BaseExceptionGroup):
@@ -120,3 +138,14 @@ def is_turn_end(exc: BaseException | None) -> bool:
             return all(is_turn_end(inner) for inner in link.exceptions)
         links += (link.__cause__, link.__context__)
     return False
+
+
+def without_turn_end(group: BaseExceptionGroup[Any]) -> BaseExceptionGroup[Any]:
+    """``group`` without the end of the turn, which a wait in another task of it may have added."""
+    return group.split(_TurnEndedError)[1] or group
+
+
+def is_own_cancellation(exc: BaseException) -> bool:
+    """Whether ``exc`` cancels the current task, not just something that the task awaited."""
+    task = asyncio.current_task()
+    return isinstance(exc, asyncio.CancelledError) and (task is None or task.cancelling() > 0)

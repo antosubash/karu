@@ -1404,6 +1404,190 @@ async def test_retry_finds_the_failure_that_a_group_was_raised_from(flow: Harnes
     assert (await flow.status(run_id)).result == "charge"
 
 
+async def test_an_error_that_is_its_own_cause_fails_the_step(flow: Harness) -> None:
+    def fail() -> None:
+        error = OSError("down")
+        raise error from error
+
+    run_id = await flow.start(lambda ctx, payload: ctx.step("fail", fail))
+    await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+
+
+async def test_a_steps_timeout_does_not_count_while_it_waits(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def slow() -> str:
+            flow.calls.append("slow")
+            await asyncio.sleep(0.3)
+            return "slow"
+
+        async def rest() -> str:
+            if "slow" in flow.calls:
+                await asyncio.sleep(0)
+            await _until(lambda: "slow" in flow.calls)
+            await ctx.sleep(60)
+            return "rested"
+
+        return await asyncio.gather(ctx.step("rest", rest, timeout=0.1), ctx.step("slow", slow))
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "waiting"
+    await flow.work(later=61)
+    assert (await flow.status(run_id)).result == ["rested", "slow"]
+
+
+async def test_a_step_left_behind_does_not_hold_up_the_result(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def slow() -> None:
+            await _slow("b", flow)
+            raise OSError("down")
+
+        async def fail() -> None:
+            await _until(lambda: "b" in flow.calls)
+            raise OSError("down")
+
+        try:
+            await asyncio.gather(ctx.step("a", fail), ctx.step("b", slow, tries=3, backoff=60))
+        except StepFailedError:
+            return "handled"
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "handled"
+    assert flow.calls == ["b"]
+
+
+async def test_one_retry_is_enough_for_children_that_failed_side_by_side(flow: Harness) -> None:
+    down = [True]
+
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        if down[0]:
+            raise OSError("down")
+        return "ok"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await asyncio.gather(
+            *(ctx.child("replay.child", key=f"child {number}") for number in range(2))
+        )
+
+    flow.define("replay.child", child)
+    run_id = await flow.start(body)
+    for _ in range(3):
+        await flow.work(later=1)
+    run = await flow.status(run_id)
+    if run.status == "waiting":  # only one of them is started next to a wait
+        await flow.manager.recover(grace=timedelta(0))
+        await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    down[0] = False
+    await karu.workflow.retry(run_id)
+    for _ in range(3):
+        await flow.work(later=1)
+    assert (await flow.status(run_id)).result == ["ok", "ok"]
+
+
+async def test_the_sync_queue_runs_many_children_in_one_turn(tmp_path: Path) -> None:
+    async with _harness(_sqlite(tmp_path), "memory", driver="sync") as flow:
+
+        async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+            flow.calls.append("turn")
+            return [await ctx.child("replay.child", {"n": n}) for n in range(60)]
+
+        flow.define("replay.child", _child_failing(flow, times=0))
+        run_id = await flow.start(body)
+        assert (await flow.status(run_id)).status == "completed"
+        assert flow.calls.count("turn") == 1
+
+
+async def test_one_retry_is_enough_after_the_end_of_the_turn_was_repeated(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    down = [True]
+    together = asyncio.Barrier(2)
+
+    async def work() -> str:
+        if down[0]:
+            await together.wait()
+            raise OSError("down")
+        return "ok"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await asyncio.gather(ctx.step("a", work), ctx.step("b", work))
+
+    record, broken = flow.manager.store.record_event, [1]
+
+    async def flaky(run_id: str, kind: str, *args: Any, **kwargs: Any) -> Any:
+        if kind == "run_failed" and broken:
+            broken.pop()
+            raise ConnectionError("db blip")
+        return await record(run_id, kind, *args, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "record_event", flaky)
+    run_id = await flow.start(body)
+    await flow.work()
+    await flow.work(later=2)
+    assert (await flow.status(run_id)).status == "failed"
+    down[0] = False
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).result == ["ok", "ok"]
+
+
+async def test_a_failure_does_not_leave_a_child_without_a_job(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    creating = asyncio.Event()
+    create = flow.manager._create_child
+
+    async def slow_create(*args: Any, **kwargs: Any) -> None:
+        creating.set()
+        await asyncio.sleep(0.1)
+        await create(*args, **kwargs)
+
+    monkeypatch.setattr(flow.manager, "_create_child", slow_create)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def fail() -> None:
+            await creating.wait()
+            raise OSError("down")
+
+        return await asyncio.gather(ctx.step("a", fail), ctx.child("replay.child"))
+
+    flow.define("replay.child", _child_failing(flow, times=0))
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+    assert child_run.status == "completed"
+
+
+async def test_a_cancelled_turn_stops_the_steps_left_behind(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def slow() -> None:
+            flow.calls.append("slow")
+            try:
+                await asyncio.Event().wait()
+            finally:
+                flow.calls.append("stopped")
+
+        async def fail() -> None:
+            await _until(lambda: "slow" in flow.calls)
+            flow.calls.append("failed")
+            raise OSError("down")
+
+        return await asyncio.gather(ctx.step("a", fail), ctx.step("slow", slow))
+
+    run_id = await flow.start(body)
+    turn = asyncio.create_task(flow.manager.run_once(run_id))
+    await _until(lambda: "failed" in flow.calls)
+    await asyncio.sleep(0.1)
+    turn.cancel()
+    await asyncio.wait([turn])
+    assert (await flow.status(run_id)).status == "pending"
+    assert flow.calls == ["slow", "failed", "stopped"]
+
+
 # --- A store or queue that is down ---
 
 

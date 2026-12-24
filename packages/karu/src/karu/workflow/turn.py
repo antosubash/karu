@@ -9,9 +9,9 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.json import encode_json_str
-from karu.workflow.engine import WorkflowContext, is_own_cancellation
+from karu.workflow.engine import WorkflowContext
 from karu.workflow.job import QUEUE_TIMER_FIRST
-from karu.workflow.replay import failures_behind, is_turn_end
+from karu.workflow.replay import failures_behind, is_own_cancellation, is_turn_end
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
@@ -51,7 +51,11 @@ async def _replay(manager: WorkflowManager, run: WorkflowRun) -> WorkflowRun | N
     async with manager._tracer().start_span(
         "workflow.run", {"karu.workflow.name": run.name, "karu.workflow.run_id": run.id}
     ) as span:
-        return await _execute(manager, run, workflow_cls, ctx, span)
+        try:
+            return await _execute(manager, run, workflow_cls, ctx, span)
+        except BaseException:
+            await ctx.abandon()
+            raise
 
 
 async def _execute(

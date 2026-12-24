@@ -70,6 +70,7 @@ class Journal:
         self._active: set[Scope] = set()  # step attempts at work
         self._done = asyncio.Event()  # set, and replaced, whenever one of them is done
         self._write_lock = asyncio.Lock()
+        self._reached = 0  # the last event that this turn has replayed or saved
         # A turn may run inside a test's transaction, but nothing in it in one of its own.
         self._outer_tx: Any = current_tx()
         self._outer_depth: int = getattr(self._outer_tx, "depth", 0)
@@ -99,7 +100,7 @@ class Journal:
                 "database transaction, which could roll back the workflow's history. Open the "
                 "transaction inside a step, with no other ctx call in it."
             )
-        scope.last_used = max((event.seq for event in self._history.values()), default=0)
+        scope.last_used = self._reached
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         if explicit is None:
@@ -120,7 +121,10 @@ class Journal:
             attempt += 1
             # No name or path contains " >#": see replay.py.
             key = stored_key(f"{scope.key(name)} >#{attempt}")
-        return name, key, self._history.get((kind, key))
+        saved = self._history.get((kind, key))
+        if saved is not None:
+            self._reached = max(self._reached, saved.seq)
+        return name, key, saved
 
     def _opened_transaction(self) -> bool:
         tx: Any = current_tx()
@@ -165,7 +169,7 @@ class Journal:
     def with_failures_beside(
         self, undoes: tuple[tuple[str, str], ...], scope: Scope | None = None
     ) -> tuple[tuple[str, str], ...]:
-        """Add to ``undoes`` the other steps of ``scope`` that failed at about the same time.
+        """Add to ``undoes`` what else failed in ``scope`` at about the same time.
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
         If it started anything after a failure, it may have handled that one, which then stays.
@@ -174,9 +178,9 @@ class Journal:
         beside = [
             (event.kind, event.key)
             for event in self._history.values()
-            if event.kind == "step_failed"
+            if event.kind in ("step_failed", "child_failed", "signal_timeout")
             and event.seq > scope.last_used
-            and (failure := event.decode_payload())["final"]
+            and (failure := event.decode_payload()).get("final", True)
             and failure["scope"] == scope.path
         ]
         return tuple(dict.fromkeys((*undoes, *beside))) if undoes else ()
@@ -197,6 +201,7 @@ class Journal:
     def _saved_error(self, event: WorkflowEvent) -> WorkflowError:
         """The exception for a failure in the history: the same in every turn."""
         failure = event.decode_payload()
+        self._reached = max(self._reached, event.seq)
         error: WorkflowError
         if failure.get("cancelled"):
             error = WorkflowCancelledError(failure["error"])
@@ -226,6 +231,7 @@ class Journal:
                 now=self._now(),
             )
             self._history[(kind, key)] = event
+            self._reached = max(self._reached, event.seq)
             return event
 
         try:
@@ -300,6 +306,14 @@ class Journal:
         scope.closed = True
         await self._settle(within=scope)
 
+    async def abandon(self) -> None:
+        """Cancel the steps that are still at work, before another worker may repeat them."""
+        tasks = {scope.task for scope in self._active if scope.task is not None}
+        tasks.discard(asyncio.current_task())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     def _set_done(self, scope: Scope) -> None:
         self._active.discard(scope)
         self._done.set()
@@ -307,7 +321,8 @@ class Journal:
 
     @contextlib.contextmanager
     def _working(self, scope: Scope) -> Generator[None]:
-        """Run a step attempt in ``scope``, up to and including saving its outcome."""
+        """Run a step attempt or operation in ``scope``, until its outcome is saved."""
+        scope.task = asyncio.current_task()
         token = active_scope.set(scope)
         self._active.add(scope)
         try:

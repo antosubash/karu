@@ -16,7 +16,14 @@ from karu.workflow.durations import duration_seconds, parse_backoff, positive_du
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
 from karu.workflow.journal import Journal
-from karu.workflow.replay import Scope, failures_behind, is_turn_end, stored_key
+from karu.workflow.replay import (
+    Scope,
+    failures_behind,
+    is_own_cancellation,
+    is_turn_end,
+    stored_key,
+    without_turn_end,
+)
 from karu.workflow.tokens import sign_claim_token
 from karu.workflow.types import (
     FatalStepError,
@@ -35,7 +42,7 @@ from karu.workflow.types import (
     workflow_name_of,
 )
 
-__all__ = ["WorkflowContext", "is_own_cancellation"]
+__all__ = ["WorkflowContext"]
 
 
 def _is_final(exc: BaseException) -> bool:
@@ -45,17 +52,6 @@ def _is_final(exc: BaseException) -> bool:
     return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
         isinstance(exc, StepFailedError) and exc.fatal
     )
-
-
-def _failures_in(group: BaseExceptionGroup[Any]) -> BaseExceptionGroup[Any]:
-    """``group`` without the end of the turn, which a wait in another task of it may have added."""
-    return group.split(_TurnEndedError)[1] or group
-
-
-def is_own_cancellation(exc: BaseException) -> bool:
-    """Whether ``exc`` cancels the current task, not just something that the task awaited."""
-    task = asyncio.current_task()
-    return isinstance(exc, asyncio.CancelledError) and (task is None or task.cancelling() > 0)
 
 
 class WorkflowContext(Journal):
@@ -134,6 +130,7 @@ class WorkflowContext(Journal):
             scope.attempts[name] += 1
             if failed is not None and failed.decode_payload()["final"]:
                 scope.used.discard(("step", name))
+                await asyncio.sleep(0)  # let the steps next to it start, as in the first turn
                 raise self._saved_error(failed)
         if saved is not None:
             return saved.decode_payload()
@@ -203,6 +200,7 @@ class WorkflowContext(Journal):
 
         Not inside another step, whose work so far would then run again.
         """
+        self._check_open()
         clock = asyncio.get_running_loop().time
         ends_at = clock() + (retry_at - self._now()).total_seconds()
         # Real time counts too, for a test that freezes the app's clock.
@@ -237,10 +235,11 @@ class WorkflowContext(Journal):
             except Exception as exc:
                 raise FatalStepError(f"its result can't be saved as JSON: {exc}") from exc
         except (Exception, BaseExceptionGroup) as exc:
-            if scope.ended and is_turn_end(exc):
+            # The step's timeout goes on while a wait in it lets the steps next to it finish.
+            if scope.ended and (is_turn_end(exc) or isinstance(exc, TimeoutError)):
                 raise (self._ended or _ScopeClosedError()) from None
             if isinstance(exc, BaseExceptionGroup):
-                raise _failures_in(exc) from None
+                raise without_turn_end(exc) from None
             raise
         if scope.ended:
             raise self._ended or _ScopeClosedError()  # ``fn`` caught it
@@ -410,11 +409,23 @@ class WorkflowContext(Journal):
     ) -> tuple[Any, tuple[tuple[str, str], ...]]:
         """Wait for a signal, and return the events to undo as well if its payload is invalid."""
         name, event_key, saved = await self._enter("signal", f"signal:{signal}", key)
+        with self._working(self._scope().operation()):
+            return await self._take_signal(signal, name, event_key, saved, timeout)
+
+    async def _take_signal(
+        self,
+        signal: str,
+        name: str,
+        event_key: str,
+        saved: WorkflowEvent | None,
+        timeout: timedelta | float | None,
+    ) -> tuple[Any, tuple[tuple[str, str], ...]]:
         timeout_key, timed_out = self._current_failure("signal_timeout", name)
         events = (("signal", event_key), ("signal_timeout", timeout_key))
         if saved is not None:
             return saved.decode_payload()["payload"], events
         if timed_out is not None:
+            await asyncio.sleep(0)  # as for a step
             raise self._saved_error(timed_out)
 
         deadline: datetime | None = None
@@ -438,7 +449,10 @@ class WorkflowContext(Journal):
             return payload, events
 
         if deadline is not None and self._now() >= deadline:
-            error = {"error": f"Workflow signal {signal!r} timed out."}
+            error = {
+                "error": f"Workflow signal {signal!r} timed out.",
+                "scope": self._scope().path,
+            }
             raise self._saved_error(await self._record("signal_timeout", timeout_key, error))
 
         return await self._suspend(wake_at=deadline, waiting_signal=signal)
@@ -468,10 +482,24 @@ class WorkflowContext(Journal):
     ) -> Any:
         """Start a durable child workflow and suspend until it reaches a terminal state."""
         name, child_key, saved = await self._enter("child", "child", key)
+        with self._working(self._scope().operation()):
+            return await self._run_child(name, child_key, saved, workflow_cls, payload, queue)
+
+    async def _run_child(
+        self,
+        name: str,
+        child_key: str,
+        saved: WorkflowEvent | None,
+        workflow_cls: type[Any] | str,
+        payload: Mapping[str, Any] | None,
+        queue: str | None,
+    ) -> Any:
         failure_key, failed = self._current_failure("child_failed", name)
         if failed is not None:
+            await asyncio.sleep(0)  # as for a step
             raise self._saved_error(failed)
         child_name = workflow_name_of(workflow_cls)
+        child_run: WorkflowRun | None = None
         if saved is not None:
             started = saved.decode_payload()
             if started["workflow"] != child_name:
@@ -480,82 +508,91 @@ class WorkflowContext(Journal):
                     f"is now {child_name!r}: a workflow must take the same path in every turn. "
                     "Give children that start only in some cases their own key."
                 )
-            child_run_id = str(started["child_run_id"])
-        else:
-            child_run_id = await self._create_child(child_key, workflow_cls, payload, queue)
-        child_run: WorkflowRun | None = await self._store_call(
-            lambda: self._manager.store.get_run(child_run_id)
-        )
+            child_run = await self._get_child(started["child_run_id"])
+        is_old = child_run is not None and self._is_old_failure(child_run, failure_key)
+        if is_old and child_run.is_held(self._now()):  # cancelled, but still finishing a step
+            await self._suspend(wake_at=child_run.leased_until)
         if child_run is None:
-            raise WorkflowNotFoundError(f"Child workflow run {child_run_id!r} not found.")
-        if child_run.status == "completed":
-            return child_run.result
-        if child_run.status in ("failed", "cancelled"):
-            if self._is_old_failure(child_run, failure_key):
-                await self._begin_work()
-                if child_run.is_held(self._now()):  # cancelled, but still finishing a step
-                    await self._suspend(wake_at=child_run.leased_until)
-                await self._queue_call(lambda: self._manager.retry(child_run_id))
-                await self._record("child_retry", failure_key, {"child_run_id": child_run_id})
-                await self._suspend(waiting_child_id=child_run_id)
-        else:
-            if child_run.status == "pending":  # new, or left without a job by a turn cut short
-                await self._begin_work()
+            # Mistakes in the arguments are the workflow's own errors, not the store's.
+            self._manager._resolve_workflow(workflow_cls)
+            encode_json_str(dict(payload or {}))
+        if child_run is None or is_old or child_run.status == "pending":
+            await self._begin_work()
+            if is_old:
+                await self._queue_call(lambda: self._manager.retry(child_run.id))
+                await self._record("child_retry", failure_key, {"child_run_id": child_run.id})
+            else:  # new, or left without a job by a turn that was cut short
+                if child_run is None:
+                    child_run = await self._create_child(
+                        child_key, child_name, workflow_cls, payload, queue
+                    )
                 await self._queue_call(
                     lambda: self._manager._enqueue(
-                        child_run_id, workflow_name=child_run.name, queue=child_run.queue
+                        child_run.id, workflow_name=child_name, queue=child_run.queue
                     )
                 )
-            await self._suspend(waiting_child_id=child_run_id)
+            child_run = await self._get_child(child_run.id)  # the sync queue has run it already
+        if child_run.status == "completed":
+            return child_run.result
+        if child_run.status not in ("failed", "cancelled"):
+            await self._suspend(waiting_child_id=child_run.id)
         # Saved, so that retrying the child on its own doesn't change this run's path.
         is_cancelled = child_run.status == "cancelled"
         outcome = "was cancelled" if is_cancelled else f"failed: {child_run.error}"
         ended = {
-            "error": f"Child workflow {child_name!r} ({child_run_id}) {outcome}",
+            "error": f"Child workflow {child_name!r} ({child_run.id}) {outcome}",
             "cancelled": is_cancelled,
-            "child_run_id": child_run_id,
+            "child_run_id": child_run.id,
+            "child_ended_at": str(child_run.completed_at),
+            "scope": self._scope().path,
         }
         raise self._saved_error(await self._record("child_failed", failure_key, ended))
 
     def _is_old_failure(self, child: WorkflowRun, failure_key: str) -> bool:
-        """Whether the child ended before this run tried again, and has yet to be retried for it."""
+        """Whether the child failed before this run tried again, and is yet to be retried for it."""
+        if child.status not in ("failed", "cancelled") or child.completed_at is None:
+            return False
         if ("child_retry", failure_key) in self._history:
             return False
         events = self._history.values()
-        is_undone = any(
-            event.kind == "child_failed"
-            and (event.kind, event.key) in self._undone
-            and event.decode_payload()["child_run_id"] == child.id
+        undone = [
+            event.decode_payload()
             for event in events
+            if event.kind == "child_failed" and (event.kind, event.key) in self._undone
+        ]
+        endings = [each["child_ended_at"] for each in undone if each["child_run_id"] == child.id]
+        if str(child.completed_at) in endings:
+            return True
+        # Retried on its own since, or never heard of because something next to it failed first.
+        return any(ev.kind == "retried" and child.completed_at <= ev.created_at for ev in events)
+
+    async def _get_child(self, child_run_id: str) -> WorkflowRun:
+        child: WorkflowRun | None = await self._store_call(
+            lambda: self._manager.store.get_run(child_run_id)
         )
-        tried_again = [ev.created_at for ev in events if ev.kind in ("retried", "step_failed")]
-        return (
-            is_undone and child.completed_at is not None and child.completed_at <= max(tried_again)
-        )
+        if child is None:
+            raise WorkflowNotFoundError(f"Child workflow run {child_run_id!r} not found.")
+        return child
 
     async def _create_child(
         self,
         child_key: str,
+        child_name: str,
         workflow_cls: type[Any] | str,
         payload: Mapping[str, Any] | None,
         queue: str | None,
-    ) -> str:
-        # Mistakes in the arguments are the workflow's own errors, not the store's.
-        self._manager._resolve_workflow(workflow_cls)
-        data = dict(payload) if payload is not None else {}
-        encode_json_str(data)
-        await self._begin_work()
+    ) -> WorkflowRun:
         # A fixed id, so a turn repeated after a crash finds the child it already started.
         child_run_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{self._run.id}:{child_key}").hex
         await self._store_call(
             lambda: self._manager._create_child(
-                workflow_cls, data, run_id=child_run_id, parent_run_id=self._run.id, queue=queue
+                workflow_cls, payload, run_id=child_run_id, parent_run_id=self._run.id, queue=queue
             ),
             may_refuse=True,
         )
-        started = {"child_run_id": child_run_id, "workflow": workflow_name_of(workflow_cls)}
+        started = {"child_run_id": child_run_id, "workflow": child_name}
         await self._record("child", child_key, started)
-        return child_run_id
+        return await self._get_child(child_run_id)
 
     async def now(self, *, key: str | None = None) -> datetime:
         """Return a deterministic timestamp recorded in history on first invocation."""

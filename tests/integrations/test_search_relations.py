@@ -43,6 +43,9 @@ class Tag(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str]
+    articles: Mapped[list[Article]] = relationship(
+        secondary=tag_links, back_populates="tags", default_factory=list
+    )
 
 
 class Remark(Base):
@@ -72,7 +75,9 @@ class Article(Base):
     author_id: Mapped[int] = mapped_column(sa.ForeignKey("rel_authors.id"), default=1)
     author: Mapped[Author] = relationship(init=False)
     translations: Mapped[list[Translation]] = relationship(default_factory=list)
-    tags: Mapped[list[Tag]] = relationship(secondary=tag_links, default_factory=list)
+    tags: Mapped[list[Tag]] = relationship(
+        secondary=tag_links, back_populates="articles", default_factory=list
+    )
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -238,6 +243,18 @@ async def test_changing_a_relation_of_the_owner_indexes_it(app: App) -> None:
     async with app.db.session() as s:
         article = await _article(s)
         article.tags.clear()
+    assert (await _first(app))["tags"] == []
+
+
+async def test_a_link_made_from_the_other_side_indexes_the_owner(app: App) -> None:
+    async with app.db.session() as s:
+        tag = await s.get_one(Tag, 1, options=[selectinload(Tag.articles)])
+        article = await s.get_one(Article, 1)  # its tags aren't loaded
+        tag.articles.append(article)
+    assert (await _first(app))["tags"] == ["news"]
+    async with app.db.session() as s:
+        tag = await s.get_one(Tag, 1, options=[selectinload(Tag.articles)])
+        tag.articles.clear()
     assert (await _first(app))["tags"] == []
 
 

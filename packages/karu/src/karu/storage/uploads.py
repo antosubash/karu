@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import mimetypes
-import re
 import secrets
 from collections.abc import AsyncIterator
 from pathlib import PurePosixPath
@@ -18,33 +16,48 @@ from karu.validation._mime import SNIFF_BYTES, sniff_mime
 __all__ = ["store_upload"]
 
 _CHUNK_BYTES = 1024 * 1024
-_EXTENSION = re.compile(r"\.[a-z0-9]{1,10}")
-# A browser runs these, also from a bucket or CDN that sends no sandbox policy.
-_ACTIVE_TYPES = frozenset(
-    {
-        "text/html",
-        "application/xhtml+xml",
-        "image/svg+xml",
-        "application/xml",
-        "text/xml",
-        "text/javascript",
-        "application/javascript",
-        "text/css",
-    }
+# What a file may keep from the client's name. Anything else could be a type that a browser runs,
+# also from a bucket or CDN that sends no sandbox policy.
+_HARMLESS = frozenset(
+    ".7z .aac .avi .avif .bmp .bz2 .csv .doc .docx .epub .flac .gif .gz .heic .heif .ico .ics "
+    ".jpeg .jpg .json .log .m4a .m4b .m4v .md .mka .mkv .mov .mp3 .mp4 .odp .ods .odt .oga .ogg "
+    ".ogv .opus .pdf .png .ppt .pptx .rar .rtf .tar .tgz .tif .tiff .tsv .txt .vcf .wav .weba "
+    ".webm .webp .xls .xlsx .xz .zip".split()  # noqa: SIM905
 )
+# The extensions that fit each type told from the content, the usual one first.
+_EXTENSIONS = {
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/gif": (".gif",),
+    "image/webp": (".webp",),
+    "image/avif": (".avif",),
+    "image/heic": (".heic", ".heif"),
+    "image/heif": (".heif", ".heic"),
+    "application/pdf": (".pdf",),
+    "application/gzip": (".gz", ".tgz"),
+    "audio/wav": (".wav",),
+    "audio/mpeg": (".mp3",),
+    "audio/ogg": (".ogg", ".oga", ".ogv", ".opus"),
+    "audio/flac": (".flac",),
+    "audio/mp4": (".m4a", ".m4b", ".mp4"),
+    "video/mp4": (".mp4", ".m4v", ".m4a", ".m4b", ".mov"),
+    "video/quicktime": (".mov",),
+    "video/x-msvideo": (".avi",),
+    "video/webm": (".webm", ".weba"),
+    "video/x-matroska": (".mkv", ".mka"),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (".docx",),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": (".xlsx",),
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": (".pptx",),
+}
 
 
 def _extension(head: bytes, filename: str) -> str:
     """Pick the extension by the content, or else by the client's name if that is harmless."""
     given = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
-    claimed = mimetypes.guess_type(f"file{given}")[0]
-    if not _EXTENSION.fullmatch(given) or claimed in _ACTIVE_TYPES:
-        given = ""
-    found = sniff_mime(head)
-    # A zip is also what a jar or an epub looks like, so their own extension says more.
-    if found is None or found in _ACTIVE_TYPES or found == "application/zip" or found == claimed:
-        return given
-    return mimetypes.guess_extension(found) or ""
+    fitting = _EXTENSIONS.get(sniff_mime(head) or "")
+    if fitting is None:  # text, a zip or a type that Karu can't tell
+        return given if given in _HARMLESS else ""
+    return given if given in fitting else fitting[0]
 
 
 async def store_upload(

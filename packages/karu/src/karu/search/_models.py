@@ -96,6 +96,28 @@ def changed_relations(record: Any, relation: Any) -> bool:
     return sa.inspect(record).attrs[relation.key].history.has_changes()
 
 
+def given_from_the_other_side(records: list[Any], relation: Any) -> list[Any]:
+    """Return who got or lost one of ``records`` through the other side of ``relation``.
+
+    A list that isn't loaded doesn't show this itself.
+    """
+    import sqlalchemy as sa
+
+    back = relation.back_populates
+    if not back:
+        return []
+    found = []
+    for record in records:
+        if isinstance(record, relation.mapper.class_):
+            history = sa.inspect(record).attrs[back].history
+            found += [
+                other
+                for other in (*(history.added or ()), *(history.deleted or ()))
+                if isinstance(other, relation.parent.class_)
+            ]
+    return found
+
+
 def owner_keys(
     session: Any, model_cls: Any, path: tuple[Any, ...], related: list[Any]
 ) -> set[tuple[Any, ...]]:

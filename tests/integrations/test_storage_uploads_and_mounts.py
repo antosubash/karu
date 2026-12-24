@@ -37,8 +37,12 @@ def _upload(name: str, data: bytes) -> UploadFile:
         ("logo.svg", b"<svg></svg>", ""),
         ("run.js", b"alert(1)", ""),
         ("../../etc/passwd", b"x", ""),
-        ("app.jar", b"PK\x03\x04" + b"0" * 40, ".jar"),
+        ("book.epub", b"PK\x03\x04" + b"0" * 40, ".epub"),
         ("x.we!rd", b"x", ""),
+        ("evil.xslt", b"<a/>", ""),
+        ("feed.rdf", b"x", ""),
+        ("sound.wav", b"RIFF0000WAVE", ".wav"),
+        ("film.ogv", b"OggS0000", ".ogv"),
     ],
 )
 async def test_a_stored_upload_gets_a_new_safe_name(name: str, data: bytes, extension: str) -> None:

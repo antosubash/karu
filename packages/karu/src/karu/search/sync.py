@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import itertools
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -25,10 +26,11 @@ from karu.search.types import (
     to_json_document,
 )
 
-__all__ = ["SearchSyncJob", "wire_searchable_models"]
+__all__ = ["SearchResyncJob", "SearchSyncJob", "wire_searchable_models"]
 
 # Stops a job whose document differs on every read, such as one that holds the current time.
 _MAX_WRITES = 3
+_KEYS_PER_JOB = 100
 
 
 @dataclass(slots=True)
@@ -73,6 +75,27 @@ class SearchSyncJob:
             written = current
 
 
+@dataclass(slots=True)
+class SearchResyncJob:
+    """Queue job that indexes records again after what they relate to changed."""
+
+    __karu_job_name__ = "karu.search.resync"
+    after_commit = True
+
+    index_name: str
+    record_keys: list[str]
+
+    async def handle(self) -> None:
+        app = require_app("karu.search.resync")
+        await self.run(app, app.db)
+
+    async def run(self, app: Any, db: Any) -> None:
+        """Do the work with the records in ``db``."""
+        for key in self.record_keys:
+            # Without a doc_id: a record that is gone is removed by its own deletion.
+            await SearchSyncJob(self.index_name, None, key).run(app, db)
+
+
 def wire_searchable_models(app: Any) -> None:
     """Bind model Created/Updated/Deleted/Restored events to ``app.search``.
 
@@ -92,7 +115,7 @@ def wire_searchable_models(app: Any) -> None:
         except Exception as exc:
             await app.error_reporter.report(exc, phase="search.sync", model=subject)
 
-    async def _schedule(job: SearchSyncJob, db: Any, subject: str) -> None:
+    async def _schedule(job: SearchSyncJob | SearchResyncJob, db: Any, subject: str) -> None:
         queue = app.config.search.queue.strip()
         # Jobs reread records from the default database, so those of another one are written
         # without the queue.
@@ -109,9 +132,13 @@ def wire_searchable_models(app: Any) -> None:
         job = SearchSyncJob(resolve_index_name(model_cls), doc_id, record_key(record))
         await _schedule(job, database_of(app, record), type(record).__qualname__)
 
-    async def _resync(session: Any, model_cls: type[Any], identity: tuple[Any, ...]) -> None:
-        job = SearchSyncJob(resolve_index_name(model_cls), None, key_for(model_cls, identity))
-        await _schedule(job, session.scope.db, model_cls.__qualname__)
+    async def _resync(session: Any, model_cls: type[Any], identities: list[Any]) -> None:
+        index_name = resolve_index_name(model_cls)
+        keys = [key_for(model_cls, identity) for identity in identities]
+        # One change can reach thousands of records, so a job takes several.
+        for batch in itertools.batched(keys, _KEYS_PER_JOB):
+            job = SearchResyncJob(index_name, list(batch))
+            await _schedule(job, session.scope.db, model_cls.__qualname__)
 
     async def _on_event(event: Any) -> None:
         record = event.model

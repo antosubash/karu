@@ -15,7 +15,12 @@ from sqlalchemy.util import await_only
 from karu._internal.scope import current_unit
 from karu.orm.events import is_muted
 from karu.orm.session import ModelSession
-from karu.search._models import changed_relations, owner_keys, search_relations
+from karu.search._models import (
+    changed_relations,
+    given_from_the_other_side,
+    owner_keys,
+    search_relations,
+)
 from karu.search.manager import is_syncing_disabled
 
 __all__ = ["watch_relations"]
@@ -26,8 +31,8 @@ type Watched = tuple[tuple[tuple[type[Any], tuple[Any, ...]], ...], Callable[...
 _PENDING = "karu.search.relations"
 
 
-def watch_relations(app: Any, resync: Callable[[Any, type[Any], tuple[Any, ...]], Any]) -> None:
-    """Call ``resync(session, model_cls, identity)`` for each row whose relations change."""
+def watch_relations(app: Any, resync: Callable[[Any, type[Any], list[Any]], Any]) -> None:
+    """Call ``resync(session, model_cls, identities)`` for the rows whose relations change."""
     steps: dict[tuple[type[Any], tuple[Any, ...]], None] = {}
     for model_cls in app._searchable_models:
         for path in search_relations(model_cls):
@@ -53,7 +58,9 @@ def _collect(session: Any, steps: Any) -> list[tuple[type[Any], tuple[Any, ...],
         if records := [r for r in saved if isinstance(r, target)]:
             collected.append((model_cls, path, records))
         # A record that was given other related records changes what its owners index.
-        if records := [r for r in holders if changed_relations(r, relation)]:
+        records = [r for r in holders if changed_relations(r, relation)]
+        records += given_from_the_other_side(holders, relation)
+        if records:
             collected.append((model_cls, path[:-1], records))
     return collected
 
@@ -92,6 +99,9 @@ def _after_flush(session: ModelSession, _context: object) -> None:
     if pending is None:
         return
     collected, before, own, resync = pending
+    changed: dict[type[Any], list[tuple[Any, ...]]] = {}
     for model_cls, identity in before | _owners(session, collected):
         if not any(issubclass(kind, model_cls) and key == identity for kind, key in own):
-            await_only(resync(session, model_cls, identity))
+            changed.setdefault(model_cls, []).append(identity)
+    for model_cls, identities in changed.items():
+        await_only(resync(session, model_cls, identities))

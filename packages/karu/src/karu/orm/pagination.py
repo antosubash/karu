@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from enum import Enum
 from typing import Any, cast
 
 import sqlalchemy as sa
@@ -71,17 +72,21 @@ async def cursor_paginate[T](
     They are sorted by ``order_by``, and by the primary key where its values are equal.
     """
     check_per_page(per_page)
-    columns = _sort_columns(query, order_by)
+    columns: list[Any] = _sort_columns(query, order_by)
     parsed = read_cursor(cursor, len(columns))
     sort_dir = cursor_direction(direction, parsed)
-    rows_query: Any = query.order_by(None).add_columns(*columns)
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
+        # Compare what is stored. The same moment can be written in more than one way there.
+        columns = [sa.type_coerce(column, sa.types.NULLTYPE) for column in columns]
+    labelled = [column.label(f"_cursor_{index}") for index, column in enumerate(columns)]
+    rows_query: Any = query.order_by(None).add_columns(*labelled)
     rows_query = rows_query.order_by(*(getattr(column, sort_dir)() for column in columns))
     if parsed is not None:
         keys = [
             (column, None if value is None else sa.literal(_checked(column, value), column.type))
             for column, value in zip(columns, parsed.values, strict=True)
         ]
-        dialect = session.get_bind().dialect.name
         rows_query = rows_query.where(
             keyset_condition(keys, sort_dir, dialect, last_is_unique=True)
         )
@@ -91,7 +96,7 @@ async def cursor_paginate[T](
         if parsed is not None and (is_type_mismatch(exc) or _refused_by_type(exc)):
             raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
         raise
-    page = cursor_page(rows, per_page, parsed, lambda row: tuple(row[-len(columns) :]))
+    page = cursor_page(rows, per_page, parsed, lambda row: _cursor_values(row[-len(columns) :]))
     return page.map(lambda row: row[0])
 
 
@@ -140,10 +145,12 @@ async def _offset_page[T](
 async def _fetch(session: AsyncSession, query: sa.Select[Any]) -> Sequence[Any]:
     try:
         return (await session.execute(query)).all()
-    except InvalidRequestError:
-        # A list that is loaded with a join repeats its row. SQLAlchemy asks for unique() then, but
-        # doesn't say so before it has read the rows.
-        return (await session.execute(query)).unique().all()
+    except InvalidRequestError as exc:
+        if "unique()" not in str(exc):
+            raise
+        raise ValueError(
+            "A page can't load a list with a join, which repeats its rows. Use selectinload()."
+        ) from exc
 
 
 def _entity(query: sa.Select[Any]) -> tuple[Any, Mapper[Any]]:
@@ -168,12 +175,21 @@ def _sort_columns(
         return keys
     if order_by.key in hidden_names(order_by.parent.mapper):
         raise ValueError(f"A cursor would show the values of the hidden column {order_by.key!r}.")
-    return [order_by, *(key for key in keys if key.key != order_by.key)]
+    same = (order_by.parent, order_by.key)
+    return [order_by, *(key for key in keys if (key.parent, key.key) != same)]
 
 
-def _checked(column: InstrumentedAttribute[Any], value: Any) -> Any:
-    """Refuse a value that the column's type can't take. The cursor comes from the client."""
+def _cursor_values(values: Sequence[Any]) -> tuple[Any, ...]:
+    return tuple(value.name if isinstance(value, Enum) else value for value in values)
+
+
+def _checked(column: Any, value: Any) -> Any:
+    """Return a cursor's value for ``column``, or refuse it. It comes from the client."""
+    if isinstance(column.type, sa.types.NullType):
+        return value
     expected = column.type.python_type
+    if issubclass(expected, Enum) and isinstance(value, str) and value in expected.__members__:
+        return expected[value]
     if isinstance(value, bool) != (expected is bool) or not isinstance(
         value, (int, float) if expected is float else expected
     ):

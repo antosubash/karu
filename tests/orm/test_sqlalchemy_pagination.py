@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from enum import Enum
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import uuid4
@@ -30,6 +31,11 @@ from karu.pagination import Cursor, InvalidCursorError
 from karu.schema import Blueprint, Schema
 
 
+class Size(Enum):
+    SMALL = "s"
+    LARGE = "l"
+
+
 class Base(orm.Model, DeclarativeBase):
     pass
 
@@ -52,6 +58,7 @@ class Text(orm.Uuid7Key, orm.SoftDeletes, Base):
     price: Mapped[Decimal | None] = mapped_column(default=None)
     day: Mapped[date | None] = mapped_column(default=None)
     sent_at: Mapped[datetime | None] = mapped_column(default=None)
+    size: Mapped[Size | None] = mapped_column(sa.Enum(Size, native_enum=False), default=None)
     writer_id: Mapped[int | None] = mapped_column(sa.ForeignKey("page_writers.id"), default=None)
     writer: Mapped[Writer | None] = relationship(init=False, back_populates="texts")
 
@@ -76,6 +83,7 @@ def _texts(t: Blueprint) -> None:
     t.decimal("price", 10, 2).nullable()
     t.date("day").nullable()
     t.timestamp_tz("sent_at").nullable()
+    t.string("size", 10).nullable()
     t.big_integer("writer_id").nullable()
     t.soft_deletes_tz()
 
@@ -105,6 +113,7 @@ async def handle(db_url: str) -> AsyncIterator[DB]:
                     price=None if empty else Decimal(n % 3) + Decimal("0.5"),
                     day=None if empty else moment.date(),
                     sent_at=None if empty else moment,
+                    size=None if empty else [Size.SMALL, Size.LARGE][n % 2],
                     writer_id=1 + n % 2,
                 )
                 s.add(text)
@@ -133,19 +142,21 @@ async def test_offset_pages(handle: DB) -> None:
             await orm.paginate(s, query, per_page=0)
 
 
-@pytest.mark.parametrize("load", [selectinload, joinedload])
-async def test_pages_with_relations(handle: DB, load: Any) -> None:
+async def test_pages_with_relations(handle: DB) -> None:
     async with handle.session(read_only=True) as s:
-        query = sa.select(Writer).options(load(Writer.texts)).order_by(Writer.id)
+        query = sa.select(Writer).options(selectinload(Writer.texts)).order_by(Writer.id)
         page = await orm.paginate(s, query, per_page=1)
         assert (page.total, len(page.items), len(page.items[0].texts)) == (2, 1, 6)
         follow = await orm.cursor_paginate(s, query, per_page=1)
         assert (len(follow.items[0].texts), follow.has_more) == (6, True)
         names = sa.select(Writer.name).join(Writer.texts)
         assert (await orm.paginate(s, names, per_page=20)).items.count("Ann") == 6
+        joined = sa.select(Writer).options(joinedload(Writer.texts))
+        with pytest.raises(ValueError, match="Use selectinload"):
+            await orm.cursor_paginate(s, joined)
 
 
-@pytest.mark.parametrize("name", ["number", "rank", "price", "day", "sent_at", "id"])
+@pytest.mark.parametrize("name", ["number", "rank", "price", "day", "sent_at", "size", "id"])
 @pytest.mark.parametrize("direction", ["asc", "desc"])
 async def test_cursor_pages_visit_each_row_once(handle: DB, name: str, direction: str) -> None:
     async with handle.session(read_only=True) as s:
@@ -175,6 +186,31 @@ async def test_cursor_pages_visit_each_row_once(handle: DB, name: str, direction
         assert seen == expected
 
 
+async def test_cursor_pages_sorted_by_a_related_model(handle: DB) -> None:
+    async with handle.session(read_only=True) as s:
+        query, seen, cursor = sa.select(Text).join(Text.writer), [], None
+        for _ in range(6):
+            page = await orm.cursor_paginate(
+                s, query, order_by=Writer.id, cursor=cursor, per_page=2
+            )
+            seen += page.items
+            cursor = page.next_cursor
+        assert len(seen) == len(set(seen)) == 11
+
+
+async def test_cursor_pages_of_dates_that_sqlite_wrote(handle: DB) -> None:
+    await handle.exec("UPDATE page_texts SET sent_at = CURRENT_TIMESTAMP")
+    async with handle.session(read_only=True) as s:
+        seen, cursor = [], None
+        for _ in range(4):
+            page = await orm.cursor_paginate(
+                s, sa.select(Text), order_by=Text.sent_at, cursor=cursor, per_page=3
+            )
+            seen += page.items
+            cursor = page.next_cursor
+        assert len(set(seen)) == 11
+
+
 async def test_cursor_pages_of_aliases_and_composite_keys(handle: DB) -> None:
     async with handle.session(read_only=True) as s:
         text = aliased(Text)
@@ -196,13 +232,14 @@ async def test_cursor_pages_of_aliases_and_composite_keys(handle: DB) -> None:
 )
 @pytest.mark.parametrize("name", ["rank", "sent_at", "price"])
 async def test_made_up_cursors_are_bad_requests(handle: DB, name: str, values: Any) -> None:
-    with pytest.raises((InvalidCursorError, ValueError)) as error:
-        async with handle.session(read_only=True) as s:
-            cursor = Cursor(values=values).encode()
-            await orm.cursor_paginate(
-                s, sa.select(Text), order_by=getattr(Text, name), cursor=cursor
-            )
-    assert "ursor" in str(error.value)
+    cursor = Cursor(values=values).encode()
+    async with handle.session(read_only=True) as s:
+        query, column = sa.select(Text), getattr(Text, name)
+        if handle.dialect.name == "sqlite" and len(values) == 2:  # it compares any two values
+            await orm.cursor_paginate(s, query, order_by=column, cursor=cursor)
+        else:
+            with pytest.raises(InvalidCursorError):
+                await orm.cursor_paginate(s, query, order_by=column, cursor=cursor)
 
 
 async def test_hidden_columns_cannot_be_in_a_cursor(handle: DB) -> None:

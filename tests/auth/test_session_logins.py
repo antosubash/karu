@@ -542,6 +542,19 @@ async def test_replica_does_not_bring_back_a_cancelled_remember_cookie(
         assert await site.status("/me", phone) == 401
 
 
+async def test_checking_the_user_after_logout_does_not_log_in_again() -> None:
+    async def leave(request: Request) -> Response:
+        guard = request.app.session_guard
+        await guard.logout_current_device(request)
+        assert await guard.authenticate_request(request) is None
+        return no_content()
+
+    async with _site(handlers={"/leave": leave}) as site:
+        await site.login(remember=True)
+        assert await site.status("/leave") == 204
+        assert await site.status("/me") == 401
+
+
 async def test_failing_logout_listener_is_reported_and_the_user_is_logged_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -636,9 +649,14 @@ async def test_password_update_right_after_login_respects_remember_me(remember: 
 
 async def test_guard_only_logs_in_the_class_its_provider_loads() -> None:
     async def login_admin(request: Request) -> Response:
-        admin = await ModelUsers(Admin).find_by_id(1)
-        with pytest.raises(TypeError, match="loads Customer, not Admin"):
-            await request.app.session_guard.login(request, admin)
+        guard = request.app.session_guard
+        admin: Any = await ModelUsers(Admin).find_by_id(1)
+        for change in (guard.login(request, admin), guard.update_password(admin, "new")):
+            with pytest.raises(TypeError, match="finds Customer, not Admin"):
+                await change
+        admin.id = 7
+        with pytest.raises(TypeError, match="finds no user with this id, not Admin"):
+            await guard.login(request, admin)
         return no_content()
 
     async with _site(handlers={"/login-admin": login_admin}) as site:

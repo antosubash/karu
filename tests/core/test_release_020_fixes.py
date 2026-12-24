@@ -97,13 +97,16 @@ async def test_failed_startup_still_closes_what_registration_opened() -> None:
 
 @contextmanager
 def _bare_root_logger() -> Generator[None]:
-    """The root logger as a real process has it (pytest adds its handlers around each phase)."""
-    root = logging.getLogger()
+    """The loggers as a real process has them (pytest adds its handlers around each phase)."""
+    root, uvicorn_log = logging.getLogger(), logging.getLogger("uvicorn")
     handlers, root.handlers = root.handlers, []
+    # uvicorn's default log config, which other tests may have applied, cuts it off from root.
+    propagate, uvicorn_log.propagate = uvicorn_log.propagate, True
     try:
         yield
     finally:
         root.handlers = handlers
+        uvicorn_log.propagate = propagate
 
 
 def _app_logging_to(stream: io.StringIO) -> App:

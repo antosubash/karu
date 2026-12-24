@@ -97,13 +97,16 @@ async def test_failed_startup_still_closes_what_registration_opened() -> None:
 
 @contextmanager
 def _bare_root_logger() -> Generator[None]:
-    """The root logger as a real process has it (pytest adds its handlers around each phase)."""
-    root = logging.getLogger()
+    """The loggers as a real process has them (pytest adds its handlers around each phase)."""
+    root, uvicorn_log = logging.getLogger(), logging.getLogger("uvicorn")
     handlers, root.handlers = root.handlers, []
+    # uvicorn's default log config, which other tests may have applied, cuts it off from root.
+    propagate, uvicorn_log.propagate = uvicorn_log.propagate, True
     try:
         yield
     finally:
         root.handlers = handlers
+        uvicorn_log.propagate = propagate
 
 
 def _app_logging_to(stream: io.StringIO) -> App:
@@ -256,7 +259,7 @@ def test_basic_config_with_force_takes_over_from_forwarding() -> None:
     ("channel", "level"),
     [("null", "info"), ("stderr", "info"), ("unknown", "info"), ("stderr", "critical")],
 )
-async def test_serve_prints_once_why_it_could_not_start(
+async def test_serve_explains_a_failed_start_on_stderr(
     channel: str, level: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fail() -> None:
@@ -273,7 +276,9 @@ async def test_serve_prints_once_why_it_could_not_start(
         finally:
             undo()
     err = capsys.readouterr().err
-    assert err.count("no connection") == 1
+    on_stderr = (channel, level) in {("stderr", "info"), ("unknown", "info")}
+    assert err.count("no connection") == (1 if on_stderr else 0)
+    assert ("use LOG_CHANNEL=stderr" in err) is not on_stderr
     assert "hunter2" not in err
 
 
@@ -292,4 +297,4 @@ async def test_reverb_server_reports_a_port_in_use(capsys: pytest.CaptureFixture
                 await GracefulServer(config).serve()
         finally:
             undo()
-    assert "address already in use" in capsys.readouterr().err
+    assert "LOG_CHANNEL=null" in capsys.readouterr().err

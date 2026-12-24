@@ -14,7 +14,8 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, NamedTuple
 
 import pydantic
 import pytest
@@ -25,7 +26,7 @@ from karu import App, Options, StartupError, dates, log, number, strings
 from karu._internal.clock import FrozenClock, SystemClock
 from karu._internal.hostpattern import is_valid_host
 from karu._internal.json import encode_json_str
-from karu.config import LogConfig
+from karu.config import LogConfig, SessionConfig
 from karu.config.env import Env, read_testing_env
 from karu.config.models import from_env
 from karu.console._serve import GracefulServer, build_uvicorn_config
@@ -55,6 +56,13 @@ from karu.web.proxy import parse_proxies
 def test_a_misspelled_choice_stops_startup(name: str) -> None:
     with pytest.raises(StartupError, match=f"Unsupported {name}: 'sterr'. Use one of: "):
         App(Options(env=read_testing_env({name: "sterr"})))
+
+
+def test_a_misspelled_choice_in_code_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"Unsupported LogConfig\.access_level: 'none'"):
+        LogConfig(access_level="none")
+    with pytest.raises(ValueError, match=r"Unsupported SessionConfig\.same_site"):
+        SessionConfig(same_site="loose")
 
 
 def test_choices_ignore_case_and_blank_values_mean_the_default() -> None:
@@ -234,7 +242,7 @@ def test_an_app_below_the_python_prefix_is_still_an_app(
 
 @pytest.mark.parametrize(
     "key",
-    ["db_password", "stripe_secret", "aws_secret_access_key", "github_token", "ssh_passphrase"],
+    ["db_password", "stripe_secret", "aws_secret_access_key", "secret_key", "ssh_passphrase"],
 )
 def test_keys_that_end_in_a_secret_name_are_redacted(key: str) -> None:
     assert scrub_value({key: "hunter2", "token_count": 3}) == {key: log.REDACTED, "token_count": 3}
@@ -253,6 +261,14 @@ def test_objects_are_redacted_too() -> None:
         def __repr__(self) -> str:
             return "Client(redis://user:hunter2@cache)"
 
+    class Row(NamedTuple):
+        password: str
+
+    plain = [Row("hunter2"), SimpleNamespace(password="hun'ter2", name="ann")]
+    assert scrub_value(plain) == [
+        {"password": log.REDACTED},
+        f"namespace(password={log.REDACTED}, name='ann')",
+    ]
     shown = str(scrub_value([Login("a@b.c", "hunter2"), Payload(api_key="hunter2"), Client()]))
     assert "hunter2" not in shown
     assert "a@b.c" in shown
@@ -286,10 +302,12 @@ def test_objects_that_point_back_are_written_once() -> None:
     assert scrub_value(root) == {"children": [{"children": [], "up": "..."}] * 100, "up": None}
 
 
-@pytest.mark.parametrize("text", ["postgres://a:" * 5000, "b" * 60_000, "a://b:" * 10_000])
+@pytest.mark.parametrize(
+    "text", ["postgres://a:" * 5000, "b" * 60_000, "a://b:" * 10_000, "a='" * 20_000]
+)
 def test_long_text_is_redacted_in_linear_time(text: str) -> None:
     started = time.perf_counter()
-    scrub_value(text)
+    scrub_value([text, SimpleNamespace(text=text)])
     assert time.perf_counter() - started < 1
 
 
@@ -387,7 +405,7 @@ async def test_serve_redacts_startup_errors_of_an_app_with_its_own_logger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail() -> None:
-        raise RuntimeError("no connection to redis://user:hunter2@cache")
+        raise RuntimeError("no connection to redis://user:hunter2@cache?ssn=hunter3")
 
     stderr = io.StringIO()
     monkeypatch.setattr(sys, "stderr", stderr)
@@ -397,13 +415,16 @@ async def test_serve_redacts_startup_errors_of_an_app_with_its_own_logger(
     options = Options(
         env=read_testing_env(),
         logger=logging.getLogger("mine"),
+        log_secret_keys=("ssn",),
         register=lambda r: r.on_startup(fail),
     )
-    config = build_uvicorn_config(App(options), host="127.0.0.1", port=0, shutdown_timeout=1)
+    app = App(options)
+    config = build_uvicorn_config(app, host="127.0.0.1", port=0, shutdown_timeout=1)
     with pytest.raises(SystemExit):
-        await GracefulServer(config).serve()
+        async with app.scope():
+            await GracefulServer(config).serve()
     assert "no connection to redis://" in stderr.getvalue()
-    assert "hunter2" not in stderr.getvalue()
+    assert "hunter" not in stderr.getvalue()
     assert logging.getLogger("uvicorn.error").handlers == []
 
 
@@ -424,7 +445,7 @@ def test_json_keys_are_written_like_values() -> None:
     assert encode_json_str(keys) == ('{"red":1,"null":2,"true":3,"2026-07-01":4,"100":5,"6":6}')
 
 
-@pytest.mark.parametrize("port", ["²", "8²"])
+@pytest.mark.parametrize("port", ["²", "8²", "1" * 5000])
 def test_ports_with_other_digits_are_refused(port: str) -> None:
     assert is_valid_host(f"example.com:{port}") is False
     raw = [(b"host", b"example.com"), (b"x-forwarded-port", port.encode("latin-1"))]
@@ -468,6 +489,12 @@ def test_plurals_round_trip(one: str, many: str) -> None:
 )  # fmt: skip
 def test_number_formatting_of_any_size(call: Callable[[], str], expected: str) -> None:
     assert call() == expected
+
+
+@pytest.mark.parametrize("value", [Decimal("1e400000000"), Decimal("1e-400000000")])
+def test_numbers_that_are_huge_once_written_out_are_refused(value: Decimal) -> None:
+    with pytest.raises(ValueError, match="too large or too small"):
+        number.currency(value)
 
 
 def test_git_source_with_a_user_in_the_url() -> None:

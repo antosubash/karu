@@ -7,9 +7,12 @@ import re
 from functools import lru_cache
 
 
-def is_ascii_digits(value: str) -> bool:
-    """Whether ``value`` is only 0-9: ``isdigit()`` alone also accepts digits ``int()`` rejects."""
-    return value.isascii() and value.isdigit()
+def parse_digits(value: str) -> int | None:
+    """Read an unsigned number from a request; ``None`` when it is not one.
+
+    ``int()`` alone raises for other digits that ``isdigit()`` accepts and for very long text.
+    """
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 20 else None
 
 
 def is_valid_host(value: str) -> bool:
@@ -36,10 +39,8 @@ def is_valid_host(value: str) -> bool:
         port = ":" + rest
 
     if port:
-        if not port.startswith(":") or not is_ascii_digits(port[1:]):
-            return False
-        port_num = int(port[1:])
-        if not (1 <= port_num <= 65535):
+        port_num = parse_digits(port[1:]) if port.startswith(":") else None
+        if port_num is None or not (1 <= port_num <= 65535):
             return False
 
     if host:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from starlette.datastructures import MutableHeaders
 
-from karu._internal.hostpattern import is_ascii_digits, is_valid_host
+from karu._internal.hostpattern import is_valid_host, parse_digits
 
 type IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -43,7 +43,7 @@ def _parse_ip(value: str) -> IPAddress | None:
         cleaned = cleaned[1:end]
     elif cleaned.count(":") == 1:
         host, _, port = cleaned.partition(":")
-        if is_ascii_digits(port):
+        if parse_digits(port) is not None:
             cleaned = host
     try:
         return ipaddress.ip_address(cleaned)
@@ -76,11 +76,8 @@ def _host_has_port(host: str) -> bool:
 
 
 def _apply_forwarded_port(host: str, raw_port: str, *, is_secure: bool) -> str:
-    port_text = _first_token(raw_port)
-    if not is_ascii_digits(port_text) or _host_has_port(host):
-        return host
-    port = int(port_text)
-    if not (1 <= port <= 65535):
+    port = parse_digits(_first_token(raw_port))
+    if port is None or _host_has_port(host):
         return host
     if (is_secure and port == 443) or (not is_secure and port == 80):
         return host

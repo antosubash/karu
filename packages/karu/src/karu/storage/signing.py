@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, unquote_to_bytes, urlencode
 
+from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.crypt.types import MissingKeyError
 from karu.dates import now as date_now
@@ -197,9 +198,9 @@ def verify_storage_request(
         expires_text = params[b"expires"].decode("ascii")
     except UnicodeDecodeError as exc:
         raise InvalidSignatureError("Invalid signature or expires encoding.") from exc
-    if not expires_text or not expires_text.isdigit():
+    expires_ts = parse_digits(expires_text)
+    if expires_ts is None:
         raise InvalidSignatureError("Invalid expires parameter.")
-    expires_ts = int(expires_text)
 
     filename = _decode_param(params[b"filename"], "filename") if b"filename" in params else None
     signed_ct = (

@@ -20,6 +20,7 @@ _MAX_DEPTH = 16
 
 SECRET_KEYS: frozenset[str] = frozenset(
     {
+        "access_key",
         "api_key",
         "apikey",
         "app_key",
@@ -42,6 +43,7 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "redis_url",
         "remember_token",
         "secret",
+        "secret_key",
         "set_cookie",
         "token",
         "access_token",
@@ -53,7 +55,7 @@ SECRET_KEYS: frozenset[str] = frozenset(
 )
 
 # Names built from a known one, such as ``slack_api_token`` or ``s3_secret_access_key``.
-_SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in (*SECRET_KEYS, "access_key", "secret_key"))
+_SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in SECRET_KEYS)
 
 _QUERY_SECRET_KEYS: tuple[str, ...] = (
     "access_token",
@@ -73,6 +75,7 @@ _POSTGRES_USERINFO_RE = re.compile(
     r"(postgres(?:ql)?(?:\+\w{1,16})?://)([^/\s:@]{0,128}):((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
     re.IGNORECASE,
 )
+_REPR_FIELD_RE = re.compile(r"""\b(\w{1,64})=(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""", re.DOTALL)
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -144,10 +147,12 @@ _LOG_KEY_TYPES = (str, int, float, type(None))  # the keys that json.dumps accep
 
 
 def _object_fields(value: Any) -> dict[str, Any] | None:
-    """The fields that the generated ``repr`` of a dataclass or Pydantic model shows.
+    """The fields that the generated ``repr`` of a dataclass, model or named tuple shows.
 
     ``None`` for any other object, and for a class with its own ``__repr__``, which may mask data.
     """
+    if isinstance(value, tuple):  # a named tuple
+        return dict(zip(getattr(value, "_fields", ()), value, strict=False))
     own_repr = type(value).__repr__
     if isinstance(value, BaseModel):
         if own_repr is not BaseModel.__repr__:
@@ -192,7 +197,7 @@ class _Scrubber:
         if id(value) in parents:
             return "..."
         inside = (*parents, id(value))
-        if isinstance(value, (list, tuple, Set)):
+        if isinstance(value, (list, tuple, Set)) and not hasattr(value, "_fields"):
             items = [self.scrub(item, parents=inside) for item in value]
             return tuple(items) if isinstance(value, tuple) else items
         if isinstance(value, Mapping):
@@ -201,7 +206,7 @@ class _Scrubber:
             own_form = getattr(type(value), "__structlog__", None)
             fields = own_form(value) if callable(own_form) else _object_fields(value)
         if fields is None:
-            return _scrub_string(repr(value), self._query_re)  # what the renderer would write
+            return self._scrub_repr(repr(value))  # what the renderer would write
         if not isinstance(fields, Mapping):
             return self.scrub(fields, parents=inside)
         return {
@@ -210,6 +215,15 @@ class _Scrubber:
             )
             for k, item in fields.items()
         }
+
+    def _scrub_repr(self, text: str) -> str:
+        """Redact ``password='...'`` as well: the usual ``repr`` lists the fields so."""
+
+        def redact(match: re.Match[str]) -> str:
+            name = match.group(1)
+            return f"{name}={REDACTED}" if _names_secret(name, self._extra_keys) else match.group()
+
+        return _scrub_string(_REPR_FIELD_RE.sub(redact, text), self._query_re)
 
 
 def scrub_value(

@@ -66,7 +66,16 @@ __all__ = [
 
 LOG_CHANNELS = ("stderr", "daily", "discard", "null")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "WARN", "ERROR", "CRITICAL")
+LOG_FORMATS = ("json", "console")
+LOG_ACCESS_LEVELS = ("info", "debug", "off")
+SAME_SITE_MODES = ("lax", "strict", "none")
 HASH_DRIVERS = ("argon2id", "argon2", "bcrypt")
+
+
+def _require_choice(name: str, value: str, choices: tuple[str, ...]) -> None:
+    """Refuse a value set in code that ``Env.choice`` would refuse in the environment."""
+    if value.strip().lower() not in {choice.lower() for choice in choices}:
+        raise ValueError(f"Unsupported {name}: {value!r}. Use one of: {', '.join(choices)}.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +127,12 @@ class LogConfig:
     format: str = ""
     access_level: str = ""
 
+    def __post_init__(self) -> None:
+        _require_choice("LogConfig.channel", self.channel, LOG_CHANNELS)
+        _require_choice("LogConfig.level", self.level, LOG_LEVELS)
+        _require_choice("LogConfig.format", self.format, ("", *LOG_FORMATS))
+        _require_choice("LogConfig.access_level", self.access_level, ("", *LOG_ACCESS_LEVELS))
+
 
 @dataclass(frozen=True, slots=True)
 class TracingConfig:
@@ -158,6 +173,9 @@ class SessionConfig:
     path: str = "/"
     prefix: str = "karu_sess:"
 
+    def __post_init__(self) -> None:
+        _require_choice("SessionConfig.same_site", self.same_site, SAME_SITE_MODES)
+
 
 @dataclass(frozen=True, slots=True)
 class HashingConfig:
@@ -167,6 +185,9 @@ class HashingConfig:
     memory_cost: int = 65536
     parallelism: int = 1
     bcrypt_rounds: int = 12
+
+    def __post_init__(self) -> None:
+        _require_choice("HashingConfig.driver", self.driver, HASH_DRIVERS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,10 +275,8 @@ def from_env(env: Env) -> Config:
             level=env.choice("LOG_LEVEL", base.log.level, LOG_LEVELS),
             path=env.string("LOG_PATH", base.log.path),
             days=env.int_("LOG_DAYS", base.log.days),
-            format=env.choice("LOG_FORMAT", base.log.format, ("json", "console")),
-            access_level=env.choice(
-                "LOG_ACCESS_LEVEL", base.log.access_level, ("info", "debug", "off")
-            ),
+            format=env.choice("LOG_FORMAT", base.log.format, LOG_FORMATS),
+            access_level=env.choice("LOG_ACCESS_LEVEL", base.log.access_level, LOG_ACCESS_LEVELS),
         ),
         tracing=TracingConfig(
             enabled=env.bool_("TRACING_ENABLED", base.tracing.enabled),
@@ -294,9 +313,7 @@ def from_env(env: Env) -> Config:
             lifetime=env.duration("SESSION_LIFETIME", base.session.lifetime),
             secure=env.bool_("SESSION_SECURE_COOKIE", base.session.secure),
             http_only=env.bool_("SESSION_HTTP_ONLY", base.session.http_only),
-            same_site=env.choice(
-                "SESSION_SAME_SITE", base.session.same_site, ("lax", "strict", "none")
-            ),
+            same_site=env.choice("SESSION_SAME_SITE", base.session.same_site, SAME_SITE_MODES),
             domain=env.string("SESSION_DOMAIN", "") or None,
             path=env.string("SESSION_PATH", base.session.path),
             prefix=env.get("SESSION_PREFIX", base.session.prefix),

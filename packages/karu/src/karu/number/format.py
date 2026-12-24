@@ -33,6 +33,7 @@ _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
 
 _FILE_SIZE_UNITS: Final[tuple[str, ...]] = ("B", "KB", "MB", "GB", "TB", "PB")
 _ABBREVIATE_UNITS: Final[tuple[str, ...]] = ("", "K", "M", "B", "T")
+_MAX_EXPONENT: Final[int] = 1000
 _KILO_BINARY: Final[Decimal] = Decimal(1024)
 _KILO_DECIMAL: Final[Decimal] = Decimal(1000)
 
@@ -50,6 +51,8 @@ def _to_finite_decimal(value: int | float | Decimal) -> Decimal:
         raise TypeError(f"Unsupported numeric type: {type(value).__name__}.")
     if not dec.is_finite():
         raise ValueError(f"Number must be finite, got {value!r}.")
+    if abs(dec.adjusted()) > _MAX_EXPONENT:  # "1e400000000" is short, but not once written out
+        raise ValueError("Number is too large or too small to format.")
     return dec
 
 

@@ -523,3 +523,29 @@ async def test_another_savepoint_does_not_revive_an_undone_one(notes: DB) -> Non
                         await other.scalars(sa.select(Note))
                 await notes.table("session_notes").insert({"label": "lost"})
     assert await _labels(notes) == []
+
+
+async def test_cancelled_read_only_session_leaves_a_connection_that_can_write(
+    tmp_path: Path,
+) -> None:
+    url = f"sqlite:///{tmp_path / 'x.db'}"
+    handle = open_db(DatabaseConfig(url=SecretStr(url), pool_size=1, max_overflow=0))
+
+    async def read(ready: asyncio.Event) -> None:
+        async with handle.session(read_only=True):
+            ready.set()
+
+    try:
+        await _create_table(handle)
+        for turns in range(40):  # cancel at different steps of closing the session
+            ready = asyncio.Event()
+            task = asyncio.create_task(read(ready))
+            await ready.wait()
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await handle.table("session_notes").insert({"label": str(turns)})
+        assert len(await _labels(handle)) == 40
+    finally:
+        await handle.close()

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
 from karu.db._session_events import watch_session
-from karu.db._sqlite import is_sqlite_memory
+from karu.db._sqlite import finish_even_if_cancelled, is_sqlite_memory
 from karu.db.engine import open_connection
 from karu.db.tx import TransactionScope
 
@@ -118,17 +118,22 @@ async def _refuse_writes(tx: TransactionScope) -> AsyncGenerator[None]:
         return
     # Sent to the driver: SQLAlchemy refuses statements once an error undid the transaction.
     driver: Any = (await conn.get_raw_connection()).driver_connection
+
+    async def allow_writes() -> None:
+        if already != (0,) or conn.invalidated:
+            return
+        try:
+            await driver.execute("PRAGMA query_only = OFF")
+        except Exception as exc:
+            await conn.invalidate(exc)  # or its next user could not write
+            raise
+
     already = await (await driver.execute("PRAGMA query_only")).fetchone()
     try:
         await driver.execute("PRAGMA query_only = ON")
         yield
     finally:
-        if already == (0,) and not conn.invalidated:
-            try:
-                await driver.execute("PRAGMA query_only = OFF")
-            except BaseException as exc:
-                await conn.invalidate(exc)  # or its next user could not write
-                raise
+        await finish_even_if_cancelled(allow_writes())
 
 
 @contextlib.asynccontextmanager

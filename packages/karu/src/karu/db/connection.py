@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import itertools
 import uuid
@@ -13,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from karu._internal.protocols import NoOpTracer
 from karu.db._session import open_session
-from karu.db._sqlite import begin_as_writer
+from karu.db._sqlite import begin_as_writer, finish_even_if_cancelled
 from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
@@ -167,16 +166,8 @@ class DB:
                 await conn.close()
 
         async def release() -> None:
-            # Finish even when cancelled, or the pool gets a connection without the checks.
-            task, cancelled = asyncio.create_task(restore()), None
-            while not task.done():
-                try:
-                    await asyncio.wait({task})
-                except asyncio.CancelledError as exc:
-                    cancelled = exc
-            if cancelled is not None:
-                raise cancelled
-            task.result()
+            # Or the pool gets a connection without the checks.
+            await finish_even_if_cancelled(restore())
 
         try:
             await driver.execute("PRAGMA foreign_keys = OFF")

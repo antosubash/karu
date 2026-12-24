@@ -41,7 +41,7 @@ Save it as `main.py`, and `python main.py serve` starts it on port 8000.
 | Area | Features |
 | --- | --- |
 | **HTTP** | Routing, middleware, signed URLs, server-sent events, WebSockets, OpenAPI 3.1 |
-| **Data** | Query builder, migrations and dataclass models for SQLite and PostgreSQL, factories, seeders, pagination, search |
+| **Data** | Query builder, migrations and SQLAlchemy models for SQLite and PostgreSQL, factories, seeders, pagination, search |
 | **Security** | Pydantic v2 validation, sessions, login, password reset, social login, rate limiting, encryption |
 | **Frontend** | Inertia v3 with React, Vite and Tailwind, live props, server-side rendering, Jinja2 templates |
 | **Background work** | Queues, events, scheduling, durable workflows |
@@ -54,20 +54,18 @@ Everything runs on one machine with Python and SQLite or PostgreSQL. Redis, S3-c
 
 ## Quickstart
 
-The latest release on PyPI is `0.1.0`. The `main` branch, which this README describes, is well ahead of it and has breaking changes, all listed in the [changelog](CHANGELOG.md). To try `main`, you need [uv](https://docs.astral.sh/uv/), and [pnpm](https://pnpm.io/) for the React frontend:
+You need [uv](https://docs.astral.sh/uv/), and [pnpm](https://pnpm.io/) for the React frontend:
 
 ```bash
-git clone https://github.com/antosubash/karu.git
-cd karu
-uv run karu new my-app --dir=..
-cd ../my-app
+uvx karu new my-app
+cd my-app
 uv sync
 pnpm install && pnpm run build   # skip with --api or --ssr
 uv run python main.py migrate
 uv run python main.py serve      # http://127.0.0.1:8000
 ```
 
-The new app uses Karu from your checkout. Run its tests with `uv run pytest`, and list its commands with `uv run python main.py list`.
+Run the app's tests with `uv run pytest`, and list its commands with `uv run python main.py list`. To try `main` instead of the latest release, clone this repository and run `uv run karu new my-app --dir=..` in it.
 
 Options for `karu new`:
 

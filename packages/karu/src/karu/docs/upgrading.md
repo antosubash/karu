@@ -54,7 +54,7 @@ Things that behave differently:
 - `to_searchable_array()` can use a relation only if it has `relationship(lazy="selectin")`.
 - `url_for` still takes a model in place of its key, and `__route_key__` still works.
 - `factory.create()` saves SQLAlchemy models and `Factory.for_table()` rows. It no longer saves other classes.
-- `ModelUsers` takes the new classes. Users stay logged in if the class keeps its name and module.
+- `ModelUsers` takes the new classes. Coming from 0.1.0, everyone has to log in once more. After that, users stay logged in if the class keeps its name and module.
 - `Unique` and `Exists` take the new classes too. `where={...}` uses the model's field names.
 - Encrypted columns stay out of JSON, as hidden ones do.
 - A job or queued event can't hold a model. Pass its `id`.

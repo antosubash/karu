@@ -333,9 +333,19 @@ class Journal:
         for due in self._starting.values() if scope is self._root else ():
             self._wake_by(due)
 
-    async def abandon(self, within: Scope | None = None) -> None:
+    async def interrupt(self, body: asyncio.Task[Any]) -> None:
+        """Cancel the workflow's code and its steps, and start nothing more for it."""
+        self._ended = _TurnLostError(f"The turn of run {self._run.id!r} was cancelled.")
+        self._stopping.set()
+        await self.abandon(also=body)
+
+    async def abandon(
+        self, within: Scope | None = None, *, also: asyncio.Task[Any] | None = None
+    ) -> None:
         """Cancel the steps that are still at work, before they may be repeated."""
         tasks = {scope.task for scope in self._active_in(within) if scope.task is not None}
+        if also is not None:
+            tasks.add(also)
         tasks.discard(asyncio.current_task())
         for task in tasks:
             task.cancel()

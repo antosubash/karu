@@ -2052,7 +2052,7 @@ async def test_durations_up_to_a_fixed_time_are_checked_only_once(flow: Harness)
     assert (await flow.status(run_id)).result == "done"
 
 
-async def test_a_queue_that_is_down_does_not_start_or_signal_twice(
+async def test_a_queue_that_is_down_does_not_lose_a_start_or_signal(
     flow: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
@@ -2066,16 +2066,16 @@ async def test_a_queue_that_is_down_does_not_start_or_signal_twice(
 
     with monkeypatch.context() as patch:
         patch.setattr(flow.manager, "_enqueue", down)
-        with pytest.raises(ConnectionError):
-            await karu.workflow.start("replay.main", run_id="twice")
-        await karu.workflow.signal(run_id, "go", 1)
+        async with db.transaction():
+            await karu.workflow.start("replay.main", run_id="later")
+            await karu.workflow.signal(run_id, "go", 1)
+    assert "Could not queue workflow run later" in caplog.text
     assert "Could not wake workflow run" in caplog.text
-    assert (await flow.status("twice")).status == "cancelled"
     flow.client.travel(timedelta(minutes=5))
-    assert await flow.manager.recover() == 1
+    assert await flow.manager.recover() == 2
     await flow.work()
     assert (await flow.status(run_id)).result == 1
-    assert (await flow.status("twice")).status == "cancelled"
+    assert (await flow.status("later")).status == "waiting"
 
 
 async def test_cancelling_a_child_again_wakes_its_parent(
@@ -2168,6 +2168,79 @@ async def test_a_step_that_hangs_fails_after_the_default_timeout(
     await flow.manager.run_once(run_id)
     assert waited == [3600]
     assert (await flow.status(run_id)).status == "failed"
+
+
+async def test_a_stopping_worker_does_not_run_cleanup_steps(flow: Harness) -> None:
+    going = [True]
+
+    async def work() -> str:
+        flow.calls.append("work")
+        if going[0]:
+            await asyncio.Event().wait()
+        return "worked"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        try:
+            return await ctx.step("work", work)
+        finally:
+            await ctx.step("release", flow.call("release"))
+
+    run_id = await flow.start(body)
+    turn = asyncio.create_task(flow.manager.run_once(run_id))
+    await _until(lambda: "work" in flow.calls)
+    turn.cancel()
+    await asyncio.wait([turn], timeout=5)
+    assert turn.cancelled()
+    going[0] = False
+    await flow.work()
+    assert (await flow.status(run_id)).result == "worked"
+    assert flow.calls == ["work", "work", "release"]
+
+
+async def test_a_step_that_hides_its_cancellation_is_not_a_failed_try(flow: Harness) -> None:
+    going = [True]
+
+    async def work() -> str:
+        flow.calls.append("work")
+        try:
+            if going[0]:
+                await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise RuntimeError("aborted") from None
+        return "worked"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.step("work", work)
+
+    run_id = await flow.start(body)
+    turn = asyncio.create_task(flow.manager.run_once(run_id))
+    await _until(lambda: "work" in flow.calls)
+    turn.cancel()
+    await asyncio.wait([turn], timeout=5)
+    assert (await flow.status(run_id)).status == "pending"
+    going[0] = False
+    await flow.work()
+    assert (await flow.status(run_id)).result == "worked"
+
+
+async def test_a_try_after_the_time_is_up_times_out(flow: Harness) -> None:
+    ends = karu.dates.now() + timedelta(seconds=20)
+    work = flow.call("a", OSError("down"))
+
+    async def fn() -> str:
+        return work()
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        try:
+            return await ctx.step("a", fn, tries=2, backoff=30, timeout=ends - karu.dates.now())
+        except StepFailedError as exc:
+            return exc.error
+
+    run_id = await flow.start(body)
+    await flow.work()
+    await flow.work(later=31)
+    assert "TimeoutError" in (await flow.status(run_id)).result
+    assert flow.calls == ["a"]
 
 
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:

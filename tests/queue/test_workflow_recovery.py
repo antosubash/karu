@@ -171,18 +171,21 @@ async def test_child_started_by_a_worker_that_died_is_not_started_twice() -> Non
             except WorkflowError:
                 return "handled as a failed child"
 
+    class WorkerDied(BaseException):
+        pass
+
     class DiesAfterStartingChild(MemoryWorkflowStore):
         dying = True
 
         async def record_event(self, run_id: str, kind: str, *args: Any, **kwargs: Any) -> Any:
             if kind == "child" and self.dying:
                 self.dying = False
-                raise SystemExit
+                raise WorkerDied
             return await super().record_event(run_id, kind, *args, **kwargs)
 
     manager = WorkflowManager(workflows=(Parent, ChargeAndShip), store=DiesAfterStartingChild())
     parent_id = await manager.start(Parent)
-    with pytest.raises(SystemExit):
+    with pytest.raises(WorkerDied):
         await manager.run_once(parent_id)
     await manager.run_once(parent_id)
     children = [r for r in await manager.list_runs() if r.parent_run_id == parent_id]

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -42,7 +41,6 @@ from karu.workflow.types import (
     WorkflowStatus,
     clean_name,
     clean_signal_name,
-    error_text,
     resolve_now,
     validate_workflow_class,
     workflow_name_of,
@@ -175,6 +173,14 @@ class WorkflowManager:
         """
 
         async def _wake() -> None:
+            try:
+                await _look()
+            except Exception:
+                if signal is None:
+                    raise  # the job that the child ran in is repeated
+                _logger.exception("Could not wake workflow run %s for signal %r.", run_id, signal)
+
+        async def _look() -> None:
             run = await self._store.get_run(run_id)
             if run is None or run.status != "waiting":
                 return
@@ -200,27 +206,21 @@ class WorkflowManager:
     ) -> str:
         """Create a new workflow run and dispatch its initial turn onto the queue.
 
-        If this raises, the workflow won't run, so it is safe to start it again.
+        Once the run is saved, a queue that is down is only logged, because starting it again
+        would run it twice. ``workflow:recover`` then queues it.
         """
         rid = clean_name(run_id, label="run id", limit=64) if run_id else uuid.uuid4().hex
         run = await self._create_run(
             workflow_cls_or_name, payload, run_id=rid, queue=queue, parent_run_id=parent_run_id
         )
-        try:
-            await self._enqueue(rid, workflow_name=run.name, queue=run.queue)
-        except Exception as exc:
-            # Otherwise ``workflow:recover`` would start it as well.
-            with contextlib.suppress(Exception):
-                now = self._now()
-                await self._store.transition_status(
-                    rid,
-                    "cancelled",
-                    expected_statuses=("pending",),
-                    error=f"It could not be queued: {error_text(exc)}",
-                    completed_at=now,
-                    now=now,
-                )
-            raise
+
+        async def _queue() -> None:
+            try:
+                await self._enqueue(rid, workflow_name=run.name, queue=run.queue)
+            except Exception:
+                _logger.exception("Could not queue workflow run %s yet.", rid)
+
+        await once_committed(_queue)
         return rid
 
     async def _create_run(
@@ -269,10 +269,7 @@ class WorkflowManager:
         """
         sig_name = clean_signal_name(name)
         await self._store.record_signal(run_id, sig_name, payload, now=self._now())
-        try:
-            await self._wake_if_waiting(run_id, signal=sig_name)
-        except Exception:
-            _logger.exception("Could not wake workflow run %s for signal %r.", run_id, sig_name)
+        await self._wake_if_waiting(run_id, signal=sig_name)
 
     async def cancel(self, run_id: str) -> WorkflowRun:
         """Cancel a non-terminal workflow run and notify its parent if any."""

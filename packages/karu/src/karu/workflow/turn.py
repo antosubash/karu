@@ -9,13 +9,15 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.json import encode_json_str
+from karu._internal.signals import being_cancelled
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.job import QUEUE_TIMER_FIRST
-from karu.workflow.replay import failures_behind, is_failure, is_own_cancellation, is_turn_end
+from karu.workflow.replay import failures_behind, is_failure, is_turn_end
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
     WorkflowCancelledError,
+    WorkflowError,
     WorkflowLeaseLostError,
     WorkflowNotFoundError,
     WorkflowRun,
@@ -75,10 +77,10 @@ async def _execute(
     undoes: tuple[tuple[str, str], ...] = ()
     failed = False  # with an error of its own, not one that passes on the end of the turn
     try:
-        result = await workflow_cls().run(ctx, dict(run.payload))
+        result = await _run_body(run, workflow_cls, ctx)
         encode_json_str(result)
     except BaseException as exc:
-        if is_own_cancellation(exc):
+        if being_cancelled():
             raise
         if ctx.ended is None and not is_failure(exc):
             raise
@@ -98,7 +100,7 @@ async def _execute(
             raise ctx.ended.error
         status, result, undoes = "failed", _UNSET, ()
         error = _refusal(ctx.ended)
-        span.record_exception(ctx.ended.error)
+        span.record_exception(WorkflowError(error))
     # An error next to a wait ends the run, unless the workflow handles it.
     if isinstance(ctx.ended, _SuspendWorkflowError) and not failed:
         span.set_attribute("karu.workflow.status", "waiting")
@@ -111,10 +113,30 @@ async def _execute(
     except _BackendFailedError as exc:
         if not exc.is_permanent or status != "completed":
             raise exc.error from None
-        span.record_exception(exc.error)
-        return await _finish(manager, run, "failed", error=_refusal(exc))
+        error = _refusal(exc)
+        span.record_exception(WorkflowError(error))
+        return await _finish(manager, run, "failed", error=error)
     except _TurnLostError:
         return await manager.store.get_run(run.id)
+
+
+async def _run_body(run: WorkflowRun, workflow_cls: type[Any], ctx: Any) -> Any:
+    """Run the workflow's code in a task of its own.
+
+    If the turn is cancelled, for example by a worker that stops, it has to end before the workflow
+    hears of it. A ``finally`` in the workflow would otherwise start its cleanup steps.
+    """
+
+    async def _body() -> Any:
+        return await workflow_cls().run(ctx, dict(run.payload))
+
+    body = asyncio.create_task(_body())
+    try:
+        await asyncio.wait({body})
+    except asyncio.CancelledError:
+        await ctx.interrupt(body)
+        raise
+    return body.result()
 
 
 def _refusal(failure: _BackendFailedError) -> str:

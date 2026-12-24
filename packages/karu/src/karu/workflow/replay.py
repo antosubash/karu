@@ -27,7 +27,6 @@ __all__ = [
     "failures_behind",
     "is_failure",
     "is_final_failure",
-    "is_own_cancellation",
     "is_turn_end",
     "named_branches",
     "stored_key",
@@ -199,9 +198,3 @@ def is_final_failure(exc: BaseException) -> bool:
     return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
         isinstance(exc, StepFailedError) and exc.fatal
     )
-
-
-def is_own_cancellation(exc: BaseException) -> bool:
-    """Whether ``exc`` cancels the current task, not just something that the task awaited."""
-    task = asyncio.current_task()
-    return isinstance(exc, asyncio.CancelledError) and (task is None or task.cancelling() > 0)

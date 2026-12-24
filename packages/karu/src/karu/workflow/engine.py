@@ -12,6 +12,7 @@ from typing import Any, NoReturn
 
 from karu import dates as karu_date
 from karu._internal.json import encode_json_str
+from karu._internal.signals import being_cancelled
 from karu.workflow.durations import STEP_TIMEOUT, duration_seconds, parse_backoff, positive_duration
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
@@ -21,7 +22,6 @@ from karu.workflow.replay import (
     failures_behind,
     is_failure,
     is_final_failure,
-    is_own_cancellation,
     is_turn_end,
     named_branches,
     stored_key,
@@ -75,7 +75,7 @@ class WorkflowContext(Journal):
         *,
         tries: int = 1,
         backoff: float | timedelta | Sequence[float | timedelta] | None = None,
-        timeout: float | timedelta = STEP_TIMEOUT,
+        timeout: float | timedelta | None = None,
     ) -> T:
         """Execute ``fn`` (with optional retries/timeout) and replay its saved result afterwards.
 
@@ -92,7 +92,7 @@ class WorkflowContext(Journal):
             fn,
             tries=tries,
             backoff=parse_backoff(backoff),
-            timeout=timeout,
+            timeout=STEP_TIMEOUT if timeout is None else timeout,
         )
         return result
 
@@ -128,8 +128,9 @@ class WorkflowContext(Journal):
                 raise self._saved_error(failed)
         if saved is not None:
             return saved.decode_payload()
-        # Not checked in replays: one computed up to a fixed time shrinks, as for a sleep.
-        limit = duration_seconds(timeout, label="step timeout")
+        # One computed up to a fixed time may be negative by now: that try times out at once.
+        seconds = timeout.total_seconds() if isinstance(timeout, timedelta) else timeout
+        limit = 0.0 if seconds < 0 else duration_seconds(seconds, label="step timeout")
 
         async with self._manager._tracer().start_span(
             "workflow.step",
@@ -227,7 +228,7 @@ class WorkflowContext(Journal):
                 if inspect.isawaitable(value):
                     value = await asyncio.wait_for(value, timeout)
             except asyncio.CancelledError as exc:
-                if is_own_cancellation(exc):
+                if being_cancelled():
                     raise
                 raise RuntimeError("something that the step awaited was cancelled") from exc
             try:
@@ -238,6 +239,8 @@ class WorkflowContext(Journal):
             # The step's timeout goes on while a wait in it lets the steps next to it finish.
             if scope.ended and (is_turn_end(exc) or isinstance(exc, TimeoutError)):
                 raise (self._ended or _ScopeClosedError()) from None
+            if being_cancelled():  # the step's code turned that into another error
+                raise asyncio.CancelledError from exc
             if isinstance(exc, BaseExceptionGroup):
                 group = without_turn_end(exc)
                 if is_failure(group) and not isinstance(group, Exception):

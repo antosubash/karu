@@ -53,23 +53,10 @@ async def test_readiness_probe_returns_503_on_db_failure_without_leaking_details
 
 
 async def test_readiness_probe_returns_503_on_redis_failure_without_leaking_details() -> None:
-    class _FailingRedisClient:
-        async def ping(self) -> bool:
-            raise ConnectionError("redis://:super-secret@redis.internal:6379 refused")
-
-    class _FakeRedisConnections:
-        def names(self) -> tuple[str, ...]:
-            return ("default",)
-
-        def from_(self, name: str = "default") -> _FailingRedisClient:
-            return _FailingRedisClient()
-
-        async def close(self) -> None:
-            return None
-
-    opts = Options(routes=Routes(ready="/ready"))
+    # Nothing listens on port 1, so the real client fails to connect.
+    url = "redis://:super-secret@127.0.0.1:1/0"
+    opts = Options(routes=Routes(ready="/ready"), redis_urls={"default": url})
     async with TestClient(opts) as client:
-        client.app._redis = _FakeRedisConnections()
         res = await client.get("/ready")
         res.assert_status(503)
         body = res.json()

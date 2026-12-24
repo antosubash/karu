@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import shutil
 import subprocess
 import warnings
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Annotated, Any, ClassVar
 
 import pytest
@@ -268,51 +268,49 @@ async def test_public_current_app_and_require_app() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_s3_disk_filename_warning_and_stat_content_type(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[tuple[str, Any]] = []
+async def test_s3_disk_filename_warning_and_stat_content_type() -> None:
+    requests: list[str] = []
 
-    class _FakeStore:
-        def __init__(self, **kwargs: Any) -> None:
-            del kwargs
+    async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Answer one HEAD request like an S3 server."""
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        requests.append(head.splitlines()[0])
+        media_type = "application/vnd.karu+json" if "meta" in requests[-1] else ""
+        extra = f"Content-Type: {media_type}\r\n" if media_type else ""
+        writer.write(
+            "HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n"
+            'Last-Modified: Sun, 20 Dec 2026 12:00:00 GMT\r\nETag: "abc"\r\n'
+            f"{extra}\r\n".encode()
+        )
+        await writer.drain()
+        writer.close()
 
-    class _FakeObstore:
-        store = SimpleNamespace(S3Store=_FakeStore)
-
-        @staticmethod
-        async def get_async(_store: Any, path: str, *, options: Any = None) -> Any:
-            calls.append((path, options))
-            attrs = {"Content-Type": "application/vnd.karu+json"} if "meta" in path else {}
-            return SimpleNamespace(
-                meta={
-                    "size": 12,
-                    "last_modified": datetime(2026, 12, 20, 12, 0, tzinfo=UTC),
-                    "e_tag": '"abc"',
-                },
-                attributes=attrs,
+    server = await asyncio.start_server(_serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        disk = S3Disk(
+            S3Config(
+                bucket="karu-test",
+                access_key_id="test",
+                secret_access_key=SecretStr("test"),
+                endpoint=f"http://127.0.0.1:{port}",
+                allow_http=True,
             )
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            req = disk.temporary_url("docs/a.pdf", timedelta(minutes=2), filename="custom.pdf")
+        assert "docs/a.pdf?" in req.url
+        assert any("filename=" in str(w.message) for w in caught)
+        assert requests == []
 
-        @staticmethod
-        def sign(_store: Any, _method: str, path: str, _expires: timedelta) -> str:
-            return f"https://example.test/{path}?sig=1"
+        meta = await disk.stat("docs/meta.bin")
+        assert requests == ["HEAD /karu-test/docs/meta.bin HTTP/1.1"]
+        assert meta.content_type == "application/vnd.karu+json"
+        assert meta.etag == '"abc"'
 
-    monkeypatch.setattr("karu.storage.s3._import_obstore", lambda: _FakeObstore)
-    disk = S3Disk(S3Config(bucket="karu-test", endpoint="http://127.0.0.1:9000", allow_http=True))
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        req = disk.temporary_url("docs/a.pdf", timedelta(minutes=2), filename="custom.pdf")
-    assert req.url.endswith("docs/a.pdf?sig=1")
-    assert any("filename=" in str(w.message) for w in caught)
-
-    meta = await disk.stat("docs/meta.bin")
-    assert calls[-1] == ("docs/meta.bin", {"head": True})
-    assert meta.content_type == "application/vnd.karu+json"
-    assert meta.etag == '"abc"'
-
-    fallback = await disk.stat("docs/plain.txt")
-    assert fallback.content_type == "text/plain"
+        fallback = await disk.stat("docs/plain.txt")
+        assert fallback.content_type == "text/plain"
 
 
 # ---------------------------------------------------------------------------

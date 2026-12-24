@@ -727,19 +727,8 @@ async def test_oauth2_pending_login_pkce_https_and_providers() -> None:
         )
 
 
-async def test_app_shutdown_and_cache_cli_commands() -> None:
+async def test_app_shutdown_and_cache_cli_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     closed: list[str] = []
-
-    class FakeCloseable:
-        def __init__(self, label: str) -> None:
-            self._label = label
-
-        async def close(self) -> None:
-            closed.append(self._label)
-
-    class FakeHasher:
-        def close(self) -> None:
-            closed.append("hasher")
 
     app = App(Options(env=read_testing_env({"REDIS_URL": "redis://127.0.0.1:6379/0"})))
     await app.cache.put("greeting", "hello", ttl=60)
@@ -753,9 +742,15 @@ async def test_app_shutdown_and_cache_cli_commands() -> None:
         assert res_clear.exit_code == 0
         assert await app.cache.get("greeting") is None
 
-    app._cache = FakeCloseable("cache")
-    app._redis = FakeCloseable("redis")
-    app._hasher = FakeHasher()
+    async def _close_cache(*_: Any, **__: Any) -> None:
+        closed.append("cache")
+
+    async def _close_redis() -> None:
+        closed.append("redis")
+
+    monkeypatch.setattr(app.cache, "close", _close_cache)
+    monkeypatch.setattr(app.redis, "close", _close_redis)
+    monkeypatch.setattr(app.hasher, "close", lambda: closed.append("hasher"))
     await app.close()
     assert closed == ["cache", "redis", "hasher"]
     assert auth_user() is None

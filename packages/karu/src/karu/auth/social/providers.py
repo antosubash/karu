@@ -7,7 +7,12 @@ from typing import Any
 
 import httpx
 
-from karu.auth.social.oauth import OAuthError, OAuthProvider, SocialUser
+from karu.auth.social.oauth import (
+    OAuthError,
+    OAuthProvider,
+    SocialUser,
+    decode_provider_json,
+)
 
 __all__ = ["GitHubProvider", "GoogleProvider", "MicrosoftProvider", "SocialManager"]
 
@@ -40,7 +45,7 @@ class GitHubProvider(OAuthProvider):
                 headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
             )
             if resp.status_code == 200:
-                items = resp.json()
+                items = decode_provider_json(resp, "email")
                 if isinstance(items, list):
                     primary_verified = next(
                         (
@@ -61,7 +66,7 @@ class GitHubProvider(OAuthProvider):
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
         return SocialUser(
-            id=str(raw.get("id", "")),
+            id=str(raw.get("id") or ""),
             email=raw.get("email") if isinstance(raw.get("email"), str) else None,
             email_verified=(
                 raw.get("email_verified") if isinstance(raw.get("email_verified"), bool) else None

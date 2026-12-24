@@ -277,9 +277,9 @@ Unique jobs keep the first dispatch. Nothing keeps the latest one, which is what
 
 **Done when:** the store contract covers recovery and pruning on memory, SQLite, and PostgreSQL, running `workflow:recover` twice does not run a step twice, a parent survives pruning after its child finishes, and a test follows a resume link from a sent email to a completed run.
 
-### Step 5: Close the test gaps
+### Step 5: Close the test gaps *(Done)*
 
-These are the open items in [`audit/test-suite-audit.md`](audit/test-suite-audit.md).
+These were the open items in [`audit/test-suite-audit.md`](audit/test-suite-audit.md).
 
 - Cover the error paths of social login: failed token exchange, bad state, and provider errors.
 - Rewrite the tests that change private attributes to use public APIs or fakes where one exists.

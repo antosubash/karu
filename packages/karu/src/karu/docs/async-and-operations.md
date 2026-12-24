@@ -218,7 +218,9 @@ class ExpenseWorkflow(Workflow):
     name = "expenses.approve"
 
     async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
-        approve = await ctx.resume_url("decision", "approved", label="Approve", ttl=timedelta(days=3))
+        approve = await ctx.resume_url(
+            "decision", "approved", label="Approve", ttl=timedelta(days=3)
+        )
         reject = await ctx.resume_url("decision", "rejected", label="Reject", ttl=timedelta(days=3))
         await ctx.step("email", lambda: send_approval_email(payload, approve, reject))
         return await ctx.wait_for_signal("decision", timeout=timedelta(days=3))

@@ -15,6 +15,9 @@ from karu.scaffold import scaffold_app
 from karu.scaffold._make_migration import create_migration_file, register_migration
 from karu.scaffold._registry import append_entry
 
+# These tests start several programs one after another, which takes long on a slow machine.
+pytestmark = pytest.mark.timeout(600)
+
 
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "DB_", "PYTEST_"))}

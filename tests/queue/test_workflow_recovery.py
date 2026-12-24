@@ -7,6 +7,7 @@ import contextlib
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -458,7 +459,7 @@ async def test_retried_attempts_replay_the_steps_they_already_finished() -> None
                 return "ok"
 
             async def group() -> list[Any]:
-                return await ctx.parallel(lambda: save("branch"), sometimes)
+                return await ctx.parallel(partial(save, "branch"), sometimes)
 
             try:
                 results = await group()

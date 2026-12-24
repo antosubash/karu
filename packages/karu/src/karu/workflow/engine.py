@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import math
 import uuid
@@ -61,6 +62,13 @@ def _backoff_for(schedule: tuple[float, ...], retry_index: int) -> float:
     if not schedule:
         return 0.0
     return schedule[min(retry_index, len(schedule) - 1)]
+
+
+def _code_of(fn: Callable[[], Any]) -> Hashable:
+    """What ``fn`` runs: equal for a lambda, partial or callable object that is built again."""
+    while isinstance(fn, functools.partial):
+        fn = fn.func
+    return getattr(fn, "__code__", type(fn))
 
 
 def _parse_iso(raw: str) -> datetime:
@@ -347,9 +355,7 @@ class WorkflowContext:
             return event.decode_payload()
 
         # The same branches tried again have the same code; another group does not.
-        group = (
-            (key.removeprefix(group_key), getattr(fn, "__code__", id(fn))) for key, fn in resolved
-        )
+        group = ((key.removeprefix(group_key), _code_of(fn)) for key, fn in resolved)
         with self._freeing_names_on_failure("parallel", *group):
             for branch_key, _ in resolved:
                 self._use_once("step", branch_key)

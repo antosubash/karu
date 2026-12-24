@@ -21,11 +21,13 @@ from karu.config._models_phase6 import (
 from karu.config._models_queue import QueueConfig, queue_from_env
 from karu.config._models_redis import RedisConfig, redis_from_env
 from karu.config._models_v020 import (
+    AIConfig,
     FeaturesConfig,
     MetricsEnvConfig,
     OpenAPIEnvConfig,
     SearchConfig,
     WorkflowConfig,
+    ai_from_env,
     features_from_env,
     metrics_from_env,
     openapi_from_env,
@@ -37,6 +39,7 @@ from karu.config._paths import anchor_sqlite_url
 from karu.config.env import Env
 
 __all__ = [
+    "AIConfig",
     "AppConfig",
     "BroadcastConfig",
     "CORSConfig",
@@ -202,6 +205,7 @@ class Config:
     features: FeaturesConfig = field(default_factory=FeaturesConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
+    ai: AIConfig = field(default_factory=AIConfig)
     metrics: MetricsEnvConfig = field(default_factory=MetricsEnvConfig)
     openapi: OpenAPIEnvConfig = field(default_factory=OpenAPIEnvConfig)
 
@@ -319,6 +323,7 @@ def from_env(env: Env) -> Config:
         features=features_from_env(env, base.features),
         search=search_from_env(env, base.search),
         workflow=workflow_from_env(env, base.workflow),
+        ai=ai_from_env(env, base.ai),
         metrics=metrics_from_env(env, base.metrics),
         openapi=openapi_from_env(env, base.openapi),
     )

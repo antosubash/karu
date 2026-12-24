@@ -80,14 +80,18 @@ def keep_cookies_private(resp: Response) -> Response:
     if not resp.cookies and "set-cookie" not in resp.headers:
         return resp
     directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
-    if directives.keys() & {"private", "no-store"} or not (
-        directives.keys() & {"public", "max-age", "s-maxage"}
-    ):
+    is_shareable = "expires" in resp.headers or directives.keys() & {
+        "public",
+        "max-age",
+        "s-maxage",
+    }
+    # private="Field" only covers that field, so it is no protection for the cookie
+    if directives.get("private") == "" or "no-store" in directives or not is_shareable:
         return resp
     kept = [
         f"{name}={arg}" if arg else name
         for name, arg in directives.items()
-        if name not in ("public", "s-maxage")
+        if name not in ("public", "private", "s-maxage")
     ]
     return resp.with_header("Cache-Control", ", ".join(["private", *kept]))
 

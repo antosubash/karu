@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from karu._internal.errors import (
     ClientDisconnectedError,
@@ -39,7 +39,6 @@ class BoundedReceive:
     """
 
     __slots__ = (
-        "_abandoned",
         "_body_timeout",
         "_buffer",
         "_buffered",
@@ -50,9 +49,8 @@ class BoundedReceive:
         "_max_bytes",
         "_raw_receive",
         "_reader_moved",
-        "_reading",
         "_receive_lock",
-        "_stream_started",
+        "_state",
         "_truncated",
         "disconnected",
     )
@@ -73,14 +71,13 @@ class BoundedReceive:
         self._bytes_read: int = 0
         self._buffer: list[bytes] = []
         self._buffered: int = 0
-        self._reading: bool = False
         self._reader_moved = asyncio.Event()
         self._receive_lock = asyncio.Lock()
         self._cached_body: bytes | None = None
         self._eof: bool = False
         self._truncated: bool = False
-        self._abandoned: bool = False
-        self._stream_started: bool = False
+        # "dropped": nobody read the body in time, so its buffered start is gone.
+        self._state: Literal["unread", "reading", "done", "dropped"] = "unread"
 
     @property
     def max_bytes(self) -> int:
@@ -154,7 +151,7 @@ class BoundedReceive:
             return b""
         if self._cached_body is not None:
             return self._cached_body[:limit]
-        if self._stream_started:
+        if self._state != "unread":
             return b""
         await self._receive_until(limit)
         self._raise_if_truncated()
@@ -172,12 +169,12 @@ class BoundedReceive:
             if self._cached_body:
                 yield self._cached_body
             return
-        if self._stream_started:
+        if self._state in ("reading", "done"):
             raise RuntimeError("Request body stream has already been consumed.")
         self.check_content_length()
-        if self._abandoned:
+        if self._state == "dropped":
             raise RequestTimeoutError("Request body was not read in time.")
-        self._stream_started = self._reading = True
+        self._state = "reading"
         try:
             while True:
                 await self._receive_until(1)
@@ -187,13 +184,12 @@ class BoundedReceive:
                     return
                 yield self._take_buffer()
         finally:
-            self._reading = False
+            self._state = "done"
             self._reader_moved.set()
 
     def _drop_unreadable(self) -> None:
         """Empty the buffer once no reader can get at it any more."""
-        finished = self._abandoned or (self._stream_started and not self._reading)
-        if finished or self._bytes_read > self._max_bytes:
+        if self._state in ("done", "dropped") or self._bytes_read > self._max_bytes:
             self._take_buffer()
 
     async def _wait_for_reader(self) -> None:
@@ -203,7 +199,8 @@ class BoundedReceive:
             async with asyncio.timeout(patience):
                 await self._reader_moved.wait()
         except TimeoutError:
-            self._abandoned = not self._stream_started
+            if self._state == "unread":
+                self._state = "dropped"
         self._drop_unreadable()
 
     async def watch_disconnect(self) -> None:

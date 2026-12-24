@@ -32,7 +32,7 @@ from karu.web.input import (
     format_full_url,
     format_request_root,
     is_json_media_type,
-    media_type_of,
+    media_type,
     negotiate_media_type,
     parse_cookies,
     wants_json_accept,
@@ -216,7 +216,7 @@ class Request(RequestExtMixin):
     @property
     def content_type(self) -> str:
         """Lowercase media type of the request body, without parameters."""
-        return media_type_of(self._headers)
+        return media_type(self._headers)
 
     @property
     def is_json(self) -> bool:

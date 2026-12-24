@@ -64,6 +64,11 @@ def _parse_forwarded_header(raw: str) -> list[dict[str, str]]:
     return entries
 
 
+def _header_list(headers: MutableHeaders, name: str) -> list[str]:
+    raw = ",".join(headers.getlist(name))
+    return [token for part in raw.split(",") if (token := part.strip())]
+
+
 def _parse_x_forwarded(headers: MutableHeaders) -> list[dict[str, str]]:
     """Read the ``X-Forwarded-*`` lists as one entry per hop, like ``Forwarded``.
 
@@ -71,27 +76,18 @@ def _parse_x_forwarded(headers: MutableHeaders) -> list[dict[str, str]]:
     because a proxy that overwrites the header leaves only one.
     """
     lists = {
-        key: values
-        for key in ("for", "proto", "host", "port")
-        if (
-            values := [
-                token
-                for part in ",".join(headers.getlist(f"x-forwarded-{key}")).split(",")
-                if (token := part.strip())
-            ]
-        )
+        key: _header_list(headers, f"x-forwarded-{key}") for key in ("for", "proto", "host", "port")
     }
-    if not lists:
-        return []
-    hops = len(lists.get("for", ("",)))
-    return [
-        {
-            key: values[-distance] if distance <= len(values) else values[0]
-            for key, values in lists.items()
-            if distance <= len(values) or len(values) == 1
-        }
-        for distance in range(hops, 0, -1)
-    ]
+    entries: list[dict[str, str]] = []
+    for distance in range(len(lists["for"]) or 1, 0, -1):
+        entry: dict[str, str] = {}
+        for key, values in lists.items():
+            if distance <= len(values):
+                entry[key] = values[-distance]
+            elif len(values) == 1:
+                entry[key] = values[0]
+        entries.append(entry)
+    return entries
 
 
 def _host_has_port(host: str) -> bool:

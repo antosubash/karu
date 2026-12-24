@@ -212,6 +212,12 @@ async def report_error(
         await request.report(report_exc, phase="errors.report")
 
 
+async def _note_and_report(request: Request, exc: BaseException, errors_cfg: Errors | None) -> None:
+    if isinstance(exc, HttpError) and exc.reason:
+        request.set_reason(exc.reason)
+    await report_error(request, exc, errors_cfg)
+
+
 async def handle_error(
     request: Request,
     exc: BaseException,
@@ -223,9 +229,7 @@ async def handle_error(
 
     A render hook may raise an ``HttpError``, e.g. with ``abort(404)``, to answer with that error.
     """
-    if isinstance(exc, HttpError) and exc.reason:
-        request.set_reason(exc.reason)
-    await report_error(request, exc, errors_cfg)
+    await _note_and_report(request, exc, errors_cfg)
 
     if errors_cfg is not None and errors_cfg.render is not None:
         try:
@@ -237,9 +241,7 @@ async def handle_error(
         except HttpError as raised:
             if raised is not exc:
                 exc = raised
-                if exc.reason:
-                    request.set_reason(exc.reason)
-                await report_error(request, exc, errors_cfg)
+                await _note_and_report(request, exc, errors_cfg)
         except Exception as render_exc:  # a broken hook must not replace the error response
             await request.report(render_exc, phase="errors.render")
         else:

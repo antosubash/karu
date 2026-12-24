@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Sequence
+from datetime import timedelta
+from typing import Literal, overload
 
-__all__ = ["flag_value", "has_flag", "parse_options", "positional_args"]
+from karu import dates as karu_dates
+
+__all__ = ["duration_flag", "flag_value", "has_flag", "parse_options", "positional_args"]
 
 
 _NEGATIVE_NUMBER_RE = re.compile(r"-\.?\d")
@@ -27,6 +31,38 @@ def flag_value(args: Sequence[str], name: str, default: str | None = None) -> st
         if arg.startswith(prefix):
             return arg[len(prefix) :]
     return default
+
+
+type DurationUnit = Literal["hours", "days"]
+
+
+@overload
+def duration_flag(
+    args: Sequence[str], name: str, unit: DurationUnit, default: str
+) -> timedelta: ...
+
+
+@overload
+def duration_flag(
+    args: Sequence[str], name: str, unit: DurationUnit, default: None = None
+) -> timedelta | None: ...
+
+
+def duration_flag(
+    args: Sequence[str], name: str, unit: DurationUnit, default: str | None = None
+) -> timedelta | None:
+    """Return the number given for ``name`` as a duration; ``ValueError`` unless it is 0 or more."""
+    raw = flag_value(args, name, default)
+    if raw is None:
+        return None
+    try:
+        duration = timedelta(**{unit: float(raw)})
+        karu_dates.now() - duration  # overflows when it reaches back before the first date
+    except (ValueError, OverflowError):
+        duration = timedelta(-1)
+    if duration < timedelta(0):
+        raise ValueError(f"Invalid {name} value: {raw!r}.")
+    return duration
 
 
 def has_flag(args: Sequence[str], name: str) -> bool:

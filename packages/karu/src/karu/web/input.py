@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from starlette.datastructures import Headers, QueryParams
+from starlette.datastructures import QueryParams
 
 type InputTransform = Callable[[str, Any], Any]
 
@@ -19,7 +19,7 @@ __all__ = [
     "format_full_url",
     "format_request_root",
     "is_json_media_type",
-    "media_type_of",
+    "media_type",
     "negotiate_media_type",
     "parse_accept",
     "parse_cookies",
@@ -42,14 +42,9 @@ def expects_json_request(
     )
 
 
-def media_type_of(headers: Headers) -> str:
-    """Return the lowercase Content-Type without its parameters, or '' when absent."""
-    return headers.get("content-type", "").split(";", 1)[0].strip().lower()
-
-
-def is_json_media_type(media_type: str) -> bool:
+def is_json_media_type(value: str) -> bool:
     """Return True for ``application/json`` and structured ``+json`` media types."""
-    return media_type == "application/json" or media_type.endswith("+json")
+    return value == "application/json" or value.endswith("+json")
 
 
 def format_request_root(is_secure: bool, host: str) -> str:
@@ -238,3 +233,8 @@ def build_full_url_with_query(
             merged.append((k, str(v)))
     query = urlencode(merged)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+def media_type(headers: Mapping[str, str]) -> str:
+    """The media type in ``Content-Type``, in lower case and without its parameters."""
+    return headers.get("content-type", "").split(";", 1)[0].strip().lower()

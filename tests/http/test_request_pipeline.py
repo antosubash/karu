@@ -270,6 +270,7 @@ async def test_a_disconnect_is_noticed_behind_a_large_unread_body(
     assert len(receive.left) == 2  # not the whole upload is held in memory
     await asyncio.wait_for(watcher, 1)
     assert bounded.disconnected.is_set()
+    assert await bounded.peek() == b""
     with pytest.raises(RequestTimeoutError):
         await bounded.read_all()
 
@@ -582,6 +583,23 @@ async def test_a_second_cache_control_line_is_kept_private_too() -> None:
     app = make_app(lambda r: r.get("/", handler))
     value = (await fetch(app, "GET", "/")).header("cache-control")
     assert value == "private, no-cache, max-age=60"
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({"Expires": "Thu, 01 Jan 2099 00:00:00 GMT"}, "private"),
+        ({"Cache-Control": 'public, private="X-User", max-age=5'}, "private, max-age=5"),
+    ],
+)
+async def test_other_ways_to_share_a_cookie_are_private(
+    headers: dict[str, str], expected: str
+) -> None:
+    async def handler(_request: web.Request) -> web.Response:
+        return web.text("hi", headers=headers).with_cookie(new_cookie("seen", "1"))
+
+    app = make_app(lambda r: r.get("/", handler))
+    assert (await fetch(app, "GET", "/")).header("cache-control") == expected
 
 
 async def test_a_raw_set_cookie_header_is_kept_private_too() -> None:

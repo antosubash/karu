@@ -46,7 +46,10 @@ def is_safe_redirect(
 
 
 def encode_location(url: str) -> str:
-    """Percent-encode what a ``Location`` header can't hold, keeping existing escapes."""
+    """Trim ``url`` and percent-encode what a ``Location`` header can't hold.
+
+    Existing escapes are kept.
+    """
     return quote(url.strip(), safe=":/%#?=@[]!$&'()*+,;~")
 
 

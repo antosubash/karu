@@ -38,7 +38,7 @@ from karu.web.asgi import (
 )
 from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.errors import Errors
-from karu.web.input import media_type_of
+from karu.web.input import media_type
 from karu.web.proxy import Proxies, parse_proxies
 from karu.web.request import Request
 from karu.web.response import Response, no_content, text
@@ -174,7 +174,7 @@ class Kernel:
         settings = self._limits_and_env()
         headers, ip, is_secure, host = resolve_proxy_context(self._proxies, scope)
         request_id = resolve_request_id(headers)
-        is_upload = media_type_of(headers) == "multipart/form-data"
+        is_upload = media_type(headers) == "multipart/form-data"
         bounded = BoundedReceive(
             receive,
             max_bytes=settings.max_upload if is_upload else settings.max_body,

@@ -4,23 +4,27 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterable, Callable, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from karu._internal.json import encode_json, encode_json_str
+from karu._internal.json import UNSET, encode_json, encode_json_str
 
 if TYPE_CHECKING:
     from karu.web.response import Response
 
-__all__ = ["SSEEvent", "event_stream", "format_sse_item", "json_stream", "stream"]
+__all__ = ["SSE_HEADERS", "SSEEvent", "event_stream", "format_sse_item", "json_stream", "stream"]
+
+
+#: Keep proxies and browsers from holding back a stream of events.
+SSE_HEADERS: Mapping[str, str] = MappingProxyType(
+    {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+)
 
 
 def _strip_crlf(value: str, field_name: str) -> str:
     if "\r" in value or "\n" in value or "\x00" in value:
         raise ValueError(f"SSE {field_name} must not contain CR, LF, or NUL characters.")
     return value
-
-
-_NO_DATA: Any = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,7 +35,7 @@ class SSEEvent:
     dispatch as a message.
     """
 
-    data: Any = _NO_DATA
+    data: Any = UNSET
     event: str | None = None
     id: str | None = None
     retry: int | None = None
@@ -59,7 +63,7 @@ def format_sse_item(item: Any) -> bytes:
             lines.append(f"event: {_strip_crlf(item.event, 'event')}")
         if item.retry is not None:
             lines.append(f"retry: {int(item.retry)}")
-        has_data = item.data is not _NO_DATA
+        has_data = item.data is not UNSET
         if lines and not has_data and item.event is None:
             return ("\n".join(lines) + "\n\n").encode("utf-8")
         payload = _encode_data(item.data) if has_data else ""
@@ -143,6 +147,6 @@ def event_stream(
         media_type="text/event-stream; charset=utf-8",
         headers=headers,
     )
-    resp.headers.setdefault("Cache-Control", "no-cache")
-    resp.headers.setdefault("X-Accel-Buffering", "no")
+    for name, value in SSE_HEADERS.items():
+        resp.headers.setdefault(name, value)
     return resp

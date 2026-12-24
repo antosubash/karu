@@ -46,6 +46,8 @@ class Scope:
     ended: bool = False
     #: Whether the workflow or attempt is over, so that nothing may start in this scope any more.
     closed: bool = False
+    #: The last event of the run when an operation was last started here.
+    last_used: int = 0
     used: set[tuple[str, str]] = field(default_factory=set)
     counts: Counter[str] = field(default_factory=Counter)
     #: How many attempts of each step this turn has gone through.

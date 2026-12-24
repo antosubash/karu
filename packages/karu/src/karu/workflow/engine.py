@@ -134,13 +134,9 @@ class WorkflowContext(Journal):
             scope.attempts[name] += 1
             if failed is not None and failed.decode_payload()["final"]:
                 scope.used.discard(("step", name))
-                raise self._step_error(failed)
+                raise self._saved_error(failed)
         if saved is not None:
             return saved.decode_payload()
-        if failed is not None:
-            began = failed.decode_payload()["began"]
-        else:
-            began = max((event.seq for event in self._history.values()), default=0)
 
         async with self._manager._tracer().start_span(
             "workflow.step",
@@ -169,8 +165,7 @@ class WorkflowContext(Journal):
                         await self.close(attempt_scope)
                         if cause is None:
                             return (await self._record("step", key, value)).decode_payload()
-                        undoes = self.with_failures_beside(failures_behind(cause))
-                        await self._forget_rolled_back(attempt_scope)
+                        undoes = self.with_failures_beside(failures_behind(cause), attempt_scope)
                         tried = attempt - before
                         is_final = tried >= tries or _is_final(cause)
                         delay = backoff[min(tried, len(backoff)) - 1] if backoff else 0.0
@@ -186,12 +181,11 @@ class WorkflowContext(Journal):
                                 "undoes": undoes,
                                 "scope": scope.path,  # where the step was called
                                 "path": attempt_scope.path,
-                                "began": began,  # the last event before the first try
                             },
                         )
                     if is_final:
                         span.record_exception(cause)
-                        stop = self._step_error(failed)
+                        stop = self._saved_error(failed)
                         scope.used.discard(("step", name))
                         break
             except _TurnEndedError as exc:

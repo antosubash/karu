@@ -9,7 +9,9 @@ from datetime import datetime
 from typing import Any, NoReturn
 
 from karu import dates as karu_date
+from karu._internal.errors import KaruError
 from karu._internal.json import encode_json_str
+from karu._internal.scope import current_tx
 from karu.workflow.replay import Scope, active_scope, stored_key
 from karu.workflow.types import (
     StepFailedError,
@@ -37,6 +39,8 @@ _STORE_RETRY_DELAYS = (0.1, 0.5)
 
 #: Operations that suspend the run, which would stop the other branches of a ``parallel`` too.
 _WAITS = ("sleep", "signal", "child")
+#: The methods whose events have another name.
+_METHODS = {"signal": "wait_for_signal", "signal_drain": "inbox().drain"}
 
 
 class Journal:
@@ -66,8 +70,9 @@ class Journal:
         self._active: set[Scope] = set()  # step attempts at work
         self._done = asyncio.Event()  # set, and replaced, whenever one of them is done
         self._write_lock = asyncio.Lock()
-        #: The last failure raised in each task that has not started anything after it.
-        self._raised: dict[asyncio.Task[Any] | None, tuple[str, str]] = {}
+        # A turn may run inside a test's transaction, but nothing in it in one of its own.
+        self._outer_tx: Any = current_tx()
+        self._outer_depth: int = getattr(self._outer_tx, "depth", 0)
         for ev in events:
             self._undo_behind(ev)
 
@@ -88,7 +93,13 @@ class Journal:
         if self._ended is not None:
             await self._stop(self._ended)
         scope = self._check_open()
-        self._raised.pop(asyncio.current_task(), None)
+        if self._opened_transaction():
+            raise WorkflowError(
+                f"Workflow {self._run.name!r} uses ctx.{_METHODS.get(kind, kind)}() inside a "
+                "database transaction, which could roll back the workflow's history. Open the "
+                "transaction inside a step, with no other ctx call in it."
+            )
+        scope.last_used = max((event.seq for event in self._history.values()), default=0)
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         if explicit is None:
@@ -110,6 +121,18 @@ class Journal:
             # No name or path contains " >#": see replay.py.
             key = stored_key(f"{scope.key(name)} >#{attempt}")
         return name, key, self._history.get((kind, key))
+
+    def _opened_transaction(self) -> bool:
+        tx: Any = current_tx()
+        if tx is None or tx is not self._outer_tx:
+            return tx is not None
+        if tx.depth <= self._outer_depth:
+            return False
+        try:
+            tx.check_owner()
+        except KaruError:
+            return False  # another branch is saving something
+        return True
 
     def _check_open(self) -> Scope:
         """Return the active scope, unless the workflow or step that it belongs to is over."""
@@ -139,44 +162,24 @@ class Journal:
             due = self._now() if failure["final"] else karu_date.parse(failure["retry_at"])
             self._ended.wake_at = min(due, self._ended.wake_at or due)
 
-    def _step_error(self, event: WorkflowEvent) -> WorkflowError:
-        """The exception to raise for a step's final failure, noting who gets to hear of it."""
-        self._raised[asyncio.current_task()] = (event.kind, event.key)
-        return self._saved_error(event)
-
     def with_failures_beside(
-        self, undoes: tuple[tuple[str, str], ...]
+        self, undoes: tuple[tuple[str, str], ...], scope: Scope | None = None
     ) -> tuple[tuple[str, str], ...]:
-        """Add the steps that failed side by side with those in ``undoes``.
+        """Add to ``undoes`` the other steps of ``scope`` that failed at about the same time.
 
         ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
-        A flow that went on after its failure has handled it, though.
+        If it started anything after a failure, it may have handled that one, which then stays.
         """
-        unheard = set(self._raised.values())
-        finals = [
-            (event, failure)
-            for event in self._history.values()
-            if event.kind == "step_failed" and (failure := event.decode_payload())["final"]
-        ]
+        scope = scope or self._root
         beside = [
-            (other.kind, other.key)
-            for event, failure in finals
-            if (event.kind, event.key) in undoes
-            for other, others_failure in finals
-            if (other.kind, other.key) in unheard
-            and others_failure["scope"] == failure["scope"]
-            and other.seq > failure["began"]
-            and event.seq > others_failure["began"]
+            (event.kind, event.key)
+            for event in self._history.values()
+            if event.kind == "step_failed"
+            and event.seq > scope.last_used
+            and (failure := event.decode_payload())["final"]
+            and failure["scope"] == scope.path
         ]
-        return tuple(dict.fromkeys((*undoes, *beside)))
-
-    async def _forget_rolled_back(self, scope: Scope) -> None:
-        """Drop what a failed attempt saved in a database transaction that it rolled back."""
-        saved = await self._store_call(lambda: self._manager.store.list_events(self._run.id))
-        ids = {(event.kind, event.key) for event in saved}
-        for kind, key in list(self._history):
-            if key.startswith(scope.path) and (kind, key) not in ids:
-                del self._history[(kind, key)]
+        return tuple(dict.fromkeys((*undoes, *beside))) if undoes else ()
 
     def _current_failure(self, kind: str, name: str) -> tuple[str, WorkflowEvent | None]:
         """Return the key for a failure of this operation, and its event if it is saved.

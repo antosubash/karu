@@ -8,7 +8,13 @@ from typing import Any
 from karu.testing._fakes import InstalledFake
 from karu.workflow.manager import WorkflowManager
 from karu.workflow.store import MemoryWorkflowStore
-from karu.workflow.types import Workflow, WorkflowRun, clean_signal_name, workflow_name_of
+from karu.workflow.types import (
+    Workflow,
+    WorkflowRun,
+    WorkflowStatus,
+    clean_signal_name,
+    workflow_name_of,
+)
 
 __all__ = ["WorkflowFake", "fake_workflows"]
 
@@ -52,15 +58,22 @@ class _RecordingWorkflowManager(WorkflowManager):
         self._fake.cancelled.append(run_id)
         if await self._store.get_run(run_id) is not None:
             return await super().cancel(run_id)
+        return self._unknown_run(run_id, "cancelled")
+
+    async def _run_to_resume(self, run_id: str) -> WorkflowRun:
+        return await self._store.get_run(run_id) or self._unknown_run(run_id, "waiting")
+
+    def _unknown_run(self, run_id: str, status: WorkflowStatus) -> WorkflowRun:
+        """Stand in for a run that the fake did not start."""
         ts = self._now()
         return WorkflowRun(
             id=run_id,
             name="",
-            status="cancelled",
+            status=status,
             payload={},
             created_at=ts,
             updated_at=ts,
-            completed_at=ts,
+            completed_at=ts if status == "cancelled" else None,
         )
 
 

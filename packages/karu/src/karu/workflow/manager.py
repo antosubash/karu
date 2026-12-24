@@ -322,7 +322,10 @@ class WorkflowManager:
         """Verify ``token``, deliver the bound signal with ``payload``, and return the run."""
         claims = self.verify_claim_token(token)
         await self.signal(claims.run_id, claims.signal_name, payload)
-        return await self.status(claims.run_id)
+        return await self._run_to_resume(claims.run_id)
+
+    async def _run_to_resume(self, run_id: str) -> WorkflowRun:
+        return await self.status(run_id)  # a fake knows only the runs that it started
 
     def _link_sign_keys(self) -> tuple[bytes, ...]:
         return resolve_claim_sign_keys(self._app, self._encrypter, domain=RESUME_LINK_DOMAIN)
@@ -348,7 +351,7 @@ class WorkflowManager:
         when its run has ended or doesn't exist.
         """
         link = verify_resume_link_raw(token, self._link_sign_keys(), now=self._now())
-        if (await self.status(link.run_id)).status in TERMINAL_STATUSES:
+        if (await self._run_to_resume(link.run_id)).status in TERMINAL_STATUSES:
             raise WorkflowNotFoundError(f"Workflow run {link.run_id!r} has ended.")
         return link
 
@@ -356,7 +359,7 @@ class WorkflowManager:
         """Deliver a resume link's value to its run; raises like ``check_resume_link``."""
         link = await self.check_resume_link(token)
         await self.signal(link.run_id, link.signal_name, link.value)
-        return await self.status(link.run_id)
+        return await self._run_to_resume(link.run_id)
 
     async def recover(self, *, grace: timedelta = RECOVER_GRACE) -> int:
         """Queue again every run that is overdue by ``grace``; returns how many there were."""

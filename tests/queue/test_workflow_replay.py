@@ -30,6 +30,7 @@ from karu.workflow import (
     WorkflowTimeoutError,
     workflows_migration,
 )
+from karu.workflow.tokens import sign_claim_token
 
 type Body = Callable[[WorkflowContext, dict[str, Any]], Awaitable[Any]]
 
@@ -1263,30 +1264,58 @@ async def test_a_listener_can_retry_a_run_whose_child_was_cancelled(flow: Harnes
     assert (await flow.status(run_id)).result == "child"
 
 
-@pytest.mark.parametrize("length", [5, 60])
-async def test_a_step_rolled_back_with_its_outer_step_runs_again(
-    tmp_path: Path, length: int
-) -> None:
+@pytest.mark.parametrize("operation", ["step", "sleep", "child"])
+async def test_an_operation_inside_a_transaction_is_refused(flow: Harness, operation: str) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def work() -> None:
+            async with db.current().transaction():
+                if operation == "step":
+                    await ctx.step("insert", flow.call("insert"))
+                elif operation == "sleep":
+                    await ctx.sleep(10)
+                else:
+                    await ctx.child("replay.child")
+
+        await (ctx.step("outer", work) if operation == "step" else work())
+
+    flow.define("replay.child", _child_failing(flow, times=0))
+    run_id = await flow.start(body)
+    await flow.work()
+    assert "database transaction" in ((await flow.status(run_id)).error or "")
+    assert flow.calls == []
+
+
+async def test_a_step_may_open_a_transaction_in_a_test_transaction(tmp_path: Path) -> None:
     async with _harness(_sqlite(tmp_path), "database") as flow:
 
         async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
-            async def outer() -> str:
+            async def insert() -> str:
                 async with db.current().transaction():
-                    await ctx.step("m" * length, lambda: ctx.step("insert", flow.call("insert")))
-                    if len(flow.calls) == 1:
-                        raise OSError("down")
-                return "done"
+                    return "inserted"
 
-            return await ctx.step("o" * length, outer, tries=2)
+            first = await ctx.step("insert", insert)
+            return [first, *await ctx.parallel(insert, insert)]
 
-        run_id = await flow.start(body)
-        await flow.work()
-        assert (await flow.status(run_id)).result == "done"
-        assert flow.calls == ["insert", "insert"]
+        async with flow.client.refresh_database():
+            run_id = await flow.start(body)
+            await flow.manager.run_once(run_id)
+            assert (await flow.status(run_id)).result == ["inserted"] * 3
 
 
+async def test_the_error_of_a_task_group_names_what_failed(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(ctx.step("save", flow.call("save", OSError("disk full"))))
+
+    run_id = await flow.start(body)
+    await flow.work()
+    error = (await flow.status(run_id)).error or ""
+    assert "'save'" in error and "disk full" in error
+
+
+@pytest.mark.parametrize("how", ["step", "parallel", "gather"])
 async def test_retry_keeps_a_failure_that_a_flow_beside_the_failed_step_handled(
-    flow: Harness,
+    flow: Harness, how: str
 ) -> None:
     ship_once = flow.call("ship", OSError("down"))
 
@@ -1296,8 +1325,13 @@ async def test_retry_keeps_a_failure_that_a_flow_beside_the_failed_step_handled(
 
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         async def pay() -> str:
+            charge = flow.call("charge", OSError("declined"))
             try:
-                return await ctx.step("charge", flow.call("charge", OSError("declined")))
+                if how == "parallel":
+                    await ctx.parallel(charge)
+                elif how == "gather":
+                    await asyncio.gather(ctx.step("charge", charge))
+                return await ctx.step("charge", charge)
             except StepFailedError:
                 return await ctx.step("invoice", flow.call("invoice"))
 
@@ -1606,3 +1640,12 @@ async def test_fake_workflows_accept_what_the_app_does_not_register(tmp_path: Pa
             fake.assert_started(Kid)
             assert (await karu.workflow.status(run_id)).status == "waiting"
         assert flow.client.app.workflows is not fake.manager
+
+
+async def test_fake_workflows_resume_a_run_they_did_not_start(tmp_path: Path) -> None:
+    async with _harness(_sqlite(tmp_path), "memory") as flow:
+        keys = flow.manager._claim_sign_keys()
+        token = sign_claim_token("run-x", "go", karu.dates.now() + timedelta(hours=1), keys)
+        with flow.client.fake_workflows() as fake:
+            await karu.workflow.resume_with_token(token, 1)
+            fake.assert_signaled("run-x", "go")

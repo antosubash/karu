@@ -477,3 +477,29 @@ async def test_raw_sql_refuses_decimals_that_are_not_finite(db: DB) -> None:
             await db.scalar("SELECT :p", {"p": Decimal("NaN")})
         with pytest.raises(DBError, match="non-finite"):
             await db.table("qs_users").where_raw("id > :p", {"p": Decimal("NaN")}).get()
+
+
+async def test_order_by_a_selected_expression_after_a_fragment_with_two_columns(db: DB) -> None:
+    down = raw("a * -1")
+    rows = await (await _numbers(db)).select(raw("a, b"), down).order_by(down).get()
+    assert [row["a"] for row in rows] == [5, 4, 3, 2, 1]
+
+
+async def test_unions_with_every_column_and_limited_arms(db: DB) -> None:
+    numbers = await _numbers(db)
+    first, second = (numbers.select("numbers.*", raw(f"{k} as k")) for k in (1, 2))
+    assert len(await first.union_all(second.order_by("id").limit(1)).get()) == 6
+    assert len(await first.union(first).union_all(second).get()) == 10
+
+
+async def test_aggregates_of_distinct_rows(db: DB) -> None:
+    await Schema(db).create("pairs", lambda t: (t.integer("a"), t.integer("b")))
+    pairs = db.table("pairs")
+    await pairs.insert_many([{"a": 1, "b": 5}, {"a": 2, "b": 5}, {"a": 2, "b": 5}])
+    assert await pairs.distinct().sum("b") == 10
+    assert await pairs.distinct().count() == 2
+    assert await pairs.distinct().count("b") == 1
+
+
+async def test_raw_filters_may_end_in_a_comment(db: DB) -> None:
+    assert await (await _numbers(db)).where_raw("a = 1 -- first").count() == 1

@@ -139,7 +139,8 @@ class HavingClause:
 
 def raw_condition(expr: RawExpr) -> ColumnElement[Any]:
     """Compile raw SQL in parentheses, so an OR inside it can't escape the other conditions."""
-    return Grouping(raw_text(expr))
+    end = "\n" if "--" in expr.sql else ""  # a comment would swallow the parenthesis
+    return Grouping(raw_text(RawExpr(expr.sql + end, expr.params)))
 
 
 def _apply_binary_op(left: Any, op: str, val: Any) -> ColumnElement[bool]:
@@ -359,13 +360,21 @@ def _union_stmt(first: Any, query: Any) -> Any:
     def combine(parts: list[Any], keep_all: bool) -> Any:
         return sa.union_all(*parts) if keep_all else sa.union(*parts)
 
-    parts, current = [first], query.unions[0][1]
-    for other, keep_all in query.unions:
+    arms = [(first, query.columns, False)]
+    for other, _ in query.unions:
+        nested = other.unions or other.orders or other._limit is not None or other._offset
+        arms.append((other.to_select(), other.columns, bool(nested)))
+    modes = [keep_all for _, keep_all in query.unions]
+    if len(set(modes)) > 1 or any(nested for *_, nested in arms):
+        # All of them, because SQLAlchemy counts "*" as one column.
+        stmts = [_derived(stmt, columns) for stmt, columns, _ in arms]
+    else:
+        stmts = [stmt for stmt, *_ in arms]
+    parts, current = stmts[:1], modes[0]
+    for stmt, keep_all in zip(stmts[1:], modes, strict=True):
         if keep_all is not current:
             parts, current = [_derived(combine(parts, current), query.columns)], keep_all
-        stmt = other.to_select()
-        nested = other.unions or other.orders or other._limit is not None or other._offset
-        parts.append(_derived(stmt, other.columns) if nested else stmt)
+        parts.append(stmt)
     return combine(parts, current)
 
 
@@ -412,8 +421,10 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
             return aliases[col].ref if col in aliases else ref(col)
         # DISTINCT needs what is selected, and PostgreSQL compares parameters by their place.
         same = [found.ref for found in aliases.values() if found.expr == col]
-        if not same and col in query.columns and not _has_star(query.columns):
-            same = [sa.literal_column(str(query.columns.index(col) + 1))]
+        if not same and query._distinct and col in query.columns:
+            before = query.columns[: query.columns.index(col)]
+            if not _has_star(before) and all(isinstance(c, str) for c in before):
+                same = [sa.literal_column(str(len(before) + 1))]
         return same[0] if same else ref(col)
 
     stmt = _order_and_limit(stmt, query, order_ref)

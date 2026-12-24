@@ -295,7 +295,11 @@ class Journal:
         elif isinstance(reason, _SuspendWorkflowError) and reason.wake_at is not None:
             self._wake_by(reason.wake_at)  # two waits side by side
         self._stopping.set()
-        await self._settle()
+        # In a step or branch, not forever: one next to it may wait for a lock that this one holds.
+        grace = self._manager._lease_seconds if self._scope().path else None
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(grace):
+                await self._settle()
         raise reason from cause
 
     def _wake_by(self, due: datetime) -> None:

@@ -39,8 +39,16 @@ async def run_turn(manager: WorkflowManager, run: WorkflowRun) -> WorkflowRun | 
     async with _holding(manager, run):
         ended = await _replay(manager, run)
     if ended is not None and ended.status == "cancelled":
-        await manager._renew_lease(run, seconds=0)  # it may be retried from now on
+        await _release(manager, run)
     return ended
+
+
+async def _release(manager: WorkflowManager, run: WorkflowRun) -> None:
+    """Let a cancelled run be retried from now on, not only once its lease has expired."""
+    try:
+        await manager._renew_lease(run, seconds=0)
+    except Exception:
+        _logger.exception("Could not release the lease of workflow run %s.", run.id)
 
 
 async def _replay(manager: WorkflowManager, run: WorkflowRun) -> WorkflowRun | None:
@@ -89,7 +97,7 @@ async def _execute(
         if not ctx.ended.is_permanent:
             raise ctx.ended.error
         status, result, undoes = "failed", _UNSET, ()
-        error = f"The workflow store refused to go on: {error_text(ctx.ended.error)}"
+        error = _refusal(ctx.ended)
         span.record_exception(ctx.ended.error)
     # An error next to a wait ends the run, unless the workflow handles it.
     if isinstance(ctx.ended, _SuspendWorkflowError) and not failed:
@@ -98,7 +106,19 @@ async def _execute(
     span.set_attribute("karu.workflow.status", status)
     if status != "completed":
         await _save_undoes(manager, run, ctx.with_failures_beside(undoes))
-    return await _finish(manager, run, status, result=result, error=error)
+    try:
+        return await _finish(manager, run, status, result=result, error=error, ctx=ctx)
+    except _BackendFailedError as exc:
+        if not exc.is_permanent or status != "completed":
+            raise exc.error from None
+        span.record_exception(exc.error)
+        return await _finish(manager, run, "failed", error=_refusal(exc))
+    except _TurnLostError:
+        return await manager.store.get_run(run.id)
+
+
+def _refusal(failure: _BackendFailedError) -> str:
+    return f"The workflow store refused to go on: {error_text(failure.error)}"
 
 
 async def _save_undoes(
@@ -177,24 +197,28 @@ async def _finish(
     *,
     result: Any = _UNSET,
     error: str | None = None,
+    ctx: Any = None,
 ) -> WorkflowRun | None:
-    now = manager._now()
-    updated = await manager.store.transition_status(
-        run.id,
-        status,
-        expected_statuses=("running",),
-        lease_token=run.lease_token,
-        result=result,
-        error=error,
-        wake_at=None,
-        waiting_signal=None,
-        completed_at=now,
-        now=now,
-    )
+    async def _save() -> WorkflowRun | None:
+        now = manager._now()
+        return await manager.store.transition_status(
+            run.id,
+            status,
+            expected_statuses=("running",),
+            lease_token=run.lease_token,
+            result=result,
+            error=error,
+            wake_at=None,
+            waiting_signal=None,
+            completed_at=now,
+            now=now,
+        )
+
+    updated = await (_save() if ctx is None else ctx._store_call(_save, may_refuse=True))
     if updated is None:
         return await manager.store.get_run(run.id)
     if status == "cancelled":
-        await manager._renew_lease(run, seconds=0)  # a listener may retry it
+        await _release(manager, run)  # a listener may retry it
     await manager._after_end(updated)
     return updated
 

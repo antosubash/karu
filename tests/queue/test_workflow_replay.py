@@ -1905,6 +1905,111 @@ async def test_a_child_wakes_its_parent_during_a_long_backoff_next_to_it(flow: H
     assert (await flow.status(run_id)).result == ["child", "x"]
 
 
+async def test_a_lock_shared_by_branches_does_not_block_a_cancelled_run(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow.manager, "_lease_seconds", 0.3)
+    lock = asyncio.Lock()
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def one(n: int) -> Any:
+            flow.calls.append(f"branch {n}")
+            async with lock:
+                await _until(lambda: "branch 1" in flow.calls)
+                await karu.workflow.cancel(ctx.run_id)
+                return await ctx.step("inner", flow.call("inner"))
+
+        return await ctx.parallel(lambda: one(0), lambda: one(1))
+
+    run_id = await flow.start(body)
+    async with asyncio.timeout(5):
+        await flow.work()
+    assert (await flow.status(run_id)).status == "cancelled"
+    assert "inner" not in flow.calls
+
+
+async def test_awaiting_a_task_that_a_finished_step_left_fails_the_run(flow: Harness) -> None:
+    over = asyncio.Event()
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        left: list[asyncio.Task[Any]] = []
+
+        async def background() -> Any:
+            await over.wait()
+            return await ctx.step("late", flow.call("late"))
+
+        async def work() -> None:
+            left.append(asyncio.create_task(background()))
+
+        await ctx.step("a", work)
+        over.set()
+        return await left[0]
+
+    run_id = await flow.start(body)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert run.status == "failed"
+    assert "goes on after" in (run.error or "")
+    assert flow.calls == []
+
+
+async def test_a_lease_that_cannot_be_released_does_not_lose_the_event(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    renew = flow.manager.store.renew_lease
+    released: list[str] = []
+
+    async def flaky(run_id: str, *args: Any, **kwargs: Any) -> Any:
+        if (await flow.status(run_id)).status == "cancelled":
+            released.append(run_id)
+            raise ConnectionError("db blip")
+        return await renew(run_id, *args, **kwargs)
+
+    ended: list[str] = []
+    flow.client.app.events.listen(RunCancelled, lambda event: ended.append(event.workflow_name))
+
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.wait_for_signal("never")
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.child("replay.child")
+
+    flow.define("replay.child", child)
+    run_id = await flow.start(body)
+    await flow.work()
+    (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+    monkeypatch.setattr(flow.manager.store, "renew_lease", flaky)
+    await karu.workflow.cancel(child_run.id)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "cancelled"
+    assert run_id in released
+    assert ended == ["replay.child", "replay.main"]
+
+
+async def test_a_result_that_the_store_refuses_fails_the_run(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change = flow.manager.store.transition_status
+
+    async def picky(run_id: str, status: str, *args: Any, **kwargs: Any) -> Any:
+        if status == "completed":
+            raise ValueError("too large")
+        return await change(run_id, status, *args, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "transition_status", picky)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        flow.calls.append("turn")
+        return "large"
+
+    run_id = await flow.start(body)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert run.status == "failed"
+    assert "too large" in (run.error or "")
+    assert flow.calls == ["turn"]
+
+
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:
     class OnDefault(Workflow):
         name = "replay.on_default"

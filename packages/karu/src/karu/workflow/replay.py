@@ -10,7 +10,13 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError, _TurnEndedError, clean_name
+from karu.workflow.types import (
+    MAX_KEY_LENGTH,
+    WorkflowError,
+    _ScopeClosedError,
+    _TurnEndedError,
+    clean_name,
+)
 
 __all__ = [
     "Scope",
@@ -174,11 +180,12 @@ def without_turn_end(group: BaseExceptionGroup[Any]) -> BaseExceptionGroup[Any]:
 def is_failure(exc: BaseException) -> bool:
     """Whether ``exc`` is a failure of the code that raised it, and no reason to stop the worker.
 
-    That includes the cancellation of something it awaited, but not its own.
+    That includes the cancellation of something it awaited, but not its own, and the result of a
+    task that went on after the step that started it.
     """
     if isinstance(exc, BaseExceptionGroup):
         return all(is_failure(inner) for inner in exc.exceptions)
-    return isinstance(exc, (Exception, asyncio.CancelledError))
+    return isinstance(exc, (Exception, asyncio.CancelledError, _ScopeClosedError))
 
 
 def is_own_cancellation(exc: BaseException) -> bool:

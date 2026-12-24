@@ -145,7 +145,7 @@ def clean_signal_name(name: str) -> str:
 
 def error_text(exc: BaseException) -> str:
     """Describe ``exc`` in text that every database can store."""
-    named = isinstance(exc, (StepFailedError, WorkflowCancelledError))
+    named = isinstance(exc, (StepFailedError, WorkflowCancelledError, _ScopeClosedError))
     text = str(exc) if named else f"{type(exc).__name__}: {exc}"
     if isinstance(exc, BaseExceptionGroup):
         inner = [error_text(e) for e in exc.exceptions if not isinstance(e, _TurnEndedError)]

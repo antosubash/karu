@@ -280,8 +280,9 @@ class WorkflowContext(Journal):
         try:
             return list(await asyncio.gather(*tasks))
         except BaseException as exc:
-            for task in tasks:
-                task.cancel()
+            if not is_turn_end(exc):  # otherwise each ends at its next operation
+                for task in tasks:
+                    task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             if isinstance(exc, WorkflowError) and (error := self._branches_error(resolved)):
                 raise error from exc.__cause__

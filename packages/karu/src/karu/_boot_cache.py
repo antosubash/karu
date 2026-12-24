@@ -37,6 +37,8 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
             errors.append(_cache_stores_type_error(raw_stores))
             return
         if raw_stores:
+            if "default" not in raw_stores:
+                errors.append(ValueError("Options.cache_stores must include a 'default' store."))
             return
     driver = str(cfg.cache.driver).strip().lower()
     if driver in ("memory", "database", "file", "failover", "discard"):
@@ -92,8 +94,7 @@ def _build_failover_store(app: Any, clock_proxy: Any, memory_cls: Any) -> Any:
         )
     if redis_store is not None:
         secondary = file_store if file_store is not None else memory_cls(clock=clock_proxy)
-        # Keep locks on Redis only so outages fail closed instead of splitting ownership.
-        return FailoverStore(redis_store, secondary, failover_locks=False)
+        return FailoverStore(redis_store, secondary)
     if file_store is not None:
         return FailoverStore(file_store, memory_cls(clock=clock_proxy))
     return memory_cls(clock=clock_proxy)

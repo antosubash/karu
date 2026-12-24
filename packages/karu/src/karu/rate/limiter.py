@@ -10,7 +10,7 @@ from typing import Any, Self
 
 from karu._internal.errors import KaruError, TooManyAttemptsError
 from karu._internal.protocols import Clock
-from karu.cache.store import advance_window, now_ts, window_value
+from karu.cache.store import advance_window, live_window, now_ts, window_value
 
 __all__ = [
     "Limit",
@@ -129,19 +129,6 @@ class RateLimiter:
     def _now(self) -> float:
         return now_ts(self._clock)
 
-    @staticmethod
-    def _parse_window(raw: Any, now: float) -> tuple[int, float] | None:
-        if not isinstance(raw, dict):
-            return None
-        reset_at = raw.get("reset_at")
-        count = raw.get("count")
-        if reset_at is None or count is None:
-            return None
-        reset_ts = float(reset_at)
-        if now >= reset_ts:
-            return None
-        return int(count), reset_ts
-
     async def _bump(self, key: str, decay: float, ceiling: int | None = None) -> tuple[int, float]:
         """Record one hit and return ``(count, reset_at)``.
 
@@ -163,7 +150,7 @@ class RateLimiter:
         for attempt in range(_CAS_RETRIES):
             now = self._now()
             raw = await self._store.get(key)
-            window = self._parse_window(raw, now)
+            window = live_window(raw, now)
             if window is not None and ceiling is not None and window[0] >= ceiling:
                 return window[0] + 1, window[1]
             count, reset_at = advance_window(raw, now, decay)
@@ -187,7 +174,7 @@ class RateLimiter:
         if max_attempts <= 0:
             return Quota(allowed=False, remaining=0, retry_after=decay, limit=0)
         now = self._now()
-        window = self._parse_window(await self._store.get(key), now)
+        window = live_window(await self._store.get(key), now)
         count = 0 if window is None else window[0]
         allowed = count < max_attempts
         remaining = max(0, max_attempts - count)
@@ -226,14 +213,14 @@ class RateLimiter:
 
     async def remaining(self, key: str, max_attempts: int) -> int:
         """Return remaining attempts in the current window."""
-        window = self._parse_window(await self._store.get(key), self._now())
+        window = live_window(await self._store.get(key), self._now())
         count = 0 if window is None else window[0]
         return max(0, max_attempts - count)
 
     async def available_in(self, key: str) -> float:
         """Return seconds until the current window resets (0.0 if none)."""
         now = self._now()
-        window = self._parse_window(await self._store.get(key), now)
+        window = live_window(await self._store.get(key), now)
         if window is None:
             return 0.0
         return max(0.0, window[1] - now)

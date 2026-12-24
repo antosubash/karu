@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import math
 from datetime import date, datetime
@@ -266,6 +267,20 @@ def decode_client_json(data: bytes | str) -> Any:
     if not _is_finite_json(value):
         raise ValueError("JSON numbers must be finite.")
     return value
+
+
+def json_value(obj: Any) -> Any:
+    """Return ``obj`` as it will look once it has been stored as JSON and read back."""
+    if obj is None or type(obj) in (bool, int, str):
+        return obj
+    return decode_json(encode_json(obj))
+
+
+def copy_value(val: Any) -> Any:
+    """Deep-copy ``val`` so a caller can change it, skipping immutable scalars."""
+    if val is None or type(val) in (bool, int, float, str):
+        return val
+    return copy.deepcopy(val)
 
 
 def html_safe_json_dumps(obj: Any) -> str:

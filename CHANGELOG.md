@@ -72,6 +72,15 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Breaking: `StartupError` is an `ExceptionGroup`:** `except*` works on it and its traceback shows every collected error. It no longer accepts an empty list, and a subclass with its own arguments must override `__new__` instead of `__init__`. `errors` still works and is the same as `exceptions`.
 - **Breaking: smaller mail and live update API:** `karu.reverb.Reverb` is gone: use `ChannelHub`. `Mailer` takes `queue_resolver` instead of `queue_manager`. `Email.header()` refuses headers the message builds itself, such as `Subject` and `Bcc`. Queued mail with attachments uses a new payload format, so let the queue drain before you upgrade.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
+- **Cache stores are safe under concurrent use:** `FileStore` no longer loses increments or gives one lock or `add()` to several processes. `DatabaseStore` on SQLite waits instead of failing with "database is locked". Redis `touch()`, `increment()` and `compare_and_swap()` keep empty lists and large integers exact. Reading an expired key no longer deletes a newer value, `pull()` gives a value to one caller, and `MemoryStore` drops expired entries as it is written.
+- **Cache fixes:** Unreadable entries are a miss on every store, keys longer than 255 characters work on PostgreSQL, `remember()` uses the store's `default_ttl`, and `memo()` returns copies. `karu[redis]` needs `redis>=5.3`.
+- **Feature flags:** A first check no longer overwrites an `activate()` that ran at the same time, and concurrent first checks agree.
+- **Breaking: stricter cache and feature flag rules:**
+  - `remember()`, `flexible()` and `feature.value()` return the JSON form from the first call on.
+  - `FailoverStore` keeps locks on the primary unless you pass `failover_locks=True`.
+  - `Options.cache_stores` must include a `"default"` store, a lock needs a positive, finite duration, and an open Redis connection must be removed before its URL changes.
+  - A custom `FeatureStore` needs an `add()` method, and a cache store built on `BaseEnvelopeStore` needs `update_envelope()`. `put_envelope()` no longer takes a `ttl`, because the envelope has the expiry.
+  - `when()` and `RequireFeature(on_inactive=...)` no longer fill callback parameters that have a default.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.
 

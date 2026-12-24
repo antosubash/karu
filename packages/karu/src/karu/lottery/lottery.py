@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import itertools
 import math
 import secrets
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from typing import Any, Self
 
 __all__ = [
@@ -20,24 +21,7 @@ __all__ = [
 _FLOAT_SCALE = 1 << 53
 
 
-class _FixedSequence:
-    """Deterministic cycling boolean sequence scoped to a single fix() block."""
-
-    __slots__ = ("_index", "_values")
-
-    def __init__(self, values: tuple[bool, ...]) -> None:
-        if not values:
-            raise ValueError("fix() requires a non-empty sequence of booleans.")
-        self._values = values
-        self._index = 0
-
-    def next(self) -> bool:
-        value = self._values[self._index % len(self._values)]
-        self._index += 1
-        return value
-
-
-_override: contextvars.ContextVar[bool | _FixedSequence | None] = contextvars.ContextVar(
+_override: contextvars.ContextVar[bool | Iterator[bool] | None] = contextvars.ContextVar(
     "karu_lottery_override", default=None
 )
 
@@ -73,14 +57,10 @@ class Lottery:
         if out_of is None:
             if chances_f > 1:
                 raise ValueError("chances must be between 0 and 1 when out_of is omitted.")
-            self._chances: int | float = chances
-            self._out_of: int | None = None
-        else:
-            out_of_int = _validate_int(out_of, "out_of")
-            if out_of_int <= 0:
-                raise ValueError("out_of must be greater than 0.")
-            self._chances = chances
-            self._out_of = out_of_int
+        elif _validate_int(out_of, "out_of") <= 0:
+            raise ValueError("out_of must be greater than 0.")
+        self._chances = chances
+        self._out_of = out_of
         self._winner: Callable[[], Any] | None = None
         self._loser: Callable[[], Any] | None = None
 
@@ -99,25 +79,11 @@ class Lottery:
         if isinstance(override, bool):
             return override
         if override is not None:
-            return override.next()
+            return next(override)
 
         if self._out_of is not None and isinstance(self._chances, int):
-            if self._chances <= 0:
-                return False
-            if self._chances >= self._out_of:
-                return True
             return secrets.randbelow(self._out_of) < self._chances
-
-        probability = (
-            float(self._chances)
-            if self._out_of is None
-            else float(self._chances) / float(self._out_of)
-        )
-        if probability <= 0.0:
-            return False
-        if probability >= 1.0:
-            return True
-        return secrets.randbelow(_FLOAT_SCALE) < probability * _FLOAT_SCALE
+        return secrets.randbelow(_FLOAT_SCALE) < self._chances / (self._out_of or 1) * _FLOAT_SCALE
 
     def _pick_one(self) -> Any:
         if self._draw_bool():
@@ -140,31 +106,33 @@ def odds(chances: int | float, out_of: int | None = None) -> Lottery:
 
 
 @contextlib.contextmanager
-def always_win() -> Generator[None]:
-    """Force all ``Lottery`` draws in the current context to win."""
-    token = _override.set(True)
+def _forced(outcome: bool | Iterator[bool]) -> Generator[None]:
+    token = _override.set(outcome)
     try:
         yield
     finally:
         _override.reset(token)
+
+
+@contextlib.contextmanager
+def always_win() -> Generator[None]:
+    """Force all ``Lottery`` draws in the current context to win."""
+    with _forced(True):
+        yield
 
 
 @contextlib.contextmanager
 def always_lose() -> Generator[None]:
     """Force all ``Lottery`` draws in the current context to lose."""
-    token = _override.set(False)
-    try:
+    with _forced(False):
         yield
-    finally:
-        _override.reset(token)
 
 
 @contextlib.contextmanager
 def fix(sequence: Sequence[bool]) -> Generator[None]:
     """Fix ``Lottery`` draws in the current context to cycle deterministically through sequence."""
-    fixed = _FixedSequence(tuple(bool(item) for item in sequence))
-    token = _override.set(fixed)
-    try:
+    outcomes = [bool(item) for item in sequence]
+    if not outcomes:
+        raise ValueError("fix() requires a non-empty sequence of booleans.")
+    with _forced(itertools.cycle(outcomes)):
         yield
-    finally:
-        _override.reset(token)

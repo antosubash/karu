@@ -112,7 +112,7 @@ async def _run_command(
         if cache is None:
             ctx.error("--isolated requires a cache manager on the application.")
             return 1
-        from karu.cache.stores_local import has_local_locks
+        from karu.cache.stores_extra import has_local_locks
 
         if ctx.env_name.strip().lower() != "testing" and has_local_locks(cache):
             ctx.error(

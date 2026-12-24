@@ -79,7 +79,9 @@ _POSTGRES_USERINFO_RE = re.compile(
     re.IGNORECASE,
 )
 _REPR_FIELD_RE = re.compile(
-    r"""(\b\w{1,64}=|'[\w-]{1,64}':\ )(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""", re.DOTALL
+    r"""(\b\w{1,64}=|'[\w-]{1,64}':\ )"""
+    r"""(?:'(?:[^'\\]|\\.){0,512}'|"(?:[^"\\]|\\.){0,512}")""",
+    re.DOTALL,
 )
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(

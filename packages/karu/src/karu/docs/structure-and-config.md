@@ -33,7 +33,7 @@ Key `Options` fields (`karu.options.Options`):
 - Async: `listeners`, `jobs`, `ticks`, `schedule`, `queue_connections`, `workflows`, `workflow_store` (`WorkflowStore | Callable[[App], WorkflowStore] | None`).
 - Security & State: `redis_urls`, `cache_stores` (`Mapping[str, Any] | Callable[[App], Mapping[str, Any]] | Callable[[], Mapping[str, Any]] | None`), `session_store`, `users`, `social_providers`, `password_rule`.
 - Frontend: `head` (`HeadConfig | Callable[[Config], HeadConfig]`), `inertia_version`, `inertia_ssr`, `views_path`, `public_path`, `configure_views`.
-- Integrations: `disks`, `mailers`, `http_client` (yours to close), `features`, `feature_store` (`FeatureStore | Callable[[App], FeatureStore] | None`), `notification_channels`, `search_engine` (`SearchEngine | Callable[[App], SearchEngine] | None`), `searchable_models`.
+- Integrations: `disks`, `mailers`, `http_client` (yours to close), `features`, `feature_store` (`FeatureStore | Callable[[App], FeatureStore] | None`), `notification_channels`, `search_engine` (`SearchEngine | Callable[[App], SearchEngine] | None`), `searchable_models`, `ai_model` (a name, a Pydantic AI model, or `Callable[[App], ...]`), `ai_conversation_store` (`ConversationStore | Callable[[App], ConversationStore] | None`).
 
 **Where `.env` comes from.** With `env=None`, `App` reads `<base_path>/.env` (overlaid with `os.environ`). `base_path` defaults to `find_root()` from the current directory, but `karu.run()` sets it to the entry script's project (the nearest directory with a `pyproject.toml` or `.env` above `main.py`), so `python path/to/app/main.py migrate` from cron or another directory uses the app's `.env`, not the caller's. Scaffolded apps pass `base_path=APP_ROOT` explicitly. Relative SQLite paths in `DB_URL` (including the default `storage/karu.db`) resolve against the same root. `Env.dotenv_path` records the file that was loaded (`None` when none was), and `python main.py info` prints it together with the database URL (password masked) and the cache/queue/session drivers.
 
@@ -193,6 +193,7 @@ Karu never calls `load_dotenv()`. Read environment snapshots explicitly:
 | `features` | `FEATURE_STORE` (`"memory"`; supports `"memory"`, `"database"`) |
 | `search` | `SEARCH_DRIVER` (`"null"`), `SEARCH_QUEUE` |
 | `workflow` | `WORKFLOW_STORE` (`"database"`, needs `workflows_migration()`; `"memory"` in tests and for runs you can lose), `WORKFLOW_QUEUE` |
+| `ai` | `AI_MODEL` (`""`, e.g. `anthropic:claude-sonnet-5-6`), `AI_CONVERSATION_STORE` (`"database"`, needs `ai.conversations_migration()`; `"memory"` in tests), `AI_TRACE_CONTENT` (`False`) |
 | `metrics` | `METRICS_ENABLED` (`False`), `METRICS_PATH` (`"/metrics"`), `METRICS_AUTH_TOKEN` (`""`) |
 | `openapi` | `OPENAPI_ENABLED` (`False`), `OPENAPI_TITLE` (`""`), `OPENAPI_VERSION` (`"1.0.0"`), `OPENAPI_PATH` (`"/openapi.json"`), `OPENAPI_DOCS_PATH` (`"/docs"`), `OPENAPI_SCALAR_PATH` (`"/scalar"`) |
 

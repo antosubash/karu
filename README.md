@@ -75,7 +75,7 @@ uv run pytest
 - **Starter agent skills:** `starter/.agents/skills/` (mirrored into `packages/karu/src/karu/_starter_template/.agents/skills/` and copied by `karu new`).
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md).
 - **Principles:** [`docs/principles.md`](docs/principles.md) covers the design principles, the app structure, and where Karu differs from its inspiration.
-- **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the reference baseline, hybrid ecosystem boundaries, security invariants, dialect capability matrix, subsystem mapping, and tiered roadmap.
+- **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the scope, the remaining work, hybrid ecosystem boundaries, security invariants, dialect capability matrix, and subsystem mapping.
 
 ## Status
 

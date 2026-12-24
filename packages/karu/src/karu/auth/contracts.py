@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-__all__ = ["Authenticatable", "MustVerifyEmail", "Users", "authenticatable_type_error"]
+__all__ = [
+    "Authenticatable",
+    "EmailVerifier",
+    "MustVerifyEmail",
+    "Users",
+    "authenticatable_type_error",
+    "user_type_name",
+]
 
 _AUTHENTICATABLE_METHODS: tuple[str, ...] = (
     "auth_id",
@@ -21,6 +28,14 @@ def authenticatable_type_error(obj: object) -> TypeError:
     return TypeError(f"User {type(obj).__name__} must implement Authenticatable{detail}.")
 
 
+def user_type_name(u: object) -> str:
+    """Name the type of a logged-in user, to tell user 1 of one table from user 1 of another.
+
+    Login proofs cover this name, so changing its form logs everyone out.
+    """
+    return f"{type(u).__module__}.{type(u).__qualname__}"
+
+
 @runtime_checkable
 class Authenticatable(Protocol):
     """Protocol implemented by user models participating in Karu session authentication."""
@@ -30,11 +45,11 @@ class Authenticatable(Protocol):
         ...
 
     def auth_password(self) -> str:
-        """Return the stored password hash for verification."""
+        """Return the stored password hash; logins stop working when it changes."""
         ...
 
     def remember_token(self) -> str | None:
-        """Return the SHA-256 hashed remember token persisted for this user, if any."""
+        """Return the stored remember token, if any; remember cookies are tied to it."""
         ...
 
     def set_remember_token(self, token: str | None) -> None:
@@ -67,8 +82,15 @@ class Users[U](Protocol):
 
     async def find_by_email(self, email: str) -> U | None: ...
 
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> U | None: ...
-
     async def update_remember_token(self, user: U, raw_token: str | None) -> None: ...
 
     async def update_password(self, user: U, hashed_password: str) -> None: ...
+
+
+@runtime_checkable
+class EmailVerifier[U](Protocol):
+    """Optional ``Users`` capability that ``verify_email_request`` stores verifications with."""
+
+    async def mark_email_as_verified(self, user: U) -> None:
+        """Mark ``user``'s email as verified and persist it."""
+        ...

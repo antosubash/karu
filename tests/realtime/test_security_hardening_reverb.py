@@ -35,8 +35,11 @@ class _User:
     def auth_password(self) -> str:
         return ""
 
-    def remember_token_value(self) -> str | None:
+    def remember_token(self) -> str | None:
         return None
+
+    def set_remember_token(self, token: str | None) -> None:
+        del token
 
 
 class _Users:
@@ -51,10 +54,6 @@ class _Users:
 
     async def find_by_email(self, email: str) -> _User | None:
         del email
-        return None
-
-    async def find_by_remember_token(self, user_id: Any, token: str) -> _User | None:
-        del user_id, token
         return None
 
     async def update_password(self, user: _User, hashed_password: str) -> None:
@@ -73,7 +72,8 @@ async def test_sec04_reverb_serve_enforces_authenticate_viaguard_and_throttle() 
     store = MemorySessionStore()
 
     async def login(request: Request) -> Response:
-        request.session.user_id = 1
+        user = await request.app.users.find_by_id(1)
+        await request.app.session_guard.login(request, user)
         return json_response({"ok": True})
 
     async def ws_endpoint(ws: WebSocket) -> None:

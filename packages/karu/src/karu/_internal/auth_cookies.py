@@ -12,6 +12,7 @@ from typing import Any
 from karu._internal.scope import current_unit
 
 AUTH_PENDING_COOKIES_KEY = "karu_auth_pending_cookies"
+_ATTACHED_KEY = "karu_auth_attached_cookies"
 
 
 def queue_auth_cookie(cookie: Any) -> None:
@@ -34,7 +35,19 @@ def apply_pending_auth_cookies[RespT](resp: RespT) -> RespT:
     if not isinstance(pending, list) or not pending:
         return resp
     unit.set_extra(AUTH_PENDING_COOKIES_KEY, [])
+    attached = unit.get_extra(_ATTACHED_KEY) or frozenset()
+    unit.set_extra(_ATTACHED_KEY, attached | {cookie.name for cookie in pending})
     updated: Any = resp
     for cookie in pending:
         updated = updated.with_cookie(cookie)
     return updated
+
+
+def discard_auth_cookies(resp: Any) -> None:
+    """Drop queued auth cookies, and those already attached to ``resp``."""
+    unit = current_unit()
+    if unit is None:
+        return
+    unit.set_extra(AUTH_PENDING_COOKIES_KEY, [])
+    if attached := unit.get_extra(_ATTACHED_KEY):
+        resp.cookies[:] = [cookie for cookie in resp.cookies if cookie.name not in attached]

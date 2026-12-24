@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from karu.auth.contracts import Authenticatable, MustVerifyEmail, Users
+from karu.auth.contracts import Authenticatable, EmailVerifier, MustVerifyEmail, Users
 from karu.auth.events import (
     Attempting,
     LoggedIn,
@@ -92,6 +92,7 @@ __all__ = [
     "Authenticatable",
     "Authenticate",
     "Decision",
+    "EmailVerifier",
     "GuestAbility",
     "LoggedIn",
     "LoggedOut",

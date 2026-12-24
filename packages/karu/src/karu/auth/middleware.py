@@ -15,14 +15,18 @@ from karu.web.response import Response
 __all__ = ["Authenticate", "RedirectIfAuthenticated", "RequireVerifiedEmail"]
 
 
-def _resolve_guard(explicit: Any, request: Request) -> Any:
-    """Explicit guard wins; otherwise derive the session guard from ``Options.users``."""
-    if explicit is not None:
-        return explicit
-    app = request.app
-    if app is not None and getattr(app, "users", None) is not None:
-        return app.session_guard
-    return None
+async def _authenticated_user(guard: Any, request: Request) -> Any | None:
+    """Return the user ``guard`` accepts, or by default the bound user or ``Options.users``'s.
+
+    An explicit guard always decides itself: the user already bound to the request may come from
+    another guard, with another type of user.
+    """
+    if guard is not None:
+        return await guard.authenticate_request(request)
+    current = user()
+    if current is None and getattr(request.app, "users", None) is not None:
+        current = await request.app.session_guard.authenticate_request(request)
+    return current
 
 
 class Authenticate:
@@ -33,11 +37,7 @@ class Authenticate:
         self._redirect_to = redirect_to
 
     async def handle(self, request: Request, next: Next) -> Response:
-        current = user()
-        guard = _resolve_guard(self._guard, request)
-        if current is None and guard is not None:
-            current = await guard.authenticate_request(request)
-        if current is None:
+        if await _authenticated_user(self._guard, request) is None:
             if request.expects_json():
                 raise UnauthorizedError()
             request.set_reason("unauthenticated")
@@ -56,11 +56,7 @@ class RedirectIfAuthenticated:
         self._redirect_to = redirect_to
 
     async def handle(self, request: Request, next: Next) -> Response:
-        current = user()
-        guard = _resolve_guard(self._guard, request)
-        if current is None and guard is not None:
-            current = await guard.authenticate_request(request)
-        if current is not None:
+        if await _authenticated_user(self._guard, request) is not None:
             return redirect(self._redirect_to)
         resp = await next(request)
         return apply_pending_auth_cookies(resp)

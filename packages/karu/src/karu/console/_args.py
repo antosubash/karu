@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from datetime import timedelta
-from typing import Literal
+from typing import Literal, overload
 
 from karu import date as karu_date
 
@@ -24,8 +24,23 @@ def flag_value(args: Sequence[str], name: str, default: str | None = None) -> st
     return default
 
 
+type DurationUnit = Literal["hours", "days"]
+
+
+@overload
 def duration_flag(
-    args: Sequence[str], name: str, unit: Literal["hours", "days"], default: str | None = None
+    args: Sequence[str], name: str, unit: DurationUnit, default: str
+) -> timedelta: ...
+
+
+@overload
+def duration_flag(
+    args: Sequence[str], name: str, unit: DurationUnit, default: None = None
+) -> timedelta | None: ...
+
+
+def duration_flag(
+    args: Sequence[str], name: str, unit: DurationUnit, default: str | None = None
 ) -> timedelta | None:
     """Return the number given for ``name`` as a duration; ``ValueError`` unless it is 0 or more."""
     raw = flag_value(args, name, default)

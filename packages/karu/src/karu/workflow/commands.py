@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any, cast
 
 from karu._internal.json import encode_json_str
@@ -216,6 +215,6 @@ class WorkflowPruneCommand:
         except ValueError as exc:
             c.error(str(exc))
             return 1
-        count = await mgr.prune(older_than=older_than or timedelta(0))
+        count = await mgr.prune(older_than=older_than)
         c.info(f"Deleted {count} finished workflow run(s).")
         return 0

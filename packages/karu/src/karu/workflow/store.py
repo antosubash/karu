@@ -92,10 +92,10 @@ class WorkflowStore(Protocol):
         *,
         lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
-    ) -> bool:
-        """Extend the lease of a running run.
+    ) -> WorkflowStatus | None:
+        """Extend a lease and return the run's status, or ``None`` if the lease was lost.
 
-        ``False`` when ``lease_token`` no longer holds the run, or the run was cancelled.
+        A run that was cancelled stays leased while its worker finishes the active step.
         """
         ...
 
@@ -171,7 +171,7 @@ class WorkflowStore(Protocol):
         """Atomically move a run in one of ``expected_statuses`` to ``status``, or return ``None``.
 
         With ``lease_token``, only while that lease holds the run. Fields left out keep their value.
-        A run that becomes pending or waiting gives up its lease; one that ended keeps its token,
-        so that a step still in flight can save its result.
+        A run that becomes pending or waiting gives up its lease. One that ended keeps its token,
+        so that a step still in flight can save its result, and if cancelled ``leased_until`` too.
         """
         ...

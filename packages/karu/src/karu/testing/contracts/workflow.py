@@ -212,7 +212,7 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
     renewed = await store.renew_lease(
         run_id, first.lease_token, lease_seconds=60, now=base_time + timedelta(seconds=30)
     )
-    check(renewed is True, "renew_lease() must succeed for the lease holding the run")
+    check(renewed == "running", "renew_lease() must return the status of the run it holds")
     early = await store.claim_run(run_id, now=base_time + timedelta(seconds=89))
     check(early is None, "claim_run() must respect a renewed lease")
     second = await store.claim_run(run_id, now=base_time + timedelta(seconds=90))
@@ -220,8 +220,8 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
     check(second.lease_token != first.lease_token, "each claim must get a fresh lease_token")
 
     check(
-        await store.renew_lease(run_id, first.lease_token, now=base_time) is False,
-        "renew_lease() must return False for a lost lease",
+        await store.renew_lease(run_id, first.lease_token, now=base_time) is None,
+        "renew_lease() must return None for a lost lease",
     )
     stale = await store.transition_status(
         run_id, "completed", expected_statuses=("running",), lease_token=first.lease_token
@@ -290,10 +290,14 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
 
     third = await store.claim_run(run_id, now=base_time)
     check(third is not None, "claim_run() must claim a waiting run")
-    await store.transition_status(run_id, "cancelled", expected_statuses=("running",))
+    cancelled = await store.transition_status(run_id, "cancelled", expected_statuses=("running",))
     check(
-        await store.renew_lease(run_id, third.lease_token, now=base_time) is False,
-        "renew_lease() must return False for a cancelled run",
+        cancelled is not None and cancelled.leased_until == third.leased_until,
+        "a cancelled run must stay leased while its worker finishes a step",
+    )
+    check(
+        await store.renew_lease(run_id, third.lease_token, now=base_time) == "cancelled",
+        "renew_lease() must tell that the run was cancelled",
     )
     in_flight = await store.record_event(run_id, "step", "last", 1, lease_token=third.lease_token)
     check(in_flight.decode_payload() == 1, "a cancelled run must save the step still in flight")

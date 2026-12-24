@@ -177,12 +177,12 @@ async def test_child_started_by_a_worker_that_died_is_not_started_twice() -> Non
         async def record_event(self, run_id: str, kind: str, *args: Any, **kwargs: Any) -> Any:
             if kind == "child" and self.dying:
                 self.dying = False
-                raise asyncio.CancelledError
+                raise SystemExit
             return await super().record_event(run_id, kind, *args, **kwargs)
 
     manager = WorkflowManager(workflows=(Parent, ChargeAndShip), store=DiesAfterStartingChild())
     parent_id = await manager.start(Parent)
-    with pytest.raises(asyncio.CancelledError):
+    with pytest.raises(SystemExit):
         await manager.run_once(parent_id)
     await manager.run_once(parent_id)
     children = [r for r in await manager.list_runs() if r.parent_run_id == parent_id]
@@ -544,6 +544,8 @@ async def test_worker_that_lost_its_run_stops_retrying_the_step() -> None:
             async def charge() -> None:
                 calls.append(1)
                 await manager.cancel(ctx.run_id)
+                token = ctx.run.lease_token or ""
+                await manager.store.renew_lease(ctx.run_id, token, lease_seconds=0)
                 await manager.retry(ctx.run_id)
                 raise ConnectionError("down")
 

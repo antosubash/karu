@@ -182,14 +182,16 @@ class MemoryWorkflowStore:
         *,
         lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
-    ) -> bool:
+    ) -> WorkflowStatus | None:
         until = self._now(now) + timedelta(seconds=lease_seconds)
         async with self._lock:
             run = self._runs.get(run_id)
-            if run is None or run.lease_token != lease_token or run.status != "running":
-                return False
+            if run is None or run.lease_token != lease_token:
+                return None
+            if run.status not in ("running", "cancelled"):
+                return None
             self._runs[run_id] = replace(run, leased_until=until)
-            return True
+            return run.status
 
     async def record_event(
         self,
@@ -339,7 +341,7 @@ class MemoryWorkflowStore:
                 # A finished or cancelled run keeps its token, so a step still in flight can save
                 # its result; one that is up for grabs again does not.
                 lease_token=None if status in ("pending", "waiting") else run.lease_token,
-                leased_until=run.leased_until if status == "running" else None,
+                leased_until=run.leased_until if status in ("running", "cancelled") else None,
             )
             self._runs[run_id] = updated
             return _copy(updated)

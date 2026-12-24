@@ -81,10 +81,8 @@ def validate_workflow_class(
 class WorkflowError(KaruError):
     """Base exception for Karu durable workflow errors."""
 
-    #: The ``(kind, key)`` of the history event that a saved failure was raised from.
-    _saved_as: tuple[str, str] | None = None
-    #: The ended child runs that caused the failure.
-    _child_run_ids: tuple[str, ...] = ()
+    #: The ``(kind, key)`` of each history event that ``retry()`` undoes if this ends the run.
+    _undoes: tuple[tuple[str, str], ...] = ()
 
 
 class WorkflowCancelledError(WorkflowError):
@@ -173,8 +171,8 @@ class _TurnLostError(_TurnEndedError):
     """The run was cancelled, or another worker has taken it over."""
 
 
-class _StoreFailedError(_TurnEndedError):
-    """The store refused a call (``is_permanent``) or can't be reached at the moment."""
+class _BackendFailedError(_TurnEndedError):
+    """The store refused a call (``is_permanent``), or it or the queue is down at the moment."""
 
     def __init__(self, error: Exception, *, is_permanent: bool) -> None:
         self.error = error
@@ -220,7 +218,11 @@ class WorkflowRun:
 
     def is_abandoned(self, now: datetime) -> bool:
         """Whether the run is still marked running although its worker stopped renewing it."""
-        return self.status == "running" and (self.leased_until is None or self.leased_until <= now)
+        return self.status == "running" and not self.is_held(now)
+
+    def is_held(self, now: datetime) -> bool:
+        """Whether a worker is busy with the run, or was until a moment ago."""
+        return self.leased_until is not None and self.leased_until > now
 
 
 @dataclass(frozen=True, slots=True)

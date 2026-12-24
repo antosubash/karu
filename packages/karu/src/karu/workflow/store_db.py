@@ -269,14 +269,15 @@ class DatabaseWorkflowStore:
         *,
         lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
-    ) -> bool:
+    ) -> WorkflowStatus | None:
         until = self._now(now) + timedelta(seconds=lease_seconds)
         res = await self._resolve_db().exec(
             f"UPDATE {self._runs_table} SET leased_until = :leased_until "  # noqa: S608
-            "WHERE id = :id AND lease_token = :lease_token AND status = 'running' RETURNING id",
+            "WHERE id = :id AND lease_token = :lease_token "
+            "AND status IN ('running', 'cancelled') RETURNING status",
             {"id": run_id, "lease_token": lease_token, "leased_until": self._db_dt(until)},
         )
-        return bool(res.rows)
+        return res.rows[0]["status"] if res.rows else None
 
     async def record_event(
         self,
@@ -491,7 +492,7 @@ class DatabaseWorkflowStore:
             sets.append("completed_at = :completed_at")
             params["completed_at"] = self._db_dt(ts)
 
-        if status != "running":
+        if status not in ("running", "cancelled"):
             sets.append("leased_until = NULL")
         if status in ("pending", "waiting"):
             # A finished or cancelled run keeps its token, so a step still in flight can save its

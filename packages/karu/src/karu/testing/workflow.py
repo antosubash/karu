@@ -32,30 +32,15 @@ class _RecordingWorkflowManager(WorkflowManager):
             self.register(workflow_cls_or_name)
         return name, self._registry.get(name, Workflow)
 
-    async def start(
+    async def _create_run(
         self,
         workflow_cls_or_name: type[Any] | str,
-        payload: Mapping[str, Any] | None = None,
-        *,
-        run_id: str | None = None,
-        queue: str | None = None,
-        parent_run_id: str | None = None,
-    ) -> str:
-        rid = await super().start(
-            workflow_cls_or_name,
-            payload,
-            run_id=run_id,
-            queue=queue,
-            parent_run_id=parent_run_id,
-        )
-        self._fake.started.append(
-            (
-                rid,
-                workflow_name_of(workflow_cls_or_name),
-                dict(payload) if payload is not None else {},
-            )
-        )
-        return rid
+        payload: Mapping[str, Any] | None,
+        **kwargs: Any,
+    ) -> WorkflowRun:
+        run = await super()._create_run(workflow_cls_or_name, payload, **kwargs)
+        self._fake.started.append((run.id, run.name, dict(payload or {})))
+        return run
 
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
         self._fake.signaled.append((run_id, clean_signal_name(name), payload))

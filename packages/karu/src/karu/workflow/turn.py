@@ -9,9 +9,9 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 from karu._internal.json import encode_json_str
-from karu.workflow.engine import WorkflowContext
+from karu.workflow.engine import WorkflowContext, is_own_cancellation
 from karu.workflow.job import QUEUE_TIMER_FIRST
-from karu.workflow.replay import FailureOrigin
+from karu.workflow.replay import failures_behind
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
@@ -20,7 +20,7 @@ from karu.workflow.types import (
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowStatus,
-    _StoreFailedError,
+    _BackendFailedError,
     _SuspendWorkflowError,
     _TurnLostError,
     error_text,
@@ -37,15 +37,21 @@ _logger = logging.getLogger("karu.workflow")
 async def run_turn(manager: WorkflowManager, run: WorkflowRun) -> WorkflowRun | None:
     """Execute one turn of ``run``, which the caller has claimed, and return its new state."""
     async with _holding(manager, run):
-        workflow_cls = manager._registry.get(run.name)
-        if workflow_cls is None:
-            error = f"WorkflowError: Workflow {run.name!r} is not registered."
-            return await _finish(manager, run, "failed", error=error)
-        ctx = WorkflowContext(run, manager, await manager.store.list_events(run.id))
-        async with manager._tracer().start_span(
-            "workflow.run", {"karu.workflow.name": run.name, "karu.workflow.run_id": run.id}
-        ) as span:
-            return await _execute(manager, run, workflow_cls, ctx, span)
+        ended = await _replay(manager, run)
+    if ended is not None and ended.status == "cancelled":
+        await manager._renew_lease(run, seconds=0)  # it may be retried from now on
+    return ended
+
+
+async def _replay(manager: WorkflowManager, run: WorkflowRun) -> WorkflowRun | None:
+    if (workflow_cls := manager._registry.get(run.name)) is None:
+        error = f"WorkflowError: Workflow {run.name!r} is not registered."
+        return await _finish(manager, run, "failed", error=error)
+    ctx = WorkflowContext(run, manager, await manager.store.list_events(run.id))
+    async with manager._tracer().start_span(
+        "workflow.run", {"karu.workflow.name": run.name, "karu.workflow.run_id": run.id}
+    ) as span:
+        return await _execute(manager, run, workflow_cls, ctx, span)
 
 
 async def _execute(
@@ -54,40 +60,42 @@ async def _execute(
     status: WorkflowStatus = "completed"
     result: Any = _UNSET
     error: str | None = None
-    origin = FailureOrigin()
+    undoes: tuple[tuple[str, str], ...] = ()
     try:
         result = await workflow_cls().run(ctx, dict(run.payload))
         encode_json_str(result)
-    except asyncio.CancelledError:
-        raise
     except BaseException as exc:
+        if is_own_cancellation(exc):
+            raise
         # Without ctx.ended, only an ordinary exception is the workflow's own failure.
-        if ctx.ended is None and not isinstance(exc, Exception):
+        if ctx.ended is None and not isinstance(exc, (Exception, asyncio.CancelledError)):
             raise
         status = "cancelled" if isinstance(exc, WorkflowCancelledError) else "failed"
-        result, error, origin = _UNSET, error_text(exc), FailureOrigin.of(exc)
+        result, error, undoes = _UNSET, error_text(exc), failures_behind(exc)
         if ctx.ended is None and status == "failed":
             span.record_exception(exc)
 
     # Decides also when the workflow caught the exception and went on.
     if isinstance(ctx.ended, _TurnLostError):
         return await manager.store.get_run(run.id)
-    if isinstance(ctx.ended, _StoreFailedError):
+    if isinstance(ctx.ended, _BackendFailedError):
         if not ctx.ended.is_permanent:
             raise ctx.ended.error
-        status, result, origin = "failed", _UNSET, FailureOrigin()
+        status, result, undoes = "failed", _UNSET, ()
         error = f"The workflow store refused to go on: {error_text(ctx.ended.error)}"
         span.record_exception(ctx.ended.error)
     if isinstance(ctx.ended, _SuspendWorkflowError):
         span.set_attribute("karu.workflow.status", "waiting")
         return await _wait(manager, run, ctx.ended)
     span.set_attribute("karu.workflow.status", status)
-    if origin.events:
-        await _save_origin(manager, run, origin)
+    if undoes:
+        await _save_undoes(manager, run, undoes)
     return await _finish(manager, run, status, result=result, error=error)
 
 
-async def _save_origin(manager: WorkflowManager, run: WorkflowRun, origin: FailureOrigin) -> None:
+async def _save_undoes(
+    manager: WorkflowManager, run: WorkflowRun, undoes: tuple[tuple[str, str], ...]
+) -> None:
     """Note which failures end the run, for ``retry()``.
 
     If the worker dies before the run is saved as failed, they are only tried once more.
@@ -97,7 +105,7 @@ async def _save_origin(manager: WorkflowManager, run: WorkflowRun, origin: Failu
             run.id,
             "run_failed",
             run.lease_token or "",
-            {"events": origin.events, "child_run_ids": origin.child_run_ids},
+            {"undoes": undoes},
             lease_token=run.lease_token,
             now=manager._now(),
         )
@@ -207,7 +215,7 @@ async def _renew_until_cancelled(manager: WorkflowManager, run: WorkflowRun) -> 
     while True:
         await asyncio.sleep(manager._lease_seconds / 3)
         try:
-            if not await manager._renew_lease(run):
+            if await manager._renew_lease(run) is None:
                 return
         except Exception:
             _logger.exception("Could not renew the lease of workflow run %s.", run.id)

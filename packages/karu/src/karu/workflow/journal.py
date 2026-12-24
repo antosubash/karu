@@ -18,7 +18,7 @@ from karu.workflow.types import (
     WorkflowNotFoundError,
     WorkflowRun,
     WorkflowTimeoutError,
-    _StoreFailedError,
+    _BackendFailedError,
     _SuspendWorkflowError,
     _TurnEndedError,
     _TurnLostError,
@@ -30,6 +30,10 @@ __all__ = ["Journal"]
 #: Waits before a failed store call is tried again on the spot. That is cheaper than repeating the
 #: turn, which runs the step again whose result could not be saved.
 _STORE_RETRY_DELAYS = (0.1, 0.5)
+
+
+#: Operations that suspend the run, which would stop the other branches of a ``parallel`` too.
+_WAITS = ("sleep", "signal", "child")
 
 
 class Journal:
@@ -51,7 +55,7 @@ class Journal:
             (kind, key)
             for ev in events
             if ev.kind == "run_failed"
-            for kind, key in ev.decode_payload()["events"]
+            for kind, key in ev.decode_payload()["undoes"]
         }
         self._root = Scope(self)
         self._ended: _TurnEndedError | None = None
@@ -74,6 +78,8 @@ class Journal:
         if self._ended is not None:
             raise self._ended
         scope = self._scope()
+        if scope.in_branch and kind in _WAITS:
+            raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         if explicit is None:
             scope.counts[auto] += 1
             name = f"{auto}:{scope.counts[auto]}"
@@ -85,7 +91,10 @@ class Journal:
                 "its own name (in a loop, include the index)."
             )
         scope.used.add((kind, name))
-        key = stored_key(scope.key(name))
+        key, attempt = stored_key(scope.key(name)), 1
+        while (kind, key) in self._undone:
+            attempt += 1
+            key = stored_key(f"{scope.key(name)} #{attempt}")
         return name, key, self._history.get((kind, key))
 
     def _current_failure(self, kind: str, name: str) -> tuple[str, WorkflowEvent | None]:
@@ -113,8 +122,8 @@ class Journal:
             error = WorkflowTimeoutError(failure["error"])
         else:
             error = WorkflowError(failure["error"])
-        error._saved_as = (event.kind, event.key)
-        error._child_run_ids = tuple(failure.get("child_run_ids", ()))
+        behind = tuple((kind, key) for kind, key in failure.get("undoes", ()))
+        error._undoes = ((event.kind, event.key), *behind)
         return error
 
     def _now(self) -> datetime:
@@ -176,10 +185,8 @@ class Journal:
         wake_at: datetime | None = None,
         waiting_signal: str | None = None,
         waiting_child_id: str | None = None,
-    ) -> BaseException:
+    ) -> _TurnEndedError:
         """Return the exception that suspends the run until one of these arrives."""
-        if self._scope().in_branch:
-            return WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         return self._end(
             _SuspendWorkflowError(
                 wake_at=wake_at, waiting_signal=waiting_signal, waiting_child_id=waiting_child_id
@@ -189,32 +196,41 @@ class Journal:
     async def _store_call[T](self, call: Callable[[], Awaitable[T]]) -> T:
         """Await a store call, which must be safe to repeat, and end the turn if it can't be done.
 
-        A store that is down makes the queue repeat the turn later. One that still answers refuses
-        this call for good, and repeating the turn would only repeat its steps.
+        A store that is down makes the queue repeat the turn later. One that still saves other
+        things refuses this call for good, and repeating the turn would only repeat its steps.
         """
-        for delay in (*_STORE_RETRY_DELAYS, None):
+        for delay in _STORE_RETRY_DELAYS:
             try:
-                # One at a time: parallel branches may share a test's single transaction.
-                async with self._write_lock:
-                    return await call()
-            except (WorkflowLeaseLostError, WorkflowNotFoundError) as exc:
-                raise self._end(_TurnLostError(str(exc))) from exc
-            except Exception as exc:
-                if delay is None:
-                    is_permanent = await self._store_answers()
-                    raise self._end(_StoreFailedError(exc, is_permanent=is_permanent)) from exc
+                return await self._try_store(call)
+            except Exception:
                 await asyncio.sleep(delay)
-        raise AssertionError("unreachable")  # pragma: no cover
-
-    async def _store_answers(self) -> bool:
+        is_up = False
         try:
+            self._check_held(await self._try_store(lambda: self._manager._renew_lease(self._run)))
+            is_up = True
+            return await self._try_store(call)
+        except Exception as exc:
+            raise self._end(_BackendFailedError(exc, is_permanent=is_up)) from exc
+
+    async def _try_store[T](self, call: Callable[[], Awaitable[T]]) -> T:
+        try:
+            # One at a time: parallel branches may share a test's single transaction.
             async with self._write_lock:
-                await self._manager.store.get_run(self._run.id)
-        except Exception:
-            return False
-        return True
+                return await call()
+        except (WorkflowLeaseLostError, WorkflowNotFoundError) as exc:
+            raise self._end(_TurnLostError(str(exc))) from exc
+
+    async def _queue_call(self, call: Callable[[], Awaitable[Any]]) -> None:
+        """Await a call that queues a job, and have the turn repeated later if that fails."""
+        try:
+            await call()
+        except Exception as exc:
+            raise self._end(_BackendFailedError(exc, is_permanent=False)) from exc
+
+    def _check_held(self, status: str | None) -> None:
+        if status != "running":
+            raise self._end(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))
 
     async def _begin_work(self) -> None:
         """Start nothing new for a run that was cancelled or that another worker took over."""
-        if not await self._store_call(lambda: self._manager._renew_lease(self._run)):
-            raise self._end(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))
+        self._check_held(await self._store_call(lambda: self._manager._renew_lease(self._run)))

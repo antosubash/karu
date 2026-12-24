@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, NoReturn
 
@@ -15,7 +15,7 @@ from karu.workflow.durations import duration_seconds, parse_backoff, positive_du
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
 from karu.workflow.journal import Journal
-from karu.workflow.replay import FailureOrigin, Scope, active_scope, stored_key
+from karu.workflow.replay import Scope, active_scope, failures_behind, stored_key
 from karu.workflow.tokens import sign_claim_token
 from karu.workflow.types import (
     FatalStepError,
@@ -33,7 +33,7 @@ from karu.workflow.types import (
     workflow_name_of,
 )
 
-__all__ = ["WorkflowContext"]
+__all__ = ["WorkflowContext", "is_own_cancellation"]
 
 
 def _is_final(exc: BaseException) -> bool:
@@ -43,6 +43,12 @@ def _is_final(exc: BaseException) -> bool:
     return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
         isinstance(exc, StepFailedError) and exc.fatal
     )
+
+
+def is_own_cancellation(exc: BaseException) -> bool:
+    """Whether ``exc`` cancels the current task, not just something that the task awaited."""
+    task = asyncio.current_task()
+    return isinstance(exc, asyncio.CancelledError) and (task is None or task.cancelling() > 0)
 
 
 class WorkflowContext(Journal):
@@ -109,15 +115,19 @@ class WorkflowContext(Journal):
         # Failures come first: an earlier call under this name may have failed before this one.
         before = scope.attempts[name]
         failed: WorkflowEvent | None = None  # the last failure of this call
-        while past := self._history.get(self._failure_id(scope, name, scope.attempts[name] + 1)):
+        while True:
+            failure_id = self._failure_id(scope, name, scope.attempts[name] + 1)
+            past = self._history.get(failure_id)
+            if failure_id in self._undone:
+                before, failed = scope.attempts[name] + 1, None
+            elif past is None:
+                break
+            else:
+                failed = past
             scope.attempts[name] += 1
-            if (past.kind, past.key) in self._undone:
-                before, failed = scope.attempts[name], None
-                continue
-            failed = past
-            if past.decode_payload()["final"]:
+            if failed is not None and failed.decode_payload()["final"]:
                 scope.used.discard(("step", name))
-                raise self._saved_error(past)
+                raise self._saved_error(failed)
         if saved is not None:
             return saved.decode_payload()
 
@@ -153,7 +163,7 @@ class WorkflowContext(Journal):
                                 "fatal": _is_final(exc),
                                 "cancelled": isinstance(exc, WorkflowCancelledError),
                                 "retry_at": (self._now() + timedelta(seconds=delay)).isoformat(),
-                                "child_run_ids": FailureOrigin.of(exc).child_run_ids,
+                                "undoes": failures_behind(exc),
                             },
                         )
                         if is_final:
@@ -165,6 +175,11 @@ class WorkflowContext(Journal):
                         return (await self._record("step", key, value)).decode_payload()
             except _TurnEndedError as exc:
                 stop, cause = exc, exc.__cause__
+            except asyncio.CancelledError:
+                # By a timeout around the step, for example: it was not a try, and may run again.
+                scope.attempts[name] = max(before, scope.attempts[name] - 1)
+                scope.used.discard(("step", name))
+                raise
             finally:
                 span.set_attribute("karu.workflow.step.attempts", scope.attempts[name] - before)
         # Raised out here so that the span doesn't show a suspended step as failed.
@@ -193,9 +208,14 @@ class WorkflowContext(Journal):
         await self._begin_work()
         token = active_scope.set(scope)
         try:
-            value = fn()
-            if inspect.isawaitable(value):
-                value = await asyncio.wait_for(value, timeout)
+            try:
+                value = fn()
+                if inspect.isawaitable(value):
+                    value = await asyncio.wait_for(value, timeout)
+            except asyncio.CancelledError as exc:
+                if is_own_cancellation(exc):
+                    raise
+                raise RuntimeError("something that the step awaited was cancelled") from exc
             try:
                 encode_json_str(value)
             except Exception as exc:
@@ -243,13 +263,8 @@ class WorkflowContext(Journal):
                 raise ValueError(f"Duplicate parallel branch name {name!r}.")
             resolved[name] = branch_fn
 
-        failed = [
-            event
-            for name in resolved
-            if (event := self._current_failure("step_failed", name)[1]) is not None
-        ]
-        if failed:
-            raise self._saved_error(min(failed, key=lambda event: event.seq))
+        if (error := self._branches_error(resolved)) is not None:
+            raise error
 
         tasks = [
             asyncio.create_task(self._run_step(name, branch_fn, is_branch=True))
@@ -257,11 +272,31 @@ class WorkflowContext(Journal):
         ]
         try:
             return list(await asyncio.gather(*tasks))
-        except BaseException:
+        except BaseException as exc:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if isinstance(exc, StepFailedError) and (error := self._branches_error(resolved)):
+                raise error from exc.__cause__
             raise
+
+    def _branches_error(self, names: Iterable[str]) -> WorkflowError | None:
+        """The error of the first branch that failed. Undoing it starts all unfinished ones anew."""
+        scope = self._scope()
+        failures: list[WorkflowEvent] = []
+        undoes: list[tuple[str, str]] = []
+        for name in names:
+            if ("step", stored_key(scope.key(name))) in self._history:
+                continue
+            key, failed = self._current_failure("step_failed", name)
+            undoes.append(("step_failed", key))
+            if failed is not None:
+                failures.append(failed)
+        if not failures:
+            return None
+        error = self._saved_error(min(failures, key=lambda event: event.seq))
+        error._undoes += tuple(undoes)
+        return error
 
     # --- Signals ---
 
@@ -269,20 +304,28 @@ class WorkflowContext(Journal):
         """Return a typed ``Inbox[T]`` channel bound to ``signal_name``."""
         return Inbox(self, signal_name, schema=schema)
 
-    async def _drain_signals(self, signal_name: str, *, key: str | None = None) -> list[Any]:
+    async def _drain_signals(
+        self, signal_name: str, *, key: str | None = None
+    ) -> list[tuple[Any, tuple[tuple[str, str], ...]]]:
+        """Take all waiting signals, each with the event to undo if its payload is invalid."""
         _, drain_key, saved = self._enter("signal_drain", f"signal_drain:{signal_name}", key)
         if saved is not None:
-            return list(saved.decode_payload())
-        items: list[Any] = await self._store_call(
-            lambda: self._manager.store.drain_signals(
-                self._run.id,
-                signal_name,
-                event_key=drain_key,
-                lease_token=self._run.lease_token,
+            payloads = saved.decode_payload()
+        else:
+            payloads = await self._store_call(
+                lambda: self._manager.store.drain_signals(
+                    self._run.id,
+                    signal_name,
+                    event_key=drain_key,
+                    lease_token=self._run.lease_token,
+                )
             )
-        )
-        self._remember("signal_drain", drain_key, items)
-        return items
+            self._remember("signal_drain", drain_key, payloads)
+        items = [
+            (payload, ("signal_drain_item", f"{drain_key} {position}"))
+            for position, payload in enumerate(payloads)
+        ]
+        return [(payload, (event,)) for payload, event in items if event not in self._undone]
 
     async def claim_token(
         self,
@@ -336,11 +379,18 @@ class WorkflowContext(Journal):
         key: str | None = None,
     ) -> Any:
         """Wait durably for an external signal ``name``, optionally raising on timeout."""
-        signal = clean_signal_name(name)
+        payload, _ = await self._receive_signal(clean_signal_name(name), timeout=timeout, key=key)
+        return payload
+
+    async def _receive_signal(
+        self, signal: str, *, timeout: timedelta | float | None, key: str | None
+    ) -> tuple[Any, tuple[tuple[str, str], ...]]:
+        """Wait for a signal, and return the events to undo as well if its payload is invalid."""
         name, event_key, saved = self._enter("signal", f"signal:{signal}", key)
-        if saved is not None:
-            return saved.decode_payload()["payload"]
         timeout_key, timed_out = self._current_failure("signal_timeout", name)
+        events = (("signal", event_key), ("signal_timeout", timeout_key))
+        if saved is not None:
+            return saved.decode_payload()["payload"], events
         if timed_out is not None:
             raise self._saved_error(timed_out)
 
@@ -362,7 +412,7 @@ class WorkflowContext(Journal):
         )
         if found:
             self._remember("signal", event_key, {"payload": payload})
-            return payload
+            return payload, events
 
         if deadline is not None and self._now() >= deadline:
             error = {"error": f"Workflow signal {signal!r} timed out."}
@@ -409,7 +459,7 @@ class WorkflowContext(Journal):
                 )
             child_run_id = str(started["child_run_id"])
         else:
-            child_run_id = await self._start_child(child_key, workflow_cls, payload, queue)
+            child_run_id = await self._create_child(child_key, workflow_cls, payload, queue)
         child_run: WorkflowRun | None = await self._store_call(
             lambda: self._manager.store.get_run(child_run_id)
         )
@@ -417,7 +467,18 @@ class WorkflowContext(Journal):
             raise WorkflowNotFoundError(f"Child workflow run {child_run_id!r} not found.")
         if child_run.status == "completed":
             return child_run.result
-        if child_run.status not in ("failed", "cancelled"):
+        if child_run.status in ("failed", "cancelled"):
+            if self._is_old_failure(child_run_id, failure_key):
+                await self._queue_call(lambda: self._manager.retry(child_run_id))
+                await self._record("child_retry", failure_key, {"child_run_id": child_run_id})
+                raise self._suspension(waiting_child_id=child_run_id)
+        else:
+            if child_run.status == "pending":  # new, or left without a job by a turn cut short
+                await self._queue_call(
+                    lambda: self._manager._enqueue(
+                        child_run_id, workflow_name=child_run.name, queue=child_run.queue
+                    )
+                )
             raise self._suspension(waiting_child_id=child_run_id)
         # Saved, so that retrying the child on its own doesn't change this run's path.
         is_cancelled = child_run.status == "cancelled"
@@ -425,11 +486,18 @@ class WorkflowContext(Journal):
         ended = {
             "error": f"Child workflow {child_name!r} ({child_run_id}) {outcome}",
             "cancelled": is_cancelled,
-            "child_run_ids": [child_run_id],
+            "child_run_id": child_run_id,
         }
         raise self._saved_error(await self._record("child_failed", failure_key, ended))
 
-    async def _start_child(
+    def _is_old_failure(self, child_run_id: str, failure_key: str) -> bool:
+        """Whether this run failed on the child before, and has not tried it again since."""
+        return ("child_retry", failure_key) not in self._history and any(
+            event.kind == "child_failed" and event.decode_payload()["child_run_id"] == child_run_id
+            for event in self._history.values()
+        )
+
+    async def _create_child(
         self,
         child_key: str,
         workflow_cls: type[Any] | str,
@@ -444,7 +512,7 @@ class WorkflowContext(Journal):
         # A fixed id, so a turn repeated after a crash finds the child it already started.
         child_run_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{self._run.id}:{child_key}").hex
         await self._store_call(
-            lambda: self._manager._start_child(
+            lambda: self._manager._create_child(
                 workflow_cls, data, run_id=child_run_id, parent_run_id=self._run.id, queue=queue
             )
         )

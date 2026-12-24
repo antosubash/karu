@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -194,21 +193,33 @@ class WorkflowManager:
         parent_run_id: str | None = None,
     ) -> str:
         """Create a new workflow run and dispatch its initial turn onto the queue."""
-        name, _wf_cls = self._resolve_workflow(workflow_cls_or_name)
         rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else uuid.uuid4().hex
-        persisted_queue = queue.strip() if isinstance(queue, str) and queue.strip() else None
-        await self._store.create_run(
-            run_id=rid,
+        run = await self._create_run(
+            workflow_cls_or_name, payload, run_id=rid, queue=queue, parent_run_id=parent_run_id
+        )
+        await self._enqueue(rid, workflow_name=run.name, queue=run.queue)
+        return rid
+
+    async def _create_run(
+        self,
+        workflow_cls_or_name: type[Any] | str,
+        payload: Mapping[str, Any] | None,
+        *,
+        run_id: str,
+        queue: str | None,
+        parent_run_id: str | None,
+    ) -> WorkflowRun:
+        name, _wf_cls = self._resolve_workflow(workflow_cls_or_name)
+        return await self._store.create_run(
+            run_id=run_id,
             name=name,
             payload=dict(payload) if payload is not None else {},
             parent_run_id=parent_run_id,
-            queue=persisted_queue,
+            queue=queue.strip() if isinstance(queue, str) and queue.strip() else None,
             now=self._now(),
         )
-        await self._enqueue(rid, workflow_name=name, queue=persisted_queue)
-        return rid
 
-    async def _start_child(
+    async def _create_child(
         self,
         workflow_cls_or_name: type[Any] | str,
         payload: Mapping[str, Any] | None,
@@ -217,18 +228,15 @@ class WorkflowManager:
         parent_run_id: str,
         queue: str | None,
     ) -> None:
-        """Start a child under its fixed id, or requeue one left by a turn that died halfway."""
-        existing = await self._store.get_run(run_id)
-        if existing is None:
-            await self.start(
+        """Create a child under its fixed id, unless a turn that died halfway already did."""
+        if await self._store.get_run(run_id) is None:
+            await self._create_run(
                 workflow_cls_or_name,
                 payload,
                 run_id=run_id,
-                parent_run_id=parent_run_id,
                 queue=queue,
+                parent_run_id=parent_run_id,
             )
-        elif existing.status == "pending":
-            await self._enqueue(run_id, workflow_name=existing.name, queue=existing.queue)
 
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
         """Deliver an external signal to ``run_id`` and wake it if waiting."""
@@ -264,8 +272,11 @@ class WorkflowManager:
         is tried again. Failures that the workflow handled stay as they are.
         """
         existing = await self.status(run_id)
-        if existing.status in ("failed", "cancelled"):
-            await self._retry_children_behind(existing)
+        if existing.status == "cancelled" and existing.is_held(self._now()):
+            raise WorkflowError(
+                f"Workflow run {run_id!r} can't be retried while a worker is finishing its active "
+                "step."
+            )
         abandoned = existing.is_abandoned(self._now())
         updated = await self._store.transition_status(
             run_id,
@@ -291,17 +302,6 @@ class WorkflowManager:
             )
         await self._enqueue(run_id, workflow_name=updated.name, queue=updated.queue)
         return updated
-
-    async def _retry_children_behind(self, run: WorkflowRun) -> None:
-        """Retry the child runs because of which ``run`` ended."""
-        for event in await self._store.list_events(run.id):
-            if (event.kind, event.key) != ("run_failed", run.lease_token):
-                continue
-            for child_run_id in event.decode_payload()["child_run_ids"]:
-                child = await self._store.get_run(child_run_id)
-                if child is not None and child.status in ("failed", "cancelled"):
-                    with contextlib.suppress(WorkflowError):  # someone else just retried it
-                        await self.retry(child.id)
 
     async def status(self, run_id: str) -> WorkflowRun:
         """Return the current ``WorkflowRun`` snapshot or raise ``WorkflowNotFoundError``."""
@@ -406,9 +406,16 @@ class WorkflowManager:
             return 1.0
         return max(1.0, (run.leased_until - self._now()).total_seconds())
 
-    async def _renew_lease(self, run: WorkflowRun) -> bool:
-        return run.lease_token is not None and await self._store.renew_lease(
-            run.id, run.lease_token, lease_seconds=self._lease_seconds, now=self._now()
+    async def _renew_lease(
+        self, run: WorkflowRun, *, seconds: float | None = None
+    ) -> WorkflowStatus | None:
+        if run.lease_token is None:
+            return None
+        return await self._store.renew_lease(
+            run.id,
+            run.lease_token,
+            lease_seconds=self._lease_seconds if seconds is None else seconds,
+            now=self._now(),
         )
 
     async def run_once(self, run_id: str) -> WorkflowRun | None:

@@ -22,6 +22,7 @@ from karu.testing import RefreshDatabase, TestClient
 from karu.workflow import (
     DatabaseWorkflowStore,
     MemoryWorkflowStore,
+    StepFailedError,
     Workflow,
     WorkflowContext,
     WorkflowError,
@@ -127,7 +128,7 @@ async def test_retry_restarts_a_run_whose_worker_and_job_are_gone(
     async with _running_app(tmp_path, store_kind, ChargeAndShip) as (client, queue):
         run = await _start_on_worker_that_dies(client, queue)
         await queue.clear()
-        with pytest.raises(WorkflowError, match="another worker is running it"):
+        with pytest.raises(WorkflowError, match="a worker is running it"):
             await karu.workflow.retry(run.id)
 
         client.travel(timedelta(seconds=61))
@@ -170,18 +171,21 @@ async def test_child_started_by_a_worker_that_died_is_not_started_twice() -> Non
             except WorkflowError:
                 return "handled as a failed child"
 
+    class WorkerDied(BaseException):
+        pass
+
     class DiesAfterStartingChild(MemoryWorkflowStore):
         dying = True
 
         async def record_event(self, run_id: str, kind: str, *args: Any, **kwargs: Any) -> Any:
             if kind == "child" and self.dying:
                 self.dying = False
-                raise asyncio.CancelledError
+                raise WorkerDied
             return await super().record_event(run_id, kind, *args, **kwargs)
 
     manager = WorkflowManager(workflows=(Parent, ChargeAndShip), store=DiesAfterStartingChild())
     parent_id = await manager.start(Parent)
-    with pytest.raises(asyncio.CancelledError):
+    with pytest.raises(WorkerDied):
         await manager.run_once(parent_id)
     await manager.run_once(parent_id)
     children = [r for r in await manager.list_runs() if r.parent_run_id == parent_id]
@@ -272,7 +276,9 @@ async def test_parent_wakes_when_the_worker_died_right_after_its_child_finished(
         await queue.ack(handled[0])
         assert await queue.pop(["default"]) is not None  # the child's
         child = (await karu.workflow.list_runs(status="pending"))[0]
-        await workflows.store.update_status(child.id, "completed", result="shipped")
+        await workflows.store.transition_status(
+            child.id, "completed", expected_statuses=(child.status,), result="shipped"
+        )
 
         client.travel(timedelta(seconds=91))
         await _drain(client)
@@ -386,7 +392,7 @@ async def test_step_that_raised_can_be_tried_again_under_its_name() -> None:
             while True:
                 try:
                     return await ctx.step("send", _flaky)
-                except OSError:
+                except StepFailedError:
                     continue
 
     run = await _run_inline(HandRetried)
@@ -463,8 +469,8 @@ async def test_retried_attempts_replay_the_steps_they_already_finished() -> None
 
             try:
                 results = await group()
-            except ConnectionError:
-                results = await group()
+            except StepFailedError:
+                results = await group()  # another group, so it runs all of its branches
             return [*results, await ctx.step("outer", flaky, tries=3)]
 
     manager = WorkflowManager(workflows=(Nested,))
@@ -472,7 +478,7 @@ async def test_retried_attempts_replay_the_steps_they_already_finished() -> None
     await manager.run_once(run_id)
     run = await manager.status(run_id)
     assert (run.status, run.result) == ("completed", ["branch", "ok", "token"]), run.error
-    assert [calls.count(name) for name in ("branch", "token", "outer")] == [1, 1, 3]
+    assert [calls.count(name) for name in ("branch", "token", "outer")] == [2, 1, 3]
 
 
 @pytest.mark.parametrize("kind", ["drain", "receive"])
@@ -519,7 +525,7 @@ async def test_failed_work_does_not_share_inner_results(nesting: str) -> None:
             async def run(name: str, fn: Callable[[], Any]) -> Any:
                 return await (ctx.step(name, fn) if nesting == "step" else ctx.parallel(fn))
 
-            with contextlib.suppress(ConnectionError):
+            with contextlib.suppress(StepFailedError):
                 await run("primary", primary)
             return await run("fallback", fallback)
 
@@ -527,8 +533,8 @@ async def test_failed_work_does_not_share_inner_results(nesting: str) -> None:
     run_id = await manager.start(Fallback)
     await manager.run_once(run_id)
     run = await manager.status(run_id)
-    assert run.status == "failed"
-    assert "'fetch' is used twice" in (run.error or "")
+    assert run.status == "completed", run.error
+    assert run.result == ("fallback" if nesting == "step" else ["fallback"])
 
 
 async def test_worker_that_lost_its_run_stops_retrying_the_step() -> None:
@@ -541,6 +547,8 @@ async def test_worker_that_lost_its_run_stops_retrying_the_step() -> None:
             async def charge() -> None:
                 calls.append(1)
                 await manager.cancel(ctx.run_id)
+                token = ctx.run.lease_token or ""
+                await manager.store.renew_lease(ctx.run_id, token, lease_seconds=0)
                 await manager.retry(ctx.run_id)
                 raise ConnectionError("down")
 

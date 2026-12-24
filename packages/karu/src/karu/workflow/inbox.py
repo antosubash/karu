@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
+from karu._internal.json import encode_json_str
+from karu.workflow.types import WorkflowError, clean_signal_name
+
 if TYPE_CHECKING:
     from karu.workflow.engine import WorkflowContext
 
@@ -31,11 +34,8 @@ class Inbox[T]:
         *,
         schema: type[T] | None = None,
     ) -> None:
-        cleaned = signal_name.strip()
-        if not cleaned:
-            raise ValueError("Workflow inbox signal name must be a non-empty string.")
         self._ctx = ctx
-        self._name = cleaned
+        self._name = clean_signal_name(signal_name)
         self._schema = schema
         self._adapter: TypeAdapter[Any] | None = TypeAdapter(schema) if schema is not None else None
 
@@ -47,11 +47,22 @@ class Inbox[T]:
     def schema(self) -> type[T] | None:
         return self._schema
 
-    def _validate(self, payload: Any) -> T:
-        if self._adapter is not None:
-            validated: T = self._adapter.validate_python(payload)
-            return validated
-        return payload
+    def _validate(self, items: list[tuple[Any, tuple[tuple[str, str], ...]]]) -> list[T]:
+        """Validate each payload; ``retry()`` drops the invalid ones, which are given by event."""
+        if self._adapter is None:
+            return [payload for payload, _ in items]
+        valid: list[T] = []
+        error: Exception | None = None
+        invalid = WorkflowError(f"Workflow signal {self._name!r} has an invalid payload.")
+        for payload, events in items:
+            try:
+                valid.append(self._adapter.validate_json(encode_json_str(payload)))
+            except Exception as exc:
+                error = error or exc
+                invalid._undoes += events
+        if error is not None:
+            raise error from invalid
+        return valid
 
     async def receive(
         self,
@@ -60,10 +71,9 @@ class Inbox[T]:
         key: str | None = None,
     ) -> T:
         """Wait durably for the next signal and validate it against ``schema`` if set."""
-        raw = await self._ctx.wait_for_signal(self._name, timeout=timeout, key=key)
-        return self._validate(raw)
+        received = await self._ctx._receive_signal(self._name, timeout=timeout, key=key)
+        return self._validate([received])[0]
 
     async def drain(self, *, key: str | None = None) -> list[T]:
         """Drain all currently pending signals without suspending (deterministic on replay)."""
-        raw_items = await self._ctx._drain_signals(self._name, key=key)
-        return [self._validate(item) for item in raw_items]
+        return self._validate(await self._ctx._drain_signals(self._name, key=key))

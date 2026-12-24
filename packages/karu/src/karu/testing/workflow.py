@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Callable, Mapping
-from typing import Any, Self
+from typing import Any
 
+from karu.testing._fakes import InstalledFake
 from karu.workflow.manager import WorkflowManager
 from karu.workflow.store import MemoryWorkflowStore
-from karu.workflow.types import WorkflowRun, workflow_name_of
+from karu.workflow.types import (
+    Workflow,
+    WorkflowRun,
+    WorkflowStatus,
+    clean_signal_name,
+    workflow_name_of,
+)
 
 __all__ = ["WorkflowFake", "fake_workflows"]
 
@@ -26,56 +32,52 @@ class _RecordingWorkflowManager(WorkflowManager):
         )
         self._fake = fake
 
-    async def start(
-        self,
-        workflow_cls_or_name: type[Any] | str,
-        payload: Mapping[str, Any] | None = None,
-        *,
-        run_id: str | None = None,
-        queue: str | None = None,
-        parent_run_id: str | None = None,
-    ) -> str:
+    def _resolve_workflow(self, workflow_cls_or_name: type[Any] | str) -> tuple[str, type[Any]]:
+        """Accept a workflow that the app doesn't register: a fake start doesn't run it."""
         name = workflow_name_of(workflow_cls_or_name)
         if name not in self._registry and isinstance(workflow_cls_or_name, type):
             self.register(workflow_cls_or_name)
-        rid = run_id.strip() if isinstance(run_id, str) and run_id.strip() else uuid.uuid4().hex
-        data = dict(payload) if payload is not None else {}
-        await self._store.create_run(
-            run_id=rid,
-            name=name,
-            payload=data,
-            parent_run_id=parent_run_id,
-            queue=queue,
-            now=self._now(),
-        )
-        self._fake.started.append((rid, name, data))
-        return rid
+        return name, self._registry.get(name, Workflow)
+
+    async def _create_run(
+        self,
+        workflow_cls_or_name: type[Any] | str,
+        payload: Mapping[str, Any] | None,
+        **kwargs: Any,
+    ) -> WorkflowRun:
+        run = await super()._create_run(workflow_cls_or_name, payload, **kwargs)
+        self._fake.started.append((run.id, run.name, dict(payload or {})))
+        return run
 
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:
-        sig_name = name.strip()
-        if not sig_name:
-            raise ValueError("Signal name must be a non-empty string.")
-        self._fake.signaled.append((run_id, sig_name, payload))
+        self._fake.signaled.append((run_id, clean_signal_name(name), payload))
         if await self._store.get_run(run_id) is not None:
-            await self._store.record_signal(run_id, sig_name, payload, now=self._now())
+            await super().signal(run_id, name, payload)
 
     async def cancel(self, run_id: str) -> WorkflowRun:
         self._fake.cancelled.append(run_id)
         if await self._store.get_run(run_id) is not None:
             return await super().cancel(run_id)
+        return self._unknown_run(run_id, "cancelled")
+
+    async def _run_to_resume(self, run_id: str) -> WorkflowRun:
+        return await self._store.get_run(run_id) or self._unknown_run(run_id, "waiting")
+
+    def _unknown_run(self, run_id: str, status: WorkflowStatus) -> WorkflowRun:
+        """Stand in for a run that the fake did not start."""
         ts = self._now()
         return WorkflowRun(
             id=run_id,
             name="",
-            status="cancelled",
+            status=status,
             payload={},
             created_at=ts,
             updated_at=ts,
-            completed_at=ts,
+            completed_at=ts if status == "cancelled" else None,
         )
 
 
-class WorkflowFake:
+class WorkflowFake(InstalledFake):
     """Swap an App's WorkflowManager with a recording fake (sync or async context manager)."""
 
     def __init__(self, app_or_client: Any) -> None:
@@ -88,30 +90,11 @@ class WorkflowFake:
             workflows=self._app.workflows.registered_workflows(),
             clock=self._app.clock,
         )
-        self._previous: WorkflowManager | None = None
-        self._active = False
+        super().__init__(self._app.swap_workflows, self._manager)
 
     @property
     def manager(self) -> WorkflowManager:
         return self._manager
-
-    def __enter__(self) -> Self:
-        self._previous = self._app.swap_workflows(self._manager)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            if self._previous is not None:
-                self._app.swap_workflows(self._previous)
-            self._previous = None
-            self._active = False
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
 
     def assert_started(
         self,

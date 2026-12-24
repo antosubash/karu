@@ -22,16 +22,21 @@ class RunWorkflowJob:
 
     __karu_job_name__ = "karu.workflow.run"
     after_commit = True
-    # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
-    # dead worker.
-    timeout = 3600.0
+    # Practically none: each step has a timeout of its own, which fails it. This one would only cut
+    # the step off, to be started again.
+    timeout = 365 * 86400.0
+    # For a store or queue that is briefly down: a workflow's own errors don't fail the job.
+    tries = 10
+    backoff = (1.0, 10.0, 60.0)
 
     run_id: str
     # The end of the sleep or timeout this job was queued for; None for every other wake-up.
     wake_at: str | None = None
+    # Whether it was queued because a child ended, which the run may wait for next to a timer.
+    child_ended: bool = False
 
     def to_payload(self) -> dict[str, Any]:
-        return {"run_id": self.run_id, "wake_at": self.wake_at}
+        return {"run_id": self.run_id, "wake_at": self.wake_at, "child_ended": self.child_ended}
 
     async def handle(self) -> None:
         app = require_app("karu.workflow.run")
@@ -54,6 +59,8 @@ class RunWorkflowJob:
         Running such a turn would queue another timer job, so every extra wake-up would add one
         that repeats at each later sleep.
         """
+        if self.child_ended:
+            return False
         run = await workflows.store.get_run(self.run_id)
         if run is None or run.status != "waiting" or run.wake_at is None:
             return False

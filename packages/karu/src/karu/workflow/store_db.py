@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from karu import dates as karu_date
+from karu._internal.clock import ensure_utc
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.strings import validate_sql_identifier
@@ -32,11 +33,7 @@ _PRUNE_CHUNK = 500
 
 
 def _parse_dt(value: Any) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    return karu_date.parse(str(value))
+    return None if value is None else karu_date.parse(value)
 
 
 def _row_to_run(row: Mapping[str, Any]) -> WorkflowRun:
@@ -113,8 +110,7 @@ class DatabaseWorkflowStore:
         if value is None:
             return None
         if self._resolve_db().dialect.name == "sqlite":
-            dt = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-            return dt.astimezone(UTC).isoformat()
+            return ensure_utc(value).isoformat()
         return value
 
     async def create_run(
@@ -273,14 +269,15 @@ class DatabaseWorkflowStore:
         *,
         lease_seconds: float = DEFAULT_LEASE_SECONDS,
         now: datetime | None = None,
-    ) -> bool:
+    ) -> WorkflowStatus | None:
         until = self._now(now) + timedelta(seconds=lease_seconds)
         res = await self._resolve_db().exec(
             f"UPDATE {self._runs_table} SET leased_until = :leased_until "  # noqa: S608
-            "WHERE id = :id AND lease_token = :lease_token RETURNING id",
+            "WHERE id = :id AND lease_token = :lease_token "
+            "AND status IN ('running', 'cancelled') RETURNING status",
             {"id": run_id, "lease_token": lease_token, "leased_until": self._db_dt(until)},
         )
-        return bool(res.rows)
+        return res.rows[0]["status"] if res.rows else None
 
     async def record_event(
         self,
@@ -296,6 +293,16 @@ class DatabaseWorkflowStore:
         async with self._resolve_db().transaction():
             await self._lock_run(run_id, lease_token)
             await self._insert_event(run_id, kind, key, encoded, self._now(now))
+        event = await self._find_event(run_id, kind, key)
+        if event is None:
+            raise WorkflowNotFoundError(
+                f"Failed to read recorded event ({kind}, {key}) for {run_id!r}."
+            )
+        return event
+
+    async def _find_event(self, run_id: str, kind: str, key: str | None) -> WorkflowEvent | None:
+        if key is None:
+            return None
         row: dict[str, Any] | None = await (
             self._resolve_db()
             .table(self._history_table)
@@ -305,11 +312,7 @@ class DatabaseWorkflowStore:
             .use_writer()
             .first()
         )
-        if row is None:
-            raise WorkflowNotFoundError(
-                f"Failed to read recorded event ({kind}, {key}) for {run_id!r}."
-            )
-        return _row_to_event(row)
+        return None if row is None else _row_to_event(row)
 
     async def _lock_run(self, run_id: str, lease_token: str | None) -> None:
         """Lock the run's row for this transaction, so no other worker can claim it meanwhile."""
@@ -372,7 +375,7 @@ class DatabaseWorkflowStore:
                     "name": name,
                     "payload_json": encode_json_str(payload),
                     "consumed_at": None,
-                    "created_at": ts,
+                    "created_at": self._db_dt(ts),
                 }
             )
         )
@@ -396,6 +399,9 @@ class DatabaseWorkflowStore:
         )
         async with self._resolve_db().transaction():
             await self._lock_run(run_id, lease_token)
+            read = await self._find_event(run_id, "signal", event_key)
+            if read is not None:
+                return True, read.decode_payload()["payload"]
             res = await self._resolve_db().exec(
                 sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
             )
@@ -403,7 +409,7 @@ class DatabaseWorkflowStore:
                 return False, None
             payload = decode_json(str(res.rows[0]["payload_json"]))
             if event_key is not None:
-                encoded = encode_json_str({"timed_out": False, "payload": payload})
+                encoded = encode_json_str({"payload": payload})
                 await self._insert_event(run_id, "signal", event_key, encoded, ts)
         return True, payload
 
@@ -424,6 +430,9 @@ class DatabaseWorkflowStore:
         )
         async with self._resolve_db().transaction():
             await self._lock_run(run_id, lease_token)
+            read = await self._find_event(run_id, "signal_drain", event_key)
+            if read is not None:
+                return list(read.decode_payload())
             res = await self._resolve_db().exec(
                 sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
             )
@@ -447,12 +456,12 @@ class DatabaseWorkflowStore:
         )
         return row is not None
 
-    async def _apply_status_update(
+    async def transition_status(
         self,
         run_id: str,
         status: WorkflowStatus,
         *,
-        expected_statuses: Sequence[WorkflowStatus] | None,
+        expected_statuses: Sequence[WorkflowStatus],
         lease_token: str | None = None,
         result: Any = _UNSET,
         error: str | None = _UNSET,
@@ -483,20 +492,18 @@ class DatabaseWorkflowStore:
             sets.append("completed_at = :completed_at")
             params["completed_at"] = self._db_dt(ts)
 
-        if status != "running":
+        if status not in ("running", "cancelled"):
             sets.append("leased_until = NULL")
         if status in ("pending", "waiting"):
             # A finished or cancelled run keeps its token, so a step still in flight can save its
             # result; one that is up for grabs again does not.
             sets.append("lease_token = NULL")
 
-        where_sql = "id = :id"
-        if expected_statuses is not None:
-            placeholders, status_params = _status_params(expected_statuses)
-            if not placeholders:
-                return None
-            params.update(status_params)
-            where_sql += f" AND status IN ({placeholders})"
+        placeholders, status_params = _status_params(expected_statuses)
+        if not placeholders:
+            return None
+        params.update(status_params)
+        where_sql = f"id = :id AND status IN ({placeholders})"
         if lease_token is not None:
             where_sql += " AND lease_token = :lease_token"
             params["lease_token"] = lease_token
@@ -506,57 +513,3 @@ class DatabaseWorkflowStore:
         if not res.rows:
             return None
         return _row_to_run(res.rows[0])
-
-    async def transition_status(
-        self,
-        run_id: str,
-        status: WorkflowStatus,
-        *,
-        expected_statuses: Sequence[WorkflowStatus],
-        lease_token: str | None = None,
-        result: Any = _UNSET,
-        error: str | None = _UNSET,
-        wake_at: datetime | None = _UNSET,
-        waiting_signal: str | None = _UNSET,
-        completed_at: datetime | None = _UNSET,
-        now: datetime | None = None,
-    ) -> WorkflowRun | None:
-        return await self._apply_status_update(
-            run_id,
-            status,
-            expected_statuses=expected_statuses,
-            lease_token=lease_token,
-            result=result,
-            error=error,
-            wake_at=wake_at,
-            waiting_signal=waiting_signal,
-            completed_at=completed_at,
-            now=now,
-        )
-
-    async def update_status(
-        self,
-        run_id: str,
-        status: WorkflowStatus,
-        *,
-        result: Any = _UNSET,
-        error: str | None = _UNSET,
-        wake_at: datetime | None = _UNSET,
-        waiting_signal: str | None = _UNSET,
-        completed_at: datetime | None = _UNSET,
-        now: datetime | None = None,
-    ) -> WorkflowRun:
-        updated = await self._apply_status_update(
-            run_id,
-            status,
-            expected_statuses=None,
-            result=result,
-            error=error,
-            wake_at=wake_at,
-            waiting_signal=waiting_signal,
-            completed_at=completed_at,
-            now=now,
-        )
-        if updated is None:
-            raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
-        return updated

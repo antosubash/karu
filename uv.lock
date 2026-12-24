@@ -127,6 +127,15 @@ wheels = [
 ]
 
 [[package]]
+name = "babel"
+version = "2.19.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/32/44/744169ce3677a541439bc9506ef08bd85674e9d6e3895ebe5a87ff65fb7a/babel-2.19.0.tar.gz", hash = "sha256:fddd2cbbbac7c299af3c2880be23609c331bd94f0912baca6cb0abfe054dfc27", size = 10695455, upload-time = "2026-11-24T20:14:32.427Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/71/3b/ddf4b07be846bfa361683729b5948c9c61a87fbdf09e69540d8e586bb7c5/babel-2.19.0-py3-none-any.whl", hash = "sha256:6d49734aed1d595b2c065d012174df8c83964692f26fc461702281634dd7555b", size = 10983582, upload-time = "2026-11-24T20:14:30.163Z" },
+]
+
+[[package]]
 name = "bcrypt"
 version = "5.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -896,6 +905,9 @@ db = [
     { name = "alembic" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
+i18n = [
+    { name = "babel" },
+]
 mail = [
     { name = "aiosmtplib" },
 ]
@@ -935,6 +947,7 @@ requires-dist = [
     { name = "alembic", marker = "extra == 'postgres'", specifier = ">=1.14" },
     { name = "alembic", marker = "extra == 'sqlite'", specifier = ">=1.14" },
     { name = "argon2-cffi", specifier = ">=23.1" },
+    { name = "babel", marker = "extra == 'i18n'", specifier = ">=2.16" },
     { name = "bcrypt", marker = "extra == 'bcrypt'", specifier = ">=4.2" },
     { name = "click", specifier = ">=8.1" },
     { name = "croniter", marker = "extra == 'schedule'", specifier = ">=5.0" },
@@ -960,18 +973,18 @@ requires-dist = [
     { name = "structlog", specifier = ">=25.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
-provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "bcrypt", "schedule", "testing", "otel"]
+provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "bcrypt", "schedule", "i18n", "testing", "otel"]
 
 [[package]]
 name = "karu-starter"
 version = "0.1.0"
 source = { virtual = "starter" }
 dependencies = [
-    { name = "karu", extra = ["sqlite"] },
+    { name = "karu", extra = ["i18n", "sqlite"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "karu", extras = ["sqlite"], editable = "packages/karu" }]
+requires-dist = [{ name = "karu", extras = ["sqlite", "i18n"], editable = "packages/karu" }]
 
 [[package]]
 name = "karu-workspace"
@@ -980,7 +993,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "karu", extra = ["bcrypt", "mail", "otel", "postgres", "redis", "schedule", "sqlite", "storage", "testing"] },
+    { name = "karu", extra = ["bcrypt", "i18n", "mail", "otel", "postgres", "redis", "schedule", "sqlite", "storage", "testing"] },
     { name = "playwright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -996,7 +1009,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "testing"], editable = "packages/karu" },
+    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "i18n", "testing"], editable = "packages/karu" },
     { name = "playwright", specifier = ">=1.49" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },

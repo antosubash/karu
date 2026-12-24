@@ -67,6 +67,7 @@ async def execute_envelope(
     """
     state = tracker if tracker is not None else SettleTracker()
     async with enter_unit(manager.app, clock=manager.clock) as unit:
+        unit.locale = envelope.locale
         tracer = queue_tracer(manager)
         span_cm: Any = (
             contextlib.nullcontext(None)

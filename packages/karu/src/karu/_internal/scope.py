@@ -34,6 +34,7 @@ __all__ = [
     "UnitScope",
     "after_commit",
     "bind_tx",
+    "chosen_locale",
     "create_background_context",
     "current_app",
     "current_tx",
@@ -46,6 +47,7 @@ __all__ = [
     "is_tx_suppressed",
     "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
+    "override_locale",
     "require_app",
     "require_unit",
     "reset_tx",
@@ -59,7 +61,7 @@ __all__ = [
 class UnitScope:
     """Isolated per-unit-of-work state stored in a single ContextVar."""
 
-    __slots__ = ("app", "clock", "extras", "finisher", "once", "request")
+    __slots__ = ("app", "clock", "extras", "finisher", "locale", "once", "request")
 
     def __init__(
         self,
@@ -69,12 +71,14 @@ class UnitScope:
         finisher: Finisher | None = None,
         once: OnceStore | None = None,
         request: Any = None,
+        locale: str | None = None,
     ) -> None:
         self.app = app
         self.clock: Clock = clock if clock is not None else SystemClock()
         self.once: OnceStore | None = once
         self.finisher: Finisher | None = finisher
         self.request: Any = request
+        self.locale: str | None = locale
         self.extras: dict[str, Any] | None = None
 
     def ensure_once(self) -> OnceStore:
@@ -105,6 +109,11 @@ _tx_suppressed: contextvars.ContextVar[bool] = contextvars.ContextVar(
 _log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar("karu_log_attrs", default=())
 _hidden_log_attrs: contextvars.ContextVar[LogAttrs] = contextvars.ContextVar(
     "karu_hidden_log_attrs", default=()
+)
+# A temporary language (``use_locale``). It is not a UnitScope slot because sibling tasks share
+# the UnitScope, and one task's switch must not leak into another.
+_locale_override: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "karu_locale_override", default=None
 )
 
 
@@ -173,6 +182,24 @@ def after_commit(fn: FinishCallback) -> Awaitable[Any] | Any | None:
     return fn()
 
 
+def chosen_locale() -> str | None:
+    """Return the language picked for this unit of work, or ``None`` for the app's default."""
+    override = _locale_override.get()
+    if override is not None:
+        return override
+    unit = _unit_scope.get()
+    return unit.locale if unit is not None else None
+
+
+@contextlib.contextmanager
+def override_locale(locale: str) -> Generator[None]:
+    token = _locale_override.set(locale)
+    try:
+        yield
+    finally:
+        _locale_override.reset(token)
+
+
 def get_log_attrs() -> LogAttrs:
     return _log_attrs.get()
 
@@ -237,12 +264,18 @@ def snapshot_for_finish() -> contextvars.Context:
 def create_background_context(unit: UnitScope) -> contextvars.Context:
     """Build an isolated background ContextVar mapping without request or DB tx state."""
     bg_unit = UnitScope(
-        unit.app, clock=unit.clock, finisher=Finisher(), once=OnceStore(), request=None
+        unit.app,
+        clock=unit.clock,
+        finisher=Finisher(),
+        once=OnceStore(),
+        request=None,
+        locale=chosen_locale(),
     )
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
     snap.run(_clear_tx_maps)
     snap.run(_unit_scope.set, bg_unit)
+    snap.run(_locale_override.set, None)
     snap.run(reset_computing_chain)
     return snap
 
@@ -269,6 +302,7 @@ async def enter_unit(
     tx_mod = sys.modules.get("karu.db.tx_context")
     db_map_var = None if preserve_tx or tx_mod is None else getattr(tx_mod, "_db_tx_map", None)
     db_map_tok = db_map_var.set(()) if db_map_var is not None else None
+    locale_token = _locale_override.set(None)
     log_token, hidden_token = _log_attrs.set(()), _hidden_log_attrs.set(())
     try:
         yield unit
@@ -280,6 +314,7 @@ async def enter_unit(
         finally:
             _hidden_log_attrs.reset(hidden_token)
             _log_attrs.reset(log_token)
+            _locale_override.reset(locale_token)
             if db_map_var is not None and db_map_tok is not None:
                 db_map_var.reset(db_map_tok)
             _tx_scope.reset(tx_token)

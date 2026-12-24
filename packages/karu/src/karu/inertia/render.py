@@ -11,8 +11,10 @@ from markupsafe import Markup
 from karu._internal.json import html_safe_json_dumps
 from karu._internal.scope import current_unit, require_unit
 from karu.head.head import Head, HeadConfig
+from karu.i18n import current_locale
 from karu.inertia.devtools import DevToolsRecorder
 from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict
+from karu.inertia.props import once
 from karu.inertia.ssr import SSRClient
 from karu.view.assets import VendorAssets
 from karu.view.engine import ViewEngine
@@ -23,6 +25,7 @@ from karu.web.response import json as json_response
 
 if TYPE_CHECKING:
     from karu.config.models import InertiaConfig
+    from karu.i18n import Translations
     from karu.web.request import Request
 
 __all__ = [
@@ -101,6 +104,8 @@ class InertiaManager:
         self.app_env = app_env
         self._logger = logger
         self.shared: dict[str, Any] = {}
+        #: The app's languages; when set, every page receives the ``i18n`` prop.
+        self.translations: Translations | None = None
 
     def version(self) -> str:
         """Return the current asset version string."""
@@ -122,7 +127,11 @@ class InertiaManager:
         existing[key] = value
 
     def _merged_shared(self) -> dict[str, Any]:
-        merged = dict(self.shared)
+        merged: dict[str, Any] = {}
+        if self.translations is not None:
+            key, payload = self.translations.frontend(current_locale())
+            merged["i18n"] = once(lambda: payload, key=key)
+        merged.update(self.shared)
         unit = current_unit()
         if unit is not None:
             req_shared = unit.get_extra(INERTIA_SHARED_EXTRA_KEY)
@@ -286,7 +295,7 @@ def build_inertia_manager(app: Any) -> InertiaManager:
     else:
         ssr_client = None
     devtools = DevToolsRecorder(allowed_hosts=cfg.devtools_hosts, app_env=app.config.app.env)
-    return InertiaManager(
+    manager = InertiaManager(
         app.views,
         app.vite,
         app.head_config,
@@ -298,3 +307,6 @@ def build_inertia_manager(app: Any) -> InertiaManager:
         app_env=app.config.app.env,
         logger=app.logger,
     )
+    if app.translations.enabled:
+        manager.translations = app.translations
+    return manager

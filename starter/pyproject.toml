@@ -3,7 +3,7 @@ name = "karu-starter"
 version = "0.1.0"
 description = "Full-stack starter application skeleton for Karu"
 requires-python = ">=3.12"
-dependencies = ["karu[sqlite]"]
+dependencies = ["karu[sqlite,i18n]"]
 
 [tool.uv]
 package = false

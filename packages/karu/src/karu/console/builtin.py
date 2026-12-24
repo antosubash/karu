@@ -291,6 +291,7 @@ def default_commands() -> tuple[Command, ...]:
     from karu.cache.commands import CacheClearCommand, CachePruneCommand
     from karu.event.commands import EventListCommand
     from karu.feature.commands import FeaturePurgeCommand
+    from karu.i18n.commands import I18nCheckCommand, I18nExtractCommand
     from karu.openapi.commands import OpenAPIExportCommand
     from karu.queue.commands import (
         MakeJobCommand,
@@ -344,6 +345,8 @@ def default_commands() -> tuple[Command, ...]:
         CacheClearCommand(),
         CachePruneCommand(),
         FeaturePurgeCommand(),
+        I18nCheckCommand(),
+        I18nExtractCommand(),
         SearchImportCommand(),
         SearchFlushCommand(),
         SearchStatusCommand(),

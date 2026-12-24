@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
@@ -11,6 +12,7 @@ _BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
 __all__ = [
     "build_feature_manager",
     "build_search_engine",
+    "build_translations",
     "build_workflow_store",
     "resolve_metrics_config",
     "resolve_openapi_config",
@@ -80,6 +82,23 @@ def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Excep
         if wf_store not in _BUILTIN_WORKFLOW_STORES:
             errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {wf_store!r}."))
     _validate_search_config(opts, cfg, errors)
+
+
+def build_translations(opts: Any, cfg: Any, env: Any, registrar: Any) -> Any:
+    """Load every language at boot. Raises ``TranslationFileError`` or ``ValueError``."""
+    from karu.i18n.catalog import Translations
+
+    path = None
+    if opts.locales_path is not None:
+        path = Path(opts.locales_path)
+        if not path.is_absolute():
+            path = (Path(env.root) if env.root is not None else Path.cwd()) / path
+    return Translations(
+        path,
+        default=cfg.app.locale,
+        package_paths=tuple(reversed(registrar.translation_dirs)),
+        auto_reload=cfg.app.env == "local" or cfg.app.debug,
+    )
 
 
 def build_feature_manager(app: Any) -> Any:

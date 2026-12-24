@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -9,6 +11,7 @@ from typing import Any
 from karu._internal.callables import await_if_needed, takes_positional
 from karu._internal.json import copy_value, json_value
 from karu._internal.scope import current_tx, current_unit
+from karu.feature.rollout import Rollout
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
 from karu.feature.types import (
@@ -18,9 +21,11 @@ from karu.feature.types import (
     validate_feature_definition,
     validate_feature_name,
 )
+from karu.feature.visitor import Visitor
 
 __all__ = ["EveryoneFeatures", "FeatureManager", "ScopedFeatures"]
 
+_logger = logging.getLogger("karu.feature")
 _FEATURE_MEMO_KEY = "karu.feature.memo"
 _FEATURE_TX_KEY = "karu.feature.tx_observers"
 
@@ -164,6 +169,8 @@ class FeatureManager:
     ) -> None:
         """Register a feature flag resolver or static boolean."""
         key = validate_feature_definition(name, resolver)
+        if isinstance(resolver, Rollout) and not resolver.salt:
+            resolver = dataclasses.replace(resolver, salt=key)
         if not overwrite and key in self._definitions:
             raise ValueError(f"Duplicate feature flag name: {key!r}.")
         self._definitions[key] = resolver
@@ -269,6 +276,8 @@ class FeatureManager:
         resolved = json_value(
             defn if isinstance(defn, bool) else await await_if_needed(defn(scope))
         )
+        if isinstance(defn, Rollout) or (isinstance(defn, bool) and isinstance(scope, Visitor)):
+            return resolved  # the same every time, so a row per visitor would add nothing
         if not await self._store.add(key, scope_key, resolved):
             # Another check or an activate() stored a value while the resolver ran: it wins.
             found, stored = await self._store.get(key, scope_key)
@@ -332,6 +341,12 @@ class FeatureManager:
     async def update_all(self, name: str, value: Any) -> int:
         """Overwrite every stored value of ``name`` and return how many scopes changed."""
         key = validate_feature_name(name)
+        if isinstance(self._definitions.get(key), Rollout):
+            _logger.warning(
+                "feature.rollout_not_stored: %r is a Rollout, so only scopes with a stored value "
+                "changed; change its percentage to change the others",
+                key,
+            )
         updated = await self._store.update_all(key, json_value(value))
         self._watch_tx_rollback()
         self.drop_memos({key})

@@ -9,6 +9,7 @@ from karu._internal.scope import require_app
 from karu.feature.commands import FeaturePurgeCommand
 from karu.feature.manager import EveryoneFeatures, FeatureManager, ScopedFeatures
 from karu.feature.middleware import RequireFeature
+from karu.feature.rollout import Rollout
 from karu.feature.scope import GLOBAL_SCOPE_KEY, serialize_scope
 from karu.feature.store import (
     DatabaseFeatureStore,
@@ -22,6 +23,7 @@ from karu.feature.types import (
     FeatureScope,
     FeatureStore,
 )
+from karu.feature.visitor import IdentifyVisitor, Visitor, visitor
 
 __all__ = [
     "GLOBAL_SCOPE_KEY",
@@ -33,9 +35,12 @@ __all__ = [
     "FeatureResolver",
     "FeatureScope",
     "FeatureStore",
+    "IdentifyVisitor",
     "MemoryFeatureStore",
     "RequireFeature",
+    "Rollout",
     "ScopedFeatures",
+    "Visitor",
     "activate",
     "active",
     "all_active",
@@ -52,6 +57,7 @@ __all__ = [
     "some_active",
     "value",
     "values",
+    "visitor",
     "when",
 ]
 

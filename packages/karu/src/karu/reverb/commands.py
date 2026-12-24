@@ -10,10 +10,10 @@ import click
 
 from karu._internal.routepattern import normalize_uri
 from karu.console._click import ValueOption
-from karu.console._serve import GracefulServer, build_uvicorn_config
+from karu.console._serve import HOST_OPTION, GracefulServer, build_uvicorn_config, url_host
 from karu.console.command import ConsoleContext
 from karu.reverb.protocol import serve as serve_reverb
-from karu.web._readiness import build_readiness_response
+from karu.web._readiness import probe_response
 from karu.web.asgi import handle_lifespan
 from karu.web.body import ASGIReceive
 from karu.web.response import text
@@ -62,16 +62,9 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
         if scope_type == "http":
             method = str(scope.get("method", "GET")).upper()
             path = normalize_uri(str(scope.get("path", "/")))
-            if health_path is not None and method in ("GET", "HEAD") and path == health_path:
-                await send_buffered(send, text("ok", status=200), head_request=(method == "HEAD"))
-                return
-            if ready_path is not None and method in ("GET", "HEAD") and path == ready_path:
-                resp = await build_readiness_response(app)
-                await send_buffered(send, resp, head_request=(method == "HEAD"))
-                return
-            await send_buffered(
-                send, text("Not Found", status=404), head_request=(method == "HEAD")
-            )
+            probe = await probe_response(app, method, path, health=health_path, ready=ready_path)
+            resp = probe or text("Not Found", status=404)
+            await send_buffered(send, resp, head_request=(method == "HEAD"))
             return
 
         if scope_type != "websocket":
@@ -125,7 +118,7 @@ class ReverbStartCommand:
     manages_lifespan = True
     description = "Run the standalone Reverb WebSocket server with Uvicorn."
     params = (
-        ValueOption(["--host"], help="Address to listen on (SERVER_HOST)."),
+        HOST_OPTION,
         ValueOption(
             ["--port"],
             type=click.IntRange(0, 65535),
@@ -139,9 +132,7 @@ class ReverbStartCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("reverb:start requires an application instance.")
-            return 1
+        c.require_app()
         cfg = c.app.config
         host = c.params["host"] or cfg.server.host
         port: int = c.params["port"]
@@ -153,10 +144,8 @@ class ReverbStartCommand:
             port=port,
             shutdown_timeout=cfg.server.shutdown_timeout,
         )
-        server = GracefulServer(uv_config)
-        server.on_exit = c.app.stop_event.set
-        display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
-        c.info(f"Reverb WebSocket server listening on ws://{display_host}:{port}{ws_path}")
+        server = GracefulServer(uv_config, on_exit=c.app.stop_event.set)
+        c.info(f"Reverb WebSocket server listening on ws://{url_host(host)}:{port}{ws_path}")
         if cfg.broadcast.driver == "local":
             c.warning(
                 "BROADCAST_DRIVER is 'local': broadcasts from other processes, such as your web "

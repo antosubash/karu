@@ -78,7 +78,7 @@ async def test_help_serve_shows_usage_and_serve_prints_banner(
     served: list[tuple[str, int]] = []
 
     class _FakeServer:
-        def __init__(self, cfg: uvicorn.Config) -> None:
+        def __init__(self, cfg: uvicorn.Config, *, on_exit: Any = None) -> None:
             self._cfg = cfg
 
         async def serve(self) -> None:

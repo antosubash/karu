@@ -44,9 +44,7 @@ class MigrateCommand:
     description = "Run pending database migrations."
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("migrate requires an application instance.")
-            return 1
+        c.require_app()
         ran = await c.app.migrator().run(lock=_migration_lock(c.app))
         if not ran:
             c.info("Nothing to migrate.")
@@ -64,9 +62,7 @@ class MigrateFreshCommand:
     description = "Drop all tables and re-run all migrations."
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("migrate:fresh requires an application instance.")
-            return 1
+        c.require_app()
         if not c.confirm_to_proceed("Drop all tables and re-run all migrations?"):
             return 1
         ran = await c.app.migrator().fresh(lock=_migration_lock(c.app))
@@ -87,9 +83,7 @@ class MigrateStatusCommand:
     params = (click.Option(["--json"], is_flag=True, help="Print JSON."),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("migrate:status requires an application instance.")
-            return 1
+        c.require_app()
         statuses = await c.app.migrator().status()
         if c.params["json"]:
             records = [
@@ -145,9 +139,7 @@ class SchemaDumpCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("schema:dump requires an application instance.")
-            return 1
+        c.require_app()
         sql = await dump_schema(c.app.db)
         if c.params["stdout"]:
             c.echo_raw(sql)

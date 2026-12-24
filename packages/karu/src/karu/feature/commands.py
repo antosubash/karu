@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import click
 
-from karu._internal.scope import get_attr_without_masking
 from karu.console.command import ConsoleContext
 
 __all__ = ["FeaturePurgeCommand"]
@@ -18,10 +17,7 @@ class FeaturePurgeCommand:
     params = (click.Argument(["names"], nargs=-1),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        features = get_attr_without_masking(c.app, "features") if c.app is not None else None
-        if features is None:
-            c.error("Feature manager is not configured on this app.")
-            return 1
+        features = c.require_service("features", "Feature manager")
         names = c.params["names"]
         if names:
             count = await features.purge(names)

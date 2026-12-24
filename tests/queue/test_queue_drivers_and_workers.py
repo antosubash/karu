@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import math
 import uuid
 from dataclasses import dataclass
@@ -12,15 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rich.console import Console as RichConsole
+from console_helpers import console_ctx
 
 from karu._internal.clock import FrozenClock
 from karu._internal.json import SecretStr
 from karu._internal.scope import enter_unit, get_hidden_log_attrs, set_hidden_log_attrs
 from karu.cache import CacheManager, MemoryStore
 from karu.config.models import DatabaseConfig
-from karu.console import parse_params
-from karu.console.command import ConsoleContext
 from karu.db import open_db
 from karu.event import Dispatcher
 from karu.queue import (
@@ -68,28 +65,6 @@ class _AppStub:
     queue: QueueManager
     env: Any = None
     cache: Any = None
-
-
-def _make_ctx(
-    app: Any,
-    args: tuple[str, ...] = (),
-    *,
-    env_name: str = "testing",
-    force: bool = False,
-    input_fn: Any = None,
-    command: Any,
-) -> tuple[ConsoleContext, io.StringIO]:
-    buf = io.StringIO()
-    rich_console = RichConsole(file=buf, force_terminal=False, width=120)
-    ctx = ConsoleContext(
-        app=app,
-        console=rich_console,
-        params=parse_params(command, args),
-        env_name=env_name,
-        force=force,
-        input_fn=input_fn,
-    )
-    return ctx, buf
 
 
 async def _exercise_driver_contract(driver: Any, clock: FrozenClock, *, conn_name: str) -> None:
@@ -767,57 +742,57 @@ async def test_cli_commands_and_make_job(tmp_path: Path) -> None:
 
     # queue:work --once
     await mgr.dispatch(CliJob("hello"))
-    ctx, buf = _make_ctx(app, ("--once", "--queue=default"), command=QueueWorkCommand())
+    ctx, buf = console_ctx(app, ("--once", "--queue=default"), command=QueueWorkCommand())
     assert await QueueWorkCommand().handle(ctx) == 0
     assert ran == ["hello"]
     assert "Processed 1 job(s)." in buf.getvalue()
 
     # queue:failed -> queue:retry -> queue:forget -> queue:flush
     await mgr.dispatch(CliJob("fail"))
-    ctx, _ = _make_ctx(app, ("--once",), command=QueueWorkCommand())
+    ctx, _ = console_ctx(app, ("--once",), command=QueueWorkCommand())
     await QueueWorkCommand().handle(ctx)
-    ctx_f, buf_f = _make_ctx(app, command=QueueFailedCommand())
+    ctx_f, buf_f = console_ctx(app, command=QueueFailedCommand())
     assert await QueueFailedCommand().handle(ctx_f) == 0
     failed = await drv.failed_jobs()
     assert len(failed) == 1
     assert failed[0]["uuid"] in buf_f.getvalue()
 
-    ctx_r, _ = _make_ctx(app, (failed[0]["uuid"],), command=QueueRetryCommand())
+    ctx_r, _ = console_ctx(app, (failed[0]["uuid"],), command=QueueRetryCommand())
     assert await QueueRetryCommand().handle(ctx_r) == 0
     assert await drv.failed_jobs() == []
     assert await drv.size("default") == 1
 
     # Re-fail and forget
-    ctx_w2, _ = _make_ctx(app, ("--once",), command=QueueWorkCommand())
+    ctx_w2, _ = console_ctx(app, ("--once",), command=QueueWorkCommand())
     await QueueWorkCommand().handle(ctx_w2)
     failed2 = await drv.failed_jobs()
-    ctx_fg, _ = _make_ctx(app, (failed2[0]["uuid"],), command=QueueForgetCommand())
+    ctx_fg, _ = console_ctx(app, (failed2[0]["uuid"],), command=QueueForgetCommand())
     assert await QueueForgetCommand().handle(ctx_fg) == 0
     assert await drv.failed_jobs() == []
 
     # Re-fail and flush
     await mgr.dispatch(CliJob("fail"))
-    await QueueWorkCommand().handle(_make_ctx(app, ("--once",), command=QueueWorkCommand())[0])
-    ctx_fl, buf_fl = _make_ctx(app, command=QueueFlushCommand())
+    await QueueWorkCommand().handle(console_ctx(app, ("--once",), command=QueueWorkCommand())[0])
+    ctx_fl, buf_fl = console_ctx(app, command=QueueFlushCommand())
     assert await QueueFlushCommand().handle(ctx_fl) == 0
     assert "Flushed 1 failed job(s)." in buf_fl.getvalue()
 
     # queue:clear production guard
     await mgr.dispatch(CliJob("keep"))
-    ctx_prod, _ = _make_ctx(
+    ctx_prod, _ = console_ctx(
         app, env_name="production", input_fn=lambda _p: "n", command=QueueClearCommand()
     )
     assert await QueueClearCommand().handle(ctx_prod) == 1
     assert await drv.size("default") == 1
 
-    ctx_force, _ = _make_ctx(app, env_name="production", force=True, command=QueueClearCommand())
+    ctx_force, _ = console_ctx(app, env_name="production", force=True, command=QueueClearCommand())
     assert await QueueClearCommand().handle(ctx_force) == 0
     assert await drv.size("default") == 0
 
     # make:job validation & generation
-    bad_ctx, _ = _make_ctx(app, ("../EvilJob", "--dir", str(tmp_path)), command=MakeJobCommand())
+    bad_ctx, _ = console_ctx(app, ("../EvilJob", "--dir", str(tmp_path)), command=MakeJobCommand())
     assert await MakeJobCommand().handle(bad_ctx) == 1
-    ok_ctx, ok_buf = _make_ctx(
+    ok_ctx, ok_buf = console_ctx(
         app, ("SendWelcomeEmail", "--dir", str(tmp_path)), command=MakeJobCommand()
     )
     assert await MakeJobCommand().handle(ok_ctx) == 0

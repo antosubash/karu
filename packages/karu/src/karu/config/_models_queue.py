@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from karu.config._names import normalize_names
 from karu.config.env import Env
 
 __all__ = ["QueueConfig", "queue_from_env"]
@@ -16,6 +17,9 @@ class QueueConfig:
     retry_after: float = 90.0
     timeout: float = 60.0
     prefix: str = "karu_q:"
+
+    def __post_init__(self) -> None:
+        normalize_names(self, "driver")
 
 
 def queue_from_env(env: Env, base: QueueConfig) -> QueueConfig:

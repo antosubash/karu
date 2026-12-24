@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
-from rich.console import Console as RichConsole
+from console_helpers import console_ctx
 
 from karu import App, Options, StartupError
 from karu import queue as queue_mod
@@ -23,8 +23,6 @@ from karu._internal.scope import enter_unit
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
-from karu.console import parse_params
-from karu.console.command import ConsoleContext
 from karu.db import open_db
 from karu.db.tx_context import _db_tx_map
 from karu.event import Dispatcher, ListenerRegistration
@@ -62,17 +60,6 @@ class _RegEvent:
 class _AppStub:
     queue: QueueManager
     stop_event: asyncio.Event
-
-
-def _ctx(app: Any, *args: str) -> ConsoleContext:
-    import io
-
-    return ConsoleContext(
-        app=app,
-        console=RichConsole(file=io.StringIO(), force_terminal=False),
-        params=parse_params(QueueWorkCommand(), args),
-        env_name="testing",
-    )
 
 
 async def test_listener_registration_preserves_queued_metadata() -> None:
@@ -403,7 +390,9 @@ async def test_queue_work_uses_app_stop_event_and_signal_cleanup() -> None:
     stop_event = asyncio.Event()
     app = _AppStub(queue=mgr, stop_event=stop_event)
     prev_handler = signal.getsignal(signal.SIGTERM)
-    task = asyncio.create_task(QueueWorkCommand().handle(_ctx(app, "--queue=default")))
+    command = QueueWorkCommand()
+    ctx, _ = console_ctx(app, ("--queue=default",), command=command, env_name="testing")
+    task = asyncio.create_task(command.handle(ctx))
     await asyncio.sleep(0.03)
     stop_event.set()
     rc = await asyncio.wait_for(task, timeout=2.0)

@@ -25,7 +25,7 @@ from karu.routing.matcher import CompiledRoute, CompiledRouter
 from karu.tracing.context import parse_traceparent, set_trace_context
 from karu.web._exchange import HttpExchange, KernelSettings
 from karu.web._handler_guard import check_unawaited, guard_handler
-from karu.web._readiness import build_readiness_response
+from karu.web._readiness import probe_response
 from karu.web.asgi import (
     handle_lifespan,
     is_api_path,
@@ -41,7 +41,7 @@ from karu.web.errors import Errors
 from karu.web.input import media_type
 from karu.web.proxy import Proxies, parse_proxies
 from karu.web.request import Request
-from karu.web.response import Response, no_content, text
+from karu.web.response import Response, no_content
 from karu.web.send import ASGISend, send_buffered
 from karu.web.websocket import handle_websocket
 
@@ -162,16 +162,11 @@ class Kernel:
 
         method = str(scope.get("method", "GET")).upper()
         path = normalize_path(str(scope.get("path", "/")))
-        if (
-            self._health_path is not None
-            and method in ("GET", "HEAD")
-            and path == self._health_path
-        ):
-            await send_buffered(send, text("ok", status=200), head_request=(method == "HEAD"))
-            return
-        if self._ready_path is not None and method in ("GET", "HEAD") and path == self._ready_path:
-            ready_resp = await build_readiness_response(self._app)
-            await send_buffered(send, ready_resp, head_request=(method == "HEAD"))
+        probe = await probe_response(
+            self._app, method, path, health=self._health_path, ready=self._ready_path
+        )
+        if probe is not None:
+            await send_buffered(send, probe, head_request=(method == "HEAD"))
             return
 
         await self._handle_http(scope, receive, send, path)

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import uvicorn
 
 from karu.app import App
+from karu.console._serve import url_host
 from karu.options import Options
 from karu.testing._app import build_test_app
 
@@ -27,7 +28,7 @@ class LiveServer:
 
     @property
     def url(self) -> str:
-        host = f"[{self.host}]" if ":" in self.host else self.host
+        host = url_host(self.host)
         return f"http://{host}:{self.port}"
 
     @property

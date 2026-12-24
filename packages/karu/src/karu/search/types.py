@@ -162,7 +162,7 @@ def resolve_index_name(index_or_model: str | type[Any] | Searchable) -> str:
                     "index name is known without an instance."
                 )
             return _index_name_of(index_or_model)
-        for fallback_attr in ("__search_index__", "__table__"):
+        for fallback_attr in ("__search_index__", "__table__", "__tablename__"):
             val = getattr(index_or_model, fallback_attr, None)
             if isinstance(val, str) and val.strip():
                 return val.strip()
@@ -233,7 +233,7 @@ def extract_document(
 ) -> dict[str, Any]:
     """Return the document of a ``Searchable`` or mapping, with its key as a text ``id``.
 
-    A model's ``model.hidden()`` and ``model.encrypted()`` fields are dropped from its document,
+    A model's hidden and encrypted fields are dropped from its document,
     and the document's ``id`` is always the key it is removed by. ``model_cls`` is the registered
     class that ``item`` is indexed as, when that isn't its own.
     """

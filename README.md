@@ -3,83 +3,118 @@
 > [!WARNING]
 > **Experimental project:** Karu is an active experiment exploring a full-stack web framework architecture in Python. APIs and internals may change without notice, and it is **not** intended for production use.
 
-**Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first Python web framework inspired by [Laravel](https://github.com/laravel/go-framework).
+**Karu** *(Tamil: கரு — "core, kernel, essence")* is a full-stack, async-first web framework for Python 3.12+, inspired by [Laravel](https://github.com/laravel/go-framework).
 
-Karu pairs a cohesive, zero-global-state application spine with best-in-class Python engines so you get a unified full-stack developer experience without reinventing battle-tested infrastructure.
+Karu owns the parts that hold an app together: the app itself, routing, wiring and the scope of each request or job. For the rest it builds on established Python packages, such as Pydantic, SQLAlchemy Core, Starlette's request primitives, Jinja2 and Click.
 
-## Core Principles
+```python
+import karu
+from karu import Options, Routes
+from karu.routing import Router
+from karu.web import Request, Response, json_response
+from pydantic import BaseModel
 
-- **Zero global state & no hidden singletons** — Each HTTP request, queued job, console command, scheduled task, and test client runs inside an isolated `ContextVar`-backed `UnitScope` with separate `_tx_scope` and copy-on-write log attributes. Karu never calls `structlog.configure()`, `trace.set_tracer_provider()`, or `load_dotenv()`.
-- **Explicit wiring** — `bootstrap.py` returns an `Options` object declaring routes, middleware, drivers, migrations, seeders, commands, schedule, listeners, jobs, ticks, packages, and services. Startup collects every configuration and registration error at once into a single `StartupError` and fails fast.
-- **Strict hybrid ecosystem boundary** — Rather than rewriting low-level plumbing from scratch or leaking framework globals, Karu builds its spine over carefully bounded engines:
-  - **HTTP / ASGI / WebSockets:** Pure ASGI 3.0 `Kernel` (with full `lifespan`), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is restricted strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`. Built-in `serve` uses `uvicorn[standard]` with `proxy_headers=False` (Granian can be used as an external ASGI deployment server).
-  - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` *(never SQLAlchemy ORM or global `alembic.op`)* with `psycopg` and `aiosqlite`.
-  - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) with single-pass JSON transforms, `MISSING` for omitted keys, and `html_safe_json_dumps()`.
-  - **Views, HTTP client, logs, crypto, storage, CLI:** Jinja2 (sync `enable_async=False`), `httpx2`, per-`App` `structlog.wrap_logger()`, `cryptography` (HKDF-SHA256 + AES-256-GCM with AAD), bounded-pool `argon2-cffi`, `obstore`, `click`, `rich`.
-- **Stateless `@dataclass` ORM & forward-only migrations** — Plain dataclass models with optional lightweight `model.Model` loaded-relation/connection state, immutable query builder, fluent `schema.Blueprint` with SQLite table-rebuild emulation, and read/write replica routing with sticky writes.
+
+class Greeting(BaseModel):
+    name: str
+
+
+async def greet(request: Request) -> Response:
+    form = await request.validate(Greeting)
+    return json_response({"message": f"Hello, {form.name}!"})
+
+
+def api_routes(r: Router) -> None:
+    r.post("/greetings", greet).name("greetings.store")
+
+
+options = Options(routes=Routes(api=api_routes, api_prefix="/api"))
+
+if __name__ == "__main__":
+    karu.run(options)
+```
+
+Save it as `main.py`, and `python main.py serve` starts it on port 8000.
+
+## What's Included
+
+| Area | Features |
+| --- | --- |
+| **HTTP** | Routing, middleware, signed URLs, server-sent events, WebSockets, OpenAPI 3.1 |
+| **Data** | Query builder, migrations and dataclass models for SQLite and PostgreSQL, factories, seeders, pagination, search |
+| **Security** | Pydantic v2 validation, sessions, login, password reset, social login, rate limiting, encryption |
+| **Frontend** | Inertia v3 with React, Vite and Tailwind, live props, server-side rendering, Jinja2 templates |
+| **Background work** | Queues, events, scheduling, durable workflows |
+| **Communication** | Mail, notifications, broadcasting over Karu's own WebSocket server |
+| **AI** | Pydantic AI agents, streamed chat, saved conversations |
+| **Everything else** | Cache, file storage, feature flags, localization with gettext, HTTP client, logs, metrics, tracing |
+| **Testing** | Test client, fakes for the subsystems, contract tests for custom drivers |
+
+Everything runs on one machine with Python and SQLite or PostgreSQL. Redis, S3-compatible storage, SMTP, social login and OpenTelemetry export are optional, and only the AI features need a model, from a provider or on your own machine.
 
 ## Quickstart
 
-Scaffold a full-stack Karu + Inertia v3 + React + Vite + Tailwind app:
+The latest release on PyPI is `0.1.0`. The `main` branch, which this README describes, is well ahead of it and has breaking changes, all listed in the [changelog](CHANGELOG.md). To try `main`, you need [uv](https://docs.astral.sh/uv/), and [pnpm](https://pnpm.io/) for the React frontend:
 
 ```bash
-uvx karu new my-app              # or `uv run karu new my-app --dir=..` from a source checkout
-cd my-app
+git clone https://github.com/antosubash/karu.git
+cd karu
+uv run karu new my-app --dir=..
+cd ../my-app
 uv sync
-pnpm install && pnpm run build   # skip for --api / --ssr
+pnpm install && pnpm run build   # skip with --api or --ssr
 uv run python main.py migrate
-uv run python main.py serve
-uv run pytest
+uv run python main.py serve      # http://127.0.0.1:8000
 ```
 
-When run from PyPI (`uvx karu new`), `karu new` installs `karu` from PyPI. When run from a local
-checkout, it points `[tool.uv.sources]` at that checkout (override with `--karu-source=pypi`,
-`--karu-source=<path>`, or `--karu-source=git+<url>[@<rev>]`). Pick extras with
-`--db=sqlite|postgres` and `--redis`; `--api` / `--ssr` scaffold pure-Python apps.
+The new app uses Karu from your checkout. Run its tests with `uv run pytest`, and list its commands with `uv run python main.py list`.
 
-Inspect and search the version-matched documentation bundled inside `karu.docs`:
+Options for `karu new`:
 
-```python
-from karu.docs import docs_dir, list_docs, read_doc, search_docs
+- `--api` creates a JSON API and `--ssr` creates an app with Jinja2 pages. Neither needs Node.
+- `--db=postgres` uses PostgreSQL instead of SQLite, and `--redis` adds Redis.
+- `--karu-source` sets where the app installs Karu from: `pypi`, a path to a Karu checkout, or `git+<url>[@<rev>]`.
 
-print(docs_dir())
-print(list_docs())
-print(read_doc("documentation.md"))
-print(search_docs("workflow"))
-```
+## Documentation
 
-Standalone CLI utilities (no app instance required):
+The guides ship inside the package, so they match the version you have installed. Search them with `uv run karu docs:search workflow`, or read them from Python with `karu.docs`.
 
-```bash
-uv run karu --version
-uv run karu list
-uv run karu info
-uv run karu key:generate --show
-uv run karu docs:search workflow
-```
+- [Overview and optional extras](packages/karu/src/karu/docs/documentation.md)
+- [Structure and configuration](packages/karu/src/karu/docs/structure-and-config.md)
+- [HTTP and routing](packages/karu/src/karu/docs/http-and-routing.md)
+- [Database and migrations](packages/karu/src/karu/docs/database-and-migrations.md)
+- [Models and factories](packages/karu/src/karu/docs/models-and-factories.md)
+- [Validation and security](packages/karu/src/karu/docs/validation-and-security.md)
+- [Frontend and Inertia](packages/karu/src/karu/docs/frontend-and-inertia.md)
+- [Queues, workflows and scheduling](packages/karu/src/karu/docs/async-and-operations.md)
+- [Storage, mail, notifications, feature flags and search](packages/karu/src/karu/docs/integrations-and-io.md)
+- [Localization](packages/karu/src/karu/docs/localization.md)
+- [AI agents](packages/karu/src/karu/docs/ai.md)
+- [Testing](packages/karu/src/karu/docs/testing.md)
 
-## Workspace Commands
+## Design
+
+- **No global state.** Each request, job, command and scheduled task runs in its own scope, so several apps can run side by side and tests can run in parallel.
+- **Explicit wiring.** `app/bootstrap.py` lists everything the app runs. Karu never scans folders to find code.
+- **All startup problems at once.** Wrong settings and conflicting routes stop the app before it takes a request, in one combined error.
+- **Testing is part of each feature.** Tests send requests through the real middleware and routes, and can control the clock.
+
+[`docs/principles.md`](docs/principles.md) explains the principles and where Karu differs from its inspiration. [`docs/implementation-plan.md`](docs/implementation-plan.md) says what is in scope and what isn't.
+
+## Working on Karu
+
+The repository is a uv workspace with the framework in `packages/karu/`, an example app in [`starter/`](starter/README.md) and the tests in `tests/`.
 
 ```bash
 uv sync --frozen --dev
-uv run karu --version
+pnpm --dir starter install --frozen-lockfile && pnpm --dir starter run build
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check packages/karu/src tests starter
 uv run pytest
 ```
 
-## Documentation
-
-- **Bundled guides:** `packages/karu/src/karu/docs/` (start at [`documentation.md`](packages/karu/src/karu/docs/documentation.md)), also accessible programmatically via `karu.docs`.
-- **Starter agent skills:** `starter/.agents/skills/` (mirrored into `packages/karu/src/karu/_starter_template/.agents/skills/` and copied by `karu new`).
-- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md).
-- **Principles:** [`docs/principles.md`](docs/principles.md) covers the design principles, the app structure, and where Karu differs from its inspiration.
-- **Architecture & roadmap:** [`docs/implementation-plan.md`](docs/implementation-plan.md) covers the scope, the remaining work, hybrid ecosystem boundaries, security invariants, dialect capability matrix, and subsystem mapping.
-
-## Status
-
-**Experimental — `v0.2.0`** — Full-stack core spine, pure ASGI 3.0 HTTP/WebSocket kernel with `/up` liveness and `/ready` readiness probes, `openapi` 3.1 generation (automatic AST introspection of in-body `request.validate()`/`request.validate_query()` and middleware, `openapi:export`, Swagger/Scalar UI), per-`App` Prometheus `metrics` (`/metrics`), `tracing` (`RecordingTracer`, per-`App` `OTelTracer`, W3C `traceparent` propagation, `TRACING_SAMPLE_RATIO`/`TRACING_HEADERS`), SQLAlchemy Core DB (`sqlite`/`postgres`, replicas, sticky writes, `where_full_text()`, `order_by_vector_distance()`), migrations with concurrency lock, stateless `@model.dataclass` ORM, Pydantic v2 validation + Precognition, auth/sessions/cache/rate limiting, Jinja2 + Vite + Inertia v3 (+ SSR + `karu.inertia.live()`/`broadcast_live()`), events/queues/durable `karu.workflow` (`step` retries/timeout/`fatal`, `parallel`, typed `Inbox`, HMAC `claim_token`, signed `resume_url` links, end-of-run events, `runs()`, `workflow:*` CLI)/scheduler/tasks, storage/httpclient/process/mail, `karu.notification`, `karu.feature` scoped feature flags (`RequireFeature`, `feature:purge`), `karu.search` (`Null`/`Memory`/`Database`/`PgVector`, model auto-sync, `search:*` CLI), `karu.ai` (Pydantic AI agents, `ai.chat()` streaming, saved conversations; optional), `karu.reverb` (`ChannelHub`, `reverb:start`) + `karu.broadcast`, `make:*` generators (`model`, `migration`, `handler`, `test`, `listener`, `command`, `seeder`, `job`, `notification`, `workflow`, `mail`, `policy`), `docs:search` (`karu.docs.search_docs()`), full `.env`/`Config` wiring, 12 test fakes + full `karu.testing.contracts` suites + Playwright browser E2E (`tests/e2e/`), bundled `karu.docs`, and starter `.agents/skills/`.
+Some tests need PostgreSQL, Redis, S3 or SMTP and are skipped without them. Read [`AGENTS.md`](AGENTS.md) before changing code; [`REVIEW.md`](REVIEW.md) says how pull requests are reviewed.
 
 ## License
 

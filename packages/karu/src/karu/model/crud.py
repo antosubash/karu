@@ -17,7 +17,16 @@ from karu.model._crud_bulk import (
     upsert,
 )
 from karu.model._helpers import base_table_query, resolve_db
-from karu.model.events import (
+from karu.model.hydrate import dehydrate_insert, dehydrate_update, hydrate_row
+from karu.model.meta import (
+    ModelSpec,
+    _find_route_key_field,
+    _init_model_slots,
+    _supports_internal_slot,
+    is_same,
+    model_spec,
+)
+from karu.orm.events import (
     Created,
     Creating,
     Deleted,
@@ -29,15 +38,6 @@ from karu.model.events import (
     Updated,
     Updating,
     fire_hook,
-)
-from karu.model.hydrate import dehydrate_insert, dehydrate_update, hydrate_row
-from karu.model.meta import (
-    ModelSpec,
-    _find_route_key_field,
-    _init_model_slots,
-    _supports_internal_slot,
-    is_same,
-    model_spec,
 )
 from karu.strings.case import snake
 

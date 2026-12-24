@@ -19,20 +19,6 @@ from karu.model.crud import (
     update_or_insert,
     upsert,
 )
-from karu.model.events import (
-    Created,
-    Creating,
-    Deleted,
-    Deleting,
-    Restored,
-    Restoring,
-    Saved,
-    Saving,
-    Updated,
-    Updating,
-    is_muted,
-    muted,
-)
 from karu.model.hydrate import dehydrate_insert, dehydrate_update, hydrate_row
 from karu.model.meta import (
     Column,
@@ -77,6 +63,20 @@ from karu.model.relations_write import (
     sync,
     toggle,
     update_join_row,
+)
+from karu.orm.events import (
+    Created,
+    Creating,
+    Deleted,
+    Deleting,
+    Restored,
+    Restoring,
+    Saved,
+    Saving,
+    Updated,
+    Updating,
+    is_muted,
+    muted,
 )
 
 __all__ = [

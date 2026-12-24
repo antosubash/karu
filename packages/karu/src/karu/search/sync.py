@@ -69,7 +69,7 @@ def wire_searchable_models(app: Any) -> None:
     failing the write or the callbacks that other code registered for after the commit.
     """
     try:
-        from karu.model.events import Created, Deleted, Restored, Updated
+        from karu.orm.events import Created, Deleted, Restored, Updated
     except ImportError:
         return
 

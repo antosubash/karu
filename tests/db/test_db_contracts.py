@@ -13,6 +13,8 @@ from karu.config.models import DatabaseConfig
 from karu.db import DB, open_db
 from karu.testing.contracts import (
     contract_crud_and_query_builder,
+    contract_db_session_replicas,
+    contract_db_sessions,
     contract_json_decimal_and_listeners,
     contract_postgres_concurrent_index,
     contract_replicas_and_sticky,
@@ -47,6 +49,10 @@ async def test_contract_transactions_and_savepoints(contract_db: DB) -> None:
     await contract_transactions_and_savepoints(contract_db)
 
 
+async def test_contract_db_sessions(contract_db: DB) -> None:
+    await contract_db_sessions(contract_db)
+
+
 async def test_contract_schema_and_migrations(contract_db: DB) -> None:
     await contract_schema_and_migrations(contract_db)
 
@@ -61,6 +67,7 @@ async def test_contract_replicas_and_sticky_sqlite_wal(tmp_path: Path) -> None:
     db = open_db(DatabaseConfig(url=SecretStr(url), read_urls=(SecretStr(url),), sticky=True))
     try:
         await contract_replicas_and_sticky(db)
+        await contract_db_session_replicas(db)
     finally:
         await db.close()
 
@@ -87,6 +94,7 @@ async def test_contract_postgres_concurrent_index_and_password_provider(
     try:
         await contract_postgres_concurrent_index(db)
         await contract_replicas_and_sticky(db)
+        await contract_db_session_replicas(db)
         assert pw_calls >= 1
     finally:
         await db.close()

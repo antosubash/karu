@@ -173,5 +173,7 @@ async def run_in_tx[T](
         err = str(exc)
         tx.db._raise_mapped(exc)
     finally:
-        tx.db._emit(sql_hint, params_hint, start, is_write=is_write, is_replica=False, error=err)
+        tx.db._emit(
+            sql_hint, params_hint, start, is_write=is_write, is_replica=tx.is_replica, error=err
+        )
     raise AssertionError("unreachable")  # pragma: no cover

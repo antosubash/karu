@@ -8,6 +8,8 @@ from typing import Annotated
 
 import pytest
 from pydantic import MISSING, BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, Options, Routes, model
 from karu._internal.json import SecretStr
@@ -117,6 +119,45 @@ async def test_benchmark_model_hydration() -> None:
         p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
         print(
             "\n[benchmark] ModelQuery.get() 100 rows SQLite (n=200): "
+            f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
+        )
+        assert p50_us < 10000.0
+    finally:
+        await db.close()
+
+
+class _BenchBase(DeclarativeBase):
+    pass
+
+
+class _BenchRow(_BenchBase):
+    __tablename__ = "bench_rows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("rows", [1, 100])
+async def test_benchmark_session_read(rows: int) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
+    try:
+        await Schema(db).create("bench_rows", lambda t: (t.id(), t.string("name", 80)))
+        await db.table("bench_rows").insert_many([{"name": f"item-{i}"} for i in range(rows)])
+        samples_us: list[float] = []
+        for n in range(320):
+            t0 = time.perf_counter_ns()
+            async with db.session() as session:
+                found = (await session.scalars(select(_BenchRow))).all()
+            t1 = time.perf_counter_ns()
+            assert len(found) == rows
+            if n >= 20:
+                samples_us.append((t1 - t0) / 1000.0)
+
+        p50_us = statistics.median(samples_us)
+        p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
+        print(
+            f"\n[benchmark] db.session() {rows} rows SQLite (n=300): "
             f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
         )
         assert p50_us < 10000.0

@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
+from karu.db._session_events import configure_session_events
 from karu.db._sqlite import (
     MEMORY_POOL_TIMEOUT,
     begin_as_writer,
@@ -108,6 +109,7 @@ def create_async_db_engine(
         dialect: Any = engine.dialect
         dialect.ischema_names = {**dialect.ischema_names, "vector": VectorType}
 
+    configure_session_events(engine)
     return engine, dialect_name
 
 

@@ -140,7 +140,7 @@ To read what a mail contained (for example a link to follow), use `sent()`: `[ma
 
 Reusable backend-agnostic contract suites verify driver and fake parity across SQLite, PostgreSQL, local/memory/S3 storage, and models:
 
-- DB core & query: `contract_crud_and_query_builder`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`.
+- DB core & query: `contract_crud_and_query_builder`, `contract_db_sessions`, `contract_db_session_replicas`, `contract_json_decimal_and_listeners`, `contract_replicas_and_sticky`, `contract_transactions_and_savepoints`.
 - Schema & migrations: `contract_schema_and_migrations`, `contract_postgres_concurrent_index`.
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`.
 - Storage: `contract_disk_operations`.

@@ -75,6 +75,47 @@ async with db.table("events").order_by("id").cursor() as rows:
 - When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query, `db.writer()` to force the primary explicitly, or `db.use_writer()` to pin all subsequent reads in the active `UnitScope` to the primary writer (also used by `PreventStaleDatabaseReads`).
 - Raw SQL uses bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions. Identifiers passed to query builders are checked with `validate_identifier()`.
 
+## SQLAlchemy Sessions (`db.session()`)
+
+`db.session()` opens a SQLAlchemy `AsyncSession` for classes that you mapped with SQLAlchemy's ORM. One block is one transaction: it is committed when the block ends, and rolled back when the block raises.
+
+```python
+from datetime import datetime
+
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from karu import db
+from karu.orm import UtcDateTime
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Reminder(Base):
+    __tablename__ = "reminders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    due_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+async def postpone(reminder_id: int, due_at: datetime) -> Reminder:
+    async with db.session() as session:
+        reminder = await session.get_one(Reminder, reminder_id)
+        reminder.due_at = due_at
+    return reminder
+```
+
+- A session joins the open `db.transaction()` or `db.session()` as a savepoint. If it fails, only its own changes are undone.
+- The query builder uses the same transaction inside the block. Call `await session.flush()` first if it must see changes that the session has not sent yet.
+- Loaded values stay readable after the block.
+- Errors are Karu's: `UniqueViolationError` for a duplicate, and `NotFoundError` (a 404 page) when `get_one()` or `one()` finds nothing. To carry on after a failed statement, put it in `async with session.begin_nested():`.
+- Query listeners, tracing and sticky reads cover sessions too.
+- Use `UtcDateTime` for the columns that `timestamp_tz()` and `timestamps_tz()` create. It stores dates as the query builder does, always returns UTC, and refuses a date without a time zone. SQLAlchemy's own `DateTime` drops the time zone on SQLite.
+
+`db.session(read_only=True)` is for blocks that only read. It refuses changes. When no transaction is open, it reads from a replica if you have one, and on SQLite it doesn't take the write lock, so reads don't wait for a writer. The query builder doesn't share its connection then.
+
 ## Schema Builder (`karu.schema`)
 
 Define portable DDL with `Schema` (or the `schema` helper) and `Blueprint`:

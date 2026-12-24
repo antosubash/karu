@@ -57,6 +57,7 @@ class TransactionScope:
         "_after_commit_stack",
         "_holder",
         "_in_use",
+        "_in_use_by",
         "_lock",
         "_observers",
         "_owner_task",
@@ -64,6 +65,7 @@ class TransactionScope:
         "conn",
         "db",
         "depth",
+        "is_replica",
         "statement_savepoints",
     )
 
@@ -72,11 +74,15 @@ class TransactionScope:
         db: Any,
         conn: AsyncConnection,
         observers: tuple[TransactionObserver, ...] = (),
+        *,
+        is_replica: bool = False,
     ) -> None:
         self.db = db
         self.conn = conn
+        self.is_replica = is_replica
         self.depth: int = 1
         self._in_use: bool = False
+        self._in_use_by: asyncio.Task[Any] | None = None
         self._lock: asyncio.Lock | None = None
         self._holder: asyncio.Task[Any] | None = None
         self._owner_task: asyncio.Task[Any] | None = None
@@ -100,11 +106,15 @@ class TransactionScope:
             raise TransactionConcurrencyError(
                 "Concurrent database operations on the same active transaction are not allowed."
             )
-        self._in_use = True
+        self._in_use, self._in_use_by = True, _current_task()
         try:
             yield
         finally:
-            self._in_use = False
+            self._in_use, self._in_use_by = False, None
+
+    def is_busy_here(self) -> bool:
+        """Return True if this task holds the guard."""
+        return self._in_use and self._in_use_by is _current_task()
 
     @contextlib.asynccontextmanager
     async def operation_guard(self) -> AsyncGenerator[None]:

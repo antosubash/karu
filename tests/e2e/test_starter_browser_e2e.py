@@ -27,6 +27,7 @@ from karu.reverb import serve as reverb_serve
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.testing import fake_ai, live_server
+from karu.testing.contracts._helpers import FrameRecorder
 from karu.web import Request, Response
 from karu.web.websocket import WebSocket
 
@@ -314,6 +315,28 @@ async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
 
     await _add_note_and_broadcast(app, "Heard after a retry", "private-notes")
     await page.get_by_role("heading", name="Heard after a retry").wait_for()
+    assert page_errors == []
+
+
+@pytest.mark.e2e
+async def test_a_crowd_spreads_and_merges_its_reloads(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    base_url, app = starter_server
+    page, _console_errors, page_errors = browser_page
+    await page.goto(f"{base_url}/live-notes/notes", wait_until="networkidle")
+    async with asyncio.timeout(10):
+        while "notes" not in app.reverb.channels():
+            await asyncio.sleep(0.02)
+    for _ in range(50):
+        app.reverb.subscribe("notes", FrameRecorder())
+    reloads: list[str] = []
+    page.on("request", lambda r: reloads.append(r.url) if "/live-notes/" in r.url else None)
+    for n in range(10):
+        await _add_note_and_broadcast(app, f"Note {n} of a burst", "notes")
+    await page.get_by_role("heading", name="Note 9 of a burst").wait_for()
+    assert len(reloads) < 5
     assert page_errors == []
 
 

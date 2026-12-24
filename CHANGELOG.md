@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
 - Unexpected errors are logged with their traceback, also from sockets, jobs, scheduled tasks and background work.
 - A missing row from `session.get_one()` answered `500` instead of `404`.
 - With `InertiaMiddleware(render_errors=True)`, every error status shows the `Error` page. A `429` or `413` opened a popup with a traceback.
@@ -33,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `CheckViolationError` for a failed `CHECK` constraint.
 - `TooManyAttemptsError(field=...)` shows the error on that form field.
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 
 ## [0.2.1] - 2026-12-24

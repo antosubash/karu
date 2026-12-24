@@ -4,21 +4,11 @@ from __future__ import annotations
 
 import click
 
+from karu._internal.callables import callable_name
 from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
-from karu.event.dispatcher import ListenerRegistration
 
 __all__ = ["EventListCommand"]
-
-
-def _listener_label(reg: ListenerRegistration) -> str:
-    if reg.name:
-        return reg.name
-    return (
-        getattr(reg.handler, "__qualname__", None)
-        or getattr(reg.handler, "__name__", None)
-        or type(reg.handler).__name__
-    )
 
 
 class EventListCommand:
@@ -38,7 +28,7 @@ class EventListCommand:
             items = [
                 {
                     "event": reg.event_type.__qualname__,
-                    "listener": _listener_label(reg),
+                    "listener": reg.name or callable_name(reg.handler),
                     "after_commit": bool(reg.after_commit),
                     "queued": bool(reg.queued),
                     "queue": reg.queue or "-",
@@ -51,7 +41,7 @@ class EventListCommand:
         rows = [
             (
                 reg.event_type.__qualname__,
-                _listener_label(reg),
+                reg.name or callable_name(reg.handler),
                 "yes" if reg.after_commit else "no",
                 "yes" if reg.queued else "no",
                 reg.queue or "-",

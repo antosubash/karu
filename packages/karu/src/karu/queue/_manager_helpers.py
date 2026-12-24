@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
@@ -13,7 +12,14 @@ from karu._internal.scope import chosen_locale, get_hidden_log_attrs
 from karu.cache.stores_local import MemoryStore
 from karu.queue._debounce import debounce_key_for
 from karu.queue.chains import MemoryBatchStore
-from karu.queue.contracts import Failer, JobEnvelope, QueueError, now_ts
+from karu.queue.contracts import (
+    BulkPusher,
+    Failer,
+    JobEnvelope,
+    QueueError,
+    job_cache_key,
+    now_ts,
+)
 from karu.queue.job import JobRegistry, job_options_of
 from karu.tracing.context import active_tracer, resolve_app_tracer
 
@@ -26,10 +32,10 @@ __all__ = [
     "is_memory_cache",
     "is_shared_driver",
     "push_many",
+    "push_unique",
     "queue_span_attrs",
     "queue_tracer",
     "release_unique",
-    "release_unique_many",
     "retry_failed_impl",
     "unique_key_for",
 ]
@@ -59,16 +65,13 @@ def assert_shared_batch_store(driver: Any, batches: Any) -> None:
 
 
 def unique_key_for(job_obj: Any, job_name: str, payload: dict[str, Any]) -> str:
-    """Compute a deterministic SHA-256 lock key for a unique job."""
+    """Return the lock key of a unique job, from its ``unique_id`` or else its payload."""
     custom = getattr(job_obj, "unique_id", None)
     if callable(custom):
-        raw = str(custom())
-    elif isinstance(custom, str) and custom:
-        raw = custom
-    else:
-        raw = f"{job_name}:{sorted(payload.items())}"
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    return f"karu:q:unique:{digest}"
+        custom = str(custom())
+    # The job's name is part of the key, so two kinds of job may use the same ID.
+    own_id = custom if isinstance(custom, str) and custom else payload
+    return job_cache_key("unique", job_name, own_id)
 
 
 def build_envelope(
@@ -81,15 +84,14 @@ def build_envelope(
     chain: tuple[dict[str, Any], ...] = (),
     chain_id: str | None = None,
     batch_id: str | None = None,
-) -> tuple[JobEnvelope, bool, float, bool]:
-    """Serialize job via allowlist and build its JobEnvelope plus dispatch flags."""
+    default_queue: str = "default",
+    default_timeout: float = 60.0,
+) -> tuple[JobEnvelope, bool]:
+    """Serialize job via allowlist; return its envelope and its ``after_commit`` option."""
     job_name, payload = registry.serialize(job_obj)
     opts = job_options_of(job_obj)
     now = now_ts(clock)
     delay_sec = max(0.0, float(delay)) if delay is not None else 0.0
-    unique = bool(opts["unique"])
-    unique_for = float(opts["unique_for"])
-    unique_key = unique_key_for(job_obj, job_name, payload) if unique else None
     # A chain or batch waits for each of its jobs, so none of them may be dropped.
     debounced = opts["debounce_for"] is not None and chain_id is None and batch_id is None
     if debounced:
@@ -98,15 +100,15 @@ def build_envelope(
         id=uuid.uuid4().hex,
         job_name=job_name,
         payload=payload,
-        queue=queue if queue is not None else opts["queue"],
+        queue=queue or opts["queue"] or default_queue,
         attempts=0,
         max_tries=opts["tries"],
         backoff=opts["backoff"],
-        timeout=opts["timeout"],
+        timeout=default_timeout if opts["timeout"] is None else opts["timeout"],
         available_at=now + delay_sec,
         created_at=now,
-        unique_key=unique_key,
-        unique_owner=None,
+        unique_key=unique_key_for(job_obj, job_name, payload) if opts["unique"] else None,
+        unique_for=opts["unique_for"],
         chain=chain,
         chain_id=chain_id,
         batch_id=batch_id,
@@ -114,7 +116,7 @@ def build_envelope(
         debounce_key=debounce_key_for(job_obj, job_name) if debounced else None,
         locale=chosen_locale(),
     )
-    return env, unique, unique_for, bool(opts["after_commit"])
+    return env, opts["after_commit"]
 
 
 def assert_shared_cache(
@@ -135,7 +137,6 @@ def assert_shared_cache(
 async def acquire_unique(
     cache: Any,
     envelope: JobEnvelope,
-    unique_for: float,
     *,
     driver: Any = None,
     allow_local_cache: bool = False,
@@ -144,7 +145,7 @@ async def acquire_unique(
     if envelope.unique_key is None:
         return envelope
     assert_shared_cache(cache, driver, "Unique jobs", allow_local_cache=allow_local_cache)
-    lock = cache.lock(envelope.unique_key, seconds=unique_for)
+    lock = cache.lock(envelope.unique_key, seconds=envelope.unique_for)
     if not await lock.acquire():
         return None
     return replace(envelope, unique_owner=lock.owner)
@@ -158,10 +159,23 @@ async def release_unique(cache: Any, envelope: JobEnvelope) -> None:
     await lock.release()
 
 
-async def release_unique_many(cache: Any, envelopes: Sequence[JobEnvelope]) -> None:
-    """Best-effort release of unique-job locks acquired before a failed push."""
-    for env in envelopes:
-        await release_unique(cache, env)
+async def push_unique(
+    manager: Any,
+    envelope: JobEnvelope,
+    push: Callable[[JobEnvelope], Awaitable[Any]],
+    *,
+    driver: Any,
+) -> JobEnvelope | None:
+    """Push ``envelope`` holding its unique lock, if it has one; None when the lock is taken."""
+    locked: JobEnvelope | None = await manager.acquire_unique_lock(envelope, driver=driver)
+    if locked is None:
+        return None
+    try:
+        await push(locked)
+    except BaseException:
+        await manager.release_unique_lock(locked)
+        raise
+    return locked
 
 
 def envelope_to_row(envelope: JobEnvelope, now: float) -> tuple[JobEnvelope, dict[str, Any]]:
@@ -194,9 +208,7 @@ def queue_span_attrs(envelope: JobEnvelope) -> dict[str, Any]:
 
 
 async def push_many(driver: Any, envelopes: list[JobEnvelope]) -> None:
-    if not envelopes:
-        return
-    if hasattr(driver, "bulk"):
+    if len(envelopes) > 1 and isinstance(driver, BulkPusher):
         await driver.bulk(envelopes)
     else:
         for env in envelopes:
@@ -215,25 +227,17 @@ async def retry_failed_impl(
     if record is None:
         raise QueueError(f"Failed job {fail_uuid!r} not found.")
     env = JobEnvelope.from_json(str(record["payload"]))
-    requeued = replace(env, attempts=0, available_at=now_ts(manager.clock), unique_owner=None)
-    # Retrying by hand always runs the job, even if a newer dispatch ran in the meantime.
-    requeued = replace(requeued, debounce_key=None)
-    target_conn = str(record.get("connection") or connection or manager.default_connection)
-    target_drv = manager.use(target_conn)
-    acquired_env: JobEnvelope | None = None
-    if requeued.unique_key is not None:
-        acquired = await manager._acquire_unique(
-            requeued, manager.unique_for_envelope(requeued), driver=target_drv
-        )
-        if acquired is None:
-            raise QueueError(f"Unique job {requeued.job_name!r} is already queued.")
-        requeued = acquired
-        acquired_env = acquired
-    try:
-        await target_drv.push(requeued)
-    except BaseException:
-        if acquired_env is not None:
-            await manager.release_unique_lock(acquired_env)
-        raise
+    # Retrying by hand always runs the job: a cancelled batch would drop it, and so would a newer
+    # dispatch of a debounced job. The batch has counted the job already.
+    env = replace(
+        env, attempts=0, available_at=now_ts(manager.clock), batch_id=None, debounce_key=None
+    )
+    target = record.get("connection") or connection or manager.default_connection
+    if target not in manager.driver_names():
+        raise QueueError(f"The job's queue connection {target!r} no longer exists.")
+    target_drv = manager.use(target)
+    requeued = await push_unique(manager, env, target_drv.push, driver=target_drv)
+    if requeued is None:
+        raise QueueError(f"Unique job {env.job_name!r} is already queued.")
     await drv.forget_failed(fail_uuid)
     return requeued

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-import inspect
+import functools
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
+from karu._internal.callables import await_if_needed, callable_name
 from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx, require_app
 
@@ -23,6 +24,7 @@ __all__ = [
     "ListenerRegistration",
     "QueueDispatchFn",
     "dispatch",
+    "event_type_name",
     "has_listeners",
     "muted",
     "queued_listener_name",
@@ -45,33 +47,21 @@ class ListenerRegistration:
     timeout: float | None = None
 
 
+def event_type_name(event_type: type[Any]) -> str:
+    """Return the name that identifies an event's class in a queued job."""
+    return f"{event_type.__module__}.{event_type.__qualname__}"
+
+
 def queued_listener_name(reg: ListenerRegistration) -> str:
     """Return the canonical unique identifier for a queued listener registration."""
     if reg.name:
         return str(reg.name)
-    ev_name = f"{reg.event_type.__module__}.{reg.event_type.__qualname__}"
     h_mod = getattr(reg.handler, "__module__", "")
-    h_qual = (
-        getattr(reg.handler, "__qualname__", None)
-        or getattr(reg.handler, "__name__", None)
-        or type(reg.handler).__qualname__
-    )
-    return f"{ev_name}:{h_mod}.{h_qual}"
+    return f"{event_type_name(reg.event_type)}:{h_mod}.{callable_name(reg.handler)}"
 
 
 def _type_hierarchy(event_type: type[Any]) -> frozenset[type[Any]]:
     return frozenset(cls for cls in event_type.__mro__ if cls is not object)
-
-
-async def _invoke_handler(handler: Listener, event: Any) -> None:
-    result = handler(event)
-    if inspect.isawaitable(result):
-        await result
-
-
-async def _await_if(result: Any) -> None:
-    if inspect.isawaitable(result):
-        await result
 
 
 class Dispatcher:
@@ -187,40 +177,13 @@ class Dispatcher:
         q_dispatch = self.queue_dispatch
         for reg in matches:
             if reg.queued and q_dispatch is not None:
-                await self._dispatch_queued(q_dispatch, reg, event, in_tx=in_tx)
-            elif reg.after_commit and in_tx:
-
-                def _run(_h: Listener = reg.handler, _e: Any = event) -> Awaitable[Any] | Any:
-                    return _h(_e)
-
-                await _await_if(schedule_after_commit(_run))
+                call = functools.partial(q_dispatch, reg, event)
             else:
-                await _invoke_handler(reg.handler, event)
+                call = functools.partial(reg.handler, event)
+            deferred = reg.after_commit and in_tx
+            await await_if_needed(schedule_after_commit(call) if deferred else call())
         if self.broadcast_hook is not None and callable(getattr(event, "broadcast_on", None)):
             await self.broadcast_hook(event)
-
-    async def _dispatch_queued(
-        self,
-        q_dispatch: QueueDispatchFn,
-        reg: ListenerRegistration,
-        event: Any,
-        *,
-        in_tx: bool,
-    ) -> None:
-        if reg.after_commit and in_tx:
-
-            def _enqueue(
-                _q: QueueDispatchFn = q_dispatch,
-                _r: ListenerRegistration = reg,
-                _e: Any = event,
-            ) -> Awaitable[Any] | Any:
-                return _q(_r, _e)
-
-            await _await_if(schedule_after_commit(_enqueue))
-            return
-        result = q_dispatch(reg, event)
-        if inspect.isawaitable(result):
-            await result
 
     @contextlib.contextmanager
     def muted(self, *event_types: type[Any]) -> Generator[None]:

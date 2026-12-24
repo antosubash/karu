@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any, Protocol
 
 from karu._internal.json import decode_json, encode_json
+from karu._internal.payload import to_payload
 from karu.broadcast.channels import Channel, channel_name
 from karu.broadcast.contracts import BroadcastDriver, BroadcastMessage
 from karu.broadcast.job import BroadcastJob
@@ -22,10 +23,8 @@ class BroadcastRecorder(Protocol):
 
 
 def _payload_of(event: Any) -> Any:
-    from karu.event.queued import _serialize_event as serialize_event
-
     shape = getattr(event, "broadcast_with", None)
-    raw = shape() if callable(shape) else serialize_event(event)
+    raw = shape() if callable(shape) else to_payload(event, computed=True)
     # Round-trip through the fail-closed encoder: SecretStr / Encrypted values are refused.
     return decode_json(encode_json(dict(raw) if not isinstance(raw, dict) else raw))
 

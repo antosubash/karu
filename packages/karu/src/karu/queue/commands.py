@@ -1,4 +1,4 @@
-"""Console commands for queue workers, failed jobs, clearing, and make:job."""
+"""Console commands for queue workers, failed jobs and clearing."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from typing import Any
 
 import click
 
-from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu._internal.signals import stop_on_signals
@@ -14,14 +13,10 @@ from karu.config.env import parse_duration
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
-from karu.queue._make_job import camel_to_snake, scaffold_job_file
 from karu.queue.contracts import Failer, QueueError, Sizer
 from karu.queue.worker import Worker
-from karu.scaffold._make_base import display_path, make_params, target_dir
-from karu.scaffold._registry import register_class
 
 __all__ = [
-    "MakeJobCommand",
     "QueueClearCommand",
     "QueueFailedCommand",
     "QueueFlushCommand",
@@ -50,9 +45,7 @@ class QueueWorkCommand:
     params = (
         ValueOption(
             ["--queue"],
-            default="default",
-            show_default=True,
-            help="Queue names, separated by commas, most important first.",
+            help="Queue names, separated by commas, most important first (QUEUE_DEFAULT).",
         ),
         _CONNECTION,
         ValueOption(["--max-jobs"], type=int, help="Stop after this many jobs."),
@@ -80,7 +73,9 @@ class QueueWorkCommand:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        queues = tuple(q.strip() for q in c.params["queue"].split(",") if q.strip())
+        queues = tuple(q.strip() for q in (c.params["queue"] or "").split(",") if q.strip()) or (
+            manager.default_queue,
+        )
         shutdown_timeout: float | None = c.params["shutdown_timeout"]
         if shutdown_timeout is None:
             server_cfg = getattr(getattr(c.app, "config", None), "server", None)
@@ -173,19 +168,19 @@ class QueueRetryCommand:
         targets = (
             [str(rec["uuid"]) for rec in await drv.failed_jobs()] if target == "all" else [target]
         )
+        requeued = 0
         for fail_uuid in targets:
             try:
                 await manager.retry_failed(fail_uuid, connection=connection)
             except QueueError as exc:
                 c.error(str(exc))
-                return 1
-        msg = (
-            f"Requeued {len(targets)} failed job(s)."
-            if target == "all"
-            else f"Requeued failed job {target}."
-        )
-        c.info(msg)
-        return 0
+            else:
+                requeued += 1
+        if target == "all":
+            c.info(f"Requeued {requeued} failed job(s).")
+        elif requeued:
+            c.info(f"Requeued failed job {target}.")
+        return 0 if requeued == len(targets) else 1
 
 
 class QueueForgetCommand:
@@ -240,7 +235,7 @@ class QueueClearCommand:
     name = "queue:clear"
     description = "Delete all jobs from the specified queue."
     params = (
-        ValueOption(["--queue"], default="default", show_default=True, help="Queue name."),
+        ValueOption(["--queue"], help="Queue to clear, if not the default (QUEUE_DEFAULT)."),
         _CONNECTION,
     )
 
@@ -252,7 +247,7 @@ class QueueClearCommand:
             "Application is in production. Really clear all jobs from the queue?"
         ):
             return 1
-        queue_name = c.params["queue"]
+        queue_name = c.params["queue"] or manager.default_queue
         connection = c.params["connection"]
         drv = manager.use(connection)
         if not isinstance(drv, Sizer):
@@ -260,32 +255,4 @@ class QueueClearCommand:
             return 1
         removed = await drv.clear(queue_name)
         c.info(f"Cleared {removed} job(s) from queue '{queue_name}'.")
-        return 0
-
-
-class MakeJobCommand:
-    """Scaffold a new JSON-serializable queue job class under app/jobs/."""
-
-    name = "make:job"
-    with_startup_hooks = False
-    description = "Create a new queue job class."
-    params = make_params()
-
-    async def handle(self, c: ConsoleContext) -> int:
-        name: str = c.params["name"]
-        default_dir = resolve_app_root(c.app) / "app" / "jobs"
-        directory = target_dir(c, default_dir)
-        try:
-            path = scaffold_job_file(name, directory)
-        except (ValueError, FileExistsError) as exc:
-            c.error(str(exc))
-            return 1
-        c.info(f"Created {display_path(path, c)}")
-        stem = camel_to_snake(name)
-        if directory.resolve() == default_dir.resolve() and register_class(
-            directory, "JOBS", package="app.jobs", stem=stem, name=name
-        ):
-            c.info(f"Registered it in {display_path(directory / '__init__.py', c)}")
-            return 0
-        c.info(f"Register it: Options(jobs=({name},)) (from app.jobs.{stem} import {name})")
         return 0

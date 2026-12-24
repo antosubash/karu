@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-import math
+import hashlib
+import json
 import traceback
+import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol, runtime_checkable
 
+from karu._internal.checks import positive_seconds
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import KaruError
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import escape_redis_glob
 
 DEFAULT_UNIQUE_FOR_SECONDS: float = 3600.0
+UNREADABLE_JOB = "karu.queue.unreadable"
 
 __all__ = [
     "DEFAULT_UNIQUE_FOR_SECONDS",
@@ -30,12 +34,17 @@ __all__ = [
     "JobTimeoutError",
     "NextJobMiddleware",
     "QueueError",
+    "Renewer",
     "Sizer",
     "UnknownJobError",
+    "decode_reserved",
     "escape_redis_glob",
+    "failed_record",
     "format_job_exception",
+    "job_cache_key",
     "make_receipt",
     "now_ts",
+    "runs_inline",
     "split_receipt",
     "validate_unique_for",
 ]
@@ -64,12 +73,7 @@ class JobReleasedError(QueueError):
 
 def validate_unique_for(seconds: float) -> float:
     """Validate a bounded positive finite TTL for unique-job deduplication locks."""
-    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
-        raise ValueError(f"unique_for must be a positive finite number, got {seconds!r}.")
-    value = float(seconds)
-    if math.isnan(value) or math.isinf(value) or value <= 0.0:
-        raise ValueError(f"unique_for must be a positive finite number, got {seconds!r}.")
-    return value
+    return positive_seconds("unique_for", seconds)
 
 
 now_ts = clock_timestamp
@@ -78,6 +82,44 @@ now_ts = clock_timestamp
 def format_job_exception(exc: BaseException) -> str:
     """Format a failed job exception with traceback as text."""
     return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+
+
+def failed_record(
+    envelope: JobEnvelope, exc: BaseException, *, connection: str, failed_at: float
+) -> dict[str, Any]:
+    """Build the record a driver stores for a permanently failed job."""
+    return {
+        "uuid": uuid.uuid4().hex,
+        "connection": connection,
+        "queue": envelope.queue,
+        "payload": envelope.to_json(),
+        "exception": format_job_exception(exc),
+        "failed_at": failed_at,
+    }
+
+
+def decode_reserved(raw: str, *, job_id: str, queue: str, attempts: int) -> JobEnvelope:
+    """Decode the stored envelope of a job a driver just reserved.
+
+    A record that can't be decoded must not stop the worker, so it becomes an envelope for a job
+    that no registry knows. The worker moves it to the failed jobs, with the record in its payload.
+    """
+    try:
+        return replace(JobEnvelope.from_json(raw), attempts=attempts)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return JobEnvelope(
+            id=job_id,
+            job_name=UNREADABLE_JOB,
+            payload={"raw": raw},
+            queue=queue,
+            attempts=attempts,
+        )
+
+
+def job_cache_key(kind: str, *parts: Any) -> str:
+    """Return the cache key of a job's lock or state; ``parts`` are JSON values."""
+    raw = json.dumps(parts, sort_keys=True)
+    return f"karu:q:{kind}:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
 def make_receipt(*parts: object) -> str:
@@ -116,6 +158,7 @@ class JobEnvelope:
     created_at: float = 0.0
     unique_key: str | None = None
     unique_owner: str | None = None
+    unique_for: float = DEFAULT_UNIQUE_FOR_SECONDS
     chain: tuple[dict[str, Any], ...] = ()
     chain_id: str | None = None
     batch_id: str | None = None
@@ -139,6 +182,7 @@ class JobEnvelope:
             "created_at": self.created_at,
             "unique_key": self.unique_key,
             "unique_owner": self.unique_owner,
+            "unique_for": self.unique_for,
             "chain": list(self.chain),
             "chain_id": self.chain_id,
             "batch_id": self.batch_id,
@@ -187,6 +231,7 @@ class JobEnvelope:
             created_at=float(data.get("created_at", 0.0)),
             unique_key=None if data.get("unique_key") is None else str(data["unique_key"]),
             unique_owner=None if data.get("unique_owner") is None else str(data["unique_owner"]),
+            unique_for=float(data.get("unique_for", DEFAULT_UNIQUE_FOR_SECONDS)),
             chain=chain,
             chain_id=None if data.get("chain_id") is None else str(data["chain_id"]),
             batch_id=None if data.get("batch_id") is None else str(data["batch_id"]),
@@ -232,15 +277,28 @@ class JobFailed:
 
 @runtime_checkable
 class Driver(Protocol):
-    """Minimal queue driver contract."""
+    """Minimal queue driver contract.
+
+    A reservation lapses when its worker doesn't settle or renew it in time, and then another
+    worker gets the job. ``ack`` and ``release`` return False for a lapsed reservation, so that the
+    worker leaves the job's chain, batch and unique lock to the new holder.
+
+    A driver whose ``push`` runs the job before it returns sets ``runs_inline = True``. It can't
+    keep a job for later, so its jobs are neither retried nor released.
+    """
 
     async def push(self, envelope: JobEnvelope) -> str: ...
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None: ...
 
-    async def ack(self, receipt_id: str) -> None: ...
+    async def ack(self, receipt_id: str) -> bool: ...
 
-    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None: ...
+    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> bool: ...
+
+
+def runs_inline(driver: Any) -> bool:
+    """Whether a push to ``driver`` runs the job before it returns."""
+    return bool(getattr(driver, "runs_inline", False))
 
 
 @runtime_checkable
@@ -251,8 +309,26 @@ class BulkPusher(Protocol):
 
 
 @runtime_checkable
+class Renewer(Protocol):
+    """Optional capability to extend the reservation of a job that is still running."""
+
+    @property
+    def retry_after(self) -> float:
+        """Seconds until a reservation that isn't renewed lapses."""
+        ...
+
+    async def renew(self, receipt_id: str) -> bool:
+        """Restart the reservation's ``retry_after``; False when it has already lapsed."""
+        ...
+
+
+@runtime_checkable
 class Sizer(Protocol):
-    """Optional queue inspection and clear capability."""
+    """Optional queue inspection and clear capability.
+
+    ``clear`` deletes waiting jobs and those of dead workers, and returns how many. It leaves jobs
+    that are running, which still have to settle their batch, chain and unique lock.
+    """
 
     async def size(self, queue: str = "default") -> int: ...
 
@@ -261,7 +337,10 @@ class Sizer(Protocol):
 
 @runtime_checkable
 class Failer(Protocol):
-    """Optional failed-job storage capability."""
+    """Optional failed-job storage capability.
+
+    ``fail`` returns the failed job's UUID, or an empty string for a lapsed reservation.
+    """
 
     async def fail(
         self,

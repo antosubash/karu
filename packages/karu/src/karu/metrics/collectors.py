@@ -50,7 +50,7 @@ class BuiltinMetrics:
     db_pool_overflow: Gauge | None = None
     queue_jobs_total: Counter | None = None
     queue_depth: Gauge | None = None
-    known_queues: set[str] = field(default_factory=lambda: {"default"})
+    known_queues: set[str] = field(default_factory=set)
 
 
 def _safe_pool_stat(pool: Any, method_name: str) -> float | None:
@@ -107,6 +107,7 @@ async def _collect_queue_depth(app: Any, builtin: BuiltinMetrics) -> None:
     manager = getattr(app, "_queue", None)
     if manager is None:
         return
+    builtin.known_queues.add(manager.default_queue)
     with contextlib.suppress(Exception):
         drv = manager.use()
         mem_queues = getattr(drv, "_queues", None)

@@ -287,8 +287,8 @@ def default_commands() -> tuple[Command, ...]:
     from karu.feature.commands import FeaturePurgeCommand
     from karu.i18n.commands import I18nCheckCommand, I18nExtractCommand
     from karu.openapi.commands import OpenAPIExportCommand
+    from karu.queue._make_job import MakeJobCommand
     from karu.queue.commands import (
-        MakeJobCommand,
         QueueClearCommand,
         QueueFailedCommand,
         QueueFlushCommand,

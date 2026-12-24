@@ -64,7 +64,7 @@ class _DupJobB:
         return None
 
 
-def test_scheduled_task_intervals_and_filters_with_frozen_clock() -> None:
+async def test_scheduled_task_intervals_and_filters_with_frozen_clock() -> None:
     # 2026-03-02 is a Monday, 2026-03-01 is a Sunday
     clock = FrozenClock(datetime(2026, 3, 2, 9, 15, 0, tzinfo=UTC))
     sched = Schedule()
@@ -86,30 +86,30 @@ def test_scheduled_task_intervals_and_filters_with_frozen_clock() -> None:
     t_skip = sched.call(lambda: None).every_minute().skip(lambda: True).name("skip")
 
     now = clock.now()
-    assert t_5m.is_due(now)
-    assert not t_10m.is_due(now)
-    assert t_15m.is_due(now)
-    assert not t_30m.is_due(now)
-    assert not t_hourly.is_due(now)
-    assert t_hourly_at.is_due(now)
-    assert t_daily_at.is_due(now)
-    assert t_weekly_on.is_due(now)
-    assert not t_monthly.is_due(now)
-    assert t_weekdays.is_due(now)
-    assert not t_weekends.is_due(now)
-    assert t_between.is_due(now)
-    assert not t_overnight.is_due(now)
-    assert t_when.is_due(now)
-    assert not t_skip.is_due(now)
+    assert await t_5m.is_due(now)
+    assert not await t_10m.is_due(now)
+    assert await t_15m.is_due(now)
+    assert not await t_30m.is_due(now)
+    assert not await t_hourly.is_due(now)
+    assert await t_hourly_at.is_due(now)
+    assert await t_daily_at.is_due(now)
+    assert await t_weekly_on.is_due(now)
+    assert not await t_monthly.is_due(now)
+    assert await t_weekdays.is_due(now)
+    assert not await t_weekends.is_due(now)
+    assert await t_between.is_due(now)
+    assert not await t_overnight.is_due(now)
+    assert await t_when.is_due(now)
+    assert not await t_skip.is_due(now)
 
     # First of month on Sunday at 00:00 -> monthly, weekends, overnight match
     sunday_midnight = datetime(2026, 3, 1, 0, 0, 0, tzinfo=UTC)
-    assert t_monthly.is_due(sunday_midnight)
-    assert t_weekends.is_due(sunday_midnight)
-    assert not t_weekdays.is_due(sunday_midnight)
-    assert t_overnight.is_due(sunday_midnight)
-    assert t_30m.is_due(sunday_midnight)
-    assert t_hourly.is_due(sunday_midnight)
+    assert await t_monthly.is_due(sunday_midnight)
+    assert await t_weekends.is_due(sunday_midnight)
+    assert not await t_weekdays.is_due(sunday_midnight)
+    assert await t_overnight.is_due(sunday_midnight)
+    assert await t_30m.is_due(sunday_midnight)
+    assert await t_hourly.is_due(sunday_midnight)
     assert t_between.next_due(now) == datetime(2026, 3, 2, 9, 16, 0, tzinfo=UTC)
 
     # Validation checks

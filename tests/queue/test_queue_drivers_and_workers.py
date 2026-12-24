@@ -360,7 +360,7 @@ async def test_registry_allowlist_and_secret_refusal() -> None:
     with pytest.raises(UnknownJobError):
         reg.deserialize("evil.os.system", {"cmd": "id"})
 
-    with pytest.raises(TypeError, match="Refusing to serialize secret"):
+    with pytest.raises(TypeError, match="mask a secret"):
         reg.serialize(SecretJob(token=SecretStr("super-secret")))
 
 
@@ -541,7 +541,7 @@ async def test_unique_jobs_bounded_ttl_and_lock_release() -> None:
     assert third is not None
 
     # Missing cache raises QueueError
-    no_cache_mgr = QueueManager(drivers={"memory": MemoryDriver()})
+    no_cache_mgr = QueueManager(drivers={"memory": MemoryDriver()}, default="memory")
     no_cache_mgr.register_job(UniqueReportJob)
     with pytest.raises(QueueError):
         await no_cache_mgr.dispatch(UniqueReportJob("r2"))

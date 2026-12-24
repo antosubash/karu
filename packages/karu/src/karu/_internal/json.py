@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 from collections.abc import Callable
 from datetime import date, datetime
@@ -243,6 +244,20 @@ def encode_json_str(obj: Any) -> str:
 def decode_json(data: bytes | str) -> Any:
     """Decode UTF-8 JSON bytes or string using pydantic_core."""
     return pydantic_core.from_json(data)
+
+
+def json_value(obj: Any) -> Any:
+    """Return ``obj`` as it will look once it has been stored as JSON and read back."""
+    if obj is None or type(obj) in (bool, int, str):
+        return obj
+    return decode_json(encode_json(obj))
+
+
+def copy_value(val: Any) -> Any:
+    """Deep-copy ``val`` so a caller can change it, skipping immutable scalars."""
+    if val is None or type(val) in (bool, int, float, str):
+        return val
+    return copy.deepcopy(val)
 
 
 def html_safe_json_dumps(obj: Any) -> str:

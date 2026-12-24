@@ -5,17 +5,19 @@ from __future__ import annotations
 import inspect
 from typing import Any, Self
 
+from karu._internal.json import json_value
 from karu.feature.manager import FeatureManager
 from karu.feature.scope import serialize_scope
 from karu.feature.store import MemoryFeatureStore
 from karu.feature.types import FeatureDefinition, validate_feature_name
+from karu.testing._fakes import InstalledFake
 
 __all__ = ["FeatureFake", "fake_features"]
 
 _UNSET: Any = object()
 
 
-class FeatureFake:
+class FeatureFake(InstalledFake):
     """Swap ``app.features`` with a fresh in-memory recording ``FeatureManager`` (sync or async)."""
 
     def __init__(self, app_or_client: Any) -> None:
@@ -28,8 +30,7 @@ class FeatureFake:
             definitions=existing_defs,
             on_check=self._record_check,
         )
-        self._previous: FeatureManager | None = None
-        self._active = False
+        super().__init__(self._app.swap_features, self._manager)
 
     def _record_check(self, name: str, scope_key: str, value: Any) -> None:
         self.checked.append((name, scope_key, value))
@@ -38,24 +39,9 @@ class FeatureFake:
     def manager(self) -> FeatureManager:
         return self._manager
 
-    def __enter__(self) -> Self:
-        self._previous = self._app.swap_features(self._manager)
-        self._active = True
-        return self
-
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            self._manager.flush_cache()
-            if self._previous is not None:
-                self._app.swap_features(self._previous)
-            self._previous = None
-            self._active = False
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
+        self._manager.flush_cache()
+        super().__exit__(exc_type, exc, tb)
 
     def define(
         self,
@@ -72,6 +58,7 @@ class FeatureFake:
         """Activate ``name`` with ``value`` (default ``True``) for ``scope``."""
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)
+        value = json_value(value)  # as the real manager does
         self._store.set_sync(key, scope_key, value)
         self._manager.set_memo(key, scope_key, value)
         return self
@@ -95,7 +82,7 @@ class FeatureFake:
     def activate_for_everyone(self, name: str, value: Any = True) -> Self:
         """Set ``value`` on every scope that already has a stored value for ``name``."""
         key = validate_feature_name(name)
-        self._store.update_all_sync(key, value)
+        self._store.update_all_sync(key, json_value(value))
         self._manager.drop_memos({key})
         return self
 
@@ -111,21 +98,16 @@ class FeatureFake:
         defn = defs[key]
         if isinstance(defn, bool):
             return key, scope_key, defn
-        if inspect.iscoroutinefunction(defn):
-            raise AssertionError(
-                f"Feature {key!r} uses an async resolver and has not been evaluated "
-                f"for scope {scope_key!r} yet."
-            )
         raw = defn(scope)
         if inspect.isawaitable(raw):
             close_fn = getattr(raw, "close", None)
             if callable(close_fn):
                 close_fn()
             raise AssertionError(
-                f"Feature {key!r} returned an awaitable and has not been evaluated "
+                f"Feature {key!r} uses an async resolver and has not been evaluated "
                 f"for scope {scope_key!r} yet."
             )
-        return key, scope_key, raw
+        return key, scope_key, json_value(raw)
 
     def _matching_checks(
         self, name: str, scope: Any = _UNSET

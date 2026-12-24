@@ -169,10 +169,12 @@ variant = await feature.for_scope(current_user).value("pricing-tier")
 ```
 
 - **Stores:** defaults to zero-dependency `MemoryFeatureStore`; pass `Options(feature_store=DatabaseFeatureStore(db))` with `features_migration()` (or `await create_features_table(schema)`) for SQLite/PostgreSQL persistence.
-- **Scopes:** accepts `None` (`__global__`), `FeatureScope` (`feature_scope_id()`), `str`, `int` (not `bool`), or `RouteKeyable`/model objects with `route_key()` or `.id`.
+- **Scopes:** accepts `None` (`__global__`), `FeatureScope` (`feature_scope_id()`), `str`, `int` (not `bool`), or `RouteKeyable`/model objects with `route_key()` or `.id`. A model's scope is its class name and key (`Account:5`), so give two classes with the same name their own `feature_scope_id()`.
+- **First check:** the resolver's result is stored as JSON and returned in that form. If another check or an `activate()` stores a value while the resolver runs, that value wins.
+- **Callbacks:** `when()` passes the value to `when_active`, and `RequireFeature` passes the feature names to `on_inactive`, only if the callback has a parameter without a default for it.
 - **Operations:** `active`, `inactive`, `all_active`, `some_active`, `value`, `values`, `when`, `for_scope`, `for_everyone`, `activate`, `deactivate`, `forget`, `purge`, `flush_cache`, plus the built-in `feature:purge [names...]` console command and `Registrar.feature(name, resolver)` for packages.
 - **Everyone at once:** when a rollout is finished, `await feature.for_everyone().activate("new-checkout")` (optionally with a `value`), `.deactivate(name)` or `.forget(name)` changes every scope with a stored value and returns how many. `activate` and `deactivate` skip scopes that were never checked, which still run the resolver, so update the resolver too.
-- **Your own store:** a custom `FeatureStore` needs `get`, `set`, `update_all`, `delete`, `purge` and `stored_names`; check it with `contract_feature_store`.
+- **Your own store:** a custom `FeatureStore` needs `get`, `set`, `add` (store only if absent, and say whether it did), `update_all`, `delete`, `purge` and `stored_names`; check it with `contract_feature_store`.
 
 ## Notifications (`karu.notification`)
 

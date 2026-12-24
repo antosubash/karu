@@ -311,7 +311,7 @@ async def test_bad_id_tokens(build: Callable[[str], Any], message: str) -> None:
         (httpx2.Response(503), "signing keys request failed with status 503"),
         (httpx2.Response(200, text="<html>"), "could not be read"),
         (httpx2.Response(200, json=[1]), "could not be read"),
-        ({"keys": []}, "id_token is not valid"),
+        ({"keys": []}, "could not be read"),
         (_refuse_connection, "Could not reach the OAuth provider"),
     ],
 )
@@ -347,9 +347,15 @@ async def test_signing_keys_are_kept_until_the_provider_replaces_them() -> None:
             await keys.decode(client, new, 3600)
 
 
-async def test_a_signing_key_on_an_unknown_curve_is_ignored() -> None:
+async def test_signing_keys_that_cannot_be_read_are_skipped() -> None:
     published = _published(SIGNING_KEY)
-    published["keys"].append({"kty": "EC", "crv": "BP-256", "kid": "x", "x": "AA", "y": "AA"})
+    published["keys"] += [
+        {"kty": "EC", "crv": "BP-256", "kid": "x", "x": "AA", "y": "AA"},
+        {"kty": "EC", "crv": "P-256", "kid": "y", "x": "AA", "y": "AA"},
+        {"kty": "RSA", "kid": "z"},
+        {"kid": "no-type"},
+        "no-key",
+    ]
     assert (await _login(id_token=_signed, keys=published)).status_code == 200
 
 

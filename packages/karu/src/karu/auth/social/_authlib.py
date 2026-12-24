@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -11,7 +12,7 @@ from authlib.oauth2 import OAuth2Client
 from authlib.oidc.core import CodeIDToken
 from joserfc import jwt
 from joserfc.errors import BadSignatureError, InvalidKeyIdError, JoseError
-from joserfc.jwk import KeySet
+from joserfc.jwk import JWKRegistry, Key, KeySet
 from joserfc.jws import JWSRegistry
 
 __all__ = [
@@ -80,13 +81,14 @@ class SigningKeys:
         # These are public, so the person's access token stays out of the request.
         resp = await client.get(self._url, auth=None)
         resp.raise_for_status()
-        # joserfc can't read every curve, and one such key would fail the whole set.
-        keys = [key for key in resp.json()["keys"] if _fits_algorithms(key)]
-        return KeySet.import_key_set({"keys": keys})
-
-
-def _fits_algorithms(key: Mapping[str, Any]) -> bool:
-    return key["kty"] == "RSA" or (key["kty"], key.get("crv")) == ("EC", "P-256")
+        # A provider can add a key that joserfc can't read; the others must keep working.
+        readable: list[Key] = []
+        for key in resp.json()["keys"]:
+            with contextlib.suppress(JoseError, KeyError, TypeError, ValueError):
+                readable.append(JWKRegistry.import_key(key))
+        if not readable:
+            raise ValueError("The provider has no signing key that joserfc can read.")
+        return KeySet(readable)
 
 
 def check_claims(

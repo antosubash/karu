@@ -196,6 +196,8 @@ def _comparable(value: Any) -> Any:
         return int(value) if value.is_integer() else value
     if isinstance(value, datetime) and value.tzinfo is not None:
         return value.astimezone(UTC)
+    if isinstance(value, Mapping) and not isinstance(value, dict):
+        return value if hasattr(value, "__karu_json__") else dict(value)
     return value
 
 
@@ -258,7 +260,7 @@ def flatten_searchable_text(doc: Mapping[str, Any], *, vector_field: str) -> str
     parts: list[str] = []
 
     def _collect(val: Any) -> None:
-        if val is None or isinstance(val, bool):
+        if val is None or isinstance(val, bool) or getattr(type(val), "__karu_hidden__", False):
             return
         if isinstance(val, str):
             if stripped := val.strip():

@@ -30,6 +30,7 @@ from karu.search import (
     create_search_documents_table,
     to_json_document,
 )
+from karu.search.types import flatten_searchable_text
 
 _OWNER = UUID("0190a5a0-0000-7000-8000-000000000001")
 _NOON_UTC = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -314,6 +315,9 @@ def test_documents_keep_secret_and_hidden_mappings_out() -> None:
     assert to_json_document(document) == {"b": {"n": 1}}
     with pytest.raises(TypeError, match="secret"):
         to_json_document({"nested": [Secret(x=1)]})
+    assert to_json_document({"a": {Decimal("1.50")}}) == {"a": [1.5]}
+    text = flatten_searchable_text({"id": "1", "a": Hidden(x="hidden")}, vector_field="embedding")
+    assert text == "1"
 
 
 async def test_status_reports_a_missing_table(tmp_path: Path) -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from functools import partial
@@ -158,7 +158,9 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
     if bool(getattr(type(obj), "__karu_hidden__", False)):
         return UNSET
     if convert is not None:
-        obj = convert(obj)
+        converted = convert(obj)
+        if converted is not obj:
+            return prepare(converted)
     if isinstance(obj, Sometimes):
         if not obj.is_set:
             return UNSET
@@ -184,7 +186,7 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
             if prepared is not UNSET:
                 out[str(k)] = prepared
         return out
-    if isinstance(obj, (list, tuple)):
+    if isinstance(obj, (list, tuple, set, frozenset)):
         return [item for item in (prepare(v) for v in obj) if item is not UNSET]
     to_json = getattr(type(obj), "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
@@ -206,8 +208,6 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare(obj.model_dump(mode="python"))
-    if isinstance(obj, Mapping):
-        return prepare(dict(obj))
     return obj
 
 
@@ -227,7 +227,7 @@ def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> byt
     """Encode obj to UTF-8 JSON bytes using pydantic_core with secret protection.
 
     ``convert`` may replace any value, at every depth, before its default encoding applies. It
-    never gets secret or hidden values.
+    never gets secret or hidden values, and must return a value it already converted unchanged.
     """
     prepared = _prepare_for_json(obj, convert)
     if prepared is UNSET:

@@ -6,7 +6,6 @@ import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
-from inspect import getattr_static
 from typing import Any
 
 from karu._internal.scope import after_commit, require_app
@@ -84,22 +83,17 @@ def wire_searchable_models(app: Any) -> None:
             )
 
     async def _sync(record: Any, model_cls: type[Any], *, deleted: bool) -> None:
-        if any(
-            getattr_static(type(record), name) is not getattr_static(model_cls, name)
-            for name in ("searchable_as", "search_key", "to_searchable_array")
-        ):
-            raise SearchError(
-                f"{type(record).__qualname__} isn't indexed, because it changes how "
-                f"{model_cls.__qualname__} is. Register it, with a searchable_as() name of its own."
-            )
         index_name = resolve_index_name(model_cls)
-        doc_id = str(record.search_key()).strip()
+        doc_id = str(model_cls.search_key(record)).strip()
         queue = app.config.search.queue.strip()
         # Documents are built now, before anything else changes the record. Jobs reread records
         # from the default database, so those of another one are written without the queue.
-        if queue and is_in_default_db(app, record):
-            job = SearchSyncJob(index_name, doc_id, record_key(record))
+        in_default_db = is_in_default_db(app, record)
+        job = SearchSyncJob(index_name, doc_id, record_key(record))
+        if queue and in_default_db:
             write = partial(app.queue.dispatch, job, queue=queue)
+        elif in_default_db and type(record) is not model_cls:
+            write = job.handle  # indexes the row as the registered class, like search:import
         elif deleted:
             write = partial(app.search.engine.delete, index_name, [doc_id])
         else:

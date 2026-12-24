@@ -116,7 +116,6 @@ def open_db(
         cfg.url.get_secret_value(),
         pool_size=cfg.pool_size,
         max_overflow=cfg.max_overflow,
-        idle_ping_seconds=cfg.idle_ping_seconds,
         password_provider=password_provider,
     )
     read_engines = []
@@ -128,7 +127,6 @@ def open_db(
             raw_read,
             pool_size=cfg.pool_size,
             max_overflow=cfg.max_overflow,
-            idle_ping_seconds=cfg.idle_ping_seconds,
             password_provider=password_provider,
         )
         if r_dialect != dialect_name:

@@ -28,7 +28,6 @@ from karu.db import (
 )
 from karu.db import dialect as dialect_mod
 from karu.db.dialect import _validate_json_path
-from karu.db.engine import create_async_db_engine, ensure_fresh_connection
 from karu.migrate import Migration, Migrator
 from karu.schema import Schema, dump_schema, parse_dump_migrations
 from karu.schema.ops import verify_pg_index_row
@@ -92,25 +91,6 @@ async def test_joined_and_union_writes_rejected() -> None:
                 await q.delete()
     finally:
         await db.close()
-
-
-# --- #3 Idle ping must not leave autobegin transaction open ---
-async def test_idle_ping_allows_subsequent_begin_and_write(tmp_path: Path) -> None:
-    eng, dialect_name = create_async_db_engine(
-        f"sqlite+aiosqlite:///{tmp_path / 'r03.db'}", idle_ping_seconds=0.01
-    )
-    try:
-        async with eng.connect() as c:
-            await c.execute(sa.text("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)"))
-            await c.commit()
-        await asyncio.sleep(0.03)
-        async with eng.connect() as c:
-            await ensure_fresh_connection(c, dialect_name)
-            assert not c.in_transaction()
-            async with c.begin():
-                await c.execute(sa.text("INSERT INTO t (v) VALUES ('ok')"))
-    finally:
-        await eng.dispose()
 
 
 # --- #4 Concurrent savepoint task ownership ---

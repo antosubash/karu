@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import inspect
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from datetime import date, time
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
-from karu._internal.scope import get_attr_without_masking
+from karu._internal.scope import current_app, get_attr_without_masking
 from karu.hash.password_rule import PasswordRule
 from karu.i18n._translate import tr
-from karu.validation._rules_db import Exists, Unique, _current_app
+from karu.validation._rules_db import Exists, Unique
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
-from karu.validation.rule import (
-    ValidationContext,
-    call_rule_fn,
-    get_dot_value,
-    normalize_rule_result,
-)
+from karu.validation._typed import as_plain
+from karu.validation.rule import ValidationContext, request_user, run_rule
 
 __all__ = [
     "Confirmed",
@@ -38,7 +36,34 @@ __all__ = [
     "sniff_mime",
 ]
 
-_MISSING: Any = object()
+
+def _is_one_of(value: Any, choices: Sequence[Any]) -> bool:
+    """Return True if a choice is the value, or is how input would write it.
+
+    So ``Color.RED`` is one of ``["red"]``, and ``2`` is one of ``["2"]``.
+    """
+    plain = as_plain(value)
+    forms = [value, plain]
+    if isinstance(plain, (int, float, Decimal, UUID, date, time)) and not isinstance(plain, bool):
+        forms.append(str(plain))
+    return any(form in choices or form in map(as_plain, choices) for form in forms)
+
+
+def _is_blank(value: Any) -> bool:
+    return value is None or value == "" or value == []
+
+
+def _hashable(value: Any) -> Hashable:
+    """Return a hashable stand-in for JSON data, equal only for equal values."""
+    if isinstance(value, Mapping):
+        return "map", frozenset((key, _hashable(item)) for key, item in value.items())
+    if isinstance(value, list):
+        return "list", tuple(_hashable(item) for item in value)
+    try:
+        hash(value)
+    except TypeError:  # such as a model in a field's default
+        return type(value), repr(value)
+    return value
 
 
 class Password:
@@ -47,7 +72,10 @@ class Password:
     def __init__(self, rule: PasswordRule) -> None:
         self._rule = rule
 
-    def check(self, value: Any, _ctx: ValidationContext) -> list[str]:
+    def check(self, value: Any, ctx: ValidationContext) -> list[str]:
+        value = ctx.final(None) if value is None else value  # the model may have filled it in
+        if value is None:
+            return []
         if not isinstance(value, str):
             return [tr("The password must be a string.")]
         return self._rule.validate(value)
@@ -62,16 +90,14 @@ class CurrentPassword:
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if not isinstance(value, str):
             return self._message or tr("The password is incorrect.")
-        app = ctx.app if ctx.app is not None else _current_app()
         hasher = ctx.hasher
-        if hasher is None and app is not None:
-            hasher = get_attr_without_masking(app, "hasher")
+        if hasher is None:
+            hasher = get_attr_without_masking(ctx.app or current_app(), "hasher")
         if hasher is None:
             raise RuntimeError("CurrentPassword rule requires an active app.hasher.")
         user = ctx.user
-        if user is None and ctx.request is not None:
-            user_attr = getattr(ctx.request, "user", None)
-            user = user_attr() if callable(user_attr) else user_attr
+        if user is None:
+            user = request_user(ctx.request)
         if user is None:
             return self._message or tr("The password is incorrect.")
         from karu.auth.contracts import Authenticatable
@@ -92,6 +118,9 @@ class Contains:
         self._needles = needles
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
+        value = ctx.final(None) if value is None else value  # the model may have filled it in
+        if value is None:
+            return None
         if not isinstance(value, str) or any(n not in value for n in self._needles):
             return tr(
                 "The {field} must contain {values}.",
@@ -103,12 +132,10 @@ class Contains:
 
 class Distinct:
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-            seen: list[Any] = []
-            for item in value:
-                if item in seen:
-                    return tr("The {field} field has a duplicate value.", field=ctx.label)
-                seen.append(item)
+        if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+            return None
+        if len({_hashable(item) for item in value}) < len(value):
+            return tr("The {field} field has a duplicate value.", field=ctx.label)
         return None
 
 
@@ -117,9 +144,13 @@ class In:
         self._values = tuple(values)
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value not in self._values:
-            return tr("The selected {field} is invalid.", field=ctx.label)
-        return None
+        final = ctx.final(value)
+        if final is None or _is_one_of(final, self._values):
+            return None
+        # The list may have the value as this client wrote it, such as "on" for True.
+        if value in self._values and ctx.parsed(value) == final:
+            return None
+        return tr("The selected {field} is invalid.", field=ctx.label)
 
 
 class NotIn:
@@ -127,7 +158,7 @@ class NotIn:
         self._values = tuple(values)
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value in self._values:
+        if value in self._values or _is_one_of(ctx.final(value), self._values):
             return tr("The selected {field} is invalid.", field=ctx.label)
         return None
 
@@ -158,8 +189,8 @@ class RequiredIf:
         self._expected = expected
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        other_val = get_dot_value(ctx.data, self._other, None)
-        if other_val == self._expected and value in (None, "", []):
+        others = ctx.other(self._other)
+        if any(_is_one_of(other, [self._expected]) for other in others) and _is_blank(value):
             return tr(
                 "The {field} field is required when {other} is {value}.",
                 field=ctx.label,
@@ -174,8 +205,8 @@ class RequiredWithout:
         self._other = other_field
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        other_val = get_dot_value(ctx.data, self._other, None)
-        if other_val in (None, "", []) and value in (None, "", []):
+        other, _ = ctx.other(self._other)
+        if _is_blank(other) and _is_blank(value):
             return tr(
                 "The {field} field is required when {other} is not present.",
                 field=ctx.label,
@@ -186,11 +217,19 @@ class RequiredWithout:
 
 class Confirmed:
     def __init__(self, confirmation_field: str | None = None) -> None:
-        self._confirmation_field = confirmation_field
+        self.confirmation_field = confirmation_field
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        other = self._confirmation_field or f"{ctx.field_path}_confirmation"
-        if get_dot_value(ctx.data, other, _MISSING) != value:
+        if self.confirmation_field:
+            confirmation, _ = ctx.other(self.confirmation_field)
+        else:
+            *parents, name = ctx.field_names
+            confirmation, _ = ctx.other((*parents, f"{name}_confirmation"))
+            if confirmation is None:  # the client may have named it after an alias
+                sent_as = ctx.field_path.rpartition(".")[2]
+                confirmation, _ = ctx.other((*parents, f"{sent_as}_confirmation"))
+        # A form that sends one item for a list has the item itself as the confirmation.
+        if confirmation != value and [confirmation] != value:
             return tr("The {field} confirmation does not match.", field=ctx.label)
         return None
 
@@ -200,7 +239,4 @@ class Custom:
         self._fn = fn
 
     async def check(self, value: Any, ctx: ValidationContext) -> list[str]:
-        outcome = call_rule_fn(self._fn, value, ctx)
-        if inspect.isawaitable(outcome):
-            outcome = await outcome
-        return normalize_rule_result(outcome)
+        return await run_rule(self._fn, value, ctx)

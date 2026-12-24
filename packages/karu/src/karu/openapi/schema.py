@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import types
-from collections.abc import Mapping
+import contextlib
+from collections.abc import Hashable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Union, cast, get_args, get_origin
+from typing import Any, get_args, get_origin, is_typeddict
 from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
@@ -14,7 +15,17 @@ from pydantic import SecretStr as PydanticSecretStr
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
 from pydantic_core import core_schema
 
-from karu._internal.json import SecretStr
+from karu._internal.annotations import (
+    adapter_for,
+    annotation_of,
+    declared_fields,
+    field_infos,
+    input_keys,
+    type_key,
+    union_choices,
+    unwrap,
+)
+from karu._internal.json import SecretStr, is_secret_type
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
@@ -33,75 +44,61 @@ _PATH_TYPE_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 
-def _redacted_schema_for_core(schema: Mapping[str, Any], error_info: str) -> JsonSchemaValue | None:
-    cls = schema.get("cls")
-    if cls is not None:
-        redacted = _is_secret_or_redacted(cls)
-        if redacted is not None:
-            return redacted
-    func_info = schema.get("function")
-    if isinstance(func_info, dict):
-        fn = func_info.get("function")
-        qualname = str(getattr(fn, "__qualname__", "")).lower()
-        if "secretstr" in qualname:
-            return dict(_PASSWORD_SCHEMA)
-        if "encrypted" in qualname or "hidden" in qualname:
-            return dict(_WRITE_ONLY_STRING_SCHEMA)
-    lower = error_info.lower()
-    if "secretstr" in lower:
-        return dict(_PASSWORD_SCHEMA)
-    if "encrypted" in lower or "hidden" in lower:
-        return dict(_WRITE_ONLY_STRING_SCHEMA)
-    return None
+_ANNOTATION_SCHEMAS: dict[Any, dict[str, Any]] = {
+    int: _PATH_TYPE_SCHEMAS["int"],
+    float: _PATH_TYPE_SCHEMAS["float"],
+    Decimal: _PATH_TYPE_SCHEMAS["float"],
+    bool: _PATH_TYPE_SCHEMAS["bool"],
+    UUID: _PATH_TYPE_SCHEMAS["uuid"],
+    datetime: {"type": "string", "format": "date-time"},
+    date: {"type": "string", "format": "date"},
+}
 
 
 class _KaruJsonSchemaGenerator(GenerateJsonSchema):
     """Fail-safe JSON Schema generator handling Karu SecretStr/Encrypted/Hidden types."""
 
-    def default_schema(self, schema: core_schema.WithDefaultSchema) -> JsonSchemaValue:
-        try:
-            return super().default_schema(schema)
-        except Exception:
-            return self.generate_inner(schema["schema"])
+    def _get_alias_name(self, field: Any, name: str) -> str:
+        # Karu's JSON encoder writes field names unless the model's config asks for aliases.
+        if self.mode == "serialization" and not self._config.serialize_by_alias:
+            return name
+        return super()._get_alias_name(field, name)
+
+    def dataclass_schema(self, schema: core_schema.DataclassSchema) -> JsonSchemaValue:
+        out = super().dataclass_schema(schema)
+        if self.mode == "serialization":  # Karu's encoder leaves these out of a model
+            hidden = getattr(schema["cls"], "_karu_hidden_fields", frozenset())
+            unloaded = getattr(schema["cls"], "_karu_relation_fields", frozenset())
+            for name in hidden:
+                out.get("properties", {}).pop(name, None)
+            if required := out.pop("required", None):
+                required = [name for name in required if name not in hidden | unloaded]
+                if required:
+                    out["required"] = required
+        return out
 
     def handle_invalid_for_json_schema(self, schema: Any, error_info: str) -> JsonSchemaValue:
-        redacted = _redacted_schema_for_core(cast(Mapping[str, Any], schema), error_info)
-        if redacted is not None:
-            return redacted
-        return {}
+        return _redacted_schema(schema.get("cls")) or {}
 
 
-def _is_secret_or_redacted(tp: Any) -> dict[str, Any] | None:
+def _redacted_schema(tp: Any) -> dict[str, Any] | None:
+    """Return the schema that stands for a secret type, or None for any other type."""
     origin = get_origin(tp) or tp
     if origin in (SecretStr, PydanticSecretStr):
         return dict(_PASSWORD_SCHEMA)
-    if isinstance(origin, type) and (
-        bool(getattr(origin, "__karu_refuse_json__", False))
-        or bool(getattr(origin, "__karu_hidden__", False))
-    ):
-        return dict(_WRITE_ONLY_STRING_SCHEMA)
-    return None
-
-
-def _unwrap_annotation(tp: Any) -> Any:
-    while get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
-    return tp
+    return dict(_WRITE_ONLY_STRING_SCHEMA) if is_secret_type(origin) else None
 
 
 def is_schema_candidate(tp: Any) -> bool:
     """Return True if a type annotation represents a structured API payload/response."""
-    if tp is None or tp is Any or tp is type(None):
-        return False
-    unwrapped = _unwrap_annotation(tp)
-    if isinstance(unwrapped, type) and issubclass(unwrapped, BaseModel):
-        return True
-    origin = get_origin(unwrapped)
-    if origin in (list, tuple, set, frozenset, dict):
-        return True
-    if origin in (Union, types.UnionType):
-        return any(is_schema_candidate(arg) for arg in get_args(unwrapped))
-    return False
+    tp = unwrap(tp)
+    if choices := union_choices(tp):
+        return any(is_schema_candidate(choice) for choice in choices)
+    if hasattr(get_origin(tp) or tp, "__karu_json__"):
+        return False  # it writes keys of its own, which the annotation doesn't tell
+    if (get_origin(tp) or tp) in (list, tuple, set, frozenset, dict):
+        return get_origin(tp) is not None
+    return bool(declared_fields(tp)) or (isinstance(tp, type) and issubclass(tp, BaseModel))
 
 
 def path_param_schema(
@@ -112,25 +109,44 @@ def path_param_schema(
     """Infer an OpenAPI 3.1 schema for a route path parameter."""
     if param_type and param_type in _PATH_TYPE_SCHEMAS:
         return dict(_PATH_TYPE_SCHEMAS[param_type])
-    if handler_annotations and param_name in handler_annotations:
-        ann = _unwrap_annotation(handler_annotations[param_name])
-        if get_origin(ann) in (Union, types.UnionType):
-            non_none = [arg for arg in get_args(ann) if arg is not type(None)]
-            if len(non_none) == 1:
-                ann = _unwrap_annotation(non_none[0])
-        if ann is int:
-            return {"type": "integer"}
-        if ann is float or ann is Decimal:
-            return {"type": "number"}
-        if ann is bool:
-            return {"type": "boolean"}
-        if ann is UUID:
-            return {"type": "string", "format": "uuid"}
-        if ann is datetime:
-            return {"type": "string", "format": "date-time"}
-        if ann is date:
-            return {"type": "string", "format": "date"}
-    return {"type": "string"}
+    annotation = unwrap((handler_annotations or {}).get(param_name))
+    return dict(_ANNOTATION_SCHEMAS.get(annotation, _PATH_TYPE_SCHEMAS["str"]))
+
+
+def _is_required(owner: Any, name: str) -> bool:
+    """Return whether a model, dataclass or TypedDict needs a value for the field."""
+    if is_typeddict(origin := get_origin(owner) or owner):
+        return name in origin.__required_keys__
+    return field_infos(owner)[name].is_required()
+
+
+@dataclass(frozen=True, slots=True)
+class _Pending:
+    """A schema that has been handed out and waits for its content."""
+
+    tp: Any
+    mode: JsonSchemaMode
+    adapter: TypeAdapter[Any]
+    schema: dict[str, Any]
+
+
+def _generate(pending: Sequence[_Pending]) -> tuple[list[JsonSchemaValue], dict[str, Any]]:
+    """Return one schema per entry, and the components they share."""
+    schemas, shared = TypeAdapter.json_schemas(
+        [(index, entry.mode, entry.adapter) for index, entry in enumerate(pending)],
+        ref_template="#/components/schemas/{model}",
+        schema_generator=_KaruJsonSchemaGenerator,
+    )
+    ordered = [schemas[index, entry.mode] for index, entry in enumerate(pending)]
+    return ordered, dict(sorted(shared.get("$defs", {}).items()))
+
+
+def _can_generate(entry: _Pending) -> bool:
+    try:
+        _generate([entry])
+    except Exception:
+        return False
+    return True
 
 
 class SchemaRegistry:
@@ -140,65 +156,79 @@ class SchemaRegistry:
     """
 
     def __init__(self) -> None:
-        self._pending: list[tuple[TypeAdapter[Any], dict[str, Any]]] = []
+        self._pending: list[_Pending] = []
+        self._known: dict[Hashable, dict[str, Any]] = {}
 
-    def schema_for(self, tp: Any) -> dict[str, Any]:
-        """Return the schema of a type or raw schema dict; ``resolve()`` fills in the types."""
+    def schema_for(self, tp: Any, mode: JsonSchemaMode = "validation") -> dict[str, Any]:
+        """Return the schema of a type or raw schema dict; ``resolve()`` fills in the types.
+
+        Use the ``serialization`` mode for responses, whose shape can differ from the input.
+        """
         if isinstance(tp, Mapping):
             return dict(tp)
         if tp is None:
             return {"type": "null"}
-        redacted = _is_secret_or_redacted(_unwrap_annotation(tp))
+        redacted = _redacted_schema(unwrap(tp))
         if redacted is not None:
             return redacted
-        try:
-            adapter = TypeAdapter(tp)
-            adapter.json_schema(schema_generator=_KaruJsonSchemaGenerator)
-        except Exception:
-            # Pydantic or the type's own schema hook can't describe it, so allow anything here
-            # instead of losing the whole document in resolve().
-            return {}
         schema: dict[str, Any] = {}
-        self._pending.append((adapter, schema))
+        with contextlib.suppress(TypeError):  # unhashable annotation metadata
+            if (known := self._known.setdefault((mode, type_key(tp)), schema)) is not schema:
+                return known
+        try:
+            self._pending.append(_Pending(tp, mode, adapter_for(tp), schema))
+        except Exception:
+            schema.update(self._outline(tp, mode))
         return schema
+
+    def _outline(self, tp: Any, mode: JsonSchemaMode) -> dict[str, Any]:
+        """Describe the outer shape of a type that Pydantic can't describe as a whole."""
+        tp = unwrap(tp)
+        origin, args = get_origin(tp), get_args(tp)
+        if origin is list:
+            return {"type": "array", "items": self.schema_for(args[0], mode)}
+        if origin is dict:
+            return {"type": "object", "additionalProperties": self.schema_for(args[1], mode)}
+        if isinstance(tp, type) and issubclass(tp, BaseModel):
+            return {"title": tp.__name__, "type": "object"}
+        return {}  # allows anything
 
     def resolve(self) -> dict[str, dict[str, Any]]:
         """Fill in every schema handed out by ``schema_for`` and return the shared components."""
-        inputs: list[tuple[int, JsonSchemaMode, TypeAdapter[Any]]] = [
-            (index, "validation", adapter) for index, (adapter, _) in enumerate(self._pending)
-        ]
-        schemas, shared = TypeAdapter.json_schemas(
-            inputs,
-            ref_template="#/components/schemas/{model}",
-            schema_generator=_KaruJsonSchemaGenerator,
-        )
-        for index, (_, schema) in enumerate(self._pending):
-            schema.update(schemas[index, "validation"])
-        return dict(sorted(shared.get("$defs", {}).items()))
+        try:
+            schemas, components = _generate(self._pending)
+        except Exception:  # one type's own schema hook failed
+            described: list[_Pending] = []
+            while self._pending:  # an outline can add the types inside it
+                entry = self._pending.pop(0)
+                if _can_generate(entry):
+                    described.append(entry)
+                else:
+                    entry.schema.update(self._outline(entry.tp, entry.mode))
+            self._pending = described
+            schemas, components = _generate(described)
+        for entry, generated in zip(self._pending, schemas, strict=True):
+            entry.schema.update(generated)
+        return components
 
     def query_parameters_for(self, query_spec: Any) -> list[dict[str, Any]]:
         """Build OpenAPI query parameter objects from a BaseModel or {name: type} mapping."""
         if query_spec is None:
             return []
         params: list[dict[str, Any]] = []
-        if isinstance(query_spec, type) and issubclass(query_spec, BaseModel):
-            for field_name, info in query_spec.model_fields.items():
-                param_name = info.alias or field_name
-                field_type: Any = (
-                    Annotated[(info.annotation, *info.metadata)]
-                    if info.metadata
-                    else info.annotation
-                )
-                param: dict[str, Any] = {
-                    "name": param_name,
-                    "in": "query",
-                    "required": info.is_required(),
-                    "schema": self.schema_for(field_type),
-                }
-                if info.description:
-                    param["description"] = info.description
-                params.append(param)
-            return params
+        infos = field_infos(query_spec)
+        for field_name, info in infos.items():
+            # A nested alias path has no query-string form, so the field's own name stands in.
+            keys = (key for key in input_keys(query_spec, field_name, info) if len(key) == 1)
+            param: dict[str, Any] = {
+                "name": str(next(keys, (field_name,))[0]),
+                "in": "query",
+                "required": _is_required(query_spec, field_name),
+                "schema": self.schema_for(annotation_of(info)),
+            }
+            if info.description:
+                param["description"] = info.description
+            params.append(param)
         if isinstance(query_spec, Mapping):
             for name, spec in query_spec.items():
                 params.append(

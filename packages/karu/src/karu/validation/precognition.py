@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any
 
-from karu._internal.hostpattern import matches_wildcard
 from karu.i18n._translate import translate_detail
 from karu.middleware.base import Next
 from karu.validation.errors import ValidationError
@@ -12,12 +12,12 @@ from karu.web.request import Request
 from karu.web.response import Response, json_response, no_content
 
 __all__ = [
+    "FieldSelection",
     "HandlePrecognition",
     "PrecognitionShortCircuit",
     "filter_precognition_errors",
     "is_precognition_request",
     "parse_validate_only",
-    "precognition_field_selected",
     "precognition_success_response",
 ]
 
@@ -53,24 +53,61 @@ def parse_validate_only(request: Request) -> tuple[str, ...] | None:
     return fields or None
 
 
-def precognition_field_selected(path: str, validate_only: Sequence[str] | None) -> bool:
-    """Return True if path matches the Precognition-Validate-Only selection (or no filter)."""
-    if validate_only is None:
-        return True
-    for pat in validate_only:
-        if path == pat or path.startswith(f"{pat}.") or matches_wildcard(path, pat):
-            return True
-    return False
+_END: Any = object()  # marks the end of a requested path
+
+
+class FieldSelection:
+    """The fields that a client asked to validate: dotted paths, with ``*`` for any one segment.
+
+    The header is the client's to choose, so the paths are kept as a tree. Looking up a field
+    then takes as long as the field is deep, however many paths there are.
+    """
+
+    def __init__(self, patterns: Iterable[str]) -> None:
+        self._tree: dict[Any, Any] = {}
+        for pattern in patterns:
+            node = self._tree
+            for segment in pattern.split("."):
+                node = node.setdefault(segment, {})
+            node[_END] = {}
+
+    def _find(self, path: str) -> tuple[bool, bool]:
+        """Return whether a requested field is at or above ``path``, and whether one is below."""
+        nodes = [self._tree]
+        for segment in path.split("."):
+            nodes = [node[key] for node in nodes for key in {segment, "*"} if key in node]
+            if any(_END in node for node in nodes):
+                return True, False
+        return False, bool(nodes)
+
+    def includes(self, path: str) -> bool:
+        """Return True if ``path`` is, or is inside, a requested field."""
+        return self._find(path)[0]
+
+    def has_inside(self, path: str) -> bool:
+        """Return True if a requested field is inside ``path``."""
+        return path == "__root__" or self._find(path)[1]
 
 
 def filter_precognition_errors(
     errors: Mapping[str, Sequence[str]],
     validate_only: Sequence[str] | None,
+    *,
+    unchecked: Collection[str] = (),
 ) -> dict[str, list[str]]:
-    """Filter validation errors to fields requested by Precognition-Validate-Only."""
+    """Filter validation errors to fields requested by Precognition-Validate-Only.
+
+    ``unchecked`` names the failed paths whose nested fields may not have been checked. Their
+    errors are kept when a requested field is inside them.
+    """
     if validate_only is None:
-        return {k: list(v) for k, v in errors.items()}
-    return {k: list(v) for k, v in errors.items() if precognition_field_selected(k, validate_only)}
+        return {path: list(messages) for path, messages in errors.items()}
+    selection = FieldSelection(validate_only)
+    return {
+        path: list(messages)
+        for path, messages in errors.items()
+        if selection.includes(path) or (path in unchecked and selection.has_inside(path))
+    }
 
 
 class HandlePrecognition:
@@ -85,7 +122,11 @@ class HandlePrecognition:
         except PrecognitionShortCircuit as signal:
             return signal.response
         except ValidationError as exc:
-            filtered = filter_precognition_errors(exc.errors, validate_only)
+            filtered = (
+                exc.errors  # validate() has already filtered them
+                if exc.precognitive
+                else filter_precognition_errors(exc.errors, validate_only)
+            )
             if not filtered:
                 return precognition_success_response()
             return json_response(

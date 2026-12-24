@@ -468,6 +468,7 @@ async def test_a_type_pydantic_cannot_describe_leaves_the_rest_of_the_document()
     registry = SchemaRegistry()
     broken, unresolved, good = (registry.schema_for(t) for t in (Broken, Unresolved, Good))
     components = registry.resolve()
-    assert broken == unresolved == {}
+    assert broken == {"title": "Broken", "type": "object"}
+    assert unresolved == {"title": "Unresolved", "type": "object"}
     assert good == {"$ref": "#/components/schemas/Good"}
     assert list(components) == ["Good"]

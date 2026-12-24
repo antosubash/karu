@@ -11,7 +11,7 @@ import click
 from karu._internal.json import decode_json, encode_client_json
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
-from karu.openapi.config import OpenAPIConfig
+from karu.openapi.config import configured_openapi
 from karu.openapi.generator import generate_openapi
 
 __all__ = ["OpenAPIExportCommand"]
@@ -36,8 +36,7 @@ class OpenAPIExportCommand:
     async def handle(self, c: ConsoleContext) -> int:
         c.require_app()
 
-        base_cfg = getattr(getattr(c.app, "options", None), "openapi", None)
-        cfg = base_cfg if isinstance(base_cfg, OpenAPIConfig) else OpenAPIConfig()
+        cfg = configured_openapi(c.app.options, c.app.config)
 
         title = c.params["title"]
         version = c.params["version"]

@@ -48,7 +48,7 @@ Available clauses and reads:
 - Select / joins / unions: `select`, `add_select`, `distinct`, `join`, `left_join`, `right_join`, `union`, `union_all`.
 - Filters: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_full_text(columns, query, *, language="english")` (PostgreSQL `to_tsvector`/`plainto_tsquery` with SQLite `LIKE` fallback), `where_in`, `where_not_in` (a value list **or** a one-column subquery: `where_in("id", db.table("orders").select("user_id"))`), `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_not_exists`, `where_json`, `where_date`, `where_raw`, `when`.
 - Ordering / grouping / locking: `order_by`, `order_by_vector_distance(column, vector, *, metric="cosine")` (pgvector `"cosine"`, `"l2"`, or `"inner_product"` distance ordering on PostgreSQL), `latest`, `oldest`, `group_by`, `having`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
-- Execution: `get`, `first`, `sole`, `value`, `pluck`, `exists`, `count`, `sum`, `avg`, `min`, `max`, `chunk(size, fn)`, `cursor()`, `to_select(...)`.
+- Execution: `get`, `first`, `sole`, `value`, `pluck`, `exists`, `exists_each(col, values)`, `count`, `sum`, `avg`, `min`, `max`, `chunk(size, fn)`, `cursor()`, `to_select(...)`.
 - Writes: `insert`, `insert_many`, `upsert`, `update(data)`, `delete()`, `increment(col, amount=1, extra=None)` / `decrement(...)` (`amount` may be `int`, `float` or `Decimal`; the update is atomic `col = col + amount`, exact on Postgres `NUMERIC`). All return the affected-row count.
 
 How the builder treats a query:

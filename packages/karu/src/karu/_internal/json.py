@@ -42,9 +42,12 @@ def _refuse_secret(value: object) -> NoReturn:
     raise TypeError(f"Refusing to serialize secret value of type {type(value).__name__} to JSON.")
 
 
+def is_secret_type(tp: Any) -> bool:
+    """Return True for a type that Karu never shows: it refuses JSON, or is left out of it."""
+    return bool(getattr(tp, "__karu_refuse_json__", False) or getattr(tp, "__karu_hidden__", False))
+
+
 def _is_secret_refusal(obj: Any) -> bool:
-    if isinstance(obj, SecretStr):
-        return True
     return bool(getattr(type(obj), "__karu_refuse_json__", False))
 
 

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import PlainValidator
+from pydantic import PlainValidator, WithJsonSchema
 from starlette.datastructures import UploadFile
 
 from karu.i18n._translate import tr, trn
@@ -23,7 +23,11 @@ def _ensure_upload(value: Any) -> UploadFile:
     return value
 
 
-UploadedFile = Annotated[UploadFile, PlainValidator(_ensure_upload)]
+UploadedFile = Annotated[
+    UploadFile,
+    PlainValidator(_ensure_upload),
+    WithJsonSchema({"type": "string", "format": "binary"}),
+]
 """Pydantic field type for multipart uploads (no ``arbitrary_types_allowed`` needed)."""
 
 

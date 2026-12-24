@@ -143,6 +143,7 @@ class ViaGuard:
         resolvers: tuple[AuthResolver, ...],
         *,
         is_optional: bool = False,
+        accepts_session: bool = False,
     ) -> None:
         if callable(resolvers):
             raise TypeError(
@@ -162,10 +163,16 @@ class ViaGuard:
             )
         self._resolvers = resolver_tuple
         self._optional = is_optional
+        self.accepts_session = accepts_session
+        """Whether a session login is enough, for the API docs."""
 
     def or_(self, resolver: AuthResolver) -> ViaGuard:
         """Return a new ViaGuard that falls back to resolver when earlier ones return None."""
-        return ViaGuard((*self._resolvers, resolver), is_optional=self._optional)
+        return ViaGuard(
+            (*self._resolvers, resolver),
+            is_optional=self._optional,
+            accepts_session=self.accepts_session,
+        )
 
     def or_session(self, guard: Any) -> ViaGuard:
         """Return a new ViaGuard that falls back to a SessionGuard's authenticate_request."""
@@ -179,11 +186,13 @@ class ViaGuard:
             result = guard.authenticate_request(request)
             return await result if inspect.isawaitable(result) else result
 
-        return self.or_(_session_fallback)
+        either = self.or_(_session_fallback)
+        either.accepts_session = True
+        return either
 
     def optional(self) -> ViaGuard:
         """Return a new ViaGuard that allows unauthenticated requests to proceed."""
-        return ViaGuard(self._resolvers, is_optional=True)
+        return ViaGuard(self._resolvers, is_optional=True, accepts_session=self.accepts_session)
 
     async def handle(self, request: Request, next: Next) -> Response:
         resolved = None

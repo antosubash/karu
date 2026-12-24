@@ -21,7 +21,6 @@ __all__ = [
     "format_request_root",
     "negotiate_media_type",
     "parse_accept",
-    "parse_cookies",
     "wants_json_accept",
 ]
 
@@ -105,24 +104,6 @@ def apply_transforms_to_mapping(
         key = str(k)
         result[key] = apply_transforms(v, transforms, key)
     return result
-
-
-def parse_cookies(header_values: Sequence[str]) -> dict[str, str]:
-    """Parse one or more Cookie request headers without failing on malformed pairs."""
-    cookies: dict[str, str] = {}
-    for raw in header_values:
-        for chunk in raw.split(";"):
-            if "=" not in chunk:
-                continue
-            name, val = chunk.split("=", 1)
-            key = name.strip()
-            if not key:
-                continue
-            cleaned = val.strip()
-            if len(cleaned) >= 2 and cleaned[0] == '"' and cleaned[-1] == '"':
-                cleaned = cleaned[1:-1]
-            cookies[key] = cleaned
-    return cookies
 
 
 def parse_accept(header: str) -> list[tuple[str, float]]:

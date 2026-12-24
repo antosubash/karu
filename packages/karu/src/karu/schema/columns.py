@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects import postgresql
 
 from karu.db.dialect import validate_identifier
 from karu.db.errors import DialectCapabilityError
@@ -17,7 +17,6 @@ __all__ = [
     "ForeignKeyDef",
     "IndexDef",
     "VectorType",
-    "compile_server_default",
 ]
 
 _MISSING: Any = object()
@@ -35,26 +34,6 @@ class VectorType(sa.types.UserDefinedType[Any]):
 
     def get_col_spec(self, **_kw: Any) -> str:
         return f"vector({self.dimensions})"
-
-
-def compile_server_default(value: Any, dialect_name: str) -> Any:
-    """Compile a literal Python server default safely for the target dialect."""
-    if value is None:
-        return None
-    sa_dialect: Any = postgresql.dialect() if dialect_name == "postgresql" else sqlite.dialect()
-    if isinstance(value, bool):
-        return (
-            sa.text("true" if value else "false")
-            if dialect_name == "postgresql"
-            else sa.text("1" if value else "0")
-        )
-    if isinstance(value, (int, float)):
-        return sa.text(str(value))
-    compiled = sa.literal(value).compile(
-        dialect=sa_dialect,
-        compile_kwargs={"literal_binds": True},
-    )
-    return sa.text(str(compiled))
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +168,10 @@ class ColumnDef:
             table = stem if stem.endswith("s") else f"{stem}s"
         return self.references(table, column, on_delete=on_delete, on_update=on_update)
 
+    def server_default(self) -> sa.ColumnElement[Any] | None:
+        """Return the default as a literal, which SQLAlchemy quotes for each dialect."""
+        return None if self.default_value is None else sa.literal(self.default_value)
+
     def compile_type(self, dialect_name: str) -> sa.types.TypeEngine[Any]:
         is_pg = dialect_name == "postgresql"
         kind = self.kind
@@ -250,7 +233,7 @@ class ColumnDef:
         if self.is_autoincrement:
             kwargs["autoincrement"] = True
         if self.has_default and self.default_value is not _MISSING:
-            kwargs["server_default"] = compile_server_default(self.default_value, dialect_name)
+            kwargs["server_default"] = self.server_default()
         args: list[Any] = [self.name, col_type]
         if self.generated_expr is not None:
             args.append(sa.Computed(self.generated_expr, persisted=self.generated_stored))

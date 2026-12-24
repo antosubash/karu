@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Any
 
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
+from starlette.requests import cookie_parser
 
 from karu._internal.routepattern import normalize_uri
 from karu.web._request_ext import RequestExtMixin
@@ -32,7 +33,6 @@ from karu.web.input import (
     format_full_url,
     format_request_root,
     negotiate_media_type,
-    parse_cookies,
     wants_json_accept,
 )
 from karu.web.proxy import ip_network as compute_ip_network
@@ -151,7 +151,7 @@ class Request(RequestExtMixin):
     @property
     def cookies(self) -> dict[str, str]:
         if self._cookies is None:
-            self._cookies = parse_cookies(self._headers.getlist("cookie"))
+            self._cookies = cookie_parser("; ".join(self._headers.getlist("cookie")))
         return self._cookies
 
     @property

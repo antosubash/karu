@@ -11,14 +11,14 @@ from alembic.operations import Operations
 from karu.db.dialect import validate_identifier
 from karu.db.errors import ForeignKeyViolationError
 from karu.schema.blueprint import Blueprint
-from karu.schema.columns import ColumnDef, IndexDef, compile_server_default
+from karu.schema.columns import ColumnDef, IndexDef
 
 __all__ = [
     "VERIFY_PG_INDEX_SQL",
     "alter_postgres_sync",
     "alter_sqlite_sync",
     "concurrent_index_name",
-    "concurrent_index_sql",
+    "create_index_concurrently_sync",
     "create_table_sync",
     "has_sync_alter_ops",
     "sqlite_has_referencing_fks",
@@ -78,9 +78,11 @@ def _fk_name(table: str, cols: tuple[str, ...], name: str | None) -> str:
     return name or f"fk_{table}_{'_'.join(cols)}"
 
 
-def _create_index(ops: Operations, table: str, idx: IndexDef, dialect_name: str) -> None:
+def _create_index(
+    ops: Operations, table: str, idx: IndexDef, dialect_name: str, **options: Any
+) -> None:
     name = _idx_name(table, idx, prefix="uq" if idx.unique else "idx")
-    kw: dict[str, Any] = {"unique": idx.unique}
+    kw: dict[str, Any] = {"unique": idx.unique, **options}
     if idx.where:
         key = "postgresql_where" if dialect_name == "postgresql" else "sqlite_where"
         kw[key] = sa.text(idx.where)
@@ -98,11 +100,7 @@ def _alter_kwargs(existing: dict[str, Any] | None, col: ColumnDef, dialect: str)
         if existing.get("default") is not None:
             kw["existing_server_default"] = sa.text(str(existing["default"]))
     if col.has_default:
-        kw["server_default"] = (
-            compile_server_default(col.default_value, dialect)
-            if col.default_value is not None
-            else None
-        )
+        kw["server_default"] = col.server_default()
     return kw
 
 
@@ -272,12 +270,7 @@ def concurrent_index_name(table: str, idx: IndexDef) -> str:
     return validate_identifier(_idx_name(table, idx, prefix="uq" if idx.unique else "idx"))
 
 
-def concurrent_index_sql(table: str, idx: IndexDef) -> str:
-    """Build PostgreSQL CREATE [UNIQUE] INDEX CONCURRENTLY statement with validated identifiers."""
-    name = concurrent_index_name(table, idx)
-    cols = ", ".join(f'"{validate_identifier(c)}"' for c in idx.columns)
-    unique_kw = "UNIQUE " if idx.unique else ""
-    sql = f'CREATE {unique_kw}INDEX CONCURRENTLY IF NOT EXISTS "{name}" ON "{table}" ({cols})'
-    if idx.where:
-        sql += f" WHERE {idx.where}"
-    return sql
+def create_index_concurrently_sync(sync_conn: Any, table: str, idx: IndexDef) -> None:
+    """Create a PostgreSQL index with ``CONCURRENTLY`` (the connection must be in autocommit)."""
+    ops = Operations(MigrationContext.configure(sync_conn))
+    _create_index(ops, table, idx, "postgresql", if_not_exists=True, postgresql_concurrently=True)

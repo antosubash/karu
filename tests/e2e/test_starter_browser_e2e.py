@@ -293,6 +293,9 @@ async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
 
     async def unavailable_once(route: Any) -> None:
         answers.append(1)
+        if len(answers) == 2:  # announced by no event that this page could have heard
+            async with app.scope():
+                await model.create(Note, {"title": "Added while waiting", "body": None})
         await (route.fulfill(status=503) if len(answers) == 1 else route.continue_())
 
     await page.route("**/broadcasting/auth", unavailable_once)
@@ -301,6 +304,7 @@ async def test_live_props_retry_when_the_channel_cannot_be_authorized_yet(
         while "private-notes" not in app.reverb.channels():
             await asyncio.sleep(0.02)
     assert len(answers) == 2
+    await page.get_by_role("heading", name="Added while waiting").wait_for()
 
     await _add_note_and_broadcast(app, "Heard after a retry", "private-notes")
     await page.get_by_role("heading", name="Heard after a retry").wait_for()

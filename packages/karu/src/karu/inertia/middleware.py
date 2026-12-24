@@ -91,14 +91,19 @@ class InertiaMiddleware:
 
         async def render(request: Request, error: BaseException) -> Response:
             if hook is not None:
+                custom: Response | None = None
                 try:
                     custom = hook(request, error)
                     if inspect.isawaitable(custom):
                         custom = await custom
+                except ClientDisconnectedError:
+                    raise
                 except HttpError as raised:  # the hook answers with another error
                     if raised is exc or raised.status_code not in _INERTIA_ERROR_STATUSES:
                         raise
                     return await cls._error_response(mgr, request, raised, use_hook=False)
+                except Exception as broken:  # a broken hook must not replace the Error page
+                    await request.report(broken, phase="errors.render")
                 if isinstance(custom, Response):
                     return custom
             resp = await mgr.render(

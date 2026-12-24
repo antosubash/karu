@@ -314,7 +314,7 @@ async def test_test_apps_find_their_views_under_base_path(tmp_path: Path) -> Non
         assert client.app.views.render("home") == "found"
 
 
-@pytest.mark.parametrize("hook_result", ["redirect", "abort"])
+@pytest.mark.parametrize("hook_result", ["redirect", "abort", "crash"])
 async def test_error_hooks_can_redirect_or_answer_with_another_error(
     tmp_path: Path, hook_result: str
 ) -> None:
@@ -324,6 +324,8 @@ async def test_error_hooks_can_redirect_or_answer_with_another_error(
     def render(_request: Request, exc: BaseException) -> Response:
         if hook_result == "abort":
             abort(404, "Nothing here.")
+        if hook_result == "crash":
+            raise RuntimeError("broken hook")
         return redirect("/login")
 
     app = _app(
@@ -333,5 +335,7 @@ async def test_error_hooks_can_redirect_or_answer_with_another_error(
         resp = await client.delete("/x", headers={"X-Inertia": "true"}, follow_redirects=False)
     if hook_result == "redirect":
         resp.assert_status(303)  # a 302 would make the browser send DELETE /login
+    elif hook_result == "crash":
+        resp.assert_status(403).assert_inertia("Error")
     else:
         resp.assert_status(404).assert_inertia("Error").where("message", "Nothing here.")

@@ -51,6 +51,7 @@ export function karuLive({
 }: KaruLiveOptions = {}): LiveTransport {
   const listeners = new Set<Listener>();
   const unconfirmed = new Set<string>();
+  const delayed = new Set<string>(); // subscribed only after a failed try, so may have missed events
   let socket: WebSocket | null = null;
   let socketId: string | null = null;
   let reconnectTimer: number | undefined;
@@ -105,11 +106,20 @@ export function karuLive({
         reject(channel, error);
         return;
       }
+      // The other channels don't wait for this one.
+      delayed.add(channel);
+      settle(channel);
       window.setTimeout(() => {
         if (usedSocketId === socketId && isListening(channel)) {
           void subscribe(channel, failedTries + 1);
         }
       }, retryDelay(failedTries));
+    }
+  };
+
+  const deliver = (isFor: (listener: Listener) => boolean, data: unknown): void => {
+    for (const listener of [...listeners].filter(isFor)) {
+      listener.handler(data);
     }
   };
 
@@ -125,17 +135,19 @@ export function karuLive({
         break;
       case "karu_internal:subscription_succeeded":
         settle(channel);
+        if (delayed.delete(channel)) {
+          deliver((listener) => listener.channel === channel, undefined);
+        }
         break;
       case "karu:subscription_error":
       case "karu:error": // such as too many channels on one connection
         reject(channel, frame.data);
         break;
       default:
-        for (const listener of [...listeners]) {
-          if (listener.channel === channel && listener.event === frame.event) {
-            listener.handler(frame.data);
-          }
-        }
+        deliver(
+          (listener) => listener.channel === channel && listener.event === frame.event,
+          frame.data,
+        );
     }
   };
 
@@ -143,6 +155,7 @@ export function karuLive({
     socket = null;
     socketId = null;
     unconfirmed.clear();
+    delayed.clear();
   };
 
   const connect = (): void => {

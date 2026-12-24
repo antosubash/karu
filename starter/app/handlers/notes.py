@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models import Note
 from karu import inertia, model
+from karu.i18n import gettext as _
 from karu.validation import ValidationError, validate_request
 from karu.web import Request, Response, back, redirect
 
@@ -20,11 +21,11 @@ class NoteForm(BaseModel):
     @classmethod
     def _require_non_blank_title(cls, value: object) -> object:
         if value is None:
-            raise ValueError("Title is required.")
+            raise ValueError(_("Title is required."))
         if isinstance(value, str):
             stripped = value.strip()
             if not stripped:
-                raise ValueError("Title is required.")
+                raise ValueError(_("Title is required."))
             return stripped
         return value
 
@@ -51,5 +52,5 @@ async def store(request: Request) -> Response:
                 request.session.flash_input(exc.old_input)
         return back(request, fallback="/notes").with_status(303)
     await model.create(Note, {"title": form.title.strip(), "body": form.body})
-    inertia.flash("status", "Note saved.", request=request)
+    inertia.flash("status", _("Note saved."), request=request)
     return redirect("/notes", status=303)

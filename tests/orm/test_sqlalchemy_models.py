@@ -215,7 +215,7 @@ async def test_models_are_compared_by_identity_and_shown_without_a_query() -> No
     assert "title='x'" in repr(post)
     assert "author=" not in repr(post)
     with pytest.raises(TypeError):
-        Post("x")
+        Post("x")  # ty: ignore[missing-argument, too-many-positional-arguments]
 
 
 async def _author_with_posts(handle: DB) -> tuple[Author, Post, Post]:

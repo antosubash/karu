@@ -643,8 +643,11 @@ async def test_failing_logout_listener_is_reported_and_the_user_is_logged_out(
 
 
 async def test_listener_can_refuse_a_login() -> None:
+    suspend = True
+
     def suspended(_event: LoggedIn) -> None:
-        abort(403, "Suspended.")
+        if suspend:
+            abort(403, "Suspended.")
 
     async def cart(request: Request) -> Response:
         items = request.session.get("cart")
@@ -658,6 +661,13 @@ async def test_listener_can_refuse_a_login() -> None:
         assert (await site.client.get("/cart")).json() == "tea"
         assert await site.status("/me") == 401
         assert await site.status("/me", site.cookies("remember")) == 401
+
+        suspend = False
+        await site.login()
+        await site.client.get("/cart")
+        suspend = True
+        (await site.client.post("/login", json=body)).assert_status(403)
+        assert (await site.client.get("/cart")).json() is None  # it was the first user's
 
 
 async def test_logout_cancels_remember_cookies_but_logout_here_keeps_other_devices() -> None:

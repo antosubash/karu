@@ -329,10 +329,12 @@ class SessionGuard[U: Authenticatable]:
             raise authenticatable_type_error(candidate)
         checked = candidate.auth_password()
         if await hasher.check(password, checked):
-            with reading_from_primary():
-                current = await self._load_user(candidate.auth_id())
-            # The password can have been replaced during the slow check.
-            if isinstance(current, Authenticatable) and (
+            try:
+                current = await self._load_current(candidate)
+            except UnauthorizedError:  # deleted during the slow check
+                current = None
+            # The password can have been replaced meanwhile, too.
+            if current is not None and (
                 current.auth_password() == checked
                 or await hasher.check(password, current.auth_password())
             ):
@@ -391,20 +393,24 @@ class SessionGuard[U: Authenticatable]:
             cookie = self._queue_remember_cookie(request, stored)
         elif self._cookie_name in request.cookies or self._read_remember_cookie(request):
             self._queue_forget_cookie(request)  # it would log its user in again later
+        had_login = request.session is not None and request.session.user_id is not None
         self._start_session(request, stored)
-        if request.session is not None:
-            request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         set_current_user(u, remember=False)
         try:
             await self._dispatch(request, LoggedIn(user=u, remember=remember))
         except BaseException:  # a listener refused the login, or ran out of time
             if (sess := request.session) is not None:  # an error response still saves it
-                sess.user_id = None
-                sess.forget(_LOGIN_KEY)
-                sess.regenerate()
+                if had_login:
+                    sess.invalidate()  # the data belongs to whoever was logged in before
+                else:
+                    sess.user_id = None
+                    sess.forget(_LOGIN_KEY)
+                    sess.regenerate()
             set_current_user(None)
             self._queue_forget_cookie(request)
             raise
+        if request.session is not None:
+            request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         return cookie
 
     async def logout(self, request: Request) -> Cookie:

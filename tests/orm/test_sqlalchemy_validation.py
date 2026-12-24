@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from enum import Enum
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import model, orm
+from karu import orm
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
@@ -205,18 +205,6 @@ async def test_rules_compare_an_enums_value_with_a_text_column(handle: DB) -> No
     assert await _fails(handle, {"role": "g"}, "role", Exists(Member, "email"))
 
 
-async def test_where_of_a_karu_model_takes_field_names(handle: DB) -> None:
-    @model.dataclass(table="rule_seats")
-    class OldSeat:
-        row: Annotated[int, model.pk()]
-        number: Annotated[int, model.Column(name="place")]
-        name: str
-
-    await handle.table("rule_seats").insert({"row": 1, "place": 7, "name": "A"})
-    assert await _fails(handle, {"name": "A"}, "name", Unique(OldSeat, where={"number": 7}))
-    assert not await _fails(handle, {"name": "A"}, "name", Unique(OldSeat, where={"number": 8}))
-
-
 async def test_rules_find_inherited_columns_in_the_parents_table(handle: DB) -> None:
     async with handle.session() as s:
         s.add(rex := Dog(name="Rex", breed="Boxer"))
@@ -283,7 +271,7 @@ async def test_rules_use_the_models_schema(db_url: str) -> None:
 
 
 async def test_other_classes_and_composite_keys(handle: DB) -> None:
-    with pytest.raises(TypeError, match="Expected table name or Karu model class"):
+    with pytest.raises(TypeError, match="Expected a table name or a SQLAlchemy model"):
         await _fails(handle, {"email": "x"}, "email", Unique(Form))
     async with handle.session() as s:
         s.add(seat := Seat(row=1, place=1, name="A"))

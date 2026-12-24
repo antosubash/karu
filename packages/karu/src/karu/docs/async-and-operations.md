@@ -29,7 +29,7 @@ Exports in `karu.event`:
 
 Inspect registered listeners with the `event:list` console command.
 
-**Model lifecycle events.** `karu.model` dispatches `Creating`/`Created`, `Updating`/`Updated`, `Saving`/`Saved`, `Deleting`/`Deleted` and `Restoring`/`Restored` through `app.events` (inside a scope) for single-model writes (`model.create`, `save`, `update`, `delete`, `restore`). These are generic classes with a `model` field, so a listener on `Created` receives every model's creations — filter on the type:
+**Model lifecycle events.** `karu.orm` models send `Creating`/`Created`, `Updating`/`Updated`, `Saving`/`Saved`, `Deleting`/`Deleted` and `Restoring`/`Restored` through `app.events` (inside a scope) when their session sends its changes. These are generic classes with a `model` field, so a listener on `Created` receives every model's creations — filter on the type:
 
 ```python
 from karu.orm import Created
@@ -44,7 +44,7 @@ async def audit_account_created(event: Created) -> None:
 r.listen(Created, audit_account_created)
 ```
 
-For logic that belongs to one model, define hook methods on the model instead (sync or async, no arguments): `before_create`/`after_create`, `before_update`/`after_update`, `before_save`/`after_save`, `before_delete`/`after_delete`, `before_restore`/`after_restore`. Bulk writes (`model.insert_many`, `db.table(...).insert/update/delete`) fire **no** model events or hooks. `karu.model.muted(Account)` suppresses both for the block. Models with `karu.orm` send the same events, also importable from there, when their session sends its changes.
+For logic that belongs to one model, define hook methods on the model instead (sync or async, no arguments): `before_create`/`after_create`, `before_update`/`after_update`, `before_save`/`after_save`, `before_delete`/`after_delete`, `before_restore`/`after_restore`. Bulk statements (`session.execute(update(Post)...)`, `db.table(...).insert/update/delete`) fire **no** model events or hooks. `orm.muted(Account)` suppresses both for the block.
 
 ## Tasks and Ticks (`karu.task`)
 

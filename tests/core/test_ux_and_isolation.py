@@ -7,24 +7,19 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any
+from typing import Any
 
 import httpx2
 import pytest
 from starlette.datastructures import Headers, MutableHeaders
 
 from app.bootstrap import create_options
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes
 from karu._internal.clock import FrozenClock
 from karu._internal.errors import PayloadTooLargeError
-from karu._internal.json import SecretStr
-from karu.config import DatabaseConfig, read_testing_env
+from karu.config import read_testing_env
 from karu.crypt import Encrypter, generate_key
-from karu.db import open_db
-from karu.model import _columns as model_columns
-from karu.model import _helpers as model_helpers
 from karu.routing import Router
-from karu.schema import Schema
 from karu.storage import MemoryDisk, mount_storage_routes
 from karu.testing import TestClient
 from karu.testing._cookies import ScopedCookieJar
@@ -161,86 +156,6 @@ async def test_shared_immutable_mime_map_between_static_view_and_vite(tmp_path: 
     resp_svg = await handler(req_svg)
     assert resp_svg.media_type == "image/svg+xml"
     assert resp_svg.headers["content-security-policy"] == "sandbox; default-src 'none'"
-
-
-@model.dataclass(table="i22_items")
-class _Item(model.Model):
-    mid_id: int
-    label: str
-    id: Annotated[int | None, model.pk()] = None
-
-
-@model.dataclass(table="i22_mids")
-class _Mid(model.Model):
-    parent_id: int
-    id: Annotated[int | None, model.pk()] = None
-    deleted_at: Annotated[str | None, model.soft_delete_col()] = None
-
-
-@model.dataclass(table="i22_parents")
-class _Parent(model.Model):
-    name: str
-    id: Annotated[int | None, model.pk()] = None
-    items: Annotated[
-        list[_Item] | None,
-        model.HasManyThrough(
-            target=_Item,
-            through=_Mid,
-            first_key="parent_id",
-            second_key="mid_id",
-            local_key="id",
-            second_local_key="id",
-        ),
-    ] = None
-
-
-async def test_model_soft_delete_and_annotation_helpers_consolidated() -> None:
-    assert model_columns.unwrap_annotated is model_helpers.unwrap_annotated
-    assert model_columns.contains_wrapper is model_helpers.contains_wrapper
-    assert model_columns.strip_optional is model_helpers.strip_optional
-    assert model_helpers.strip_optional(int | None) is int
-    assert model_helpers.soft_delete_column(model.model_spec(_Mid)) == "deleted_at"
-    assert model_helpers.soft_delete_column(model.model_spec(_Item)) is None
-
-    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
-    try:
-        schema = Schema(db)
-        await schema.create("i22_parents", lambda t: (t.id(), t.string("name")))
-        await schema.create(
-            "i22_mids",
-            lambda t: (t.id(), t.integer("parent_id"), t.string("deleted_at").nullable()),
-        )
-        await schema.create("i22_items", lambda t: (t.id(), t.integer("mid_id"), t.string("label")))
-        await db.table("i22_parents").insert({"id": 1, "name": "P1"})
-        await db.table("i22_parents").insert({"id": 2, "name": "P2"})
-        await db.table("i22_mids").insert({"id": 10, "parent_id": 1, "deleted_at": None})
-        await db.table("i22_mids").insert({"id": 11, "parent_id": 1, "deleted_at": "2026-01-01"})
-        await db.table("i22_mids").insert({"id": 12, "parent_id": 2, "deleted_at": "2026-01-01"})
-        await db.table("i22_items").insert({"id": 100, "mid_id": 10, "label": "live"})
-        await db.table("i22_items").insert({"id": 101, "mid_id": 11, "label": "trashed-mid"})
-        await db.table("i22_items").insert({"id": 102, "mid_id": 12, "label": "trashed-only"})
-
-        assert await model.query(_Mid, db=db).count() == 1
-        assert await model.query(_Mid, db=db).only_trashed().count() == 2
-        assert await model.query(_Mid, db=db).with_trashed().count() == 3
-
-        parents = (
-            await model.query(_Parent, db=db)
-            .order_by("id")
-            .with_("items")
-            .with_count("items")
-            .get()
-        )
-        assert parents[0].items is not None
-        assert [item.label for item in parents[0].items] == ["live"]
-        assert parents[0]._karu_aggregates["items_count"] == 1
-        assert parents[1].items == []
-        assert parents[1]._karu_aggregates["items_count"] == 0
-        assert await model.query(_Parent, db=db).has("items").count() == 1
-        rel_items = await model.related(parents[0], relation="items", db=db).get()
-        assert [item.label for item in rel_items] == ["live"]
-    finally:
-        await db.close()
 
 
 async def _send_asset(resp: Response, method: str = "GET", **headers: str) -> list[dict[str, Any]]:

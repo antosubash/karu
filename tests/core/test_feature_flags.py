@@ -11,9 +11,10 @@ from typing import Any
 
 import pytest
 from rich.console import Console as RichConsole
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 import karu
-from karu import App, Options, Registrar, Routes, ScopeError, StartupError, feature
+from karu import App, Options, Registrar, Routes, ScopeError, StartupError, feature, orm
 from karu.config.env import read_testing_env
 from karu.console import Console
 from karu.feature import (
@@ -615,12 +616,14 @@ async def test_db_transaction_and_savepoint_rollback_invalidates_feature_memo(
 def test_serialize_scope_edge_cases_and_unsaved_model() -> None:
     from uuid import UUID
 
-    from karu import model
+    class _Base(orm.Model, DeclarativeBase):
+        pass
 
-    @model.dataclass(table="feature_scope_items")
-    class _ScopeItem(model.Model):
-        id: int | None = None
-        name: str = ""
+    class _ScopeItem(_Base):
+        __tablename__ = "feature_scope_items"
+
+        id: Mapped[int | None] = mapped_column(primary_key=True, default=None)
+        name: Mapped[str] = mapped_column(default="")
 
     class _UuidId:
         def __init__(self, uid: UUID) -> None:
@@ -654,7 +657,7 @@ def test_serialize_scope_edge_cases_and_unsaved_model() -> None:
     assert serialize_scope(_UuidId(uid)).endswith(f":{uid}")
     assert serialize_scope(_UuidRouteKey(uid)).endswith(f":{uid}")
 
-    # Unsaved karu.model.Model (PK is None) raises TypeError (wrapping ValueError)
+    # Unsaved model (PK is None) raises TypeError (wrapping ValueError)
     with pytest.raises(TypeError):
         serialize_scope(_ScopeItem(id=None, name="unsaved"))
 

@@ -196,10 +196,3 @@ async def shutdown_runtime(app: Any) -> None:
             errors.append((name, exc))
     if errors:
         _logger.warning("Runtime shutdown encountered %d error(s).", len(errors))
-
-
-def attach_morphs(db: Any, morphs: Any) -> Any:
-    """Give ``db`` the app's morph map so ``db=`` calls resolve aliases without a UnitScope."""
-    if getattr(db, "morphs", None) is None:
-        db.morphs = morphs
-    return db

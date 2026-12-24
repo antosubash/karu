@@ -8,8 +8,8 @@ import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
-from uuid import UUID
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -26,8 +26,9 @@ from sqlalchemy.orm import (
     selectinload,
 )
 
-from karu import model, orm
+from karu import orm
 from karu._internal.json import SecretStr
+from karu._internal.protocols import RouteKeyable
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
 from karu.schema import Blueprint, Schema
@@ -55,21 +56,6 @@ class Post(orm.Uuid7Key, orm.SoftDeletes, orm.Timestamps, Base):
     active: Mapped[bool] = mapped_column(default=True)
     meta: Mapped[dict[str, Any] | None] = mapped_column(orm.Json, default=None)
     author: Mapped[Author | None] = relationship(init=False, back_populates="posts")
-
-
-@model.dataclass(kw_only=True, table="sa_posts")
-class OldPost(model.Model):
-    id: Annotated[str | None, model.uuid7_pk()] = None
-    title: str
-    author_id: str | None = None
-    price: Decimal | None = None
-    opens: time | None = None
-    day: date | None = None
-    active: bool = True
-    meta: Annotated[dict[str, Any] | None, model.json_col()] = None
-    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
-    created_at: Annotated[datetime | None, model.created_at_col()] = None
-    updated_at: Annotated[datetime | None, model.updated_at_col()] = None
 
 
 def _posts(t: Blueprint) -> None:
@@ -102,6 +88,7 @@ async def handle(db_url: str) -> AsyncIterator[DB]:
         await db.close()
 
 
+CREATED = datetime(2026, 3, 1, 9, 30, tzinfo=UTC)
 VALUES: dict[str, Any] = {
     "title": "x",
     "price": Decimal("1234567890.25"),
@@ -120,31 +107,36 @@ async def _stored(db: DB, key: object) -> dict[str, Any]:
     )
 
 
-async def test_both_kinds_of_model_store_the_same_values(handle: DB) -> None:
-    old = await model.create(OldPost, VALUES, db=handle)
+async def _insert(db: DB, values: dict[str, Any]) -> str:
+    """Write a row with the query builder, as an app without models would."""
+    key = str(uuid4())
+    row = values | {"id": key, "meta": json.dumps(values["meta"])}
+    await db.table("sa_posts").insert(row | {"created_at": CREATED, "updated_at": CREATED})
+    return key
+
+
+async def test_a_model_and_the_query_builder_store_the_same_values(handle: DB) -> None:
+    written = await _insert(handle, VALUES)
     async with handle.session() as s:
         new = Post(**VALUES)
         s.add(new)
-    before, after = await _stored(handle, old.id), await _stored(handle, new.id)
+    before, after = await _stored(handle, written), await _stored(handle, new.id)
     assert json.loads(before.pop("meta")) == json.loads(after.pop("meta")) == VALUES["meta"]
     assert before | {"id": ""} == after | {"id": ""}
 
 
-async def test_each_kind_of_model_reads_and_finds_rows_of_the_other(handle: DB) -> None:
-    old = await model.create(OldPost, VALUES, db=handle)
+async def test_a_model_reads_and_finds_rows_of_the_query_builder(handle: DB) -> None:
+    written = await _insert(handle, VALUES)
     async with handle.session() as s:
         s.add(Post(**VALUES))
     async with handle.session(read_only=True) as s:
-        found = await s.get_one(Post, UUID(str(old.id)))
+        found = await s.get_one(Post, UUID(written))
         assert {name: getattr(found, name) for name in VALUES} == VALUES
-        assert found.created_at == old.created_at
+        assert found.created_at == CREATED
         for name, value in VALUES.items():
             if name != "meta":
                 query = sa.select(Post).where(getattr(Post, name) == value)
                 assert len((await s.scalars(query)).all()) == 2, name
-    for row in await model.query(OldPost, db=handle).get():
-        assert {name: getattr(row, name) for name in VALUES} == VALUES
-        assert await model.find(OldPost, row.id, db=handle) == row
 
 
 async def test_many_digits_are_stored_as_the_query_builder_stores_them(handle: DB) -> None:
@@ -413,3 +405,28 @@ async def test_decimals_compare_with_computed_values(handle: DB) -> None:
         assert (await s.scalars(sa.select(total).having(total > Decimal(10)))).all() == [57]
         doubled = sa.select(Post.title).where(Post.price * 2 > Decimal("14.5"))
         assert (await s.scalars(doubled)).all() == ["x"]
+
+
+class RouteBase(orm.Model, DeclarativeBase):
+    pass
+
+
+class RoutePost(orm.Uuid7Key, RouteBase):
+    __tablename__ = "route_posts"
+
+
+class RoutePage(RouteBase):
+    __tablename__ = "route_pages"
+    __route_key__ = "slug"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    slug: Mapped[str]
+
+
+def test_a_model_stands_for_its_key_in_a_url() -> None:
+    post = RoutePost()
+    page = RoutePage(slug="about")
+
+    assert (post.route_key_name(), post.route_key()) == ("id", str(post.id))
+    assert (page.route_key_name(), page.route_key()) == ("slug", "about")
+    assert isinstance(page, RouteKeyable)

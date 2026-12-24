@@ -31,7 +31,7 @@ __all__ = [
     "validate_features",
     "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
-    "validate_seeders_and_morphs",
+    "validate_seeders",
 ]
 
 
@@ -290,32 +290,12 @@ def validate_migrations_and_listeners(
     )
 
 
-def validate_seeders_and_morphs(
+def validate_seeders(
     options: Options, registrar: Registrar, errors: list[Exception]
-) -> tuple[tuple[Any, ...], MappingProxyType[str, type[Any]]]:
+) -> tuple[Any, ...]:
     all_seeders = (*registrar.seeder_items, *options.seeders)
     _check_unique_names(all_seeders, "Seeder", errors)
-    morphs_map: dict[str, type[Any]] = {}
-    reverse_map: dict[type[Any], str] = {}
-    for alias, cls in (*registrar.morph_items.items(), *options.morphs.items()):
-        if not alias or not isinstance(alias, str):
-            errors.append(ValueError(f"Morph alias must be a non-empty string, got {alias!r}."))
-        elif not isinstance(cls, type):
-            errors.append(ValueError(f"Morph target for {alias!r} must be a class, got {cls!r}."))
-        elif (existing_cls := morphs_map.get(alias)) is not None and existing_cls is not cls:
-            errors.append(
-                ValueError(f"Conflicting morph alias {alias!r}: {existing_cls!r} vs {cls!r}.")
-            )
-        elif (existing_alias := reverse_map.get(cls)) is not None and existing_alias != alias:
-            errors.append(
-                ValueError(
-                    f"Conflicting morph aliases for {cls!r}: {existing_alias!r} vs {alias!r}."
-                )
-            )
-        else:
-            morphs_map[alias] = cls
-            reverse_map[cls] = alias
-    return all_seeders, MappingProxyType(morphs_map)
+    return all_seeders
 
 
 def validate_jobs_and_schedule(

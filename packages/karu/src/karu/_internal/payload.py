@@ -105,19 +105,12 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
 
 
 def _refuse_hidden_columns(value: Any) -> None:
-    if getattr(value, "__karu_refuse_queue__", False) or getattr(value, "_karu_hidden_fields", ()):
+    if getattr(value, "__karu_refuse_queue__", False):
         raise _hidden_columns_error(type(value))
 
 
 def _hidden_columns_error(model: type[Any]) -> TypeError:
-    if getattr(model, "__karu_refuse_queue__", False):
-        return TypeError(
-            f"A queue doesn't store a database model ({model.__qualname__}): pass its id."
-        )
-    return TypeError(
-        f"{model.__qualname__} has hidden columns, which a queue doesn't store, and "
-        "saving a copy without them would erase them: pass its id."
-    )
+    return TypeError(f"A queue doesn't store a database model ({model.__qualname__}): pass its id.")
 
 
 @contextlib.contextmanager
@@ -279,7 +272,7 @@ def _adapter(hint: Any) -> TypeAdapter[Any] | None:
 
 
 def _holds_database_model(schema: Any) -> bool:
-    """Whether a Pydantic core schema includes a ``karu.model`` class.
+    """Whether a Pydantic core schema includes a database model.
 
     JSON leaves out a model's hidden columns. A model rebuilt without them looks complete, and
     saving it would erase them.

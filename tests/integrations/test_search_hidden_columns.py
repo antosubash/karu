@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import AsyncIterator
-from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, model
+from karu import App, Options, orm
 from karu.config.env import read_testing_env
 from karu.migrate import Migration
 from karu.search import MemorySearchEngine, SearchQuery
@@ -19,16 +19,20 @@ from karu.testing import CommandTester, fake_search
 _HASH = "$argon2id$v=19$secret-hash"
 
 
-@model.dataclass(table="users")
-class _Member:
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _Member(orm.SoftDeletes, _Base):
     """Index name differs from the table; the document is an explicit field list."""
 
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: Annotated[str, model.hidden()]
-    api_token: Annotated[str | None, model.hidden(name="token_hash")] = None
-    pin: Annotated[str | None, model.encrypted()] = None
-    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
+    __tablename__ = "users"
+
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    api_token: Mapped[str | None] = mapped_column("token_hash", info=orm.HIDDEN, default=None)
+    pin: Mapped[str | None] = mapped_column(orm.EncryptedText, default=None)
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -41,15 +45,20 @@ class _Member:
         return {"id": self.id, "email": self.email, "has_pin": self.pin == "1234"}
 
 
-@model.dataclass(table="users")
-class _DumpedUser:
+class _DumpedBase(orm.Model, DeclarativeBase):  # the same table, mapped a second time
+    pass
+
+
+class _DumpedUser(_DumpedBase):
     """Index name equals the table; the document dumps every field and column alias."""
 
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: Annotated[str, model.hidden()]
-    api_token: Annotated[str | None, model.hidden(name="token_hash")] = None
-    pin: Annotated[str | None, model.encrypted()] = None
+    __tablename__ = "users"
+
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    api_token: Mapped[str | None] = mapped_column("token_hash", info=orm.HIDDEN, default=None)
+    pin: Mapped[str | None] = mapped_column(orm.EncryptedText, default=None)
 
     @classmethod
     def searchable_as(cls) -> str:
@@ -62,13 +71,17 @@ class _DumpedUser:
         return {**dataclasses.asdict(self), "token_hash": self.api_token}
 
 
-@model.dataclass(table="users")
-class _NotSearchable:
+class _OtherBase(orm.Model, DeclarativeBase):
+    pass
+
+
+class _NotSearchable(_OtherBase):
+    __tablename__ = "users"
     __search_index__ = "users"
 
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: Annotated[str, model.hidden()]
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
 
 
 async def _create_users(schema: Any) -> None:
@@ -109,12 +122,12 @@ async def _seed_without_sync(app: App) -> None:
     async with app.scope():
         with app.search.without_syncing_to_search():
             for email in ("ada@example.test", "gone@example.test"):
-                member = await model.create(
-                    _Member,
-                    {"email": email, "password": _HASH, "api_token": "tok", "pin": "1234"},
-                )
+                async with app.db.session() as session:
+                    session.add(member := _Member(email=email, password=_HASH))
+                    member.api_token, member.pin = "tok", "1234"
                 if email.startswith("gone"):
-                    await model.delete(member)
+                    async with app.db.session() as session:
+                        await session.delete(member)
 
 
 async def test_import_indexes_the_models_own_document(app: App) -> None:
@@ -141,10 +154,9 @@ async def test_import_drops_hidden_columns_from_dumped_documents(app: App) -> No
 
 async def test_lifecycle_sync_and_manual_index_drop_hidden_columns(app: App) -> None:
     async with app.scope():
-        user = await model.create(
-            _DumpedUser,
-            {"email": "ada@example.test", "password": _HASH, "api_token": "tok", "pin": "1"},
-        )
+        async with app.db.session() as session:
+            user = _DumpedUser(email="ada@example.test", password=_HASH, api_token="tok", pin="1")
+            session.add(user)
         expected = {"id": "1", "email": "ada@example.test"}
         assert await _documents(app, "users") == [expected]
 

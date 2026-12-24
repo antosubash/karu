@@ -2,7 +2,7 @@
 
 ## Models from 0.1.0
 
-`karu.model` is being replaced by SQLAlchemy's ORM and a small package, `karu.orm`. Both work today. `karu.model` will be removed before the next release, and this page will be complete by then. Your tables and migrations stay as they are.
+Version 0.2.0 removes the `model` package of 0.1.0. Models are now SQLAlchemy classes, with a small package, `karu.orm`, on top. Your tables, migrations and stored data stay as they are, including encrypted columns. Move every model at once, as the two kinds can't be mixed.
 
 | In 0.1.0 | Now |
 | --- | --- |
@@ -25,20 +25,35 @@
 | `await model.delete(post)` | `await session.delete(post)` |
 | `await model.delete(post, force=True)` | `await orm.force_delete(session, post)` |
 | `await model.restore(post)` | `post.deleted_at = None` |
+| `await model.save(post)` | `session.add(post)` |
+| `await model.fresh(post)`, `model.refresh(post)` | `await session.refresh(post)` after `session.add(post)` |
+| `await model.upsert(...)`, `insert_many(...)` | `session.execute()` with SQLAlchemy's `insert()` for your database, or `db.table(...).upsert()` |
+| `first_or_create`, `update_or_create` | a `select()`, then `session.add(...)` if nothing was found |
+| `model.key(post)` | `post.id` |
+| `model.is_same(a, b)` | `a.id == b.id` |
+| `await model.load(post, "author")` | `await session.refresh(post, ["author"])`, or `selectinload` in the query |
+| `attach`, `detach`, `sync`, `toggle` | change the relationship's list |
+| `.with_count("comments")`, `.has("comments")` | `select(func.count())`, or `Post.comments.any()` |
 | `model.query(Post).where("title", "x").get()` | `(await session.scalars(select(Post).where(Post.title == "x"))).all()` |
 | `await query.paginate(page=2)` | `await orm.paginate(session, select(Post), page=2)` |
 | `await query.cursor_paginate(order_column="id")` | `await orm.cursor_paginate(session, select(Post), order_by=Post.id)` |
 | `await model.from_route(Post, request)` | `await orm.from_route(session, Post, request)` |
 | `.with_("author")` | `.options(selectinload(Post.author))` |
 | `.with_trashed()` | `.execution_options(with_trashed=True)` |
+| `.only_trashed()` | `.execution_options(with_trashed=True)` and `.where(Post.deleted_at.is_not(None))` |
+| `model.muted(Post)` | `orm.muted(Post)` |
+| the `morphs` option and `morphs()` on the registrar | remove them |
+| `contract_model_*` in `karu.testing.contracts` | `contract_orm_models` |
 
 Things that behave differently:
 
 - Reading and writing happens inside `async with db.session() as session:`, which is one transaction. Without the block, nothing is saved.
 - An object from an earlier session is saved only after `session.add(post)`.
-- Events are sent when the session sends its changes: at the end of the block, before a query, or at `await session.flush()`. The names and hook methods are the same, in `karu.orm` instead of `karu.model`. A queued listener can't take a model event. Listen after the commit and dispatch a job with the `id`.
+- Events are sent when the session sends its changes: at the end of the block, before a query, or at `await session.flush()`. The names and hook methods are the same, now imported from `karu.orm`. A queued listener can't take a model event. Listen after the commit and dispatch a job with the `id`.
 - Factories and seeders work with the new classes. After `post = await factory.create()`, use `session.add(post)` to change it.
 - `to_searchable_array()` can use a relation only if it has `relationship(lazy="selectin")`.
+- `url_for` still takes a model in place of its key, and `__route_key__` still works.
+- `factory.create()` saves SQLAlchemy models and `Factory.for_table()` rows. It no longer saves other classes.
 - `ModelUsers` takes the new classes. Users stay logged in if the class keeps its name and module.
 - `Unique` and `Exists` take the new classes too. `where={...}` uses the model's field names.
 - Encrypted columns stay out of JSON, as hidden ones do.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import importlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
@@ -231,9 +230,6 @@ class Factory[M]:
         ]
 
     async def _persist_one(self, db: Any, attrs: dict[str, Any]) -> Any:
-        if self._model is not None and hasattr(self._model, "__karu_model_spec__"):
-            model_mod: Any = importlib.import_module("karu.model")
-            return await model_mod.create(self._model, attrs, db=db)
         if self._table is not None:
             if self._pk is None:
                 await db.table(self._table).insert(attrs)
@@ -328,7 +324,12 @@ class Factory[M]:
         rows = (
             self._build_attrs(i, fake, seen_unique, parent_fks, overrides) for i in range(total)
         )
-        if is_mapped(self._model):
+        if self._model is not None:
+            if not is_mapped(self._model):
+                raise TypeError(
+                    f"create() can't save {self._model.__name__}: use a SQLAlchemy model "
+                    "or Factory.for_table()."
+                )
             created = [self._instantiate(attrs) for attrs in rows]
             async with db.session() as session:
                 session.add_all(created)

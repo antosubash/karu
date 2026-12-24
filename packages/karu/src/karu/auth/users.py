@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 
 from karu._internal.scope import require_app
-from karu.auth._user_rows import rows_of
+from karu.auth._user_rows import UserRows
 from karu.auth.contracts import (
     Authenticatable,
     MustVerifyEmail,
@@ -38,7 +38,7 @@ class ModelUsers[U]:
         db: DB | None = None,
     ) -> None:
         self._model_cls = model_cls
-        self._rows = rows_of(model_cls)
+        self._rows = UserRows(model_cls)
         self._email_field = self._rows.field(email_col)
         self._password_field = self._rows.field(password_col)
         self._remember_token_field = self._rows.field(remember_token_col)

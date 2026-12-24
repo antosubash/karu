@@ -69,11 +69,8 @@ def _json_key(key: Any) -> str:
 
 
 def visible_fields(obj: Any) -> dict[str, Any]:
-    """Return a dataclass's fields without a model's hidden ones and relations not loaded."""
+    """Return a dataclass's fields without the hidden ones."""
     hidden: frozenset[str] = frozenset(getattr(obj, "_karu_hidden_fields", ()))
-    loaded: frozenset[str] | None = getattr(obj, "_karu_loaded_relations", None)
-    if loaded is not None:
-        hidden |= frozenset(getattr(obj, "_karu_relation_fields", ())) - loaded
     names = (field.name for field in dataclasses.fields(obj))
     return {n: getattr(obj, n) for n in names if n not in hidden and not n.startswith("_karu_")}
 

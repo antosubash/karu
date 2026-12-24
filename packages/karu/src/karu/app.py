@@ -105,7 +105,7 @@ class App(
         migrations, listeners, query_listeners = _boot.validate_migrations_and_listeners(
             opts, registrar, errors
         )
-        seeders, morphs = _boot.validate_seeders_and_morphs(opts, registrar, errors)
+        seeders = _boot.validate_seeders(opts, registrar, errors)
         jobs, ticks, queue_conns = _boot.validate_jobs_and_schedule(opts, registrar, errors)
         feature_defs = _boot.validate_features(opts, registrar, errors)
 
@@ -146,7 +146,6 @@ class App(
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations
         self.seeders: tuple[Any, ...] = seeders
-        self.morphs: Mapping[str, type[Any]] = morphs
         self._query_listeners: tuple[Any, ...] = query_listeners
         self._db: Any = opts.db
         self._owns_db: bool = False
@@ -212,7 +211,7 @@ class App(
                 query_listeners=self._query_listeners,
             )
             self._owns_db = True
-        return cast("DB", _boot_runtime.attach_morphs(self._db, self.morphs))
+        return self._db
 
     @property
     def redis(self) -> Connections:

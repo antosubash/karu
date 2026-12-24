@@ -16,19 +16,18 @@ import uuid
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated
 
 import httpx2
 import pytest
 from rich.console import Console as RichConsole
 
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes
 from karu._internal.json import SecretStr
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.console import parse_params
 from karu.console.command import ConsoleContext
-from karu.db import DialectCapabilityError, QueryEvent, normalize_db_url, open_db
+from karu.db import DialectCapabilityError, normalize_db_url, open_db
 from karu.inertia import InertiaMiddleware, SSRClient
 from karu.migrate.commands import SchemaDumpCommand
 from karu.pagination import Cursor, cursor_paginate_query
@@ -150,14 +149,6 @@ async def test_postgres_timestamptz_cursor_pagination() -> None:
 
     tbl = f"hub002_events_{uuid.uuid4().hex[:8]}"
 
-    @model.dataclass(kw_only=True, slots=True, table=tbl)
-    class _MetricEvent(model.Model):
-        id: Annotated[int, model.pk()]
-        occurred_at: datetime
-        event_day: date
-        amount: Decimal
-        trace_id: uuid.UUID
-
     db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
     try:
         await db.exec(
@@ -191,58 +182,66 @@ async def test_postgres_timestamptz_cursor_pagination() -> None:
                 }
             )
 
-        p1 = await model.query(_MetricEvent, db=db).cursor_paginate(
-            order_column="occurred_at", direction="desc", tie_breaker="id", per_page=2
+        p1 = await cursor_paginate_query(
+            db.table(tbl),
+            order_column="occurred_at",
+            direction="desc",
+            tie_breaker="id",
+            per_page=2,
         )
-        assert [e.id for e in p1.items] == [5, 4]
+        assert [e["id"] for e in p1.items] == [5, 4]
         assert p1.next_cursor is not None
         assert p1.prev_cursor is None
 
-        p2 = await model.query(_MetricEvent, db=db).cursor_paginate(
+        p2 = await cursor_paginate_query(
+            db.table(tbl),
             order_column="occurred_at",
             direction="desc",
             tie_breaker="id",
             cursor=p1.next_cursor,
             per_page=2,
         )
-        assert [e.id for e in p2.items] == [3, 2]
+        assert [e["id"] for e in p2.items] == [3, 2]
         assert p2.next_cursor is not None
         assert p2.prev_cursor is not None
 
-        p3 = await model.query(_MetricEvent, db=db).cursor_paginate(
+        p3 = await cursor_paginate_query(
+            db.table(tbl),
             order_column="occurred_at",
             direction="desc",
             tie_breaker="id",
             cursor=p2.next_cursor,
             per_page=2,
         )
-        assert [e.id for e in p3.items] == [1]
+        assert [e["id"] for e in p3.items] == [1]
         assert p3.next_cursor is None
         assert p3.prev_cursor is not None
 
-        back2 = await model.query(_MetricEvent, db=db).cursor_paginate(
+        back2 = await cursor_paginate_query(
+            db.table(tbl),
             order_column="occurred_at",
             direction="desc",
             tie_breaker="id",
             cursor=p3.prev_cursor,
             per_page=2,
         )
-        assert [e.id for e in back2.items] == [3, 2]
+        assert [e["id"] for e in back2.items] == [3, 2]
 
         # Also exercise DATE, NUMERIC, and UUID boundary round-trips on PG17.
         for col in ("event_day", "amount", "trace_id"):
-            cp1 = await model.query(_MetricEvent, db=db).cursor_paginate(
-                order_column=col, direction="desc", tie_breaker="id", per_page=2
+            cp1 = await cursor_paginate_query(
+                db.table(tbl), order_column=col, direction="desc", tie_breaker="id", per_page=2
             )
-            cp2 = await model.query(_MetricEvent, db=db).cursor_paginate(
+            cp2 = await cursor_paginate_query(
+                db.table(tbl),
                 order_column=col,
                 direction="desc",
                 tie_breaker="id",
                 cursor=cp1.next_cursor,
                 per_page=2,
             )
-            assert [e.id for e in cp1.items] == [5, 4]
-            assert [e.id for e in cp2.items] == [3, 2]
+            assert [e["id"] for e in cp1.items] == [5, 4]
+            assert [e["id"] for e in cp2.items] == [3, 2]
     finally:
         await db.exec(f"DROP TABLE IF EXISTS {tbl}")
         await db.close()
@@ -358,194 +357,6 @@ def test_ssr_module_does_not_import_testing() -> None:
                 assert not alias.name.startswith("karu.testing")
         elif isinstance(node, ast.ImportFrom) and node.module is not None:
             assert not node.module.startswith("karu.testing")
-
-
-# ---------------------------------------------------------------------------
-# HUB-009: HasOneOfMany eager loader uses ROW_NUMBER() windowing
-# ---------------------------------------------------------------------------
-
-
-@model.dataclass(kw_only=True, slots=True, table="hub_projects")
-class _HubProject(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str
-    latest_report: Annotated[
-        _HubReport | None,
-        model.HasOneOfMany(
-            target=lambda: _HubReport,
-            foreign_key="project_id",
-            order_by="recorded_at",
-            direction="desc",
-        ),
-    ] = None
-    earliest_report: Annotated[
-        _HubReport | None,
-        model.HasOneOfMany(
-            target=lambda: _HubReport,
-            foreign_key="project_id",
-            order_by="recorded_at",
-            direction="asc",
-        ),
-    ] = None
-
-
-@model.dataclass(kw_only=True, slots=True, table="hub_reports")
-class _HubReport(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    project_id: int
-    title: str
-    recorded_at: str
-    deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
-
-
-async def test_has_one_of_many_uses_row_number_sqlite() -> None:
-    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
-    events: list[QueryEvent] = []
-    db.on_query(events.append)
-    try:
-        await db.exec("CREATE TABLE hub_projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-        await db.exec(
-            "CREATE TABLE hub_reports ("
-            "id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, title TEXT NOT NULL, "
-            "recorded_at TEXT NOT NULL, deleted_at TEXT)"
-        )
-        p1 = await model.create(_HubProject, {"id": 1, "name": "Alpha"}, db=db)
-        p2 = await model.create(_HubProject, {"id": 2, "name": "Beta"}, db=db)
-        await model.create(_HubProject, {"id": 3, "name": "Empty"}, db=db)
-        await model.create(
-            _HubReport,
-            {"id": 10, "project_id": p1.id, "title": "first", "recorded_at": "2026-01-01"},
-            db=db,
-        )
-        await model.create(
-            _HubReport,
-            {"id": 11, "project_id": p1.id, "title": "tie-a", "recorded_at": "2026-01-02"},
-            db=db,
-        )
-        await model.create(
-            _HubReport,
-            {"id": 12, "project_id": p1.id, "title": "tie-b", "recorded_at": "2026-01-02"},
-            db=db,
-        )
-        await model.create(
-            _HubReport,
-            {
-                "id": 13,
-                "project_id": p1.id,
-                "title": "deleted",
-                "recorded_at": "2026-01-03",
-                "deleted_at": datetime(2026, 1, 4, tzinfo=UTC),
-            },
-            db=db,
-        )
-        await model.create(
-            _HubReport,
-            {"id": 20, "project_id": p2.id, "title": "only", "recorded_at": "2026-02-01"},
-            db=db,
-        )
-
-        events.clear()
-        projects = await (
-            model.query(_HubProject, db=db)
-            .with_("latest_report", "earliest_report")
-            .order_by("id")
-            .get()
-        )
-        assert len(events) == 3  # 1 parent + 1 latest + 1 earliest
-        assert "ROW_NUMBER()" in events[1].sql.upper()
-        assert "OVER" in events[1].sql.upper()
-        assert "ROW_NUMBER()" in events[2].sql.upper()
-        assert [p.latest_report.title if p.latest_report else None for p in projects] == [
-            "tie-b",
-            "only",
-            None,
-        ]
-        assert [p.earliest_report.title if p.earliest_report else None for p in projects] == [
-            "first",
-            "only",
-            None,
-        ]
-        # Verify limit constraint fallback path still works.
-        constrained = await (
-            model.query(_HubProject, db=db)
-            .with_where("latest_report", lambda q: q.limit(1))
-            .where("id", 1)
-            .get()
-        )
-        assert constrained[0].latest_report is not None
-    finally:
-        await db.close()
-
-
-@model.dataclass(kw_only=True, slots=True, table="hub009_pg_projects")
-class _PgProject(model.Model):
-    id: Annotated[int, model.pk()]
-    name: str
-    latest_report: Annotated[
-        _PgReport | None,
-        model.HasOneOfMany(
-            target=lambda: _PgReport,
-            foreign_key="project_id",
-            order_by="recorded_at",
-            direction="desc",
-        ),
-    ] = None
-
-
-@model.dataclass(kw_only=True, slots=True, table="hub009_pg_reports")
-class _PgReport(model.Model):
-    id: Annotated[int, model.pk()]
-    project_id: int
-    title: str
-    recorded_at: datetime
-
-
-async def test_has_one_of_many_postgres() -> None:
-    pg_url = require_postgres()
-
-    p_tbl = "hub009_pg_projects"
-    r_tbl = "hub009_pg_reports"
-
-    db = open_db(DatabaseConfig(url=SecretStr(pg_url)))
-    events: list[QueryEvent] = []
-    db.on_query(events.append)
-    try:
-        await db.exec(f"DROP TABLE IF EXISTS {r_tbl}")
-        await db.exec(f"DROP TABLE IF EXISTS {p_tbl}")
-        await db.exec(f"CREATE TABLE {p_tbl} (id BIGINT PRIMARY KEY, name TEXT NOT NULL)")
-        await db.exec(
-            f"CREATE TABLE {r_tbl} ("
-            "id BIGINT PRIMARY KEY, project_id BIGINT NOT NULL, title TEXT NOT NULL, "
-            "recorded_at TIMESTAMPTZ NOT NULL)"
-        )
-        await model.create(_PgProject, {"id": 1, "name": "Alpha"}, db=db)
-        await model.create(_PgProject, {"id": 2, "name": "Empty"}, db=db)
-        t0 = datetime(2026, 12, 1, tzinfo=UTC)
-        await model.create(
-            _PgReport, {"id": 1, "project_id": 1, "title": "old", "recorded_at": t0}, db=db
-        )
-        await model.create(
-            _PgReport,
-            {"id": 2, "project_id": 1, "title": "tie-1", "recorded_at": t0 + timedelta(days=1)},
-            db=db,
-        )
-        await model.create(
-            _PgReport,
-            {"id": 3, "project_id": 1, "title": "tie-2", "recorded_at": t0 + timedelta(days=1)},
-            db=db,
-        )
-        events.clear()
-        rows = await model.query(_PgProject, db=db).with_("latest_report").order_by("id").get()
-        assert len(events) == 2
-        assert "ROW_NUMBER()" in events[1].sql.upper()
-        assert [r.latest_report.title if r.latest_report else None for r in rows] == [
-            "tie-2",
-            None,
-        ]
-    finally:
-        await db.exec(f"DROP TABLE IF EXISTS {r_tbl}")
-        await db.exec(f"DROP TABLE IF EXISTS {p_tbl}")
-        await db.close()
 
 
 # ---------------------------------------------------------------------------

@@ -10,8 +10,9 @@ from typing import Annotated, Any, ClassVar
 
 import pytest
 from pydantic import MISSING, BaseModel, Field, computed_field
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, OpenAPIConfig, Options, Routes, model
+from karu import App, OpenAPIConfig, Options, Routes, orm
 from karu.auth import Authenticate, via
 from karu.console import Console
 from karu.openapi import generate_openapi, render_scalar_ui, render_swagger_ui
@@ -159,12 +160,16 @@ async def test_building_the_document_does_not_need_live_objects() -> None:
     assert "/api/ping" in spec["paths"]
 
 
-@model.dataclass(kw_only=True, slots=True)
-class Account(model.Model):
-    __table__ = "accounts"
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: Annotated[str, model.hidden()] = ""
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class Account(_Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN, default="")
 
 
 async def account(request: Request) -> Account:
@@ -173,7 +178,8 @@ async def account(request: Request) -> Account:
 
 async def test_hidden_columns_stay_out_of_responses() -> None:
     spec = await _document(lambda router: router.get("/me", account) and None)
-    schema = spec["components"]["schemas"]["Account"]
+    content = spec["paths"]["/api/me"]["get"]["responses"]["200"]["content"]
+    schema = content["application/json"]["schema"]
     assert "email" in schema["properties"]
     assert "password" not in schema["properties"]
     assert "password" not in schema["required"]

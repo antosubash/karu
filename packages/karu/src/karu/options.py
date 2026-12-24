@@ -97,7 +97,6 @@ class Options:
     schedule: Callable[..., Any] | None = None
     queue_connections: Mapping[str, Any] = field(default_factory=dict)
     seeders: Sequence[Any] = ()
-    morphs: Mapping[str, type[Any]] = field(default_factory=dict)
     redis_urls: Mapping[str, str] = field(default_factory=dict)
     cache_stores: (
         Mapping[str, Any]

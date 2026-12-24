@@ -9,7 +9,7 @@ import shlex
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Any, cast
 
 import httpx2
 import pytest
@@ -17,7 +17,7 @@ from redis.exceptions import RedisError
 from rich.console import Console as RichConsole
 from starlette.datastructures import MutableHeaders
 
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes
 from karu._internal.clock import FrozenClock
 from karu._internal.json import SecretStr
 from karu._internal.scope import current_unit
@@ -26,7 +26,6 @@ from karu.cache.stores_local import MemoryStore
 from karu.config import DatabaseConfig, Env, HashingConfig
 from karu.console.command import ConsoleContext
 from karu.console.runner import Console
-from karu.crypt import Encrypter, generate_key
 from karu.db import open_db
 from karu.factory import Factory
 from karu.hash import Hasher
@@ -294,99 +293,6 @@ async def test_factory_custom_pk_relationships_keyless_rejection_and_writer_relo
     ).create(db=_DbSpy())
     assert used_writer == [True]
     assert reloaded["default_col"] == "db-default"
-
-
-@model.dataclass(table="enc_notes")
-class _EncNote(model.Model):
-    body: Annotated[str, model.encrypted()]
-    author_id: int
-    id: Annotated[int | None, model.pk()] = None
-    author: Annotated[_EncAuthor | None, model.BelongsTo(foreign_key="author_id")] = None
-
-
-@model.dataclass(table="enc_tags")
-class _EncTag(model.Model):
-    secret_label: Annotated[str, model.encrypted()]
-    id: Annotated[int | None, model.pk()] = None
-
-
-@model.dataclass(table="enc_author_tag")
-class _EncAuthorTagPivot(model.Model):
-    author_id: int
-    tag_id: int
-    note: Annotated[str, model.encrypted()]
-    id: Annotated[int | None, model.pk()] = None
-
-
-@model.dataclass(table="enc_authors")
-class _EncAuthor(model.Model):
-    name: str
-    secret_bio: Annotated[str, model.encrypted()]
-    id: Annotated[int | None, model.pk()] = None
-    notes: Annotated[
-        list[_EncNote] | None, model.HasMany(target=_EncNote, foreign_key="author_id")
-    ] = None
-    tags: Annotated[
-        list[_EncTag] | None,
-        model.BelongsToMany(
-            target=_EncTag,
-            table="enc_author_tag",
-            foreign_pivot_key="author_id",
-            related_pivot_key="tag_id",
-            pivot_model=_EncAuthorTagPivot,
-        ),
-    ] = None
-
-
-async def test_model_explicit_encrypter_propagates_to_eager_and_pivot_relations() -> None:
-    enc = Encrypter(generate_key())
-    db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
-    try:
-        schema = Schema(db)
-        await schema.create(
-            "enc_authors", lambda t: (t.id(), t.string("name"), t.text("secret_bio"))
-        )
-        await schema.create("enc_notes", lambda t: (t.id(), t.integer("author_id"), t.text("body")))
-        await schema.create("enc_tags", lambda t: (t.id(), t.text("secret_label")))
-        await schema.create(
-            "enc_author_tag",
-            lambda t: (t.id(), t.integer("author_id"), t.integer("tag_id"), t.text("note")),
-        )
-        await db.table("enc_authors").insert(
-            {
-                "id": 1,
-                "name": "Ada",
-                "secret_bio": enc.encrypt_string("bio-secret", domain="crypt"),
-            }
-        )
-        await db.table("enc_notes").insert(
-            {"author_id": 1, "body": enc.encrypt_string("note-secret", domain="crypt")}
-        )
-        await db.table("enc_tags").insert(
-            {"id": 7, "secret_label": enc.encrypt_string("tag-secret", domain="crypt")}
-        )
-        await db.table("enc_author_tag").insert(
-            {
-                "author_id": 1,
-                "tag_id": 7,
-                "note": enc.encrypt_string("pivot-secret", domain="crypt"),
-            }
-        )
-
-        authors = (
-            await model.query(_EncAuthor, db=db, encrypter=enc).with_("notes.author", "tags").get()
-        )
-        assert len(authors) == 1
-        assert authors[0].secret_bio == "bio-secret"
-        assert authors[0].notes is not None
-        assert authors[0].tags is not None
-        assert [n.body for n in authors[0].notes] == ["note-secret"]
-        assert authors[0].notes[0].author is not None
-        assert authors[0].notes[0].author.secret_bio == "bio-secret"
-        assert [t.secret_label for t in authors[0].tags] == ["tag-secret"]
-        assert authors[0].tags[0]._karu_pivot.note == "pivot-secret"
-    finally:
-        await db.close()
 
 
 async def test_s3_move_idempotent_delete_and_error_translation(

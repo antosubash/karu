@@ -7,18 +7,18 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
-from typing import Annotated, Any, assert_type
+from typing import Any, assert_type
 
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 import karu
-from karu import App, Options, Package, Registrar, StartupError, model
+from karu import App, Options, Package, Registrar, StartupError, orm
 from karu._internal.errors import ScopeError
 from karu.cache.manager import CacheManager
 from karu.config import Env, read_testing_env
 from karu.db import DB
 from karu.factory import Factory
-from karu.model.query import ModelQuery
 from karu.schema import Blueprint
 from karu.web import Request
 
@@ -135,32 +135,27 @@ def test_scope_error_hints_are_tailored() -> None:
         asyncio.run(dispatch(object()))
     assert "db=" not in str(ei2.value)
 
-    @model.dataclass(kw_only=True, slots=True, table="r3_items")
-    class Item(model.Model):
-        id: Annotated[int | None, model.pk()] = None
-
-    with pytest.raises(ScopeError) as ei3:
-        model.query(Item)
-    assert "model.query()" in str(ei3.value) and "pass `db=`" in str(ei3.value)
-
     with pytest.raises(ScopeError) as ei4:
-        Factory.for_model(Item, lambda f: {}).make()
-        asyncio.run(Factory.for_model(Item, lambda f: {}).create())
+        Factory.for_model(Typed, lambda f: {}).make()
+        asyncio.run(Factory.for_model(Typed, lambda f: {}).create())
     assert "Factory.create()" in str(ei4.value) and "`db=`" in str(ei4.value)
 
 
 # --- static typing (verified by `ty check`; assert_type is a no-op at runtime) ---------------
 
 
-@model.dataclass(kw_only=True, slots=True, table="r3_typed")
-class Typed(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str = ""
+class _Base(orm.Model, DeclarativeBase):
+    pass
 
 
-def _typing_probe(req: Request, app: App, q: ModelQuery[Typed], f: Factory[Typed]) -> None:
-    assert_type(q.with_("x"), ModelQuery[Typed])
-    assert_type(q.with_count("x").has("y"), ModelQuery[Typed])
+class Typed(_Base):
+    __tablename__ = "r3_typed"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(default="")
+
+
+def _typing_probe(req: Request, app: App, f: Factory[Typed]) -> None:
     assert_type(req.app, App)
     assert_type(app.cache, CacheManager)
     assert_type(app.db, DB)

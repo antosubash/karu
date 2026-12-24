@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import statistics
 import time
-from typing import Annotated
+from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from pydantic import MISSING, BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import App, Options, Routes, model
+from karu import App, Options, Routes, orm
 from karu._internal.json import SecretStr
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
@@ -84,11 +85,21 @@ async def test_benchmark_db_select_by_pk() -> None:
         await db.close()
 
 
-@model.dataclass(kw_only=True, slots=True, table="bench_models")
-class _BenchModel(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    name: str
-    score: int
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _BenchModel(_Base):
+    __tablename__ = "bench_models"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    score: Mapped[int]
+
+
+async def _all_rows(db: Any) -> list[_BenchModel]:
+    async with db.session(read_only=True) as s:
+        return list(await s.scalars(sa.select(_BenchModel)))
 
 
 @pytest.mark.benchmark
@@ -104,13 +115,13 @@ async def test_benchmark_model_hydration() -> None:
         )
 
         for _ in range(20):
-            items = await model.query(_BenchModel, db=db).get()
+            items = await _all_rows(db)
             assert len(items) == 100
 
         samples_us: list[float] = []
         for _ in range(200):
             t0 = time.perf_counter_ns()
-            items = await model.query(_BenchModel, db=db).get()
+            items = await _all_rows(db)
             t1 = time.perf_counter_ns()
             assert len(items) == 100
             samples_us.append((t1 - t0) / 1000.0)

@@ -7,16 +7,14 @@ import io
 import re
 import textwrap
 import tomllib
-from dataclasses import field
-from datetime import datetime
 from pathlib import Path
-from typing import Annotated
 
 import pytest
 from rich.console import Console as RichConsole
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 import karu
-from karu import model
+from karu import orm
 from karu.console.builtin import standalone_commands
 from karu.console.runner import Console
 from karu.docs import docs_dir, list_docs, read_doc
@@ -367,26 +365,22 @@ def test_docs_python_fenced_blocks_compile() -> None:
 
 
 def test_documented_api_patterns_smoke() -> None:
-    @model.dataclass(table="doc_smoke_posts")
-    class DocPost(model.Model):
-        author_id: int
-        title: str
-        body: str
-        id: Annotated[int | None, model.pk()] = None
-        secret_note: Annotated[str | None, model.hidden()] = None
-        meta: Annotated[dict[str, object], model.json_col()] = field(default_factory=dict)
-        created_at: Annotated[datetime | None, model.created_at_col()] = None
-        updated_at: Annotated[datetime | None, model.updated_at_col()] = None
-        deleted_at: Annotated[datetime | None, model.soft_delete_col()] = None
+    class Base(orm.Model, DeclarativeBase):
+        pass
 
-    spec = model.model_spec(DocPost)
-    assert spec.table == "doc_smoke_posts"
-    assert spec.pk_field == "id"
-    assert "secret_note" in spec.hidden_fields
-    assert "meta" in spec.json_fields
-    assert spec.created_at_field == "created_at"
-    assert spec.updated_at_field == "updated_at"
-    assert spec.deleted_at_field == "deleted_at"
+    class DocPost(orm.Timestamps, orm.SoftDeletes, Base):
+        __tablename__ = "doc_smoke_posts"
+
+        id: Mapped[int] = mapped_column(primary_key=True, init=False)
+        author_id: Mapped[int]
+        title: Mapped[str]
+        body: Mapped[str]
+        secret_note: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
+        meta: Mapped[dict[str, object]] = mapped_column(orm.Json, default_factory=dict)
+
+    post = DocPost(author_id=1, title="a", body="b", secret_note="s")
+    assert "secret_note" not in post.__karu_json__()
+    assert {"created_at", "updated_at", "deleted_at"} <= set(DocPost.__table__.c.keys())
 
     async def up(s: Schema) -> None:
         await s.create("posts", lambda t: (t.id(), t.string("title"), t.timestamps_tz()))

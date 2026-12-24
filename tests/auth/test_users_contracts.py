@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Any
 
 import pytest
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import model
+from karu import orm
 from karu._internal.json import SecretStr
 from karu.auth import ModelUsers, hash_remember_token
 from karu.config import DatabaseConfig
@@ -17,15 +18,19 @@ from karu.schema import Schema
 from karu.testing.contracts import contract_users_provider
 
 
-@model.dataclass(kw_only=True, slots=True, table="contract_users")
-class _ContractUser(model.Model):
-    id: Annotated[int | None, model.pk()] = None
-    email: str
-    password: Annotated[str, model.hidden()]
-    remember_token_value: Annotated[str | None, model.hidden()] = None
+class _Base(orm.Model, DeclarativeBase):
+    pass
+
+
+class _ContractUser(_Base):
+    __tablename__ = "contract_users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    email: Mapped[str]
+    password: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    remember_token_value: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
 
     def auth_id(self) -> int | str:
-        assert self.id is not None
         return self.id
 
     def auth_password(self) -> str:
@@ -38,12 +43,13 @@ class _ContractUser(model.Model):
         self.remember_token_value = token
 
 
-@model.dataclass(kw_only=True, slots=True, table="contract_str_users")
-class _StringIdUser(model.Model):
-    id: Annotated[str, model.pk()]
-    mail_addr: str
-    pw_hash: Annotated[str, model.hidden()]
-    rem_tok: Annotated[str | None, model.hidden()] = None
+class _StringIdUser(_Base):
+    __tablename__ = "contract_str_users"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    mail_addr: Mapped[str]
+    pw_hash: Mapped[str] = mapped_column(info=orm.HIDDEN)
+    rem_tok: Mapped[str | None] = mapped_column(info=orm.HIDDEN, default=None)
 
     def auth_id(self) -> int | str:
         return self.id
@@ -115,6 +121,12 @@ def _open_sqlite(tmp_path: Path, name: str) -> DB:
     return open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / name}")))
 
 
+async def _create[M](db: Any, kind: type[M], values: dict[str, Any]) -> M:
+    async with db.session() as s:
+        s.add(row := kind(**values))
+    return row
+
+
 async def test_users_contract_model_users_sqlite(tmp_path: Path) -> None:
     db = _open_sqlite(tmp_path, "users_int.db")
     try:
@@ -128,10 +140,8 @@ async def test_users_contract_model_users_sqlite(tmp_path: Path) -> None:
                 t.string("remember_token_value").nullable(),
             ),
         )
-        created = await model.create(
-            _ContractUser,
-            {"email": "alice@example.test", "password": "$argon2id$initial-hash"},
-            db=db,
+        created = await _create(
+            db, _ContractUser, {"email": "alice@example.test", "password": "$argon2id$initial-hash"}
         )
         provider = ModelUsers(_ContractUser, remember_token_col="remember_token_value", db=db)
         await contract_users_provider(
@@ -157,14 +167,14 @@ async def test_users_contract_model_users_custom_columns_str_pk(tmp_path: Path) 
                 t.string("rem_tok").nullable(),
             ),
         )
-        created = await model.create(
+        created = await _create(
+            db,
             _StringIdUser,
             {
                 "id": "usr-42",
                 "mail_addr": "bob@example.test",
                 "pw_hash": "$argon2id$initial-str-hash",
             },
-            db=db,
         )
         provider = ModelUsers(
             _StringIdUser,
@@ -208,10 +218,10 @@ async def test_users_contract_model_users_postgres(pg_schema_url: str) -> None:
                 t.string("remember_token_value").nullable(),
             ),
         )
-        created = await model.create(
+        created = await _create(
+            db,
             _ContractUser,
             {"email": "alice-pg@example.test", "password": "$argon2id$initial-pg-hash"},
-            db=db,
         )
         provider = ModelUsers(_ContractUser, remember_token_col="remember_token_value", db=db)
         await contract_users_provider(

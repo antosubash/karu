@@ -61,7 +61,7 @@ Key `Options` fields (`karu.options.Options`):
 | `app/database/` | `migrations/` (`MIGRATIONS`), `seeders/` (`SEEDERS`), `factories/`, and schema dumps in `schema/` |
 | `tests/` | The shared `client` fixture in `conftest.py`, and tests in `feature/` |
 
-Nothing is discovered by scanning folders: a command, job, listener, seeder or migration runs only when its tuple lists it. `make:command`, `make:job`, `make:seeder` and `make:migration` add the class for you. Add packages such as `app/actions/`, `app/mails/`, `app/notifications/` or `app/workflows/` when you need them.
+Nothing is discovered by scanning folders: a command, job, listener, seeder or migration runs only when its tuple lists it. `make:command`, `make:job`, `make:listener`, `make:seeder`, `make:workflow` and `make:migration` add it for you. Add packages such as `app/actions/`, `app/mails/`, `app/notifications/` or `app/workflows/` when you need them.
 
 ## Modular Packages: `Package`, `Registrar`, and `builder`
 

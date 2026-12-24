@@ -13,9 +13,11 @@ from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._make_base import (
+    CLASS_NAME_RE,
     SimpleMake,
     class_name,
     database_dir,
+    display_path,
     make_params,
     snake_case,
     target_dir,
@@ -23,6 +25,7 @@ from karu.scaffold._make_base import (
     write_new_file,
 )
 from karu.scaffold._make_migration import MakeMigrationCommand, generate_migration
+from karu.scaffold._registry import append_listener, export_class
 from karu.scaffold.make_extras import (
     MakeMailCommand,
     MakeNotificationCommand,
@@ -33,6 +36,7 @@ from karu.strings.inflect import plural
 
 __all__ = [
     "MakeCommandCommand",
+    "MakeEventCommand",
     "MakeHandlerCommand",
     "MakeListenerCommand",
     "MakeMailCommand",
@@ -75,7 +79,7 @@ class MakeModelCommand:
         ):
             return 1
         module = f"app.models.{snake}"
-        c.info(f"Export it from app/models/__init__.py: from {module} import {name}")
+        self._export(c, models_dir, module, name)
         if c.params["factory"]:
             factory = _stubs.FACTORY.format(name=name, model_module=module)
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
@@ -89,17 +93,70 @@ class MakeModelCommand:
             return generate_migration(c, directory, f"create_{table}", now, columns=columns)
         return 0
 
+    def _export(self, c: ConsoleContext, models_dir: Path, module: str, name: str) -> None:
+        """List the model in ``app/models/__init__.py``, or say how to."""
+        init = models_dir / "__init__.py"
+        text = init.read_text(encoding="utf-8")
+        if c.params["directory"] is None:
+            source = text if text.strip() else _stubs.MODELS_INIT
+            updated = export_class(source, package="app.models", module=module, name=name)
+            if updated is not None:
+                init.write_text(updated, encoding="utf-8")
+                c.info(f"Exported it from {display_path(init, c)}")
+                return
+        c.info(f"Export it from app/models/__init__.py: from {module} import {name}")
+
 
 class MakeHandlerCommand(SimpleMake):
-    """Generate an HTTP handler module."""
+    """Generate a resource handler, with its first page in an app that has pages."""
 
     name = "make:handler"
-    description = "Create an HTTP handler module (index/show) under app/handlers."
+    description = "Create a resource handler module, and its index page, under app/handlers."
     directory = "app/handlers"
 
+    def _page(self, c: ConsoleContext, snake: str) -> tuple[Path, str, str] | None:
+        """The page's path, its stub and the handler stub; ``None`` for a JSON handler."""
+        root = resolve_app_root(c.app)
+        if snake.startswith("api_"):
+            return None
+        pages = root / "resources" / "js" / "pages"
+        if pages.is_dir():
+            page = pages / snake.title().replace("_", "") / "Index.tsx"
+            return page, _stubs.PAGE, _stubs.HANDLER_PAGE
+        views = root / "resources" / "views"
+        if views.is_dir():
+            return views / "pages" / snake / "index.html", _stubs.VIEW, _stubs.HANDLER_VIEW
+        return None
+
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        del c
-        return _stubs.HANDLER.format(name=name, module=snake, slug=snake.replace("_", "-"))
+        del name
+        page = self._page(c, snake)
+        slug = snake.removeprefix("api_").replace("_", "-")
+        return (_stubs.HANDLER_JSON if page is None else page[2]).format(
+            slug=slug,
+            routes="api" if page is None else "web",
+            module=snake,
+            page=snake.title().replace("_", ""),
+        )
+
+    async def handle(self, c: ConsoleContext) -> int:
+        code = await super().handle(c)
+        if code != 0:
+            return code
+        snake = snake_case(c.params["name"])
+        page = self._page(c, snake)
+        if page is not None and c.params["directory"] is None and not page[0].exists():
+            title = snake.replace("_", " ").capitalize()
+            write_new_file(c, page[0], page[1].format(title=title), package=False)
+        return 0
+
+    def hint(self, name: str, snake: str) -> str | None:
+        slug = snake.removeprefix("api_").replace("_", "-")
+        routes = "api" if snake.startswith("api_") else "web"
+        return (
+            f'Route it, e.g. in app/routes/{routes}.py: router.resource("{slug}", {snake}). '
+            f"Then test it: make:test {name}"
+        )
 
 
 class MakeTestCommand(SimpleMake):
@@ -128,18 +185,64 @@ class MakeTestCommand(SimpleMake):
         return "Run it with: uv run pytest"
 
 
+class MakeEventCommand(SimpleMake):
+    """Generate an event dataclass."""
+
+    name = "make:event"
+    description = "Create an event dataclass under app/events."
+    directory = "app/events"
+
+    def render(self, c: ConsoleContext, name: str, snake: str) -> str:
+        del c, snake
+        return _stubs.EVENT.format(name=name)
+
+
 class MakeListenerCommand(SimpleMake):
-    """Generate an event listener."""
+    """Generate an event listener, and its event when the app does not have it yet."""
 
     name = "make:listener"
     description = "Create an async event listener function under app/listeners."
-    params = make_params(
-        ValueOption(["--event"], default="SomeEvent", help="Event class to listen for.")
-    )
+    params = make_params(ValueOption(["--event"], required=True, help="Event class to listen for."))
     directory = "app/listeners"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        return _stubs.LISTENER.format(name=name, func=snake, event=c.params["event"])
+        del name
+        module, event = self._event(c)
+        return _stubs.LISTENER.format(func=snake, event_module=module, event=event)
+
+    def _event(self, c: ConsoleContext) -> tuple[str, str]:
+        event: str = c.params["event"]
+        return f"app.events.{snake_case(event)}", event
+
+    def refusal(self, c: ConsoleContext, name: str) -> str | None:
+        del name
+        event = c.params["event"]
+        if CLASS_NAME_RE.fullmatch(event) and event[:1].isupper():
+            return None
+        return f"Invalid event {event!r}: use the name of a class, e.g. PostPublished."
+
+    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
+        root = resolve_app_root(c.app)
+        module, event = self._event(c)
+        event_path = root / f"{module.replace('.', '/')}.py"
+        if not event_path.exists():
+            write_new_file(c, event_path, _stubs.EVENT.format(name=event))
+        init = path.parent / "__init__.py"
+        if path.parent.resolve() != self.default_dir(root).resolve() or not init.is_file():
+            return False
+        text = append_listener(
+            init.read_text(encoding="utf-8"),
+            package="app.listeners",
+            module=f"app.listeners.{path.stem}",
+            name=path.stem,
+            event_module=module,
+            event=event,
+        )
+        if text is None:
+            return False
+        init.write_text(text, encoding="utf-8")
+        c.info(f"Registered it in {display_path(init, c)}")
+        return True
 
     def hint(self, name: str, snake: str) -> str | None:
         del name
@@ -206,6 +309,7 @@ def make_commands() -> tuple[Command, ...]:
         MakeModelCommand(),
         MakeHandlerCommand(),
         MakeTestCommand(),
+        MakeEventCommand(),
         MakeListenerCommand(),
         MakeCommandCommand(),
         MakeSeederCommand(),

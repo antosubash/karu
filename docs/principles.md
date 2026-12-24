@@ -84,7 +84,7 @@ The reference keeps one kind of code in each package at the root of the applicat
 | `tests/tests.go`, `tests/feature/` | `tests/conftest.py`, `tests/feature/` | Shared test setup and feature tests |
 | `AGENTS.md`, `.agents/skills/` | `AGENTS.md`, `.agents/skills/` | Guidance for coding agents |
 
-Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, `policies/`, and `rules/`.
+Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, and `rules/`.
 
 `starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` for the full-stack template; `starter/` relies on the one at the root of this repository.
 

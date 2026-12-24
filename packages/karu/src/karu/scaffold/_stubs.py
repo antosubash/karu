@@ -4,17 +4,24 @@ from __future__ import annotations
 
 __all__ = [
     "COMMAND",
+    "EVENT",
     "FACTORY",
-    "HANDLER",
+    "HANDLER_JSON",
+    "HANDLER_PAGE",
+    "HANDLER_VIEW",
     "LISTENER",
     "MIGRATION_ALTER",
     "MIGRATION_BLANK",
     "MIGRATION_CREATE",
     "MODEL",
+    "MODELS_INIT",
     "MODEL_BASE",
+    "PAGE",
     "SEEDER",
     "TEST",
     "TEST_WITH_CLIENT",
+    "VIEW",
+    "WORKFLOWS_INIT",
 ]
 
 MODEL_BASE = '''"""The base class of every model in this app."""
@@ -27,6 +34,13 @@ from sqlalchemy.orm import DeclarativeBase
 
 class Base(orm.Model, DeclarativeBase):
     """Models inherit from this class, so that they know each other's tables."""
+'''
+
+MODELS_INIT = '''"""Database models, exported here so that relations find each other's classes."""
+
+from app.models.base import Base
+
+__all__ = ["Base"]
 '''
 
 MODEL = '''"""{name} model."""
@@ -52,11 +66,14 @@ FACTORY = '''"""Factory producing {name} rows for tests and seeders."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from karu.factory import Factory
 
 from {model_module} import {name}
+
+if TYPE_CHECKING:
+    from faker import Faker
 
 
 class {name}Factory(Factory[{name}]):
@@ -64,7 +81,7 @@ class {name}Factory(Factory[{name}]):
 
     model = {name}
 
-    def definition(self, fake: Any) -> dict[str, Any]:
+    def definition(self, fake: Faker) -> dict[str, Any]:
         return {{"name": fake.name()}}
 '''
 
@@ -125,28 +142,78 @@ async def up(schema: Schema) -> None:
 MIGRATION = Migration(name="{full_name}", up=up)
 '''
 
-HANDLER = '''"""{name} HTTP handlers.
-
-Register in app/routes/web.py or app/routes/api.py, e.g.::
-
-    router.get("/{slug}", {module}.index).name("{slug}.index")
-    router.get("/{slug}/{{id}}", {module}.show).name("{slug}.show")
-"""
+_HANDLER_HEAD = '''"""The {slug} resource, routed in app/routes/{routes}.py."""
 
 from __future__ import annotations
 
-from karu.web import Request, Response, json_response
+'''
+
+HANDLER_JSON = (
+    _HANDLER_HEAD
+    + '''from karu.web import Request, Response, json_response
 
 
 async def index(request: Request) -> Response:
     """List {slug}."""
     del request
-    return json_response({{"data": []}})
+    return json_response({{"items": []}})
+'''
+)
+
+HANDLER_PAGE = (
+    _HANDLER_HEAD
+    + '''from karu import inertia
+from karu.web import Request, Response
 
 
-async def show(request: Request) -> Response:
-    """Show one item by its ``{{id}}`` route parameter."""
-    return json_response({{"id": request.path_params["id"]}})
+async def index(request: Request) -> Response:
+    """List {slug}."""
+    return await inertia.render("{page}/Index", {{}}, request=request)
+'''
+)
+
+HANDLER_VIEW = (
+    _HANDLER_HEAD
+    + '''from karu.view import view
+from karu.web import Request, Response
+
+
+async def index(request: Request) -> Response:
+    """List {slug}."""
+    del request
+    return view("pages/{module}/index", {{}})
+'''
+)
+
+PAGE = """import {{ useI18n }} from "../../hooks/useI18n";
+
+export default function Index() {{
+  const {{ _ }} = useI18n();
+
+  return (
+    <main>
+      <h1>{{_("{title}")}}</h1>
+    </main>
+  );
+}}
+"""
+
+VIEW = """{{% extends "layouts/base.html" %}}
+{{% block content %}}
+  <h1>{{{{ _("{title}") }}}}</h1>
+{{% endblock %}}
+"""
+
+EVENT = '''"""The {name} event."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class {name}:
+    """Say what happened, and carry ids instead of models."""
 '''
 
 TEST = '''"""Tests for {name}."""
@@ -176,21 +243,15 @@ async def test_{snake}(client: TestClient) -> None:
     response.assert_ok()
 '''
 
-LISTENER = '''"""{name} event listener.
-
-Add it to ``LISTENERS`` in app/listeners/__init__.py::
-
-    ({event}, {func})
-    # or, from a register hook: registrar.listen({event}, {func}, queued=True)
-"""
+LISTENER = '''"""The {func} listener, listed with its event in `LISTENERS`."""
 
 from __future__ import annotations
 
-from typing import Any
+from {event_module} import {event}
 
 
-async def {func}(event: Any) -> None:
-    """Handle a dispatched {event}."""
+async def {func}(event: {event}) -> None:
+    """React to the event; hand slow work to a job."""
     del event
 '''
 
@@ -231,4 +292,18 @@ async def _run(db: DB) -> None:
 
 
 {name} = seeder("{snake}", _run)
+'''
+
+WORKFLOWS_INIT = '''"""Durable workflows. Pass the tuple to `Options(workflows=WORKFLOWS)`.
+
+`python main.py make:workflow <Name>` adds new ones to this tuple.
+"""
+
+from __future__ import annotations
+
+from karu.workflow import Workflow
+
+WORKFLOWS: tuple[type[Workflow], ...] = ()
+
+__all__ = ["WORKFLOWS"]
 '''

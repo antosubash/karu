@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from app.handlers import chat, conversations, locale, notes, welcome
+from pathlib import Path
+
+from app.handlers import chat, conversations, locale, not_found, notes, welcome
 from karu.config import Config
 from karu.i18n import SetLocale
 from karu.inertia import InertiaMiddleware
 from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+from karu.vite import build_asset_handler
+
+_PUBLIC_ROOT = Path(__file__).resolve().parents[2] / "public"
 
 
 def register(router: Router, cfg: Config) -> None:
     """Register browser-facing web routes and static Vite asset serving."""
     del cfg
-    router.get("/build/{path:path}", welcome.build_asset).name("build.asset")
+    router.get("/build/{path:path}", build_asset_handler(_PUBLIC_ROOT)).name("build.asset")
     web_mw = (
         EncryptCookies(),
         StartSession(),
@@ -23,7 +28,7 @@ def register(router: Router, cfg: Config) -> None:
         ValidateCSRFToken(),
     )
     router.middleware(*web_mw).group(_inertia_routes)
-    router.fallback(welcome.not_found)
+    router.fallback(not_found.show)
 
 
 def _inertia_routes(router: Router) -> None:

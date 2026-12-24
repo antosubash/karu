@@ -6,9 +6,17 @@ import ast
 import re
 from pathlib import Path
 
-__all__ = ["append_entry", "register_class"]
+__all__ = ["append_entry", "append_listener", "export_class", "register_class"]
 
 _LINE_LIMIT = 100
+
+type _NaturalKey = list[tuple[int, int, str]]
+
+
+def _natural(name: str) -> _NaturalKey:
+    """A sort key that puts ``zebra2`` before ``zebra10``, as ruff does for imports."""
+    parts = [part for part in re.split(r"(\d+)", name) if part]
+    return [(0, int(part), "") if part.isdecimal() else (1, 0, part) for part in parts]
 
 
 def _import_statement(module: str, name: str, alias: str | None) -> str:
@@ -68,7 +76,8 @@ def _offset(text: str, line: int, column: int) -> int:
 
 
 def _insert_import(text: str, package: str, module: str, statement: str, registry: str) -> str:
-    """Place ``statement`` among the package's own imports, keeping them sorted."""
+    """Place ``statement`` among the app's own imports, keeping them sorted."""
+    own_root = package.split(".")[0]
     tree = ast.parse(text)
     lines = _lines(text)
     own = [
@@ -76,14 +85,16 @@ def _insert_import(text: str, package: str, module: str, statement: str, registr
         for node in tree.body
         if isinstance(node, ast.ImportFrom)
         and node.module is not None
-        and node.module.startswith(f"{package}.")
+        and node.module.startswith(f"{own_root}.")
     ]
     if not own:
         found = _find_tuple(tree, registry)
         at = found[0].lineno - 1 if found is not None else len(lines)
         statement = f"{statement}\n"
     else:
-        at = next((start for name, start, _ in own if name > module), own[-1][2])
+        at = next(
+            (start for name, start, _ in own if _natural(name) > _natural(module)), own[-1][2]
+        )
     return "".join((*lines[:at], statement, *lines[at:]))
 
 
@@ -129,16 +140,40 @@ def append_entry(
     or cannot be edited safely. An entry that is already listed is left as it is. ``call``
     appends an instance (``Name()``) instead of the class.
     """
+    item = f"{alias or name}()" if call else (alias or name)
+    return _append(text, registry, package, [(module, name, alias)], item)
+
+
+def append_listener(
+    text: str, *, package: str, module: str, name: str, event_module: str, event: str
+) -> str | None:
+    """Like :func:`append_entry`, for an ``(Event, listener)`` pair in ``LISTENERS``."""
+    imports = [(event_module, event, None), (module, name, None)]
+    return _append(text, "LISTENERS", package, imports, f"({event}, {name})")
+
+
+def _append(
+    text: str,
+    registry: str,
+    package: str,
+    imports: list[tuple[str, str, str | None]],
+    item: str,
+) -> str | None:
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return None
     found = _find_tuple(tree, registry)
-    origins = _origins(tree, package, name) if alias is None else set()
-    if found is None or origins - {module}:
+    missing: list[tuple[str, str, str | None]] = []
+    for module, name, alias in imports:
+        origins = _origins(tree, package, name) if alias is None else set()
+        if origins - {module}:
+            return None
+        if not origins:
+            missing.append((module, name, alias))
+    if found is None:
         return None
     value = found[1]
-    item = f"{alias or name}()" if call else (alias or name)
     listed = [ast.unparse(element) for element in value.elts]
     if item in listed:
         return text
@@ -146,7 +181,7 @@ def append_entry(
     if updated is None:
         return None
     try:
-        if not origins:
+        for module, name, alias in missing:
             statement = _import_statement(module, name, alias)
             updated = _insert_import(updated, package, module, statement, registry)
         check = _find_tuple(ast.parse(updated), registry)
@@ -155,6 +190,49 @@ def append_entry(
     if check is None or [ast.unparse(e) for e in check[1].elts] != [*listed, item]:
         return None
     return updated
+
+
+def _export_order(name: str) -> tuple[int, _NaturalKey]:
+    """How ruff (RUF022) sorts ``__all__``: constants, classes, the rest."""
+    kind = 0 if name.isupper() and len(name) > 1 else 1 if name[:1].isupper() else 2
+    return kind, _natural(name)
+
+
+def export_class(text: str, *, package: str, module: str, name: str) -> str | None:
+    """Return ``text`` with ``name`` imported and listed in its ``__all__``, or ``None``."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    found = next(
+        (
+            node
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
+        ),
+        None,
+    )
+    origins = _origins(tree, package, name)
+    if found is None or not isinstance(found.value, ast.List) or origins - {module}:
+        return None
+    start = _offset(text, found.value.lineno, found.value.col_offset)
+    end = _offset(text, found.value.end_lineno or 0, found.value.end_col_offset or 0)
+    names = [e.value for e in found.value.elts if isinstance(e, ast.Constant)]
+    if "#" in text[start:end] or len(names) != len(found.value.elts):
+        return None
+    if name in names and origins:
+        return text
+    quoted = [f'"{n}"' for n in sorted({*map(str, names), name}, key=_export_order)]
+    listing = f"[{', '.join(quoted)}]"
+    if len(f"__all__ = {listing}") > _LINE_LIMIT:
+        listing = "[\n" + "".join(f"    {q},\n" for q in quoted) + "]"
+    updated = text[:start] + listing + text[end:]
+    if origins:
+        return updated
+    return _insert_import(
+        updated, package, module, _import_statement(module, name, None), "__all__"
+    )
 
 
 def register_class(

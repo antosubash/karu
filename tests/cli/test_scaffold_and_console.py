@@ -193,10 +193,8 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
     assert "has_assets" not in app_html
     assert 'rel="icon" type="image/svg+xml"' in app_html
 
-    welcome_py = (target / "app" / "handlers" / "welcome.py").read_text(encoding="utf-8")
-    assert "build_asset_handler" in welcome_py
-    assert "_safe_build_path" not in welcome_py
-    assert "has_assets" not in welcome_py
+    web_py = (target / "app" / "routes" / "web.py").read_text(encoding="utf-8")
+    assert "build_asset_handler" in web_py
 
     env_example = (target / ".env.example").read_text(encoding="utf-8")
     for key in (
@@ -214,7 +212,7 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
     for cmd in ("main.py serve", "main.py migrate", "pytest", "pnpm run build"):
         assert cmd in readme
 
-    feature_test = (target / "tests" / "feature" / "test_welcome.py").read_text(encoding="utf-8")
+    feature_test = (target / "tests" / "feature" / "test_ping.py").read_text(encoding="utf-8")
     assert "TestClient" in feature_test
     assert "/api/ping" in feature_test
     assert "Welcome" in feature_test

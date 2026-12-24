@@ -13,7 +13,7 @@ import pytest
 from karu.scaffold import scaffold_app
 from karu.scaffold._make_base import database_dir
 from karu.scaffold._make_migration import create_migration_file, register_migration
-from karu.scaffold._registry import append_entry
+from karu.scaffold._registry import append_entry, append_listener, export_class
 
 # These tests start several programs one after another, which takes long on a slow machine.
 pytestmark = pytest.mark.timeout(600)
@@ -146,3 +146,59 @@ def test_clashing_names_are_refused_and_the_app_still_starts(tmp_path: Path) -> 
     listed = _cli(target, "list")
     assert listed.returncode == 0, listed.stdout + listed.stderr
     assert "app:send-mail" in listed.stdout
+
+
+def _export(text: str, name: str = "Post") -> str | None:
+    return export_class(text, package="app.models", module=f"app.models.{name.lower()}", name=name)
+
+
+def test_models_are_exported_in_the_order_that_ruff_wants() -> None:
+    imports = "from app.models.base import Base\nfrom app.models.user import User\n"
+    text = f'{imports}\n__all__ = ["Base", "User"]\n'
+    updated = _export(text)
+    assert updated == (
+        "from app.models.base import Base\nfrom app.models.post import Post\n"
+        'from app.models.user import User\n\n__all__ = ["Base", "Post", "User"]\n'
+    )
+    assert _export(updated) == updated
+    long = _export(text.replace('"User"', '"User", "' + "A" * 80 + '"'))
+    assert long is not None
+    assert '__all__ = [\n    "AAAA' in long
+    assert long.endswith('    "Post",\n    "User",\n]\n')
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from app.models.base import Base\n",
+        '__all__ = ["Base"] + OTHERS\n',
+        '__all__ = [\n    "Base",  # first\n]\n',
+        "__all__ = [name]\n",
+        'from vendor import Post\n\n__all__ = ["Post"]\n',
+        "__all__ = [\n",
+    ],
+)
+def test_unusual_model_exports_are_left_alone(text: str) -> None:
+    assert _export(text) is None
+
+
+def test_listeners_are_listed_with_their_event() -> None:
+    def add(text: str) -> str | None:
+        return append_listener(
+            text,
+            package="app.listeners",
+            module="app.listeners.greet",
+            name="greet",
+            event_module="app.events.joined",
+            event="Joined",
+        )
+
+    updated = add("from typing import Any\n\nLISTENERS: tuple[Any, ...] = ()\n")
+    assert updated == (
+        "from typing import Any\n\nfrom app.events.joined import Joined\n"
+        "from app.listeners.greet import greet\n\n"
+        "LISTENERS: tuple[Any, ...] = ((Joined, greet),)\n"
+    )
+    assert add(updated) == updated
+    assert add("from vendor import Joined\n\nLISTENERS = ()\n") is None
+    assert add("LISTENERS = build()\n") is None

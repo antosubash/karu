@@ -86,7 +86,7 @@ uv run python main.py serve
 uv run pytest
 ```
 
-Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (see [Async and Operations](async-and-operations.md#generators-make)).
+Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:event`, `make:listener`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (see [Async and Operations](async-and-operations.md#generators-make)).
 
 For quick CLI checks without an app instance:
 

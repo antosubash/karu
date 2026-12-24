@@ -146,6 +146,15 @@ class SimpleMake:
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         raise NotImplementedError
 
+    def full_name(self, name: str) -> str:
+        """The name to generate, e.g. with the suffix that this kind of class always has."""
+        return name
+
+    def refusal(self, c: ConsoleContext, name: str) -> str | None:
+        """Why this can't be generated yet, such as a class it needs that does not exist."""
+        del c, name
+        return None
+
     def runtime_name(self, c: ConsoleContext, snake: str) -> str | None:
         """The unique name the generated object registers under, when it has one."""
         del c, snake
@@ -201,7 +210,12 @@ class SimpleMake:
         name = class_name(c, prefix=self.module_prefix)
         if name is None:
             return 1
+        name = self.full_name(name)
         snake = snake_case(name)
+        refusal = self.refusal(c, name)
+        if refusal is not None:
+            c.error(refusal)
+            return 1
         directory = target_dir(c, self.default_dir(resolve_app_root(c.app)))
         path = directory / self.filename(snake)
         if not self.name_is_free(c, path, snake):

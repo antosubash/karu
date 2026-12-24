@@ -63,6 +63,22 @@ def test_register_migration_appends_import_and_tuple_entry(tmp_path: Path) -> No
     assert "CREATE_POSTS,\n    CREATE_TAGS," in init
 
 
+def _assert_checks_pass(target: Path) -> None:
+    """The app's own tests, lint rules, format and types."""
+    python = [sys.executable, "-m"]
+    commands = [
+        [*python, "pytest", "-q", "-p", "no:randomly"],
+        [*python, "ruff", "check", "--no-cache", "."],
+        [*python, "ruff", "format", "--check", "--no-cache", "."],
+    ]
+    ty = shutil.which("ty", path=str(Path(sys.executable).parent))
+    if ty is not None:
+        commands.append([ty, "check", "--python", sys.executable, "."])
+    for command in commands:
+        done = _run(command, target)
+        assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
+
+
 def test_generators_produce_code_that_tests_lints_and_type_checks(tmp_path: Path) -> None:
     target = scaffold_app("demo", dest_dir=tmp_path, api=True)
     steps = [
@@ -120,16 +136,97 @@ def test_generators_produce_code_that_tests_lints_and_type_checks(tmp_path: Path
     assert migrate.returncode == 0, migrate.stdout + migrate.stderr
     assert migrate.stdout.index("create_blog_posts") < migrate.stdout.index("add_slug")
 
-    tests = _run([sys.executable, "-m", "pytest", "-q", "-p", "no:randomly"], target)
-    assert tests.returncode == 0, tests.stdout[-3000:]
-    lint = _run([sys.executable, "-m", "ruff", "check", "--no-cache", "."], target)
-    assert lint.returncode == 0, lint.stdout[-3000:]
-    fmt = _run([sys.executable, "-m", "ruff", "format", "--check", "--no-cache", "."], target)
-    assert fmt.returncode == 0, fmt.stdout[-3000:]
-    ty = shutil.which("ty", path=str(Path(sys.executable).parent))
-    if ty is not None:
-        checked = _run([ty, "check", "--python", sys.executable, "."], target)
-        assert checked.returncode == 0, checked.stdout[-3000:]
+    _assert_checks_pass(target)
+
+
+@pytest.mark.parametrize("kind", ["inertia", "ssr"])
+def test_a_module_made_by_generators_is_wired_and_passes_the_apps_checks(
+    tmp_path: Path, kind: str
+) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, ssr=kind == "ssr")
+    users = [("make:model", "User", "-f")] if kind == "ssr" else []
+    for step in (
+        *users,
+        ("make:model", "BlogPost", "-m", "-f"),
+        ("make:model", "Zebra10"),
+        ("make:model", "Zebra2"),
+        ("make:policy", "BlogPost"),
+        ("make:policy", "UserPolicy"),
+        ("make:handler", "BlogPosts"),
+        ("make:handler", "ApiBlogPosts"),
+        ("make:event", "BlogPostPublished"),
+        ("make:listener", "TellFollowers", "--event=BlogPostPublished"),
+        ("make:listener", "CountDraft", "--event=BlogPostDrafted"),
+        ("make:notification", "BlogPostIsOnlineForAllOfItsFollowers"),
+        ("make:mail", "Newsletter"),
+        ("make:workflow", "ReviewBlogPost"),
+        ("make:workflow", "ArchiveBlogPost"),
+    ):
+        done = _cli(target, *step)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    app = target / "app"
+    models = (app / "models" / "__init__.py").read_text(encoding="utf-8")
+    assert '__all__ = ["Base", "BlogPost", "User", "Zebra2", "Zebra10"]' in models
+    policy = (app / "models" / "blog_post_policy.py").read_text(encoding="utf-8")
+    assert "class BlogPostPolicy:" in policy
+    listeners = (app / "listeners" / "__init__.py").read_text(encoding="utf-8")
+    assert "(BlogPostPublished, tell_followers)," in listeners
+    assert "(BlogPostDrafted, count_draft)," in listeners
+    assert (app / "events" / "blog_post_drafted.py").is_file()
+    workflows = (app / "workflows" / "__init__.py").read_text(encoding="utf-8")
+    assert "ReviewBlogPost,\n    ArchiveBlogPost," in workflows
+    handler = (app / "handlers" / "blog_posts.py").read_text(encoding="utf-8")
+    page, name = {
+        "inertia": ("resources/js/pages/BlogPosts/Index.tsx", '"BlogPosts/Index"'),
+        "ssr": ("resources/views/pages/blog_posts/index.html", '"pages/blog_posts/index"'),
+    }[kind]
+    assert (target / page).is_file()
+    assert name in handler
+    assert "json_response" in (app / "handlers" / "api_blog_posts.py").read_text(encoding="utf-8")
+
+    web = app / "routes" / "web.py"
+    text = web.read_text(encoding="utf-8")
+    text = text.replace("from app.handlers import ", "from app.handlers import blog_posts, ")
+    text = text.replace(
+        '.name("home")', '.name("home")\n    router.resource("blog-posts", blog_posts)', 1
+    )
+    web.write_text(text, encoding="utf-8")
+    user = {"inertia": 'name="Ada", email="ada@example.com", password=""', "ssr": 'name="Ada"'}[
+        kind
+    ]
+    (target / "tests" / "feature" / "test_blog_posts.py").write_text(
+        f"""from karu.auth import check_ability
+from karu.testing import TestClient
+
+from app.database.factories.blog_post_factory import BlogPostFactory
+from app.models import User
+from app.models.blog_post_policy import BlogPostPolicy
+
+
+async def test_the_page_is_served(client: TestClient) -> None:
+    (await client.get("/blog-posts")).assert_ok()
+
+
+async def test_a_new_policy_allows_nobody(client: TestClient) -> None:
+    post = BlogPostFactory().make()
+    user = User({user})
+    assert not (await check_ability(BlogPostPolicy.update, post, user=user)).allowed
+""",
+        encoding="utf-8",
+    )
+    _assert_checks_pass(target)
+
+
+def test_generators_say_what_is_missing(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path, api=True)
+    policy = _cli(target, "make:policy", "Post")
+    assert policy.returncode == 1
+    assert "make:model Post" in policy.stdout + policy.stderr
+    listener = _cli(target, "make:listener", "Notify", "--event=karu.orm.Created")
+    assert listener.returncode == 1
+    assert "Invalid event" in listener.stdout + listener.stderr
+    assert not (target / "app" / "listeners" / "notify.py").exists()
 
 
 def test_generator_refuses_to_overwrite_without_force(tmp_path: Path) -> None:

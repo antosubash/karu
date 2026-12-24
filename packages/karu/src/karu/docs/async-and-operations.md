@@ -403,15 +403,16 @@ Generators write into the app root (`--dir=<path>` overrides the directory), pri
 
 | Command | Writes |
 | --- | --- |
-| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (a SQLAlchemy model with `id`/`name`/timestamps, and `app/models/base.py` if it is missing); `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
+| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (a SQLAlchemy model with `id`/`name`/timestamps, and `app/models/base.py` if it is missing), exported from `app/models/__init__.py`; `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
 | `make:migration <name>` | `app/database/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/database/migrations/__init__.py` |
-| `make:handler <Name>` | `app/handlers/<snake>.py` with `index`/`show` handlers |
+| `make:handler <Name>` | `app/handlers/<snake>.py` with an `index` handler. With pages in `resources/js/pages/` it renders `<Name>/Index` and writes that page, with templates in `resources/views/` it does the same with `pages/<snake>/index`, and otherwise, or when the name starts with `Api`, it answers in JSON. Prints the route to add |
 | `make:test <Name>` | `tests/feature/test_<snake>.py` using the `client` fixture from `tests/conftest.py`, or `TestClient(create_options())` when there is none |
-| `make:listener <Name> [--event=<Event>]` | `app/listeners/<snake>.py` async listener function (add it to `LISTENERS` in `app/listeners/__init__.py`) |
+| `make:event <Name>` | `app/events/<snake>.py` frozen dataclass |
+| `make:listener <Name> --event=<Event>` | `app/listeners/<snake>.py` async listener function, added with its event to `LISTENERS` in `app/listeners/__init__.py`. Writes `app/events/<event>.py` too if it is missing |
 | `make:command <Name> [--command=<app:name>]` | `app/commands/<snake>.py` console command class, added to `COMMANDS` in `app/commands/__init__.py` |
 | `make:seeder <Name>` | `app/database/seeders/<snake>.py` `seeder(...)`, added to `SEEDERS` in `app/database/seeders/__init__.py` |
 | `make:job <Name>` | `app/jobs/<snake>.py` queue job, added to `JOBS` in `app/jobs/__init__.py` (see Queues above) |
 | `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass |
-| `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass |
-| `make:mail <Name>` | `app/mail/<snake>.py` `Mailable` class |
-| `make:policy <Name>` | `app/policies/<snake>.py` authorization policy class |
+| `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass, added to `WORKFLOWS` in `app/workflows/__init__.py`. The first time, pass that tuple to `Options(workflows=WORKFLOWS)` |
+| `make:mail <Name>` | `app/mails/<snake>.py` `Mailable` class |
+| `make:policy <Model>` | `app/models/<model>_policy.py` with a `<Model>Policy` class whose abilities allow nobody until you write them. Needs that model and `User` |

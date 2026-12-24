@@ -33,6 +33,10 @@ Column & primary-key helpers in `karu.model`:
 - Metadata: `ModelSpec`, `model_spec`
 - Typed keys: `model.key(user) -> int` returns a **saved** model's primary key (raising `ValueError` while it is still `None`), so `id: Annotated[int | None, model.pk()] = None` does not leak `int | None` into call sites (`BookingForm(practitioner_id=model.key(doc))`). Pass the type for string keys: `model.key(doc, str)` (a mismatch raises `TypeError`).
 
+### Hidden columns
+
+`model.hidden()` keeps a column, such as a password hash, out of JSON and Pydantic dumps: responses, broadcasts and `model_dump()`, also when the model is a field of a Pydantic model. A subclass keeps hiding what its parent hides. JSON that Karu stores to read back later, such as cached values and workflow signals, lacks these columns too, and queues refuse such a model. There, pass its id and load it again, because saving a rebuilt copy would erase the column.
+
 ### Encrypted columns
 
 `model.encrypted()` stores a **string** encrypted at rest (AES-256-GCM with the app's `APP_KEY`, `"crypt"` domain). The field annotation decides the type you read back:

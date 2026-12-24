@@ -7,7 +7,7 @@ import dataclasses
 import inspect
 import sys
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 from enum import Enum
 from functools import lru_cache
 from typing import Any, Optional, get_args, get_type_hints, is_typeddict
@@ -29,7 +29,7 @@ from pydantic import (
 from pydantic.errors import PydanticUserError
 from pydantic_core import PydanticSerializationError
 
-from karu._internal.json import decode_json, encode_json
+from karu._internal.json import decode_json, dropped_fields, encode_json
 
 __all__ = ["from_payload", "to_payload"]
 
@@ -45,7 +45,8 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     """
     raw: Any
     if callable(getattr(obj, "to_payload", None)):
-        raw = obj.to_payload()
+        with contextlib.nullcontext() if computed else _refusing_lost_columns():
+            raw = obj.to_payload()
     elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         if not computed:
             _refuse_hidden_columns(obj)
@@ -105,10 +106,28 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
 
 def _refuse_hidden_columns(value: Any) -> None:
     if getattr(value, "_karu_hidden_fields", ()):
-        raise TypeError(
-            f"{type(value).__qualname__} has hidden columns, which a queue doesn't store, and "
-            "saving a copy without them would erase them: pass its id."
-        )
+        raise _hidden_columns_error(type(value))
+
+
+def _hidden_columns_error(model: type[Any]) -> TypeError:
+    return TypeError(
+        f"{model.__qualname__} has hidden columns, which a queue doesn't store, and "
+        "saving a copy without them would erase them: pass its id."
+    )
+
+
+@contextlib.contextmanager
+def _refusing_lost_columns() -> Generator[None]:
+    """Refuse a Pydantic dump of a model with hidden columns, whatever becomes of the dump."""
+    with dropped_fields() as dropped:
+        yield
+    if dropped:
+        raise _hidden_columns_error(dropped[0])
+
+
+def _dump(model: BaseModel, **options: Any) -> dict[str, Any]:
+    with _refusing_lost_columns():
+        return model.model_dump(by_alias=False, round_trip=True, **options)
 
 
 def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
@@ -125,9 +144,8 @@ def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
         if excluded or name not in declared or not declared[name].exclude
     }
     if custom.model_serializers and not excluded:
-        _plain(model.model_dump(round_trip=True), excluded)  # to find secrets
-        dumped: dict[str, Any] = model.model_dump(mode="json", by_alias=False, round_trip=True)
-        return dumped
+        _plain(_dump(model), excluded)  # to find secrets
+        return _dump(model, mode="json")
     decorated = {n for d in custom.field_serializers.values() for n in d.info.fields}
     state: dict[str, Any] = {}
     for name, value in kept.items():
@@ -148,9 +166,7 @@ def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
 def _dump_field(model: BaseModel, name: str, default: Any) -> Any:
     """Return what Pydantic dumps for one field, or ``default`` if it can't or doesn't dump it."""
     try:
-        dumped = model.model_dump(
-            mode="json", by_alias=False, round_trip=True, include={name}, warnings=False
-        )
+        dumped = _dump(model, mode="json", include={name}, warnings=False)
     except PydanticSerializationError:
         return default
     return dumped.get(name, default)

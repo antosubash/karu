@@ -51,8 +51,11 @@ def _current_task() -> asyncio.Task[Any] | None:
         return None
 
 
-#: The transactions of tests that this task, or one that started it, is using now.
-_turns: contextvars.ContextVar[tuple[TransactionScope, ...]] = contextvars.ContextVar(
+#: How long a request in a test waits for the others, which may be waiting for it.
+_TURN_SECONDS = 30.0
+
+#: The turns on transactions of tests that this task, or one that started it, has had.
+_turns: contextvars.ContextVar[tuple[object, ...]] = contextvars.ContextVar(
     "karu_test_tx_turns", default=()
 )
 
@@ -67,6 +70,7 @@ class TransactionScope:
         "_lock",
         "_observers",
         "_owner_task",
+        "_turn",
         "as_committed",
         "conn",
         "db",
@@ -92,6 +96,7 @@ class TransactionScope:
         self._in_use: bool = False
         self._in_use_by: asyncio.Task[Any] | None = None
         self._lock: asyncio.Lock | None = None
+        self._turn: object | None = None
         self._owner_task: asyncio.Task[Any] | None = None
         self._after_commit_stack: list[list[AfterCommitFn]] = [[]]
         self._observers: list[TransactionObserver] = list(observers)
@@ -141,7 +146,7 @@ class TransactionScope:
                 yield
 
     def _has_turn(self) -> bool:
-        return any(tx is self for tx in _turns.get())
+        return self._turn is not None and any(turn is self._turn for turn in _turns.get())
 
     @contextlib.asynccontextmanager
     async def turn(self) -> AsyncGenerator[None]:
@@ -155,12 +160,22 @@ class TransactionScope:
             return
         if self._lock is None:
             self._lock = asyncio.Lock()
-        async with self._lock:
-            token = _turns.set((*_turns.get(), self))
-            try:
-                yield
-            finally:
-                _turns.reset(token)
+        try:
+            async with asyncio.timeout(_TURN_SECONDS):
+                await self._lock.acquire()
+        except TimeoutError:
+            raise TransactionConcurrencyError(
+                "Another request in this test has had a transaction open for too long. "
+                "They share one connection, so the two may be waiting for each other."
+            ) from None
+        self._turn = object()
+        token = _turns.set((*_turns.get(), self._turn))
+        try:
+            yield
+        finally:
+            _turns.reset(token)
+            self._turn = None
+            self._lock.release()
 
     def push_level(self) -> None:
         self.check_owner()

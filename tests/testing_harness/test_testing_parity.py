@@ -168,7 +168,9 @@ def db_url(request: pytest.FixtureRequest) -> str:
     return request.getfixturevalue("pg_schema_url")
 
 
-async def test_requests_take_turns_on_the_tests_transaction(db_url: str) -> None:
+async def test_requests_take_turns_on_the_tests_transaction(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def up(schema: Schema) -> None:
         await schema.create("turns", lambda t: (t.id(), t.string("name")))
 
@@ -210,3 +212,26 @@ async def test_requests_take_turns_on_the_tests_transaction(db_url: str) -> None
         async with client.app.db.transaction():
             with pytest.raises(TransactionConcurrencyError):
                 await asyncio.create_task(client.app.db.table("turns").count())
+
+        # One that outlives the transaction waits like any other.
+        started = asyncio.Event()
+
+        async def late() -> int:
+            await started.wait()
+            return await client.app.db.table("turns").count()
+
+        async with client.app.db.transaction():
+            tasks = [asyncio.create_task(late()) for _ in range(3)]
+        started.set()
+        assert await asyncio.gather(*tasks) == [9, 9, 9]
+
+        # Two that wait for each other fail instead of blocking the test.
+        monkeypatch.setattr("karu.db.tx._TURN_SECONDS", 0.05)
+
+        async def other() -> None:
+            await client.app.db.table("turns").count()
+
+        stuck = asyncio.create_task(other())
+        async with client.app.db.transaction():
+            with pytest.raises(TransactionConcurrencyError, match="waiting for each other"):
+                await stuck

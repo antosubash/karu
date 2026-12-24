@@ -51,12 +51,12 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `py
 import karu
 from karu import App, Options, Routes
 from karu.routing import Router
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 
 def api_routes(r: Router) -> None:
     async def hello(req: Request) -> Response:
-        return json({"message": "hello", "path": req.path})
+        return json_response({"message": "hello", "path": req.path})
 
     r.get("/hello", hello).name("hello")
 

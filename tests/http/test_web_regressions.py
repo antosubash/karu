@@ -20,7 +20,7 @@ from karu.schema import Schema
 from karu.session import EncryptCookies, StartSession
 from karu.testing import TestClient
 from karu.testing.mail import MailFake
-from karu.web import Request, abort, json
+from karu.web import Request, abort, json_response
 
 JSON = {"Accept": "application/json"}
 
@@ -38,11 +38,11 @@ def _items_migration() -> Migration:
 async def test_concurrent_requests_under_refresh_database_serialize() -> None:
     def routes(r: Any) -> None:
         async def read(req: Request) -> Any:
-            return json({"n": await req.app.db.table("items").count()})
+            return json_response({"n": await req.app.db.table("items").count()})
 
         async def write(req: Request) -> Any:
             await req.app.db.table("items").insert({"label": "x"})
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.get("/read", read)
         r.post("/write", write)
@@ -123,7 +123,7 @@ def test_testing_env_provides_deterministic_app_key() -> None:
 async def test_encrypt_cookies_works_with_default_testing_env() -> None:
     def routes(r: Any) -> None:
         async def ping(req: Request) -> Any:
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.get("/ping", ping)
 
@@ -168,8 +168,8 @@ async def test_mailfake_predicates_see_built_message_and_queued_not_sent(tmp_pat
 
 
 def test_sync_route_handler_rejected_at_registration() -> None:
-    def sync_handler(r: Request) -> Any:
-        return json({})
+    def sync_handler(request: Request) -> Any:
+        return json_response({})
 
     def routes(r: Any) -> None:
         r.get("/x", sync_handler)
@@ -190,12 +190,12 @@ def test_sync_websocket_handler_rejected() -> None:
 
 async def test_sync_middleware_rejected() -> None:
     class SyncMw:
-        def handle(self, r: Any, next: Any) -> Any:
-            return next(r)
+        def handle(self, request: Any, next: Any) -> Any:
+            return next(request)
 
     def routes(r: Any) -> None:
         async def ok(req: Request) -> Any:
-            return json({})
+            return json_response({})
 
         r.middleware(SyncMw()).group(lambda g: g.get("/y", ok))
 
@@ -207,7 +207,7 @@ async def test_sync_middleware_rejected() -> None:
 
 async def test_sync_lambda_handler_gets_actionable_error() -> None:
     def routes(r: Any) -> None:
-        r.get("/lam", lambda req: json({"ok": 1}))
+        r.get("/lam", lambda req: json_response({"ok": 1}))
 
     async with TestClient(Options(env=read_testing_env(), routes=Routes(web=routes))) as client:
         resp = await client.get("/lam", headers=JSON)
@@ -255,7 +255,7 @@ class _Users:
 async def test_authenticate_without_guard_uses_options_users() -> None:
     def routes(r: Any) -> None:
         async def me(req: Request) -> Any:
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.middleware(Authenticate()).group(lambda g: g.get("/me", me))
 

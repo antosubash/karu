@@ -51,7 +51,7 @@ Requires `karu[schedule]` (`croniter`) for cron expressions. Register via `Optio
 
 - `s.command(...)`, `s.job(...)`, `s.call(...)` with `timezone("Europe/London")` (default `APP_TIMEZONE`), `cron`, `every_minute`, `every_five_minutes`, `hourly`, `daily`, `daily_at`, `weekly`, `monthly`, `weekdays`, `weekends`, `between`, `when`, `skip`, `without_overlapping`, `on_one_server`.
 - Commands: `schedule:list`, `schedule:run` (prints DONE/FAIL/skip reason per task; exits 1 if a task failed), `schedule:work [--interval=<sec>] [--quiet]`.
-- Dates: `karu.date.now()` is UTC; `today()`, `local()`, `is_today()`, `start_of_day()`/`end_of_day()` use `APP_TIMEZONE` (pass `tz=` to override).
+- Dates: `karu.dates.now()` is UTC; `today()`, `local()`, `is_today()`, `start_of_day()`/`end_of_day()` use `APP_TIMEZONE` (pass `tz=` to override).
 
 ## Storage (`karu.storage`)
 

@@ -47,9 +47,9 @@ async def test_public_asset_handler_mounted_at_prefix_dir(tmp_path: Path) -> Non
     (tmp_path / "secret.txt").write_text("nope")
 
     def routes(r: Any) -> None:
-        r.get("/js/{path...}", public_asset_handler(tmp_path))
-        r.get("/static/{path...}", public_asset_handler(tmp_path))
-        r.get("/files/{path...}", public_asset_handler(tmp_path))
+        r.get("/js/{path:path}", public_asset_handler(tmp_path))
+        r.get("/static/{path:path}", public_asset_handler(tmp_path))
+        r.get("/files/{path:path}", public_asset_handler(tmp_path))
 
     async with TestClient(Options(env=read_testing_env(), routes=Routes(web=routes))) as client:
         assert (await client.get("/js/room.js")).text == "console.log(1)"

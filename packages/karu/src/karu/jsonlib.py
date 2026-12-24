@@ -1,11 +1,11 @@
 """Public JSON helpers using Karu's framework encoder.
 
-The same encoder renders ``karu.web.json(...)`` responses: it understands models,
+The same encoder renders ``karu.web.json_response(...)`` responses: it understands models,
 dataclasses, ``Decimal`` (as strings), ``datetime``/``date``/``UUID``, ``Sometimes[T]``
 (omitted when unset) and refuses ``SecretStr`` / ``Hidden`` values.
 
->>> import karu.json
->>> karu.json.dumps({"n": 1})
+>>> import karu.jsonlib
+>>> karu.jsonlib.dumps({"n": 1})
 '{"n":1}'
 """
 

@@ -17,8 +17,8 @@ from karu.model._encrypted import decrypt_column_value, encrypt_column_value
 from karu.model._helpers import strip_optional
 from karu.model.meta import ModelSpec, _supports_internal_slot, model_spec
 from karu.numeric.decimal import from_db as decimal_from_db
-from karu.str.ids import ulid as generate_ulid
-from karu.str.ids import uuid7 as generate_uuid7
+from karu.strings.ids import ulid as generate_ulid
+from karu.strings.ids import uuid7 as generate_uuid7
 
 __all__ = [
     "dehydrate_insert",

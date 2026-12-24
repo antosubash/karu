@@ -21,6 +21,7 @@ from karu.config.models import Config, from_env
 from karu.crypt.encrypter import Encrypter
 from karu.event.dispatcher import Dispatcher
 from karu.feature.manager import FeatureManager
+from karu.log.stdlib import forward_stdlib_logs
 from karu.middleware.base import MiddlewareStacks
 from karu.options import Options
 from karu.package import Registrar
@@ -182,6 +183,7 @@ class App(
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
         _boot_broadcast.init_broadcast_state(self, registrar)
+        self._hooks_to_stop = self._shutdown_hooks
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks
@@ -197,6 +199,7 @@ class App(
         self._errors: Errors | None = _boot.merge_errors(registrar.error_configs, opts.errors)
         self._exit_stack: AsyncExitStack | None = None
         self._started = False
+        self._undo_log_forwarding: Callable[[], None] | None = None
         self._kernel = Kernel(
             self,
             compiled_router,
@@ -283,9 +286,20 @@ class App(
 
     async def _serve_startup(self) -> None:
         """ASGI lifespan startup: `_startup` plus in-process ticks (HTTP server processes)."""
-        await self._startup()
-        _boot_lifecycle.warn_wildcard_proxies(self)
-        self.start_ticks("serve")
+        if self._undo_log_forwarding is None:
+            self._undo_log_forwarding = forward_stdlib_logs(self)
+        try:
+            await self._startup()
+            _boot_lifecycle.warn_wildcard_proxies(self)
+            self.start_ticks("serve")
+        except BaseException:  # also a cancelled startup, which never reaches _shutdown
+            self._stop_log_forwarding()
+            raise
+
+    def _stop_log_forwarding(self) -> None:
+        undo, self._undo_log_forwarding = self._undo_log_forwarding, None
+        if undo is not None:
+            undo()
 
     async def _shutdown(self) -> None:
         self.stop_event.set()
@@ -300,6 +314,7 @@ class App(
             await _boot_runtime.shutdown_runtime(self)
             self._shutdown_tracer()
             self._started = False
+            self._stop_log_forwarding()
             self._close_logger_sink()
 
     def _shutdown_tracer(self) -> None:

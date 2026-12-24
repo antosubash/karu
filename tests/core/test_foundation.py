@@ -16,8 +16,8 @@ from uuid import UUID
 
 import pytest
 
-from karu import config, cookie, crypt, date, log, urls
-from karu import str as kstr
+from karu import config, cookie, crypt, dates, log, urls
+from karu import strings as kstr
 from karu._internal.errors import ExpiredSignatureError, InvalidSignatureError, ScopeError
 from karu._internal.json import SecretStr, encode_json
 from karu._internal.protocols import EncrypterProtocol, JsonSecretRefusal
@@ -67,38 +67,38 @@ class _FakeRequest:
 
 
 async def test_date_clock_travel_and_calendar_helpers() -> None:
-    outside = date.now()
+    outside = dates.now()
     assert outside.tzinfo == UTC
 
     clock = FrozenClock(datetime(2026, 1, 31, 12, 30, 0, tzinfo=UTC))
     app = _FakeApp(clock=clock)
 
     async with enter_unit(app):
-        assert date.now() == datetime(2026, 1, 31, 12, 30, 0, tzinfo=UTC)
-        assert date.today() == datetime(2026, 1, 31, tzinfo=UTC).date()
-        assert date.is_past(datetime(2026, 1, 31, 12, 0, tzinfo=UTC))
-        assert date.is_future(datetime(2026, 1, 31, 13, 0, tzinfo=UTC))
-        assert date.is_today("2026-01-31T23:59:00Z")
-        assert not date.is_today("2026-02-01T00:00:00Z")
-        assert date.start_of_day() == datetime(2026, 1, 31, 0, 0, 0, tzinfo=UTC)
-        assert date.end_of_day() == datetime(2026, 1, 31, 23, 59, 59, 999999, tzinfo=UTC)
-        assert date.add_days(date.now(), 2) == datetime(2026, 2, 2, 12, 30, tzinfo=UTC)
-        assert date.add_hours(date.now(), 3) == datetime(2026, 1, 31, 15, 30, tzinfo=UTC)
-        assert date.add_minutes(date.now(), 45) == datetime(2026, 1, 31, 13, 15, tzinfo=UTC)
-        assert date.add_months("2026-01-31T10:00:00Z", 1) == datetime(
+        assert dates.now() == datetime(2026, 1, 31, 12, 30, 0, tzinfo=UTC)
+        assert dates.today() == datetime(2026, 1, 31, tzinfo=UTC).date()
+        assert dates.is_past(datetime(2026, 1, 31, 12, 0, tzinfo=UTC))
+        assert dates.is_future(datetime(2026, 1, 31, 13, 0, tzinfo=UTC))
+        assert dates.is_today("2026-01-31T23:59:00Z")
+        assert not dates.is_today("2026-02-01T00:00:00Z")
+        assert dates.start_of_day() == datetime(2026, 1, 31, 0, 0, 0, tzinfo=UTC)
+        assert dates.end_of_day() == datetime(2026, 1, 31, 23, 59, 59, 999999, tzinfo=UTC)
+        assert dates.add_days(dates.now(), 2) == datetime(2026, 2, 2, 12, 30, tzinfo=UTC)
+        assert dates.add_hours(dates.now(), 3) == datetime(2026, 1, 31, 15, 30, tzinfo=UTC)
+        assert dates.add_minutes(dates.now(), 45) == datetime(2026, 1, 31, 13, 15, tzinfo=UTC)
+        assert dates.add_months("2026-01-31T10:00:00Z", 1) == datetime(
             2026, 2, 28, 10, 0, tzinfo=UTC
         )
-        assert date.add_months("2024-01-31T10:00:00Z", 1) == datetime(
+        assert dates.add_months("2024-01-31T10:00:00Z", 1) == datetime(
             2024, 2, 29, 10, 0, tzinfo=UTC
         )
-        assert date.add_months("2026-01-15T10:00:00Z", -2) == datetime(
+        assert dates.add_months("2026-01-15T10:00:00Z", -2) == datetime(
             2025, 11, 15, 10, 0, tzinfo=UTC
         )
-        assert date.diff_in_days("2026-02-03T12:00:00Z", "2026-01-31T12:00:00Z") == 3
-        assert date.diff_in_seconds("2026-01-31T12:31:00Z", date.now()) == 60.0
+        assert dates.diff_in_days("2026-02-03T12:00:00Z", "2026-01-31T12:00:00Z") == 3
+        assert dates.diff_in_seconds("2026-01-31T12:31:00Z", dates.now()) == 60.0
 
         clock.travel(timedelta(hours=5))
-        assert date.now() == datetime(2026, 1, 31, 17, 30, 0, tzinfo=UTC)
+        assert dates.now() == datetime(2026, 1, 31, 17, 30, 0, tzinfo=UTC)
 
 
 async def test_str_case_and_clock_aware_ids() -> None:

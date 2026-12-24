@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from karu.str.inflect import singular
+from karu.strings.inflect import singular
 
 __all__ = [
     "decode_redis_text",

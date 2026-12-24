@@ -33,7 +33,7 @@ async def index(request: Request) -> Response:
             "configured": request.app.ai.configured,
             "csrf_token": request.session.token(),
         },
-        r=request,
+        request=request,
     )
 
 

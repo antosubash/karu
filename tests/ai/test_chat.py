@@ -32,15 +32,15 @@ class _User:
         self.id = user_id
 
 
-async def _chat(r: web.Request) -> web.Response:
-    if user_id := r.headers.get("x-user"):
+async def _chat(request: web.Request) -> web.Response:
+    if user_id := request.headers.get("x-user"):
         set_current_user(_User(user_id))
-    return await ai.chat(r, agent)
+    return await ai.chat(request, agent)
 
 
-async def _history(r: web.Request) -> web.Response:
-    set_current_user(_User(r.headers["x-user"]))
-    return web.json(await ai.messages(r.path_value("id")))
+async def _history(request: web.Request) -> web.Response:
+    set_current_user(_User(request.headers["x-user"]))
+    return web.json_response(await ai.messages(request.path_value("id")))
 
 
 def _app(path: Path, env: dict[str, str] | None = None, *, handler: Any = _chat) -> App:
@@ -290,8 +290,8 @@ async def test_a_refused_answer_is_an_error_but_not_reported(
 async def test_a_timed_out_answer_that_is_not_saved_is_an_error(
     start: ClientFactory, monkeypatch: pytest.MonkeyPatch, conflict: bool
 ) -> None:
-    async def handler(r: web.Request) -> web.Response:
-        return await ai.chat(r, agent, scope="ada", timeout=0.1)
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, agent, scope="ada", timeout=0.1)
 
     async def refuse(*args: Any, **kwargs: Any) -> None:
         raise ConversationConflict("c1") if conflict else OSError("disk full")
@@ -315,8 +315,8 @@ async def test_messages_leave_out_validation_feedback(start: ClientFactory) -> N
             raise ModelRetry("INTERNAL: mention the ticket")
         return text
 
-    async def handler(r: web.Request) -> web.Response:
-        return await ai.chat(r, checked, scope="ada")
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, checked, scope="ada")
 
     client = await start(handler=handler)
     with client.fake_ai(["no", "ticket 7"]):
@@ -408,9 +408,9 @@ async def test_request_limit_counts_one_message_not_the_conversation(client: Tes
 
 
 async def test_usage_limits_apply_to_each_message(start: ClientFactory) -> None:
-    async def handler(r: web.Request) -> web.Response:
+    async def handler(request: web.Request) -> web.Response:
         limits = UsageLimits(request_limit=1, output_tokens_limit=3)
-        return await ai.chat(r, agent, scope="ada", usage_limits=limits)
+        return await ai.chat(request, agent, scope="ada", usage_limits=limits)
 
     client = await start(handler=handler)
     with client.fake_ai("two words"):
@@ -434,8 +434,8 @@ async def test_leaving_keeps_answers_that_follow_an_interrupted_tool_call(
         await asyncio.sleep(30)
         return "never"
 
-    async def handler(r: web.Request) -> web.Response:
-        return await ai.chat(r, tool_agent, scope="ada")
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, tool_agent, scope="ada")
 
     client = await start(handler=handler)
     with client.fake_ai(TestModel()):
@@ -476,8 +476,8 @@ async def test_failing_to_save_an_interrupted_edit_keeps_the_old_turn(
 async def test_messages_leave_out_the_system_prompt(start: ClientFactory) -> None:
     prompted = Agent(system_prompt="SECRET", capabilities=[ai.Karu()])
 
-    async def handler(r: web.Request) -> web.Response:
-        return await ai.chat(r, prompted, scope="ada")
+    async def handler(request: web.Request) -> web.Response:
+        return await ai.chat(request, prompted, scope="ada")
 
     client = await start(handler=handler)
     with client.fake_ai("hello"):

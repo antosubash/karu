@@ -13,7 +13,7 @@ import httpx
 import pytest
 import uvicorn
 
-from karu import App, Options, Routes, background, config, crypt, date, log, on_finish, services_of
+from karu import App, Options, Routes, background, config, crypt, dates, log, on_finish, services_of
 from karu._internal.clock import FrozenClock
 from karu.config import read_testing_env
 from karu.config.models import LogConfig
@@ -21,7 +21,7 @@ from karu.crypt import generate_key
 from karu.log import create_logger
 from karu.routing import Router
 from karu.testing import call_asgi, run_lifespan
-from karu.web import Request, Response, SSEEvent, event_stream, json
+from karu.web import Request, Response, SSEEvent, event_stream, json_response
 
 
 class _TenantTag:
@@ -35,17 +35,17 @@ async def test_concurrent_multi_app_isolation() -> None:
 
     def build_app(name: str, key: str, moment: datetime, stream: StringIO) -> App:
         def web(router: Router) -> None:
-            async def probe(r: Request) -> Response:
-                del r
+            async def probe(request: Request) -> Response:
+                del request
                 await asyncio.sleep(0.01)
                 sealed = crypt.encrypt_string(name)
                 decrypted = crypt.decrypt_string(sealed)
                 log.info("probe.hit", tenant=name)
-                return json(
+                return json_response(
                     {
                         "name": config.current().app.name,
                         "service": services_of(_TenantTag).label,
-                        "date": date.now().isoformat(),
+                        "date": dates.now().isoformat(),
                         "decrypted": decrypted,
                     }
                 )
@@ -91,9 +91,9 @@ async def test_concurrent_multi_app_isolation() -> None:
 
 async def test_streaming_body_overflow_returns_413() -> None:
     def api(router: Router) -> None:
-        async def upload(r: Request) -> Response:
-            data = await r.body()
-            return json({"size": len(data)})
+        async def upload(request: Request) -> Response:
+            data = await request.body()
+            return json_response({"size": len(data)})
 
         router.post("/upload", upload)
 
@@ -115,9 +115,9 @@ async def test_streaming_body_overflow_returns_413() -> None:
 
 async def test_slowloris_per_chunk_timeout_returns_408() -> None:
     def api(router: Router) -> None:
-        async def upload(r: Request) -> Response:
-            data = await r.body()
-            return json({"size": len(data)})
+        async def upload(request: Request) -> Response:
+            data = await request.body()
+            return json_response({"size": len(data)})
 
         router.post("/slow", upload)
 
@@ -142,8 +142,8 @@ async def test_sse_disconnect_closes_generator_before_on_finish() -> None:
     timeline: list[str] = []
 
     def web(router: Router) -> None:
-        async def events(r: Request) -> Response:
-            del r
+        async def events(request: Request) -> Response:
+            del request
             on_finish(lambda: timeline.append("on_finish"))
 
             async def gen() -> AsyncGenerator[SSEEvent]:
@@ -173,15 +173,15 @@ async def test_lifespan_drains_background_tasks() -> None:
     completed: list[str] = []
 
     def api(router: Router) -> None:
-        async def trigger(r: Request) -> Response:
-            del r
+        async def trigger(request: Request) -> Response:
+            del request
 
             async def work() -> None:
                 await asyncio.sleep(0.03)
                 completed.append("drained")
 
             background(work)
-            return json({"queued": True})
+            return json_response({"queued": True})
 
         router.post("/trigger", trigger)
 
@@ -198,16 +198,16 @@ async def test_lifespan_drains_background_tasks() -> None:
 @pytest.mark.integration
 async def test_uvicorn_real_socket_proxy_headers_false() -> None:
     def web(router: Router) -> None:
-        async def inspect_req(r: Request) -> Response:
-            return json(
+        async def inspect_req(request: Request) -> Response:
+            return json_response(
                 {
-                    "ip": r.ip,
-                    "xff": r.headers.get("x-forwarded-for"),
+                    "ip": request.ip,
+                    "xff": request.headers.get("x-forwarded-for"),
                 }
             )
 
-        async def sse(r: Request) -> Response:
-            del r
+        async def sse(request: Request) -> Response:
+            del request
 
             async def gen() -> AsyncGenerator[SSEEvent]:
                 yield SSEEvent(data={"ok": True}, event="ping")

@@ -66,34 +66,34 @@ def _peek_multipart_method(body: bytes, boundary: bytes) -> str:
     return ""
 
 
-async def _extract_method_override(r: Request) -> str:
-    header_val = r.headers.get("x-http-method-override", "").strip()
+async def _extract_method_override(request: Request) -> str:
+    header_val = request.headers.get("x-http-method-override", "").strip()
     if header_val:
         return header_val
 
-    content_type = r.headers.get("content-type", "")
-    if r.content_type == "application/x-www-form-urlencoded":
-        peeked = await r.peek_body(PEEK_LIMIT)
+    content_type = request.headers.get("content-type", "")
+    if request.content_type == "application/x-www-form-urlencoded":
+        peeked = await request.peek_body(PEEK_LIMIT)
         found = _peek_urlencoded_method(peeked)
         if found:
             return found
-    elif r.content_type == "multipart/form-data":
+    elif request.content_type == "multipart/form-data":
         boundary = _extract_boundary(content_type)
         if boundary is not None:
-            peeked = await r.peek_body(PEEK_LIMIT)
+            peeked = await request.peek_body(PEEK_LIMIT)
             found = _peek_multipart_method(peeked, boundary)
             if found:
                 return found
 
-    return r.query_params.get("_method", "").strip()
+    return request.query_params.get("_method", "").strip()
 
 
 class SpoofMethods:
     """Allow HTML forms and legacy clients to tunnel PUT/PATCH/DELETE over POST."""
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        if r.method == "POST":
-            candidate = (await _extract_method_override(r)).upper()
+    async def handle(self, request: Request, next: Next) -> Response:
+        if request.method == "POST":
+            candidate = (await _extract_method_override(request)).upper()
             if candidate in ALLOWED_SPOOF_METHODS:
-                r.set_method(candidate)
-        return await next(r)
+                request.set_method(candidate)
+        return await next(request)

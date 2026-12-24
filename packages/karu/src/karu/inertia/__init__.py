@@ -90,13 +90,13 @@ def _require_manager(caller: str) -> InertiaManager:
     return mgr
 
 
-def _resolve_request(caller: str, r: Request | None) -> Request:
-    if r is not None:
-        return r
+def _resolve_request(caller: str, request: Request | None) -> Request:
+    if request is not None:
+        return request
     unit = current_unit()
     if unit is None or unit.request is None:
         raise KaruError(
-            f"{caller}() requires an active Request: pass `r=request` explicitly, or call it "
+            f"{caller}() requires an active Request: pass `request=request` explicitly, or call it "
             "from a request handler (it cannot work in scripts, ticks or `app.scope()` "
             "blocks that have no request)."
         )
@@ -107,22 +107,22 @@ async def render(
     component: str,
     props: Mapping[str, Any] | None = None,
     *,
-    r: Request | None = None,
+    request: Request | None = None,
     status: int = 200,
     head: Head | None = None,
     view_data: Mapping[str, Any] | None = None,
 ) -> Response:
     """Render an Inertia component using the active App's InertiaManager."""
-    req = _resolve_request("inertia.render", r)
+    req = _resolve_request("inertia.render", request)
     mgr = get_attr_without_masking(req.app, "inertia") if req.app is not None else None
     if not isinstance(mgr, InertiaManager):
         mgr = _require_manager("inertia.render")
     return await mgr.render(req, component, props, status=status, head=head, view_data=view_data)
 
 
-async def render_page(page: Page, *, r: Request | None = None) -> Response:
+async def render_page(page: Page, *, request: Request | None = None) -> Response:
     """Render an Inertia Page descriptor using the active App's InertiaManager."""
-    req = _resolve_request("inertia.render_page", r)
+    req = _resolve_request("inertia.render_page", request)
     mgr = get_attr_without_masking(req.app, "inertia") if req.app is not None else None
     if not isinstance(mgr, InertiaManager):
         mgr = _require_manager("inertia.render_page")
@@ -139,26 +139,26 @@ def share_request(key: str, value: Any) -> None:
     _require_manager("inertia.share_request").share_request(key, value)
 
 
-def flash(key: str, value: Any, *, r: Request | None = None) -> None:
+def flash(key: str, value: Any, *, request: Request | None = None) -> None:
     """Flash an Inertia flash prop onto the active request's session."""
-    req = _resolve_request("inertia.flash", r)
+    req = _resolve_request("inertia.flash", request)
     mgr = get_attr_without_masking(req.app, "inertia") if req.app is not None else None
     if not isinstance(mgr, InertiaManager):
         mgr = _require_manager("inertia.flash")
-    mgr.flash(key, value, r=req)
+    mgr.flash(key, value, request=req)
 
 
-def location(url: str, *, r: Request | None = None) -> Response:
+def location(url: str, *, request: Request | None = None) -> Response:
     """Return a 409 X-Inertia-Location response (XHR) or 303 redirect (full visit)."""
     unit = current_unit()
-    req = r if r is not None else (unit.request if unit is not None else None)
+    req = request if request is not None else (unit.request if unit is not None else None)
     mgr = (
         get_attr_without_masking(req.app, "inertia")
         if req is not None and req.app is not None
         else None
     )
     if isinstance(mgr, InertiaManager):
-        return mgr.location(url, r=req)
+        return mgr.location(url, request=req)
     safe_url = validate_inertia_location(url)
     if req is not None and req.headers.get("x-inertia", "").lower() == "true":
         return (

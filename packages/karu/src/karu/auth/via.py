@@ -170,13 +170,13 @@ class ViaGuard:
     def or_session(self, guard: Any) -> ViaGuard:
         """Return a new ViaGuard that falls back to a SessionGuard's authenticate_request."""
 
-        async def _session_fallback(r: Request) -> Any:
-            if r.session is None:
+        async def _session_fallback(request: Request) -> Any:
+            if request.session is None:
                 _logger.warning(
-                    "ViaGuard.or_session() fell back to session auth, but r.session is None; "
+                    "ViaGuard.or_session() fell back to session auth, but request.session is None; "
                     "add EncryptCookies() and StartSession() to this route or stack."
                 )
-            result = guard.authenticate_request(r)
+            result = guard.authenticate_request(request)
             return await result if inspect.isawaitable(result) else result
 
         return self.or_(_session_fallback)
@@ -185,10 +185,10 @@ class ViaGuard:
         """Return a new ViaGuard that allows unauthenticated requests to proceed."""
         return ViaGuard(self._resolvers, is_optional=True)
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    async def handle(self, request: Request, next: Next) -> Response:
         resolved = None
         for resolver in self._resolvers:
-            candidate = resolver(r)
+            candidate = resolver(request)
             if inspect.isawaitable(candidate):
                 candidate = await candidate
             if candidate is not None:
@@ -198,7 +198,7 @@ class ViaGuard:
             set_current_user(resolved)
         elif not self._optional:
             raise UnauthorizedError()
-        resp = await next(r)
+        resp = await next(request)
         return apply_pending_auth_cookies(resp)
 
 

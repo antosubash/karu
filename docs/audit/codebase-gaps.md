@@ -21,7 +21,7 @@ Baseline audit of the Karu repository updated for `v0.2.0`.
 | Security & State | `validation` (Pydantic v2, Precognition), `session` (5 stores, CSRF), `cache` (6 stores, `flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, `auth.social`) | Shipped |
 | Frontend & CLI | `view`, `vite`, `head`, `inertia` v3 (+ SSR + `live()`), `scaffold` (`karu new`, `make:*` including `notification`/`workflow`/`mail`/`policy`), `console` (`docs:search`), `cli` | Shipped |
 | Async & I/O | `event`, `task`/`Tick`, `queue` (`sync`/`memory`/`database`/`redis`/`discard` drivers, unique jobs, chains/batches, `Worker`), `workflow` (durable replayable workflows with v2 primitives: `tries`/`backoff`/`timeout`/`fatal`, `parallel`, typed `Inbox`, HMAC `claim_token`, `runs()`, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, resume links, `RunCompleted`/`RunFailed`/`RunCancelled` events, `workflow:*` CLI including `workflow:recover` and `workflow:prune`), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail`, `feature` (scoped feature flags), `notification` (`mail`/`database`/`broadcast`, `ShouldQueue`), `search` (`Null`/`Memory`/`Database`/`PgVector`, `search:*` CLI) | Shipped |
-| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 13 fakes, full driver contract suites), Playwright browser E2E (`tests/e2e/`), `docs` (10 guides + `search_docs()`) | Shipped |
+| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 11 fakes, full driver contract suites), Playwright browser E2E (`tests/e2e/`), `docs` (10 guides + `search_docs()`) | Shipped |
 
 ---
 

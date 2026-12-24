@@ -24,14 +24,14 @@ class CacheHeaders:
         self._cache_control = cache_control
         self._etag = etag
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        resp = await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        resp = await next(request)
         if self._cache_control and "cache-control" not in resp.headers:
             resp = resp.with_header("Cache-Control", self._cache_control)
 
         if (
             self._etag
-            and r.method in ("GET", "HEAD")
+            and request.method in ("GET", "HEAD")
             and resp.status == 200
             and resp.stream_factory is None
             and resp.file_path is None
@@ -41,6 +41,6 @@ class CacheHeaders:
                 digest = hashlib.sha256(resp.body).hexdigest()[:32]
                 etag_val = f'"{digest}"'
                 resp = resp.with_header("ETag", etag_val)
-            if if_none_match_hits(r.headers.getlist("if-none-match"), etag_val):
+            if if_none_match_hits(request.headers.getlist("if-none-match"), etag_val):
                 return build_not_modified_response(resp.headers, resp.cookies)
         return resp

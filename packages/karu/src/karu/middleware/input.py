@@ -49,9 +49,9 @@ class TrimStrings:
             return value
         return value.strip()
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        r.transform(self._transform)
-        return await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        request.transform(self._transform)
+        return await next(request)
 
 
 class ConvertEmptyStrings:
@@ -67,6 +67,6 @@ class ConvertEmptyStrings:
             return value
         return None if value == "" else value
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        r.transform(self._transform)
-        return await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        request.transform(self._transform)
+        return await next(request)

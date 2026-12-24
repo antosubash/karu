@@ -61,15 +61,15 @@ def _handshake_request(ws: Any) -> Any:
     )
 
 
-async def resolve_session_user(r: Any) -> Any | None:
+async def resolve_session_user(request: Any) -> Any | None:
     """Return ``auth.user()``, else bind the session's user via the App ``users`` provider."""
     from karu.auth.guard import SessionGuard
     from karu.auth.via import user
 
     found = user()
-    users = getattr(getattr(r, "app", None), "users", None)
+    users = getattr(getattr(request, "app", None), "users", None)
     if found is None and users is not None and current_unit() is not None:
-        found = await SessionGuard(users).authenticate_request(r)
+        found = await SessionGuard(users).authenticate_request(request)
     return found
 
 
@@ -84,10 +84,10 @@ async def run_websocket_handshake(ws: Any) -> HandshakeResult:
     resolved: dict[str, Any] = {}
     terminal_ran = False
 
-    async def _terminal(r: Any) -> Any:
+    async def _terminal(request: Any) -> Any:
         nonlocal terminal_ran
         terminal_ran = True
-        resolved["user"] = await resolve_session_user(r)
+        resolved["user"] = await resolve_session_user(request)
         return no_content()
 
     unit = current_unit()

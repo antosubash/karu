@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from karu import cookie, date
+from karu import cookie, dates
 from karu._internal.scope import DB_STICKY_ALL_KEY, DB_STICKY_PREFIX, UnitScope, current_unit
 from karu.cookie import SameSite
 from karu.middleware.base import Next
@@ -42,7 +42,7 @@ class PreventStaleDatabaseReads:
     """Pin subsequent client reads to the primary DB for a short window after a write.
 
     After any mutating request (or any request that executes a sticky DB write), sets a
-    short-lived timestamp cookie using ``karu.date.now()``. Follow-up requests arriving
+    short-lived timestamp cookie using ``karu.dates.now()``. Follow-up requests arriving
     within ``window`` seconds mark the active ``UnitScope`` so all DB reads route to the
     primary (writer) connection instead of a lagging read replica.
     """
@@ -68,10 +68,10 @@ class PreventStaleDatabaseReads:
         self._path = path
         self._domain = domain
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    async def handle(self, request: Request, next: Next) -> Response:
         unit = current_unit()
-        now_ts = date.now().timestamp()
-        recorded_ts = _parse_timestamp(r.cookies.get(self._cookie_name))
+        now_ts = dates.now().timestamp()
+        recorded_ts = _parse_timestamp(request.cookies.get(self._cookie_name))
         if (
             unit is not None
             and recorded_ts is not None
@@ -79,14 +79,14 @@ class PreventStaleDatabaseReads:
         ):
             unit.set_extra(_STICKY_ALL_EXTRA_KEY, True)
 
-        resp = await next(r)
+        resp = await next(request)
 
         did_write = _unit_recorded_db_write(unit) or (
-            r.method.upper() in self._write_methods and resp.status < 500
+            request.method.upper() in self._write_methods and resp.status < 500
         )
         if did_write:
-            write_ts = math.floor(date.now().timestamp() * 1000) / 1000
-            secure = r.is_secure if self._secure is None else self._secure
+            write_ts = math.floor(dates.now().timestamp() * 1000) / 1000
+            secure = request.is_secure if self._secure is None else self._secure
             resp = resp.with_cookie(
                 cookie.new(
                     self._cookie_name,

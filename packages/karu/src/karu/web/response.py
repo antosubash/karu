@@ -23,7 +23,6 @@ __all__ = [
     "SSEEvent",
     "StreamFactory",
     "abort",
-    "abortf",
     "back",
     "created",
     "download",
@@ -32,7 +31,7 @@ __all__ = [
     "file",
     "html",
     "is_safe_redirect",
-    "json",
+    "json_response",
     "json_stream",
     "no_content",
     "redirect",
@@ -157,7 +156,9 @@ def html(content: str, *, status: int = 200, headers: Mapping[str, str] | None =
     )
 
 
-def json(data: Any, *, status: int = 200, headers: Mapping[str, str] | None = None) -> Response:
+def json_response(
+    data: Any, *, status: int = 200, headers: Mapping[str, str] | None = None
+) -> Response:
     return Response(
         status=status,
         headers=_make_headers(headers),
@@ -250,11 +251,6 @@ def abort(status: int, detail: str | None = None, *, reason: str | None = None) 
     message = status_phrase(status) if detail is None else detail
     code = reason if reason is not None else _ABORT_REASONS.get(status)
     raise HttpError(message, status_code=status, reason=code)
-
-
-def abortf(status: int, fmt: str, *args: Any, reason: str | None = None) -> NoReturn:
-    """``abort(status, fmt % args)``."""
-    abort(status, fmt % args if args else fmt, reason=reason)
 
 
 def ensure_response_cookies(resp: Response, cookies: Sequence[Cookie]) -> Response:

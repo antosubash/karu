@@ -9,6 +9,7 @@ from karu._internal.json import encode_json_str
 from karu.reverb import is_valid_channel_name, is_valid_socket_id, member_from_auth
 from karu.reverb.handshake import resolve_session_user
 from karu.reverb.signing import signer_for
+from karu.web.response import json_response
 
 __all__ = ["AUTH_PATH", "authorize_channel", "routes"]
 
@@ -21,7 +22,7 @@ def _auth_id() -> object:
     return auth_id()
 
 
-async def authorize_channel(r: Any) -> Any:
+async def authorize_channel(request: Any) -> Any:
     """Check ``channel_name`` with the App hub's authorizers and sign it for ``socket_id``.
 
     Accepts form or JSON input. Responds ``{"auth": token}`` (plus ``channel_data`` for
@@ -29,10 +30,9 @@ async def authorize_channel(r: Any) -> Any:
     input, 403 when no authorizer allows the subscription, 500 (reported with the channel name)
     when an authorizer raises.
     """
-    from karu.web.response import json
 
-    app = r.app
-    data = await r.all_input()
+    app = request.app
+    data = await request.all_input()
     socket = data.get("socket_id")
     channel = data.get("channel_name")
     if not is_valid_socket_id(socket) or not is_valid_channel_name(channel):
@@ -40,9 +40,9 @@ async def authorize_channel(r: Any) -> Any:
     signer = signer_for(app)
     if signer is None:
         raise RuntimeError("Broadcast channel auth requires APP_KEY (an active Encrypter).")
-    await resolve_session_user(r)
+    await resolve_session_user(request)
     try:
-        outcome = await app.reverb.can_subscribe(channel, r)
+        outcome = await app.reverb.can_subscribe(channel, request)
     except Exception as exc:
         # An authorizer bug is a server error (500); the normal error reporter logs
         # it once, and this note puts the channel in that report.
@@ -51,12 +51,14 @@ async def authorize_channel(r: Any) -> Any:
     if not outcome:
         raise ForbiddenError("This channel subscription is not authorized.")
     if not channel.startswith("presence-"):
-        return json({"auth": signer.sign(socket, channel)})
+        return json_response({"auth": signer.sign(socket, channel)})
     member = member_from_auth(outcome, _auth_id())
     if member is None:
         raise ForbiddenError("Presence channels need an authenticated member id.")
     channel_data = encode_json_str({"user_id": member.id, "user_info": dict(member.info)})
-    return json({"auth": signer.sign(socket, channel, channel_data), "channel_data": channel_data})
+    return json_response(
+        {"auth": signer.sign(socket, channel, channel_data), "channel_data": channel_data}
+    )
 
 
 def routes(router: Any, *, path: str = AUTH_PATH, name: str = "broadcasting.auth") -> None:

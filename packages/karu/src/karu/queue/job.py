@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, Protocol, overload
 
 from karu.queue._job_options import (
     _UNSET,
@@ -92,13 +92,56 @@ def _wrap_function_job(
         "after_commit": bool(after_commit),
     }
 
-    def _init(self: FunctionJob, **kwargs: Any) -> None:
+    def _init(self: FunctionJob, *args: Any, **kwargs: Any) -> None:
+        if args:
+            # Payloads are keyed by parameter name.
+            signature = inspect.signature(fn)
+            by_name = signature.bind_partial(*args).arguments
+            for key in by_name:
+                kind = signature.parameters[key].kind
+                if kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.POSITIONAL_ONLY):
+                    raise TypeError(
+                        f"{fn.__name__}() can't be queued with a value for {key!r}: job arguments "
+                        "are stored by name, so it can't be *args or positional-only"
+                    )
+            if repeated := by_name.keys() & kwargs.keys():
+                raise TypeError(f"{fn.__name__}() got multiple values for {sorted(repeated)}")
+            kwargs = {**by_name, **kwargs}
         FunctionJob.__init__(self, fn, kwargs)
 
     attrs["__init__"] = _init
     return type(fn.__name__, (FunctionJob,), attrs)
 
 
+class JobDecorator(Protocol):
+    """What ``@job(...)`` returns: keeps a class's type; a function becomes a job factory."""
+
+    @overload
+    def __call__[C](self, obj: type[C], /) -> type[C]: ...
+    @overload
+    def __call__[**P](self, obj: Callable[P, Any], /) -> Callable[P, FunctionJob]: ...
+
+
+@overload
+def job[C](target: type[C], /) -> type[C]: ...
+@overload
+def job[**P](target: Callable[P, Any], /) -> Callable[P, FunctionJob]: ...
+@overload
+def job(
+    target: None = None,
+    *,
+    name: str | None = ...,
+    queue: str = ...,
+    tries: int = ...,
+    backoff: tuple[float, ...] = ...,
+    timeout: float = ...,
+    unique: bool = ...,
+    unique_for: float = ...,
+    debounce_for: float | None = ...,
+    max_wait: float | None = ...,
+    middleware: tuple[Any, ...] = ...,
+    after_commit: bool = ...,
+) -> JobDecorator: ...
 def job(
     target: Any = None,
     *,

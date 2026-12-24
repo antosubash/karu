@@ -19,15 +19,15 @@ from karu.routing import Router
 from karu.schema import Schema
 from karu.testing import call_asgi
 from karu.validation import validate_request
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 
 @pytest.mark.benchmark
 async def test_benchmark_plain_json_dispatch() -> None:
     def api(router: Router) -> None:
-        async def ping(r: Request) -> Response:
-            del r
-            return json({"status": "ok"})
+        async def ping(request: Request) -> Response:
+            del request
+            return json_response({"status": "ok"})
 
         router.get("/ping", ping)
 
@@ -133,9 +133,9 @@ class _BenchPatchPayload(BaseModel):
 @pytest.mark.benchmark
 async def test_benchmark_json_validation() -> None:
     def api(router: Router) -> None:
-        async def patch_item(r: Request) -> Response:
-            payload = await validate_request(r, _BenchPatchPayload)
-            return json(
+        async def patch_item(request: Request) -> Response:
+            payload = await validate_request(request, _BenchPatchPayload)
+            return json_response(
                 {"title": payload.title, "score": payload.score, "has_note": payload.note.is_set}
             )
 

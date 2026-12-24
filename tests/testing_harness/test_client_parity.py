@@ -16,7 +16,7 @@ from karu.crypt import generate_key
 from karu.session import EncryptCookies, MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
 from karu.web import Request
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 
 @dataclass

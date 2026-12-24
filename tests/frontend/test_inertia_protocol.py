@@ -120,12 +120,12 @@ def test_live_export_and_config_from_env() -> None:
 async def test_initial_html_xss_escaping_and_xhr_visit(tmp_path: Path) -> None:
     evil = "</script><script>alert(1)</script> & \u2028\u2029 &amp;"
 
-    async def home(r: Request) -> Response:
-        return await r.app.inertia.render(
-            r,
+    async def home(request: Request) -> Response:
+        return await request.app.inertia.render(
+            request,
             "Home",
             {"evil": evil, "nothing": None},
-            head=Head(r.app.head_config).title("Welcome"),
+            head=Head(request.app.head_config).title("Welcome"),
         )
 
     app = _make_app(
@@ -167,8 +167,8 @@ async def test_callable_and_bare_template_helpers(tmp_path: Path) -> None:
         "<body>{{ inertia_body() }}</body></html>"
     )
 
-    async def page(r: Request) -> Response:
-        return await r.app.inertia.render(r, "Test", {"ok": True})
+    async def page(request: Request) -> Response:
+        return await request.app.inertia.render(request, "Test", {"ok": True})
 
     app = _make_app(tmp_path, lambda router: router.get("/", page), root_view_body=body)
     async with TestClient(app) as client:
@@ -179,20 +179,20 @@ async def test_callable_and_bare_template_helpers(tmp_path: Path) -> None:
 async def test_version_mismatch_409_reflash_and_303_conversion(tmp_path: Path) -> None:
     version = {"val": "v1"}
 
-    async def seed_flash(r: Request) -> Response:
-        r.app.inertia.flash("notice", "saved", r=r)
+    async def seed_flash(request: Request) -> Response:
+        request.app.inertia.flash("notice", "saved", request=request)
         return redirect("/after")
 
-    async def after(r: Request) -> Response:
-        return await r.app.inertia.render(r, "After", {"ok": True})
+    async def after(request: Request) -> Response:
+        return await request.app.inertia.render(request, "After", {"ok": True})
 
-    async def update(r: Request) -> Response:
+    async def update(request: Request) -> Response:
         return redirect("/after", status=302)
 
-    async def destroy(r: Request) -> Response:
+    async def destroy(request: Request) -> Response:
         return redirect("/after", status=302)
 
-    async def patch_item(r: Request) -> Response:
+    async def patch_item(request: Request) -> Response:
         return redirect("/after", status=302)
 
     def routes(router: Any) -> None:
@@ -262,8 +262,8 @@ def test_location_validation_blocks_unsafe_urls() -> None:
 
 
 async def test_location_xhr_vs_browser(tmp_path: Path) -> None:
-    async def go(r: Request) -> Response:
-        return r.app.inertia.location("https://example.com/sso", r=r)
+    async def go(request: Request) -> Response:
+        return request.app.inertia.location("https://example.com/sso", request=request)
 
     app = _make_app(tmp_path, lambda router: router.get("/go", go))
     async with TestClient(app) as client:
@@ -292,12 +292,12 @@ async def test_all_prop_types_partial_reload_errors_and_big_ints(tmp_path: Path)
 
     future_dt = datetime.now(UTC) + timedelta(minutes=10)
 
-    async def board(r: Request) -> Response:
-        sess = r.session
-        if r.query_params.get("set_err") == "1":
+    async def board(request: Request) -> Response:
+        sess = request.session
+        if request.query_params.get("set_err") == "1":
             sess.flash_errors({"email": ["invalid"]}, bag="login")
-        return await r.app.inertia.render_page(
-            r,
+        return await request.app.inertia.render_page(
+            request,
             Page(
                 component="Board",
                 props={
@@ -456,24 +456,24 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
     def routes(router: Any) -> None:
         router.inertia("/ok", "Ok", {"a": 1})
 
-        async def fail_page(r: Request) -> Response:
-            return await r.app.inertia.render(
-                r, "Fail", {"a": 2}, head=Head(r.app.head_config).title("Fallback")
+        async def fail_page(request: Request) -> Response:
+            return await request.app.inertia.render(
+                request, "Fail", {"a": 2}, head=Head(request.app.head_config).title("Fallback")
             )
 
-        async def no_ssr(r: Request) -> Response:
-            return await r.app.inertia.render_page(
-                r,
+        async def no_ssr(request: Request) -> Response:
+            return await request.app.inertia.render_page(
+                request,
                 Page(
                     component="NoSSR",
                     without_ssr=True,
-                    head=Head(r.app.head_config).title("Client"),
+                    head=Head(request.app.head_config).title("Client"),
                 ),
             )
 
-        async def with_head(r: Request) -> Response:
-            return await r.app.inertia.render(
-                r, "WithHead", {"x": 1}, head=Head(r.app.head_config).title("Server")
+        async def with_head(request: Request) -> Response:
+            return await request.app.inertia.render(
+                request, "WithHead", {"x": 1}, head=Head(request.app.head_config).title("Server")
             )
 
         router.get("/head", with_head)

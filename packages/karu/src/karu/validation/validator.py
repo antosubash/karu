@@ -31,9 +31,9 @@ from karu.validation.rule import FieldRule, ValidationContext, expand_field_path
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
 
-def can_use_raw_json_fast_path(r: Any, raw_bytes: bytes) -> bool:
+def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     """Return True when raw JSON bytes can go directly into pydantic-core validate_json()."""
-    transforms = getattr(r, "_transforms", ())
+    transforms = getattr(request, "_transforms", ())
     for fn in transforms:
         owner = getattr(fn, "__self__", None)
         if not isinstance(owner, (TrimStrings, ConvertEmptyStrings)):
@@ -223,66 +223,66 @@ async def validate[T](
 
 
 async def validate_request[T](
-    r: Any,
+    request: Any,
     cls: type[T],
     *inline_rules: FieldRule,
     bag: str = "default",
     query_only: bool = False,
 ) -> T:
     """Validate an HTTP Request with Phase 0 authorize(), JSON fast path, and Precognition."""
-    if isinstance(r, type) and not hasattr(r, "headers"):
+    if isinstance(request, type) and not hasattr(request, "headers"):
         raise TypeError(
             "validate_request expects (request, model_cls), not (model_cls, request). "
-            "Swap the arguments or call `await r.validate(ModelCls)`."
+            "Swap the arguments or call `await request.validate(ModelCls)`."
         )
-    await run_phase_0(cls, r)
+    await run_phase_0(cls, request)
 
     if bag == "default":
-        header_bag = r.headers.get("x-inertia-error-bag", "").strip()
+        header_bag = request.headers.get("x-inertia-error-bag", "").strip()
         if header_bag:
             bag = header_bag
-    precog = is_precognition_request(r)
-    validate_only = parse_validate_only(r) if precog else None
-    content_type = r.content_type
+    precog = is_precognition_request(request)
+    validate_only = parse_validate_only(request) if precog else None
+    content_type = request.content_type
 
     if query_only:
         from karu.web.form import multidict_to_dict
 
         payload = multidict_to_dict(
-            list(r.query_params.multi_items()), getattr(r, "_transforms", ())
+            list(request.query_params.multi_items()), getattr(request, "_transforms", ())
         )
         return await validate(
             cls,
             payload,
             *inline_rules,
             bag=bag,
-            request=r,
+            request=request,
             validate_only=validate_only,
             precognitive=precog,
         )
 
     is_json = content_type == "application/json" or content_type.endswith("+json")
-    if is_json and not r.query_params:
-        raw_bytes = await r.body()
-        if raw_bytes and can_use_raw_json_fast_path(r, raw_bytes):
+    if is_json and not request.query_params:
+        raw_bytes = await request.body()
+        if raw_bytes and can_use_raw_json_fast_path(request, raw_bytes):
             return await validate(
                 cls,
                 raw_bytes,
                 *inline_rules,
                 bag=bag,
-                request=r,
+                request=request,
                 validate_only=validate_only,
                 precognitive=precog,
                 _use_validate_json=True,
             )
 
-    merged = await r.all_input()
+    merged = await request.all_input()
     return await validate(
         cls,
         merged,
         *inline_rules,
         bag=bag,
-        request=r,
+        request=request,
         validate_only=validate_only,
         precognitive=precog,
     )

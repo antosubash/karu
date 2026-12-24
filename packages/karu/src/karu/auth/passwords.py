@@ -215,17 +215,17 @@ async def send_verification_email(
 
 
 async def verify_email_request(
-    r: Request,
+    request: Request,
     u: _VerifiableUser,
     *,
     events: Dispatcher | None = None,
 ) -> bool:
     """Verify signed URL and SHA-256 email hash, mark user verified, and emit Verified."""
-    if r.app is None:
+    if request.app is None:
         raise InvalidSignatureError("Verification request requires an active App.")
-    r.app.urls.verify_request(r)
-    req_id = r.path_params.get("id") or r.query_params.get("id", "")
-    req_hash = r.path_params.get("hash") or r.query_params.get("hash", "")
+    request.app.urls.verify_request(request)
+    req_id = request.path_params.get("id") or request.query_params.get("id", "")
+    req_hash = request.path_params.get("hash") or request.query_params.get("hash", "")
     if not hmac.compare_digest(req_id, str(u.auth_id())):
         raise InvalidSignatureError("Verification link user ID mismatch.")
     if not hmac.compare_digest(req_hash, hash_email(u.auth_email())):
@@ -233,7 +233,7 @@ async def verify_email_request(
     if u.has_verified_email():
         return False
     u.mark_email_as_verified()
-    dispatcher = events if events is not None else getattr(r.app, "events", None)
+    dispatcher = events if events is not None else getattr(request.app, "events", None)
     if dispatcher is not None:
         await dispatcher.dispatch(Verified(user=u))
     return True

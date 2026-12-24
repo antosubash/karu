@@ -181,11 +181,11 @@ async def test_lazy_app_property_attribute_errors_propagate_unmasked(
             current_db()
 
         with pytest.raises(AttributeError, match="inner boom in inertia"):
-            await inertia_render("Home", r=req)
+            await inertia_render("Home", request=req)
         with pytest.raises(AttributeError, match="inner boom in inertia"):
             inertia_share("k", "v")
         with pytest.raises(AttributeError, match="inner boom in inertia"):
-            inertia_location("/next", r=req)
+            inertia_location("/next", request=req)
 
         async def _next_http(_r: Request) -> Response:
             return Response(status=200, body=b"ok")

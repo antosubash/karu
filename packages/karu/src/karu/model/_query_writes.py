@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.model._helpers import apply_soft_delete
 from karu.model.hydrate import dehydrate_update
 

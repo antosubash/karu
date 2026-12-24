@@ -44,10 +44,10 @@ def _mark_pre_encrypted(cookie_name: str) -> None:
         unit.set_extra(_PRE_ENCRYPTED_COOKIES_KEY, frozenset(pre_set))
 
 
-def _session_cfg(cfg: Any, r: Request) -> Any:
+def _session_cfg(cfg: Any, request: Request) -> Any:
     if cfg is not None:
         return cfg
-    app_cfg = getattr(r.app, "config", None) if r.app is not None else None
+    app_cfg = getattr(request.app, "config", None) if request.app is not None else None
     return getattr(app_cfg, "session", None)
 
 
@@ -65,17 +65,17 @@ class StartSession:
         self._cfg = cfg
         self._lottery = lottery
 
-    def _resolve_store(self, r: Request, cookie_name: str) -> SessionStore:
+    def _resolve_store(self, request: Request, cookie_name: str) -> SessionStore:
         if self._store is not None:
-            if isinstance(r.scope, dict):
-                r.scope[SESSION_STORE_SCOPE_KEY] = self._store
+            if isinstance(request.scope, dict):
+                request.scope[SESSION_STORE_SCOPE_KEY] = self._store
             return self._store
-        return resolve_session_store(r, _session_cfg(self._cfg, r), cookie_name)
+        return resolve_session_store(request, _session_cfg(self._cfg, request), cookie_name)
 
     def _cookie_settings(
-        self, r: Request
+        self, request: Request
     ) -> tuple[str, float, bool, bool, Literal["lax", "strict", "none"], str | None, str]:
-        scfg = _session_cfg(self._cfg, r)
+        scfg = _session_cfg(self._cfg, request)
         if (raw_ss := str(getattr(scfg, "same_site", "lax")).lower()) == "strict":
             ss: Literal["lax", "strict", "none"] = "strict"
         else:
@@ -90,8 +90,10 @@ class StartSession:
             str(getattr(scfg, "path", "/")),
         )
 
-    async def _load_session(self, r: Request, store: SessionStore, cookie_name: str) -> Session:
-        raw_cookie = r.cookies.get(cookie_name)
+    async def _load_session(
+        self, request: Request, store: SessionStore, cookie_name: str
+    ) -> Session:
+        raw_cookie = request.cookies.get(cookie_name)
         unit = current_unit()
         decrypted_names: frozenset[str] = frozenset()
         if unit is not None:
@@ -116,7 +118,7 @@ class StartSession:
 
     async def _persist_session(
         self,
-        r: Request,
+        request: Request,
         store: SessionStore,
         sess: Session,
         cookie_name: str,
@@ -158,8 +160,8 @@ class StartSession:
                     data,
                     lifetime,
                     user_id=sess.user_id,
-                    ip_address=r.ip,
-                    user_agent=r.headers.get("user-agent", ""),
+                    ip_address=request.ip,
+                    user_agent=request.headers.get("user-agent", ""),
                 )
             else:
                 await store.write(sess.id, data, lifetime, user_id=sess.user_id)
@@ -175,46 +177,52 @@ class StartSession:
             samesite=samesite,
         )
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        cookie_name, lifetime, secure, http_only, samesite, domain, path = self._cookie_settings(r)
-        store = self._resolve_store(r, cookie_name)
-        sess = await self._load_session(r, store, cookie_name)
+    async def handle(self, request: Request, next: Next) -> Response:
+        cookie_name, lifetime, secure, http_only, samesite, domain, path = self._cookie_settings(
+            request
+        )
+        store = self._resolve_store(request, cookie_name)
+        sess = await self._load_session(request, store, cookie_name)
         if (unit := current_unit()) is not None:
             unit.set_extra(SESSION_SCOPE_KEY, sess)
-        acting_as = r.scope.get(SESSION_ACT_AS_SCOPE_KEY) if isinstance(r.scope, dict) else None
+        acting_as = (
+            request.scope.get(SESSION_ACT_AS_SCOPE_KEY) if isinstance(request.scope, dict) else None
+        )
         original_uid = sess.user_id
         seeded = isinstance(acting_as, (str, int)) and not isinstance(acting_as, bool)
         if seeded:
             sess.user_id = acting_as  # set only by TestClient.acting_as(); servers never do
-        r.attach_session(sess)
+        request.attach_session(sess)
         try:
-            resp = await next(r)
+            resp = await next(request)
         except PrecognitionShortCircuit as signal:
             return signal.response
         except HttpError as exc:
-            cfg = getattr(r.app, "config", None) if r.app is not None else None
-            errors_cfg = getattr(r.app, "_errors", None) if r.app is not None else None
+            cfg = getattr(request.app, "config", None) if request.app is not None else None
+            errors_cfg = getattr(request.app, "_errors", None) if request.app is not None else None
             debug = bool(getattr(getattr(cfg, "app", None), "debug", False))
-            resp = await handle_error(r, exc, debug=debug, errors_cfg=errors_cfg)
+            resp = await handle_error(request, exc, debug=debug, errors_cfg=errors_cfg)
         if seeded and sess.user_id == acting_as:
             sess.user_id = original_uid  # acting_as() identity is never persisted to the store
-        is_inertia = r.headers.get("x-inertia", "").lower() == "true"
+        is_inertia = request.headers.get("x-inertia", "").lower() == "true"
         is_inertia_partial = is_inertia and bool(
-            r.headers.get("x-inertia-partial-component", "")
-            or r.headers.get("x-inertia-partial-data", "")
+            request.headers.get("x-inertia-partial-component", "")
+            or request.headers.get("x-inertia-partial-data", "")
         )
         if (
-            r.method == "GET" and resp.status < 400 and not is_inertia_partial
-            and (is_inertia or not r.expects_json())
+            request.method == "GET" and resp.status < 400 and not is_inertia_partial
+            and (is_inertia or not request.expects_json())
         ):  # fmt: skip
             sess.set_previous_url(
-                format_full_url(r.root, r.raw_path.decode("latin-1"), r.query_string)
+                format_full_url(
+                    request.root, request.raw_path.decode("latin-1"), request.query_string
+                )
             )
         xsrf_token = sess.token()
         cookie = await self._persist_session(
-            r, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
+            request, store, sess, cookie_name, lifetime, secure, http_only, samesite, domain, path
         )
-        sink = r.scope.get(SESSION_SNAPSHOT_SCOPE_KEY)
+        sink = request.scope.get(SESSION_SNAPSHOT_SCOPE_KEY)
         if isinstance(sink, dict):
             sink["data"] = sess.all()
         xsrf_cookie = Cookie(

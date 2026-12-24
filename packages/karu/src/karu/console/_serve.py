@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import math
 import signal
+import socket
+import sys
 import threading
 from collections.abc import Callable, Generator
 from typing import Any
 
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
+
+from karu.log.logger import shows_errors_on_stderr
+from karu.log.stdlib import StdlibLogHandler
 
 __all__ = ["GracefulServer", "build_uvicorn_config"]
 
@@ -37,6 +43,25 @@ def build_uvicorn_config(
     )
 
 
+def _point_to_the_log() -> None:
+    """Say where the reason is when a failed start was logged somewhere other than stderr.
+
+    The error itself stays in the app log, which redacts it.
+    """
+    root = logging.getLogger()
+    forwarding = next((h for h in root.handlers if isinstance(h, StdlibLogHandler)), None)
+    if forwarding is None:
+        return
+    config = forwarding.current_app().config.log
+    if not shows_errors_on_stderr(config):
+        print(
+            f"The server could not start. LOG_CHANNEL={config.channel} and "
+            f"LOG_LEVEL={config.level} keep the reason off this terminal; "
+            "use LOG_CHANNEL=stderr and LOG_LEVEL=error to see it.",
+            file=sys.stderr,
+        )
+
+
 class GracefulServer(uvicorn.Server):
     """``uvicorn.Server`` that does not re-raise the captured SIGTERM/SIGINT after shutdown.
 
@@ -54,6 +79,13 @@ class GracefulServer(uvicorn.Server):
     ) -> None:
         super().__init__(config)
         self.on_exit = on_exit
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        try:
+            await super().startup(sockets=sockets)
+        finally:
+            if not self.started:
+                _point_to_the_log()
 
     def handle_exit(self, sig: int, frame: Any) -> None:
         if self.on_exit is not None:

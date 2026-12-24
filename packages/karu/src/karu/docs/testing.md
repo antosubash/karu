@@ -95,7 +95,7 @@ from karu.testing import TestClient, require_postgres
 
 @pytest.fixture
 async def client():
-    db_url = require_postgres("postgresql+asyncpg://karu:karu@127.0.0.1:5432/myapp_test")
+    db_url = require_postgres("postgresql://karu:karu@127.0.0.1:5432/myapp_test")
     async with (
         TestClient(create_options(), env={"DB_URL": db_url}) as c,
         c.refresh_database(fresh=True),

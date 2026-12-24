@@ -78,21 +78,25 @@ class RequireFeature:
     def features(self) -> tuple[str, ...]:
         return self._features
 
-    async def _resolve_scope(self, r: Request) -> Any:
+    async def _resolve_scope(self, request: Request) -> Any:
         if self._scope is None:
-            return r.user()
-        resolved = self._scope(r)
+            return request.user()
+        resolved = self._scope(request)
         if inspect.isawaitable(resolved):
             return await resolved
         return resolved
 
-    async def _inactive_response(self, r: Request) -> Response:
-        r.set_reason("feature-inactive")
+    async def _inactive_response(self, request: Request) -> Response:
+        request.set_reason("feature-inactive")
         if self._on_inactive is not None:
             handler: Any = self._on_inactive
-            res = handler(r, self._features) if _accepts_two_positional(handler) else handler(r)
+            res = (
+                handler(request, self._features)
+                if _accepts_two_positional(handler)
+                else handler(request)
+            )
             return await res if inspect.isawaitable(res) else res
-        from karu.web.response import json as json_response
+        from karu.web.response import json_response
 
         try:
             message = HTTPStatus(self._status).phrase
@@ -100,11 +104,11 @@ class RequireFeature:
             message = "Feature Not Available"
         return json_response({"message": message}, status=self._status)
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        scope_val = await self._resolve_scope(r)
-        if await r.app.features.all_active(self._features, scope=scope_val):
-            return await next(r)
-        return await self._inactive_response(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        scope_val = await self._resolve_scope(request)
+        if await request.app.features.all_active(self._features, scope=scope_val):
+            return await next(request)
+        return await self._inactive_response(request)
 
-    async def __call__(self, r: Request, next: Next) -> Response:
-        return await self.handle(r, next)
+    async def __call__(self, request: Request, next: Next) -> Response:
+        return await self.handle(request, next)

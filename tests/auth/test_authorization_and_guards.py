@@ -14,7 +14,7 @@ from karu.auth import Ability, allows, authorize, denies, set_current_user
 from karu.auth import id as auth_id
 from karu.config.env import read_testing_env
 from karu.testing import TestClient
-from karu.web import Request, json
+from karu.web import Request, json_response
 
 JSON = {"Accept": "application/json"}
 
@@ -59,10 +59,10 @@ def _app(handlers: dict[str, Any], *, env: dict[str, str] | None = None) -> Opti
 async def test_unawaited_authorize_fails_closed_with_500() -> None:
     ran: list[str] = []
 
-    async def store(r: Request) -> Any:
+    async def store(request: Request) -> Any:
         authorize(DENY)  # type: ignore[unused-awaitable]  # the footgun under test
         ran.append("wrote")
-        return json({"ok": True}, status=201)
+        return json_response({"ok": True}, status=201)
 
     async with TestClient(_app({"/courses": store})) as client:
         resp = await client.post("/api/courses", headers=JSON)
@@ -72,9 +72,9 @@ async def test_unawaited_authorize_fails_closed_with_500() -> None:
 
 
 async def test_unawaited_authorize_fails_closed_in_production() -> None:
-    async def store(r: Request) -> Any:
+    async def store(request: Request) -> Any:
         authorize(DENY)  # type: ignore[unused-awaitable]
-        return json({"ok": True}, status=201)
+        return json_response({"ok": True}, status=201)
 
     env = {"APP_ENV": "production", "APP_DEBUG": "false"}
     async with TestClient(_app({"/courses": store}, env=env)) as client:
@@ -83,13 +83,13 @@ async def test_unawaited_authorize_fails_closed_in_production() -> None:
 
 
 async def test_awaited_authorize_still_denies_and_allows() -> None:
-    async def denied(r: Request) -> Any:
+    async def denied(request: Request) -> Any:
         await authorize(DENY)
-        return json({"ok": True})
+        return json_response({"ok": True})
 
-    async def allowed(r: Request) -> Any:
+    async def allowed(request: Request) -> Any:
         await authorize(Ability(lambda u: True))
-        return json({"ok": True})
+        return json_response({"ok": True})
 
     async with TestClient(_app({"/d": denied, "/a": allowed})) as client:
         assert (await client.post("/api/d", headers=JSON)).status_code == 403
@@ -97,13 +97,13 @@ async def test_awaited_authorize_still_denies_and_allows() -> None:
 
 
 async def test_unawaited_allows_cannot_be_used_as_a_bool() -> None:
-    async def store(r: Request) -> Any:
+    async def store(request: Request) -> Any:
         if allows(DENY):  # type: ignore[truthy-bool]
-            return json({"ok": True})
-        return json({"ok": False})
+            return json_response({"ok": True})
+        return json_response({"ok": False})
 
-    async def store2(r: Request) -> Any:
-        return json({"denied": await denies(DENY), "allowed": await allows(DENY)})
+    async def store2(request: Request) -> Any:
+        return json_response({"denied": await denies(DENY), "allowed": await allows(DENY)})
 
     async with TestClient(_app({"/x": store, "/y": store2})) as client:
         assert (await client.post("/api/x", headers=JSON)).status_code == 500
@@ -115,9 +115,9 @@ async def test_unawaited_allows_cannot_be_used_as_a_bool() -> None:
 
 async def test_handler_returning_a_coroutine_names_the_missing_await() -> None:
     async def make() -> Any:
-        return json({"ok": True})
+        return json_response({"ok": True})
 
-    async def store(r: Request) -> Any:
+    async def store(request: Request) -> Any:
         return make()
 
     async with TestClient(_app({"/c": store})) as client:
@@ -147,7 +147,7 @@ async def test_auth_id_uses_auth_id_or_id_for_any_bound_principal() -> None:
     class _Opaque:
         name: str
 
-    async def who(r: Request) -> Any:
+    async def who(request: Request) -> Any:
         out: dict[str, Any] = {}
         set_current_user(_Student("g1"))
         out["auth_id"] = auth_id()
@@ -158,7 +158,7 @@ async def test_auth_id_uses_auth_id_or_id_for_any_bound_principal() -> None:
         set_current_user(_Opaque("x"))
         with pytest.raises(TypeError, match="auth_id"):
             auth_id()
-        return json(out)
+        return json_response(out)
 
     async with TestClient(_app({"/who": who})) as client:
         resp = await client.post("/api/who", headers=JSON)
@@ -225,15 +225,15 @@ async def test_start_session_applies_pending_auth_cookies_on_guest_routes() -> N
     def _web(router: Router) -> None:
         mw = (EncryptCookies(), StartSession())
 
-        async def login_route(r: Request) -> Any:
-            assert r.app is not None
-            await r.app.session_guard.login(r, u, remember=True)
-            return json({"logged_in": True})
+        async def login_route(request: Request) -> Any:
+            assert request.app is not None
+            await request.app.session_guard.login(request, u, remember=True)
+            return json_response({"logged_in": True})
 
-        async def logout_route(r: Request) -> Any:
-            assert r.app is not None
-            await r.app.session_guard.logout(r)
-            return json({"logged_out": True})
+        async def logout_route(request: Request) -> Any:
+            assert request.app is not None
+            await request.app.session_guard.logout(request)
+            return json_response({"logged_out": True})
 
         router.middleware(*mw).post("/guest-login", login_route)
         router.middleware(*mw).post("/guest-logout", logout_route)
@@ -323,13 +323,13 @@ async def test_starter_template_share_inertia_props_resolves_session_user_on_pub
     def _web(router: Router) -> None:
         mw = (EncryptCookies(), StartSession(), InertiaMiddleware(), share_cls())
 
-        async def login_route(r: Request) -> Any:
-            assert r.app is not None
-            await r.app.session_guard.login(r, ada)
-            return json({"ok": True})
+        async def login_route(request: Request) -> Any:
+            assert request.app is not None
+            await request.app.session_guard.login(request, ada)
+            return json_response({"ok": True})
 
-        async def public_home(r: Request) -> Any:
-            del r
+        async def public_home(request: Request) -> Any:
+            del request
             return await inertia.render("Welcome", {})
 
         router.middleware(*mw).post("/login", login_route)

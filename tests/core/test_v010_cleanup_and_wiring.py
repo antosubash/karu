@@ -36,7 +36,7 @@ from karu.tracing import (
     current_trace_context,
     parse_traceparent,
 )
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _VALID_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -80,8 +80,8 @@ def test_new_public_config_and_helper_exports() -> None:
     assert karu.config.RedisConfig is RedisConfig
     assert karu.config.ViewsConfig is ViewsConfig
     assert karu.middleware.PreventStaleDatabaseReads is PreventStaleDatabaseReads
-    assert callable(karu.str.plural)
-    assert callable(karu.str.singular)
+    assert callable(karu.strings.plural)
+    assert callable(karu.strings.singular)
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +170,7 @@ async def test_kernel_traceparent_extraction_and_httpclient_injection() -> None:
                 "https://downstream.example.test/explicit",
                 headers={"traceparent": "00-11111111111111111111111111111111-2222222222222222-01"},
             )
-            return json(
+            return json_response(
                 {
                     "trace_id": ctx.trace_id if ctx else None,
                     "active": active_traceparent(),
@@ -218,7 +218,7 @@ async def test_ignore_incoming_traceparent_headers_config() -> None:
     def web_routes(r: Router) -> None:
         async def check(_req: Request) -> Response:
             await Client().get("https://downstream.example.test/ignored")
-            return json({"ctx": current_trace_context() is not None})
+            return json_response({"ctx": current_trace_context() is not None})
 
         r.get("/check", check)
 
@@ -313,16 +313,16 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
         def web_routes(r: Router) -> None:
             async def read_item(req: Request) -> Response:
                 val = await req.app.db.scalar("SELECT name FROM items LIMIT 1")
-                return json({"source": val})
+                return json_response({"source": val})
 
             async def write_item(req: Request) -> Response:
                 await req.app.db.exec("UPDATE items SET name = 'from-primary'")
-                return json({"written": True})
+                return json_response({"written": True})
 
             async def force_primary(req: Request) -> Response:
                 req.app.db.use_write_pdo()
                 val = await req.app.db.scalar("SELECT name FROM items LIMIT 1")
-                return json({"source": val})
+                return json_response({"source": val})
 
             r.get("/item", read_item)
             r.post("/item", write_item)
@@ -377,7 +377,7 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
 
 
 # ---------------------------------------------------------------------------
-# 5. karu.str.plural() & karu.str.singular()
+# 5. karu.strings.plural() & karu.strings.singular()
 # ---------------------------------------------------------------------------
 
 
@@ -418,16 +418,16 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
     ],
 )
 def test_str_plural_and_singular(singular_form: str, plural_form: str) -> None:
-    assert karu.str.plural(singular_form) == plural_form
-    assert karu.str.singular(plural_form) == singular_form
+    assert karu.strings.plural(singular_form) == plural_form
+    assert karu.strings.singular(plural_form) == singular_form
 
 
 def test_str_plural_count_and_edge_cases() -> None:
-    assert karu.str.plural("post", 1) == "post"
-    assert karu.str.plural("posts", 1) == "post"
-    assert karu.str.plural("post", -1) == "post"
-    assert karu.str.plural("post", 0) == "posts"
-    assert karu.str.plural("post", 2) == "posts"
-    assert karu.str.plural("") == ""
-    assert karu.str.singular("") == ""
-    assert karu.str.singular("a") == "a"
+    assert karu.strings.plural("post", 1) == "post"
+    assert karu.strings.plural("posts", 1) == "post"
+    assert karu.strings.plural("post", -1) == "post"
+    assert karu.strings.plural("post", 0) == "posts"
+    assert karu.strings.plural("post", 2) == "posts"
+    assert karu.strings.plural("") == ""
+    assert karu.strings.singular("") == ""
+    assert karu.strings.singular("a") == "a"

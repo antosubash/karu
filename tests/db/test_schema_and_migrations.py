@@ -18,8 +18,7 @@ from karu.migrate import Migration, Migrator
 from karu.routing import Router
 from karu.schema import Blueprint, Schema, dump_schema
 from karu.testing import TestClient
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 
 async def test_sqlite_capability_guards_and_fk_preserving_batch_alter(tmp_path: Path) -> None:

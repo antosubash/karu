@@ -8,7 +8,7 @@ from typing import Annotated
 
 import pytest
 
-from karu import json as kjson
+from karu import jsonlib as kjson
 from karu import model
 from karu._internal.json import SecretStr
 from karu.config import DatabaseConfig

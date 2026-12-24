@@ -93,11 +93,11 @@ def extract_pydantic_errors(
     return errors, failed_paths
 
 
-async def run_phase_0(cls: type[Any], r: Any) -> None:
+async def run_phase_0(cls: type[Any], request: Any) -> None:
     authorize = getattr(cls, "authorize", None)
     if not callable(authorize):
         return
-    result = authorize(r)
+    result = authorize(request)
     if inspect.isawaitable(result):
         result = await result
     if result is None:

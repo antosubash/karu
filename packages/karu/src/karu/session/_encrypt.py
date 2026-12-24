@@ -24,10 +24,12 @@ def _matches_any(value: str, patterns: Sequence[str]) -> bool:
     return any(matches_wildcard(value, pattern) for pattern in patterns)
 
 
-def _resolve_encrypter(explicit: EncrypterProtocol | None, r: Request) -> EncrypterProtocol | None:
+def _resolve_encrypter(
+    explicit: EncrypterProtocol | None, request: Request
+) -> EncrypterProtocol | None:
     if explicit is not None:
         return explicit
-    enc = getattr(r.app, "encrypter", None) if r.app is not None else None
+    enc = getattr(request.app, "encrypter", None) if request.app is not None else None
     return enc if isinstance(enc, EncrypterProtocol) else None
 
 
@@ -43,8 +45,8 @@ class EncryptCookies:
         self._except: tuple[str, ...] = tuple(except_)
         self._encrypter = encrypter
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        encrypter = _resolve_encrypter(self._encrypter, r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        encrypter = _resolve_encrypter(self._encrypter, request)
         if encrypter is None:
             raise RuntimeError(
                 "EncryptCookies requires an active Encrypter (set APP_KEY or pass encrypter=)."
@@ -52,7 +54,7 @@ class EncryptCookies:
 
         decrypted: dict[str, str] = {}
         decrypted_names: set[str] = set()
-        for name, raw in r.cookies.items():
+        for name, raw in request.cookies.items():
             if _matches_any(name, self._except):
                 decrypted[name] = raw
                 continue
@@ -61,13 +63,13 @@ class EncryptCookies:
                 decrypted_names.add(name)
             except Exception:  # noqa: S112 - drop tampered or AAD-mismatched cookies silently
                 continue
-        r.replace_cookies(decrypted)
+        request.replace_cookies(decrypted)
 
         unit = current_unit()
         if unit is not None:
             unit.set_extra(_DECRYPTED_COOKIES_KEY, frozenset(decrypted_names))
 
-        resp = await next(r)
+        resp = await next(request)
 
         pre_encrypted: frozenset[str] = frozenset()
         if unit is not None:

@@ -145,8 +145,8 @@ async def test_readiness_probe_in_route_list_info_and_collision_validation() -> 
     from karu.routing import Router
     from karu.web import Request, Response, text
 
-    async def _ok(r: Request) -> Response:
-        del r
+    async def _ok(request: Request) -> Response:
+        del request
         return text("ok")
 
     def _web(router: Router) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,19 @@ from karu.log.logger import LogHandler
 from karu.web.errors import Errors
 
 __all__ = ["Package", "Registrar", "builder"]
+
+
+@dataclass(frozen=True, slots=True)
+class Hook:
+    """A startup or shutdown hook.
+
+    ``owner`` ties a shutdown hook to the startup hooks of the same package: it is skipped when
+    startup fails before reaching them. ``None`` always runs.
+    """
+
+    fn: Callable[[], Any]
+    owner: type[Any] | None = None
+    framework: bool = False  # Karu's own, which runs even when a command skips the app's hooks
 
 
 class Registrar:
@@ -50,8 +64,9 @@ class Registrar:
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
-        self.startup_hooks: list[Callable[[], Any]] = []
-        self.shutdown_hooks: list[Callable[[], Any]] = []
+        self.startup_hooks: list[Hook] = []
+        self.shutdown_hooks: list[Hook] = []
+        self._hook_owner: type[Any] | None = None
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
 
@@ -85,12 +100,14 @@ class Registrar:
         self._seen_packages.add(pkg_type)
         children: list[Any] = []
         self._pending_stack.append(children)
+        outer_owner, self._hook_owner = self._hook_owner, pkg_type
         try:
             with self._env.attributed(f"Package {pkg_type.__qualname__}"):
                 register_fn(self)
         except Exception as exc:
             self.problems.append(exc)
         finally:
+            self._hook_owner = outer_owner
             self._pending_stack.pop()
         for child in children:
             self.run_package(child)
@@ -309,16 +326,20 @@ class Registrar:
         if not callable(fn):
             self.problems.append(TypeError(f"on_startup hook must be callable, got {fn!r}."))
             return
-        self.startup_hooks.append(fn)
+        self.startup_hooks.append(Hook(fn, self._hook_owner))
 
     def on_shutdown(self, fn: Callable[[], Any]) -> None:
         """Register a hook run in LIFO order inside an app UnitScope when the App stops.
 
-        Hooks stay registered, so a start -> stop -> start -> stop cycle runs them each stop."""
+        Hooks stay registered, so a start -> stop -> start -> stop cycle runs them each stop.
+        When startup fails before a package's ``on_startup`` hooks, the shutdown hooks the package
+        registered after them are skipped."""
         if not callable(fn):
             self.problems.append(TypeError(f"on_shutdown hook must be callable, got {fn!r}."))
             return
-        self.shutdown_hooks.append(fn)
+        owner = self._hook_owner
+        follows_startup = any(h.owner is owner for h in self.startup_hooks)
+        self.shutdown_hooks.append(Hook(fn, owner if follows_startup else None))
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

@@ -6,7 +6,7 @@ import keyword
 import re
 from pathlib import Path
 
-from karu.str.case import snake
+from karu.strings.case import snake
 
 __all__ = ["JOB_NAME_RE", "camel_to_snake", "render_job_source", "scaffold_job_file"]
 

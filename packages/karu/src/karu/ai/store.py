@@ -17,7 +17,7 @@ from pydantic_ai.conversation_store import (
 )
 from pydantic_ai.messages import ModelMessage
 
-from karu import date as karu_date
+from karu import dates as karu_dates
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import validate_sql_identifier
 
@@ -129,7 +129,7 @@ class DatabaseConversationStore(ConversationStore):
             "revision": record.revision,
             "record_json": _RECORDS.dump_json((record,)).decode(),
             # The app's clock, which pruning compares it with, not the library's wall clock.
-            "updated_at": karu_date.now(),
+            "updated_at": karu_dates.now(),
         }
         async with self._transaction():
             anchor = new_entries[0].parent_id if new_entries else record.head_id

@@ -1,6 +1,6 @@
 """Clock-aware date and time utilities for Karu."""
 
-from karu.date.calendar import (
+from karu.dates.calendar import (
     add_days,
     add_hours,
     add_minutes,

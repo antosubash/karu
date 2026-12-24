@@ -12,7 +12,7 @@ from karu._internal.fs import resolve_app_root
 from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
 from karu.scaffold._registry import register_class
-from karu.str.inflect import plural
+from karu.strings.inflect import plural
 
 __all__ = [
     "CLASS_NAME_RE",

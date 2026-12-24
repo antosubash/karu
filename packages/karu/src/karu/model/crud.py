@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from karu._internal.errors import NotFoundError
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.db import DB
 from karu.model._crud_bulk import (
     first_or_create,
@@ -39,7 +39,7 @@ from karu.model.meta import (
     is_same,
     model_spec,
 )
-from karu.str.case import snake
+from karu.strings.case import snake
 
 __all__ = [
     "create",

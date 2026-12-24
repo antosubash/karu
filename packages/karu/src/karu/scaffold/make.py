@@ -8,7 +8,7 @@ from typing import Any
 from karu._internal.fs import resolve_app_root
 from karu.console._args import flag_value, has_flag
 from karu.console.command import Command, ConsoleContext
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.scaffold import _stubs
 from karu.scaffold._make_base import (
     SimpleMake,

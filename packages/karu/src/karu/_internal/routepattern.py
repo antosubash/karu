@@ -60,7 +60,7 @@ def normalize_uri(uri: str) -> str:
 
 
 def parse_pattern(uri: str) -> CompiledPattern:
-    """Parse a Karu route pattern like '/users/{user}/posts/{page?}' or '/files/{path...}'."""
+    """Parse a Karu route pattern like '/users/{user}/posts/{page?}' or '/files/{path:path}'."""
     normalized = normalize_uri(uri)
     if normalized == "/":
         return CompiledPattern(
@@ -84,7 +84,11 @@ def parse_pattern(uri: str) -> CompiledPattern:
         if part.startswith("{") and part.endswith("}"):
             inner = part[1:-1]
             if inner.endswith("..."):
-                name = inner[:-3]
+                raise ValueError(
+                    f"Wildcard parameter {part!r} in {uri!r} is now written '{{{inner[:-3]}:path}}'"
+                )
+            if inner.endswith(":path"):
+                name = inner.removesuffix(":path")
                 if not _PARAM_NAME_RE.match(name):
                     raise ValueError(f"Invalid wildcard parameter {part!r} in {uri!r}")
                 if idx != len(parts) - 1:

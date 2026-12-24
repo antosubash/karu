@@ -36,7 +36,7 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
 
 - Target **Python 3.12+** using PEP 695 generics and `type` aliases; keep I/O APIs consistently `async def`.
 - Use runtime class arguments (e.g., `karu.builder(registrar, Checks)`, `karu.services_of(Services)`, `auth.user(User)`), never erased type aliases.
-- Read current time via `karu.date.now()` (backed by the scope's controllable `Clock`), never `datetime.now()` directly.
+- Read current time via `karu.dates.now()` (backed by the scope's controllable `Clock`), never `datetime.now()` directly.
 - Never use `random` for security-sensitive values or bare `assert` in production source (`packages/karu/src`).
 - Keep source modules focused and under ~600 lines; split cleanly by responsibility.
 - Ship corresponding fakes in `karu.testing` and reusable contract tests in `karu.testing.contracts` alongside every subsystem.

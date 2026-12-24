@@ -65,7 +65,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '"""Application wiring for the {{app_name}} Jinja2 SSR app."""\n\n'
         "from __future__ import annotations\n\n"
         "from pathlib import Path\n\n"
-        "from karu import Options, Registrar, Routes\n"
+        "from karu import App, Options, Registrar, Routes\n"
         "from karu.config import Config, Env\n"
         "from karu.head import HeadConfig\n"
         "from karu.middleware import MiddlewareStacks\n"
@@ -78,7 +78,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from app.listeners import LISTENERS\n"
         "from app.routes import channels, web\n"
         "from app.services import Services\n\n"
-        '__all__ = ["APP_ROOT", "create_options"]\n\n'
+        '__all__ = ["APP_ROOT", "create_app", "create_options"]\n\n'
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
@@ -105,7 +105,10 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "        middleware=_configure_middleware,\n"
         "        head=lambda cfg: HeadConfig(site_name=cfg.app.name),\n"
         "        configure_views=_configure_views,\n"
-        "    )\n"
+        "    )\n\n\n"
+        "def create_app() -> App:\n"
+        '    """Build the App for an ASGI server (uvicorn --factory)."""\n'
+        "    return App(create_options())\n"
     ),
     "app/routes/web.py": (
         '"""Browser-facing web routes for {{app_name}}."""\n\n'
@@ -122,7 +125,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "def register_bare(router: Router, cfg: Config) -> None:\n"
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
-        '    router.get("/static/{path...}", public_asset_handler("public"))\n'
+        '    router.get("/static/{path:path}", public_asset_handler("public"))\n'
     ),
     "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
     "app/handlers/home.py": (
@@ -130,13 +133,13 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from __future__ import annotations\n\n"
         "from karu.view import view\n"
         "from karu.web import Request, Response, redirect\n\n\n"
-        "async def index(r: Request) -> Response:\n"
+        "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
-        "    del r\n"
+        "    del request\n"
         '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
-        "async def store(r: Request) -> Response:\n"
+        "async def store(request: Request) -> Response:\n"
         '    """Handle the sample CSRF-protected form submission."""\n'
-        "    del r\n"
+        "    del request\n"
         '    return redirect("/", status=303)\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,

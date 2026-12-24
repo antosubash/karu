@@ -196,12 +196,12 @@ def test_connections_validate_pool_options() -> None:
 
 def test_named_limiter_registry_api() -> None:
     limiter = RateLimiter(MemoryStore())
-    assert limiter.define("api", lambda r: Limit.per_minute(60)) is limiter
+    assert limiter.define("api", lambda request: Limit.per_minute(60)) is limiter
     assert limiter.has("api") and not limiter.has("nope")
     assert limiter.names() == ("api",)
     assert limiter.limiter("api") is not None
     with pytest.raises(ValueError, match="non-empty"):
-        limiter.define(" ", lambda r: None)
+        limiter.define(" ", lambda request: None)
     assert Throttle("api")._name == "api"  # positional name form
     with pytest.raises(ValueError, match="not both"):
         Throttle("api", name="x")

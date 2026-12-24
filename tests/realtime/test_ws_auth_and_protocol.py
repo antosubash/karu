@@ -18,8 +18,9 @@ from karu.reverb import authenticate_websocket, serve
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import TestClient, WebSocketClosed
+from karu.web import json_response
 from karu.web.request import Request
-from karu.web.response import Response, json
+from karu.web.response import Response
 from karu.web.websocket import WebSocket
 
 
@@ -71,14 +72,14 @@ class Typing:
 def _options() -> Options:
     store = MemorySessionStore()
 
-    async def login(r: Request) -> Response:
-        r.session.user_id = int(r.path_value("id"))
-        return json({"ok": True})
+    async def login(request: Request) -> Response:
+        request.session.user_id = int(request.path_value("id"))
+        return json_response({"ok": True})
 
-    async def typing(r: Request) -> Response:
+    async def typing(request: Request) -> Response:
         with to_others():
-            await dispatch(Typing(r.path_value("room"), int(r.session.user_id)))
-        return json({"ok": True})
+            await dispatch(Typing(request.path_value("room"), int(request.session.user_id)))
+        return json_response({"ok": True})
 
     async def whoami_ws(ws: WebSocket) -> None:
         user = await authenticate_websocket(ws)

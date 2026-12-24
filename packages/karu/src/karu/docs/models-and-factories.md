@@ -43,7 +43,7 @@ Column & primary-key helpers in `karu.model`:
 | `Annotated[SecretStr \| None, model.encrypted()]` (Karu or Pydantic `SecretStr`) | same | `SecretStr` (redacted repr, refuses JSON) |
 | `Annotated[Encrypted[str] \| None, model.encrypted()]` | same | `Encrypted[str]` (`.value`, refuses JSON) |
 
-`SecretStr` / `Encrypted` values are unwrapped before encryption (never stored as their `"**********"` mask). Any other value type (`int`, `dict`, `bytes`, ...) raises `TypeError` instead of being silently `str()`-ed — serialize it yourself first (e.g. `karu.json.dumps(...)`). Ciphertext is bound to the `"crypt"` domain and key, not to a table, column or row so renaming columns never breaks decryption; do not treat a ciphertext copied between rows as tamper-evident.
+`SecretStr` / `Encrypted` values are unwrapped before encryption (never stored as their `"**********"` mask). Any other value type (`int`, `dict`, `bytes`, ...) raises `TypeError` instead of being silently `str()`-ed — serialize it yourself first (e.g. `karu.jsonlib.dumps(...)`). Ciphertext is bound to the `"crypt"` domain and key, not to a table, column or row so renaming columns never breaks decryption; do not treat a ciphertext copied between rows as tamper-evident.
 
 ## CRUD and `ModelQuery`
 
@@ -142,7 +142,7 @@ Eager loading and relation helpers:
 - `ScrollMetadata` (used with Inertia `scroll()` props)
 - Query helpers: `paginate_query`, `simple_paginate_query`, `cursor_paginate_query`
 
-Every paginator has `.map(fn)` (e.g. to turn models into API resources, keeping the metadata) and `.to_dict()`, and serializes through `karu.web.json(...)` / `karu.json.dumps(...)` **as its `to_dict()`**. JSON payload shapes (`items` holds the page; there is no `data`/`links`/`meta` envelope — build one from these fields if your clients need it):
+Every paginator has `.map(fn)` (e.g. to turn models into API resources, keeping the metadata) and `.to_dict()`, and serializes through `karu.web.json_response(...)` / `karu.jsonlib.dumps(...)` **as its `to_dict()`**. JSON payload shapes (`items` holds the page; there is no `data`/`links`/`meta` envelope — build one from these fields if your clients need it):
 
 ```text
 Paginator (.paginate):         {"items": [...], "total": 42, "per_page": 15, "current_page": 2,

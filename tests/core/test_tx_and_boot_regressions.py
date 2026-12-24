@@ -31,8 +31,7 @@ from karu.seed import seeder
 from karu.session import StartSession
 from karu.session._resolve import SESSION_STORE_SCOPE_KEY, request_session_store
 from karu.testing import RefreshDatabase, TestClient
-from karu.web import Request, Response, back, text
-from karu.web import json as json_response
+from karu.web import Request, Response, back, json_response, text
 
 
 async def test_explicit_tx_inside_task_run_rolls_back(tmp_path: Path) -> None:
@@ -127,8 +126,8 @@ async def test_refresh_db_defers_after_commit_and_isolates_foreign_tx(tmp_path: 
     mem_drv = MemoryDriver()
 
     def web(router: Any) -> None:
-        async def dispatch_handler(r: Request) -> Response:
-            del r
+        async def dispatch_handler(request: Request) -> Response:
+            del request
             await r_app.queue.dispatch(_DeferredJob("http"))
             return json_response({"in_tx": r_app.db.in_transaction()})
 
@@ -184,12 +183,12 @@ async def test_session_store_isolation_falsey_store_and_clock_proxy(tmp_path: Pa
     )
 
     def web(router: Any) -> None:
-        async def mem_h(r: Request) -> Response:
-            r.session.put("s", "m")
+        async def mem_h(request: Request) -> Response:
+            request.session.put("s", "m")
             return text("m")
 
-        async def file_h(r: Request) -> Response:
-            r.session.put("s", "f")
+        async def file_h(request: Request) -> Response:
+            request.session.put("s", "f")
             return text("f")
 
         mem_cfg = SessionConfig(driver="memory", cookie="mem_sess", secure=False, lifetime=60.0)
@@ -257,11 +256,11 @@ async def test_failover_cache_handles_unwritable_dir(tmp_path: Path) -> None:
 
 
 async def test_previous_url_preserves_percent_encoding() -> None:
-    async def show_product(r: Request) -> Response:
-        return text(r.path)
+    async def show_product(request: Request) -> Response:
+        return text(request.path)
 
-    async def submit(r: Request) -> Response:
-        return back(r, fallback="/")
+    async def submit(request: Request) -> Response:
+        return back(request, fallback="/")
 
     def web(router: Any) -> None:
         router.middleware(StartSession()).group(

@@ -12,7 +12,7 @@ from app.jobs import JOBS
 from app.listeners import LISTENERS
 from app.routes import api, channels, web
 from app.services import Services
-from karu import Options, Registrar, Routes
+from karu import App, Options, Registrar, Routes
 from karu.config import Env
 
 STARTER_ROOT = Path(__file__).resolve().parent.parent
@@ -41,3 +41,8 @@ def create_options(env: Env | None = None) -> Options:
         views_path=str(STARTER_ROOT / "resources" / "views"),
         public_path=str(STARTER_ROOT / "public"),
     )
+
+
+def create_app() -> App:
+    """Build the App for an ASGI server (uvicorn --factory)."""
+    return App(create_options())

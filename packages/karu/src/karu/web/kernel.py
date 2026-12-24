@@ -107,8 +107,8 @@ class Kernel:
         base = self._middleware.for_name(route.stack).without(route.without_middleware)
         return (*base, *route.middleware) if route.middleware else base
 
-    async def _dispatch_route(self, r: Request) -> Response:
-        match = self._router.match(r.method, r.path, r.hostname)
+    async def _dispatch_route(self, request: Request) -> Response:
+        match = self._router.match(request.method, request.path, request.hostname)
         if match.kind == "options":
             return no_content(headers={"Allow": ", ".join(match.allow)}).with_status(200)
         if match.kind == "method_not_allowed":
@@ -116,13 +116,13 @@ class Kernel:
         if match.kind == "fallback":
             fallback = self._router.fallback_handler
             if fallback is not None:
-                return await guard_handler(fallback)(r)
+                return await guard_handler(fallback)(request)
             raise NotFoundError()
         if match.kind == "not_found" or match.route is None:
             raise NotFoundError()
 
         route = match.route
-        r.set_route_info(
+        request.set_route_info(
             name=route.name,
             pattern=route.pattern.raw,
             path_params=match.params,
@@ -133,23 +133,23 @@ class Kernel:
         chain = compose(self._stack_for(route), guard_handler(route.handler))
         if route.timeout is not None and route.timeout > 0:
             try:
-                resp = await asyncio.wait_for(chain(r), timeout=route.timeout)
+                resp = await asyncio.wait_for(chain(request), timeout=route.timeout)
             except TimeoutError as exc:
                 raise RequestTimeoutError("Request handler timed out.") from exc
         else:
-            resp = await chain(r)
-        check_unawaited(r)  # an un-awaited authorize() in route middleware fails closed too
+            resp = await chain(request)
+        check_unawaited(request)  # an un-awaited authorize() in route middleware fails closed too
         return resp
 
     async def _run_post_response(
-        self, r: Request, unit: UnitScope, reporter: ErrorReporterProtocol | None
+        self, request: Request, unit: UnitScope, reporter: ErrorReporterProtocol | None
     ) -> None:
-        after_hooks = r.pop_after_response()
+        after_hooks = request.pop_after_response()
         if after_hooks:
             snap = snapshot_for_finish()
             for fn in after_hooks:
                 await asyncio.create_task(run_hook(fn, reporter, "after_response"), context=snap)
-        bg_tasks = r.pop_background_tasks()
+        bg_tasks = request.pop_background_tasks()
         if bg_tasks:
             bg_ctx = create_background_context(unit)
             for fn in bg_tasks:

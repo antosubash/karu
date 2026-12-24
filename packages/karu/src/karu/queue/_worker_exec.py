@@ -159,7 +159,14 @@ async def settle_debounced(
     manager: Any, envelope: JobEnvelope, driver: Any, receipt_id: str | None, tracker: Any
 ) -> bool:
     """Ack (without running) a job that a newer dispatch replaced; True when it was settled."""
-    if envelope.debounce_key is None or await claim_debounced(manager, envelope):
+    if envelope.debounce_key is None:
+        return False
+    try:
+        if await claim_debounced(manager, envelope):
+            return False
+    except Exception as exc:
+        # An unreachable cache must not use up the job's tries: better one extra run.
+        log_job_event(manager, "warning", "queue.job.debounce_failed", envelope, error=str(exc))
         return False
     if driver is not None and receipt_id is not None:
         await driver.ack(receipt_id)

@@ -69,5 +69,6 @@ def resume_routes(r: Any, *, path: str = "/workflows/resume") -> None:
     ``GET`` shows a confirmation page and only ``POST`` resumes the run.
     """
     uri = f"{path.rstrip('/')}/{{token}}"
-    r.get(uri, _confirm).name(RESUME_ROUTE)
+    # Set directly: name() would add the prefix of a named group, and resume_url() needs this name.
+    r.get(uri, _confirm).route_name = RESUME_ROUTE
     r.post(uri, _resume)

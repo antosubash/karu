@@ -207,6 +207,19 @@ async def test_resume_url_without_the_route_names_the_fix(tmp_path: Path) -> Non
         assert "resume_routes" in ((await karu.workflow.status(rid)).error or "")
 
 
+async def test_resume_route_works_inside_a_named_group(tmp_path: Path) -> None:
+    def _routes(r: Any) -> None:
+        r.prefix("/admin").name("admin.").group(resume_routes)
+
+    async with _running_app(tmp_path, "memory", routes=Routes(api=_routes)) as (client, _):
+        rid = await karu.workflow.start(Approval)
+        await _drain(client)
+        assert "/admin/workflows/resume/" in links["approve"]
+        assert (await client.post(links["approve"])).status_code == 202
+        await _drain(client)
+        assert (await karu.workflow.status(rid)).status == "completed"
+
+
 # --- Events ---
 
 
@@ -235,6 +248,26 @@ async def test_one_event_each_time_a_run_ends(tmp_path: Path, store_kind: str) -
         await karu.workflow.retry(failed)
         await _drain(client)
         assert len(seen) == 4
+
+
+async def test_event_is_sent_when_the_parent_cannot_be_woken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(*_: Any) -> None:
+        raise ConnectionError("queue is down")
+
+    async with _running_app(tmp_path, "memory") as (client, queue):
+        seen: list[Any] = []
+        client.app.events.listen(RunCancelled, seen.append)
+        await karu.workflow.start(Parent)
+        await _drain(client)
+        store = client.app.workflows.store
+        child = next(r for r in await store.list_runs() if r.parent_run_id is not None)
+        with monkeypatch.context() as patch:
+            patch.setattr(queue, "push", refuse)
+            with pytest.raises(ConnectionError):
+                await karu.workflow.cancel(child.id)
+        assert seen == [RunCancelled(child.id, "ops.napper")]
 
 
 async def test_a_failing_listener_does_not_undo_the_run(tmp_path: Path) -> None:

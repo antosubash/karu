@@ -42,24 +42,39 @@ def validate_cache_backed_jobs(
     driver = str(cfg.queue.driver).strip().lower()
     instance = queue_connections.get(driver)
     shared = driver in ("redis", "database") or bool(getattr(instance, "is_shared", False))
-    stores = opts.cache_stores
-    memory_cache = not stores and str(cfg.cache.driver).strip().lower() == "memory"
-    if not (shared and memory_cache):
+    if opts.cache_stores:
         return
-    for label, option in (("Unique", "unique"), ("Debounced", "debounce_for")):
-        names = sorted(
-            str(getattr(j, "__karu_job_name__", None) or getattr(j, "__name__", j))
-            for j in jobs
-            if _option_set(getattr(j, option, None))
-        )
-        if names:
+    cache = str(cfg.cache.driver).strip().lower()
+    if cache == "discard" and driver not in ("sync", "discard"):
+        if names := _jobs_with(jobs, "debounce_for"):
             errors.append(
                 ValueError(
-                    f"{label} job(s) {', '.join(names)} need a shared cache store, but "
+                    f"Debounced job(s) {names} need a cache store, but CACHE_DRIVER is 'discard', "
+                    "which stores nothing. Set another CACHE_DRIVER or drop debounce_for."
+                )
+            )
+        return
+    if not (shared and cache == "memory"):
+        return
+    for label, option in (("Unique", "unique"), ("Debounced", "debounce_for")):
+        if names := _jobs_with(jobs, option):
+            errors.append(
+                ValueError(
+                    f"{label} job(s) {names} need a shared cache store, but "
                     f"QUEUE_DRIVER={driver!r} is shared across processes and CACHE_DRIVER is "
                     f"'memory'. Set CACHE_DRIVER=redis (or database/file) or drop {option}."
                 )
             )
+
+
+def _jobs_with(jobs: tuple[Any, ...], option: str) -> str:
+    return ", ".join(
+        sorted(
+            str(getattr(j, "__karu_job_name__", None) or getattr(j, "__name__", j))
+            for j in jobs
+            if _option_set(getattr(j, option, None))
+        )
+    )
 
 
 def _option_set(value: Any) -> bool:

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import uuid
 from dataclasses import replace
 from typing import Any
 
 from karu._internal.protocols import NoOpTracer
+from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx
 from karu.metrics.collectors import record_queue_job
-from karu.queue._debounce import apply_debounce, restore_debounce
+from karu.queue._debounce import plan_debounce, record_debounce
 from karu.queue._manager_helpers import (
     assert_shared_batch_store,
     push_many,
@@ -19,6 +21,7 @@ from karu.queue._manager_helpers import (
     release_unique_many,
     retry_failed_impl,
 )
+from karu.queue._worker_exec import log_job_event
 from karu.queue.callbacks import as_callback_list, encode_batch_callbacks, encode_callback
 from karu.queue.chains import Batch, BatchOutcome
 from karu.queue.contracts import JobEnvelope, now_ts
@@ -159,7 +162,7 @@ async def _push_items(
     drv = manager.use(target_conn)
     acquired_locks: list[JobEnvelope] = []
     ready_envs: list[JobEnvelope] = []
-    debounced: list[tuple[JobEnvelope, tuple[str, Any]]] = []
+    debounced: list[tuple[str, JobEnvelope]] = []
     try:
         for job_obj, env, unique, unique_for in items:
             if unique:
@@ -169,9 +172,9 @@ async def _push_items(
                 acquired_locks.append(acquired)
                 ready_envs.append(acquired)
             elif env.debounce_key is not None and not isinstance(drv, SyncDriver):
-                latest, undo = await apply_debounce(manager, job_obj, env, driver=drv)
-                debounced.append((latest, undo))
-                ready_envs.append(latest)
+                planned = await plan_debounce(manager, job_obj, env, driver=drv)
+                debounced.append((env.debounce_key, planned))
+                ready_envs.append(planned)
             elif env.debounce_key is not None:
                 ready_envs.append(replace(env, debounce_key=None))
             else:
@@ -179,10 +182,30 @@ async def _push_items(
         await _push_many_observed(manager, drv, ready_envs)
     except BaseException:
         await release_unique_many(manager.cache, acquired_locks)
-        for latest, undo in reversed(debounced):
-            await restore_debounce(manager, latest, undo)
         raise
+    if debounced:
+        await _record_debounced(manager, debounced)
     return ready_envs
+
+
+async def _record_debounced(manager: Any, items: list[tuple[str, JobEnvelope]]) -> None:
+    async def _record() -> None:
+        for key, envelope in items:
+            try:
+                await record_debounce(manager, key, envelope)
+            except Exception as exc:
+                # The job is queued. Without the record an older one may run as well.
+                log_job_event(
+                    manager, "warning", "queue.job.debounce_failed", envelope, error=str(exc)
+                )
+
+    # The queue may share the open transaction, and a rollback must not replace the previous job.
+    if current_tx() is None:
+        await _record()
+    else:
+        result = schedule_after_commit(_record)
+        if inspect.isawaitable(result):
+            await result
 
 
 async def dispatch_bulk_impl(

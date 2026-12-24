@@ -126,9 +126,10 @@ class ReindexPost:
 ```
 
 - Each dispatch waits `debounce_for` seconds (or the dispatch's own `delay`, if that is longer). When its turn comes, the worker drops it if a newer dispatch with the same `debounce_id()` was made. Without a `debounce_id`, all dispatches of that job type are one group.
-- `max_wait` limits the total wait while dispatches keep coming, counted from the oldest one still waiting.
+- `max_wait` limits the total wait while dispatches keep coming, counted from the oldest one still waiting. The first dispatch after that limit always runs, even if newer ones arrive before a busy worker gets to it. `max_wait` never shortens a dispatch's own longer `delay`.
+- Debouncing saves work; it does not guarantee a single run. If the cache is unreachable, or a process stops in the middle of a dispatch, a replaced job may still run.
 - A retry of a failed job is dropped too once a newer dispatch exists. `queue:retry` always runs the job.
-- The state lives in the cache. As with unique jobs, a shared queue (`database`, `redis`) needs a shared cache store; Karu refuses `CACHE_DRIVER=memory` at startup.
+- The state lives in the cache. As with unique jobs, a shared queue (`database`, `redis`) needs a shared cache store; Karu refuses `CACHE_DRIVER=memory` at startup. `CACHE_DRIVER=discard` is refused too, because it stores nothing.
 - Jobs in a chain or batch, on the `sync` queue, or sent with `dispatch_sync` are never delayed or dropped.
 - A job can't be both `unique` and debounced.
 

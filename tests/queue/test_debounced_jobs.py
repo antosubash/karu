@@ -16,6 +16,7 @@ from karu._internal.clock import FrozenClock
 from karu._internal.errors import StartupError
 from karu._internal.json import SecretStr
 from karu.cache import CacheManager, FileStore, MemoryStore
+from karu.cache.stores_extra import DiscardStore
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import open_db
@@ -185,6 +186,85 @@ async def test_failed_push_keeps_the_previous_dispatch(
         with pytest.raises(ConnectionError):
             await setup.dispatch(1, "b")
     assert await setup.after(30) == ["1:a"]
+
+
+async def test_max_wait_holds_when_workers_are_behind(setup: Setup) -> None:
+    for second in range(0, 150, 5):  # a dispatch every 5 seconds and no free worker
+        await setup.dispatch(1, str(second))
+        setup.clock.travel(timedelta(seconds=5))
+    # 120 is the first dispatch past the limit. 145 is not due yet.
+    assert await setup.after(0) == ["1:120"]
+    assert await setup.after(30) == ["1:145"]
+
+
+async def test_a_longer_own_delay_is_kept_and_remembered(setup: Setup) -> None:
+    day = 86400.0
+    assert await setup.queue.dispatch(Reindex(1, "alone"), delay=3600) is not None
+    assert await setup.after(3599) == []
+    assert await setup.after(1) == ["1:alone"]
+
+    assert await setup.queue.dispatch(Reindex(2, "old"), delay=5 * day) is not None
+    await setup.dispatch(2, "new")
+    assert await setup.after(30) == ["2:new"]
+    assert await setup.after(5 * day) == []
+
+
+async def test_unreachable_cache_does_not_lose_the_job(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(*_: Any, **__: Any) -> None:
+        raise ConnectionError("cache is down")
+
+    await setup.dispatch(1, "a")
+    with monkeypatch.context() as patch:
+        patch.setattr(CacheManager, "get", refuse)
+        assert await setup.after(30) == ["1:a"]
+
+    await setup.dispatch(2, "a")
+    setup.clock.travel(timedelta(seconds=1))
+    with monkeypatch.context() as patch:
+        patch.setattr(CacheManager, "compare_and_swap", refuse)
+        await setup.dispatch(2, "b")
+    assert await setup.after(30) == ["2:a", "2:b"]
+
+
+async def test_rolled_back_dispatch_keeps_the_previous_one(tmp_path: Path) -> None:
+    runs.clear()
+    clock = FrozenClock(datetime(2026, 7, 1, tzinfo=UTC))
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'q.db'}")))
+    try:
+        await create_queue_tables(Schema(db))
+        cache = CacheManager({"default": FileStore(tmp_path / "cache", clock=clock)}, clock=clock)
+        driver = DatabaseDriver(db, clock=clock)
+        queue = QueueManager({"q": driver}, default="q", cache=cache, clock=clock)
+        queue.register_job(Reindex)
+        setup = Setup(queue, driver, clock)
+        await setup.dispatch(1, "a")
+        with pytest.raises(RuntimeError, match="undo"):
+            async with db.transaction():
+                await queue.dispatch(Reindex(1, "b"), after_commit=False)
+                raise RuntimeError("undo")
+        assert await setup.after(30) == ["1:a"]
+
+        await setup.dispatch(1, "c")
+        async with db.transaction():
+            await queue.dispatch(Reindex(1, "d"), after_commit=False)
+        assert await setup.after(30) == ["1:d"]
+    finally:
+        await db.close()
+
+
+async def test_discard_cache_is_refused() -> None:
+    cache = CacheManager({"default": DiscardStore()})
+    queue = QueueManager({"q": MemoryDriver()}, default="q", cache=cache)
+    queue.register_job(Reindex)
+    with pytest.raises(QueueError, match="discard"):
+        await queue.dispatch(Reindex(1, "a"))
+
+    env = read_testing_env({"QUEUE_DRIVER": "database", "CACHE_DRIVER": "discard"})
+    with pytest.raises(StartupError, match="stores nothing"):
+        App(Options(env=env, jobs=(Reindex,)))
+    App(Options(env=read_testing_env({"CACHE_DRIVER": "discard"}), jobs=(Reindex,)))
 
 
 async def test_failed_job_retried_by_hand_always_runs() -> None:

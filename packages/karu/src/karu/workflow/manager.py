@@ -275,8 +275,10 @@ class WorkflowManager:
             if existing is None:
                 raise WorkflowNotFoundError(f"Workflow run {run_id!r} not found.")
             return existing
-        await self._wake_parent(updated)
-        await self._announce_end(updated)
+        try:
+            await self._wake_parent(updated)
+        finally:
+            await self._announce_end(updated)
         return updated
 
     async def retry(self, run_id: str) -> WorkflowRun:
@@ -475,8 +477,10 @@ class WorkflowManager:
         )
         if updated is None:
             return await self._store.get_run(claimed.id)
-        await self._wake_parent(updated)
-        await self._announce_end(updated)
+        try:
+            await self._wake_parent(updated)
+        finally:
+            await self._announce_end(updated)
         return updated
 
     async def run_once(self, run_id: str) -> WorkflowRun | None:

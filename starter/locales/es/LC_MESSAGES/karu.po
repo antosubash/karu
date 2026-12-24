@@ -14,6 +14,9 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
+msgid "A new conversation needs a message."
+msgstr "Una conversación nueva necesita un mensaje."
+
 msgid "Authentication required."
 msgstr "Debes iniciar sesión."
 
@@ -33,6 +36,9 @@ msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión
 
 msgid "CSRF token mismatch: no active session."
 msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
+
+msgid "Chat requests must be application/json."
+msgstr "Los mensajes del chat deben enviarse como application/json."
 
 #, python-brace-format
 msgid "Could not reach the OAuth provider '{name}'."
@@ -519,6 +525,9 @@ msgstr "La firma ha caducado."
 msgid "Signed Content-Type header mismatch."
 msgstr "La cabecera Content-Type no coincide con la firmada."
 
+msgid "Something went wrong while answering. Please try again."
+msgstr "Algo ha ido mal al responder. Vuelve a intentarlo."
+
 msgid "Storage URL signature has expired."
 msgstr "La firma de la URL del archivo ha caducado."
 
@@ -550,11 +559,17 @@ msgstr "Gracias"
 msgid "The OAuth provider refused the login: {reason}."
 msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
 
+msgid "The conversation id is invalid."
+msgstr "El identificador de la conversación no es válido."
+
 msgid "The field is invalid."
 msgstr "El campo no es válido."
 
 msgid "The given data was invalid."
 msgstr "Los datos enviados no son válidos."
+
+msgid "The model declined to answer this message."
+msgstr "El modelo no ha querido responder a este mensaje."
 
 msgid "The password is incorrect."
 msgstr "La contraseña es incorrecta."
@@ -655,6 +670,9 @@ msgstr "No tienes permiso para realizar esta acción."
 
 msgid "This channel subscription is not authorized."
 msgstr "No tienes permiso para suscribirte a este canal."
+
+msgid "This conversation is out of date. Reload it and try again."
+msgstr "Esta conversación no está actualizada. Recárgala y vuelve a intentarlo."
 
 msgid "This link is invalid or has expired."
 msgstr "Este enlace no es válido o ha caducado."

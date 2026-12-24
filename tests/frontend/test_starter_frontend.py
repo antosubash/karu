@@ -22,6 +22,7 @@ from karu.config import read_testing_env
 from karu.console.builtin import standalone_commands
 from karu.console.runner import Console
 from karu.crypt import generate_key
+from karu.docs import list_docs
 from karu.scaffold import scaffold_app
 from karu.testing import TestClient
 
@@ -258,7 +259,7 @@ def test_karu_wheel_bundles_template_and_scaffolds_in_clean_venv(tmp_path: Path)
     assert "karu/_starter_template/.env.example" in names
     assert "karu/_starter_template/.gitignore" in names
     bundled_docs = {n for n in names if n.startswith("karu/docs/") and n.endswith(".md")}
-    assert len(bundled_docs) == 11, f"Expected 11 bundled docs, got {sorted(bundled_docs)}"
+    assert bundled_docs == {f"karu/docs/{name}" for name in list_docs()}
     bundled_skills = {
         n
         for n in names

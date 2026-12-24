@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Localization (`karu.i18n`):** Translate an app with gettext `.po` files (`Options(locales_path=...)` and the `karu[i18n]` extra, which installs Babel). `SetLocale` picks the language from the user's `preferred_locale`, the session, or the browser. Python code, Jinja templates, React pages (`useI18n`), validation and error messages, notifications, auth emails and queued jobs all follow it. `i18n:extract` collects the text, `i18n:check` and `assert_translations_complete()` find what is missing, and packages can bring their own translations. The starter app is in English and Spanish.
+- **AI agents (`karu.ai`, optional extra `karu[ai]`):** Pydantic AI agents get the app's model (`AI_MODEL`, `Options(ai_model=...)`), its API keys from `.env`, and its tracer through the `ai.Karu()` capability. `ai.chat()` streams answers in the Vercel AI SDK's format and saves the conversation, also when the client leaves halfway. Conversations are kept in SQLite or PostgreSQL (`ai.conversations_migration()`, `ai:prune`) and belong to one user. Tests use `client.fake_ai()` and `contract_conversation_store`. The starter app has a chat page.
 
 ### Changed
 

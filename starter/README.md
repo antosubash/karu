@@ -24,6 +24,7 @@ uv run karu key:generate --show
 - `GET /` — Welcome Inertia page (`home`)
 - `GET /notes`, `POST /notes` — Notes Inertia page and form submission (`notes.index`, `notes.store`)
 - `POST /locale` — Remember the visitor's language and reload the page (`locale.update`)
+- `GET /chat`, `POST /chat`, `POST /conversations` — AI chat page with streamed answers and saved conversations (`chat.*`, `conversations.store`)
 - `GET /api/ping` — JSON health payload (`api.ping`)
 - `GET /api/notes`, `GET /api/notes/{note}`, `POST /api/notes` — Notes JSON API (`api.notes.*`)
 - `GET /api/auth/csrf`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` — Session auth JSON API (`api.auth.*`)
@@ -32,6 +33,21 @@ uv run karu key:generate --show
 ## Languages
 
 The app is in English and Spanish. The switcher on the welcome page changes the language, and `locales/es/` holds the translations. After changing text, run `uv run python starter/main.py i18n:extract` and translate the new entries; a test fails while any are missing.
+
+## AI Chat
+
+The chat page needs a model. Install a provider and set `AI_MODEL` and its key in `.env`:
+
+```bash
+uv add 'pydantic-ai-slim[anthropic]'
+```
+
+```dotenv
+AI_MODEL=anthropic:claude-sonnet-5-6
+ANTHROPIC_API_KEY=...
+```
+
+The agent is in `app/agents/assistant.py` and the handlers are in `app/handlers/chat.py`.
 
 ## Authentication Wiring
 

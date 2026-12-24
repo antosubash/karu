@@ -117,6 +117,12 @@ async def test_exclusions_win_over_requested_paths(tmp_path: Path) -> None:
     assert child["props"]["auth"] == {"notes": {"y": 2}}
 
 
+async def test_an_endlessly_deep_path_finds_nothing(tmp_path: Path) -> None:
+    async with TestClient(_page_app(tmp_path, {"a": {"b": 1}, "other": 1})) as client:
+        page = await _visit(client, **_partial(only="a" + ".a" * 32, exclude="other" + ".a" * 32))
+    assert not {"a", "other"} & page["props"].keys()
+
+
 async def test_a_path_into_a_list_does_not_replace_the_list(tmp_path: Path) -> None:
     props = {"log": inertia.merge([1, 2]), "box": inertia.merge({"rows": [1]}), "user": None}
     only = "log.0,box.rows.0,user.name"

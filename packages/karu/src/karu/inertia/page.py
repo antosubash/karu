@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 __all__ = ["INERTIA_FLASH_KEY", "Page", "relative_url", "resolve_page_dict"]
 
 INERTIA_FLASH_KEY = "_inertia_flash"
+# Visitors choose the paths, and checking one takes time that grows with the square of its depth.
+_MAX_PATH_DEPTH = 32
 
 
 def _by_first_key(paths: list[list[str]]) -> dict[str, list[list[str]]]:
@@ -79,6 +81,10 @@ def _covers(paths: set[str], path: str) -> bool:
 
 def split_csv_header(raw: str) -> set[str]:
     return {item.strip() for item in raw.split(",") if item.strip()}
+
+
+def _split_paths_header(raw: str) -> set[str]:
+    return {path for path in split_csv_header(raw) if path.count(".") < _MAX_PATH_DEPTH}
 
 
 def _extract_session_errors(request: Request, bag: str) -> dict[str, list[str]]:
@@ -178,14 +184,15 @@ class _PropResolver:
     def __init__(self, request: Request, component: str) -> None:
         headers = request.headers
         self.partial = headers.get("x-inertia-partial-component", "") == component
-        self.excluded = split_csv_header(headers.get("x-inertia-partial-except", ""))
-        self.reset = split_csv_header(headers.get("x-inertia-reset", ""))
+        self.excluded = _split_paths_header(headers.get("x-inertia-partial-except", ""))
+        self.reset = _split_paths_header(headers.get("x-inertia-reset", ""))
         # The client also asks for the paths it resets, but doesn't merge them into the prop it
         # has, so those need the whole prop.
-        asked = split_csv_header(headers.get("x-inertia-partial-data", ""))
+        partial_data = headers.get("x-inertia-partial-data", "")
+        asked = _split_paths_header(partial_data)
         only = {path.split(".")[0] if path in self.reset else path for path in asked}
         self.only = {path for path in only if not _covers(self.excluded, path)}
-        self.names_props = bool(asked)
+        self.names_props = bool(split_csv_header(partial_data))
         self.held_once_keys = split_csv_header(headers.get("x-inertia-except-once-props", ""))
         intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
         self.prepend = intent == "prepend"

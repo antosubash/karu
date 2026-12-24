@@ -8,9 +8,16 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from karu._internal.models import is_mapped
 from karu._internal.scope import after_commit, require_app
 from karu.event.dispatcher import ListenerRegistration
-from karu.search._models import find_record, is_in_default_db, record_key, registered_class
+from karu.search._models import (
+    find_record,
+    is_in_default_db,
+    is_trashed,
+    record_key,
+    registered_class,
+)
 from karu.search.manager import is_syncing_disabled
 from karu.search.types import (
     Searchable,
@@ -51,7 +58,7 @@ class SearchSyncJob:
         written: dict[str, Any] | None = None
         for attempt in range(_MAX_WRITES):
             record = await find_record(app, model_cls, self.record_key)
-            document = None if record is None else extract_document(record)
+            document = None if record is None else extract_document(record, model_cls=model_cls)
             current = None if document is None else to_json_document(document)
             if attempt and current == written:
                 return
@@ -91,8 +98,10 @@ def wire_searchable_models(app: Any) -> None:
         job = SearchSyncJob(index_name, doc_id, record_key(record))
         if queue and in_default_db:
             write = partial(app.queue.dispatch, job, queue=queue)
-        elif in_default_db and type(record) is not model_cls:
-            write = job.handle  # reads the row as the registered class, like search:import
+        elif in_default_db and (type(record) is not model_cls or is_mapped(model_cls)):
+            # Reads the row as the registered class, like search:import, and with the relations
+            # that a SQLAlchemy model always loads.
+            write = job.handle
         elif deleted:
             write = partial(app.search.engine.delete, index_name, [doc_id])
         else:
@@ -108,7 +117,7 @@ def wire_searchable_models(app: Any) -> None:
             return
         model_cls = registered_class(app, record)
         if model_cls is not None:
-            deleted = isinstance(event, Deleted)
+            deleted = isinstance(event, Deleted) or is_trashed(record)
             await _reported(record, lambda: _sync(record, model_cls, deleted=deleted))
 
     # after_commit=False runs the listeners at once, while without_syncing_to_search() still

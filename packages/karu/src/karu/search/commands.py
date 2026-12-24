@@ -129,7 +129,7 @@ class SearchImportCommand:
         if unimportable:
             c.error(
                 f"Cannot import {', '.join(unimportable)}: define searchable_as(), search_key() "
-                "and to_searchable_array() on a karu.model class (or a class with from_row()), or "
+                "and to_searchable_array() on a model class (or a class with from_row()), or "
                 "provide an all_searchable() loader returning mappings."
             )
             return 1

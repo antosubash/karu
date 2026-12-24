@@ -12,7 +12,7 @@ from starlette.responses import FileResponse
 
 from karu.cookie import Cookie
 from karu.web._file_send import FileSendContext, open_regular_file, send_opened_file
-from karu.web.body import ASGIReceive
+from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.response import Response
 
 type ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
@@ -184,17 +184,20 @@ async def _cancel_task(task: asyncio.Task[Any]) -> None:
 
 async def send_stream(
     send: ASGISend,
-    raw_receive: ASGIReceive,
+    receive: BoundedReceive,
     resp: Response,
     *,
     head_request: bool,
-    disconnect_event: asyncio.Event,
     stop_event: asyncio.Event | None = None,
-) -> tuple[int, bool]:
-    """Stream response chunks in one producer task with prompt disconnect/shutdown cleanup."""
+) -> int:
+    """Stream response chunks in one producer task with prompt disconnect/shutdown cleanup.
+
+    ``receive.disconnected`` tells whether the client left before the end.
+    """
     factory = resp.stream_factory
     if factory is None:
         raise ValueError("send_stream requires response.stream_factory to be set.")
+    disconnect_event = receive.disconnected
 
     raw_headers = build_raw_headers(
         resp.headers,
@@ -206,11 +209,11 @@ async def send_stream(
     await send({"type": "http.response.start", "status": resp.status, "headers": raw_headers})
     if head_request:
         await send({"type": "http.response.body", "body": b"", "more_body": False})
-        return resp.status, disconnect_event.is_set()
+        return resp.status
 
     queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=1)
     producer = asyncio.create_task(_produce_stream(factory, queue))
-    watch_task = asyncio.create_task(_watch_disconnect(raw_receive, disconnect_event))
+    watch_task = asyncio.create_task(receive.watch_disconnect())
     disconnect_wait = asyncio.create_task(disconnect_event.wait())
     stop_wait: asyncio.Task[Any] | None = (
         asyncio.create_task(stop_event.wait()) if stop_event is not None else None
@@ -219,11 +222,9 @@ async def send_stream(
     if stop_wait is not None:
         waiters.append(stop_wait)
 
-    client_gone = False
     try:
         while True:
             if disconnect_event.is_set():
-                client_gone = True
                 break
             if stop_event is not None and stop_event.is_set():
                 break
@@ -237,7 +238,6 @@ async def send_stream(
                         }
                     )
                 if disconnect_event.is_set():
-                    client_gone = True
                     break
                 if producer.cancelled():
                     raise asyncio.CancelledError("Stream producer task was cancelled.")
@@ -257,14 +257,12 @@ async def send_stream(
             if get_task not in done:
                 await _cancel_task(get_task)
                 if disconnect_event.is_set():
-                    client_gone = True
                     break
                 if stop_event is not None and stop_event.is_set():
                     break
                 continue
             item = get_task.result()
             if disconnect_event.is_set():
-                client_gone = True
                 break
             await send({"type": "http.response.body", "body": item, "more_body": True})
     finally:
@@ -273,9 +271,9 @@ async def send_stream(
             await _cancel_task(task)
         await _cancel_task(watch_task)
 
-    if not client_gone and not disconnect_event.is_set():
+    if not disconnect_event.is_set():
         await send({"type": "http.response.body", "body": b"", "more_body": False})
-    return resp.status, client_gone or disconnect_event.is_set()
+    return resp.status
 
 
 @contextlib.asynccontextmanager

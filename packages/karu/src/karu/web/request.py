@@ -8,7 +8,7 @@ from typing import Any
 
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
 
-from karu._internal.routepattern import normalize_uri
+from karu._internal.routepattern import normalize_path
 from karu.web._request_ext import RequestExtMixin
 from karu.web.body import BoundedReceive, Limits
 from karu.web.form import (
@@ -31,6 +31,7 @@ from karu.web.input import (
     extract_bearer_token,
     format_full_url,
     format_request_root,
+    is_json_media_type,
     media_type,
     negotiate_media_type,
     parse_cookies,
@@ -47,11 +48,9 @@ class Request(RequestExtMixin):
     """Per-request view over an ASGI scope and streaming BoundedReceive."""
 
     __slots__ = (
-        "_after_response", "_app", "_background_tasks", "_cookies", "_form_data",
-        "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only",
-        "_json_value", "_limits", "_method", "_path", "_path_params", "_precognitive",
-        "_query_params", "_raw_path", "_raw_query", "_reason", "_receive", "_request_id",
-        "_route_name", "_route_pattern", "_scope", "_session", "_transforms",
+        "_headers", "_host", "_ip", "_is_secure", "_json_loaded", "_json_only", "_json_value",
+        "_limits", "_method", "_path", "_path_params", "_query_params", "_raw_path", "_raw_query",
+        "_receive", "_route_name", "_route_pattern", "_scope", "_transforms",
     )  # fmt: skip
 
     def __init__(
@@ -67,6 +66,7 @@ class Request(RequestExtMixin):
         limits: Limits | None = None,
         path: str | None = None,
         request_id: str = "",
+        json_only: bool = False,
     ) -> None:
         self._scope = scope
         self._receive = receive
@@ -80,12 +80,14 @@ class Request(RequestExtMixin):
         self._method = str(scope.get("method", "GET")).upper()
         self._raw_path = coerce_raw_path(scope.get("raw_path"), str(scope.get("path", "/")))
         self._raw_query = coerce_raw_bytes(scope.get("query_string"), "")
-        self._path = normalize_uri(path if path is not None else str(scope.get("path", "/")))
+        self._path = normalize_path(path if path is not None else str(scope.get("path", "/")))
         self._cookies: dict[str, str] | None = None
         self._query_params: QueryParams | None = None
         self._path_params: dict[str, str] = {}
         self._route_name = self._route_pattern = ""
-        self._json_only = self._json_loaded = self._precognitive = False
+        self._json_only = json_only
+        self._json_loaded = self._precognitive = False
+        self._reason: str | None = None
         self._session: Any = None
         self._transforms: list[InputTransform] = []
         self._json_value: Any = None
@@ -191,20 +193,35 @@ class Request(RequestExtMixin):
         pattern: str,
         path_params: dict[str, str],
         limits: Limits | None = None,
-        json_only: bool = False,
+        json_only: bool | None = None,
         precognitive: bool = False,
     ) -> None:
+        """Record the matched route and enforce its body limits before the body is read.
+
+        ``json_only=None`` keeps what the API prefix decided.
+        """
         self._route_name, self._route_pattern, self._path_params = name, pattern, path_params
-        self._json_only, self._precognitive = json_only, precognitive
+        self._precognitive = precognitive
+        if json_only is not None:
+            self._json_only = json_only
+        cap = None
         if limits is not None:
             self._limits = limits
-            if (cap := route_body_limit(limits, self.content_type)) is not None:
-                self._receive.set_limit(cap)
+            cap = route_body_limit(limits, self.content_type)
+        if cap is not None:
+            self._receive.set_limit(cap)
+        else:
+            self._receive.check_limit()
 
     @property
     def content_type(self) -> str:
-        """The body's media type in lower case, without parameters such as ``charset``."""
+        """Lowercase media type of the request body, without parameters."""
         return media_type(self._headers)
+
+    @property
+    def is_json(self) -> bool:
+        """True when the body is declared as JSON (``application/json`` or ``*/*+json``)."""
+        return is_json_media_type(self.content_type)
 
     def path_value(self, name: str, default: str = "") -> str:
         return self._path_params.get(name, default)
@@ -277,8 +294,11 @@ class Request(RequestExtMixin):
 
     async def all_input(self) -> dict[str, Any]:
         return await merge_request_input(
-            self.query_params, self.content_type, self._transforms, self.json, self.form
+            self.query_params, self.content_type, self._transforms, self._json_input, self.form
         )
+
+    async def _json_input(self) -> Any:
+        return await self.json() if await self.body() else {}  # no body is no input, not a 400
 
     async def input(self, key: str, default: Any = None) -> Any:
         return lookup_dot(await self.all_input(), key, default)

@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from karu.web.redirect import _normalize_origin
+from karu._internal.hostpattern import parse_origin
+from karu.web.redirect import encode_location
 
 if TYPE_CHECKING:
     from karu.testing.client import TestClient
@@ -56,7 +57,8 @@ def redirect_location_matches(
     expected: str, actual: str | None, request_url: httpx.URL | None
 ) -> bool:
     """Match exact Location or same-origin absolute URL (preserving path, query, and fragment)."""
-    if actual == expected:
+    accepted = (expected, encode_location(expected))
+    if actual in accepted:
         return True
     if not actual or request_url is None or not expected.startswith("/"):
         return False
@@ -64,11 +66,9 @@ def redirect_location_matches(
         parts = urlsplit(actual)
     except ValueError:
         return False
-    if parts.username is not None or parts.password is not None:
-        return False
     req_netloc = request_url.netloc.decode("ascii")
-    target_origin = _normalize_origin(parts.scheme, parts.netloc)
-    req_origin = _normalize_origin(request_url.scheme, req_netloc)
+    target_origin = parse_origin(actual)
+    req_origin = parse_origin(f"{request_url.scheme}://{req_netloc}")
     if target_origin is None or target_origin != req_origin:
         return False
     actual_rel = parts.path
@@ -76,7 +76,7 @@ def redirect_location_matches(
         actual_rel = f"{actual_rel}?{parts.query}"
     if parts.fragment:
         actual_rel = f"{actual_rel}#{parts.fragment}"
-    return actual_rel == expected
+    return actual_rel in accepted
 
 
 # Minimal valid magic-byte payloads matching karu.validation.sniff_mime.

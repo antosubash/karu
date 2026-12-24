@@ -287,7 +287,7 @@ async def test_middleware_stacks_reverb_and_reverb_start_wiring() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. PreventStaleDatabaseReads middleware & DB.use_write_pdo()
+# 4. PreventStaleDatabaseReads middleware & DB.use_writer()
 # ---------------------------------------------------------------------------
 
 
@@ -322,7 +322,7 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
                 return json_response({"written": True})
 
             async def force_primary(req: Request) -> Response:
-                req.app.db.use_write_pdo()
+                req.app.db.use_writer()
                 val = await req.app.db.scalar("SELECT name FROM items LIMIT 1")
                 return json_response({"source": val})
 
@@ -348,7 +348,7 @@ async def test_prevent_stale_database_reads_pins_primary_within_window(tmp_path:
             r0 = await client.get("/item")
             assert r0.json() == {"source": "from-replica"}
 
-            # Explicit db.use_write_pdo() pins reads to primary for the current request.
+            # Explicit db.use_writer() pins reads to primary for the current request.
             r_force = await client.get("/force")
             assert r_force.json() == {"source": "from-primary"}
 

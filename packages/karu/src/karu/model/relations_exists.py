@@ -37,7 +37,7 @@ _NEGATE_MAP: dict[str, tuple[str, int]] = {"<": (">=", 0), "<=": (">", 0)}
 class _ExistsSubquery:
     """Adapter exposing a correlated SQLAlchemy Core SELECT to Query.where_exists()."""
 
-    __slots__ = ("_stmt", "columns", "orders", "unions", "wheres")
+    __slots__ = ("_stmt", "columns", "havings", "orders", "unions", "wheres")
 
     def __init__(self, stmt: Any, wheres: tuple[Any, ...] = ()) -> None:
         self._stmt = stmt
@@ -45,6 +45,7 @@ class _ExistsSubquery:
         self.orders: tuple[Any, ...] = ()
         self.wheres = wheres
         self.unions: tuple[Any, ...] = ()
+        self.havings: tuple[Any, ...] = ()
 
     def to_select(self) -> Any:
         return self._stmt

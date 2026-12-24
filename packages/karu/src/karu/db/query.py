@@ -20,14 +20,17 @@ from karu.db._where_in import in_values
 from karu.db.dialect import validate_identifier
 from karu.db.errors import MultipleRowsError, NotFoundError
 from karu.db.query_clauses import (
+    HavingClause,
     JoinClause,
     OrderClause,
     WhereClause,
+    alias_expr,
     build_select_stmt,
     col_ref,
+    select_aliases,
     validate_operator,
 )
-from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, query_has_raw_expr
+from karu.db.query_reads import exec_aggregate, exec_get, query_has_raw_expr
 from karu.db.query_write import QueryWriteMixin, exec_chunk
 from karu.db.types import RawExpr, Vector, raw
 
@@ -47,7 +50,7 @@ class Query(QueryWriteMixin):
     joins: tuple[JoinClause, ...] = ()
     wheres: tuple[WhereClause, ...] = ()
     _group_by: tuple[str, ...] = ()
-    havings: tuple[tuple[str, str, Any], ...] = ()
+    havings: tuple[HavingClause, ...] = ()
     orders: tuple[OrderClause, ...] = ()
     _limit: int | None = None
     _offset: int | None = None
@@ -68,18 +71,22 @@ class Query(QueryWriteMixin):
         return replace(self, columns=tuple(cols))
 
     def add_select(self, *cols: str | RawExpr) -> Query:
-        for c in cols:
-            if isinstance(c, str) and c != "*" and not c.endswith(".*"):
-                validate_identifier(c)
-        return replace(self, columns=(*self.columns, *cols))
+        return self.select(*self.columns, *cols)
 
     def distinct(self) -> Query:
+        """Leave out repeated rows.
+
+        Without ``select()``, an aggregate of a column covers its distinct values.
+        """
         return replace(self, _distinct=True)
 
     def _build_where(self, boolean: str, col: str | RawExpr, op_or_val: Any, val: Any) -> Query:
-        if isinstance(col, RawExpr):
+        if op_or_val is _SENTINEL:
+            if not isinstance(col, RawExpr):
+                raise TypeError(f"where({col!r}) needs a value to compare with.")
             return self._add_where(boolean, "raw", col)
-        validate_identifier(col)
+        if isinstance(col, str):
+            validate_identifier(col)
         if val is _SENTINEL:
             return self._add_where(boolean, "cmp", col, "=", op_or_val)
         return self._add_where(boolean, "cmp", col, validate_operator(str(op_or_val)), val)
@@ -212,9 +219,16 @@ class Query(QueryWriteMixin):
             validate_identifier(c)
         return replace(self, _group_by=(*self._group_by, *cols))
 
-    def having(self, col: str, op: str, val: Any) -> Query:
-        validate_identifier(col)
-        return replace(self, havings=(*self.havings, (col, validate_operator(op), val)))
+    def having(self, col: str | RawExpr, op: str | Any = _SENTINEL, val: Any = _SENTINEL) -> Query:
+        """Filter groups by a column, a ``raw("... as name")`` alias or a raw expression."""
+        if isinstance(col, RawExpr) and op is _SENTINEL:
+            return replace(self, havings=(*self.havings, HavingClause(col)))
+        if op is _SENTINEL or val is _SENTINEL:
+            raise TypeError("having() needs an operator and a value.")
+        if isinstance(col, str):
+            validate_identifier(col)
+        clause = HavingClause(col, validate_operator(str(op)), val)
+        return replace(self, havings=(*self.havings, clause))
 
     def limit(self, n: int) -> Query:
         return replace(self, _limit=n)
@@ -232,23 +246,7 @@ class Query(QueryWriteMixin):
         return replace(self, _force_writer=True)
 
     def to_select(self, *, override_select: tuple[Any, ...] | None = None) -> Any:
-        return build_select_stmt(
-            registry=self.db.registry,
-            dialect=self.db.dialect,
-            table_name=self.table_name,
-            columns=self.columns,
-            distinct=self._distinct,
-            joins=self.joins,
-            wheres=self.wheres,
-            group_by=self._group_by,
-            havings=self.havings,
-            orders=self.orders,
-            limit=self._limit,
-            offset=self._offset,
-            for_update=self._for_update,
-            unions=self.unions,
-            override_select=override_select,
-        )
+        return build_select_stmt(self, override_select)
 
     async def get(self) -> list[dict[str, Any]]:
         return await exec_get(self)
@@ -267,21 +265,66 @@ class Query(QueryWriteMixin):
 
     async def value(self, col: str) -> Any:
         validate_identifier(col)
-        row = await self.select(col).first()
+        row = await self._select_only(col).first()
         return None if row is None else row.get(col.split(".")[-1])
 
     async def pluck(self, col: str) -> list[Any]:
         validate_identifier(col)
         key = col.split(".")[-1]
-        return [row.get(key) for row in await self.select(col).get()]
+        return [row.get(key) for row in await self._select_only(col).get()]
 
-    async def exists(self) -> bool:
-        return await exec_exists(
-            self, replace(self, _limit=1).to_select(override_select=(sa.literal(1),))
+    def _select_only(self, col: str) -> Query:
+        """Select one column or alias; the other clauses keep the aliases they use."""
+        if self.unions:  # the parts must keep selecting the same columns
+            return self
+        aliases = select_aliases(self)
+        chosen = alias_expr(aliases, col)
+        if isinstance(chosen, RawExpr):
+            chosen = RawExpr(f'{chosen.sql} AS "{col}"', chosen.params)
+        return replace(
+            self,
+            columns=(chosen,),
+            orders=tuple(replace(o, col=alias_expr(aliases, o.col)) for o in self.orders),
+            havings=tuple(replace(h, col=alias_expr(aliases, h.col)) for h in self.havings),
         )
 
-    async def _aggregate(self, expr: Any) -> Any:
-        agg_q = replace(
+    @property
+    def _needs_subquery(self) -> bool:
+        """True when the select list decides which rows there are, so it can't be replaced."""
+        return bool(self._distinct or self._group_by or self.havings or self.unions)
+
+    def _select_over(self, expr: Callable[[Any], Any]) -> Any:
+        """Select an expression over this query's rows; ``expr`` gets the subquery, if needed."""
+        if not self._needs_subquery:
+            return self.to_select(override_select=(expr(None),))
+        inner = (self if self.columns else self.select(*self._group_by)).to_select().subquery()
+        return sa.select(expr(inner)).select_from(inner)
+
+    def _output_column(self, col: str, inner: Any) -> Any:
+        """Return ``col`` as a column of ``inner``, the subquery with this query's rows."""
+        aliases = select_aliases(self)
+        if col in aliases:
+            return aliases[col].ref
+        own, bare = f"{self.table_name}.", col.split(".")[-1]
+        names = [c for c in self.columns or self._group_by if isinstance(c, str)]
+        if not names or any(c.endswith("*") for c in names):
+            return sa.column(bare)
+        full = [c if "." in c else own + c for c in names]
+        if (col if "." in col else own + col) not in full:
+            raise ValueError(f"Select {col!r} to aggregate it over a distinct or grouped query.")
+        if sum(c.endswith(f".{bare}") for c in full) == 1:
+            return sa.column(bare)
+        # Two tables have the name, so the subquery renamed one of them.
+        return inner.corresponding_column(self.db.registry.column(self.table_name, col))
+
+    async def exists(self) -> bool:
+        one = replace(
+            self, _limit=1, orders=(), _for_update=self._for_update and not self._needs_subquery
+        )
+        return await exec_aggregate(self, one._select_over(lambda _: sa.literal(1))) is not None
+
+    async def _aggregate(self, fn: Any, col: str = "*") -> Any:
+        rows = replace(
             self,
             _limit=None,
             _offset=None,
@@ -289,31 +332,33 @@ class Query(QueryWriteMixin):
             _for_update=False,
             _force_writer=self._force_writer or self._for_update,
         )
-        stmt = agg_q.to_select(override_select=(expr,))
-        return await exec_aggregate(agg_q, stmt)
+        if col == "*":
+            return await exec_aggregate(rows, rows._select_over(lambda _: fn()))
+        validate_identifier(col)
+        if self._distinct and not (self.columns or self._group_by or self.unions):
+            rows = rows.select(col)
+
+        def expr(inner: Any) -> Any:
+            if inner is None:
+                return fn(col_ref(self.db.registry, self.table_name, col))
+            return fn(rows._output_column(col, inner))
+
+        return await exec_aggregate(rows, rows._select_over(expr))
 
     async def count(self, col: str = "*") -> int:
-        if col == "*":
-            return int(await self._aggregate(sa.func.count()) or 0)
-        validate_identifier(col)
-        c = col_ref(self.db.registry, self.table_name, col)
-        return int(await self._aggregate(sa.func.count(c)) or 0)
+        return int(await self._aggregate(sa.func.count, col) or 0)
 
     async def sum(self, col: str) -> Any:
-        validate_identifier(col)
-        return await self._aggregate(sa.func.sum(col_ref(self.db.registry, self.table_name, col)))
+        return await self._aggregate(sa.func.sum, col)
 
     async def avg(self, col: str) -> Any:
-        validate_identifier(col)
-        return await self._aggregate(sa.func.avg(col_ref(self.db.registry, self.table_name, col)))
+        return await self._aggregate(sa.func.avg, col)
 
     async def min(self, col: str) -> Any:
-        validate_identifier(col)
-        return await self._aggregate(sa.func.min(col_ref(self.db.registry, self.table_name, col)))
+        return await self._aggregate(sa.func.min, col)
 
     async def max(self, col: str) -> Any:
-        validate_identifier(col)
-        return await self._aggregate(sa.func.max(col_ref(self.db.registry, self.table_name, col)))
+        return await self._aggregate(sa.func.max, col)
 
     async def chunk(
         self, size: int, fn: Callable[[list[dict[str, Any]]], Awaitable[Any] | Any]

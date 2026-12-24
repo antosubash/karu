@@ -42,11 +42,7 @@ class Blueprint:
         return col
 
     def id(self, name: str = "id") -> ColumnDef:
-        return self._add(
-            ColumnDef(
-                name=name, kind="id", is_primary=True, is_autoincrement=True, is_unsigned=True
-            )
-        )
+        return self._add(ColumnDef(name=name, kind="id", is_primary=True, is_autoincrement=True))
 
     def uuid(self, name: str = "id") -> ColumnDef:
         return self._add(ColumnDef(name=name, kind="uuid"))
@@ -123,7 +119,7 @@ class Blueprint:
         return self._add(ColumnDef(name=name, kind="vector", dimensions=dimensions))
 
     def foreign_id(self, name: str) -> ColumnDef:
-        return self._add(ColumnDef(name=name, kind="big_integer", is_unsigned=True))
+        return self._add(ColumnDef(name=name, kind="big_integer"))
 
     def primary(self, *cols: str | Sequence[str], name: str | None = None) -> Blueprint:
         """Declare a primary key: ``primary("a", "b")`` or ``primary(["a", "b"])``."""

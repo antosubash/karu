@@ -9,8 +9,10 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-from karu.db.dialect import validate_identifier
+from karu.db.dialect import VectorType, validate_identifier
 from karu.db.errors import DialectCapabilityError
+from karu.db.types import coerce_dialect_value
+from karu.strings.inflect import plural, singular
 
 __all__ = [
     "CheckDef",
@@ -18,23 +20,20 @@ __all__ = [
     "ForeignKeyDef",
     "IndexDef",
     "VectorType",
+    "escape_colons",
+    "sql_text",
 ]
 
 _MISSING: Any = object()
 
 
-class VectorType(sa.types.UserDefinedType[Any]):
-    """pgvector column type compiling to vector(N) on PostgreSQL."""
+def escape_colons(sql: str) -> str:
+    return sql.replace(":", "\\:")
 
-    cache_ok = True
 
-    def __init__(self, dimensions: int) -> None:
-        if dimensions <= 0:
-            raise ValueError(f"vector dimensions must be positive, got {dimensions}.")
-        self.dimensions = dimensions
-
-    def get_col_spec(self, **_kw: Any) -> str:
-        return f"vector({self.dimensions})"
+def sql_text(sql: str) -> sa.TextClause:
+    """Return SQL that is sent as written: ``:name`` in it is no bind parameter."""
+    return sa.text(escape_colons(sql))
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +78,6 @@ class ColumnDef:
     scale: int | None = None
     dimensions: int | None = None
     is_nullable: bool = False
-    has_default: bool = False
     default_value: Any = field(default=_MISSING)
     is_unique: bool = False
     unique_name: str | None = None
@@ -87,18 +85,20 @@ class ColumnDef:
     index_name: str | None = None
     is_primary: bool = False
     is_autoincrement: bool = False
-    is_unsigned: bool = False
     is_change: bool = False
     generated_expr: str | None = None
     generated_stored: bool = True
     fk_ref: ForeignKeyDef | None = None
+
+    @property
+    def has_default(self) -> bool:
+        return self.default_value is not _MISSING
 
     def nullable(self, flag: bool = True) -> ColumnDef:
         self.is_nullable = bool(flag)
         return self
 
     def default(self, value: Any) -> ColumnDef:
-        self.has_default = True
         self.default_value = value
         return self
 
@@ -118,10 +118,6 @@ class ColumnDef:
 
     def primary(self) -> ColumnDef:
         self.is_primary = True
-        return self
-
-    def unsigned(self) -> ColumnDef:
-        self.is_unsigned = True
         return self
 
     def change(self) -> ColumnDef:
@@ -166,14 +162,15 @@ class ColumnDef:
                     f"Cannot infer referenced table from column {self.name!r}; pass table=."
                 )
             stem = self.name[:-3]
-            table = stem if stem.endswith("s") else f"{stem}s"
+            table = stem if plural(singular(stem)) == stem else plural(stem)
         return self.references(table, column, on_delete=on_delete, on_update=on_update)
 
-    def server_default(self) -> sa.ColumnElement[Any] | None:
-        """Return the default as a literal, which SQLAlchemy quotes for each dialect."""
+    def server_default(self, dialect_name: str) -> sa.ColumnElement[Any] | None:
+        """Return the default as a literal, as a query would send it."""
         value = self.default_value
         if isinstance(value, Enum):
             value = value.value
+        value = coerce_dialect_value(value, dialect_name)
         return None if value is None else sa.literal(value)
 
     def compile_type(self, dialect_name: str) -> sa.types.TypeEngine[Any]:
@@ -228,7 +225,7 @@ class ColumnDef:
             return VectorType(self.dimensions)
         raise ValueError(f"Unknown column kind: {kind!r}")
 
-    def to_sa_column(self, dialect_name: str) -> sa.Column[Any]:
+    def to_sa_column(self, dialect_name: str, *, fk_name: str | None = None) -> sa.Column[Any]:
         col_type = self.compile_type(dialect_name)
         kwargs: dict[str, Any] = {
             "nullable": False if self.is_primary else self.is_nullable,
@@ -236,13 +233,15 @@ class ColumnDef:
         }
         if self.is_autoincrement:
             kwargs["autoincrement"] = True
-        if self.has_default and self.default_value is not _MISSING:
-            kwargs["server_default"] = self.server_default()
+        if self.has_default:
+            kwargs["server_default"] = self.server_default(dialect_name)
         args: list[Any] = [self.name, col_type]
         if self.generated_expr is not None:
-            args.append(sa.Computed(self.generated_expr, persisted=self.generated_stored))
+            args.append(sa.Computed(sql_text(self.generated_expr), persisted=self.generated_stored))
         if self.fk_ref is not None and len(self.fk_ref.columns) == 1:
             fk = self.fk_ref
             target = f"{fk.ref_table}.{fk.ref_columns[0]}"
-            args.append(sa.ForeignKey(target, ondelete=fk.on_delete, onupdate=fk.on_update))
+            args.append(
+                sa.ForeignKey(target, name=fk_name, ondelete=fk.on_delete, onupdate=fk.on_update)
+            )
         return sa.Column(*args, **kwargs)

@@ -7,28 +7,27 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 import sqlalchemy as sa
-import sqlalchemy.exc as sa_exc
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
-from karu.db.errors import DialectCapabilityError
-from karu.db.tx import bind_pinned_conn, get_pinned_conn, mark_sticky, reset_pinned_conn
+from karu.db.errors import DialectCapabilityError, ForeignKeyViolationError
+from karu.schema._sqlite import (
+    alter_sqlite_sync,
+    sqlite_foreign_key_violations,
+    sqlite_has_referencing_fks,
+    sqlite_needs_rebuild,
+)
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import IndexDef
 from karu.schema.ops import (
     VERIFY_PG_INDEX_SQL,
     alter_postgres_sync,
-    alter_sqlite_sync,
     concurrent_index_name,
     create_index_concurrently_sync,
     create_table_sync,
     has_sync_alter_ops,
-    sqlite_has_referencing_fks,
-    sqlite_needs_rebuild,
+    operations,
     verify_pg_index_row,
-    verify_sqlite_foreign_keys,
 )
 
 __all__ = ["Schema"]
@@ -67,58 +66,49 @@ class Schema:
                 )
                 verify_pg_index_row(idx_name, table, idx.unique, row)
 
-    async def _alter_sqlite(self, bp: Blueprint) -> None:
-        if self.db.sticky:
-            mark_sticky(self.db.identity)
+    async def _run_ddl(self, fn: Callable[[Any], Any], sql_hint: str) -> None:
+        """Run ``fn(sync_conn)`` as a write and forget the column types it may have changed.
+
+        Until a transaction commits, other connections can still read the old ones, so forget
+        them once more then.
+        """
         tx = self.db.active_tx()
         if tx is not None:
-            if sqlite_needs_rebuild(bp):
-                fk_on = bool((await tx.conn.exec_driver_sql("PRAGMA foreign_keys")).scalar())
-                if fk_on and await tx.conn.run_sync(
-                    lambda sc: sqlite_has_referencing_fks(sc, bp.table)
-                ):
-                    raise DialectCapabilityError(
-                        f"Cannot safely rebuild SQLite table {bp.table!r} inside a transaction "
-                        "while foreign keys are enabled and child tables reference it; use "
-                        "no_transaction=True or run alter() outside a transaction."
-                    )
+            tx.after_commit(self.db.forget_column_types)
+        try:
             await self.db._run_write(
-                lambda c: c.run_sync(lambda sc: alter_sqlite_sync(sc, bp, defer_fk=True)),
-                sql_hint=f"ALTER TABLE {bp.table}",
+                lambda c: c.run_sync(fn), sql_hint=sql_hint, undo_on_error=True
             )
+        finally:
+            self.db.forget_column_types()
+
+    async def _alter_sqlite(self, bp: Blueprint) -> None:
+        hint, tx = f"ALTER TABLE {bp.table}", self.db.active_tx()
+        if tx is None and sqlite_needs_rebuild(bp):
+            async with self.transaction():
+                await self._run_ddl(lambda sc: alter_sqlite_sync(sc, bp), hint)
             return
-        if get_pinned_conn(self.db.identity) is not None:
-            await self.db._run_write(
-                lambda c: c.run_sync(lambda sc: alter_sqlite_sync(sc, bp, defer_fk=False)),
-                sql_hint=f"ALTER TABLE {bp.table}",
-            )
-            return
-        async with self.db.primary_engine.connect() as conn:
-            ac = await conn.execution_options(isolation_level="AUTOCOMMIT")
-            fk_was_on = bool((await ac.exec_driver_sql("PRAGMA foreign_keys")).scalar())
-            if fk_was_on:
-                await ac.exec_driver_sql("PRAGMA foreign_keys = OFF")
-            try:
-                await ac.exec_driver_sql("BEGIN")
-                try:
-                    await ac.run_sync(lambda sc: alter_sqlite_sync(sc, bp, defer_fk=False))
-                    await ac.run_sync(lambda sc: verify_sqlite_foreign_keys(sc, bp.table))
-                except BaseException:
-                    await ac.exec_driver_sql("ROLLBACK")
-                    raise
-                await ac.exec_driver_sql("COMMIT")
-            finally:
-                if fk_was_on:
-                    await ac.exec_driver_sql("PRAGMA foreign_keys = ON")
+        if tx is not None and sqlite_needs_rebuild(bp):
+            declared = [*bp.foreign_keys, *(col.fk_ref for col in bp.columns if col.fk_ref)]
+            fk_on = bool((await tx.conn.exec_driver_sql("PRAGMA foreign_keys")).scalar())
+            if fk_on and (
+                any(fk.ref_table == bp.table for fk in declared)
+                or await tx.conn.run_sync(lambda sc: sqlite_has_referencing_fks(sc, bp.table))
+            ):
+                raise DialectCapabilityError(
+                    f"Cannot safely rebuild SQLite table {bp.table!r} inside a transaction "
+                    "while foreign keys are enabled and child tables reference it; open the "
+                    "transaction with schema.transaction() instead of db.transaction()."
+                )
+        await self._run_ddl(lambda sc: alter_sqlite_sync(sc, bp), hint)
 
     async def create(self, table: str, fn: Callable[[Blueprint], Any]) -> None:
         bp = Blueprint(table)
         fn(bp)
         online = self._validate_online_indexes(bp.indexes)
         dialect = self.db.dialect.name
-        await self.db._run_write(
-            lambda c: c.run_sync(lambda sc: create_table_sync(sc, bp, dialect)),
-            sql_hint=f"CREATE TABLE {bp.table}",
+        await self._run_ddl(
+            lambda sc: create_table_sync(sc, bp, dialect), f"CREATE TABLE {bp.table}"
         )
         if online:
             await self._run_concurrent_indexes(bp.table, online)
@@ -131,9 +121,8 @@ class Schema:
             if self.db.dialect.name == "sqlite":
                 await self._alter_sqlite(bp)
             else:
-                await self.db._run_write(
-                    lambda c: c.run_sync(lambda sc: alter_postgres_sync(sc, bp)),
-                    sql_hint=f"ALTER TABLE {bp.table}",
+                await self._run_ddl(
+                    lambda sc: alter_postgres_sync(sc, bp), f"ALTER TABLE {bp.table}"
                 )
         if online:
             await self._run_concurrent_indexes(bp.table, online)
@@ -141,24 +130,19 @@ class Schema:
     async def rename(self, old: str, new: str) -> None:
         old_id, new_id = validate_identifier(old), validate_identifier(new)
 
-        def _sync(sc: Any) -> None:
-            Operations(MigrationContext.configure(sc)).rename_table(old_id, new_id)
-
-        await self.db._run_write(lambda c: c.run_sync(_sync), sql_hint=f"RENAME {old_id}->{new_id}")
+        await self._run_ddl(
+            lambda sc: operations(sc).rename_table(old_id, new_id), f"RENAME {old_id}->{new_id}"
+        )
 
     async def drop(self, table: str) -> None:
         tbl = validate_identifier(table)
-
-        def _sync(sc: Any) -> None:
-            Operations(MigrationContext.configure(sc)).drop_table(tbl)
-
-        await self.db._run_write(lambda c: c.run_sync(_sync), sql_hint=f"DROP TABLE {tbl}")
+        await self._run_ddl(lambda sc: operations(sc).drop_table(tbl), f"DROP TABLE {tbl}")
 
     async def drop_if_exists(self, table: str) -> None:
         tbl = validate_identifier(table)
-        await self.db._run_write(
-            lambda c: c.exec_driver_sql(f'DROP TABLE IF EXISTS "{tbl}"'),
-            sql_hint=f"DROP TABLE IF EXISTS {tbl}",
+        await self._run_ddl(
+            lambda sc: operations(sc).drop_table(tbl, if_exists=True),
+            f"DROP TABLE IF EXISTS {tbl}",
         )
 
     async def drop_all_tables(self) -> None:
@@ -167,115 +151,96 @@ class Schema:
             return
         if self.db.dialect.name == "postgresql":
             quoted = ", ".join(f'"{validate_identifier(n)}"' for n in names)
-            await self.db._run_write(
-                lambda c: c.exec_driver_sql(f"DROP TABLE IF EXISTS {quoted} CASCADE"),
-                sql_hint="DROP ALL TABLES",
+            await self._run_ddl(
+                lambda sc: sc.exec_driver_sql(f"DROP TABLE IF EXISTS {quoted} CASCADE"),
+                "DROP ALL TABLES",
             )
             return
 
         def _drop_sqlite_sync(sc: Any) -> None:
             sc.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
-            metadata = sa.MetaData()
-            try:
-                metadata.reflect(bind=sc)
-            except sa_exc.NoSuchTableError:
-                ordered: list[str] = []
-            else:
-                ordered = [t.name for t in reversed(metadata.sorted_tables)]
-            remaining = [n for n in names if n not in ordered]
-            for name in (*ordered, *remaining):
-                tbl = validate_identifier(name)
-                sc.exec_driver_sql(f'DROP TABLE IF EXISTS "{tbl}"')
+            inspector = sa.inspect(sc)
+            for view in inspector.get_view_names():
+                sc.exec_driver_sql(f'DROP VIEW "{validate_identifier(view)}"')
+            parents_first = [n for n, _ in inspector.get_sorted_table_and_fkc_names() if n]
+            for name in reversed(parents_first):
+                sc.exec_driver_sql(f'DROP TABLE IF EXISTS "{validate_identifier(name)}"')
 
-        await self.db._run_write(
-            lambda c: c.run_sync(_drop_sqlite_sync), sql_hint="DROP ALL TABLES"
+        await self._run_ddl(_drop_sqlite_sync, "DROP ALL TABLES")
+
+    async def _inspect[T](self, fn: Callable[[sa.Inspector], T], sql_hint: str) -> T:
+        return await self.db._run_read(
+            lambda c: c.run_sync(lambda sc: fn(sa.inspect(sc))),
+            sql_hint=sql_hint,
+            force_writer=True,
+            retry_safe=True,
         )
 
     async def has_table(self, table: str) -> bool:
         tbl = validate_identifier(table)
-        return await self.db._run_read(
-            lambda c: c.run_sync(lambda sc: bool(sa.inspect(sc).has_table(tbl))),
-            sql_hint=f"HAS TABLE {tbl}",
-            force_writer=True,
-            retry_safe=True,
-        )
+        return await self._inspect(lambda i: bool(i.has_table(tbl)), f"HAS TABLE {tbl}")
 
     async def has_column(self, table: str, column: str) -> bool:
         return any(col["name"] == column for col in await self.columns(table))
 
     async def tables(self) -> list[str]:
-        return await self.db._run_read(
-            lambda c: c.run_sync(lambda sc: sorted(sa.inspect(sc).get_table_names())),
-            sql_hint="LIST TABLES",
-            force_writer=True,
-            retry_safe=True,
-        )
+        return await self._inspect(lambda i: sorted(i.get_table_names()), "LIST TABLES")
 
     async def columns(self, table: str) -> list[dict[str, Any]]:
         tbl = validate_identifier(table)
-        return await self.db._run_read(
-            lambda c: c.run_sync(lambda sc: [dict(col) for col in sa.inspect(sc).get_columns(tbl)]),
-            sql_hint=f"LIST COLUMNS {tbl}",
-            force_writer=True,
-            retry_safe=True,
+        return await self._inspect(
+            lambda i: [dict(col) for col in i.get_columns(tbl)], f"LIST COLUMNS {tbl}"
         )
 
     async def indexes(self, table: str) -> list[dict[str, Any]]:
         tbl = validate_identifier(table)
-        return await self.db._run_read(
-            lambda c: c.run_sync(lambda sc: [dict(idx) for idx in sa.inspect(sc).get_indexes(tbl)]),
-            sql_hint=f"LIST INDEXES {tbl}",
-            force_writer=True,
-            retry_safe=True,
+        return await self._inspect(
+            lambda i: [dict(idx) for idx in i.get_indexes(tbl)], f"LIST INDEXES {tbl}"
         )
 
     async def foreign_keys(self, table: str) -> list[dict[str, Any]]:
         tbl = validate_identifier(table)
-        return await self.db._run_read(
-            lambda c: c.run_sync(
-                lambda sc: [dict(fk) for fk in sa.inspect(sc).get_foreign_keys(tbl)]
-            ),
-            sql_hint=f"LIST FKS {tbl}",
-            force_writer=True,
-            retry_safe=True,
+        return await self._inspect(
+            lambda i: [dict(fk) for fk in i.get_foreign_keys(tbl)], f"LIST FKS {tbl}"
         )
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[None]:
+        """Open a transaction in which every schema change is possible, as migrations do.
+
+        SQLite can only rebuild a table that others reference while it doesn't enforce foreign
+        keys, so they are checked before the commit instead.
+        """
+        if self.db.dialect.name != "sqlite" or self.db.in_transaction():
+            async with self.db.transaction():
+                yield
+            return
+        async with self.db.sqlite_transaction_without_foreign_keys() as tx:
+            before = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            yield
+            after = await tx.conn.run_sync(sqlite_foreign_key_violations)
+            # Only counted, as a rebuild or a rename changes how an old violation is reported.
+            if len(after) > len(before):
+                raise ForeignKeyViolationError(
+                    f"Foreign key check failed: {', '.join(sorted(set(after)))}"
+                )
 
     @contextlib.asynccontextmanager
     async def without_foreign_key_constraints(self) -> AsyncGenerator[None]:
         if self.db.dialect.name == "postgresql":
-            tx = self.db.active_tx()
-            if tx is not None:
+            async with self.db.transaction() as tx:
                 await tx.conn.exec_driver_sql("SET LOCAL session_replication_role = 'replica'")
-                try:
-                    yield
-                finally:
-                    with contextlib.suppress(Exception):
-                        await tx.conn.exec_driver_sql(
-                            "SET LOCAL session_replication_role = 'origin'"
-                        )
-                return
-            async with self.db.primary_engine.connect() as conn, conn.begin():
-                await conn.exec_driver_sql("SET LOCAL session_replication_role = 'replica'")
-                token = bind_pinned_conn(self.db.identity, conn)
-                try:
-                    yield
-                finally:
-                    reset_pinned_conn(token)
+                yield
+                await tx.conn.exec_driver_sql("SET LOCAL session_replication_role = 'origin'")
             return
         tx = self.db.active_tx()
         if tx is not None:
             await tx.conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
             yield
             return
-        async with self.db.primary_engine.connect() as conn:
-            ac = await conn.execution_options(isolation_level="AUTOCOMMIT")
-            await ac.exec_driver_sql("PRAGMA foreign_keys = OFF")
-            token = bind_pinned_conn(self.db.identity, ac)
-            try:
-                yield
-            finally:
-                reset_pinned_conn(token)
-                await ac.exec_driver_sql("PRAGMA foreign_keys = ON")
+        # SQLite ignores this pragma inside a transaction, so it is set around one.
+        async with self.db.sqlite_transaction_without_foreign_keys():
+            yield
 
     async def ensure_vector_extension(self) -> None:
         if not self.db.dialect.supports_vector:

@@ -11,19 +11,15 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from karu._internal.scope import current_tx
-from karu.db.errors import TransactionConcurrencyError
+from karu.db.errors import TransactionConcurrencyError, translate_db_error
 from karu.db.tx_context import (
     bind_db_tx,
-    bind_pinned_conn,
     get_db_tx,
-    get_pinned_conn,
     is_writer_forced,
     mark_sticky,
     reset_db_tx,
-    reset_pinned_conn,
     run_after_commit,
     run_in_tx,
-    run_pinned,
     writer,
 )
 from karu.db.types import TransactionObserver
@@ -31,9 +27,7 @@ from karu.db.types import TransactionObserver
 __all__ = [
     "TransactionScope",
     "bind_db_tx",
-    "bind_pinned_conn",
     "get_db_tx",
-    "get_pinned_conn",
     "in_transaction",
     "is_writer_forced",
     "mark_sticky",
@@ -41,10 +35,8 @@ __all__ = [
     "open_root_tx",
     "open_savepoint",
     "reset_db_tx",
-    "reset_pinned_conn",
     "run_after_commit",
     "run_in_tx",
-    "run_pinned",
     "writer",
 ]
 
@@ -152,10 +144,7 @@ class TransactionScope:
         self.check_owner()
         level_callbacks = self._after_commit_stack.pop()
         self.depth -= 1
-        if self.depth == 0:
-            self.as_committed = True
-            return level_callbacks
-        if self.as_committed and self.depth == 1:
+        if self.depth == 0 or (self.as_committed and self.depth == 1):
             return level_callbacks
         self._after_commit_stack[-1].extend(level_callbacks)
         return []
@@ -186,20 +175,17 @@ class TransactionScope:
         self.check_owner()
         self._observers.append(observer)
 
+    def observer_hooks(self, hook: str) -> list[AfterCommitFn]:
+        return [getattr(obs, hook) for obs in self._observers]
+
     async def _notify(self, hook: str) -> None:
-        for obs in tuple(self._observers):
-            res = getattr(obs, hook)()
+        for fn in self.observer_hooks(hook):
+            res = fn()
             if inspect.isawaitable(res):
                 await res
 
     async def notify_savepoint(self) -> None:
         await self._notify("on_savepoint")
-
-    async def notify_release(self) -> None:
-        await self._notify("on_release")
-
-    async def notify_commit(self) -> None:
-        await self._notify("on_commit")
 
     async def notify_rollback(self) -> None:
         await self._notify("on_rollback")
@@ -225,7 +211,6 @@ def observe_transaction(observer: TransactionObserver, db: Any = None) -> None:
 @contextlib.asynccontextmanager
 async def open_savepoint(
     existing: TransactionScope,
-    raise_mapped: Callable[..., None],
 ) -> AsyncGenerator[TransactionScope]:
     """Open a task-owned nested SAVEPOINT on an active TransactionScope."""
     existing.check_owner()
@@ -244,9 +229,10 @@ async def open_savepoint(
                 await savepoint.rollback()
         finally:
             existing.pop_rollback()
+            existing.db.forget_column_types()
             existing._owner_task = prev_owner
         await existing.notify_rollback()
-        raise_mapped(exc, only_db=True)
+        existing.db._raise_mapped(exc)
     else:
         flushed: list[AfterCommitFn] = []
         try:
@@ -255,28 +241,24 @@ async def open_savepoint(
         finally:
             flushed = existing.pop_commit()
             existing._owner_task = prev_owner
-        await existing.notify_release()
-        if flushed:
-            await run_after_commit(flushed)
+        await run_after_commit([*existing.observer_hooks("on_release"), *flushed])
 
 
 @contextlib.asynccontextmanager
 async def open_root_tx(
     db: Any,
     conn: AsyncConnection,
-    observers: tuple[TransactionObserver, ...],
-    raise_mapped: Callable[..., None],
-    translate_fn: Callable[[BaseException, str], BaseException],
+    release: Callable[[], Awaitable[None]],
 ) -> AsyncGenerator[TransactionScope]:
-    """Open the root tx; release its connection before commit hooks run (avoids pool deadlock)."""
+    """Open the root tx; ``release`` its connection before commit hooks (avoids pool deadlock)."""
     try:
         sa_tx = await conn.begin()
     except BaseException as exc:
-        await conn.close()
+        await release()
         if isinstance(exc, Exception):
-            raise translate_fn(exc, db.dialect.name) from exc
+            raise translate_db_error(exc, db.dialect.name) from exc
         raise
-    tx = TransactionScope(db, conn, observers)
+    tx = TransactionScope(db, conn, tuple(db._observers))
     tokens = bind_db_tx(db.identity, tx)
     callbacks: list[AfterCommitFn] = []
     try:
@@ -290,11 +272,11 @@ async def open_root_tx(
                     await sa_tx.rollback()
             finally:
                 tx.pop_rollback()
+                db.forget_column_types()
                 reset_db_tx(tokens)
             await tx.notify_rollback()
-            raise_mapped(exc, only_db=True)
+            db._raise_mapped(exc)
+        reset_db_tx(tokens)
     finally:
-        await conn.close()
-    reset_db_tx(tokens)
-    await tx.notify_commit()
-    await run_after_commit(callbacks)
+        await release()  # when cancelled, the callbacks are too
+    await run_after_commit([*tx.observer_hooks("on_commit"), *callbacks])

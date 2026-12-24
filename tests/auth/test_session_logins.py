@@ -725,12 +725,30 @@ async def test_other_devices_are_not_logged_out_with_a_password_that_was_replace
         assert await site.app.hasher.check("brand-new-password", stored)
 
 
+async def test_password_change_can_require_the_current_password() -> None:
+    async def change(request: Request) -> Response:
+        guard = request.app.session_guard
+        customer = await guard.authenticate_request(request)
+        with pytest.raises(UnauthorizedError, match="Current password is incorrect"):
+            await guard.update_password(customer, "new-password", current_password="wrong")
+        await guard.update_password(customer, "new-password", current_password=PASSWORD)
+        return no_content()
+
+    async with _site(handlers={"/change": change}) as site:
+        await site.login()
+        assert await site.status("/change") == 204
+        assert await site.status("/me") == 200
+        stored = (await site.customer()).password
+        assert await site.app.hasher.check("new-password", stored)
+
+
+@pytest.mark.parametrize("change_password", [True, False])
 async def test_password_reset_just_before_the_write_is_not_undone(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, change_password: bool
 ) -> None:
     async def logout_others(request: Request) -> Response:
         guard = request.app.session_guard
-        await guard.authenticate_request(request)
+        customer = await guard.authenticate_request(request)
         update_password = site.users.update_password
 
         async def reset_first(customer: Customer, hashed: str, **options: Any) -> bool:
@@ -739,7 +757,10 @@ async def test_password_reset_just_before_the_write_is_not_undone(
             return await update_password(customer, hashed, **options)
 
         monkeypatch.setattr(site.users, "update_password", reset_first)
-        await guard.logout_other_devices(request, PASSWORD)
+        if change_password:
+            await guard.update_password(customer, "mine-now", current_password=PASSWORD)
+        else:
+            await guard.logout_other_devices(request, PASSWORD)
         return no_content()
 
     async with _site(handlers={"/others": logout_others}) as site:

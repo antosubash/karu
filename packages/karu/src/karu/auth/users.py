@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any, cast, get_args
+from typing import cast, get_args
 
 from karu import model
 from karu._internal.scope import require_app

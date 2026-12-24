@@ -102,16 +102,16 @@ async def contract_users_provider[U: Authenticatable](
         reloaded is not None and reloaded.auth_password() == new_hash,
         "update_password() must persist the new password hash for subsequent lookups",
     )
-    replaced = await users.update_password(existing_user, "$never-stored", verified="$other-hash")
+    other_copy = (
+        reloaded or existing_user
+    )  # a second copy: ``existing_user`` doesn't see what it changes
+    check(
+        await users.update_password(other_copy, f"{new_hash}_3", verified=new_hash) is True,
+        "update_password(verified=...) must replace the hash it names",
+    )
+    replaced = await users.update_password(existing_user, "$never-stored", verified=new_hash)
     reloaded = await users.find_by_id(uid)
     check(
-        replaced is False
-        and existing_user.auth_password() == new_hash
-        and reloaded is not None
-        and reloaded.auth_password() == new_hash,
-        "update_password(verified=...) must change nothing when another hash is stored",
-    )
-    check(
-        await users.update_password(existing_user, f"{new_hash}_3", verified=new_hash) is True,
-        "update_password(verified=...) must replace the hash it names",
+        replaced is False and reloaded is not None and reloaded.auth_password() == f"{new_hash}_3",
+        "update_password(verified=...) must compare with the stored hash, not the one on the user",
     )

@@ -65,23 +65,24 @@ _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/\s:@?#]*):(
 # People paste database passwords unescaped, so this one runs up to the last "@"
 # and only stops at a quote that ends the URL.
 _DATABASE_USERINFO_RE = re.compile(
-    r"((?:postgres(?:ql)?(?:\+\w{1,16})?|rediss?)://)([^/\s:@]{0,128}):"
+    r"((?:postgres(?:ql)?(?:\+\w{1,16})?|rediss?)://)([^/\s:]{0,128}):"
     r"((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
     re.IGNORECASE,
 )
 # For text that is only a URL, so the password can hold anything.
-_WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:@/]*):.*@", re.DOTALL)
-_WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")  # in names such as ``dbPassword``
+_WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:/]*):.*@", re.DOTALL)
+# In names such as ``dbPassword`` and ``AWSSecretKey``.
+_WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]{1,64})=")
 _QUERY_VALUE_RE = re.compile(r"[^&#\s'\"]+")
 # ``password='x'`` and ``'password': 'x'``, as fields and items are shown.
 _REPR_NAME_RE = re.compile(r"(?:\b(\w{1,64})=|'([\w-]{1,64})': )")
 # A quoted string (escaped when it is inside another one), a call or collection, or a bare word.
-# A string that was cut off runs to the end of the text.
+# A string that was cut off runs to the end of the text, and so does a nested collection.
 _REPR_VALUE_RE = re.compile(
     r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))"""
     r"""|b?\\+(['"]).*?(?:\\+\1|\Z)"""
-    r"""|[\w.]*[(\[{][^()\[\]{}]*[)\]}]"""
+    r"""|[\w.]*[(\[{](?:[^()\[\]{}]*[)\]}]|.*)"""
     r"""|[^\s,)\]}&'"]+""",
     re.DOTALL,
 )
@@ -105,7 +106,11 @@ __all__ = [
 
 
 def _normalize_key(key: str) -> str:
-    return _WORD_START_RE.sub("_", key.strip()).lower().replace("-", "_")
+    return key.strip().lower().replace("-", "_")
+
+
+def _key_text(key: Any) -> str:
+    return key.decode("latin-1") if isinstance(key, bytes) else str(key)
 
 
 def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
@@ -115,8 +120,10 @@ def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
 
 
 def _names_secret(key: str, extra_keys: frozenset[str]) -> bool:
-    name = _normalize_key(key)
-    return name in SECRET_KEYS or name in extra_keys or name.endswith(_SECRET_KEY_SUFFIXES)
+    return any(
+        name in SECRET_KEYS or name in extra_keys or name.endswith(_SECRET_KEY_SUFFIXES)
+        for name in (_normalize_key(key), _normalize_key(_WORD_START_RE.sub("_", key)))
+    )
 
 
 def is_secret_key(key: str, *, extra_secret_keys: Collection[str] = ()) -> bool:
@@ -145,9 +152,11 @@ def _object_fields(value: Any) -> dict[str, Any] | None:
 
     ``None`` for any other object, and for a class with its own ``__repr__``, which may mask data.
     """
-    if isinstance(value, tuple):  # a named tuple
-        return dict(zip(getattr(value, "_fields", ()), value, strict=False))
     own_repr = type(value).__repr__
+    if isinstance(value, tuple):  # a named tuple
+        if own_repr.__module__ != "collections":
+            return None
+        return dict(zip(getattr(value, "_fields", ()), value, strict=False))
     if isinstance(value, BaseModel):
         if own_repr is not BaseModel.__repr__:
             return None
@@ -187,11 +196,9 @@ class _Scrubber:
             return "..."
         inside = (*parents, id(value))
         if isinstance(value, _LIST_TYPES) and not hasattr(value, "_fields"):
-            if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
-                # A pair, such as one of ``headers.items()``.
-                return self._scrub_text(value[0]), self.scrub(
-                    value[1], key=value[0], parents=inside
-                )
+            if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], (str, bytes)):
+                name, item = value  # such as one of ``headers.items()``
+                return self.scrub(name), self.scrub(item, key=_key_text(name), parents=inside)
             items = [self.scrub(item, parents=inside) for item in value]
             return tuple(items) if isinstance(value, tuple) else items
         if isinstance(value, Mapping):
@@ -205,7 +212,7 @@ class _Scrubber:
             return self.scrub(fields, parents=inside)
         return {
             k if isinstance(k, _LOG_KEY_TYPES) else str(k): self.scrub(
-                item, key=str(k), parents=inside
+                item, key=_key_text(k), parents=inside
             )
             for k, item in fields.items()
         }

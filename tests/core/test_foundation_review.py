@@ -568,6 +568,19 @@ def test_query_secrets_follow_the_same_names_as_keys() -> None:
 
 def test_a_database_url_is_shown_without_its_password() -> None:
     assert scrub_url("postgresql://u:pa ss@h/db") == f"postgresql://u:{log.REDACTED}@h/db"
+    shown = f"postgresql://u@srv:{log.REDACTED}@h/db"
+    assert scrub_url("postgresql://u@srv:pw@h/db") == shown
+    assert scrub_value("failed: postgresql://u@srv:pw@h/db") == f"failed: {shown}"
+
+
+def test_a_named_tuple_that_masks_a_field_stays_masked() -> None:
+    class Pin(NamedTuple):
+        code: str
+
+        def __repr__(self) -> str:
+            return "Pin(****)"
+
+    assert scrub_value(Pin("1234")) == "Pin(****)"
 
 
 @pytest.mark.parametrize(
@@ -626,23 +639,29 @@ async def test_a_strict_model_reads_any_uuid_from_json() -> None:
         {"cfg": "it's Config(password='hunter2 x')"},
         {"password": 9021090210},
         {"credentials": ["hunter2", "b"]},
+        {"credentials": {"basic": ("ann", "hunter2")}},
         {"url": "https://h/?token=hunter2&page=1"},
     ],
 )
 def test_nested_and_unquoted_secrets_in_reprs_are_redacted(fields: dict[str, Any]) -> None:
     shown = str(scrub_value(SimpleNamespace(**fields, name="ann")))
     assert not any(secret in shown for secret in ("hunter2", "90210"))
-    assert shown.endswith("name='ann')")
+    assert shown.startswith("namespace(")
 
 
 def test_camel_case_names_and_pairs_are_redacted() -> None:
-    assert scrub_value({"dbPassword": "x", "accessToken": "y", "tokenCount": 3}) == {
+    assert scrub_value(
+        {"dbPassword": "x", "AWSSecretKey": "y", "APIkey": "z", "tokenCount": 3}
+    ) == {
         "dbPassword": log.REDACTED,
-        "accessToken": log.REDACTED,
+        "AWSSecretKey": log.REDACTED,
+        "APIkey": log.REDACTED,
         "tokenCount": 3,
     }
     headers = {"cookie": "sess=abc", "X-API-Key": "k", "host": "h"}
     assert scrub_value(headers.items()) == list(scrub_value(headers).items())
+    raw = [(b"cookie", b"sess=abc"), (b"host", b"h")]
+    assert "sess" not in str(scrub_value([raw, dict(raw)]))
 
 
 @pytest.mark.parametrize("password", ["pa/ss", "p@ss", "p?s#s"])

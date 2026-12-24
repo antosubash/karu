@@ -9,11 +9,11 @@ from urllib.parse import urlsplit
 from markupsafe import Markup
 
 from karu._internal.json import html_safe_json_dumps
-from karu._internal.scope import current_unit, require_unit
+from karu._internal.scope import UnitScope, current_unit, require_unit
 from karu.head.head import Head, HeadConfig
 from karu.i18n import current_locale
 from karu.inertia.devtools import DevToolsRecorder
-from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict
+from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict, split_csv_header
 from karu.inertia.props import once
 from karu.inertia.ssr import SSRClient
 from karu.view.assets import VendorAssets
@@ -67,6 +67,17 @@ def validate_inertia_location(url: str) -> str:
     if parsed.netloc or not stripped.startswith("/"):
         raise ValueError(f"Relative Inertia location must start with '/': {url!r}.")
     return stripped
+
+
+def _holds_other_catalog(unit: UnitScope | None, key: str) -> bool:
+    """Whether the browser got messages in another language since those of ``key``.
+
+    After partial reloads it lists the keys of both, but it only has the messages it got last.
+    """
+    if unit is None or unit.request is None:
+        return False
+    held = split_csv_header(unit.request.headers.get("x-inertia-except-once-props", ""))
+    return any(k.startswith("i18n:") and k != key for k in held)
 
 
 class InertiaManager:
@@ -128,11 +139,11 @@ class InertiaManager:
 
     def _merged_shared(self) -> dict[str, Any]:
         merged: dict[str, Any] = {}
+        unit = current_unit()
         if self.translations is not None:
             key, payload = self.translations.frontend(current_locale())
-            merged["i18n"] = once(lambda: payload, key=key)
+            merged["i18n"] = once(lambda: payload, key=key, fresh=_holds_other_catalog(unit, key))
         merged.update(self.shared)
-        unit = current_unit()
         if unit is not None:
             req_shared = unit.get_extra(INERTIA_SHARED_EXTRA_KEY)
             if isinstance(req_shared, Mapping):

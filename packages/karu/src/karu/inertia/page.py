@@ -29,7 +29,7 @@ __all__ = ["INERTIA_FLASH_KEY", "Page", "resolve_page_dict"]
 INERTIA_FLASH_KEY = "_inertia_flash"
 
 
-def _split_csv_header(raw: str) -> set[str]:
+def split_csv_header(raw: str) -> set[str]:
     if not raw:
         return set()
     return {item.strip() for item in raw.split(",") if item.strip()}
@@ -147,10 +147,10 @@ async def resolve_page_dict(
     headers = request.headers
     partial_comp = headers.get("x-inertia-partial-component", "")
     is_partial = bool(partial_comp and partial_comp == page.component)
-    only = _split_csv_header(headers.get("x-inertia-partial-data", ""))
-    excluded = _split_csv_header(headers.get("x-inertia-partial-except", ""))
-    reset = _split_csv_header(headers.get("x-inertia-reset", ""))
-    except_once = _split_csv_header(headers.get("x-inertia-except-once-props", ""))
+    only = split_csv_header(headers.get("x-inertia-partial-data", ""))
+    excluded = split_csv_header(headers.get("x-inertia-partial-except", ""))
+    reset = split_csv_header(headers.get("x-inertia-reset", ""))
+    except_once = split_csv_header(headers.get("x-inertia-except-once-props", ""))
     error_bag = headers.get("x-inertia-error-bag", "").strip() or "default"
     merge_intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
 
@@ -189,7 +189,7 @@ async def resolve_page_dict(
             explicitly_requested = is_partial and key in only and key not in excluded
             if is_partial and not _is_included_on_partial(key, only, excluded):
                 continue
-            if once_key in except_once and not explicitly_requested:
+            if once_key in except_once and not (explicitly_requested or raw_val.fresh):
                 once_props[once_key] = {"prop": key}
                 continue
             resolved_props[key] = await eval_prop_value(raw_val.fn)

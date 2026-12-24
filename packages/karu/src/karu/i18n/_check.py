@@ -90,8 +90,8 @@ def choose_locales(root: Path, names: Iterable[str]) -> list[str]:
 def check_app(app: Any, names: Iterable[str] = ()) -> CheckReport:
     """Check the languages in ``names``, or every one in the app's ``locales_path``."""
     root = locales_root(app)
-    domains, problems = collect(resolve_app_root(app), app.views)
-    report = CheckReport(problems, locales=choose_locales(root, names))
+    domains, scan = collect(resolve_app_root(app), app.views)
+    report = CheckReport([*scan.unreadable, *scan.problems], locales=choose_locales(root, names))
     default = app.translations.default
     if not _is_english(default) and find_locales(root).keys().isdisjoint(parents(default)):
         report.problems.append(f"APP_LOCALE is {default!r}, but {root} has no such language")
@@ -116,16 +116,16 @@ def package_texts(translations: Translations) -> set[MessageKey]:
     return {message_key(m) for path in paths for m in read_po(path) if m.id}
 
 
-def collect(root: Path, views: object) -> tuple[Domains, list[str]]:
-    """Return the messages of each domain, and the calls that could not be read."""
-    found: Extraction = extract_app(root, views)
+def collect(root: Path, views: object) -> tuple[Domains, Extraction]:
+    """Return the messages of each domain, and what the scan reported."""
+    found = extract_app(root, views)
     domains: Domains = {}
     # The frontend comes first: a language it can't show is refused before any file is written.
     for name in (FRONTEND_DOMAIN, MESSAGES_DOMAIN):
         messages = found.messages.get(name, {}).values()
         domains[name] = sorted(messages, key=lambda m: (m.msgid, m.context or ""))
     domains[FRAMEWORK_DOMAIN] = framework_messages()
-    return domains, found.problems
+    return domains, found
 
 
 def _template(locale: str, messages: Iterable[Message]) -> Catalog:

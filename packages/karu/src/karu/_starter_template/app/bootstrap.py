@@ -6,7 +6,9 @@ from pathlib import Path
 
 from karu import App, Options, Registrar, Routes
 from karu.auth import ModelUsers
-from karu.config import Env
+from karu.config import Config, Env
+from karu.i18n import SetLocale
+from karu.middleware import MiddlewareStacks
 
 from app.commands import COMMANDS, schedule
 from app.database.migrations import MIGRATIONS
@@ -26,6 +28,13 @@ def register(registrar: Registrar) -> None:
     channels.register(registrar)
 
 
+def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:
+    del cfg
+    # Every response, also a 404 or 405, gets the browser's language. The web routes add
+    # SetLocale() again after the session, which holds the visitor's own choice.
+    stacks.global_.append(SetLocale())
+
+
 def create_options(env: Env | None = None) -> Options:
     """Construct Options (tests pass a testing ``env``; otherwise APP_ROOT/.env is read)."""
     return Options(
@@ -33,6 +42,7 @@ def create_options(env: Env | None = None) -> Options:
         base_path=APP_ROOT,
         routes=Routes(web=web.register, api=api.register),
         register=register,
+        middleware=_configure_middleware,
         migrations=MIGRATIONS,
         seeders=SEEDERS,
         commands=COMMANDS,

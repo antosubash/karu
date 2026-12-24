@@ -14,6 +14,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
+#: app/handlers/auth.py
+msgid "Invalid credentials."
+msgstr "El correo o la contraseña no son correctos."
+
+#: app/handlers/api_notes.py app/handlers/auth.py
+msgid "JSON object body is required"
+msgstr "Se necesita un objeto JSON"
+
 #: app/handlers/notes.py
 msgid "Note saved."
 msgstr "Nota guardada."
@@ -25,4 +33,16 @@ msgstr "Página no encontrada."
 #: app/handlers/notes.py
 msgid "Title is required."
 msgstr "El título es obligatorio."
+
+#: app/handlers/auth.py
+msgid "email already registered"
+msgstr "Este correo ya está registrado"
+
+#: app/handlers/auth.py
+msgid "name, email, and password are required"
+msgstr "Hacen falta el nombre, el correo y la contraseña"
+
+#: app/handlers/api_notes.py
+msgid "title is required"
+msgstr "Falta el título"
 

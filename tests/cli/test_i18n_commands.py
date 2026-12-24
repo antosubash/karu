@@ -239,14 +239,14 @@ async def test_extract_keeps_overrides_of_package_translations(root: Path, tmp_p
     assert '#~ msgid "Gone"' in _file(root).read_text(encoding="utf-8")
 
 
-async def test_scan_reports_unreadable_files_and_skips_only_top_level_output(root: Path) -> None:
+async def test_scan_skips_hidden_files_and_only_top_level_output(root: Path) -> None:
     (root / "app" / ".#handlers.py").symlink_to(root / "nowhere")
     for folder in ("public", "app/public"):
         (root / folder).mkdir()
         (root / folder / "page.py").write_text(f'def f():\n    return _("In {folder}")\n')
     code, output = await _run(root, "i18n:extract", "es")
     assert code == 0, output
-    assert "app/.#handlers.py" in output
+    assert ".#handlers.py" not in output  # An editor's lock file.
     messages = _file(root).read_text(encoding="utf-8")
     assert "In app/public" in messages
     assert '"In public"' not in messages
@@ -310,7 +310,15 @@ def test_check_reads_the_apps_folder_from_anywhere(
     (root / "locales" / "es" / "LC_MESSAGES").mkdir(parents=True)
     monkeypatch.chdir(tmp_path_factory.mktemp("elsewhere"))
     env = read_testing_env({"APP_KEY": generate_key()})
-    locales = str(root / "locales")
-    app = App(dataclasses.replace(_options(root), env=env, locales_path=locales))
+    app = App(dataclasses.replace(_options(root), env=env))
     with pytest.raises(AssertionError, match="missing; run i18n:extract es"):
         assert_translations_complete(app)
+
+
+async def test_extract_writes_nothing_while_a_file_cannot_be_read(root: Path) -> None:
+    await _run(root, "i18n:extract", "es")
+    before = _file(root).read_text(encoding="utf-8")
+    (root / "views" / "mail.html").write_text("{% if %}")
+    code, output = await _run(root, "i18n:extract")
+    assert (code, "mail.html" in output) == (1, True)
+    assert _file(root).read_text(encoding="utf-8") == before

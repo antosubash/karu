@@ -14,16 +14,12 @@ def register(router: Router, cfg: Config) -> None:
     """Register stateless JSON routes and session authentication."""
     del cfg
     router.get("/ping", welcome.ping).name("api.ping")
-    router.middleware(SetLocale()).group(_notes_routes)
-
-    auth_mw = (EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())
-    router.prefix("/auth").middleware(*auth_mw).group(_auth_routes)
-
-
-def _notes_routes(router: Router) -> None:
     router.get("/notes", api_notes.index).name("api.notes.index")
     router.get("/notes/{note}", api_notes.show).name("api.notes.show")
     router.post("/notes", api_notes.store).name("api.notes.store")
+
+    auth_mw = (EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())
+    router.prefix("/auth").middleware(*auth_mw).group(_auth_routes)
 
 
 def _auth_routes(router: Router) -> None:

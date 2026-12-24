@@ -29,7 +29,7 @@ _SKIPPED_ANYWHERE: Final = frozenset({"__pycache__", "node_modules"})
 _SKIPPED_AT_ROOT: Final = frozenset({"build", "dist", "locales", "public", "storage", "tests"})
 _SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte")
 _SCRIPT_CALL_RE: Final = re.compile(rf"(?<![\w$])({'|'.join(_FUNCTIONS)})\s*\(")
-_SCRIPT_GAP: Final = r"(?:\s|//[^\n]*\n|/\*.*?\*/)*"
+_SCRIPT_GAP: Final = r"(?:\s|//[^\n]*\n|/\*.*?\*/)*+"
 _SCRIPT_STRING_RE: Final = re.compile(
     _SCRIPT_GAP
     + r"""(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)"""
@@ -67,10 +67,11 @@ class Message:
 
 @dataclass(slots=True)
 class Extraction:
-    """Messages found for one or more domains, and calls that could not be read."""
+    """Messages found for one or more domains, and calls and files that could not be read."""
 
     messages: dict[str, dict[tuple[str | None, str], Message]] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
+    unreadable: list[str] = field(default_factory=list)
 
     def add(self, domain: str, path: str, call: Call) -> None:
         """Record one call, as a message or as a problem."""
@@ -177,7 +178,7 @@ def _scan_python(path: Path, where: str, out: Extraction) -> None:
     try:
         tree = ast.parse(path.read_bytes())
     except (OSError, SyntaxError, ValueError) as exc:
-        out.problems.append(f"{where}: {exc}")
+        out.unreadable.append(f"{where}: {exc}")
         return
     too_early = _module_level_calls(tree)
     for call in scan_calls(tree, _FUNCTIONS):
@@ -206,7 +207,7 @@ def _scan_template(env: jinja2.Environment, path: Path, where: str, out: Extract
     try:
         tree = env.parse(path.read_text(encoding="utf-8"))
     except (OSError, jinja2.TemplateSyntaxError, UnicodeDecodeError) as exc:
-        out.problems.append(f"{where}: {exc}")
+        out.unreadable.append(f"{where}: {exc}")
         return
     for call in _template_calls(tree):
         out.add("messages", where, call)
@@ -280,7 +281,7 @@ def _scan_script_file(path: Path, where: str, out: Extraction) -> None:
     try:
         source = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        out.problems.append(f"{where}: {exc}")
+        out.unreadable.append(f"{where}: {exc}")
         return
     for call in scan_script(source):
         out.add("frontend", where, call)
@@ -298,7 +299,7 @@ def _walk(root: Path) -> Iterable[Path]:
             and not d.startswith(".")
             and not (Path(folder) / d / "pyvenv.cfg").exists()
         )
-        yield from (Path(folder) / name for name in sorted(files))
+        yield from (Path(folder) / f for f in sorted(files) if not f.startswith("."))
 
 
 def extract_app(root: Path, views: Any) -> Extraction:

@@ -70,18 +70,20 @@ def translate_pydantic(error_type: str, context: Mapping[str, Any] | None, messa
         known = PydanticKnownError(cast("Any", error_type), values or None)
     except (KeyError, TypeError, ValueError):
         return message  # A custom error type: its text belongs to the app.
+    template = known.message_template
+    if known.message() != message:
+        # Worded for JSON input, with a number written as "1.50", or by a custom error that
+        # reuses this type.
+        template = next((t for t in (template, *_JSON_TEMPLATES) if fill(t, values) == message), "")
+        if not template:
+            return tr(message)
     for name, value in values.items():
         if name in ("expected", "expected_schemes") and isinstance(value, str):
             values[name] = _translate_choices(value)
         elif isinstance(value, float) and value.is_integer():
             values[name] = int(value)  # As Pydantic writes it: "greater than 1", not "1.0".
-    if known.message() != message:
-        # Worded for JSON input, or by a custom error reusing this type.
-        template = next((t for t in _JSON_TEMPLATES if fill(t, values) == message), None)
-        return tr(message) if template is None else tr(template, **values)
     if "actual_length" in values and values["actual_length"] is None:
         values["actual_length"] = tr("more")  # Pydantic stopped counting: "..., not more".
-    template = known.message_template
     parts = _plural_parts(template)
     if parts is None:
         translated, source = tr(template), template

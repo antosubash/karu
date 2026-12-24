@@ -74,7 +74,7 @@ Jinja templates have the same functions as globals, plus `locale()`: `<html lang
 
 `SetLocale` takes the first one the app has:
 
-1. `preferred_locale` on the signed-in user, an attribute or a method
+1. `preferred_locale` on the signed-in user, an attribute or a method, if `SetLocale` runs after the middleware that signs the user in
 2. the language saved with `remember_locale(request, "es")`, which the session keeps
 3. the browser's `Accept-Language` header
 4. `APP_LOCALE`
@@ -99,7 +99,7 @@ async def update(request: Request) -> Response:
 
 `inertia.location()` reloads the whole page, so `<html lang>` changes too. If your users have a `preferred_locale`, save the choice there as well, because it comes first.
 
-URLs that match no route skip the web middleware. The fallback handler in new apps therefore runs `SetLocale()` itself, which uses the browser's language there.
+A 404 or 405 for an address without a route skips the route middleware. New apps therefore also add `SetLocale()` with `stacks.global_.append(...)` in `Options(middleware=...)`. There is no session at that point, so these pages use the browser's language.
 
 `current_locale()` returns the current language, and `set_locale("es")` changes it for the rest of the request, job or command. `use_locale("es")` changes it inside a `with` block only, without affecting other tasks of the same request. It ignores `None` and languages the app doesn't have, so you can pass a saved preference as it is.
 

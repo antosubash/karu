@@ -231,6 +231,11 @@ def test_script_scanner_finds_text_behind_comments_and_choices() -> None:
     ]
 
 
+def test_script_scanner_survives_many_comments() -> None:
+    source = '_("abc" ' + "/* a */ " * 200 + "x)"
+    assert [strings for _, _, strings in scan_script(source)] == [None]
+
+
 def test_script_scanner_joins_escaped_emoji() -> None:
     ((_, _, strings),) = scan_script(r'_("\uD83D\uDE00 hi")')
     assert strings == ("\N{GRINNING FACE} hi",)

@@ -7,6 +7,7 @@ import dataclasses
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -526,6 +527,16 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
     async with TestClient(create_options(env)) as client:
         missing = await client.get("/nope", headers=ES)
         assert missing.inertia_page()["props"]["message"] == "Página no encontrada."
+        json_headers = {**ES, "Accept": "application/json"}
+        for method, path, message in (
+            ("GET", "/api/nope", "No encontrado"),
+            ("POST", "/nope", "No encontrado"),
+            ("DELETE", "/api/ping", "Método no permitido"),
+        ):
+            response = await client.request(method, path, headers=json_headers)
+            assert response.json()["message"] == message
+        invalid = await client.post("/api/notes", json=[], headers=json_headers)
+        assert invalid.json()["error"] == "Se necesita un objeto JSON"
         await client.get("/", headers=ES)
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419
@@ -578,3 +589,25 @@ async def test_choices_objects_and_json_wording_are_translated(options: Options)
         )
         text = "Input should be greater than 1"
         assert translate_pydantic("greater_than", {"gt": 1.0}, text) == "Debe ser mayor que 1"
+
+        # Pydantic writes the limit as the model does, zeros included.
+        class _Price(BaseModel):
+            price: Decimal = Field(gt=Decimal("1.50"))
+
+        with pytest.raises(ValidationError) as caught:
+            await validate(_Price, {"price": "1"})
+        assert caught.value.errors["price"] == ["Debe ser mayor que 1.50"]
+
+
+async def test_a_browser_that_changed_language_twice_gets_the_right_messages(
+    client: TestClient,
+) -> None:
+    english = (await client.get("/page")).inertia_page()
+    spanish = (await client.get("/page", headers=ES)).inertia_page()
+    visit = {"X-Inertia": "true", "X-Inertia-Version": english["version"] or ""}
+    both = ",".join((*english["onceProps"], *spanish["onceProps"]))
+    page = (
+        await client.get("/page", headers={**visit, "X-Inertia-Except-Once-Props": both})
+    ).json()
+    assert page["props"]["i18n"]["locale"] == "en"
+    assert page["onceProps"].keys() == english["onceProps"].keys()

@@ -83,6 +83,8 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
+        "    # The browser's language, also for a 404 or 405; then the visitor's own choice.\n"
+        "    stacks.global_.append(SetLocale())\n"
         "    stacks.web.append("
         "EncryptCookies(), StartSession(), SetLocale(), ValidateCSRFToken())\n\n\n"
         "def _configure_views(engine: ViewEngine) -> None:\n"
@@ -124,8 +126,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         '    """Register Jinja2 SSR web routes."""\n'
         "    del cfg\n"
         '    router.get("/", home.index).name("home")\n'
-        '    router.post("/", home.store).name("home.store")\n'
-        "    router.fallback(home.not_found)\n\n\n"
+        '    router.post("/", home.store).name("home.store")\n\n\n'
         "def register_bare(router: Router, cfg: Config) -> None:\n"
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
@@ -135,9 +136,8 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     "app/handlers/home.py": (
         '"""Home page handlers."""\n\n'
         "from __future__ import annotations\n\n"
-        "from karu.i18n import SetLocale\n"
         "from karu.view import view\n"
-        "from karu.web import NotFoundError, Request, Response, redirect\n\n\n"
+        "from karu.web import Request, Response, redirect\n\n\n"
         "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
         "    del request\n"
@@ -145,14 +145,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "async def store(request: Request) -> Response:\n"
         '    """Handle the sample CSRF-protected form submission."""\n'
         "    del request\n"
-        '    return redirect("/", status=303)\n\n\n'
-        "async def not_found(request: Request) -> Response:\n"
-        '    """Answer unknown addresses in the visitor\'s language."""\n'
-        "    # No route matched, so the web middleware didn't run: choose the language here.\n"
-        "    return await SetLocale().handle(request, _raise_not_found)\n\n\n"
-        "async def _raise_not_found(request: Request) -> Response:\n"
-        "    del request\n"
-        "    raise NotFoundError()\n"
+        '    return redirect("/", status=303)\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,
     "public/css/app.css": (

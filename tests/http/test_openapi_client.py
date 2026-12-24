@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -335,3 +336,35 @@ async def test_an_apps_own_error_model_keeps_its_name() -> None:
 
     doc = _document(lambda r: r.get("/things", show).openapi(response=ErrorResponse))
     assert "ErrorResponse" in doc["components"]["schemas"]
+
+
+class _Saver:
+    async def make(self, request: Request) -> object:
+        return await request.validate(Entry)
+
+
+@dataclass(slots=True)
+class _Handlers:
+    saver: _Saver
+
+    async def store(self, request: Request) -> Response:
+        return created(await self.saver.make(request))
+
+
+async def test_helpers_are_found_through_slots() -> None:
+    assert "requestBody" in _operation(_Handlers(_Saver()).store, "post")
+
+
+async def _build() -> tuple[Response, str]:
+    return json_response({}), "v1"
+
+
+async def test_a_response_from_unpacking_is_not_forgotten() -> None:
+    async def show(request: Request) -> Response:
+        if request.query_params:
+            return no_content()
+        response, etag = await _build()
+        response = response.with_header("etag", etag)
+        return response  # noqa: RET504
+
+    assert list(_operation(show)["responses"]) == ["200", "204"]

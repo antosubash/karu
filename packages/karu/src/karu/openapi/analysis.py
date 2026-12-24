@@ -60,7 +60,8 @@ class _Function:
     fn: Any
     node: ast.FunctionDef | ast.AsyncFunctionDef
     names: Mapping[str, Any]
-    assigned: dict[str, list[ast.expr]]
+    assigned: dict[str, list[ast.expr | None]]
+    """What each local name is bound to; None for a value that the source doesn't show."""
     body: list[ast.AST]
 
     def resolve(self, node: ast.AST) -> Any:
@@ -76,6 +77,8 @@ def _attribute(owner: Any, name: str) -> Any:
     """Return an attribute that reading runs no code of the app for, else None."""
     missing = object()
     found = inspect.getattr_static(owner, name, missing)
+    if inspect.ismemberdescriptor(found):  # a slot, which may be unset
+        return getattr(owner, name, None)
     runs_code = hasattr(found, "__get__") and not (
         inspect.isfunction(found) or isinstance(found, (classmethod, staticmethod))
     )
@@ -116,17 +119,24 @@ def _parse(fn: Any, arguments: Mapping[str, Any]) -> _Function | None:
     if (owner := getattr(target, "__self__", None)) is not None and node.args.args:
         names[node.args.args[0].arg] = owner
     body = list(_walk_own_body(node))
-    assigned: dict[str, list[ast.expr]] = {}
+    assigned: dict[str, list[ast.expr | None]] = {}
+    plain: set[int] = set()
     for item in body:
         if isinstance(item, ast.Assign):
             targets, value = item.targets, item.value
         elif isinstance(item, (ast.AnnAssign, ast.NamedExpr)):
             targets, value = [item.target], item.value
         else:
+            # Unpacking, ``for`` and ``with`` bind names too. A plain target is seen above.
+            bound = isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
+            if bound and id(item) not in plain:
+                assigned.setdefault(item.id, []).append(None)
             continue
         for name in targets:
-            if isinstance(name, ast.Name) and value is not None:
-                assigned.setdefault(name.id, []).append(value)
+            if isinstance(name, ast.Name):
+                plain.add(id(name))
+                if value is not None:
+                    assigned.setdefault(name.id, []).append(value)
     return _Function(target, node, names, assigned, body)
 
 
@@ -284,7 +294,8 @@ class _Reader:
             found: set[int | None] = set()
             for value in function.assigned[node.id]:
                 found |= self._statuses(function, value, depth, names | {node.id})
-            return found
+            # Nothing but itself: the first value came from where the source doesn't show it.
+            return found if found or names else {None}
         if not isinstance(node, ast.Call):
             return {None}
         return self._call_statuses(function, node, depth, names)

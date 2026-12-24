@@ -29,11 +29,22 @@ _SKIPPED_ANYWHERE: Final = frozenset({"__pycache__", "node_modules"})
 _SKIPPED_AT_ROOT: Final = frozenset({"build", "dist", "locales", "public", "storage", "tests"})
 _SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte")
 _SCRIPT_CALL_RE: Final = re.compile(rf"(?<![\w$])({'|'.join(_FUNCTIONS)})\s*\(")
+_SCRIPT_GAP: Final = r"(?:\s|//[^\n]*\n|/\*.*?\*/)*"
 _SCRIPT_STRING_RE: Final = re.compile(
-    r"""\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)\s*([,)])""",
+    _SCRIPT_GAP
+    + r"""(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)"""
+    + _SCRIPT_GAP
+    + r"([,)])",
     re.DOTALL,
 )
-_SCRIPT_TEXT_RE: Final = re.compile(r"\s*[\"'`]")
+# What matters for reading an argument: gaps, whole strings, brackets, and other characters.
+_SCRIPT_PIECE_RE: Final = re.compile(
+    r"""\s+|//[^\n]*|/\*.*?\*/"""
+    r"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|.""",
+    re.DOTALL,
+)
+# What can stand before a value, at the start ("") or after an operator that picks one.
+_SCRIPT_BEFORE_VALUE: Final = ("", "(", "?", ":", "|", "+")
 _SCRIPT_ESCAPE_RE: Final = re.compile(
     r"\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r?\n)|(.))", re.DOTALL
 )
@@ -69,6 +80,8 @@ class Extraction:
             self.problems.append(f"{where}: {name}(): {_NOT_LITERAL}")
             return
         context, rest = (strings[0], strings[1:]) if "pgettext" in name else (None, strings)
+        if not rest[0]:
+            return  # A file can't hold an empty message, and it needs no translation.
         plural = rest[1] if len(rest) > 1 else None
         found = self.messages.setdefault(domain, {})
         message = found.setdefault((context, rest[0]), Message(rest[0], plural, context))
@@ -209,6 +222,33 @@ def _unescape_script(text: str) -> str:
     return _SCRIPT_ESCAPE_RE.sub(replace, text)
 
 
+def _script_argument_has_text(source: str, position: int) -> bool:
+    """Whether the argument is text or chooses between texts: ``busy ? "Saving" : "Save"``.
+
+    Text inside brackets, as in ``labels["title"]``, or in a comparison doesn't count.
+    """
+    groups: list[bool] = []  # For each open bracket, whether it only groups: ("Save").
+    before = ""
+    for match in _SCRIPT_PIECE_RE.finditer(source, position):
+        piece = match[0]
+        if piece.isspace() or piece.startswith(("//", "/*")):
+            continue
+        starts_value = before in _SCRIPT_BEFORE_VALUE
+        if piece[0] in "\"'`" and len(piece) > 1:
+            if starts_value and all(groups):
+                return True
+        elif piece in "([{":
+            groups.append(piece == "(" and starts_value)
+        elif piece in ")]}":
+            if not groups:
+                return False
+            groups.pop()
+        elif piece in ",;" and not groups:
+            return False
+        before = piece
+    return False
+
+
 def scan_script(source: str) -> Iterator[Call]:
     """Yield translation calls in JavaScript or TypeScript.
 
@@ -217,7 +257,7 @@ def scan_script(source: str) -> Iterator[Call]:
     """
     for call in _SCRIPT_CALL_RE.finditer(source):
         name, position = call[1], call.end()
-        if _SCRIPT_TEXT_RE.match(source, position) is None:
+        if not _script_argument_has_text(source, position):
             continue
         strings: list[str] = []
         while len(strings) < _FUNCTIONS[name]:

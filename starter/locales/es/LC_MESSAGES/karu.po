@@ -23,6 +23,14 @@ msgstr "Solicitud incorrecta"
 msgid "CSRF token mismatch."
 msgstr "El token CSRF no coincide."
 
+#, python-brace-format
+msgid "CSRF token mismatch. The request carried no session cookie ({cookie}). Check that the client keeps cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
+msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión ({cookie}). Comprueba que el cliente guarda las cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
+
+#, python-brace-format
+msgid "CSRF token mismatch. The request carried no session cookie ({cookie}). SESSION_SECURE_COOKIE is true but this request is plain http, so the Secure session cookie is never sent back; use https or SESSION_SECURE_COOKIE=false locally."
+msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión ({cookie}). SESSION_SECURE_COOKIE está activado, pero esta solicitud usa http, así que la cookie nunca se devuelve; usa https, o SESSION_SECURE_COOKIE=false en local."
+
 msgid "CSRF token mismatch: no active session."
 msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
 

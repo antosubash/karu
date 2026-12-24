@@ -76,8 +76,10 @@ Jinja templates have the same functions as globals, plus `locale()`: `<html lang
 
 1. `preferred_locale` on the signed-in user, an attribute or a method
 2. the language saved with `remember_locale(r, "es")`, which the session keeps
-3. the browser's `Accept-Language` header; the response then varies on it
+3. the browser's `Accept-Language` header
 4. `APP_LOCALE`
+
+Responses get `Vary: Cookie, Accept-Language`, so that a cache never shows a page in someone else's language.
 
 A language picker is a small handler:
 

@@ -169,7 +169,9 @@ def tr(message: str, /, **values: Any) -> str:
 
 def translate_detail(error: HttpError) -> str:
     """Translate what an HTTP error tells the visitor; the error itself stays in English."""
-    return tr(error.template, **error.values) if error.values else tr(error.detail)
+    if error.values and error.detail == fill(error.template, error.values):
+        return tr(error.template, **error.values)
+    return tr(error.detail)  # Without values, or changed by the app after it was raised.
 
 
 def trn(singular: str, plural: str, n: int, /, **values: Any) -> str:

@@ -261,12 +261,15 @@ async def test_extract_only_warns_about_text_it_would_miss(root: Path) -> None:
         '    _("Hi " + name)\n'
         '    _("Hi {}".format(name))\n'
         '    _("New" if new else "Old")\n'
+        '    _("")\n'
     )
     (root / "views" / "calls.html").write_text(
         '{{ _(row["status"]) }}{{ _(labels.get("title")) }}\n'
         '{{ _("Hi " ~ name) }}\n{{ _("Hi %s"|format(name)) }}\n{{ _("New" if new else "Old") }}\n'
     )
-    problems = extract_app(root, _app(root).views).problems
+    found = extract_app(root, _app(root).views)
+    assert (None, "") not in found.messages["messages"]
+    problems = found.problems
     assert [p.partition(": ")[0] for p in problems] == [
         *(f"app/calls.py:{line}" for line in (9, 10, 11)),
         *(f"views/calls.html:{line}" for line in (2, 3, 4)),

@@ -216,6 +216,35 @@ def test_script_scanner_reads_quotes_escapes_and_line_breaks() -> None:
     ]
 
 
+def test_script_scanner_finds_text_behind_comments_and_choices() -> None:
+    source = r"""
+    _(/* a button */ "Save"); ngettext( // Translators: a badge
+      "{n} new", /* more */ "{n} news" /* end */, n); _(busy ? "Saving" : "Save");
+    _((x) ? ("A") : b); _(title || "Untitled"); _("Hi " + name);
+    _(labels["title"]); _(t.get("title")); _(status === "x" ? a : b); _(find({ a: "b" }));
+    """
+    assert [strings for _, _, strings in scan_script(source)] == [
+        ("Save",),
+        ("{n} new", "{n} news"),
+        *[None] * 4,
+    ]
+
+
+def test_chinese_readers_get_their_script(tmp_path: Path) -> None:
+    def match(wanted: str, *locales: str) -> str | None:
+        root = tmp_path / "-".join(locales)
+        for locale in locales:
+            write_po(root, locale, "")
+        return Translations(root).match(wanted)
+
+    both = ("zh_Hans", "zh_Hant")
+    assert [match(x, *both) for x in ("zh-TW", "zh-HK", "zh-Hant-TW")] == ["zh-Hant"] * 3
+    assert [match(x, *both) for x in ("zh-CN", "zh", "zh-Hans-HK")] == ["zh-Hans"] * 3
+    assert match("zh-TW", "zh", "zh_Hant") == "zh-Hant"
+    assert match("zh-Hant", "zh_CN", "zh_TW") == "zh-TW"
+    assert [match("zh-TW", "zh"), match("zh", "zh_Hant")] == ["zh", "zh-Hant"]
+
+
 def test_framework_messages_cover_rules_errors_and_pydantic() -> None:
     found = {m.msgid: m.plural for m in framework_messages()}
     for text in (

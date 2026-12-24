@@ -70,6 +70,16 @@ def parents(locale: str) -> list[str]:
     return ["-".join(parts[:end]) for end in range(len(parts), 0, -1)]
 
 
+def _chinese_script(locale: str) -> str | None:
+    """Return how Chinese is written in ``locale``: browsers send the region, not the script."""
+    language, *rest = locale.split("-")
+    if language != "zh":
+        return None
+    if "Hans" in rest:
+        return "Hans"
+    return "Hant" if {"Hant", "TW", "HK", "MO"} & set(rest) else "Hans"
+
+
 def catalog_path(root: Path, locale: str, domain: str) -> Path:
     """Return where ``domain``'s file for ``locale`` lives, reusing an existing folder."""
     folder = find_locales(root).get(locale, root / locale.replace("-", "_"))
@@ -210,13 +220,18 @@ class Translations:
     def match(self, locale: str) -> str | None:
         """Return the supported language that best fits ``locale``, or ``None``.
 
-        ``es-MX`` matches ``es``, and a bare ``pt`` matches ``pt-BR``.
+        ``es-MX`` matches ``es``, a bare ``pt`` matches ``pt-BR``, and ``zh-TW`` matches
+        ``zh-Hant`` before ``zh``, which is read as simplified Chinese.
         """
         try:
             wanted = normalize_locale(locale)
         except ValueError:
             return None
-        for candidate in parents(wanted):
+        if wanted in self.locales:
+            return wanted
+        script = _chinese_script(wanted)
+        same_script = [x for x in self.locales if script and _chinese_script(x) == script]
+        for candidate in (*same_script, *parents(wanted)):
             if candidate in self.locales:
                 return candidate
         if "-" not in wanted:

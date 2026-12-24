@@ -68,6 +68,7 @@ FRAMEWORK = (
     + pair("{model} not found.", "{model}: no encontrado.")
     + pair("Input should be {expected}", "Debe ser {expected}")
     + pair("{choices} or {last}", "{choices} o {last}")
+    + pair("URL scheme should be {expected_schemes}", "Debe empezar por {expected_schemes}")
     + pair("Input should be an object", "Debe ser un objeto")
     + pair("Input should be a valid duration, {error}", "Duración no válida: {error}")
     + pair("Reset Password", "Restablecer contraseña")
@@ -126,6 +127,14 @@ async def _no_model(r: Request) -> Response:
     raise model_not_found(_Person)
 
 
+async def _reworded(r: Request) -> Response:
+    try:
+        return await _no_model(r)
+    except NotFoundError as exc:
+        exc.detail = "No such order"
+        raise
+
+
 async def _page(r: Request) -> Response:
     return await inertia.render("Home", {}, r=r)
 
@@ -150,6 +159,7 @@ def _routes(router: Router, cfg: Config) -> None:
         group.get("/missing", _missing)
         group.get("/broken", _broken)
         group.get("/no-model", _no_model)
+        group.get("/reworded", _reworded)
         group.get("/page", _page)
         group.get("/stream", _stream)
 
@@ -195,12 +205,12 @@ async def test_the_browser_chooses_until_the_visitor_does(client: TestClient) ->
     english.assert_json({"locale": "en", "text": "Hello Ana"})
     spanish = await client.get("/state", headers=ES)
     spanish.assert_json({"locale": "es", "text": "Hola Ana"})
-    assert "accept-language" in spanish.headers["vary"].lower()
+    assert {"cookie", "accept-language"} <= set(spanish.headers["vary"].lower().split(", "))
 
     (await client.get("/choose?to=en")).assert_json({"locale": "en"})
     remembered = await client.get("/state", headers=ES)
     remembered.assert_json({"locale": "en", "text": "Hello Ana"})
-    assert "accept-language" not in remembered.headers.get("vary", "").lower()
+    assert {"cookie", "accept-language"} <= set(remembered.headers["vary"].lower().split(", "))
 
 
 async def test_concurrent_requests_keep_their_own_language(client: TestClient) -> None:
@@ -236,6 +246,7 @@ async def test_error_details_are_translated(client: TestClient) -> None:
     assert (await client.get("/no-model", headers=headers)).json()["message"] == (
         "_Person: no encontrado."
     )
+    assert (await client.get("/reworded", headers=headers)).json()["message"] == "No such order"
 
 
 async def test_errors_vary_on_the_language_too(client: TestClient) -> None:
@@ -540,8 +551,22 @@ async def test_choices_objects_and_json_wording_are_translated(options: Options)
         assert translated == ["Debe ser un objeto", "Duración no válida: bad"]
         # A custom error that reuses one of Pydantic's types keeps its braces.
         assert translate_pydantic("greater_than", {"gt": 1}, "Above {gt}") == "Above {gt}"
-        # One choice that only looks like two.
-        choice = {"expected": "'a or b'"}
-        assert translate_pydantic("literal_error", choice, "Input should be 'a or b'") == (
-            "Debe ser 'a or b'"
+        choices = {
+            "'a or b'": "'a or b'",  # One choice that only looks like two.
+            "'x' or None": "'x' o None",
+            "True or False": "True o False",
+            "1, 1.5 or -1": "1, 1.5 o -1",
+            "'a', \"it's\" or \"b's\"": "'a', \"it's\" o \"b's\"",
+        }
+        for english, spanish in choices.items():
+            text = f"Input should be {english}"
+            assert translate_pydantic("literal_error", {"expected": english}, text) == (
+                f"Debe ser {spanish}"
+            )
+        schemes = {"expected_schemes": "'http' or 'https'"}
+        text = "URL scheme should be 'http' or 'https'"
+        assert translate_pydantic("url_scheme", schemes, text) == (
+            "Debe empezar por 'http' o 'https'"
         )
+        text = "Input should be greater than 1"
+        assert translate_pydantic("greater_than", {"gt": 1.0}, text) == "Debe ser mayor que 1"

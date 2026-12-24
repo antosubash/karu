@@ -41,12 +41,12 @@ class SetLocale:
         if translations is None or unit is None:
             return await next(r)
         translations.refresh()
-        saved = _saved_locale(r, translations)
-        if saved is not None:
-            unit.locale = saved
-            return await next(r)
-        unit.locale = translations.negotiate(r.headers.get("accept-language", ""))
+        # Both decide for every visitor: whoever has no saved language gets the browser's.
+        r.add_vary("Cookie")
         r.add_vary("Accept-Language")
+        unit.locale = _saved_locale(r, translations) or translations.negotiate(
+            r.headers.get("accept-language", "")
+        )
         return await next(r)
 
 

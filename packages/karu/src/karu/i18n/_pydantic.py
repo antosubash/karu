@@ -43,8 +43,9 @@ _JSON_TEMPLATES: Final = (
     "Input should be a valid duration",
     "Input should be a valid duration, {error}",
 )
-# The end of a list of choices: "'a', 'b' or 'c'", "1 or 2".
-_LAST_CHOICE_RE: Final = re.compile(r"(.*['\d]) or ('[^']*'|\d+)")
+# A list of choices, as in "'a', 'b' or None" and "1 or 2".
+_CHOICE: Final = r"""(?:b?'[^']*'|b?"[^"]*"|-?\d+(?:\.\d+)?|None|True|False)"""
+_CHOICES_RE: Final = re.compile(rf"({_CHOICE}(?:, {_CHOICE})*) or ({_CHOICE})")
 
 
 def _plural_parts(template: str) -> tuple[str, str, str] | None:
@@ -56,7 +57,7 @@ def _plural_parts(template: str) -> tuple[str, str, str] | None:
 
 
 def _translate_choices(choices: str) -> str:
-    match = _LAST_CHOICE_RE.fullmatch(choices)
+    match = _CHOICES_RE.fullmatch(choices)
     if match is None:
         return choices
     return tr("{choices} or {last}", choices=match[1], last=match[2])
@@ -69,8 +70,11 @@ def translate_pydantic(error_type: str, context: Mapping[str, Any] | None, messa
         known = PydanticKnownError(cast("Any", error_type), values or None)
     except (KeyError, TypeError, ValueError):
         return message  # A custom error type: its text belongs to the app.
-    if isinstance(choices := values.get("expected"), str):
-        values["expected"] = _translate_choices(choices)
+    for name, value in values.items():
+        if name in ("expected", "expected_schemes") and isinstance(value, str):
+            values[name] = _translate_choices(value)
+        elif isinstance(value, float) and value.is_integer():
+            values[name] = int(value)  # As Pydantic writes it: "greater than 1", not "1.0".
     if known.message() != message:
         # Worded for JSON input, or by a custom error reusing this type.
         template = next((t for t in _JSON_TEMPLATES if fill(t, values) == message), None)

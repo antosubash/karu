@@ -195,8 +195,15 @@ class CSRFTokenMismatchError(HttpError):
     status_code = 419
     default_detail = "CSRF token mismatch."
 
-    def __init__(self, detail: str | None = None, *, reason: str | None = None) -> None:
-        super().__init__(detail, headers={"X-CSRF-Error": "token-mismatch"}, reason=reason)
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        reason: str | None = None,
+        values: Mapping[str, Any] | None = None,
+    ) -> None:
+        headers = {"X-CSRF-Error": "token-mismatch"}
+        super().__init__(detail, headers=headers, reason=reason, values=values)
 
 
 class InvalidSignatureError(HttpError):

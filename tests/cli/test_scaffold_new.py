@@ -185,6 +185,22 @@ def test_inertia_scaffold_is_wired_for_sessions_csrf_auth_and_errors(tmp_path: P
     assert (target / "CLAUDE.md").read_text(encoding="utf-8") == "@AGENTS.md\n"
 
 
+def test_ssr_apps_answer_unknown_addresses_in_the_visitors_language(tmp_path: Path) -> None:
+    target = _scaffold("ssr", tmp_path)
+    folder = target / "locales" / "es" / "LC_MESSAGES"
+    folder.mkdir(parents=True)
+    (folder / "karu.po").write_text('msgid "Not Found"\nmsgstr "No encontrado"\n')
+    (target / "tests" / "test_language.py").write_text(
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_not_found(client: TestClient) -> None:\n"
+        '    page = await client.get("/nope", headers={"Accept-Language": "es"})\n'
+        "    assert page.status_code == 404\n"
+        '    assert "No encontrado" in page.text\n'
+    )
+    result = _run([sys.executable, "-m", "pytest", "-q", "tests/test_language.py"], target)
+    assert result.returncode == 0, result.stdout
+
+
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "DB_", "PYTEST_"))}
     return subprocess.run(  # noqa: S603

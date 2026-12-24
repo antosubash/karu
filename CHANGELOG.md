@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 
 ## [0.2.1] - 2026-12-24

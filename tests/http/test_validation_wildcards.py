@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 import pytest
 from pydantic import BaseModel, Field, Json, field_serializer, field_validator, model_validator
 
-from karu.validation import In, RequiredIf, ValidationError, field, validate
+from karu.validation import In, NotIn, RequiredIf, ValidationError, field, validate
 
 _ONLY_OK = field("items.*.code", In(["ok"]))
 
@@ -48,9 +48,9 @@ async def _paths(cls: Any, data: Any, *rules: Any) -> list[str]:
     ("data", "path"),
     [
         ({"theItems": [{"code": "evil"}]}, "theItems.0.code"),
-        ({"theItems": ["ok", "evil"]}, "items.1.code"),
-        ({"data": {"theItems": [{"code": "evil"}]}}, "items.0.code"),
-        ({"data": {"theItems": [{"code": "evil"}]}, "theItems": [{"code": "ok"}]}, "items.0.code"),
+        ({"theItems": ["ok", "evil"]}, "theItems.1.code"),
+        ({"data": {"theItems": [{"code": "evil"}]}}, "theItems"),
+        ({"data": {"theItems": [{"code": "evil"}]}, "theItems": [{"code": "ok"}]}, "theItems"),
         (_Order(theItems=[_Item(code="evil")]), "items.0.code"),
     ],
 )
@@ -74,8 +74,8 @@ async def test_items_in_other_forms_are_checked() -> None:
             return value.split(",")
 
     assert await _paths(_Pairs, {"items": [["evil", 1]]}, _ONLY_OK) == ["items.0.0"]
-    assert await _paths(_Text, {"items": '["evil"]'}, _ONLY_OK) == ["items.0.code"]
-    assert await _paths(_Tags, {"tags": "evil"}, field("tags.*", In(["ok"]))) == ["tags.0"]
+    assert await _paths(_Text, {"items": '["evil"]'}, _ONLY_OK) == ["items"]
+    assert await _paths(_Tags, {"tags": "evil"}, field("tags.*", In(["ok"]))) == ["tags"]
 
 
 async def test_an_item_sent_as_usual_is_checked_once() -> None:
@@ -89,7 +89,7 @@ async def test_an_item_sent_as_usual_is_checked_once() -> None:
 async def test_a_rule_on_a_built_item_reads_the_fields_beside_it() -> None:
     rule = field("items.*.code", RequiredIf("items.*.qty", 2))
     data = {"data": {"theItems": [{"code": "", "qty": 2}]}, "theItems": [{"code": "x"}]}
-    assert await _paths(_Order, data, rule) == ["items.0.code"]
+    assert await _paths(_Order, data, rule) == ["theItems"]
 
 
 async def test_rules_never_get_the_output_of_a_serializer() -> None:
@@ -134,4 +134,23 @@ async def test_an_extra_key_does_not_stand_in_for_a_field() -> None:
 
     data = {"data": {"items": [{"r": "admin", "role": "user"}]}}
     rule = field("items.*.role", In(["user"]))
-    assert await _paths(_Users, data, rule) == ["items.0.role"]
+    assert await _paths(_Users, data, rule) == ["items"]
+
+
+async def test_an_error_never_points_at_another_item() -> None:
+    class _Names(BaseModel):
+        xs: list[str]
+
+        @field_validator("xs")
+        @classmethod
+        def _sort(cls, value: list[str]) -> list[str]:
+            return sorted(item.lower() for item in value)
+
+    rule = field("xs.*", NotIn(["a", "b"]))
+    for asked in (None, ["xs.1"]):
+        with pytest.raises(ValidationError) as caught:
+            await validate(_Names, {"xs": ["B", "A"]}, rule, validate_only=asked)
+        assert caught.value.errors == {"xs": ["The selected xs is invalid."]}
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Names, {"xs": ["B", "A"]}, rule, validate_only=["xs.1"], precognitive=True)
+    assert list(caught.value.errors) == ["xs"]

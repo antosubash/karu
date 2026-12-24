@@ -6,7 +6,7 @@ from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DataError, DBAPIError
 
 from karu._internal.errors import KaruError
 
@@ -22,6 +22,7 @@ __all__ = [
     "TransactionConcurrencyError",
     "UniqueViolationError",
     "is_connection_lost",
+    "is_unusable_value",
     "missing_table_hint",
     "translate_db_error",
 ]
@@ -124,6 +125,12 @@ def _message_of(exc: BaseException) -> str:
     if orig is not None:
         parts.append(str(orig))
     return " ".join(parts).lower()
+
+
+def is_unusable_value(exc: DBError) -> bool:
+    """Return True if a value doesn't fit the column's type or range, so no row can have it."""
+    driver_error = getattr(exc.__cause__, "orig", None)
+    return isinstance(exc.__cause__, DataError) or isinstance(driver_error, OverflowError)
 
 
 def is_connection_lost(exc: BaseException) -> bool:

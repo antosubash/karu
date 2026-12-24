@@ -26,7 +26,15 @@ from karu.validation._format import (
     path_has_failed,
     run_phase_0,
 )
-from karu.validation._typed import UNRESOLVED, Dumped, FieldTarget, as_plain, locate, locate_one
+from karu.validation._typed import (
+    UNRESOLVED,
+    Dumped,
+    FieldTarget,
+    as_plain,
+    locate,
+    locate_one,
+    read_validated,
+)
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
@@ -89,8 +97,23 @@ def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     return not transforms or _MAY_NEED_TRIMMING_RE.search(raw_bytes) is None
 
 
+def _in_sent_order(base: ValidationContext, target: FieldTarget, depth: int) -> FieldTarget:
+    """Give an item of the validated model the path that the client knows it by.
+
+    A validator may have sorted or filtered the list, so an item keeps its position only if the
+    client sent it there. Otherwise its errors are about the list, which has ``depth`` names.
+    """
+    sent = locate_one(base.model, base.submitted, target.names[: depth + 1], base.branches)
+    if sent.value is not UNRESOLVED:
+        received = read_validated(base.validated, sent.names)
+        if as_plain(sent.parse(sent.value)) == as_plain(received):
+            return replace(target, path=".".join((sent.path, *target.names[depth + 1 :])))
+    owner = locate_one(base.model, base.submitted, target.names[:depth], base.branches)
+    return replace(target, path=owner.path)
+
+
 def _unsent(
-    received: ValidationContext, pattern: str, sent: Sequence[FieldTarget]
+    base: ValidationContext, received: ValidationContext, pattern: str, sent: Sequence[FieldTarget]
 ) -> list[FieldTarget]:
     """Return the fields in the validated model whose value isn't one of those the client sent.
 
@@ -103,17 +126,27 @@ def _unsent(
     if unsent:  # parsing is slower, so only when the values as sent don't settle it
         finals = (target.final_value(received.validated, received.parsed_items) for target in sent)
         known = {hashable_key(as_plain(final)) for final in finals if final is not UNRESOLVED}
-    return [target for target in unsent if hashable_key(target.value) not in known]
+    depth = pattern.split(".").index("*")
+    return [
+        _in_sent_order(base, target, depth)
+        for target in unsent
+        if hashable_key(target.value) not in known
+    ]
 
 
 async def _run_phase_2(
     rules: Sequence[FieldRule],
     submitted: Any,
     errors: dict[str, list[str]],
+    unchecked: set[str],
     *,
     base: ValidationContext,
     validate_only: Sequence[str] | None,
 ) -> None:
+    """Add the errors of all rules to ``errors``.
+
+    A path that may stand for the items inside it is added to ``unchecked``.
+    """
     failed_paths = frozenset(errors)
     selection = None if validate_only is None else FieldSelection(validate_only)
     received = base  # for the items that only the validated model has
@@ -127,10 +160,12 @@ async def _run_phase_2(
         ]
         if received is not base and "*" in entry.name:
             sent = [target for _, target in targets]
-            targets += [(received, target) for target in _unsent(received, entry.name, sent)]
+            targets += [(received, target) for target in _unsent(base, received, entry.name, sent)]
         for origin, target in targets:
             paths = {target.path, ".".join(target.names)}  # loc_by_alias decides on one
-            if selection is not None and not any(map(selection.includes, paths)):
+            if origin is not base:  # the path may be the whole list's, so decide at the end
+                unchecked.add(target.path)
+            elif selection is not None and not any(map(selection.includes, paths)):
                 continue
             if any(path_has_failed(path, failed_paths) for path in paths):
                 continue
@@ -148,8 +183,9 @@ async def _run_phase_2(
                 pairs = zip(values, contexts, strict=True)
                 results = [await run_rule(rule, value, ctx) for value, ctx in pairs]
             for ctx, messages in zip(contexts, results, strict=True):
-                if messages:
-                    errors.setdefault(ctx.field_path, []).extend(messages)
+                known = errors.get(ctx.field_path, []) if ctx.submitted is not submitted else []
+                if new := [message for message in messages if message not in known]:
+                    errors.setdefault(ctx.field_path, []).extend(new)
 
 
 def _decode_or_none(data: bytes) -> Any:
@@ -320,7 +356,7 @@ async def validate[T](
         # The handler goes on with this model after ``final=False``, so then all of it is checked.
         only = validate_only if final else None
         with _running_hook():
-            await _run_phase_2(rules, submitted, errors, base=base, validate_only=only)
+            await _run_phase_2(rules, submitted, errors, unchecked, base=base, validate_only=only)
 
     if precognitive:
         if validate_only is not None:

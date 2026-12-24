@@ -444,6 +444,7 @@ def test_every_password_field_is_scrubbed_from_logs() -> None:
     assert scrub_value({"newPassword": "x"}) == {"newPassword": "[REDACTED]"}
     assert scrub_value({"x": 1}, extra_secret_keys=["card_no"]) == {"x": 1}
     assert scrub_value({"cardNo": 1}, extra_secret_keys=["card_no"]) == {"cardNo": "[REDACTED]"}
+    assert scrub_value("/?card-no=1", extra_secret_keys=["cardNo"]) == "/?card-no=[REDACTED]"
     assert scrub_value("/reset?newPassword=x") == "/reset?newPassword=[REDACTED]"
 
 

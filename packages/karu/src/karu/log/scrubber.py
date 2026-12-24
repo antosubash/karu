@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Mapping, MutableMapping
-from functools import lru_cache
 from typing import Any
 
 from karu._internal.json import is_secret_type
@@ -68,19 +67,13 @@ __all__ = [
 ]
 
 
-def _normalize_key(key: str) -> str:
-    return key.strip().lower().replace("-", "_")
-
-
-def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
-    if not extra_secret_keys:
-        return frozenset()
-    return frozenset(_normalize_key(k) for k in extra_secret_keys if k and k.strip())
+def _spellings(keys: Collection[str]) -> frozenset[str]:
+    return frozenset(spelling(key.strip()) for key in keys if key and key.strip())
 
 
 def _compile_query_secret_re(extra_keys: frozenset[str]) -> re.Pattern[str]:
-    merged = sorted({*_QUERY_SECRET_KEYS, *extra_keys}, key=len, reverse=True)
-    keys_pattern = "|".join(re.escape(k).replace("_", "[-_]?") for k in merged)
+    merged = sorted(_spellings(_QUERY_SECRET_KEYS) | extra_keys, key=len, reverse=True)
+    keys_pattern = "|".join("[-_]*".join(map(re.escape, key)) for key in merged)
     return re.compile(rf"([?&])({keys_pattern})=([^&#\s'\"]+)", re.IGNORECASE)
 
 
@@ -96,17 +89,12 @@ def _scrub_string(value: str, query_re: re.Pattern[str]) -> str:
 
 def is_secret_key(key: str, *, extra_secret_keys: Collection[str] = ()) -> bool:
     """Return True when key matches a known sensitive field name (case-insensitive)."""
-    return _is_secret(key, _normalize_extra_keys(extra_secret_keys))
-
-
-@lru_cache(maxsize=16)
-def _spellings(keys: frozenset[str]) -> frozenset[str]:
-    return frozenset(map(spelling, keys))
+    return _is_secret(key, _spellings(extra_secret_keys))
 
 
 def _is_secret(key: str, extra_keys: frozenset[str]) -> bool:
     name = spelling(key.strip())
-    return name in _SECRET_SPELLINGS or name in _spellings(extra_keys)
+    return name in _SECRET_SPELLINGS or name in extra_keys
 
 
 def is_refused_secret(value: Any) -> bool:
@@ -156,7 +144,7 @@ def scrub_value(
     _depth: int = 0,
 ) -> Any:
     """Recursively redact sensitive keys, inline credentials, and secret wrappers."""
-    extra_keys = _normalize_extra_keys(extra_secret_keys)
+    extra_keys = _spellings(extra_secret_keys)
     query_re = _compile_query_secret_re(extra_keys) if extra_keys else _DEFAULT_QUERY_SECRET_RE
     return _scrub_recursive(value, key=key, extra_keys=extra_keys, query_re=query_re, depth=_depth)
 
@@ -165,7 +153,7 @@ def make_scrub_processor(
     extra_secret_keys: Collection[str] = (),
 ) -> Callable[[Any, str, MutableMapping[str, Any]], MutableMapping[str, Any]]:
     """Build a structlog processor scrubbing default and extra secret keys without global state."""
-    extra_keys = _normalize_extra_keys(extra_secret_keys)
+    extra_keys = _spellings(extra_secret_keys)
     if not extra_keys:
         return scrub_processor
     query_re = _compile_query_secret_re(extra_keys)
@@ -194,7 +182,7 @@ def scrub_processor(
 ) -> MutableMapping[str, Any]:
     """Structlog processor redacting secret keys, inline credentials, and secret wrappers."""
     del logger, method_name
-    extra_keys = _normalize_extra_keys(extra_secret_keys)
+    extra_keys = _spellings(extra_secret_keys)
     query_re = _compile_query_secret_re(extra_keys) if extra_keys else _DEFAULT_QUERY_SECRET_RE
     for key in list(event_dict.keys()):
         event_dict[key] = _scrub_recursive(

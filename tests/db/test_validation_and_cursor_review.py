@@ -443,3 +443,17 @@ async def test_a_derived_value_is_looked_up_when_null_was_sent(db: DB) -> None:
     await db.table("slugs").insert({"slug": "a"})
     with pytest.raises(ValidationError):
         await validate(_Post, {"title": "a", "slug": None}, field("slug", Unique("slugs")), db=db)
+
+
+async def test_text_that_cannot_be_an_id_matches_no_row(db: DB) -> None:
+    class _Refs(BaseModel):
+        one: str
+        many: list[str]
+
+    await db.exec("CREATE TABLE targets (id BIGINT)")
+    await db.table("targets").insert({"id": 1})
+    rules = [field("one", Exists("targets", "id")), field("many.*", Exists("targets", "id"))]
+    await validate(_Refs, {"one": "1", "many": ["1", "1"]}, *rules, db=db)
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Refs, {"one": "x", "many": ["1", "x"]}, *rules, db=db)
+    assert list(caught.value.errors) == ["one", "many.1"]

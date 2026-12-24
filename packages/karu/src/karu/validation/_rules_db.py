@@ -103,7 +103,15 @@ class _RowRule:
         if bound is None:
             return None
         query, col = self._query(ctx)
-        return self._outcome(await query.where(col, bound).exists(), ctx)
+        from karu.db.errors import DBError, is_unusable_value
+
+        try:
+            found = await query.where(col, bound).exists()
+        except DBError as exc:
+            if not is_unusable_value(exc):
+                raise
+            found = False
+        return self._outcome(found, ctx)
 
     async def check_many(
         self, values: Sequence[Any], contexts: Sequence[ValidationContext]
@@ -117,7 +125,14 @@ class _RowRule:
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
         wanted = list(dict.fromkeys(bind for bind in bound if bind is not None))
-        found = dict(zip(wanted, await query.exists_each(col, wanted), strict=True))
+        from karu.db.errors import DBError, is_unusable_value
+
+        try:
+            found = dict(zip(wanted, await query.exists_each(col, wanted), strict=True))
+        except DBError as exc:
+            if not is_unusable_value(exc):
+                raise
+            return [await self.check(value, ctx) for value, ctx in pairs]  # to find which it is
         return [
             None if bind is None else self._outcome(found[bind], ctx)
             for bind, ctx in zip(bound, contexts, strict=True)

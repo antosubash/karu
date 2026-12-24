@@ -33,14 +33,12 @@ def _plain_decimal(text: str) -> Decimal:
     return Decimal(text)
 
 
-def _is_type_mismatch(exc: BaseException) -> bool:
-    """Return True if the database refused a value because of the column's type or range."""
-    from sqlalchemy.exc import DataError
+def _is_type_mismatch(exc: Any) -> bool:
+    """Return True if the database refused a cursor's value because of the column's type."""
+    from karu.db.errors import is_unusable_value
 
-    driver_error = getattr(exc.__cause__, "orig", None)
-    if isinstance(exc.__cause__, DataError) or isinstance(driver_error, OverflowError):
-        return True
-    return getattr(driver_error, "sqlstate", None) in ("42804", "42883")
+    sqlstate = getattr(getattr(exc.__cause__, "orig", None), "sqlstate", None)
+    return is_unusable_value(exc) or sqlstate in ("42804", "42883")
 
 
 # Values that JSON has no type for, as (tag, type, to text, from text). ``datetime`` comes before

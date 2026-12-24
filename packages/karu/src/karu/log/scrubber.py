@@ -60,16 +60,6 @@ SECRET_KEYS: frozenset[str] = frozenset(
 # Names built from a known one, such as ``slack_api_token`` or ``s3_secret_access_key``.
 _SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in SECRET_KEYS)
 
-_QUERY_SECRET_KEYS: tuple[str, ...] = (
-    "access_token",
-    "api_key",
-    "client_secret",
-    "id_token",
-    "password",
-    "refresh_token",
-    "secret",
-    "token",
-)
 # Lengths are limited so that a long text without a match takes linear time.
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/\s:@?#]*):([^/\s@?#]+)@")
 # People paste database passwords unescaped, so this one runs up to the last "@"
@@ -78,11 +68,15 @@ _POSTGRES_USERINFO_RE = re.compile(
     r"(postgres(?:ql)?(?:\+\w{1,16})?://)([^/\s:@]{0,128}):((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
     re.IGNORECASE,
 )
+# For text that is only a URL, so the password can hold anything.
+_WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:@/]*):.*@", re.DOTALL)
+# A quoted string that was cut off runs to the end of the text.
 _REPR_FIELD_RE = re.compile(
     r"""(\b\w{1,64}=|'[\w-]{1,64}':\ )"""
-    r"""(?:'(?:[^'\\]|\\.){0,512}'|"(?:[^"\\]|\\.){0,512}")""",
+    r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))""",
     re.DOTALL,
 )
+_QUERY_FIELD_RE = re.compile(r"([?&])([^?&=#\s'\"]{1,64})=([^&#\s'\"]+)")
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -97,6 +91,7 @@ __all__ = [
     "is_secret_key",
     "make_scrub_processor",
     "scrub_processor",
+    "scrub_url",
     "scrub_value",
 ]
 
@@ -109,23 +104,6 @@ def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
     if not extra_secret_keys:
         return frozenset()
     return frozenset(_normalize_key(k) for k in extra_secret_keys if k and k.strip())
-
-
-def _compile_query_secret_re(extra_keys: frozenset[str]) -> re.Pattern[str]:
-    merged = sorted({*_QUERY_SECRET_KEYS, *extra_keys}, key=len, reverse=True)
-    keys_pattern = "|".join(re.escape(k).replace("_", "[-_]") for k in merged)
-    return re.compile(rf"([?&])({keys_pattern})=([^&#\s'\"]+)", re.IGNORECASE)
-
-
-_DEFAULT_QUERY_SECRET_RE = _compile_query_secret_re(frozenset())
-
-
-def _scrub_string(value: str, query_re: re.Pattern[str]) -> str:
-    cleaned = _POSTGRES_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", value)
-    cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
-    cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
-    cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
-    return query_re.sub(rf"\1\2={REDACTED}", cleaned)
 
 
 def _names_secret(key: str, extra_keys: frozenset[str]) -> bool:
@@ -182,15 +160,10 @@ def _object_fields(value: Any) -> dict[str, Any] | None:
 class _Scrubber:
     """Redacts values with one set of secret key names."""
 
-    __slots__ = ("_extra_keys", "_query_re")
+    __slots__ = ("_extra_keys",)
 
     def __init__(self, extra_secret_keys: Collection[str]) -> None:
         self._extra_keys = _normalize_extra_keys(extra_secret_keys)
-        self._query_re = (
-            _compile_query_secret_re(self._extra_keys)
-            if self._extra_keys
-            else _DEFAULT_QUERY_SECRET_RE
-        )
 
     def scrub(self, value: Any, *, key: str | None = None, parents: tuple[int, ...] = ()) -> Any:
         """Return a redacted copy; ``parents`` are the ids of the objects ``value`` is inside."""
@@ -201,7 +174,7 @@ class _Scrubber:
         if len(parents) >= _MAX_DEPTH:
             return "[REDACTED:MAX_DEPTH]"
         if isinstance(value, str):
-            return _scrub_string(value, self._query_re)
+            return self._scrub_text(value)
         if id(value) in parents:
             return "..."
         inside = (*parents, id(value))
@@ -224,6 +197,20 @@ class _Scrubber:
             for k, item in fields.items()
         }
 
+    def _scrub_text(self, text: str) -> str:
+        """Redact credentials in URLs, ``Authorization`` values and query strings."""
+
+        def redact(match: re.Match[str]) -> str:
+            start, name, _ = match.groups()
+            secret = _names_secret(name, self._extra_keys)
+            return f"{start}{name}={REDACTED}" if secret else match.group()
+
+        cleaned = _POSTGRES_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
+        cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
+        cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
+        cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
+        return _QUERY_FIELD_RE.sub(redact, cleaned)
+
     def _scrub_repr(self, text: str) -> str:
         """Redact ``password='...'`` and ``'password': '...'``, as fields and items are shown."""
 
@@ -233,7 +220,7 @@ class _Scrubber:
                 return match.group()
             return f"{match.group(1)}{REDACTED}"
 
-        return _scrub_string(_REPR_FIELD_RE.sub(redact, text), self._query_re)
+        return self._scrub_text(_REPR_FIELD_RE.sub(redact, text))
 
 
 def scrub_value(
@@ -244,6 +231,11 @@ def scrub_value(
 ) -> Any:
     """Recursively redact sensitive keys, inline credentials, and secret wrappers."""
     return _Scrubber(extra_secret_keys).scrub(value, key=key)
+
+
+def scrub_url(url: str) -> str:
+    """Redact text that is one URL, even when its password has characters to escape."""
+    return str(scrub_value(_WHOLE_URL_PASSWORD_RE.sub(rf"\1:{REDACTED}@", url)))
 
 
 def make_scrub_processor(

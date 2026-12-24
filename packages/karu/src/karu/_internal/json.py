@@ -249,6 +249,25 @@ def decode_json(data: bytes | str) -> Any:
     return pydantic_core.from_json(data)
 
 
+def _is_finite_json(value: Any) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, dict):
+        return all(map(_is_finite_json, value.values()))
+    return not isinstance(value, list) or all(map(_is_finite_json, value))
+
+
+def decode_client_json(data: bytes | str) -> Any:
+    """Decode JSON from a request; ``ValueError`` also for numbers that JSON can't hold.
+
+    ``NaN``, ``Infinity`` and ``1e999`` would otherwise fail later, in ``encode_json``.
+    """
+    value = decode_json(data)
+    if not _is_finite_json(value):
+        raise ValueError("JSON numbers must be finite.")
+    return value
+
+
 def html_safe_json_dumps(obj: Any) -> str:
     """Serialize JSON safely for embedding inside HTML <script> tags.
 

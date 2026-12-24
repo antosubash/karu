@@ -17,7 +17,7 @@ from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
-from karu.log.scrubber import REDACTED, scrub_value
+from karu.log.scrubber import scrub_url
 
 __all__ = [
     "DocsSearchCommand",
@@ -32,8 +32,7 @@ __all__ = [
     "write_env_key",
 ]
 
-_DB_PASSWORD_RE = re.compile(r"(://[^:@/]*):.*@")
-_APP_KEY_LINE_RE = re.compile(r"^APP_KEY=.*$", re.MULTILINE)
+_APP_KEY_LINE_RE = re.compile(r"^[ \t]*(?:export[ \t]+)?APP_KEY[ \t]*=.*$", re.MULTILINE)
 
 
 def write_env_key(env_path: Path, key: str) -> None:
@@ -42,9 +41,9 @@ def write_env_key(env_path: Path, key: str) -> None:
     line = f"APP_KEY={key}"
     if env_path.is_file():
         content = env_path.read_text(encoding="utf-8")
-        if _APP_KEY_LINE_RE.search(content):
-            updated = _APP_KEY_LINE_RE.sub(lambda _: line, content, count=1)
-        else:
+        # Every line, because the last one is the one that counts.
+        updated, found = _APP_KEY_LINE_RE.subn(lambda _: line, content)
+        if not found:
             sep = "" if not content or content.endswith("\n") else "\n"
             updated = f"{content}{sep}{line}\n"
         env_path.write_text(updated, encoding="utf-8")
@@ -103,11 +102,6 @@ def _probe_paths(app: object) -> tuple[str | None, str | None]:
     return routes_opts.health, routes_opts.ready
 
 
-def _shown_db_url(url: str) -> str:
-    """The URL without its password, even one with characters that should be escaped."""
-    return str(scrub_value(_DB_PASSWORD_RE.sub(rf"\1:{REDACTED}@", url)))
-
-
 class InfoCommand:
     """Display framework and application summary metadata."""
 
@@ -131,7 +125,7 @@ class InfoCommand:
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
             ("Env File", str(dotenv) if dotenv is not None else "(none loaded)"),
-            ("Database", _shown_db_url(cfg.database.url.get_secret_value())),
+            ("Database", scrub_url(cfg.database.url.get_secret_value())),
             ("Cache", str(cfg.cache.driver)),
             ("Queue", str(cfg.queue.driver)),
             ("Session", str(cfg.session.driver)),

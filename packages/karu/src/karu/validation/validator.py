@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from karu._internal.json import UNSET, Sometimes, decode_json
+from karu._internal.json import UNSET, Sometimes, decode_client_json
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
@@ -33,6 +33,8 @@ __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     """Return True when raw JSON bytes can go directly into pydantic-core validate_json()."""
+    if b"NaN" in raw_bytes or b"Infinity" in raw_bytes:
+        return False  # the usual path refuses them
     transforms = getattr(request, "_transforms", ())
     for fn in transforms:
         owner = getattr(fn, "__self__", None)
@@ -139,7 +141,7 @@ async def validate[T](
         if submitted_mapping is None and isinstance(data, (bytes, bytearray, str)):
             try:
                 raw_payload: bytes | str = bytes(data) if isinstance(data, bytearray) else data
-                decoded = decode_json(raw_payload)
+                decoded = decode_client_json(raw_payload)
             except ValueError:
                 decoded = None
             if isinstance(decoded, Mapping):
@@ -243,7 +245,6 @@ async def validate_request[T](
             bag = header_bag
     precog = is_precognition_request(request)
     validate_only = parse_validate_only(request) if precog else None
-    content_type = request.content_type
 
     if query_only:
         from karu.web.form import multidict_to_dict
@@ -261,8 +262,7 @@ async def validate_request[T](
             precognitive=precog,
         )
 
-    is_json = content_type == "application/json" or content_type.endswith("+json")
-    if is_json and not request.query_params:
+    if request.is_json and not request.query_params:
         raw_bytes = await request.body()
         if raw_bytes and can_use_raw_json_fast_path(request, raw_bytes):
             return await validate(

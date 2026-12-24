@@ -14,7 +14,7 @@ from karu.reverb._authorize import (
     compile_channel_pattern,
     invoke_authorizer,
 )
-from karu.reverb.backends import HistoryBackend, PresenceBackend
+from karu.reverb.backends import MEMBER_ADDED, MEMBER_REMOVED, HistoryBackend, PresenceBackend
 from karu.reverb.connection import (
     DEFAULT_OUTBOX_SIZE,
     SLOW_CONSUMER_CLOSE,
@@ -26,8 +26,6 @@ from karu.reverb.connection import (
 __all__ = ["DEFAULT_MAX_CHANNELS_PER_CONNECTION", "ChannelHub", "MaxChannelsExceededError"]
 
 DEFAULT_MAX_CHANNELS_PER_CONNECTION = 100
-_MEMBER_ADDED = "karu_internal:member_added"
-_MEMBER_REMOVED = "karu_internal:member_removed"
 
 
 class MaxChannelsExceededError(ValueError):
@@ -111,7 +109,7 @@ class ChannelHub:
         conn = Connection(
             ws,
             outbox_size=self.outbox_size,
-            on_overflow=self._drop_slow,
+            on_overflow=self.drop_slow,
             on_dead=self._drop_dead,
         )
         self._by_ws[id(ws)] = conn
@@ -128,6 +126,8 @@ class ChannelHub:
     def subscribe(self, channel: str, ws: Any, *, member: ChannelMember | None = None) -> None:
         """Subscribe ``ws`` to ``channel``, optionally recording presence ``member`` metadata."""
         conn = self.connect(ws) if not isinstance(ws, Connection) else ws
+        if conn.closed:  # dropped while its authorizer ran: nothing would ever unsubscribe it
+            return
         if channel not in conn.channels and len(conn.channels) >= self.max_channels_per_connection:
             raise MaxChannelsExceededError(
                 f"Max channel subscriptions ({self.max_channels_per_connection}) exceeded."
@@ -138,8 +138,11 @@ class ChannelHub:
             return
         if previous is not None:
             self._leave(conn, channel)
-        already_member = member is not None and any(
-            m.id == member.id for m in self.members(channel)
+        announce = (
+            member is not None
+            and self.presence is None  # a backend announces joins itself
+            and conn.presence_events
+            and all(m.id != member.id for m in self.members(channel))
         )
         subs = self._channels.setdefault(channel, {})
         subs[conn.socket_id] = conn
@@ -148,8 +151,8 @@ class ChannelHub:
             return
         if self.presence is not None:
             self.presence.enter(channel, conn.socket_id, member, announce=conn.presence_events)
-        elif not already_member and conn.presence_events:
-            self._fanout(channel, _MEMBER_ADDED, member.to_dict(), except_socket=conn.socket_id)
+        elif announce:
+            self._fanout(channel, MEMBER_ADDED, member.to_dict(), except_socket=conn.socket_id)
 
     async def join(self, channel: str, ws: Any, member: ChannelMember) -> list[ChannelMember]:
         """Subscribe a presence ``member`` and return the (cluster-wide) roster after joining."""
@@ -199,14 +202,16 @@ class ChannelHub:
             and conn.presence_events
             and all(m.id != member.id for m in self.members(channel))
         ):
-            self._fanout(channel, _MEMBER_REMOVED, member.to_dict())
+            self._fanout(channel, MEMBER_REMOVED, member.to_dict())
 
-    def _drop_slow(self, conn: Connection) -> None:
+    def drop_slow(self, conn: Connection) -> None:
+        """Disconnect a socket that doesn't keep up and close it with code 4008."""
         self.disconnect(conn.ws)
         try:
             task = asyncio.get_running_loop().create_task(conn.close_socket(SLOW_CONSUMER_CLOSE))
         except RuntimeError:
             return
+        conn.closing = task
         self._closing.add(task)
         task.add_done_callback(self._closing.discard)
 
@@ -235,9 +240,7 @@ class ChannelHub:
             payload["seq"] = seq
         queued = 0
         for socket_id, conn in list(subs.items()):
-            if socket_id in excluded or self._channels.get(channel, {}).get(socket_id) is not conn:
-                continue
-            if conn.offer(payload, channel=channel):
+            if socket_id not in excluded and conn.offer(payload, channel=channel):
                 queued += 1
         return queued
 

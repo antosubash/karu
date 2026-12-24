@@ -20,10 +20,11 @@ from typing import Any, NamedTuple
 
 import pydantic
 import pytest
+from dotenv import dotenv_values
 from starlette.datastructures import MutableHeaders
 
 import karu.runner
-from karu import App, Options, StartupError, dates, log, number, strings
+from karu import App, Options, Routes, StartupError, dates, log, number, strings
 from karu._internal.clock import FrozenClock, SystemClock
 from karu._internal.hostpattern import is_valid_host
 from karu._internal.json import encode_json_str
@@ -31,12 +32,15 @@ from karu.config import LogConfig, SessionConfig
 from karu.config.env import Env, read_testing_env
 from karu.config.models import from_env
 from karu.console._serve import GracefulServer, build_uvicorn_config
-from karu.log.scrubber import scrub_value
+from karu.console.builtin import write_env_key
+from karu.log.scrubber import scrub_url, scrub_value
 from karu.log.stdlib import StdlibLogHandler
 from karu.package import Registrar
 from karu.scaffold.source import resolve_karu_source
+from karu.testing import TestClient
 from karu.testing.asgi import run_lifespan
 from karu.tracing.otel import OTelConfig
+from karu.web import Request, json_response
 from karu.web._readiness import _has_configured_db
 from karu.web.proxy import parse_proxies
 
@@ -311,7 +315,15 @@ def test_objects_that_point_back_are_written_once() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["postgres://a:" * 5000, "b" * 60_000, "a://b:" * 10_000, "a='" * 20_000]
+    "text",
+    [
+        "postgres://a:" * 5000,
+        "b" * 60_000,
+        "a://b:" * 10_000,
+        "a='" * 20_000,
+        "&a" * 30_000,
+        "a='\\" * 20_000,
+    ],
 )
 def test_long_text_is_redacted_in_linear_time(text: str) -> None:
     started = time.perf_counter()
@@ -528,3 +540,46 @@ def test_git_source_with_a_user_in_the_url() -> None:
     }
     with pytest.raises(ValueError, match="Invalid --karu-source git URL"):
         resolve_karu_source("git+github.com/acme/karu")
+
+
+@pytest.mark.parametrize(
+    "secret", [b"hunter2", "hunter2" * 200, "it's \"hunter2", "-----KEY\nhunter2\n-----"]
+)
+def test_long_and_bytes_secrets_in_reprs_are_redacted(secret: str | bytes) -> None:
+    shown = str(scrub_value(SimpleNamespace(private_key=secret, name="ann")))
+    assert "hunter2" not in shown
+    assert "name='ann'" in shown
+
+
+def test_query_secrets_follow_the_same_names_as_keys() -> None:
+    url = "https://h/x?access_key=a1&github_token=b1&db-password=c1&page=2"
+    shown = scrub_value(f"GET {url}")
+    assert not any(secret in shown for secret in ("a1", "b1", "c1"))
+    assert shown.endswith("&page=2")
+
+
+def test_a_database_url_is_shown_without_its_password() -> None:
+    assert scrub_url("postgresql://u:pa ss@h/db") == f"postgresql://u:{log.REDACTED}@h/db"
+
+
+@pytest.mark.parametrize(
+    "lines", ["APP_KEY=one\nX=1\nAPP_KEY=two\n", "APP_KEY=one\nexport APP_KEY = two\nX=1\n"]
+)
+def test_a_new_app_key_replaces_every_old_one(tmp_path: Path, lines: str) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text(lines)
+    write_env_key(env_path, "new")
+    assert dotenv_values(env_path) == {"APP_KEY": "new", "X": "1"}
+
+
+@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999"])
+async def test_numbers_that_json_cannot_hold_are_a_bad_request(number: str) -> None:
+    async def store(request: Request) -> Any:
+        return json_response(await request.json())
+
+    app = App(Options(routes=Routes(bare=lambda r: r.post("/n", store))))
+    async with TestClient(app) as client:
+        res = await client.post(
+            "/n", content=f'{{"x": [{number}]}}', headers={"content-type": "application/json"}
+        )
+    assert res.status_code == 400

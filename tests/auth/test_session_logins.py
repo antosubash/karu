@@ -43,7 +43,7 @@ from karu.session import (
     create_sessions_table,
 )
 from karu.testing import TestClient
-from karu.web import Request, Response, abort, json_response, no_content
+from karu.web import Request, Response, UnauthorizedError, abort, json_response, no_content
 
 JSON = {"Accept": "application/json"}
 HTML = {"Accept": "text/html"}
@@ -531,6 +531,42 @@ async def test_password_change_can_be_tried_again_after_a_rollback() -> None:
         assert await site.status("/me", site.cookies("remember")) == 200
 
 
+async def test_login_uses_the_stored_password_after_a_rolled_back_change() -> None:
+    async def relogin(request: Request) -> Response:
+        guard = request.app.session_guard
+        customer = await request.app.users.find_by_id(1)
+        with contextlib.suppress(RuntimeError):
+            async with request.app.db.transaction():
+                await guard.update_password(customer, "never-stored")
+                raise RuntimeError
+        await guard.login(request, customer, remember=True)
+        await guard.update_password(customer, "new-password")
+        return no_content()
+
+    async with _site(handlers={"/relogin": relogin}) as site:
+        assert await site.status("/relogin") == 204
+        assert await site.status("/me") == 200
+        assert await site.status("/me", site.cookies("remember")) == 200
+
+
+async def test_replica_does_not_accept_a_replaced_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def check(request: Request) -> Response:
+        guard = request.app.session_guard
+        passwords = (PASSWORD, "new-password")
+        return json_response([await guard.validate("ada@example.com", p) for p in passwords])
+
+    async with _site(handlers={"/check": check}) as site:
+        stale = await site.customer()
+        find_by_email = site.users.find_by_email
+
+        async def from_replica(email: str) -> Customer | None:
+            return await find_by_email(email) if is_writer_forced(site.app.db.identity) else stale
+
+        await site.app.session_guard.update_password(await site.customer(), "new-password")
+        monkeypatch.setattr(site.users, "find_by_email", from_replica)
+        assert (await site.client.get("/check")).json() == [False, True]
+
+
 async def test_replica_does_not_bring_back_a_cancelled_remember_cookie(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -652,10 +688,10 @@ async def test_guard_only_logs_in_the_class_its_provider_loads() -> None:
         guard = request.app.session_guard
         admin: Any = await ModelUsers(Admin).find_by_id(1)
         for change in (guard.login(request, admin), guard.update_password(admin, "new")):
-            with pytest.raises(TypeError, match="finds Customer, not Admin"):
+            with pytest.raises(TypeError, match="loads Customer, not Admin"):
                 await change
         admin.id = 7
-        with pytest.raises(TypeError, match="finds no user with this id, not Admin"):
+        with pytest.raises(UnauthorizedError):
             await guard.login(request, admin)
         return no_content()
 

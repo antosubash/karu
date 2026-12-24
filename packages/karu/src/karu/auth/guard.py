@@ -206,11 +206,12 @@ class SessionGuard[U: Authenticatable]:
             raise authenticatable_type_error(u)
         with reading_from_primary():
             stored = await self._load_user(u.auth_id())
-        if stored is None or type(stored) is not type(u):
-            found = "no user with this id" if stored is None else type(stored).__name__
+        if stored is None:  # deleted meanwhile, or a user of another guard
+            raise UnauthorizedError("Authentication required.")
+        if type(stored) is not type(u):
             raise TypeError(
-                f"This guard's provider finds {found}, not {type(u).__name__}: use the guard "
-                f"for {type(u).__name__}."
+                f"This guard's provider loads {type(stored).__name__}, not {type(u).__name__}: "
+                f"use the guard for {type(u).__name__}."
             )
         return stored
 
@@ -318,7 +319,8 @@ class SessionGuard[U: Authenticatable]:
     async def _verify_credentials(
         self, request: Request | None, email: str, password: str, hasher: Hasher
     ) -> U | None:
-        candidate = await self._users.find_by_email(email)
+        with reading_from_primary():  # a replica may still have the password from before a reset
+            candidate = await self._users.find_by_email(email)
         if candidate is None:
             await hasher.dummy_check()
             await self._dispatch(request, LoginFailed(email=email, user=None))
@@ -370,14 +372,13 @@ class SessionGuard[U: Authenticatable]:
         stored = await self._load_current(u)
         cookie: Cookie | None = None
         if remember:
-            if token := stored.remember_token():
-                u.set_remember_token(token)  # keep it: other devices rely on it
-            else:
-                await self._users.update_remember_token(u, secrets.token_urlsafe(32))
-            cookie = self._queue_remember_cookie(request, u)
+            if not stored.remember_token():  # else keep it: other devices rely on it
+                await self._users.update_remember_token(stored, secrets.token_urlsafe(32))
+            u.set_remember_token(stored.remember_token())
+            cookie = self._queue_remember_cookie(request, stored)
         elif self._cookie_name in request.cookies or self._read_remember_cookie(request):
             self._queue_forget_cookie(request)  # it would log its user in again later
-        self._start_session(request, u)
+        self._start_session(request, stored)
         if request.session is not None:
             request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         set_current_user(u, remember=False)

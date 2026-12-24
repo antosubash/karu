@@ -39,6 +39,7 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `py
 | `karu[mail]` | `aiosmtplib>=3.0` | `SmtpTransport` |
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |
+| `karu[social]` | `authlib>=1.10`, `joserfc>=1.6.8` | `karu.auth.social` providers |
 | `karu[testing]` | `faker>=33.0` | Faker helpers in `karu.factory` |
 | `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |
 | `karu[otel]` | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` | Per-`App` OpenTelemetry `OTelTracer` and OTLP HTTP exporter |

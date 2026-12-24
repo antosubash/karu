@@ -1,98 +1,15 @@
-"""Security helpers for OAuth2 id_token validation and atomic pendingLogin consumption."""
+"""Atomic, single-use consumption of the pending social login kept in the session."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
-import inspect
-import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from karu._internal.scope import get_attr_without_masking
 from karu.session.stores import CookieSessionStore
 from karu.web.request import Request
-
-type IdTokenVerifier = Callable[[str, Any], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]
-
-
-def _decode_jwt_payload(id_token: str, error_cls: type[Exception]) -> dict[str, Any]:
-    parts = id_token.split(".")
-    if len(parts) != 3 or not all(parts):
-        raise error_cls("Malformed OAuth id_token.")
-    payload_b64 = parts[1]
-    padding = "=" * (-len(payload_b64) % 4)
-    try:
-        raw = base64.urlsafe_b64decode(payload_b64 + padding)
-        claims = json.loads(raw.decode("utf-8"))
-    except Exception as exc:
-        raise error_cls("Failed to decode OAuth id_token payload.") from exc
-    if not isinstance(claims, dict):
-        raise error_cls("OAuth id_token payload must be a JSON object.")
-    return claims
-
-
-async def verify_id_token(
-    id_token: Any,
-    cfg: Any,
-    expected_nonce: str,
-    now: float,
-    error_cls: type[Exception],
-    *,
-    verifier: IdTokenVerifier | None = None,
-    allow_unverified: bool = False,
-) -> Mapping[str, Any]:
-    """Verify OIDC id_token signature (fail-closed unless allow_unverified), aud, exp, nonce."""
-    if not isinstance(id_token, str) or not id_token.strip():
-        raise error_cls("OAuth token response contains an invalid id_token.")
-    if not expected_nonce:
-        raise error_cls("Missing expected OAuth nonce for id_token verification.")
-
-    if verifier is not None:
-        try:
-            result = verifier(id_token, cfg)
-            claims = await result if inspect.isawaitable(result) else result
-        except error_cls:
-            raise
-        except Exception as exc:
-            raise error_cls("OAuth id_token signature verification failed.") from exc
-        if not isinstance(claims, Mapping):
-            raise error_cls("OAuth id_token verifier returned non-mapping claims.")
-    elif allow_unverified:
-        claims = _decode_jwt_payload(id_token, error_cls)
-    else:
-        raise error_cls(
-            "OAuth id_token requires an id_token_verifier "
-            "(pass allow_unverified_id_token=True only for direct-TLS or trusted token endpoints)."
-        )
-
-    exp = claims.get("exp")
-    if isinstance(exp, bool) or not isinstance(exp, (int, float)) or float(exp) <= now:
-        raise error_cls("OAuth id_token has expired or is missing exp.")
-
-    aud = claims.get("aud")
-    aud_ok = (
-        isinstance(aud, str)
-        and hmac.compare_digest(aud.encode("utf-8"), cfg.client_id.encode("utf-8"))
-    ) or (
-        isinstance(aud, (list, tuple))
-        and any(
-            isinstance(item, str)
-            and hmac.compare_digest(item.encode("utf-8"), cfg.client_id.encode("utf-8"))
-            for item in aud
-        )
-    )
-    if not aud_ok:
-        raise error_cls("OAuth id_token audience mismatch.")
-
-    provided_nonce = claims.get("nonce")
-    if not isinstance(provided_nonce, str) or not provided_nonce:
-        raise error_cls("OAuth id_token is missing nonce claim.")
-    if not hmac.compare_digest(provided_nonce.encode("utf-8"), expected_nonce.encode("utf-8")):
-        raise error_cls("OAuth id_token nonce mismatch.")
-
-    return claims
 
 
 async def consume_pending_atomic(

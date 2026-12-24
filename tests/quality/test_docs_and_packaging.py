@@ -100,6 +100,8 @@ _OPTIONAL_EXTRA_ROOTS: tuple[str, ...] = (
     "faker",
     "croniter",
     "bcrypt",
+    "authlib",
+    "joserfc",
 )
 
 

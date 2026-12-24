@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
-
-import httpx2
+from typing import TYPE_CHECKING, Any
 
 from karu.auth.social.oauth import (
     OAuthError,
@@ -13,6 +11,9 @@ from karu.auth.social.oauth import (
     SocialUser,
     decode_provider_json,
 )
+
+if TYPE_CHECKING:
+    from karu.auth.social._authlib import AsyncOAuth2Client
 
 __all__ = ["GitHubProvider", "GoogleProvider", "MicrosoftProvider", "SocialManager"]
 
@@ -24,6 +25,8 @@ class GoogleProvider(OAuthProvider):
     authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
     token_url = "https://oauth2.googleapis.com/token"  # noqa: S105
     userinfo_url = "https://openidconnect.googleapis.com/v1/userinfo"
+    jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
+    issuers = ("https://accounts.google.com", "accounts.google.com")
     default_scopes = ("openid", "email", "profile")
 
 
@@ -37,15 +40,10 @@ class GitHubProvider(OAuthProvider):
     default_scopes = ("read:user", "user:email")
     emails_url = "https://api.github.com/user/emails"
 
-    async def _fetch_userinfo(
-        self, client: httpx2.AsyncClient, access_token: str
-    ) -> dict[str, Any]:
-        profile = await super()._fetch_userinfo(client, access_token)
+    async def _fetch_userinfo(self, client: AsyncOAuth2Client) -> dict[str, Any]:
+        profile = await super()._fetch_userinfo(client)
         if not profile.get("email"):
-            resp = await client.get(
-                self.emails_url,
-                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
-            )
+            resp = await client.get(self.emails_url, headers={"Accept": "application/json"})
             if resp.status_code == 200:
                 items = decode_provider_json(resp, "email")
                 if isinstance(items, list):
@@ -67,30 +65,15 @@ class GitHubProvider(OAuthProvider):
         return profile
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
-        return SocialUser(
-            id=str(raw.get("id") or ""),
-            email=raw.get("email") if isinstance(raw.get("email"), str) else None,
-            email_verified=(
-                raw.get("email_verified") if isinstance(raw.get("email_verified"), bool) else None
-            ),
-            name=(
-                raw.get("name") or raw.get("login")
-                if isinstance(raw.get("name") or raw.get("login"), str)
-                else None
-            ),
-            avatar=raw.get("avatar_url") if isinstance(raw.get("avatar_url"), str) else None,
-            access_token=str(token_data.get("access_token", "")),
-            refresh_token=(
-                token_data.get("refresh_token")
-                if isinstance(token_data.get("refresh_token"), str)
-                else None
-            ),
-            expires_in=(
-                int(token_data["expires_in"])
-                if isinstance(token_data.get("expires_in"), int)
-                else None
-            ),
-            raw=raw,
+        verified = raw.get("email_verified")
+        return self._build_user(
+            raw,
+            token_data,
+            id=raw.get("id"),
+            email=raw.get("email"),
+            email_verified=verified if isinstance(verified, bool) else None,
+            name=raw.get("name") or raw.get("login"),
+            avatar=raw.get("avatar_url"),
         )
 
 
@@ -101,27 +84,17 @@ class MicrosoftProvider(OAuthProvider):
     authorize_url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
     token_url = "https://login.microsoftonline.com/common/oauth2/v2.0/token"  # noqa: S105
     userinfo_url = "https://graph.microsoft.com/v1.0/me"
+    jwks_url = "https://login.microsoftonline.com/common/discovery/v2.0/keys"
+    issuers = ("https://login.microsoftonline.com/{tenantid}/v2.0",)
     default_scopes = ("openid", "email", "profile", "User.Read")
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
-        email = raw.get("mail") or raw.get("userPrincipalName")
-        return SocialUser(
-            id=str(raw.get("id") or raw.get("sub") or ""),
-            email=email if isinstance(email, str) else None,
-            name=raw.get("displayName") if isinstance(raw.get("displayName"), str) else None,
-            avatar=None,
-            access_token=str(token_data.get("access_token", "")),
-            refresh_token=(
-                token_data.get("refresh_token")
-                if isinstance(token_data.get("refresh_token"), str)
-                else None
-            ),
-            expires_in=(
-                int(token_data["expires_in"])
-                if isinstance(token_data.get("expires_in"), int)
-                else None
-            ),
-            raw=raw,
+        return self._build_user(
+            raw,
+            token_data,
+            id=raw.get("id") or raw.get("sub"),
+            email=raw.get("mail") or raw.get("userPrincipalName"),
+            name=raw.get("displayName"),
         )
 
 

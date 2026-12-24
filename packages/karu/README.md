@@ -26,6 +26,7 @@ Optional extras:
 | `karu[mail]` | SMTP mail transport (`aiosmtplib`) |
 | `karu[schedule]` | Cron schedule expressions (`croniter`) |
 | `karu[bcrypt]` | bcrypt password hashing driver (`bcrypt`) |
+| `karu[social]` | Social login with Google, GitHub and Microsoft (`authlib`, `joserfc`) |
 | `karu[testing]` | Faker helpers in `karu.factory` (`faker`) |
 | `karu[otel]` | OpenTelemetry exporter dependencies |
 

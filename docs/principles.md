@@ -50,6 +50,8 @@ Let apps use the package's own API. Do not wrap it only to rename it. Record eac
 | Package | Where | Why |
 | --- | --- | --- |
 | `httpx2` | Core, in place of `httpx` | The maintained successor of `httpx`, from the Pydantic team, with the same API |
+| `authlib` | Extra `karu[social]` | The OAuth and OpenID Connect protocol for social login. It replaces our own login exchange, and it checks id_tokens, which we could not do |
+| `joserfc` | Extra `karu[social]` | Authlib's own package for signed tokens. Karu calls it directly to check their signatures |
 
 ## Application conventions
 

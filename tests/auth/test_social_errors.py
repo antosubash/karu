@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import base64
-import json
+import sys
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
+from joserfc import jwt
+from joserfc.jwk import KeySet, OctKey, RSAKey
 
 from karu import Options, Routes
 from karu._internal.json import SecretStr
@@ -37,10 +39,23 @@ NO_EMAILS = httpx2.Response(404)
 type Reply = Callable[[], httpx2.Response] | httpx2.Response | dict[str, Any]
 
 
-def _transport(token: Reply, profile: Reply, emails: Reply) -> httpx2.MockTransport:
+SIGNING_KEY = RSAKey.generate_key(2048, {"kid": "key-1"})
+OTHER_KEY = RSAKey.generate_key(2048, {"kid": "key-1"})
+SHARED_KEY = OctKey.generate_key(256)
+NEW_KEY = RSAKey.generate_key(2048, {"kid": "key-2"})
+
+
+def _published(*keys: RSAKey) -> dict[str, Any]:
+    return dict(KeySet(list(keys)).as_dict(private=False))
+
+
+def _transport(token: Reply, profile: Reply, emails: Reply, keys: Reply) -> httpx2.MockTransport:
     def _handle(request: httpx2.Request) -> httpx2.Response:
         if request.method == "POST":
             reply = token
+        elif request.url.path.endswith(("/certs", "/keys")):
+            assert "authorization" not in request.headers
+            reply = keys
         else:
             reply = emails if request.url.path.endswith("/emails") else profile
         if isinstance(reply, httpx2.Response):
@@ -56,6 +71,7 @@ async def _login(
     token: Reply = TOKEN,
     profile: Reply = PROFILE,
     emails: Reply = NO_EMAILS,
+    keys: Reply | None = None,
     callback: Mapping[str, str] | None = None,
     id_token: Callable[[str], Any] | None = None,
     **options: Any,
@@ -69,7 +85,8 @@ async def _login(
     def _token() -> httpx2.Response:
         return httpx2.Response(200, json={**TOKEN, "id_token": (id_token or str)(nonces[-1])})
 
-    transport = _transport(_token if id_token else token, profile, emails)
+    keys = _published(SIGNING_KEY) if keys is None else keys
+    transport = _transport(_token if id_token else token, profile, emails, keys)
     provider = provider_cls(CONFIG, transport=transport, **options)
 
     async def _start(request: Request) -> Response:
@@ -109,14 +126,22 @@ def _refuse_connection() -> httpx2.Response:
         ({"callback": {"code": ""}}, "Missing OAuth authorization code"),
         ({"callback": {"code": "", "error": "access_denied"}}, "refused the login: access_denied"),
         ({"callback": {"error": "<script>"}}, "refused the login: unknown error"),
-        ({"token": httpx2.Response(401, json={"error": "invalid_client"})}, "status 401"),
+        (
+            {"token": httpx2.Response(401, json={"error": "invalid_client"})},
+            "failed: invalid_client",
+        ),
+        ({"token": httpx2.Response(401, text="no")}, "status 401"),
+        ({"token": httpx2.Response(503, json=TOKEN)}, "status 503"),
+        ({"token": {"error": "<script>"}}, "failed: unknown error"),
+        ({"token": {**TOKEN, "expires_in": "soon"}}, "returned an invalid token"),
+        ({"token": {**TOKEN, "token_type": "mac"}}, "can't use the access token"),
         ({"token": httpx2.Response(302, headers={"location": "https://evil.test"})}, "status 302"),
         (
             {"token": httpx2.Response(200, text="<html>maintenance</html>")},
             "token endpoint returned",
         ),
-        ({"token": httpx2.Response(200, json=["tok"])}, "non-object payload"),
-        ({"token": {"error": "bad_verification_code"}}, "missing access_token"),
+        ({"token": httpx2.Response(200, json=["tok"])}, "returned an invalid token"),
+        ({"token": {"error": "bad_verification_code"}}, "failed: bad_verification_code"),
         ({"token": {"access_token": None}}, "missing access_token"),
         ({"token": _refuse_connection}, "Could not reach the OAuth provider"),
         ({"profile": httpx2.Response(503)}, "userinfo request failed with status 503"),
@@ -170,71 +195,124 @@ async def test_github_email_page_that_is_not_json() -> None:
 # --- id_token checks ---
 
 
-def _jwt(claims: Any) -> str:
-    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
-    return f"e30.{body}.c2ln"
+def _signed(login: str, /, *, key: Any = SIGNING_KEY, alg: str = "RS256", **changes: Any) -> str:
+    now = int(time.time())
+    claims = {
+        "iss": "https://accounts.google.com",
+        "sub": "g-1",
+        "aud": "client-1",
+        "iat": now,
+        "exp": now + 300,
+        "nonce": login,
+        **changes,
+    }
+    claims = {name: value for name, value in claims.items() if value is not ...}
+    return jwt.encode({"alg": alg, "kid": "key-1"}, claims, key, algorithms=[alg])
 
 
-def _claims(login_nonce: str, **changes: Any) -> dict[str, Any]:
-    claims = {"aud": "client-1", "exp": 4102444800, "nonce": login_nonce, **changes}
-    return {k: v for k, v in claims.items() if v is not ...}
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"iss": "accounts.google.com"},
+        {"aud": ["client-1"]},
+        {"aud": ["other", "client-1"], "azp": "client-1"},
+    ],
+)
+async def test_default_provider_accepts_a_signed_id_token(changes: dict[str, Any]) -> None:
+    result = await _login(id_token=lambda nonce: _signed(nonce, **changes))
+    assert result.status_code == 200, result.text
 
 
-@pytest.mark.parametrize("aud", ["client-1", ["other", "client-1"]])
-async def test_valid_id_token(aud: Any) -> None:
-    result = await _login(
-        id_token=lambda nonce: _jwt(_claims(nonce, aud=aud)), allow_unverified_id_token=True
-    )
-    assert result.status_code == 200
+async def test_microsoft_issuer_names_the_tenant_of_the_token() -> None:
+    def _login_from(issuer: str) -> Any:
+        return _login(
+            MicrosoftProvider,
+            id_token=lambda nonce: _signed(
+                nonce, tid="t-1", iss=f"https://login.microsoftonline.com/{issuer}/v2.0"
+            ),
+        )
+
+    assert (await _login_from("t-1")).status_code == 200
+    for issuer in ("t-2", "{tenantid}"):
+        result = await _login_from(issuer)
+        assert result.status_code == 400
+        assert "invalid_claim" in result.text
 
 
 @pytest.mark.parametrize(
     ("build", "message"),
     [
-        (lambda _: 5, "invalid id_token"),
-        (lambda _: "only.two", "Malformed"),
-        (lambda _: "e30.!!!.c2ln", "Failed to decode"),
-        (lambda _: _jwt([1]), "must be a JSON object"),
-        (lambda n: _jwt(_claims(n, exp=1)), "expired"),
-        (lambda n: _jwt(_claims(n, exp=True)), "expired"),
-        (lambda n: _jwt(_claims(n, exp=...)), "expired"),
-        (lambda n: _jwt(_claims(n, aud="other")), "audience mismatch"),
-        (lambda n: _jwt(_claims(n, aud=["other", 7])), "audience mismatch"),
-        (lambda n: _jwt(_claims(n, nonce=...)), "missing nonce"),
-        (lambda n: _jwt(_claims(n, nonce=f"{n}x")), "nonce mismatch"),
+        (lambda _: 5, "decode_error"),
+        (lambda _: "only.two", "id_token"),
+        (lambda _: "e30.!!!.c2ln", "id_token"),
+        (lambda n: _signed(n, key=OTHER_KEY), "bad_signature"),
+        (lambda n: _signed(n, key=SHARED_KEY, alg="HS256"), "unsupported_algorithm"),
+        (lambda n: _signed(n, exp=1), "expired_token"),
+        (lambda n: _signed(n, exp=...), "missing_claim"),
+        (lambda n: _signed(n, aud="other"), "invalid_claim"),
+        (lambda n: _signed(n, aud=["other", "client-1"]), "missing_claim"),
+        (lambda n: _signed(n, iss="https://evil.test"), "invalid_claim"),
+        (lambda n: _signed(n, iss=...), "missing_claim"),
+        (lambda n: _signed(n, nonce=...), "missing_claim"),
+        (lambda n: _signed(n, nonce=f"{n}x"), "invalid_claim"),
+        (lambda n: _signed(n, at_hash="wrong"), "invalid_claim"),
+        (lambda n: _signed(n, sub="g-2"), "a different user"),
     ],
 )
 async def test_bad_id_tokens(build: Callable[[str], Any], message: str) -> None:
-    result = await _login(id_token=build, allow_unverified_id_token=True)
+    result = await _login(id_token=build)
     assert result.status_code == 400
     assert message in result.text
 
 
-async def test_id_token_verifier() -> None:
-    def _broken(_token: str, _cfg: Any) -> Mapping[str, Any]:
-        raise RuntimeError("key server is down at 10.0.0.5")
+@pytest.mark.parametrize(
+    ("keys", "message"),
+    [
+        (httpx2.Response(503), "signing keys request failed with status 503"),
+        (httpx2.Response(200, text="<html>"), "could not be read"),
+        (httpx2.Response(200, json=[1]), "could not be read"),
+        ({"keys": []}, "id_token is not valid"),
+        (_refuse_connection, "Could not reach the OAuth provider"),
+    ],
+)
+async def test_unusable_signing_keys(keys: Reply, message: str) -> None:
+    result = await _login(id_token=_signed, keys=keys)
+    assert result.status_code == 400
+    assert message in result.text
+    assert "10.0.0.5" not in result.text
 
-    def _refusing(_token: str, _cfg: Any) -> Mapping[str, Any]:
-        raise OAuthError("Not our tenant.")
 
-    async def _decoding(token: str, _cfg: Any) -> Mapping[str, Any]:
-        return json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+async def test_signing_keys_are_kept_until_the_provider_replaces_them() -> None:
+    from karu.auth.social._authlib import SigningKeys
 
-    def _build(nonce: str) -> str:
-        return _jwt(_claims(nonce))
+    published = [_published(SIGNING_KEY)]
+    fetches: list[str] = []
 
-    ok = await _login(id_token=_build, id_token_verifier=_decoding)
-    assert ok.status_code == 200
-    for verifier, message in (
-        (_broken, "signature verification failed"),
-        (_refusing, "Not our tenant."),
-        (lambda _t, _c: ["claims"], "non-mapping claims"),
-        (None, "requires an id_token_verifier"),
-    ):
-        result = await _login(id_token=_build, id_token_verifier=verifier)
-        assert result.status_code == 400
-        assert message in result.text
-        assert "10.0.0.5" not in result.text
+    def _handle(request: httpx2.Request) -> httpx2.Response:
+        fetches.append(str(request.url))
+        return httpx2.Response(200, json=published[-1])
+
+    keys = SigningKeys("https://idp.example.test/keys")
+    new = jwt.encode({"alg": "RS256", "kid": "key-2"}, {"sub": "2"}, NEW_KEY)
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(_handle)) as client:
+        for _ in range(2):
+            await keys.decode(client, _signed("n"))
+        assert len(fetches) == 1
+        published.append(_published(SIGNING_KEY, NEW_KEY))
+        assert (await keys.decode(client, new)).claims == {"sub": "2"}
+        await keys.decode(client, new)
+        assert len(fetches) == 2
+
+
+async def test_id_token_from_a_provider_without_signing_keys() -> None:
+    class _Plain(GoogleProvider):
+        jwks_url = ""
+        issuers = ()
+
+    result = await _login(_Plain, id_token=_signed)
+    assert result.status_code == 400
+    assert "set its jwks_url and issuers" in result.text
 
 
 # --- Setup mistakes ---
@@ -256,6 +334,20 @@ async def test_redirect_and_callback_need_a_session() -> None:
             result = await client.get(path)
             assert result.status_code == 400
             assert "requires an active session" in result.text
+
+
+def test_signing_keys_need_an_issuer() -> None:
+    class _NoIssuer(GoogleProvider):
+        issuers = ()
+
+    with pytest.raises(ValueError, match="both jwks_url and issuers"):
+        _NoIssuer()
+
+
+def test_missing_extra_is_named_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "karu.auth.social._authlib", None)
+    with pytest.raises(ImportError, match=r"karu\[social\]"):
+        GoogleProvider(CONFIG)
 
 
 def test_manager_and_missing_config() -> None:

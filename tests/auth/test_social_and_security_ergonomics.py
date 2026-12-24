@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import json
-import time
 from datetime import timedelta
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
@@ -25,7 +22,6 @@ from karu.auth.social import (
     OAuthProvider,
     SecretStr,
 )
-from karu.auth.social._security import verify_id_token
 from karu.config import DatabaseConfig, HashingConfig, read_testing_env
 from karu.cookie import Cookie
 from karu.crypt import generate_key
@@ -37,12 +33,6 @@ from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import HttpFake, TestClient
 from karu.web import Request, Response, json_response
 from karu.web import text as text_response
-
-
-def _unsigned_jwt(claims: dict[str, Any]) -> str:
-    hdr = base64.urlsafe_b64encode(b'{"alg":"none","typ":"JWT"}').rstrip(b"=").decode("ascii")
-    body = base64.urlsafe_b64encode(json.dumps(claims).encode("utf-8")).rstrip(b"=").decode("ascii")
-    return f"{hdr}.{body}.sig"
 
 
 class _FakeOAuth(OAuthProvider):
@@ -107,15 +97,15 @@ async def test_oauth_uses_active_http_fake_and_explicit_transport_wins() -> None
     explicit_provider = GoogleProvider(cfg, transport=httpx2.MockTransport(explicit_handler))
     with HttpFake() as fake:
         fake.prevent_stray_requests()
-        async with explicit_provider._client() as client:
-            resp = await client.get("https://idp.example.test/token")
+        async with explicit_provider._client(cfg) as client:
+            resp = await client.get("https://idp.example.test/token", auth=None)
             assert resp.status_code == 200
         fake.assert_nothing_sent()
     assert explicit_hits == ["https://idp.example.test/token"]
 
 
 # ---------------------------------------------------------------------------
-# BOARD-003 & BOARD-004: OAuthError 400 contract + fail-closed id_token check
+# BOARD-003 & BOARD-004: OAuthError 400 contract
 # ---------------------------------------------------------------------------
 
 
@@ -124,85 +114,6 @@ async def test_oauth_error_keeps_400_contract_and_documents_it() -> None:
     assert OAuthError.__doc__ is not None
     assert "400" in OAuthError.__doc__
     assert "403" in OAuthError.__doc__
-
-
-async def test_verify_id_token_fails_closed_without_verifier() -> None:
-    cfg = OAuthConfig("cid", SecretStr("sec"), "https://app.example.test/cb")
-    now = time.time()
-    token = _unsigned_jwt({"aud": "cid", "exp": now + 300, "nonce": "n1"})
-
-    with pytest.raises(OAuthError, match="id_token_verifier"):
-        await verify_id_token(token, cfg, "n1", now, OAuthError)
-
-    claims = await verify_id_token(token, cfg, "n1", now, OAuthError, allow_unverified=True)
-    assert claims["aud"] == "cid"
-
-    with pytest.raises(OAuthError, match="nonce mismatch"):
-        await verify_id_token(token, cfg, "wrong", now, OAuthError, allow_unverified=True)
-
-    # Full OAuth callback fails closed by default when token response contains id_token.
-    store = MemorySessionStore()
-    nonce_box = {"nonce": ""}
-    strict_provider = _FakeOAuth(cfg)
-    opt_in_provider = _FakeOAuth(cfg, allow_unverified_id_token=True)
-
-    def web_routes(router: Router) -> None:
-        async def start(request: Request) -> Response:
-            resp = strict_provider.redirect(request)
-            nonce_box["nonce"] = parse_qs(urlsplit(resp.headers["location"]).query)["nonce"][0]
-            return resp
-
-        async def cb_strict(request: Request) -> Response:
-            u = await strict_provider.user(request)
-            return json_response({"id": u.id})
-
-        async def cb_opt_in(request: Request) -> Response:
-            u = await opt_in_provider.user(request)
-            return json_response({"id": u.id})
-
-        router.middleware(EncryptCookies(), StartSession(store)).group(
-            lambda g: (
-                g.get("/start", start),
-                g.get("/cb-strict", cb_strict),
-                g.get("/cb-opt-in", cb_opt_in),
-            )
-        )
-
-    async with TestClient(
-        Options(env=read_testing_env({"APP_KEY": generate_key()}), routes=Routes(web=web_routes)),
-        base_url="https://localhost",
-    ) as c:
-        with c.fake_http() as fake:
-            fake.fake(
-                "https://idp.example.test/token",
-                lambda _req: HttpFake.response(
-                    json={
-                        "access_token": "tok",
-                        "id_token": _unsigned_jwt(
-                            {
-                                "aud": "cid",
-                                "exp": time.time() + 300,
-                                "nonce": nonce_box["nonce"],
-                            }
-                        ),
-                    }
-                ),
-            )
-            fake.fake(
-                "https://idp.example.test/userinfo",
-                HttpFake.response(json={"sub": "u-1"}),
-            )
-
-            s1 = await c.get("/start")
-            st1 = parse_qs(urlsplit(s1.headers["location"]).query)["state"][0]
-            denied = await c.get("/cb-strict", params={"code": "c1", "state": st1})
-            denied.assert_status(400)
-            assert "id_token_verifier" in denied.text
-
-            s2 = await c.get("/start")
-            st2 = parse_qs(urlsplit(s2.headers["location"]).query)["state"][0]
-            allowed = await c.get("/cb-opt-in", params={"code": "c2", "state": st2})
-            allowed.assert_ok().assert_json({"id": "u-1"})
 
 
 # ---------------------------------------------------------------------------

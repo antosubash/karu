@@ -53,6 +53,7 @@ redis = ["redis>=5.2"]
 storage = ["obstore>=0.5"]
 mail = ["aiosmtplib>=3.0"]
 bcrypt = ["bcrypt>=4.2"]
+social = ["authlib>=1.10,<2", "joserfc>=1.6.8,<2"]
 schedule = ["croniter>=5.0"]
 testing = ["faker>=33.0"]
 otel = [

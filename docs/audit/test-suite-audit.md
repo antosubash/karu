@@ -1,6 +1,6 @@
 # Karu Test Suite Audit & Cleanup Plan (`v0.2.0`)
 
-> **Status (`v0.2.0`):** Completed the domain-based `tests/` taxonomy migration, standardized `require_postgres()` / `require_redis()` skips, switched CI PostgreSQL to `pgvector/pgvector:pg17` with live Postgres/pgvector coverage, expanded driver contract suites (`FailoverStore`, `ResendTransport`, `SESTransport`, `PgVectorSearchEngine`, `MeilisearchEngine`, `TypesenseEngine`), added Playwright browser E2E (`tests/e2e/`) + CI `e2e` job and `--cov=karu` reporting, expanded utility module unit tests and optional-extra isolation tests, and expanded `release.yml` with bare-wheel, `_starter_template`, and `pytest` verification gates. Sections 1–3 below record the original `v0.0.2` baseline findings and completed checklist items.
+> **Status (`v0.2.0`):** Completed the domain-based `tests/` taxonomy migration, standardized `require_postgres()` / `require_redis()` skips, switched CI PostgreSQL to `pgvector/pgvector:pg17` with live Postgres/pgvector coverage, expanded driver contract suites (`FailoverStore`, `PgVectorSearchEngine`), added Playwright browser E2E (`tests/e2e/`) + CI `e2e` job and `--cov=karu` reporting, expanded utility module unit tests and optional-extra isolation tests, and expanded `release.yml` with bare-wheel, `_starter_template`, and `pytest` verification gates. Sections 1–3 below record the original `v0.0.2` baseline findings and completed checklist items.
 
 Baseline audit of the original **110 `test_*.py` files** (**939 test functions**, **36,191 LOC**) in `tests/`.
 
@@ -52,12 +52,12 @@ Keep functional doc checks (code-fence compilation, link existence, documented C
 - [x] Replace silent fixture omission of Postgres in `test_dx_round5_data_query.py:36` with explicit skip or contract fixture.
 
 ### E. Excessive Private-Attribute Coupling (23 tests)
-- [ ] Review and decouple tests directly mutating private internals (`app._cache`, `app._redis`, `._real`, `._writer`, `_apply_lookup`, `_import_obstore`) where public APIs or fakes suffice.
+- [x] Review and decouple tests directly mutating private internals (`app._cache`, `app._redis`, `._real`, `._writer`, `_apply_lookup`, `_import_obstore`) where public APIs or fakes suffice. The shutdown and readiness tests now go through `app.cache`, `app.redis` and a real refused connection, the S3 test talks to a local HTTP server, and the upsert race test uses two PostgreSQL connections. What is left of `._real` and `._writer` are attributes of the tests' own stand-in classes, not Karu internals.
 
 ### F. Coverage Blind Spots & Thinly Covered Branches
-- [ ] Expand edge-case and direct behavioral tests for:
+- [x] Expand edge-case and direct behavioral tests for:
   - [x] `karu.inertia.devtools` (untested edge cases such as `clear()`, `ssr_used`, IPv6 `[::1]:port` host stripping)
-  - [ ] `karu.auth.social` (token refresh/error branches across `oauth`, `_security`, `providers`)
+  - [x] `karu.auth.social` (`tests/auth/test_social_errors.py`: bad state, denied logins, token exchange and provider errors, `id_token` checks). Karu keeps the `refresh_token` a provider returns but does not refresh tokens, so there is no refresh branch to test.
   - [x] `karu.runner` & `karu.finish` (`KARU_TRACEBACK=1` / `--traceback`, `on_finish` error paths outside `UnitScope`)
   - [x] `karu.mail.auth_emails` (`template=` HTML rendering and `_extract_user_email` error paths)
   - [x] Thinly covered utility packages (`str`, `numeric`, `inspiring`, `once`, `lottery`, `number`, `urls`)

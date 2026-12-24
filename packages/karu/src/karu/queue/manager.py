@@ -17,7 +17,12 @@ from karu.queue._manager_dispatch import (
     dispatch_single_impl,
     retry_failed_impl,
 )
-from karu.queue._manager_helpers import acquire_unique, build_envelope, release_unique
+from karu.queue._manager_helpers import (
+    acquire_unique,
+    assert_shared_cache,
+    build_envelope,
+    release_unique,
+)
 from karu.queue.callbacks import run_callbacks, settle_batch_outcome
 from karu.queue.chains import (
     Batch,
@@ -131,6 +136,12 @@ class QueueManager:
             allow_local_cache=self._allow_local_cache_for_unique,
         )
 
+    def require_shared_cache(self, driver: Any, feature: str) -> None:
+        """Raise unless the cache can hold job state for every worker of ``driver``."""
+        assert_shared_cache(
+            self.cache, driver, feature, allow_local_cache=self._allow_local_cache_for_unique
+        )
+
     def unique_for_envelope(self, envelope: JobEnvelope) -> float:
         if self.registry.is_registered(envelope.job_name):
             return float(job_options_of(self.registry.resolve(envelope.job_name))["unique_for"])
@@ -201,7 +212,7 @@ class QueueManager:
         from karu.queue.worker import execute_envelope
 
         env, _, _, _ = self._build_envelope(job_obj, queue=queue)
-        updated = replace(env, attempts=1)
+        updated = replace(env, attempts=1, debounce_key=None)
         return await execute_envelope(
             self, updated, driver=None, receipt_id=None, connection="sync", rethrow=True
         )

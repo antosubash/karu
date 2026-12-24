@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import random
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from types import MappingProxyType
@@ -597,9 +599,7 @@ def test_contracts_morphs_is_immutable() -> None:
 
 
 # Live PostgreSQL 17 tests for #6, #10, #12.
-async def test_postgres_tx_conflict_lock_paginate_and_bulk_counts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_postgres_tx_conflict_lock_paginate_and_bulk_counts() -> None:
     pg_url = require_postgres()
     async with _isolated_pg_schema(pg_url) as scoped_url:
         db = open_db(
@@ -614,30 +614,41 @@ async def test_postgres_tx_conflict_lock_paginate_and_bulk_counts(
             await create_contract_schema(db)
 
             # #6 Conflict recovery inside an ORDINARY transaction (no RefreshDatabase savepoints).
-            from karu.model import _crud_bulk
+            async def _insert_rival(slug: str, inserted: asyncio.Event) -> None:
+                """Insert ``slug`` and commit only once another connection waits for this row."""
+                rival = open_db(DatabaseConfig(url=SecretStr(scoped_url)))
+                try:
+                    async with rival.transaction():
+                        await model.create(
+                            RegAccount, {"slug": slug, "email": f"{slug}@example.com"}, db=rival
+                        )
+                        inserted.set()
+                        waiting = (
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                        )
+                        async with asyncio.timeout(10):
+                            while not await rival.scalar(waiting):
+                                await asyncio.sleep(0.01)
+                finally:
+                    await rival.close()
 
-            real_apply_lookup = _crud_bulk._apply_lookup
-            skip_first = {"remaining": 1}
-
-            class _SkipOnceQuery:
-                def __init__(self, inner: Any) -> None:
-                    self._inner = inner
-
-                async def first(self) -> Any:
-                    if skip_first["remaining"] > 0:
-                        skip_first["remaining"] -= 1
-                        return None
-                    return await self._inner.first()
-
-                def __getattr__(self, name: str) -> Any:
-                    return getattr(self._inner, name)
-
-            def _racing_apply_lookup(q: Any, spec: Any, lookup: Any) -> Any:
-                return _SkipOnceQuery(real_apply_lookup(q, spec, lookup))
+            async def _race[T](slug: str, call: Callable[[], Awaitable[T]]) -> T:
+                """Run ``call`` so that its lookup misses the row and its insert collides."""
+                inserted = asyncio.Event()
+                # A fresh context: the rival must not join this test's transaction.
+                rival = asyncio.create_task(
+                    _insert_rival(slug, inserted), context=contextvars.Context()
+                )
+                async with asyncio.timeout(10):
+                    await inserted.wait()
+                result = await call()
+                await rival
+                return result
 
             async with db.transaction() as tx:
                 assert tx.statement_savepoints is False
-                seed_row = await model.create(
+                await model.create(
                     RegAccount, {"slug": "dup", "email": "dup@example.com", "note": "v0"}, db=db
                 )
                 # (a) Unrelated unique violation rolls back ONLY the savepoint and re-raises.
@@ -647,25 +658,35 @@ async def test_postgres_tx_conflict_lock_paginate_and_bulk_counts(
                     )
                 # (b) Lookup-key race recovery in first_or_create/update_or_create/update_or_insert
                 # keeps the outer Postgres transaction healthy and returns recovered rows!
-                monkeypatch.setattr(_crud_bulk, "_apply_lookup", _racing_apply_lookup)
-                skip_first["remaining"] = 1
-                got, created = await model.first_or_create(
-                    RegAccount, {"slug": "dup"}, {"email": "alt@example.com"}, db=db
+                got, created = await _race(
+                    "race-1",
+                    lambda: model.first_or_create(
+                        RegAccount, {"slug": "race-1"}, {"email": "alt@example.com"}, db=db
+                    ),
                 )
-                assert not created and got.id == seed_row.id
+                assert not created and got.email == "race-1@example.com"
 
-                skip_first["remaining"] = 1
-                upd, created = await model.update_or_create(
-                    RegAccount, {"slug": "dup"}, {"email": "alt2@example.com", "note": "v1"}, db=db
+                upd, created = await _race(
+                    "race-2",
+                    lambda: model.update_or_create(
+                        RegAccount,
+                        {"slug": "race-2"},
+                        {"email": "alt2@example.com", "note": "v1"},
+                        db=db,
+                    ),
                 )
-                assert not created and upd.id == seed_row.id and upd.note == "v1"
+                assert not created and upd.note == "v1"
 
-                skip_first["remaining"] = 1
-                inserted_flag = await model.update_or_insert(
-                    RegAccount, {"slug": "dup"}, {"email": "alt3@example.com", "note": "v2"}, db=db
+                inserted_flag = await _race(
+                    "race-3",
+                    lambda: model.update_or_insert(
+                        RegAccount,
+                        {"slug": "race-3"},
+                        {"email": "alt3@example.com", "note": "v2"},
+                        db=db,
+                    ),
                 )
                 assert inserted_flag is False
-                monkeypatch.setattr(_crud_bulk, "_apply_lookup", real_apply_lookup)
 
                 new_row = await model.create(
                     RegAccount, {"slug": "ok", "email": "ok@example.com"}, db=db
@@ -673,9 +694,9 @@ async def test_postgres_tx_conflict_lock_paginate_and_bulk_counts(
                 assert new_row.id is not None
 
             # Verify both rows committed cleanly with recovered update note="v2".
-            assert await model.query(RegAccount, db=db).count() == 2
-            dup_final = await model.query(RegAccount, db=db).where("slug", "dup").first_or_fail()
-            assert dup_final.note == "v2"
+            assert await model.query(RegAccount, db=db).count() == 5
+            final = await model.query(RegAccount, db=db).where("slug", "race-3").first_or_fail()
+            assert (final.email, final.note) == ("alt3@example.com", "v2")
 
             # #10 lock_for_update().paginate() on Postgres 17 (must NOT emit COUNT(*) FOR UPDATE)
             # and must route the aggregate read to primary writer.

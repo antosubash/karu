@@ -11,7 +11,7 @@ __all__ = ["contract_feature_store"]
 
 
 async def contract_feature_store(store: Any) -> None:
-    """Exercise ``FeatureStore``: missing lookup, set/get/upsert, rich values, delete, purge."""
+    """Exercise ``FeatureStore``: lookup, upsert, rich values, update_all, delete, purge."""
     flag_a = "__karu_contract_flag_a__"
     flag_b = "__karu_contract_flag_b__"
     scope_1 = "User:1"
@@ -42,6 +42,19 @@ async def contract_feature_store(store: Any) -> None:
         await store.set(flag_b, scope_1, "variant-b")
         names = await store.stored_names()
         check(flag_a in names and flag_b in names, f"stored_names() missing flags: {names!r}")
+
+        # update_all changes only stored scopes of that flag
+        changed = await store.update_all(flag_a, {"plan": "team"})
+        check(changed == 2, f"expected update_all() to change 2 scopes, got {changed}")
+        for scope in (scope_1, scope_2):
+            found, val = await store.get(flag_a, scope)
+            check(found is True and val == {"plan": "team"}, f"update_all() missed {scope}")
+        found, val = await store.get(flag_a, "User:3")
+        check(found is False, "update_all() must not create entries for unseen scopes")
+        found, val = await store.get(flag_b, scope_1)
+        check(found is True and val == "variant-b", "update_all() must leave other flags alone")
+        check(await store.update_all("__karu_contract_absent__", True) == 0, "absent flag")
+        await store.set(flag_a, scope_1, variant)
 
         # Delete removes only the targeted (name, scope) pair
         await store.delete(flag_a, scope_2)

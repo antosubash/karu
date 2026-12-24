@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from karu._boot import invoke_hook
-from karu._boot_queue_checks import validate_redis_queue_connections, validate_unique_jobs
+from karu._boot_queue_checks import validate_cache_backed_jobs, validate_redis_queue_connections
 from karu.event.queued import (
     BUILTIN_QUEUE_CONNECTIONS,
     QueuedEventJob,
@@ -58,7 +58,7 @@ def validate_queue_config(
             )
         )
     validate_redis_queue_connections(opts, cfg, queue_connections, errors)
-    validate_unique_jobs(opts, cfg, jobs, queue_connections, errors)
+    validate_cache_backed_jobs(opts, cfg, jobs, queue_connections, errors)
     driver = str(cfg.queue.driver).strip().lower()
     if driver not in _BUILTIN_QUEUE_DRIVERS and driver not in queue_connections:
         errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))

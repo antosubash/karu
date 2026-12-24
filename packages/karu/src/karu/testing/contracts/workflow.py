@@ -13,7 +13,7 @@ __all__ = ["contract_workflow_store"]
 
 
 async def contract_workflow_store(store: Any) -> None:
-    """Exercise ``WorkflowStore``: runs, atomic claim, leases, events, signals, statuses."""
+    """Exercise ``WorkflowStore``: runs, atomic claim, leases, events, signals, statuses, upkeep."""
     base_time = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
     run_id = f"wf-{uuid.uuid4().hex[:12]}"
     child_id = f"wf-child-{uuid.uuid4().hex[:12]}"
@@ -198,6 +198,9 @@ async def contract_workflow_store(store: Any) -> None:
     else:
         raise AssertionError("update_status() on missing run must raise WorkflowNotFoundError")
 
+    await _check_stranded(store, base_time)
+    await _check_pruning(store, base_time)
+
 
 async def _check_leases(store: Any, base_time: datetime) -> None:
     """A dead worker's run can be claimed again, and its old lease can no longer write to it."""
@@ -276,3 +279,113 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
         waiting is not None and waiting.lease_token is None and waiting.leased_until is None,
         "a suspended run must give up its lease",
     )
+
+
+async def _check_stranded(store: Any, start: datetime) -> None:
+    """Runs that should have continued by now are listed; the others are not."""
+    due = start + timedelta(minutes=10)
+    prefix = f"wf-stranded-{uuid.uuid4().hex[:12]}"
+
+    async def _run(
+        name: str,
+        status: str = "pending",
+        *,
+        at: datetime = start,
+        parent: str | None = None,
+        **changes: Any,
+    ) -> None:
+        run_id = f"{prefix}-{name}"
+        parent_id = None if parent is None else f"{prefix}-{parent}"
+        await store.create_run(
+            run_id=run_id, name="contract.upkeep", payload={}, parent_run_id=parent_id, now=at
+        )
+        if status == "running":
+            await store.claim_run(run_id, now=at, **changes)
+        elif status != "pending":
+            await store.transition_status(
+                run_id, status, expected_statuses=("pending",), now=at, **changes
+            )
+
+    async def _stranded() -> set[str]:
+        found = await store.list_stranded(overdue_since=due)
+        return {r.id.removeprefix(f"{prefix}-") for r in found if r.id.startswith(prefix)}
+
+    later = due + timedelta(minutes=1)
+    await _run("pending")
+    await _run("new", at=later)
+    await _run("dead-worker", "running", lease_seconds=60)
+    await _run("live-worker", "running", lease_seconds=3600)
+    await _run("timer-due", "waiting", wake_at=due)
+    await _run("timer-later", "waiting", wake_at=later)
+    await _run("signal-arrived", "waiting", waiting_signal="go")
+    await _run("signal-missing", "waiting", waiting_signal="go", wake_at=later)
+    await store.record_signal(f"{prefix}-signal-arrived", "go", 1, now=start)
+    await store.record_signal(f"{prefix}-signal-missing", "other", 1, now=start)
+    await _run("child-done", "waiting")
+    await _run("c1", "completed", parent="child-done")
+    await _run("child-busy", "waiting")
+    await _run("c2", "completed", parent="child-busy")
+    await _run("c3", "waiting", parent="child-busy", wake_at=later)
+    await _run("finished", "failed")
+
+    expected = {"pending", "dead-worker", "timer-due", "signal-arrived", "child-done"}
+    found = await _stranded()
+    check(found == expected, f"list_stranded() returned {sorted(found)}, not {sorted(expected)}")
+    check(
+        len(await store.list_stranded(overdue_since=due, limit=2)) == 2,
+        "list_stranded() must honour its limit",
+    )
+    await store.transition_status(
+        f"{prefix}-timer-due", "waiting", expected_statuses=("waiting",), now=later
+    )
+    check("timer-due" not in await _stranded(), "list_stranded() must skip recently updated runs")
+
+
+async def _check_pruning(store: Any, start: datetime) -> None:
+    """Old finished runs go with their data, but a child stays while its parent is stored."""
+    prefix = f"wf-prune-{uuid.uuid4().hex[:12]}"
+    # Far in the past, so that pruning leaves the other checks' runs alone.
+    old = start - timedelta(days=3650)
+    cutoff = old + timedelta(days=1)
+
+    async def _run(name: str, status: str, parent: str | None = None, at: datetime = old) -> None:
+        run_id = f"{prefix}-{name}"
+        await store.create_run(
+            run_id=run_id,
+            name="contract.upkeep",
+            payload={},
+            parent_run_id=None if parent is None else f"{prefix}-{parent}",
+            now=at,
+        )
+        await store.record_event(run_id, "step", "one", 1, now=at)
+        await store.record_signal(run_id, "unread", 1, now=at)
+        await store.transition_status(run_id, status, expected_statuses=("pending",), now=at)
+
+    async def _left() -> set[str]:
+        names = ("old", "recent", "active", "child", "grandchild", "top", "nested", "deep")
+        return {name for name in names if await store.get_run(f"{prefix}-{name}") is not None}
+
+    await _run("old", "failed")
+    await _run("recent", "completed", at=cutoff + timedelta(hours=1))
+    await _run("active", "waiting")
+    await _run("child", "completed", parent="active")
+    await _run("grandchild", "completed", parent="child")
+    await _run("top", "completed")
+    await _run("nested", "completed", parent="top")
+    await _run("deep", "cancelled", parent="nested")
+
+    removed = await store.prune_runs(finished_before=cutoff)
+    left = await _left()
+    check(left == {"recent", "active", "child", "grandchild"}, f"prune_runs() kept {sorted(left)}")
+    check(removed == 4, f"prune_runs() must return the number of deleted runs, got {removed}")
+    check(await store.list_events(f"{prefix}-old") == [], "prune_runs() must delete history")
+    check(
+        await store.has_pending_signal(f"{prefix}-old", "unread") is False,
+        "prune_runs() must delete signals",
+    )
+    check(len(await store.list_events(f"{prefix}-child")) == 1, "kept runs keep their history")
+
+    await store.transition_status(
+        f"{prefix}-active", "completed", expected_statuses=("waiting",), now=old
+    )
+    check(await store.prune_runs(finished_before=cutoff) == 3, "a family goes once its root does")

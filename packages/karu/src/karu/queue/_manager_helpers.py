@@ -11,6 +11,7 @@ from typing import Any
 from karu._internal.protocols import Clock
 from karu._internal.scope import get_hidden_log_attrs
 from karu.cache.stores_local import MemoryStore
+from karu.queue._debounce import debounce_key_for
 from karu.queue.chains import MemoryBatchStore
 from karu.queue.contracts import Failer, JobEnvelope, QueueError, now_ts
 from karu.queue.job import JobRegistry, job_options_of
@@ -19,6 +20,7 @@ from karu.tracing.context import active_tracer, resolve_app_tracer
 __all__ = [
     "acquire_unique",
     "assert_shared_batch_store",
+    "assert_shared_cache",
     "build_envelope",
     "envelope_to_row",
     "is_memory_cache",
@@ -88,6 +90,10 @@ def build_envelope(
     unique = bool(opts["unique"])
     unique_for = float(opts["unique_for"])
     unique_key = unique_key_for(job_obj, job_name, payload) if unique else None
+    # A chain or batch waits for each of its jobs, so none of them may be dropped.
+    debounced = opts["debounce_for"] is not None and chain_id is None and batch_id is None
+    if debounced:
+        delay_sec = max(delay_sec, opts["debounce_for"])
     env = JobEnvelope(
         id=uuid.uuid4().hex,
         job_name=job_name,
@@ -105,8 +111,24 @@ def build_envelope(
         chain_id=chain_id,
         batch_id=batch_id,
         hidden_log_attrs=get_hidden_log_attrs(),
+        debounce_key=debounce_key_for(job_obj, job_name) if debounced else None,
     )
     return env, unique, unique_for, bool(opts["after_commit"])
+
+
+def assert_shared_cache(
+    cache: Any, driver: Any, feature: str, *, allow_local_cache: bool = False
+) -> None:
+    """Reject a missing cache, and a process-local one when the queue is shared."""
+    if cache is None:
+        raise QueueError(f"{feature} require a cache store on QueueManager.")
+    if (
+        driver is not None
+        and is_shared_driver(driver)
+        and not allow_local_cache
+        and is_memory_cache(cache)
+    ):
+        raise QueueError(f"{feature} on shared queues require a shared cache store.")
 
 
 async def acquire_unique(
@@ -120,15 +142,7 @@ async def acquire_unique(
     """Acquire bounded unique-job lock and return updated envelope with owner token."""
     if envelope.unique_key is None:
         return envelope
-    if cache is None:
-        raise QueueError("Unique jobs require a cache store on QueueManager.")
-    if (
-        driver is not None
-        and is_shared_driver(driver)
-        and not allow_local_cache
-        and is_memory_cache(cache)
-    ):
-        raise QueueError("Unique jobs on shared queues require a shared cache store.")
+    assert_shared_cache(cache, driver, "Unique jobs", allow_local_cache=allow_local_cache)
     lock = cache.lock(envelope.unique_key, seconds=unique_for)
     if not await lock.acquire():
         return None
@@ -201,6 +215,8 @@ async def retry_failed_impl(
         raise QueueError(f"Failed job {fail_uuid!r} not found.")
     env = JobEnvelope.from_json(str(record["payload"]))
     requeued = replace(env, attempts=0, available_at=now_ts(manager.clock), unique_owner=None)
+    # Retrying by hand always runs the job, even if a newer dispatch ran in the meantime.
+    requeued = replace(requeued, debounce_key=None)
     target_conn = str(record.get("connection") or connection or manager.default_connection)
     target_drv = manager.use(target_conn)
     acquired_env: JobEnvelope | None = None

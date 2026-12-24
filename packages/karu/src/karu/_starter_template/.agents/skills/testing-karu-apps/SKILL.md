@@ -64,7 +64,7 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` | `assert_broadcast`, `assert_broadcast_on`, `assert_not_broadcast`, `assert_nothing_broadcast` |
 | `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to`; read mails back with `sent(Cls)` / `queued(Cls)` |
-| `FeatureFake` | `with client.features() as fake:` (or `client.fake_features()`) | `define`, `activate`, `deactivate`, `set_value`, `forget`, `assert_checked`, `assert_not_checked`, `assert_active`, `assert_inactive` |
+| `FeatureFake` | `with client.features() as fake:` (or `client.fake_features()`) | `define`, `activate`, `activate_for_everyone`, `deactivate`, `set_value`, `forget`, `assert_checked`, `assert_not_checked`, `assert_active`, `assert_inactive` |
 | `NotificationFake` | `with client.fake_notifications() as fake:` | `sent(Cls=None)`, `assert_sent_to`, `assert_not_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `SearchFake` | `with client.fake_search() as fake:` | `indexed`, `deleted`, `flushed`, `searched`, `assert_indexed`, `assert_deleted`, `assert_flushed`, `assert_searched` |
 | `WorkflowFake` | `with client.fake_workflows() as fake:` | `started`, `signaled`, `cancelled`, `assert_started`, `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count` |

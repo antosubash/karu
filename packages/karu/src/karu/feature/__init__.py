@@ -7,7 +7,7 @@ from typing import Any
 
 from karu._internal.scope import require_app
 from karu.feature.commands import FeaturePurgeCommand
-from karu.feature.manager import FeatureManager, ScopedFeatures
+from karu.feature.manager import EveryoneFeatures, FeatureManager, ScopedFeatures
 from karu.feature.middleware import RequireFeature
 from karu.feature.scope import GLOBAL_SCOPE_KEY, serialize_scope
 from karu.feature.store import (
@@ -26,6 +26,7 @@ from karu.feature.types import (
 __all__ = [
     "GLOBAL_SCOPE_KEY",
     "DatabaseFeatureStore",
+    "EveryoneFeatures",
     "FeatureDefinition",
     "FeatureManager",
     "FeaturePurgeCommand",
@@ -42,6 +43,7 @@ __all__ = [
     "deactivate",
     "features_migration",
     "flush_cache",
+    "for_everyone",
     "for_scope",
     "forget",
     "inactive",
@@ -91,6 +93,11 @@ async def values(names: Iterable[str], scope: Any = None) -> dict[str, Any]:
 def for_scope(scope: Any) -> ScopedFeatures:
     """Return a scope-bound ``ScopedFeatures`` view on the current App."""
     return _manager("karu.feature.for_scope()").for_scope(scope)
+
+
+def for_everyone() -> EveryoneFeatures:
+    """Return a view that changes a flag for every scope with a stored value."""
+    return _manager("karu.feature.for_everyone()").for_everyone()
 
 
 async def when(

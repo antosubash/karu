@@ -1,4 +1,4 @@
-"""SQLite/PostgreSQL DatabaseWorkflowStore and migrations (lazy karu.db imports)."""
+"""SQLite/PostgreSQL DatabaseWorkflowStore (lazy karu.db imports)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from karu._internal.protocols import Clock
 from karu._internal.strings import validate_sql_identifier
 from karu.workflow.types import (
     _UNSET,
+    ACTIVE_STATUSES,
     DEFAULT_LEASE_SECONDS,
     TERMINAL_STATUSES,
     WorkflowError,
@@ -24,11 +25,10 @@ from karu.workflow.types import (
     resolve_now,
 )
 
-__all__ = [
-    "DatabaseWorkflowStore",
-    "create_workflow_tables",
-    "workflows_migration",
-]
+__all__ = ["DatabaseWorkflowStore"]
+
+
+_PRUNE_CHUNK = 500
 
 
 def _parse_dt(value: Any) -> datetime | None:
@@ -73,100 +73,10 @@ def _row_to_event(row: Mapping[str, Any]) -> WorkflowEvent:
     )
 
 
-def _status_params(statuses: Sequence[WorkflowStatus]) -> tuple[str, dict[str, Any]]:
+def _status_params(statuses: Sequence[str]) -> tuple[str, dict[str, Any]]:
     """Return the bind placeholders and parameters for a ``status IN (...)`` list."""
     params: dict[str, Any] = {f"exp_st_{idx}": st for idx, st in enumerate(statuses)}
     return ", ".join(f":{key}" for key in params), params
-
-
-async def create_workflow_tables(
-    schema: Any,
-    *,
-    runs_table: str = "workflow_runs",
-    history_table: str = "workflow_history",
-    signals_table: str = "workflow_signals",
-) -> None:
-    """Create ``workflow_runs``, ``workflow_history``, and ``workflow_signals`` tables."""
-    from karu.db.dialect import validate_identifier
-
-    runs = validate_identifier(runs_table)
-    history = validate_identifier(history_table)
-    signals = validate_identifier(signals_table)
-
-    if not await schema.has_table(runs):
-
-        def _runs_bp(bp: Any) -> None:
-            bp.string("id", 64).primary()
-            bp.string("name", 255)
-            bp.string("status", 32)
-            bp.text("payload_json")
-            bp.text("result_json").nullable()
-            bp.text("error").nullable()
-            bp.timestamp_tz("wake_at").nullable()
-            bp.string("waiting_signal", 255).nullable()
-            bp.string("parent_run_id", 64).nullable()
-            bp.string("queue", 191).nullable()
-            bp.timestamp_tz("created_at")
-            bp.timestamp_tz("updated_at")
-            bp.timestamp_tz("completed_at").nullable()
-            bp.string("lease_token", 32).nullable()
-            bp.timestamp_tz("leased_until").nullable()
-            bp.index(("status", "updated_at"), name=f"{runs}_status_idx")
-            bp.index(("parent_run_id",), name=f"{runs}_parent_idx")
-
-        await schema.create(runs, _runs_bp)
-
-    if not await schema.has_table(history):
-
-        def _history_bp(bp: Any) -> None:
-            bp.id("seq")
-            bp.string("run_id", 64)
-            bp.string("kind", 32)
-            bp.string("event_key", 255)
-            bp.text("payload_json")
-            bp.timestamp_tz("created_at")
-            bp.unique(("run_id", "kind", "event_key"), name=f"{history}_run_kind_key_uq")
-
-        await schema.create(history, _history_bp)
-
-    if not await schema.has_table(signals):
-
-        def _signals_bp(bp: Any) -> None:
-            bp.id()
-            bp.string("run_id", 64)
-            bp.string("name", 255)
-            bp.text("payload_json")
-            bp.timestamp_tz("consumed_at").nullable()
-            bp.timestamp_tz("created_at")
-            bp.index(("run_id", "name", "consumed_at"), name=f"{signals}_pending_idx")
-
-        await schema.create(signals, _signals_bp)
-
-
-def workflows_migration(
-    *,
-    name: str = "0000_create_workflow_tables",
-    runs_table: str = "workflow_runs",
-    history_table: str = "workflow_history",
-    signals_table: str = "workflow_signals",
-) -> Any:
-    """Return a forward-only ``Migration`` creating durable workflow tables."""
-    from karu.db.dialect import validate_identifier
-    from karu.migrate import Migration
-
-    runs = validate_identifier(runs_table)
-    history = validate_identifier(history_table)
-    signals = validate_identifier(signals_table)
-
-    async def _up(schema: Any) -> None:
-        await create_workflow_tables(
-            schema,
-            runs_table=runs,
-            history_table=history,
-            signals_table=signals,
-        )
-
-    return Migration(name=name, up=_up)
 
 
 class DatabaseWorkflowStore:
@@ -231,8 +141,8 @@ class DatabaseWorkflowStore:
             "waiting_signal": None,
             "parent_run_id": parent_run_id,
             "queue": cleaned_queue,
-            "created_at": ts,
-            "updated_at": ts,
+            "created_at": self._db_dt(ts),
+            "updated_at": self._db_dt(ts),
             "completed_at": None,
         }
         from karu.db.errors import UniqueViolationError
@@ -271,6 +181,59 @@ class DatabaseWorkflowStore:
             query = query.offset(skip)
         rows: list[dict[str, Any]] = await query.get()
         return [_row_to_run(r) for r in rows]
+
+    async def list_stranded(
+        self, *, overdue_since: datetime, limit: int = 1000
+    ) -> list[WorkflowRun]:
+        runs, signals = self._runs_table, self._signals_table
+        active, params = _status_params(sorted(ACTIVE_STATUSES))
+        sql = (
+            f"SELECT r.* FROM {runs} r WHERE r.updated_at <= :since AND ("  # noqa: S608
+            "r.status = 'pending' "
+            "OR (r.status = 'running' AND (r.leased_until IS NULL OR r.leased_until <= :since)) "
+            "OR (r.status = 'waiting' AND (r.wake_at <= :since "
+            f"OR EXISTS (SELECT 1 FROM {signals} s WHERE s.run_id = r.id "
+            "AND s.name = r.waiting_signal AND s.consumed_at IS NULL) "
+            "OR (r.wake_at IS NULL AND r.waiting_signal IS NULL AND NOT EXISTS ("
+            f"SELECT 1 FROM {runs} c WHERE c.parent_run_id = r.id AND c.status IN ({active})))))"
+            ") ORDER BY r.updated_at ASC, r.id ASC LIMIT :limit"
+        )
+        res = await self._resolve_db().exec(
+            sql, {**params, "since": self._db_dt(overdue_since), "limit": max(0, int(limit))}
+        )
+        return [_row_to_run(row) for row in res.rows]
+
+    async def prune_runs(self, *, finished_before: datetime) -> int:
+        runs = self._runs_table
+        finished, params = _status_params(sorted(TERMINAL_STATUSES))
+        params["before"] = self._db_dt(finished_before)
+        done = f"status IN ({finished}) AND completed_at <= :before"
+        find = (
+            f"SELECT id FROM {runs} r WHERE {done} AND NOT EXISTS ("  # noqa: S608
+            f"SELECT 1 FROM {runs} p WHERE p.id = r.parent_run_id) LIMIT {_PRUNE_CHUNK}"
+        )
+        removed = 0
+        # Each pass frees the children of the runs that the pass before it deleted.
+        while found := (await self._resolve_db().exec(find, params)).rows:
+            ids = {f"id_{idx}": str(row["id"]) for idx, row in enumerate(found)}
+            id_list = ", ".join(f":{key}" for key in ids)
+            async with self._resolve_db().transaction():
+                # Check again: a run may have been retried since it was selected.
+                gone = await self._resolve_db().exec(
+                    f"DELETE FROM {runs} WHERE id IN ({id_list}) AND {done} RETURNING id",  # noqa: S608
+                    {**params, **ids},
+                )
+                ids = {f"id_{idx}": str(row["id"]) for idx, row in enumerate(gone.rows)}
+                if not ids:
+                    continue
+                id_list = ", ".join(f":{key}" for key in ids)
+                for table in (self._history_table, self._signals_table):
+                    await self._resolve_db().exec(
+                        f"DELETE FROM {table} WHERE run_id IN ({id_list})",  # noqa: S608
+                        ids,
+                    )
+            removed += len(ids)
+        return removed
 
     async def claim_run(
         self,

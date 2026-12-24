@@ -10,10 +10,14 @@ from karu.workflow.commands import (
     WorkflowCancelCommand,
     WorkflowInspectCommand,
     WorkflowListCommand,
+    WorkflowPruneCommand,
+    WorkflowRecoverCommand,
     WorkflowRetryCommand,
 )
 from karu.workflow.engine import WorkflowContext
+from karu.workflow.events import RunCancelled, RunCompleted, RunFailed
 from karu.workflow.inbox import Inbox
+from karu.workflow.links import resume_routes
 from karu.workflow.manager import RunWorkflowJob, WorkflowManager
 from karu.workflow.store import (
     DatabaseWorkflowStore,
@@ -22,7 +26,7 @@ from karu.workflow.store import (
     create_workflow_tables,
     workflows_migration,
 )
-from karu.workflow.tokens import ClaimTokenPayload
+from karu.workflow.tokens import ClaimTokenPayload, ResumeLinkPayload
 from karu.workflow.types import (
     ACTIVE_STATUSES,
     TERMINAL_STATUSES,
@@ -52,6 +56,10 @@ __all__ = [
     "Inbox",
     "InvalidClaimTokenError",
     "MemoryWorkflowStore",
+    "ResumeLinkPayload",
+    "RunCancelled",
+    "RunCompleted",
+    "RunFailed",
     "RunFilter",
     "RunSummary",
     "RunWorkflowJob",
@@ -66,6 +74,8 @@ __all__ = [
     "WorkflowListCommand",
     "WorkflowManager",
     "WorkflowNotFoundError",
+    "WorkflowPruneCommand",
+    "WorkflowRecoverCommand",
     "WorkflowRetryCommand",
     "WorkflowRun",
     "WorkflowStatus",
@@ -76,6 +86,8 @@ __all__ = [
     "fatal",
     "history",
     "list_runs",
+    "resume_routes",
+    "resume_with_link",
     "resume_with_token",
     "retry",
     "runs",
@@ -161,6 +173,13 @@ async def resume_with_token(token: str, payload: Any = None) -> WorkflowRun:
     """Verify ``token`` and resume the bound workflow on the active App's ``WorkflowManager``."""
     app = require_app("karu.workflow.resume_with_token")
     run: WorkflowRun = await app.workflows.resume_with_token(token, payload)
+    return run
+
+
+async def resume_with_link(token: str) -> WorkflowRun:
+    """Deliver the value of a ``ctx.resume_url()`` link, for a confirmation page of your own."""
+    app = require_app("karu.workflow.resume_with_link")
+    run: WorkflowRun = await app.workflows.resume_with_link(token)
     return run
 
 

@@ -483,6 +483,48 @@ async def test_feature_fake_and_swap_features() -> None:
         await app.close()
 
 
+async def test_for_everyone_changes_only_stored_scopes() -> None:
+    mgr = FeatureManager(definitions={"checkout": lambda who: who == "alice", "other": True})
+    for who in ("alice", "bob"):
+        await mgr.active("checkout", scope=who)
+    await mgr.active("other", scope="bob")
+    everyone = mgr.for_everyone()
+
+    assert await everyone.activate("checkout") == 2
+    assert await mgr.active("checkout", scope="bob") is True
+    assert await mgr.active("checkout", scope="carol") is False  # never checked: resolver runs
+
+    assert await everyone.activate("checkout", {"color": "blue"}) == 3
+    assert await mgr.value("checkout", scope="carol") == {"color": "blue"}
+
+    assert await everyone.deactivate("checkout") == 3
+    assert await mgr.inactive("checkout", scope="alice") is True
+
+    assert await everyone.forget("checkout") == 3
+    assert await mgr.active("checkout", scope="alice") is True
+    assert await mgr.active("checkout", scope="bob") is False
+    assert await everyone.deactivate("never-stored") == 0
+    assert await mgr.active("other", scope="bob") is True
+
+
+async def test_for_everyone_refreshes_values_remembered_in_the_same_unit() -> None:
+    app = App(Options(env=read_testing_env(), features={"beta": False}))
+    try:
+        async with app.scope():
+            assert await feature.active("beta", scope="bob") is False
+            assert await feature.for_everyone().activate("beta") == 1
+            assert await feature.active("beta", scope="bob") is True
+        async with TestClient(app) as client, app.scope():
+            with client.features() as fake:
+                fake.define("beta", False).deactivate("beta", scope="bob")
+                fake.activate_for_everyone("beta")
+                fake.assert_active("beta", scope="bob")
+                await feature.for_everyone().deactivate("beta")
+                fake.assert_inactive("beta", scope="bob")
+    finally:
+        await app.close()
+
+
 def test_karu_exports_feature_module() -> None:
     assert hasattr(karu, "feature")
     assert karu.feature is feature
@@ -543,6 +585,14 @@ async def test_db_transaction_and_savepoint_rollback_invalidates_feature_memo(
                     raise RuntimeError("boom")
 
             assert await feature.active("beta") is False
+            assert await feature.value("gamma") == "v1"
+
+            # for_everyone() inside a rolled-back transaction must not be remembered either
+            with pytest.raises(RuntimeError, match="everyone"):
+                async with app.db.transaction():
+                    await feature.for_everyone().activate("gamma", "v2")
+                    assert await feature.value("gamma") == "v2"
+                    raise RuntimeError("everyone")
             assert await feature.value("gamma") == "v1"
 
             # Nested savepoint rollback inside an outer transaction

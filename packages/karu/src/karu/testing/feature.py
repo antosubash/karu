@@ -92,6 +92,13 @@ class FeatureFake:
         self._manager.drop_memo(key, scope_key)
         return self
 
+    def activate_for_everyone(self, name: str, value: Any = True) -> Self:
+        """Set ``value`` on every scope that already has a stored value for ``name``."""
+        key = validate_feature_name(name)
+        self._store.update_all_sync(key, value)
+        self._manager.drop_memos({key})
+        return self
+
     def _resolve_sync_value(self, name: str, scope: Any) -> tuple[str, str, Any]:
         key = validate_feature_name(name)
         scope_key = serialize_scope(scope)

@@ -1,0 +1,78 @@
+"""Signed links that resume a waiting workflow run with a fixed value."""
+
+from __future__ import annotations
+
+from html import escape
+from typing import Any
+
+from karu._internal.errors import HttpError, InvalidSignatureError, NotFoundError
+from karu.web.request import Request
+from karu.web.response import Response
+from karu.web.response import html as html_response
+from karu.workflow.types import InvalidClaimTokenError, WorkflowNotFoundError
+
+__all__ = ["RESUME_ROUTE", "resume_routes"]
+
+RESUME_ROUTE = "workflow.resume"
+
+# The address itself allows resuming the run, so keep it out of caches, search engines and the
+# Referer header.
+_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
+def _page(title: str, body: str, *, status: int = 200) -> Response:
+    return html_response(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{escape(title)}</title></head><body><main><h1>{escape(title)}</h1>{body}</main>"
+        "</body></html>",
+        status=status,
+        headers=_HEADERS,
+    )
+
+
+def _http_error(exc: Exception) -> HttpError:
+    if isinstance(exc, InvalidClaimTokenError):
+        return InvalidSignatureError("This link is invalid or has expired.")
+    return NotFoundError("This link no longer works: its workflow has ended.")
+
+
+async def _confirm(r: Request) -> Response:
+    """Ask before resuming: mail scanners and link previews open links on their own."""
+    try:
+        link = await r.app.workflows.check_resume_link(r.path_params["token"])
+    except (InvalidClaimTokenError, WorkflowNotFoundError) as exc:
+        raise _http_error(exc) from exc
+    # Only needed when the route sits behind ValidateCSRFToken.
+    csrf = "" if r.session is None else escape(r.session.token())
+    hidden = f'<input type="hidden" name="_token" value="{csrf}">' if csrf else ""
+    button = f'<button type="submit">{escape(link.label)}</button>'
+    return _page(link.label, f'<p>Please confirm.</p><form method="post">{hidden}{button}</form>')
+
+
+async def _resume(r: Request) -> Response:
+    try:
+        await r.app.workflows.resume_with_link(r.path_params["token"])
+    except (InvalidClaimTokenError, WorkflowNotFoundError) as exc:
+        raise _http_error(exc) from exc
+    return _page(
+        "Thank you",
+        "<p>Your response was sent. If this was already decided, the first answer counts.</p>",
+        status=202,
+    )
+
+
+def resume_routes(r: Any, *, path: str = "/workflows/resume") -> None:
+    """Add the route that ``ctx.resume_url()`` links to; call it from your routes function.
+
+    ``GET`` shows a confirmation page and only ``POST`` resumes the run.
+    """
+    uri = f"{path.rstrip('/')}/{{token}}"
+    # Set directly: name() would add the prefix of a named group, and resume_url() needs this name.
+    r.get(uri, _confirm).route_name = RESUME_ROUTE
+    r.post(uri, _resume)

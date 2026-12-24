@@ -56,6 +56,16 @@ class MemoryFeatureStore:
     async def set(self, name: str, scope_key: str, value: Any) -> None:
         self.set_sync(name, scope_key, value)
 
+    def update_all_sync(self, name: str, value: Any) -> int:
+        """Synchronously overwrite every stored value of ``name`` (used by FeatureFake)."""
+        keys = [k for k in self._data if k[0] == name]
+        for key in keys:
+            self._data[key] = copy.deepcopy(value)
+        return len(keys)
+
+    async def update_all(self, name: str, value: Any) -> int:
+        return self.update_all_sync(name, value)
+
     async def delete(self, name: str, scope_key: str) -> None:
         self.delete_sync(name, scope_key)
 
@@ -188,6 +198,15 @@ class DatabaseFeatureStore:
                 ["value_json", "updated_at"],
             )
         )
+
+    async def update_all(self, name: str, value: Any) -> int:
+        updated: int = await self._hint(
+            self._resolve_db()
+            .table(self._table)
+            .where("name", name)
+            .update({"value_json": encode_json_str(value), "updated_at": self._now()})
+        )
+        return max(0, int(updated))
 
     async def delete(self, name: str, scope_key: str) -> None:
         await self._hint(

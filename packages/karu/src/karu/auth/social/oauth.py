@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -32,10 +33,12 @@ __all__ = [
     "OAuthError",
     "OAuthProvider",
     "SocialUser",
+    "decode_provider_json",
     "validate_oauth_url",
 ]
 
 PENDING_LOGIN_SESSION_KEY = "_oauth_pending_login"
+_ERROR_CODE = re.compile(r"[a-z_]{1,64}")
 
 
 class OAuthError(HttpError):
@@ -84,6 +87,14 @@ def validate_oauth_url(url: str, *, allow_http_for_testing: bool = False) -> str
     if allow_http_for_testing and scheme == "http" and parsed.netloc:
         return url
     raise ValueError(f"OAuth endpoint must use HTTPS, got {url!r}.")
+
+
+def decode_provider_json(resp: httpx.Response, endpoint: str) -> Any:
+    """Decode a provider's response, which may be an HTML error page despite its status."""
+    try:
+        return resp.json()
+    except ValueError as exc:
+        raise OAuthError(f"OAuth {endpoint} endpoint returned invalid JSON.") from exc
 
 
 def _pkce_challenge(verifier: str) -> str:
@@ -200,6 +211,11 @@ class OAuthProvider:
         validate_oauth_url(self.userinfo_url, allow_http_for_testing=self._allow_http)
         pending = await self._consume_pending(r, cfg)
 
+        denied = r.query_params.get("error", "")
+        if denied:
+            # Such as "access_denied" when the person presses Cancel. Anyone can put text here.
+            known = denied if _ERROR_CODE.fullmatch(denied) else "unknown error"
+            raise OAuthError(f"The OAuth provider refused the login: {known}.")
         code = r.query_params.get("code", "")
         if not code:
             raise OAuthError("Missing OAuth authorization code.")
@@ -214,36 +230,51 @@ class OAuthProvider:
         if self.use_pkce:
             form["code_verifier"] = str(pending.get("pkce_verifier", ""))
 
-        async with self._client() as client:
-            token_resp = await client.post(
-                self.token_url,
-                data=form,
-                headers={"Accept": "application/json"},
+        try:
+            async with self._client() as client:
+                return await self._exchange(client, form, cfg, pending)
+        except httpx.HTTPError as exc:
+            raise OAuthError(f"Could not reach the OAuth provider {self.name!r}.") from exc
+
+    async def _exchange(
+        self,
+        client: httpx.AsyncClient,
+        form: Mapping[str, str],
+        cfg: OAuthConfig,
+        pending: Mapping[str, Any],
+    ) -> SocialUser:
+        """Trade the authorization code for a token and fetch the user it belongs to."""
+        token_resp = await client.post(
+            self.token_url,
+            data=form,
+            headers={"Accept": "application/json"},
+        )
+        if token_resp.status_code != 200:
+            raise OAuthError(f"OAuth token exchange failed with status {token_resp.status_code}.")
+        token_data = decode_provider_json(token_resp, "token")
+        if not isinstance(token_data, Mapping):
+            raise OAuthError("OAuth token endpoint returned a non-object payload.")
+        access_token = str(token_data.get("access_token") or "")
+        if not access_token:
+            raise OAuthError("OAuth token response missing access_token.")
+
+        if "id_token" in token_data and token_data["id_token"] is not None:
+            await verify_id_token(
+                token_data["id_token"],
+                cfg,
+                str(pending.get("nonce", "")),
+                clock_timestamp(self._clock),
+                OAuthError,
+                verifier=self._id_token_verifier,
+                allow_unverified=self._allow_unverified_id_token,
             )
-            if token_resp.status_code != 200:
-                raise OAuthError(
-                    f"OAuth token exchange failed with status {token_resp.status_code}."
-                )
-            token_data = token_resp.json()
-            if not isinstance(token_data, Mapping):
-                raise OAuthError("OAuth token endpoint returned a non-object payload.")
-            access_token = str(token_data.get("access_token", ""))
-            if not access_token:
-                raise OAuthError("OAuth token response missing access_token.")
 
-            if "id_token" in token_data and token_data["id_token"] is not None:
-                await verify_id_token(
-                    token_data["id_token"],
-                    cfg,
-                    str(pending.get("nonce", "")),
-                    clock_timestamp(self._clock),
-                    OAuthError,
-                    verifier=self._id_token_verifier,
-                    allow_unverified=self._allow_unverified_id_token,
-                )
-
-            profile = await self._fetch_userinfo(client, access_token)
-            return self._parse_user(profile, token_data)
+        profile = await self._fetch_userinfo(client, access_token)
+        user = self._parse_user(profile, token_data)
+        if not user.id:
+            # Apps look accounts up by this id, so an empty one could match the wrong person.
+            raise OAuthError("OAuth userinfo response has no user id.")
+        return user
 
     async def _fetch_userinfo(self, client: httpx.AsyncClient, access_token: str) -> dict[str, Any]:
         resp = await client.get(
@@ -252,7 +283,7 @@ class OAuthProvider:
         )
         if resp.status_code != 200:
             raise OAuthError(f"OAuth userinfo request failed with status {resp.status_code}.")
-        payload = resp.json()
+        payload = decode_provider_json(resp, "userinfo")
         if not isinstance(payload, dict):
             raise OAuthError("OAuth userinfo endpoint returned a non-object payload.")
         return payload

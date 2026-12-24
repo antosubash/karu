@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
+from karu.queue._debounce import claim_debounced
 from karu.queue._report import contained, report_queue_error
 from karu.queue.contracts import (
     Failer,
@@ -36,6 +37,7 @@ __all__ = [
     "log_job_event",
     "run_middleware",
     "settle_cancelled_batch",
+    "settle_debounced",
 ]
 
 
@@ -150,6 +152,26 @@ async def settle_cancelled_batch(
         await driver.ack(receipt_id)
     tracker.settled = True
     await after_success(manager, envelope, connection=connection, advance=False)
+    return True
+
+
+async def settle_debounced(
+    manager: Any, envelope: JobEnvelope, driver: Any, receipt_id: str | None, tracker: Any
+) -> bool:
+    """Ack (without running) a job that a newer dispatch replaced; True when it was settled."""
+    if envelope.debounce_key is None:
+        return False
+    try:
+        if await claim_debounced(manager, envelope):
+            return False
+    except Exception as exc:
+        # An unreachable cache must not use up the job's tries: better one extra run.
+        log_job_event(manager, "warning", "queue.job.debounce_failed", envelope, error=str(exc))
+        return False
+    if driver is not None and receipt_id is not None:
+        await driver.ack(receipt_id)
+    tracker.settled = True
+    log_job_event(manager, "debug", "queue.job.debounced", envelope)
     return True
 
 

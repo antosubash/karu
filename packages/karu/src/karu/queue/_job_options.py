@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import inspect
+import math
 from typing import Any
 
 from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, validate_unique_for
 
-__all__ = ["apply_class_options", "job_middleware_of", "job_options_of"]
+__all__ = [
+    "apply_class_options",
+    "job_middleware_of",
+    "job_options_of",
+    "resolve_debounce_options",
+]
 
 
 class _Unset:
@@ -42,6 +48,40 @@ _NORMALIZERS: dict[str, Any] = {
 }
 
 
+def _positive_seconds(name: str, value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a positive finite number, got {value!r}.")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a positive finite number, got {value!r}.")
+    return float(value)
+
+
+def resolve_debounce_options(
+    debounce_for: Any, max_wait: Any, *, unique: bool, label: str
+) -> tuple[float | None, float | None]:
+    """Validate ``debounce_for`` and ``max_wait``; ``max_wait`` means nothing on its own."""
+    if debounce_for is None:
+        return None, None
+    window = _positive_seconds("debounce_for", debounce_for)
+    if unique:
+        raise ValueError(
+            f"Job {label!r} can't be both unique and debounced: unique=True keeps the first "
+            "dispatch and debounce_for keeps the latest."
+        )
+    return window, None if max_wait is None else _positive_seconds("max_wait", max_wait)
+
+
+def _apply_class_debounce(obj: type[Any], explicit: dict[str, Any]) -> None:
+    for key in ("debounce_for", "max_wait"):
+        if explicit[key] is not _UNSET:
+            setattr(obj, key, explicit[key])
+    window, unique = getattr(obj, "debounce_for", None), getattr(obj, "unique", False)
+    if not inspect.isdatadescriptor(window) and not inspect.isdatadescriptor(unique):
+        resolve_debounce_options(
+            window, getattr(obj, "max_wait", None), unique=unique, label=_label(obj)
+        )
+
+
 def apply_class_options(obj: type[Any], explicit: dict[str, Any], middleware: Any) -> None:
     """One precedence rule for every option: explicit argument > class attribute > default."""
     for key, default in _DEFAULTS.items():
@@ -51,6 +91,7 @@ def apply_class_options(obj: type[Any], explicit: dict[str, Any], middleware: An
         if value is _UNSET:
             value = getattr(obj, key, default)
         setattr(obj, key, _NORMALIZERS[key](value))
+    _apply_class_debounce(obj, explicit)
     current = getattr(obj, "middleware", None)
     if current is not None and not callable(current) and not isinstance(current, (list, tuple)):
         raise TypeError(
@@ -101,6 +142,12 @@ def job_options_of(job_obj: Any) -> dict[str, Any]:
     unique = bool(getattr(job_obj, "unique", False))
     raw_unique_for = getattr(job_obj, "unique_for", DEFAULT_UNIQUE_FOR_SECONDS)
     unique_for = validate_unique_for(raw_unique_for) if unique else DEFAULT_UNIQUE_FOR_SECONDS
+    debounce_for, max_wait = resolve_debounce_options(
+        getattr(job_obj, "debounce_for", None),
+        getattr(job_obj, "max_wait", None),
+        unique=unique,
+        label=_label(job_obj),
+    )
     middleware = job_middleware_of(job_obj)
     return {
         "queue": str(getattr(job_obj, "queue", "default")),
@@ -109,6 +156,8 @@ def job_options_of(job_obj: Any) -> dict[str, Any]:
         "timeout": float(getattr(job_obj, "timeout", 60.0)),
         "unique": unique,
         "unique_for": unique_for,
+        "debounce_for": debounce_for,
+        "max_wait": max_wait,
         "middleware": middleware,
         "after_commit": bool(getattr(job_obj, "after_commit", True)),
     }

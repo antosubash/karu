@@ -12,6 +12,7 @@ from karu.web.response import Response
 __all__ = [
     "NOT_MODIFIED_HEADERS",
     "build_not_modified_response",
+    "cache_directives",
     "if_none_match_hits",
 ]
 
@@ -25,6 +26,12 @@ NOT_MODIFIED_HEADERS: tuple[str, ...] = (
     "expires",
     "set-cookie",
 )
+
+
+def cache_directives(value: str) -> dict[str, str]:
+    """Parse a ``Cache-Control`` value into lowercase directive names and their arguments."""
+    pairs = (part.partition("=") for part in value.split(","))
+    return {name.strip().lower(): arg.strip().strip('"') for name, _, arg in pairs if name.strip()}
 
 
 def _normalize_etag(tag: str) -> str:

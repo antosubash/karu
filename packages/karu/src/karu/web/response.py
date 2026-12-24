@@ -78,8 +78,10 @@ class Response:
             self.headers = _make_headers(self.headers)
 
     def _clone(self, **changes: Any) -> Response:
-        changes.setdefault("headers", self.headers.mutablecopy())
-        changes.setdefault("cookies", list(self.cookies))
+        if "headers" not in changes:
+            changes["headers"] = self.headers.mutablecopy()
+        if "cookies" not in changes:
+            changes["cookies"] = list(self.cookies)
         return replace(self, **changes)
 
     def with_status(self, status: int) -> Response:

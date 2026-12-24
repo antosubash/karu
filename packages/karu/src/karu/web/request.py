@@ -204,11 +204,14 @@ class Request(RequestExtMixin):
         self._precognitive = precognitive
         if json_only is not None:
             self._json_only = json_only
-        cap: int | None = None
+        cap = None
         if limits is not None:
             self._limits = limits
             cap = route_body_limit(limits, self.content_type)
-        self._receive.set_limit(cap if cap is not None else self._receive.max_bytes)
+        if cap is not None:
+            self._receive.set_limit(cap)
+        else:
+            self._receive.check_limit()
 
     @property
     def content_type(self) -> str:

@@ -5,7 +5,11 @@ from __future__ import annotations
 import hashlib
 
 from karu.middleware.base import Next
-from karu.web.conditional import build_not_modified_response, if_none_match_hits
+from karu.web.conditional import (
+    build_not_modified_response,
+    cache_directives,
+    if_none_match_hits,
+)
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -15,11 +19,21 @@ __all__ = ["CacheHeaders", "if_none_match_hits"]
 _CACHEABLE_STATUSES = frozenset({200, 203, 206, 304})
 
 
+def _allows_reuse(cache_control: str) -> bool:
+    directives = cache_directives(cache_control)
+    if directives.keys() & {"no-store", "no-cache"}:
+        return False
+    lifetimes = {directives.get("max-age", "0"), directives.get("s-maxage", "0")}
+    return "public" in directives or lifetimes != {"0"}
+
+
 class CacheHeaders:
     """Attach Cache-Control and ETag headers, responding 304 on matching If-None-Match.
 
-    A ``cache_control`` that allows storing is only added to successful GET and HEAD responses, so
-    redirects and errors are never cached. ``no-store`` and ``no-cache`` go on every response.
+    A ``cache_control`` that lets caches reuse a response is only added to successful GET and HEAD
+    responses, so redirects and form posts are never cached. A restrictive one, such as
+    ``no-store``, ``private`` or ``max-age=0``, goes on every response the handler returns. An
+    error raised in the handler becomes a response further out and gets neither.
     """
 
     def __init__(
@@ -30,13 +44,12 @@ class CacheHeaders:
     ) -> None:
         self._cache_control = cache_control
         self._etag = etag
-        lowered = cache_control.lower()
-        self._forbids_reuse = "no-store" in lowered or "no-cache" in lowered
+        self._allows_reuse = _allows_reuse(cache_control)
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
         is_read = request.method in ("GET", "HEAD")
-        applies = self._forbids_reuse or (is_read and resp.status in _CACHEABLE_STATUSES)
+        applies = not self._allows_reuse or (is_read and resp.status in _CACHEABLE_STATUSES)
         if self._cache_control and applies and "cache-control" not in resp.headers:
             resp = resp.with_header("Cache-Control", self._cache_control)
 

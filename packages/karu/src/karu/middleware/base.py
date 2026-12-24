@@ -74,6 +74,8 @@ def _matches_target(entry: Any, target: Any) -> bool:
 
 def exclude_middleware(items: Sequence[Any], excluded: Sequence[Any]) -> tuple[Any, ...]:
     """Return ``items`` without those matching a class, instance or function in ``excluded``."""
+    if not excluded:
+        return tuple(items)
     return tuple(
         entry for entry in items if not any(_matches_target(entry, target) for target in excluded)
     )

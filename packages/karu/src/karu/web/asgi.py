@@ -14,6 +14,7 @@ from starlette.datastructures import Headers
 from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
 from karu._internal.routepattern import normalize_uri
 from karu.web.body import ASGIReceive
+from karu.web.conditional import cache_directives
 from karu.web.request import LifecycleHook, Request
 from karu.web.response import Response
 from karu.web.send import ASGISend
@@ -76,16 +77,18 @@ def keep_cookies_private(resp: Response) -> Response:
     A shared cache may store ``Set-Cookie`` with the response, and would then hand one visitor's
     session to the next.
     """
-    header = resp.headers.get("cache-control", "")
-    directives = [part.strip() for part in header.split(",") if part.strip()]
-    names = {part.partition("=")[0].lower() for part in directives}
-    if (
-        not resp.cookies
-        or names & {"private", "no-store"}
-        or not names & {"public", "max-age", "s-maxage"}
+    if not resp.cookies and "set-cookie" not in resp.headers:
+        return resp
+    directives = cache_directives(resp.headers.get("cache-control", ""))
+    if directives.keys() & {"private", "no-store"} or not (
+        directives.keys() & {"public", "max-age", "s-maxage"}
     ):
         return resp
-    kept = [d for d in directives if d.partition("=")[0].lower() not in ("public", "s-maxage")]
+    kept = [
+        f"{name}={arg}" if arg else name
+        for name, arg in directives.items()
+        if name not in ("public", "s-maxage")
+    ]
     return resp.with_header("Cache-Control", ", ".join(["private", *kept]))
 
 

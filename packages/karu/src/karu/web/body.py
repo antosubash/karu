@@ -40,13 +40,15 @@ class BoundedReceive:
     __slots__ = (
         "_body_timeout",
         "_buffer",
-        "_buffer_taken",
+        "_buffered",
         "_bytes_read",
         "_cached_body",
         "_content_length",
         "_eof",
         "_max_bytes",
         "_raw_receive",
+        "_reader_moved",
+        "_reading",
         "_receive_lock",
         "_stream_started",
         "_truncated",
@@ -60,18 +62,17 @@ class BoundedReceive:
         max_bytes: int,
         body_timeout: float = 60.0,
         content_length: int | None = None,
-        disconnect_event: asyncio.Event | None = None,
     ) -> None:
         self._raw_receive = receive
         self._max_bytes = max_bytes
         self._body_timeout = body_timeout
         self._content_length = content_length
-        self.disconnected: asyncio.Event = (
-            disconnect_event if disconnect_event is not None else asyncio.Event()
-        )
+        self.disconnected = asyncio.Event()
         self._bytes_read: int = 0
-        self._buffer: bytearray = bytearray()
-        self._buffer_taken = asyncio.Event()
+        self._buffer: list[bytes] = []
+        self._buffered: int = 0
+        self._reading: bool = False
+        self._reader_moved = asyncio.Event()
         self._receive_lock = asyncio.Lock()
         self._cached_body: bytes | None = None
         self._eof: bool = False
@@ -85,6 +86,10 @@ class BoundedReceive:
     def set_limit(self, max_bytes: int) -> None:
         """Adjust the active streaming byte cap and validate declared/consumed bytes."""
         self._max_bytes = max_bytes
+        self.check_limit()
+
+    def check_limit(self) -> None:
+        """Reject a body whose declared or already received size exceeds max_bytes."""
         self.check_content_length()
         self._check_size(self._bytes_read)
 
@@ -99,49 +104,48 @@ class BoundedReceive:
                 f"Request body exceeds maximum allowed size of {self._max_bytes} bytes."
             )
 
-    async def _receive_message(self) -> dict[str, Any]:
-        try:
-            async with asyncio.timeout(self._body_timeout if self._body_timeout > 0 else None):
-                return await self._raw_receive()
-        except TimeoutError as exc:
-            raise RequestTimeoutError("Request body read timed out.") from exc
-
-    async def _fill(self) -> bool:
-        """Buffer the next body chunk if the buffer is empty; False once the body has ended."""
-        if not self._buffer and not self._eof:
-            await self._receive_into_buffer(only_if_empty=True)
-        if self._truncated and not self._buffer:
-            raise ClientDisconnectedError("Client disconnected before request body completed.")
-        return bool(self._buffer) or not self._eof
-
-    async def _receive_into_buffer(self, *, only_if_empty: bool = False) -> None:
+    async def _receive_message(self, until: int) -> None:
+        """Take one ASGI message, unless ``until`` bytes are already buffered."""
         async with self._receive_lock:
-            if self._eof or (only_if_empty and self._buffer):
+            if self._eof or self._buffered >= until:
                 return  # another task received while this one waited for the lock
-            self._check_size(self._bytes_read)
-            message = await self._receive_message()
+            message = await self._raw_receive()
             msg_type = message.get("type")
             if msg_type == "http.disconnect":
                 self._eof = self._truncated = True
                 self.disconnected.set()
             elif msg_type == "http.request":
-                chunk = message.get("body", b"")
                 self._eof = not message.get("more_body", False)
-                self._bytes_read += len(chunk)
-                self._check_size(self._bytes_read)
-                self._buffer.extend(chunk)
+                if chunk := message.get("body", b""):
+                    self._bytes_read += len(chunk)
+                    self._buffer.append(chunk)
+                    self._buffered += len(chunk)
+
+    async def _receive_until(self, size: int) -> None:
+        """Buffer ``size`` bytes, or less when the body ends or goes over the size cap first."""
+        while not self._eof and self._buffered < size and self._bytes_read <= self._max_bytes:
+            try:
+                async with asyncio.timeout(self._body_timeout if self._body_timeout > 0 else None):
+                    await self._receive_message(size)
+            except TimeoutError as exc:
+                raise RequestTimeoutError("Request body read timed out.") from exc
 
     def _take_buffer(self) -> bytes:
-        taken = bytes(self._buffer)
+        taken = b"".join(self._buffer)
         self._buffer.clear()
-        self._buffer_taken.set()
+        self._buffered = 0
+        self._reader_moved.set()
         return taken
+
+    def _raise_if_truncated(self) -> None:
+        if self._truncated:
+            raise ClientDisconnectedError("Client disconnected before request body completed.")
 
     async def peek(self, limit: int = READ_AHEAD) -> bytes:
         """Peek up to limit bytes from the body without discarding bytes for later consumers.
 
-        Only the bytes read count against the size cap: a route may still raise it, so a large
-        declared Content-Length is not refused here.
+        The size cap only stops the reading here. The matched route may still raise it, and
+        ``check_limit()`` or the first real read enforces it.
         """
         if limit <= 0:
             return b""
@@ -149,11 +153,9 @@ class BoundedReceive:
             return self._cached_body[:limit]
         if self._stream_started:
             return b""
-        while not self._eof and len(self._buffer) < limit:
-            await self._receive_into_buffer()
-        if self._truncated:
-            raise ClientDisconnectedError("Client disconnected before request body completed.")
-        return bytes(self._buffer[:limit])
+        await self._receive_until(limit)
+        self._raise_if_truncated()
+        return b"".join(self._buffer)[:limit]
 
     async def read_all(self) -> bytes:
         """Read and cache the full bounded request body."""
@@ -170,32 +172,40 @@ class BoundedReceive:
         if self._stream_started:
             raise RuntimeError("Request body stream has already been consumed.")
         self.check_content_length()
-        self._stream_started = True
-        while await self._fill():
-            if self._buffer:
+        self._stream_started = self._reading = True
+        try:
+            while True:
+                await self._receive_until(1)
+                self._check_size(self._bytes_read)
+                if not self._buffer:
+                    self._raise_if_truncated()
+                    return
                 yield self._take_buffer()
+        finally:
+            self._reading = False
+            self._reader_moved.set()
 
     async def watch_disconnect(self) -> None:
         """Set ``disconnected`` when the client goes away, while the response is streaming.
 
         Body chunks that arrive meanwhile stay in the buffer for a handler that still reads the
-        request. When the buffer is full, this waits until the handler reads on.
+        request, and an active reader is never outrun by more than ``READ_AHEAD``. Chunks that
+        nobody can read any more are dropped. There is no timeout: a slow upload is only an error
+        for the code that waits for it.
         """
         try:
             while not self._eof:
-                if len(self._buffer) >= READ_AHEAD:
-                    self._buffer_taken.clear()
-                    await self._buffer_taken.wait()
-                else:
-                    await self._receive_into_buffer()
-        except (PayloadTooLargeError, RequestTimeoutError):
-            return  # the handler gets the same error if it reads on
-        if self.disconnected.is_set():
-            return
-        try:
-            message = await self._raw_receive()
-        except Exception:
-            self.disconnected.set()
-            return
-        if message.get("type") == "http.disconnect":
+                if self._reading and self._buffered >= READ_AHEAD:
+                    self._reader_moved.clear()
+                    await self._reader_moved.wait()
+                    continue
+                await self._receive_message(self._buffered + 1)
+                finished = self._stream_started and not self._reading
+                if finished or self._bytes_read > self._max_bytes:
+                    self._take_buffer()
+            if not self._truncated:
+                message = await self._raw_receive()
+                if message.get("type") == "http.disconnect":
+                    self.disconnected.set()
+        except Exception:  # the connection is broken
             self.disconnected.set()

@@ -64,8 +64,30 @@ def _parse_forwarded_header(raw: str) -> list[dict[str, str]]:
     return entries
 
 
-def _first_token(raw: str) -> str:
-    return raw.split(",", 1)[0].strip()
+def _parse_x_forwarded(headers: MutableHeaders) -> list[dict[str, str]]:
+    """Read the ``X-Forwarded-*`` lists as one entry per hop, like ``Forwarded``.
+
+    Proxies append, so the lists are lined up from the right. A list with fewer values than hops
+    was overwritten on the way, and its first value goes for the hops further out.
+    """
+    lists = {
+        key: values
+        for key in ("for", "proto", "host", "port")
+        if (
+            values := [
+                token
+                for part in ",".join(headers.getlist(f"x-forwarded-{key}")).split(",")
+                if (token := part.strip())
+            ]
+        )
+    }
+    if not lists:
+        return []
+    hops = len(lists.get("for", ("",)))
+    return [
+        {key: values[max(len(values) - distance, 0)] for key, values in lists.items()}
+        for distance in range(hops, 0, -1)
+    ]
 
 
 def _host_has_port(host: str) -> bool:
@@ -76,7 +98,7 @@ def _host_has_port(host: str) -> bool:
 
 
 def _apply_forwarded_port(host: str, raw_port: str, *, is_secure: bool) -> str:
-    port = parse_port(_first_token(raw_port))
+    port = parse_port(raw_port)
     if port is None or port == (443 if is_secure else 80) or _host_has_port(host):
         return host
     candidate = f"{host}:{port}"
@@ -147,8 +169,8 @@ class Proxies:
     ) -> tuple[str, bool, str]:
         """Resolve (client_ip, is_secure, validated_host) and sanitize untrusted headers.
 
-        ``Forwarded`` is read only when the proxy sends no ``X-Forwarded-*`` header: a proxy that
-        uses that family passes a client's own ``Forwarded`` header through untouched.
+        ``Forwarded`` is read only without ``X-Forwarded-For``, ``-Proto`` and ``-Host``: a proxy
+        that uses that family passes a client's own ``Forwarded`` header through untouched.
         """
         raw_host = headers.get("host", "").strip()
         is_secure = scheme.strip().lower() == "https"
@@ -161,29 +183,19 @@ class Proxies:
             peer = _parse_ip(client_addr)
             return (str(peer) if peer is not None else client_addr, is_secure, host)
 
-        if any(name.startswith("x-forwarded-") for name in headers):
-            entries = [
-                {"for": hop}
-                for part in ",".join(headers.getlist("x-forwarded-for")).split(",")
-                if (hop := part.strip())
-            ]
-            ip, _ = self._nearest_untrusted_hop(client_addr, entries)
-            proto = _first_token(headers.get("x-forwarded-proto", ""))
-            forwarded_host = _first_token(headers.get("x-forwarded-host", ""))
-        else:
+        entries = _parse_x_forwarded(headers)
+        if "forwarded" in headers and not any(entry.keys() - {"port"} for entry in entries):
             entries = _parse_forwarded_header(", ".join(headers.getlist("forwarded")))
-            ip, entry = self._nearest_untrusted_hop(client_addr, entries)
-            proto = entry.get("proto", "")
-            forwarded_host = entry.get("host", "")
+        ip, entry = self._nearest_untrusted_hop(client_addr, entries)
 
+        proto = entry.get("proto", "")
         if proto.lower() in ("http", "https"):
             is_secure = proto.lower() == "https"
-        candidate = forwarded_host or raw_host
+        candidate = entry.get("host", "") or raw_host
         host = candidate if is_valid_host(candidate) else "localhost"
 
-        fwd_port_raw = headers.get("x-forwarded-port", "")
-        if fwd_port_raw and host != "localhost":
-            host = _apply_forwarded_port(host, fwd_port_raw, is_secure=is_secure)
+        if host != "localhost":
+            host = _apply_forwarded_port(host, entry.get("port", ""), is_secure=is_secure)
 
         return (ip, is_secure, host)
 

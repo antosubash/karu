@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from karu._internal.errors import HttpError, ValidationError
+from karu._internal.errors import ClientDisconnectedError, HttpError, ValidationError
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
@@ -219,7 +219,10 @@ async def handle_error(
     debug: bool = False,
     errors_cfg: Errors | None = None,
 ) -> Response:
-    """Report ``exc``, then answer with ``Errors.render`` or, without one, ``render_error``."""
+    """Report ``exc``, then answer with ``Errors.render`` or, without one, ``render_error``.
+
+    A render hook may raise an ``HttpError``, e.g. with ``abort(404)``, to answer with that error.
+    """
     if isinstance(exc, HttpError) and exc.reason:
         request.set_reason(exc.reason)
     await report_error(request, exc, errors_cfg)
@@ -229,6 +232,14 @@ async def handle_error(
             rendered = errors_cfg.render(request, exc)
             if inspect.isawaitable(rendered):
                 rendered = await rendered
+        except ClientDisconnectedError:
+            raise
+        except HttpError as raised:
+            if raised is not exc:
+                exc = raised
+                if exc.reason:
+                    request.set_reason(exc.reason)
+                await report_error(request, exc, errors_cfg)
         except Exception as render_exc:  # a broken hook must not replace the error response
             await request.report(render_exc, phase="errors.render")
         else:

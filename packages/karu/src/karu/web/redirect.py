@@ -35,15 +35,11 @@ def is_safe_redirect(
     except ValueError:
         return False
     if parsed.scheme:
-        if parsed.scheme.lower() not in ("http", "https"):
+        origin = parse_origin(stripped)
+        if origin is None or allowed_host is None:
             return False
-        if allowed_host is None:
-            return False
-        target_origin = parse_origin(stripped)
         expected_scheme = allowed_scheme if allowed_scheme is not None else parsed.scheme
-        return target_origin is not None and target_origin == parse_origin(
-            f"{expected_scheme}://{allowed_host}"
-        )
+        return origin == parse_origin(f"{expected_scheme}://{allowed_host}")
     if parsed.netloc:
         return False
     return stripped.startswith("/")
@@ -51,7 +47,7 @@ def is_safe_redirect(
 
 def encode_location(url: str) -> str:
     """Percent-encode what a ``Location`` header can't hold, keeping existing escapes."""
-    return quote(url, safe=":/%#?=@[]!$&'()*+,;~")
+    return quote(url.strip(), safe=":/%#?=@[]!$&'()*+,;~")
 
 
 def redirect(

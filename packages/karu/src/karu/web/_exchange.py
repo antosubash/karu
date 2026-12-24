@@ -91,17 +91,7 @@ class HttpExchange:
         try:
             resp = await pipeline(self._request)
             self._answered = True
-            try:
-                return await self._finalize_and_send(resp)
-            except ClientDisconnectedError:
-                raise
-            except Exception as exc:
-                if self._response_started:
-                    raise
-                # Nothing is sent yet, e.g. a missing file, so the client can still get an error.
-                return await self._finalize_and_send(
-                    await self._to_outer_response(self._request, exc)
-                )
+            return await self._send_or_error(resp)
         except ClientDisconnectedError:
             return 499
         except Exception as exc:
@@ -145,6 +135,15 @@ class HttpExchange:
         self._needs_security_headers = True
         return await self._to_response(request, exc)
 
+    async def _send_or_error(self, resp: Response) -> int:
+        try:
+            return await self._finalize_and_send(resp)
+        except Exception as exc:
+            if self._response_started or isinstance(exc, ClientDisconnectedError):
+                raise
+            # Nothing is sent yet, e.g. a missing file, so the client can still get an error.
+            return await self._finalize_and_send(await self._to_outer_response(self._request, exc))
+
     async def _finalize_and_send(self, resp: Response) -> int:
         request, settings = self._request, self._settings
         if self._needs_security_headers:
@@ -156,7 +155,7 @@ class HttpExchange:
 
         if resp.stream_factory is not None:
             try:
-                status, _ = await send_stream(
+                status = await send_stream(
                     self._send,
                     self._bounded,
                     resp,

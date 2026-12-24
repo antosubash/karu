@@ -20,24 +20,22 @@ def _strip_crlf(value: str, field_name: str) -> str:
     return value
 
 
+_NO_DATA: Any = object()
+
+
 @dataclass(frozen=True, slots=True)
 class SSEEvent:
-    """Structured Server-Sent Event frame."""
+    """Structured Server-Sent Event frame.
 
-    data: Any = ""
+    Without ``data`` or ``event`` it is a bare comment, id or retry, which the browser does not
+    dispatch as a message.
+    """
+
+    data: Any = _NO_DATA
     event: str | None = None
     id: str | None = None
     retry: int | None = None
     comment: str | None = None
-
-    @property
-    def is_message(self) -> bool:
-        """False for a bare comment, id or retry, which the browser must not dispatch."""
-        return (
-            self.data != ""
-            or self.event is not None
-            or (self.comment is None and self.id is None and self.retry is None)
-        )
 
 
 def _encode_data(data: Any) -> str:
@@ -61,9 +59,10 @@ def format_sse_item(item: Any) -> bytes:
             lines.append(f"event: {_strip_crlf(item.event, 'event')}")
         if item.retry is not None:
             lines.append(f"retry: {int(item.retry)}")
-        if not item.is_message:
+        has_data = item.data is not _NO_DATA
+        if lines and not has_data and item.event is None:
             return ("\n".join(lines) + "\n\n").encode("utf-8")
-        payload = _encode_data(item.data)
+        payload = _encode_data(item.data) if has_data else ""
     else:
         payload = _encode_data(item)
 

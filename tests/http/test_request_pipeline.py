@@ -13,7 +13,7 @@ from karu import App, Options, Routes, web
 from karu._internal.errors import ClientDisconnectedError
 from karu.config import AppConfig, Config, CORSConfig, ServerConfig, read_testing_env
 from karu.cookie import new as new_cookie
-from karu.errors import HttpError, PayloadTooLargeError
+from karu.errors import HttpError, PayloadTooLargeError, RequestTimeoutError
 from karu.middleware import CacheHeaders, MiddlewareStacks
 from karu.rate import Throttle
 from karu.routing import Router
@@ -114,6 +114,31 @@ def test_forwarded_uses_the_entry_added_by_the_trusted_proxy() -> None:
     assert resolve({"forwarded": two_hops}) == ("5.5.5.5", True, "app.com")
 
 
+def test_x_forwarded_uses_the_values_added_by_the_trusted_proxy() -> None:
+    appended = {
+        "x-forwarded-for": "6.6.6.6, 5.5.5.5",
+        "x-forwarded-host": "evil.com, app.com",
+        "x-forwarded-proto": "https, http",
+        "x-forwarded-port": "9999, 8080",
+    }
+    assert resolve(appended) == ("5.5.5.5", False, "app.com:8080")
+    # Without a client address the last value is still the one the proxy added.
+    assert resolve({"x-forwarded-host": "evil.com, app.com"})[2] == "app.com"
+
+
+def test_x_forwarded_values_follow_the_client_through_two_proxies() -> None:
+    hops = {"x-forwarded-for": "5.5.5.5, 10.0.0.2"}
+    assert resolve({**hops, "x-forwarded-proto": "https, http"}) == ("5.5.5.5", True, "app.com")
+    # The inner proxy overwrote the value, so it goes for every hop.
+    assert resolve({**hops, "x-forwarded-proto": "https"}) == ("5.5.5.5", True, "app.com")
+
+
+@pytest.mark.parametrize("extra", ["x-forwarded-prefix", "x-forwarded-port", "x-forwarded-ssl"])
+def test_other_x_forwarded_headers_do_not_switch_forwarded_off(extra: str) -> None:
+    forwarded = "for=5.5.5.5;host=shop.com;proto=https"
+    assert resolve({"forwarded": forwarded, extra: "1"}) == ("5.5.5.5", True, "shop.com")
+
+
 def test_repeated_x_forwarded_for_lines_are_read_as_one_list() -> None:
     from starlette.datastructures import MutableHeaders
 
@@ -195,39 +220,88 @@ async def test_watching_for_a_disconnect_keeps_body_chunks_for_the_reader() -> N
     assert b"".join(m.get("body", b"") for m in sent) == b"".join(chunks)
 
 
-async def test_watcher_stops_reading_ahead_and_reports_a_truncated_body() -> None:
-    received = 0
+def body_messages(*chunks: bytes, end: str = "http.disconnect") -> Any:
+    """Return a receive() that hands out an unfinished body, then ``end``."""
+    messages: list[dict[str, Any]] = [
+        {"type": "http.request", "body": chunk, "more_body": True} for chunk in chunks
+    ]
 
     async def receive() -> dict[str, Any]:
-        nonlocal received
-        received += 1
-        if received > 4:
-            return {"type": "http.disconnect"}
-        return {"type": "http.request", "body": b"x" * READ_AHEAD, "more_body": True}
+        await asyncio.sleep(0)
+        return messages.pop(0) if messages else {"type": end}
 
+    receive.__dict__["left"] = messages
+    return receive
+
+
+async def test_watcher_does_not_outrun_an_active_reader() -> None:
+    receive = body_messages(*[b"x" * READ_AHEAD] * 6)
     bounded = BoundedReceive(receive, max_bytes=10 * READ_AHEAD)
+    reader = bounded.iter_chunks()
+    got = len(await anext(reader))
     watcher = asyncio.create_task(bounded.watch_disconnect())
     await asyncio.sleep(0.01)
-    assert received == 1  # the buffer is full, so nothing more is read into memory
+    assert len(receive.left) == 4  # one chunk is buffered and the rest waits for the reader
 
-    got = 0
     with pytest.raises(ClientDisconnectedError):
-        async for chunk in bounded.iter_chunks():
+        async for chunk in reader:
             got += len(chunk)
-            await asyncio.sleep(0)
-    assert got == 4 * READ_AHEAD
+    assert got == 6 * READ_AHEAD
+    await asyncio.wait_for(watcher, 1)
+    assert bounded.disconnected.is_set()
+
+
+async def test_a_disconnect_is_noticed_behind_a_large_unread_body() -> None:
+    bounded = BoundedReceive(body_messages(*[b"x" * READ_AHEAD] * 3), max_bytes=10 * READ_AHEAD)
+    await asyncio.wait_for(bounded.watch_disconnect(), 1)
+    assert bounded.disconnected.is_set()
+
+
+async def test_a_disconnect_is_noticed_after_the_reader_stopped_early() -> None:
+    bounded = BoundedReceive(body_messages(*[b"x" * READ_AHEAD] * 5), max_bytes=10 * READ_AHEAD)
+    reader = bounded.iter_chunks()
+    await anext(reader)
+    watcher = asyncio.create_task(bounded.watch_disconnect())
+    await asyncio.sleep(0.01)
+    await reader.aclose()
+    await asyncio.wait_for(watcher, 1)
+    assert bounded.disconnected.is_set()
+
+
+async def test_the_watcher_outlasts_the_body_timeout_but_a_reader_does_not() -> None:
+    gone = asyncio.Event()
+
+    async def receive() -> dict[str, Any]:
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    bounded = BoundedReceive(receive, max_bytes=10, body_timeout=0.01)
+    watcher = asyncio.create_task(bounded.watch_disconnect())
+    await asyncio.sleep(0)
+    with pytest.raises(RequestTimeoutError):
+        await bounded.read_all()
+    assert not watcher.done()
+    gone.set()
     await asyncio.wait_for(watcher, 1)
     assert bounded.disconnected.is_set()
 
 
 async def test_reader_gets_the_size_error_that_the_watcher_ran_into() -> None:
-    async def receive() -> dict[str, Any]:
-        return {"type": "http.request", "body": b"12345", "more_body": True}
-
-    bounded = BoundedReceive(receive, max_bytes=3)
+    bounded = BoundedReceive(body_messages(b"12345", b"6"), max_bytes=3)
     await bounded.watch_disconnect()
+    assert bounded.disconnected.is_set()
     with pytest.raises(PayloadTooLargeError):
         await bounded.read_all()
+
+
+async def test_peek_leaves_the_size_limit_to_the_matched_route() -> None:
+    bounded = BoundedReceive(body_messages(b"12345", b"67"), max_bytes=3)
+    assert await bounded.peek() == b"12345"
+    with pytest.raises(PayloadTooLargeError):
+        bounded.check_limit()
+    bounded.set_limit(10)
+    chunks = bounded.iter_chunks()
+    assert [await anext(chunks), await anext(chunks)] == [b"12345", b"67"]
 
 
 # --- errors ----------------------------------------------------------------------------------
@@ -315,6 +389,21 @@ async def test_a_broken_render_hook_falls_back_to_the_default_error() -> None:
     res = await fetch(app, "GET", "/unknown")
     assert res.status == 404
     assert [type(e) for e in reported(app)] == [KeyError]
+
+
+async def test_a_render_hook_can_answer_with_another_http_error() -> None:
+    calls = 0
+
+    def render(_request: web.Request, _exc: BaseException) -> web.Response | None:
+        nonlocal calls
+        calls += 1
+        raise HttpError("Gone for good", status_code=410)
+
+    app = make_app(errors=web.Errors(render=render))
+    res = await fetch(app, "GET", "/unknown", headers={"accept": "application/json"})
+    assert (res.status, res.body) == (410, b'{"message":"Gone for good"}')
+    assert calls == 1
+    assert reported(app) == []
 
 
 async def test_errors_from_global_middleware_get_cors_headers() -> None:
@@ -431,8 +520,10 @@ async def test_cache_headers_only_mark_successful_reads_as_cacheable() -> None:
     async def leave(_request: web.Request) -> web.Response:
         return web.redirect("/login")
 
+    restrictive = {"/never": "no-store", "/mine": "private", "/stale": "max-age=0"}
+
     def routes(r: Router) -> None:
-        for prefix, value in (("/public", "public, max-age=600"), ("/never", "no-store")):
+        for prefix, value in restrictive.items() | {("/public", "public, max-age=600")}:
             group = r.prefix(prefix).middleware(CacheHeaders(cache_control=value))
             group.get("/redirect", leave)
             group.post("/form", ok)
@@ -446,8 +537,25 @@ async def test_cache_headers_only_mark_successful_reads_as_cacheable() -> None:
     assert await header("GET", "/public/page") == "public, max-age=600"
     assert await header("GET", "/public/redirect") is None
     assert await header("POST", "/public/form") is None
-    assert await header("GET", "/never/redirect") == "no-store"
-    assert await header("POST", "/never/form") == "no-store"
+    for prefix, value in restrictive.items():
+        assert await header("GET", f"{prefix}/redirect") == value
+        assert await header("POST", f"{prefix}/form") == value
+
+
+async def test_a_raw_set_cookie_header_is_kept_private_too() -> None:
+    async def raw(_request: web.Request) -> web.Response:
+        return web.text("hi", headers={"Set-Cookie": "a=1", "Cache-Control": "public"})
+
+    app = make_app(lambda r: r.get("/", raw))
+    assert (await fetch(app, "GET", "/")).header("cache-control") == "private"
+
+
+async def test_cors_and_origins_with_a_default_port() -> None:
+    cors = CORSConfig(allowed_origins=("https://spa.test:443",))
+    config = Config(app=AppConfig(env="production", url="http://app.test"), cors=cors)
+    app = make_app(api=lambda r: r.get("/x", ok), config=config)
+    res = await fetch(app, "GET", "/api/x", headers={"origin": "https://spa.test"})
+    assert res.header("access-control-allow-origin") == "https://spa.test"
 
 
 def test_locations_are_percent_encoded_once() -> None:
@@ -455,7 +563,20 @@ def test_locations_are_percent_encoded_once() -> None:
         "/tags/%E6%97%A5%E6%9C%AC?q=a%20b"
     )
     assert web.redirect("/a%20b?x=1&y=%26#top").headers["location"] == "/a%20b?x=1&y=%26#top"
+    assert web.redirect(" /a ").headers["location"] == "/a"
     assert web.created(location="/é").headers["location"] == "/%C3%A9"
+
+
+def test_redirect_assertions_accept_the_unencoded_path() -> None:
+    import httpx
+
+    from karu.testing._helpers import redirect_location_matches
+
+    url = httpx.URL("http://app.test/form")
+    for actual in ("/tags/%C3%A9", "http://app.test/tags/%C3%A9"):
+        assert redirect_location_matches("/tags/é", actual, url)
+        assert redirect_location_matches("/tags/%C3%A9", actual, url)
+    assert not redirect_location_matches("/tags/é", "http://evil.test/tags/%C3%A9", url)
 
 
 async def test_a_bare_sse_comment_is_not_a_message() -> None:
@@ -464,4 +585,5 @@ async def test_a_bare_sse_comment_is_not_a_message() -> None:
     assert format_sse_item(web.SSEEvent(comment="ping")) == b": ping\n\n"
     assert format_sse_item(web.SSEEvent(retry=500)) == b"retry: 500\n\n"
     assert format_sse_item(web.SSEEvent(event="tick")) == b"event: tick\ndata: \n\n"
+    assert format_sse_item(web.SSEEvent(data="", id="7")) == b"id: 7\ndata: \n\n"
     assert format_sse_item("") == b"data: \n\n"

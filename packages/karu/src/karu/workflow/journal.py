@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Generator, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NoReturn
 
@@ -44,6 +45,15 @@ _FAILURES = ("step_failed", "child_failed", "signal_timeout")
 _METHODS = {"signal": "wait_for_signal", "signal_drain": "inbox().drain"}
 
 
+@dataclass(slots=True, eq=False)
+class _Start:
+    """A step that starts, or is tried again, at ``due``."""
+
+    due: datetime
+    #: Whether it suspends the run until then.
+    is_suspending: bool = False
+
+
 class Journal:
     """What one turn knows of its run's history and adds to it, and why the turn has to end."""
 
@@ -69,7 +79,8 @@ class Journal:
         self._ended: _TurnEndedError | None = None
         self._stopping = asyncio.Event()  # set together with _ended
         self._active: set[Scope] = set()  # step attempts at work
-        self._starting: dict[object, datetime] = {}  # when steps start that aren't at work yet
+        self._starting: set[_Start] = set()  # steps that aren't at work yet
+        self._changed_at = asyncio.get_running_loop().time()
         self._changed = asyncio.Event()  # set, and replaced, whenever one of these changes
         self._unheard: set[tuple[str, str]] = set()  # failures the workflow was never told of
         self._write_lock = asyncio.Lock()
@@ -330,8 +341,14 @@ class Journal:
                 await self._settle(within=scope)
         except TimeoutError:
             await self.abandon(scope)
-        for due in self._starting.values() if scope is self._root else ():
-            self._wake_by(due)
+        for start in self._starting if scope is self._root else ():
+            self._wake_by(start.due)
+
+    def idle_seconds(self) -> float:
+        """For how long the workflow's code has run without a step at work or about to start."""
+        if self._active or self._starting:
+            return 0.0
+        return asyncio.get_running_loop().time() - self._changed_at
 
     async def interrupt(self, body: asyncio.Task[Any]) -> None:
         """Cancel the workflow's code and its steps, and start nothing more for it."""
@@ -356,22 +373,23 @@ class Journal:
         self._note_change()
 
     def _note_change(self) -> None:
+        self._changed_at = asyncio.get_running_loop().time()
         self._changed.set()
         self._changed = asyncio.Event()
 
     @contextlib.contextmanager
-    def _start_at(self, due: datetime) -> Generator[None]:
+    def _start_at(self, due: datetime) -> Generator[_Start]:
         """Get a step ready that starts, or is tried again, at ``due``.
 
         A wait next to it ends the turn only after that, or wakes the run up for it.
         """
-        step = object()
-        self._starting[step] = due
+        start = _Start(due)
+        self._starting.add(start)
         try:
-            yield
+            yield start
         finally:
             if not isinstance(self._ended, _SuspendWorkflowError):
-                del self._starting[step]
+                self._starting.discard(start)
                 self._note_change()
 
     @contextlib.contextmanager
@@ -386,6 +404,15 @@ class Journal:
             self._set_done(scope)
             active_scope.reset(token)
 
+    async def _replay_failure(self, event: WorkflowEvent) -> NoReturn:
+        """Raise a saved failure, after the steps next to it have started as in the first turn.
+
+        A wait next to it goes on only once the workflow has reacted to the failure.
+        """
+        with self._start_at(self._now()):
+            await asyncio.sleep(0)
+        raise self._saved_error(event)
+
     async def _suspend(
         self,
         *,
@@ -395,9 +422,9 @@ class Journal:
     ) -> NoReturn:
         """Suspend the run until one of these arrives, once the steps next to it have started."""
         await asyncio.sleep(0)
-        # Only those due by now: a later one may be waiting here itself, for its next try.
-        steps = {step for step, due in self._starting.items() if due <= self._now()}
-        while self._ended is None and steps & self._starting.keys():
+        while self._ended is None and any(
+            start.due <= self._now() and not start.is_suspending for start in self._starting
+        ):
             await self._changed.wait()
         await self._stop(
             _SuspendWorkflowError(

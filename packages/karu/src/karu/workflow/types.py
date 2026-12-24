@@ -75,6 +75,7 @@ def validate_workflow_class(
             f"{context} expects a Workflow class implementing async def run(), "
             f"got {workflow_cls!r}."
         )
+    clean_queue_name(getattr(workflow_cls, "queue", None))
     return workflow_cls
 
 
@@ -147,7 +148,7 @@ def clean_signal_name(name: str) -> str:
 def clean_queue_name(queue: str | None) -> str | None:
     if queue is None or not queue.strip():
         return None
-    return clean_name(queue, label="queue name", limit=191)
+    return clean_name(queue, label="queue name", limit=128)
 
 
 def error_text(exc: BaseException) -> str:

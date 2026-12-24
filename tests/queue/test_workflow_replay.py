@@ -2151,7 +2151,7 @@ async def test_ids_and_queues_that_do_not_fit_are_refused(flow: Harness) -> None
     with pytest.raises(ValueError, match="run id is longer than 64"):
         await karu.workflow.start("replay.main", run_id="x" * 65)
     flow.define("replay.main", _child_failing(flow, times=0))
-    with pytest.raises(ValueError, match="queue name is longer than 191"):
+    with pytest.raises(ValueError, match="queue name is longer than 128"):
         await karu.workflow.start("replay.main", queue="x" * 192)
 
 
@@ -2339,6 +2339,98 @@ async def test_a_cancel_in_a_transaction_is_announced_while_the_queue_is_down(
         async with db.transaction():
             await karu.workflow.cancel(child_run.id)
     assert ended == ["replay.child"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_collecting_the_exceptions_of_a_wait_still_waits(flow: Harness, nested: bool) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def both() -> Any:
+            return await asyncio.gather(
+                ctx.step("a", flow.call("a")), ctx.sleep(60), return_exceptions=True
+            )
+
+        return await (ctx.step("outer", both) if nested else both())
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "waiting"
+    await flow.work(later=61)
+    assert (await flow.status(run_id)).result == ["a", None]
+
+
+@pytest.mark.parametrize("wait_first", [False, True])
+async def test_the_handler_of_a_failure_does_not_wait_for_a_sleep_next_to_it(
+    flow: Harness, wait_first: bool
+) -> None:
+    charge = [flow.call("charge 0", OSError("down")), flow.call("charge 1", OSError("down"))]
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def handles() -> None:
+            for n in range(2):
+                with contextlib.suppress(StepFailedError):
+                    await ctx.step(f"charge {n}", charge[n])
+            await ctx.step("invoice", flow.call("invoice"))
+
+        flows = [handles(), ctx.sleep(timedelta(days=3))]
+        await asyncio.gather(*(reversed(flows) if wait_first else flows))
+
+    await flow.start(body)
+    await flow.work()
+    assert flow.calls == ["charge 0", "charge 1", "invoice"]
+
+
+async def test_cancel_frees_a_worker_from_code_that_hangs_outside_a_step(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow.manager, "_lease_seconds", 0.3)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        flow.calls.append("hangs")
+        await asyncio.Event().wait()
+
+    run_id = await flow.start(body)
+    working = asyncio.create_task(flow.work())
+    await _until(lambda: "hangs" in flow.calls)
+    await karu.workflow.cancel(run_id)
+    async with asyncio.timeout(5):
+        await working
+    await karu.workflow.retry(run_id)
+
+
+async def test_code_that_hangs_outside_a_step_fails_the_run(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow.manager, "_lease_seconds", 0.3)
+    monkeypatch.setattr("karu.workflow.turn.STEP_TIMEOUT", timedelta(seconds=0.2))
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        await asyncio.Event().wait()
+
+    run_id = await flow.start(body)
+    async with asyncio.timeout(5):
+        await flow.work()
+    assert "outside its steps" in ((await flow.status(run_id)).error or "")
+
+
+async def test_steps_nested_too_deep_are_refused(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def nest(level: int) -> Any:
+            return await ctx.step(f"{level} " + "x" * 60, lambda: nest(level + 1))
+
+        return await nest(0)
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert "nested too deep" in ((await flow.status(run_id)).error or "")
+
+
+async def test_a_workflow_class_with_a_bad_queue_is_refused(flow: Harness) -> None:
+    class BadQueue(Workflow):
+        name = "replay.bad_queue"
+        queue = "q" * 129
+
+    with pytest.raises(ValueError, match="queue name is longer"):
+        flow.manager.register(BadQueue)
 
 
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:

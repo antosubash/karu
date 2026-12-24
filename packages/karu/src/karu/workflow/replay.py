@@ -36,9 +36,10 @@ __all__ = [
 _SEPARATOR = " > "
 
 
-#: Of a step's name in the path of what runs inside it. A stored key keeps its first 190 characters,
-#: so it starts with the whole path of its scope, unless steps are nested very deep.
+#: Of a step's name in the path of what runs inside it.
 _MAX_STEP_LENGTH = 48
+#: A stored key keeps its first 190 characters, so it starts with the whole path of its scope.
+_MAX_PATH_LENGTH = MAX_KEY_LENGTH - 65
 
 
 def stored_key(key: str, limit: int = MAX_KEY_LENGTH) -> str:
@@ -83,9 +84,14 @@ class Scope:
         return f"{self.key(name)} #{attempt}"
 
     def for_attempt(self, name: str, *, is_branch: bool) -> Scope:
+        path = self.path + stored_key(_escape(name), _MAX_STEP_LENGTH) + _SEPARATOR
+        if len(path) > _MAX_PATH_LENGTH:
+            raise WorkflowError(
+                f"Workflow step {name!r} is nested too deep. Use fewer levels or shorter names."
+            )
         return Scope(
             self.ctx,
-            path=self.path + stored_key(_escape(name), _MAX_STEP_LENGTH) + _SEPARATOR,
+            path=path,
             outer=self,
             in_branch=self.in_branch or is_branch,
         )

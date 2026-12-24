@@ -16,7 +16,7 @@ from karu._internal.signals import being_cancelled
 from karu.workflow.durations import STEP_TIMEOUT, duration_seconds, parse_backoff, positive_duration
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
-from karu.workflow.journal import Journal
+from karu.workflow.journal import Journal, _Start
 from karu.workflow.replay import (
     Scope,
     failures_behind,
@@ -125,8 +125,7 @@ class WorkflowContext(Journal):
             scope.attempts[name] += 1
             if failed is not None and failed.decode_payload()["final"]:
                 scope.used.discard(("step", name))
-                await asyncio.sleep(0)  # let the steps next to it start, as in the first turn
-                raise self._saved_error(failed)
+                await self._replay_failure(failed)
         if saved is not None:
             return saved.decode_payload()
         # One computed up to a fixed time may be negative by now: that try times out at once.
@@ -146,9 +145,9 @@ class WorkflowContext(Journal):
                     start_at = self._now()
                     if failed is not None:
                         start_at = karu_date.parse(failed.decode_payload()["retry_at"])
-                    with self._start_at(start_at):
+                    with self._start_at(start_at) as start:
                         if failed is not None:
-                            await self._wait_to_retry(start_at)
+                            await self._wait_to_retry(start)
                         await self._begin_work()
                     scope.attempts[name] += 1
                     attempt = scope.attempts[name]
@@ -197,12 +196,13 @@ class WorkflowContext(Journal):
     def _failure_id(self, scope: Scope, name: str, attempt: int) -> tuple[str, str]:
         return "step_failed", stored_key(scope.failure_key(name, attempt))
 
-    async def _wait_to_retry(self, retry_at: datetime) -> None:
+    async def _wait_to_retry(self, start: _Start) -> None:
         """Free the worker during a long backoff, if the queue can wake the run up again.
 
         Not inside another step, whose work so far would then run again.
         """
         self._check_open()
+        retry_at = start.due
         clock = asyncio.get_running_loop().time
         ends_at = clock() + (retry_at - self._now()).total_seconds()
         # Real time counts too, for a test that freezes the app's clock.
@@ -212,6 +212,7 @@ class WorkflowContext(Journal):
                 and self._scope().outer is None
                 and self._manager._can_delay_jobs()
             ):
+                start.is_suspending = True
                 await self._suspend(wake_at=retry_at)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
@@ -233,7 +234,8 @@ class WorkflowContext(Journal):
                     raise
                 raise RuntimeError("something that the step awaited was cancelled") from exc
             try:
-                encode_json_str(value)
+                if not scope.ended:
+                    encode_json_str(value)
             except Exception as exc:
                 raise FatalStepError(f"its result can't be saved as JSON: {exc}") from exc
         except (Exception, BaseExceptionGroup) as exc:
@@ -415,8 +417,7 @@ class WorkflowContext(Journal):
         if saved is not None:
             return saved.decode_payload()["payload"], events
         if timed_out is not None:
-            await asyncio.sleep(0)  # as for a step
-            raise self._saved_error(timed_out)
+            await self._replay_failure(timed_out)
 
         deadline: datetime | None = None
         if timeout is not None:
@@ -486,8 +487,7 @@ class WorkflowContext(Journal):
     ) -> Any:
         failure_key, failed = self._current_failure("child_failed", name)
         if failed is not None:
-            await asyncio.sleep(0)  # as for a step
-            raise self._saved_error(failed)
+            await self._replay_failure(failed)
         child_name = workflow_name_of(workflow_cls)
         child_run: WorkflowRun | None = None
         if saved is not None:

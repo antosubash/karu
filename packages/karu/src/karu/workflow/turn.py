@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from karu._internal.json import encode_json_str
 from karu._internal.signals import being_cancelled
+from karu.workflow.durations import STEP_TIMEOUT
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.job import QUEUE_TIMER_FIRST
 from karu.workflow.replay import failures_behind, is_failure, is_turn_end
@@ -77,8 +78,9 @@ async def _execute(
     undoes: tuple[tuple[str, str], ...] = ()
     failed = False  # with an error of its own, not one that passes on the end of the turn
     try:
-        result = await _run_body(run, workflow_cls, ctx)
-        encode_json_str(result)
+        result = await _run_body(manager, run, workflow_cls, ctx)
+        if ctx.ended is None:
+            encode_json_str(result)
     except BaseException as exc:
         if being_cancelled():
             raise
@@ -120,7 +122,9 @@ async def _execute(
         return await manager.store.get_run(run.id)
 
 
-async def _run_body(run: WorkflowRun, workflow_cls: type[Any], ctx: Any) -> Any:
+async def _run_body(
+    manager: WorkflowManager, run: WorkflowRun, workflow_cls: type[Any], ctx: Any
+) -> Any:
     """Run the workflow's code in a task of its own.
 
     If the turn is cancelled, for example by a worker that stops, it has to end before the workflow
@@ -132,11 +136,26 @@ async def _run_body(run: WorkflowRun, workflow_cls: type[Any], ctx: Any) -> Any:
 
     body = asyncio.create_task(_body())
     try:
-        await asyncio.wait({body})
+        while not (await asyncio.wait({body}, timeout=manager._lease_seconds / 3))[0]:
+            if ctx.idle_seconds() > STEP_TIMEOUT.total_seconds():
+                await ctx.abandon(also=body)
+                raise WorkflowError(
+                    f"Workflow {run.name!r} took more than {STEP_TIMEOUT} outside its steps."
+                )
+            if ctx.idle_seconds() > 0 and await _is_lost(manager, run):
+                await ctx.interrupt(body)
     except asyncio.CancelledError:
         await ctx.interrupt(body)
         raise
     return body.result()
+
+
+async def _is_lost(manager: WorkflowManager, run: WorkflowRun) -> bool:
+    """Whether the run was cancelled or taken over, as far as the store can tell."""
+    try:
+        return await manager._renew_lease(run) != "running"
+    except Exception:
+        return False
 
 
 def _refusal(failure: _BackendFailedError) -> str:

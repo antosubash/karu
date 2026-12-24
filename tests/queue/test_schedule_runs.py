@@ -59,6 +59,24 @@ async def test_a_failing_filter_or_listener_does_not_stop_the_other_tasks() -> N
     assert [(o.name, o.status) for o in report.outcomes] == [("broken", "failed"), ("next", "done")]
 
 
+async def test_a_task_that_cancels_its_own_work_fails_without_stopping_the_others() -> None:
+    async def cancelled() -> None:
+        work = asyncio.ensure_future(asyncio.sleep(1))
+        work.cancel()
+        await work
+
+    def configure(s: Schedule) -> None:
+        s.call(cancelled).every_minute().name("cancelled")
+        s.call(ran.append, "never").every_minute().when(cancelled).name("filter")
+        s.call(ran.append, "next").every_minute().name("next")
+
+    app = _app(configure)
+    async with app:
+        report = await app.schedule.run_due_report(app, now=NOW)
+    assert ran == ["next"]
+    assert [o.status for o in report.outcomes] == ["failed", "failed", "done"]
+
+
 async def test_one_function_scheduled_twice_has_two_guards() -> None:
     def configure(s: Schedule) -> None:
         for name in ("a", "b"):

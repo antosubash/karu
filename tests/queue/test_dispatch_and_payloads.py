@@ -12,7 +12,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_serializer
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    RootModel,
+    SecretStr,
+    computed_field,
+    field_serializer,
+)
 
 from karu import App, Options, StartupError, model
 from karu._internal.json import Sometimes
@@ -299,8 +309,53 @@ def test_pydantic_secrets_are_refused_instead_of_masked() -> None:
 
     sync = Sync(token=SecretStr("s3cret"))
     for value in (sync, {"items": [sync]}, {"token": sync.token}):
-        with pytest.raises(TypeError, match="mask its secret"):
+        with pytest.raises(TypeError, match="mask a secret"):
             to_payload(value)
+
+
+class Oid:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+
+class Nested(BaseModel):
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+    a: int
+    oid: Annotated[
+        Oid,
+        PlainSerializer(lambda oid: oid.value),
+        BeforeValidator(lambda raw: Oid(raw) if isinstance(raw, str) else raw),
+    ]
+    kept: int = Field(exclude=True)
+    names: RootModel[list[str]]
+    card: SecretStr | None = Field(default=None, exclude=True)
+
+    @computed_field
+    def double(self) -> int:
+        return self.a * 2
+
+
+@job
+@dataclass
+class HoldsNested:
+    items: list[Nested]
+
+    async def handle(self) -> None:
+        ran.append(self.items)
+
+
+async def test_nested_pydantic_models_are_rebuilt_from_their_own_fields() -> None:
+    nested = Nested(a=1, oid=Oid("x"), kept=3, names=RootModel[list[str]](["n"]))
+    mgr = manager(MemoryDriver())
+    mgr.register_job(HoldsNested)
+    await mgr.dispatch(HoldsNested([nested]))
+    await Worker(mgr, once=True).run()
+    [[rebuilt]] = ran
+    assert (rebuilt.a, rebuilt.oid.value, rebuilt.kept, rebuilt.names.root) == (1, "x", 3, ["n"])
+    # An event leaves out excluded fields, so a secret in one of them does no harm.
+    event = nested.model_copy(update={"card": SecretStr("s3cret")})
+    assert to_payload(event) == {"a": 1, "oid": "x", "names": ["n"]}
+    assert to_payload({"nested": event}) == {"nested": {"a": 1, "oid": "x", "names": ["n"]}}
 
 
 @model.dataclass(table="patients")
@@ -334,6 +389,14 @@ async def test_types_that_cannot_be_rebuilt_whole_arrive_as_dicts() -> None:
     await Worker(mgr, once=True).run()
     stored = {"id": 1, "name": "a"}
     assert ran == [(stored, [{"patient": stored}], {"a": 1, "other": None})]
+
+
+def test_a_pydantic_event_refuses_a_model_that_would_lose_its_hidden_columns() -> None:
+    class Admitted(BaseModel):
+        patient: Any
+
+    with pytest.raises(TypeError, match="Patient has hidden columns"):
+        to_payload(Admitted(patient=Patient(id=1, name="a", note="hidden")))
 
 
 async def test_a_function_jobs_handle_can_be_awaited() -> None:

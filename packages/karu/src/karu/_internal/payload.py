@@ -10,8 +10,17 @@ from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from typing import Any, get_args, get_type_hints
 
-from pydantic import BaseModel, Secret, SecretBytes, SecretStr, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    RootModel,
+    Secret,
+    SecretBytes,
+    SecretStr,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic.errors import PydanticUserError
+from pydantic_core import PydanticSerializationError
 
 from karu._internal.json import decode_json, encode_json
 
@@ -31,12 +40,7 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         raw = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.init or computed}
     elif isinstance(obj, BaseModel):
-        if computed:
-            raw = obj.model_dump(mode="json")
-        else:
-            # The values themselves: a custom serializer may write what validation can't read.
-            fields = type(obj).model_fields
-            raw = {n: v for n, v in obj if excluded or n not in fields or not fields[n].exclude}
+        raw = obj.model_dump(mode="json") if computed else _model_fields(obj, excluded)
     elif isinstance(obj, Mapping):
         raw = obj
     elif hasattr(obj, "__dict__"):
@@ -48,29 +52,63 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
             f"Can't store {type(obj).__qualname__} on a queue: make it a dataclass or give it a "
             "to_payload() method."
         )
-    if not computed and _holds_masked_secret(raw):
-        raise TypeError(
-            f"Can't store {type(obj).__qualname__} on a queue: JSON would mask its secret. "
-            "Pass an id, and read the secret in the worker."
-        )
-    decoded: dict[str, Any] = decode_json(encode_json(dict(raw)))
+    data = dict(raw) if computed else _plain(dict(raw), excluded)
+    decoded: dict[str, Any] = decode_json(encode_json(data))
     return decoded
 
 
-def _holds_masked_secret(value: Any) -> bool:
-    """Return True if ``value`` holds a Pydantic secret, which JSON stores as asterisks."""
+def _plain(value: Any, excluded: bool, rebuilt: bool = False) -> Any:
+    """Replace the Pydantic models in ``value`` by their fields, and refuse what JSON would lose.
+
+    ``rebuilt`` is True inside a Pydantic model, which validation rebuilds as a whole.
+    """
     if isinstance(value, Secret | SecretStr | SecretBytes):
-        return True
-    if isinstance(value, Mapping):
-        return any(_holds_masked_secret(item) for item in value.values())
-    if isinstance(value, list | tuple | set | frozenset):
-        return any(_holds_masked_secret(item) for item in value)
+        raise TypeError("JSON would mask a secret: pass an id, and read the secret in the worker.")
+    if isinstance(value, RootModel):
+        return _plain(value.root, excluded, True)
     if isinstance(value, BaseModel):
-        return any(_holds_masked_secret(item) for _, item in value)
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        # ``vars`` rather than ``getattr``: a relation that isn't loaded raises when read.
-        return any(_holds_masked_secret(item) for item in getattr(value, "__dict__", {}).values())
-    return False
+        return _model_fields(value, excluded)
+    if isinstance(value, Mapping):
+        return {key: _plain(item, excluded, rebuilt) for key, item in value.items()}
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_plain(item, excluded, rebuilt) for item in value]
+    if rebuilt and getattr(value, "_karu_hidden_fields", ()):
+        raise TypeError(
+            f"{type(value).__qualname__} has hidden columns, which JSON leaves out: pass its id."
+        )
+    if (
+        dataclasses.is_dataclass(value)
+        and not isinstance(value, type)
+        and not hasattr(value, "_karu_hidden_fields")  # a database model
+        and not hasattr(value, "__karu_json__")
+    ):
+        fields = dataclasses.fields(value)
+        return {f.name: _plain(getattr(value, f.name), excluded, rebuilt) for f in fields}
+    return value
+
+
+def _model_fields(model: BaseModel, excluded: bool) -> dict[str, Any]:
+    """Return a model's own values: what a custom serializer writes may not validate again."""
+    declared = type(model).model_fields
+    data = {
+        name: _plain(value, excluded, True)
+        for name, value in model
+        if excluded or name not in declared or not declared[name].exclude
+    }
+    try:
+        encode_json(data)
+    except PydanticSerializationError:  # a type that only its serializer can write
+        dumped = model.model_dump(mode="json", by_alias=False)
+        data = {n: v if _is_json(v) else dumped.get(n, v) for n, v in data.items()}
+    return data
+
+
+def _is_json(value: Any) -> bool:
+    try:
+        encode_json(value)
+    except PydanticSerializationError:
+        return False
+    return True
 
 
 def from_payload(cls: Any, payload: Mapping[str, Any]) -> Any:

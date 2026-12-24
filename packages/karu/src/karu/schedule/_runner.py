@@ -6,9 +6,11 @@ import asyncio
 import contextlib
 import inspect
 import time
+from collections.abc import Generator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.signals import being_cancelled
 from karu.schedule._events import (
     ScheduledTaskFailed,
     ScheduledTaskFinished,
@@ -58,6 +60,17 @@ async def invoke_task(app: Any, task: ScheduledTask) -> None:
         raise RuntimeError(f"Scheduled command {task.target!r} exited with code {exit_code}.")
 
 
+@contextlib.contextmanager
+def _own_cancellation_fails() -> Generator[None]:
+    """Turn a ``CancelledError`` that the task itself caused into an ordinary error."""
+    try:
+        yield
+    except asyncio.CancelledError as exc:
+        if being_cancelled():
+            raise
+        raise RuntimeError("The scheduled task was cancelled by its own code.") from exc
+
+
 async def _emit(app: Any, label: str, event: Any) -> None:
     """Dispatch a lifecycle event; a listener's error must not affect the task."""
     try:
@@ -71,8 +84,9 @@ async def _run_one(app: Any, task: ScheduledTask, label: str) -> TaskOutcome:
     _log(app, "info", "schedule.task.starting", task=label)
     await _emit(app, label, ScheduledTaskStarting(task=task))
     try:
-        async with app.scope():
-            await invoke_task(app, task)
+        with _own_cancellation_fails():
+            async with app.scope():
+                await invoke_task(app, task)
     except Exception as exc:
         return await _failed(app, task, label, exc, t0)
     duration_ms = (time.perf_counter() - t0) * 1000.0
@@ -98,9 +112,10 @@ async def _run_if_due(
     label = task.display_name()
     t0 = time.perf_counter()
     try:
-        async with app.scope():
-            if not await task.is_due(current):
-                return None
+        with _own_cancellation_fails():
+            async with app.scope():
+                if not await task.is_due(current):
+                    return None
         lock, reason = await acquire_schedule_guards(app, task, key, current)
     except Exception as exc:  # a filter or the cache; the other tasks must still run
         return await _failed(app, task, label, exc, t0)

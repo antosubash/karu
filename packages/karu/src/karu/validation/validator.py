@@ -2,103 +2,302 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextlib
+import re
+from collections.abc import Collection, Generator, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+from types import NoneType
 from typing import Any
 
-from pydantic import MISSING, TypeAdapter
+from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
+from pydantic_core import to_json
 
+from karu._internal.annotations import adapter_for, field_infos
 from karu._internal.json import decode_json
-from karu._internal.scope import get_attr_without_masking
+from karu._internal.password_fields import spelling
+from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
-    call_hook,
     extract_pydantic_errors,
+    model_rules,
     path_has_failed,
     run_phase_0,
-    to_plain_mapping,
 )
-from karu.validation.errors import ValidationError, model_dont_flash, scrub_old_input
+from karu.validation._items import ReceivedItems, may_change_input, too_many_items
+from karu.validation._typed import (
+    UNRESOLVED,
+    FieldTarget,
+    Source,
+    as_plain,
+    locate,
+    locate_one,
+    plain_fields,
+)
+from karu.validation.errors import ValidationError, has_secret_values, model_dont_flash
 from karu.validation.precognition import (
+    FieldSelection,
     PrecognitionShortCircuit,
-    filter_precognition_errors,
     is_precognition_request,
     parse_validate_only,
-    precognition_field_selected,
 )
-from karu.validation.rule import FieldRule, ValidationContext, expand_field_paths, run_rule
+from karu.validation.rule import (
+    FieldRule,
+    ValidationContext,
+    normalize_rule_result,
+    request_user,
+    run_rule,
+)
+from karu.validation.rules_builtin import Confirmed
 
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
+
+
+_MAY_NEED_TRIMMING_RE = re.compile(
+    rb'""|" | "|\\[tnrfu]'
+    # What else str.strip() removes, in UTF-8: U+0085, U+00A0, U+1680, U+2000 to U+200A,
+    # U+2028, U+2029, U+202F, U+205F and U+3000.
+    rb"|\xc2[\x85\xa0]|\xe1\x9a\x80|\xe2\x80[\x80-\x8a\xa8\xa9\xaf]|\xe2\x81\x9f|\xe3\x80\x80"
+)
+
+
+_inside_hook: ContextVar[bool] = ContextVar("karu_inside_validation_hook", default=False)
+
+
+@contextlib.contextmanager
+def _running_hook() -> Generator[None]:
+    """Keep the ``validate()`` calls of a rule or ``authorize()`` from ending live validation."""
+    token = _inside_hook.set(True)
+    try:
+        yield
+    finally:
+        _inside_hook.reset(token)
+
+
+_LIST_ERRORS = frozenset(
+    {"deque_type", "list_type", "sequence_str", "set_type", "frozen_set_type", "tuple_type"}
+)
+
+
+def _has_custom_transform(request: Any) -> bool:
+    """Return True when a transform may have turned a JSON value into any other object."""
+    owners = (getattr(fn, "__self__", None) for fn in getattr(request, "_transforms", ()))
+    return not all(isinstance(owner, (TrimStrings, ConvertEmptyStrings)) for owner in owners)
 
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     """Return True when raw JSON bytes can go directly into pydantic-core validate_json()."""
     transforms = getattr(request, "_transforms", ())
-    for fn in transforms:
-        owner = getattr(fn, "__self__", None)
-        if not isinstance(owner, (TrimStrings, ConvertEmptyStrings)):
-            return False
-        if getattr(owner, "_except", ()):
-            return False
-    if not transforms:
-        return True
-    return not any(token in raw_bytes for token in (b'""', b'" ', b' "', b"\\t", b"\\n", b"\\r"))
+    if _has_custom_transform(request):
+        return False
+    if any(getattr(getattr(fn, "__self__", None), "_except", ()) for fn in transforms):
+        return False
+    return not transforms or _MAY_NEED_TRIMMING_RE.search(raw_bytes) is None
 
 
-def _merge_validated_defaults(raw: Mapping[str, Any], validated: Any) -> Mapping[str, Any]:
-    """Fill omitted top-level keys in raw from Phase 1 validated defaults (skipping MISSING)."""
-    defaults = to_plain_mapping(validated, None)
-    if not defaults:
-        return raw
-    merged = dict(raw)
-    changed = False
-    for key, val in defaults.items():
-        if key in merged:
-            continue
-        if val is MISSING:
-            continue
-        merged[key] = val
-        changed = True
-    return merged if changed else raw
+def _locate_field(*args: Any) -> list[FieldTarget]:
+    return [locate_one(*args)]  # which is also there when the client sent it in another form
+
+
+def _rule_targets(
+    entry: FieldRule, base: ValidationContext, received: ReceivedItems | None
+) -> Iterator[tuple[list[Any], Iterable[tuple[ValidationContext, FieldTarget]]]]:
+    """Yield the rules of an entry with the fields that they apply to."""
+    is_wildcard = "*" in entry.name.split(".")
+    find = locate if is_wildcard else _locate_field
+    located = find(base.model, base.submitted, entry.name, base.branches)
+    sent = ((base, target) for target in located)
+    if received is None or not is_wildcard:
+        yield list(entry.rules), sent
+        return
+    # Only the input has a confirmation, so what counts is that the client sent the same twice.
+    yield [rule for rule in entry.rules if isinstance(rule, Confirmed)], sent
+    if others := [rule for rule in entry.rules if not isinstance(rule, Confirmed)]:
+        yield others, received.targets(entry.name)
 
 
 async def _run_phase_2(
     rules: Sequence[FieldRule],
-    data: Mapping[str, Any],
-    failed_paths: set[str],
+    base: ValidationContext,
     errors: dict[str, list[str]],
-    *,
-    ctx_base: ValidationContext,
+    unchecked: set[str],
     validate_only: Sequence[str] | None,
 ) -> None:
+    """Add the errors of all rules to ``errors``.
+
+    A path that may stand for the items inside it is added to ``unchecked``.
+    """
+    failed_paths = frozenset(errors)
+    selection = None if validate_only is None else FieldSelection(validate_only)
+    received: ReceivedItems | None = None
+    has_wildcard = any("*" in entry.name.split(".") for entry in rules)
+    if has_wildcard and base.validated is not UNRESOLVED and may_change_input(base.model):
+        received = ReceivedItems(base)
+    checked: list[FieldRule] = []
     for entry in rules:
-        targets = expand_field_paths(entry.name, data)
-        if not targets and "*" not in entry.name:
-            targets = [(entry.name, None)]
-        for concrete_path, val in targets:
-            if not precognition_field_selected(concrete_path, validate_only):
+        if excess := too_many_items(base, entry.name, received):
+            path, message = excess
+            unchecked.add(path)
+            if not path_has_failed(path, frozenset(errors)):
+                errors[path] = [message]
+        else:
+            checked.append(entry)
+    groups = (group for entry in checked for group in _rule_targets(entry, base, received))
+    for group_rules, targets in groups:
+        values: list[Any] = []
+        contexts: list[ValidationContext] = []
+        for origin, target in targets:
+            paths = {target.path, ".".join(target.names)}  # loc_by_alias decides on one
+            if origin is not base:  # the path may be the whole list's, so decide at the end
+                unchecked.add(target.path)
+            elif selection is not None and not any(map(selection.includes, paths)):
                 continue
-            if path_has_failed(concrete_path, failed_paths):
+            if any(path_has_failed(path, failed_paths) for path in paths):
                 continue
-            ctx = ValidationContext(
-                request=ctx_base.request,
-                app=ctx_base.app,
-                db=ctx_base.db,
-                hasher=ctx_base.hasher,
-                user=ctx_base.user,
-                data=data,
-                field_path=concrete_path,
-                model=ctx_base.model,
-            )
-            for rule in entry.rules:
-                msgs = await run_rule(rule, val, ctx)
-                if msgs:
-                    errors.setdefault(concrete_path, []).extend(msgs)
+            value = target.value
+            if value is UNRESOLVED:
+                default = target.final_value(base.validated, base.parsed_items)
+                value = None if default is UNRESOLVED else as_plain(default)
+            values.append(value)
+            contexts.append(replace(origin, field_path=target.path, target=target))
+        for rule in group_rules:
+            if len(contexts) > 1 and callable(getattr(rule, "check_many", None)):
+                outcomes = await rule.check_many(values, contexts)
+                results = [normalize_rule_result(outcome) for outcome in outcomes]
+            else:
+                pairs = zip(values, contexts, strict=True)
+                results = [await run_rule(rule, value, ctx) for value, ctx in pairs]
+            for ctx, messages in zip(contexts, results, strict=True):
+                # Several items may share the path of their list, and one message is enough.
+                shared = ctx.submitted is not base.submitted
+                known = errors.get(ctx.field_path, ()) if shared else ()
+                if new := [message for message in messages if message not in known]:
+                    errors.setdefault(ctx.field_path, []).extend(new)
+
+
+def _decode_or_none(data: bytes) -> Any:
+    try:
+        return decode_json(data)
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Input:
+    """What a client sent, with what decides how Pydantic should read it."""
+
+    content: Any
+    """Decoded input, or ``bytes`` of JSON."""
+    from_json: bool = False
+    repeatable: Collection[str] = ()
+    """The keys that came from a query string or form, where a key is repeated for each item."""
+
+    @classmethod
+    def of(cls, data: Any) -> _Input:
+        if isinstance(data, str):
+            data = data.encode("utf-8", "surrogatepass")
+        elif isinstance(data, bytearray):
+            data = bytes(data)
+        return data if isinstance(data, _Input) else cls(data)
+
+    def validated_by(self, adapter: TypeAdapter[Any]) -> Any:
+        if isinstance(self.content, bytes):
+            return adapter.validate_json(self.content)
+        if self.from_json:  # strict models accept more from JSON than from Python objects
+            return adapter.validate_json(to_json(self.content, inf_nan_mode="constants"))
+        return adapter.validate_python(self.content)
+
+    def with_lists(self, exc: PydanticValidationError) -> _Input | None:
+        """Put a list around each plain value that Pydantic wanted a list for.
+
+        Such a value is the only item that the client sent for the key.
+        """
+        lone = {
+            err["loc"][0]: [err["input"]]
+            for err in exc.errors()
+            if err["type"] in _LIST_ERRORS
+            and err["loc"]
+            and err["loc"][0] in self.repeatable
+            and err["input"] == self.content[err["loc"][0]]  # and not something inside it
+            and not isinstance(err["input"], (list, NoneType))
+        }
+        return replace(self, content={**self.content, **lone}) if lone else None
+
+
+def _run_phase_1(
+    adapter: TypeAdapter[Any], data: _Input
+) -> tuple[Any, Any, PydanticValidationError | None]:
+    """Return the input as Pydantic read it, and the validated model or the error."""
+    try:
+        return data.content, data.validated_by(adapter), None
+    except PydanticValidationError as exc:
+        if (with_lists := data.with_lists(exc)) is not None:
+            # A validator that expects text may fail in any way on a list.
+            with contextlib.suppress(Exception):
+                return _run_phase_1(adapter, with_lists)
+        return data.content, UNRESOLVED, exc
+
+
+def _rule_data(cls: Any, submitted: Any, validated: Any) -> dict[str, Any]:
+    """Return the submitted input, with the model's values for the fields left out of it."""
+    if not isinstance(submitted, Mapping):
+        submitted = {}
+    defaults = plain_fields(validated)
+    if not isinstance(defaults, Mapping):
+        defaults = {}
+    data = {**{name: defaults[name] for name in defaults if name not in submitted}, **submitted}
+    for name in field_infos(cls).keys() & submitted.keys():
+        used = locate_one(cls, submitted, (name,)).value
+        if used is UNRESOLVED:  # the model reads the field from an alias only
+            used = defaults.get(name)
+        data[name] = used
+    return data
+
+
+def _requested_errors(
+    cls: Any,
+    submitted: Any,
+    errors: Mapping[str, list[str]],
+    unchecked: Collection[str],
+    validate_only: Sequence[str] | None,
+) -> dict[str, list[str]]:
+    """Return the errors that the client asked for, each under the name that it used."""
+    if validate_only is None:
+        return dict(errors)
+    selection = FieldSelection(validate_only)
+
+    def _asked_for(path: str) -> bool:
+        return selection.includes(path) or selection.has_inside(path)
+
+    branches: dict[tuple[str, ...], Any] = {}
+    named: dict[str, list[str]] = {}
+    for path, messages in errors.items():
+        name = ".".join(locate_one(cls, submitted, path.split("."), branches).names)
+        called = name if _asked_for(name) and not _asked_for(path) else path
+        if selection.includes(called) or (path in unchecked and selection.has_inside(called)):
+            named.setdefault(called, []).extend(messages)
+    return named
+
+
+def _confirmation_names(
+    cls: Any, submitted: Any, rules: Sequence[FieldRule], secrets: Collection[str]
+) -> Iterator[str]:
+    """Yield the keys that repeat a secret under a name given to ``Confirmed``."""
+    secrets = frozenset(map(spelling, secrets))
+    for entry in rules:
+        for rule in entry.rules:
+            if isinstance(rule, Confirmed) and rule.confirmation_field:
+                names = (entry.name, rule.confirmation_field)
+                if any(spelling(name.rpartition(".")[2]) in secrets for name in names):
+                    for target in (hit for name in names for hit in locate(cls, submitted, name)):
+                        yield target.names[-1]
+                        yield target.path.rpartition(".")[2]
 
 
 async def validate[T](
     cls: type[T],
-    data: Mapping[str, Any] | bytes | str,
+    data: Any,
     *inline_rules: FieldRule,
     bag: str = "default",
     request: Any = None,
@@ -107,118 +306,75 @@ async def validate[T](
     hasher: Any = None,
     user: Any = None,
     validate_only: Sequence[str] | None = None,
-    precognitive: bool = False,
-    _use_validate_json: bool = False,
+    precognitive: bool | None = None,
+    final: bool = True,
 ) -> T:
-    """Run two-phase Pydantic v2 + async rules validation and return the validated model."""
-    adapter: TypeAdapter[T] = TypeAdapter(cls)
-    errors: dict[str, list[str]] = {}
-    failed_paths: set[str] = set()
-    validated: T | None = None
-    submitted_mapping: Mapping[str, Any] | None = data if isinstance(data, Mapping) else None
-    mapping_for_rules: Mapping[str, Any] = (
-        submitted_mapping if submitted_mapping is not None else {}
-    )
+    """Run two-phase Pydantic v2 + async rules validation and return the validated model.
 
-    try:
-        if _use_validate_json or isinstance(data, (bytes, bytearray, str)):
-            raw = data if isinstance(data, (bytes, bytearray, str)) else b""
-            validated = adapter.validate_json(raw)
-        else:
-            validated = adapter.validate_python(data)
-    except PydanticValidationError as exc:
-        errors, failed_paths = extract_pydantic_errors(exc, cls)
+    During a Precognition request, passing validation ends the handler. Pass ``final=False``
+    when the handler validates something else afterwards, or ``precognitive=False`` to validate
+    as in any other request. A call from a rule or ``authorize()`` always does the latter.
+    """
+    active_request = request
+    if active_request is None and (unit := current_unit()) is not None:
+        active_request = unit.request
+    if precognitive is None:
+        precognitive = not _inside_hook.get() and is_precognition_request(active_request)
+        if precognitive and validate_only is None:
+            validate_only = parse_validate_only(active_request)
 
-    all_rules: list[FieldRule] = []
-    cls_rules = call_hook(cls, "rules")
-    if isinstance(cls_rules, Sequence):
-        all_rules.extend(r for r in cls_rules if isinstance(r, FieldRule))
-    all_rules.extend(inline_rules)
+    given = _Input.of(data)
+    from_json = given.from_json or isinstance(given.content, bytes)
+    data, validated, failure = _run_phase_1(adapter_for(cls), given)
+    errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
-    if all_rules:
-        if submitted_mapping is None and isinstance(data, (bytes, bytearray, str)):
-            try:
-                raw_payload: bytes | str = bytes(data) if isinstance(data, bytearray) else data
-                decoded = decode_json(raw_payload)
-            except ValueError:
-                decoded = None
-            if isinstance(decoded, Mapping):
-                submitted_mapping = decoded
-                mapping_for_rules = decoded
-        if submitted_mapping is not None:
-            rules_data = (
-                _merge_validated_defaults(submitted_mapping, validated)
-                if validated is not None
-                else submitted_mapping
-            )
-        elif validated is not None:
-            rules_data = to_plain_mapping(validated, None)
-            mapping_for_rules = rules_data
-        else:
-            rules_data = mapping_for_rules
+    rules = [*model_rules(cls), *inline_rules]
+    submitted = data
+    if isinstance(data, bytes):
+        submitted = _decode_or_none(data) if rules or errors else None
+    elif not isinstance(data, (Mapping, list)):
+        submitted = Source(as_plain(validated), by_name=True)
+    old_input = submitted if isinstance(submitted, Mapping) else {}
+    if isinstance(submitted, Source):  # which has its secrets in the clear
+        old_input = {name: getattr(validated, name) for name in field_infos(type(validated))}
+
+    if rules:
         resolved_app = app if app is not None else getattr(request, "app", None)
-        resolved_user = user
-        if resolved_user is None and request is not None:
-            user_attr = getattr(request, "user", None)
-            resolved_user = user_attr() if callable(user_attr) else user_attr
-        ctx = ValidationContext(
+        base = ValidationContext(
             request=request,
             app=resolved_app,
-            db=(
-                db
-                if db is not None
-                else (
-                    get_attr_without_masking(resolved_app, "db")
-                    if resolved_app is not None
-                    else None
-                )
-            ),
+            db=db if db is not None else get_attr_without_masking(resolved_app, "db"),
             hasher=(
-                hasher
-                if hasher is not None
-                else (
-                    get_attr_without_masking(resolved_app, "hasher")
-                    if resolved_app is not None
-                    else None
-                )
+                hasher if hasher is not None else get_attr_without_masking(resolved_app, "hasher")
             ),
-            user=resolved_user,
-            data=rules_data,
+            user=user if user is not None else request_user(request),
             model=cls,
+            data=_rule_data(cls, submitted, validated),
+            validated=validated,
+            submitted=(
+                submitted if isinstance(submitted, Source) else Source(submitted, from_json)
+            ),
         )
-        await _run_phase_2(
-            all_rules,
-            rules_data,
-            failed_paths,
-            errors,
-            ctx_base=ctx,
-            validate_only=validate_only,
-        )
+        # The handler goes on with this model after ``final=False``, so then all of it is checked.
+        only = validate_only if final else None
+        with _running_hook():
+            await _run_phase_2(rules, base, errors, unchecked, only)
 
     if precognitive:
-        filtered = filter_precognition_errors(errors, validate_only)
-        if filtered:
-            raise ValidationError(
-                filtered,
-                bag=bag,
-                dont_flash=model_dont_flash(cls),
-                old_input=mapping_for_rules,
-                precognitive=True,
-            )
-        raise PrecognitionShortCircuit()
-
+        requested = _requested_errors(cls, submitted, errors, unchecked, validate_only)
+        # With an error elsewhere there is no model, so the handler can't go on to a later call.
+        if not requested and (final or errors):
+            raise PrecognitionShortCircuit()
+        errors = requested
     if errors:
-        old_data = scrub_old_input(mapping_for_rules, model_cls=cls)
+        secrets = model_dont_flash(cls)
         raise ValidationError(
             errors,
             bag=bag,
-            dont_flash=model_dont_flash(cls),
-            old_input=old_data,
-            precognitive=False,
+            dont_flash={*secrets, *_confirmation_names(cls, submitted, rules, secrets)},
+            old_input={} if has_secret_values(cls) else old_input,
+            precognitive=precognitive,
         )
-
-    if validated is None:
-        raise RuntimeError("Validation completed without producing a value.")
     return validated
 
 
@@ -228,6 +384,7 @@ async def validate_request[T](
     *inline_rules: FieldRule,
     bag: str = "default",
     query_only: bool = False,
+    final: bool = True,
 ) -> T:
     """Validate an HTTP Request with Phase 0 authorize(), JSON fast path, and Precognition."""
     if isinstance(request, type) and not hasattr(request, "headers"):
@@ -235,52 +392,42 @@ async def validate_request[T](
             "validate_request expects (request, model_cls), not (model_cls, request). "
             "Swap the arguments or call `await request.validate(ModelCls)`."
         )
-    await run_phase_0(cls, request)
+    with _running_hook():
+        await run_phase_0(cls, request)
 
     if bag == "default":
-        header_bag = request.headers.get("x-inertia-error-bag", "").strip()
-        if header_bag:
-            bag = header_bag
-    precog = is_precognition_request(request)
-    validate_only = parse_validate_only(request) if precog else None
+        bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
+    is_json = not query_only and request.is_json
 
+    payload: Any
+    repeatable: Collection[str] = ()
     if query_only:
         from karu.web.form import multidict_to_dict
 
-        payload = multidict_to_dict(
-            list(request.query_params.multi_items()), getattr(request, "_transforms", ())
-        )
-        return await validate(
-            cls,
-            payload,
-            *inline_rules,
-            bag=bag,
-            request=request,
-            validate_only=validate_only,
-            precognitive=precog,
-        )
+        query = list(request.query_params.multi_items())
+        payload = multidict_to_dict(query, getattr(request, "_transforms", ()))
+        repeatable = payload.keys()
+    elif is_json:
+        raw = await request.body()
+        if not raw:
+            payload = await request.all_input()
+            repeatable = payload.keys()
+        elif not request.query_params and can_use_raw_json_fast_path(request, raw):
+            payload = raw
+        elif isinstance(body := await request.json(), Mapping):
+            payload = await request.all_input()
+            repeatable = payload.keys() - body.keys()
+        else:
+            payload = body
+    else:
+        payload = await request.all_input()
+        repeatable = payload.keys()
 
-    if request.is_json and not request.query_params:
-        raw_bytes = await request.body()
-        if raw_bytes and can_use_raw_json_fast_path(request, raw_bytes):
-            return await validate(
-                cls,
-                raw_bytes,
-                *inline_rules,
-                bag=bag,
-                request=request,
-                validate_only=validate_only,
-                precognitive=precog,
-                _use_validate_json=True,
-            )
-
-    merged = await request.all_input()
     return await validate(
         cls,
-        merged,
+        _Input(payload, is_json and not _has_custom_transform(request), repeatable),
         *inline_rules,
         bag=bag,
         request=request,
-        validate_only=validate_only,
-        precognitive=precog,
+        final=final,
     )

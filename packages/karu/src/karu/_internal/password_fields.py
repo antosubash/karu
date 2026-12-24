@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-__all__ = ["PASSWORD_FIELDS"]
+from typing import Any
+
+__all__ = ["PASSWORD_FIELDS", "spelling"]
 
 PASSWORD_FIELDS: frozenset[str] = frozenset(
     {
@@ -13,3 +15,12 @@ PASSWORD_FIELDS: frozenset[str] = frozenset(
         "new_password_confirmation",
     }
 )
+
+_NO_SEPARATORS = str.maketrans("", "", "-_")
+
+
+def spelling(name: Any) -> str:
+    """Return what ``new_password``, ``new-password`` and ``newPassword`` have in common."""
+    name = str(name).lower()
+    bare = name.lstrip("_")  # the form's own _method is not a field named method
+    return name[: len(name) - len(bare)] + bare.translate(_NO_SEPARATORS)

@@ -2,26 +2,39 @@
 
 from __future__ import annotations
 
-import dataclasses
-import typing
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, get_args, get_origin
+from typing import Any, get_origin
 
-from pydantic import AliasChoices, AliasPath
+from pydantic import RootModel, Secret, SecretBytes
+from pydantic import SecretStr as PydanticSecretStr
 
+from karu._internal.annotations import (
+    annotation_of,
+    config_owner,
+    field_infos,
+    input_keys,
+    iter_types,
+    unwrap,
+)
 from karu._internal.errors import ValidationError as _BaseValidationError
-from karu._internal.json import SecretStr
-from karu._internal.password_fields import PASSWORD_FIELDS
-from karu.crypt.types import Encrypted, Hidden
+from karu._internal.json import is_secret_type
+from karu._internal.password_fields import PASSWORD_FIELDS, spelling
 
 __all__ = [
     "DEFAULT_DONT_FLASH",
     "ValidationError",
+    "has_secret_values",
     "model_dont_flash",
     "scrub_old_input",
 ]
 
 DEFAULT_DONT_FLASH: frozenset[str] = PASSWORD_FIELDS | {"_method", "_token", "secret", "token"}
+
+
+def _excluded_names(names: Iterable[str]) -> frozenset[str]:
+    """Return the names to drop: each one, and the field that confirms it."""
+    lowered = {str(name).lower() for name in ([names] if isinstance(names, str) else names)}
+    return frozenset(lowered | {f"{name}_confirmation" for name in lowered})
 
 
 class ValidationError(_BaseValidationError):
@@ -38,11 +51,7 @@ class ValidationError(_BaseValidationError):
         precognitive: bool = False,
         headers: Mapping[str, str] | None = None,
     ) -> None:
-        self.dont_flash: frozenset[str] = (
-            DEFAULT_DONT_FLASH
-            if dont_flash is None
-            else DEFAULT_DONT_FLASH | frozenset(str(k).lower() for k in dont_flash)
-        )
+        self.dont_flash: frozenset[str] = DEFAULT_DONT_FLASH | _excluded_names(dont_flash or ())
         self.old_input: dict[str, Any] = (
             scrub_old_input(old_input, dont_flash=self.dont_flash) if old_input is not None else {}
         )
@@ -54,161 +63,72 @@ class ValidationError(_BaseValidationError):
         self.headers = merged_headers
 
 
-def _annotation_is_secret(annotation: Any) -> bool:
-    if annotation in (SecretStr, Hidden, Encrypted):
-        return True
-    origin = get_origin(annotation)
-    if origin in (SecretStr, Hidden, Encrypted):
-        return True
-    if bool(getattr(annotation, "__karu_hidden__", False)):
-        return True
-    if bool(getattr(annotation, "__karu_refuse_json__", False)):
-        return True
-    if origin is not None:
-        return any(_annotation_is_secret(arg) for arg in get_args(annotation))
-    return False
-
-
-def _alias_names(field_name: str, field_info: Any) -> set[str]:
-    names: set[str] = {str(field_name).lower()}
-    if field_info is None:
-        return names
-    alias = getattr(field_info, "alias", None)
-    if isinstance(alias, str) and alias:
-        names.add(alias.lower())
-    val_alias = getattr(field_info, "validation_alias", None)
-    _collect_alias_obj(val_alias, names)
-    return names
-
-
-def _collect_alias_obj(obj: Any, out: set[str]) -> None:
-    if isinstance(obj, str) and obj:
-        out.add(obj.lower())
-    elif isinstance(obj, AliasPath) and obj.path:
-        out.add(str(obj.path[-1]).lower())
-    elif isinstance(obj, AliasChoices):
-        for choice in obj.choices:
-            _collect_alias_obj(choice, out)
-
-
-def _iter_nested_types(annotation: Any) -> Iterable[type[Any]]:
-    if isinstance(annotation, type):
-        yield annotation
-        return
-    origin = get_origin(annotation)
-    if origin is not None:
-        if isinstance(origin, type):
-            yield origin
-        for arg in get_args(annotation):
-            yield from _iter_nested_types(arg)
+def _is_secret(tp: Any) -> bool:
+    pydantic_secrets = (PydanticSecretStr, SecretBytes, Secret)
+    return is_secret_type(tp) or (isinstance(tp, type) and issubclass(tp, pydantic_secrets))
 
 
 def _collect_model_secrets(
-    model_cls: type[Any],
-    excluded: set[str],
-    seen: set[type[Any]],
+    tp: Any, outer: Any, excluded: set[str], seen: set[tuple[Any, Any]]
 ) -> None:
-    if model_cls in seen:
-        return
-    seen.add(model_cls)
-
-    extra = getattr(model_cls, "dont_flash", None)
-    if extra is not None:
-        for item in extra:
-            excluded.add(str(item).lower())
-
-    model_fields = getattr(model_cls, "model_fields", None)
-    if isinstance(model_fields, Mapping):
-        for field_name, info in model_fields.items():
-            names = _alias_names(str(field_name), info)
-            if str(field_name).lower() in excluded:
-                excluded.update(names)
-            ann = getattr(info, "annotation", None)
-            if _annotation_is_secret(ann):
-                excluded.update(names)
-            for nested in _iter_nested_types(ann):
-                if isinstance(
-                    getattr(nested, "model_fields", None), Mapping
-                ) or dataclasses.is_dataclass(nested):
-                    _collect_model_secrets(nested, excluded, seen)
-
-    if dataclasses.is_dataclass(model_cls):
-        try:
-            dc_hints = typing.get_type_hints(model_cls, include_extras=True)
-        except Exception:
-            dc_hints = getattr(model_cls, "__annotations__", {}) or {}
-        for f in dataclasses.fields(model_cls):
-            ann = dc_hints.get(f.name, f.type)
-            if _annotation_is_secret(ann):
-                excluded.add(f.name.lower())
-            for nested in _iter_nested_types(ann):
-                if isinstance(
-                    getattr(nested, "model_fields", None), Mapping
-                ) or dataclasses.is_dataclass(nested):
-                    _collect_model_secrets(nested, excluded, seen)
-
-    try:
-        hints = typing.get_type_hints(model_cls, include_extras=True)
-    except Exception:
-        hints = getattr(model_cls, "__annotations__", {}) or {}
-    for field_name, ann in hints.items():
-        if _annotation_is_secret(ann):
-            excluded.add(str(field_name).lower())
-        for nested in _iter_nested_types(ann):
-            if nested is not model_cls and (
-                isinstance(getattr(nested, "model_fields", None), Mapping)
-                or dataclasses.is_dataclass(nested)
-            ):
-                _collect_model_secrets(nested, excluded, seen)
+    """Add the names of a type's secret fields, by every name that a client can use."""
+    seen.add((tp, outer))
+    outer = config_owner(tp, outer)
+    excluded |= _excluded_names(getattr(tp, "dont_flash", None) or ())
+    infos = field_infos(tp, outer)
+    parts = {name: list(iter_types(annotation_of(info))) for name, info in infos.items()}
+    excluded |= _excluded_names(name for name in parts if any(map(_is_secret, parts[name])))
+    secret_names = set(map(spelling, excluded))
+    for name in parts:
+        if spelling(name) in secret_names:
+            for keys in input_keys(tp, name, infos[name], outer):
+                excluded.add(next((k for k in reversed(keys) if isinstance(k, str)), name).lower())
+    for part in {part for found in parts.values() for part in found if isinstance(part, type)}:
+        if (part, outer) not in seen:
+            _collect_model_secrets(part, outer, excluded, seen)
 
 
 def model_dont_flash(model_cls: type[Any] | None) -> frozenset[str]:
     """Recursively collect DEFAULT_DONT_FLASH, dont_flash, aliases, and secret fields."""
     excluded = set(DEFAULT_DONT_FLASH)
-    if model_cls is None:
-        return frozenset(excluded)
-    _collect_model_secrets(model_cls, excluded, set())
-    return frozenset(excluded)
+    if model_cls is not None:
+        seen: set[tuple[Any, Any]] = set()
+        for part in iter_types(model_cls):
+            if isinstance(part, type):
+                _collect_model_secrets(part, None, excluded, seen)
+    return _excluded_names(excluded)
 
 
-def _is_secret_value(value: Any) -> bool:
-    if isinstance(value, (SecretStr, Hidden, Encrypted)):
-        return True
-    return bool(
-        getattr(type(value), "__karu_hidden__", False)
-        or getattr(type(value), "__karu_refuse_json__", False)
-    )
+def has_secret_values(tp: Any) -> bool:
+    """Return True for a mapping of secrets, such as ``dict[str, SecretStr]``.
+
+    The client chooses its keys, so there is no name to leave out of old input.
+    """
+    tp = unwrap(tp)
+    if isinstance(tp, type) and issubclass(tp, RootModel):
+        return has_secret_values(field_infos(tp)["root"].annotation)
+    origin = get_origin(tp)
+    is_mapping = isinstance(origin, type) and issubclass(origin, Mapping)
+    return is_mapping and any(map(_is_secret, iter_types(tp)))
+
+
+_SKIP: Any = object()
 
 
 def _scrub_value(value: Any, excluded: frozenset[str]) -> Any:
-    if _is_secret_value(value):
-        return None
-    if isinstance(value, Mapping):
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            k_str = str(key)
-            if k_str.lower() in excluded or _is_secret_value(item):
-                continue
-            cleaned = _scrub_value(item, excluded)
-            if cleaned is not _SKIP:
-                out[k_str] = cleaned
-        return out
-    if isinstance(value, list):
-        items: list[Any] = []
-        for item in value:
-            if _is_secret_value(item):
-                continue
-            cleaned = _scrub_value(item, excluded)
-            if cleaned is not _SKIP:
-                items.append(cleaned)
-        return items
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    # Drop non-JSON primitives such as UploadFile / bytes from flashed old input.
-    return _SKIP
-
-
-_SKIP = object()
+    if isinstance(value, Mapping):
+        kept = {
+            str(key): _scrub_value(item, excluded)
+            for key, item in value.items()
+            if spelling(key) not in excluded
+        }
+        return {key: item for key, item in kept.items() if item is not _SKIP}
+    if isinstance(value, list):
+        items = (_scrub_value(item, excluded) for item in value)
+        return [item for item in items if item is not _SKIP]
+    return _SKIP  # secrets, and what JSON has no type for, such as files and bytes
 
 
 def scrub_old_input(
@@ -218,9 +138,5 @@ def scrub_old_input(
     model_cls: type[Any] | None = None,
 ) -> dict[str, Any]:
     """Return a JSON-safe copy of input stripped of passwords, secrets, and dont_flash keys."""
-    excluded = set(model_dont_flash(model_cls))
-    if dont_flash is not None:
-        excluded.update(str(k).lower() for k in dont_flash)
-    frozen = frozenset(excluded)
-    cleaned = _scrub_value(data, frozen)
-    return cleaned if isinstance(cleaned, dict) else {}
+    names = model_dont_flash(model_cls) | _excluded_names(dont_flash or ())
+    return _scrub_value(data, frozenset(map(spelling, names)))

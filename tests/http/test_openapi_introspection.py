@@ -143,16 +143,21 @@ async def test_openapi_middleware_introspection_and_explicit_override_precedence
         spec = generate_openapi(app)
         paths = spec["paths"]
 
-        # Authenticate attaches bearerAuth security, components.securitySchemes.bearerAuth, and 401
+        # Authenticate reads the session cookie, so it attaches that scheme and 401
         prot = paths["/api/protected"]["get"]
-        assert prot["security"] == [{"bearerAuth": []}]
+        assert prot["security"] == [{"sessionAuth": []}]
         assert "401" in prot["responses"]
+        assert spec["components"]["securitySchemes"]["sessionAuth"] == {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": app.config.session.cookie,
+        }
         assert spec["components"]["securitySchemes"]["bearerAuth"] == {
             "type": "http",
             "scheme": "bearer",
         }
 
-        # Required ViaGuard also attaches bearerAuth and 401; optional ViaGuard does not
+        # Required ViaGuard attaches bearerAuth and 401; optional ViaGuard does not
         via_op = paths["/api/via-auth"]["get"]
         assert via_op["security"] == [{"bearerAuth": []}]
         assert "401" in via_op["responses"]

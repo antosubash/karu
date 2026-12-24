@@ -119,7 +119,10 @@ app = App(
 ```
 
 - Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
-- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `request.validate()` / `request.validate_query()` calls), route/stack middleware (`Authenticate` security schemes & `401`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `request.validate()` / `request.validate_query()` / `validate_request()` calls), route/stack middleware (security schemes & `401`: the session cookie for `Authenticate`, a bearer token for `via(...)`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Request bodies with an `UploadedFile` field are documented as `multipart/form-data`. Response schemas use the keys that `json_response()` sends: field names, not aliases, plus computed fields.
+- The document is built on the first request and kept. Routes that share a method and path but differ by domain can't both appear, so the first one is used and a warning names the path.
+- The docs pages load Swagger UI and Scalar from jsDelivr, pinned to one version with an integrity hash.
 - Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)

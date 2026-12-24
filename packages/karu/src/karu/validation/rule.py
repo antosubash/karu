@@ -9,21 +9,18 @@ from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
 from karu.i18n._translate import tr
+from karu.validation._typed import UNRESOLVED, FieldTarget, locate_one
 
 __all__ = [
     "FieldError",
     "FieldRule",
     "Rule",
     "ValidationContext",
-    "call_rule_fn",
-    "expand_field_paths",
     "field",
-    "get_dot_value",
     "normalize_rule_result",
+    "request_user",
     "run_rule",
 ]
-
-_MISSING: Any = object()
 
 
 @dataclass(slots=True)
@@ -38,31 +35,83 @@ class ValidationContext:
     data: Mapping[str, Any] = _dc_field(default_factory=dict)
     field_path: str = ""
     model: Any = None
+    target: FieldTarget | None = _dc_field(default=None, repr=False)
+    validated: Any = _dc_field(default=UNRESOLVED, repr=False)
+    submitted: Any = _dc_field(default=UNRESOLVED, repr=False)
+    parsed_items: dict[tuple[str, ...], Any] = _dc_field(default_factory=dict, repr=False)
+    branches: dict[tuple[str, ...], Any] = _dc_field(default_factory=dict, repr=False)
 
     @property
     def label(self) -> str:
         """The field's name for messages: its entry in the model's ``labels()``, or its path."""
-        return self.label_for(self.field_path)
+        labels = self._labels()
+        # The path may have an alias in it, and labels() lists the field names.
+        by_name = labels.get(".".join(self.field_names), self.field_path)
+        return labels.get(self.field_path, by_name)
 
     def label_for(self, path: str) -> str:
         """Return the model's label for another field, or its path."""
-        from karu.validation._format import field_label, model_labels
+        return self._labels().get(path, path)
 
-        return field_label(model_labels(self.model), path)
+    def _labels(self) -> Mapping[str, str]:
+        from karu.validation._format import model_labels
 
-    def parsed(self, value: Any, default: Any = _MISSING) -> Any:
+        return model_labels(self.model)
+
+    def _own_target(self) -> FieldTarget:
+        return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
+
+    @property
+    def field_names(self) -> tuple[str, ...]:
+        """The field's path in the model's own names, also when the client uses an alias."""
+        return self._own_target().names
+
+    def parsed(self, value: Any, default: Any = UNRESOLVED) -> Any:
         """Return value parsed against the validated model's declared type at field_path.
 
         Rules receive the **raw** submitted value (form strings, JSON floats); use this to get
         e.g. ``int`` / ``Decimal`` / nested models. Returns ``default`` (or the raw value) when
         the path has no declared type or the value does not validate.
         """
-        from karu.validation._typed import UNRESOLVED, parse_at_path
-
-        out = parse_at_path(self.model, self.field_path, value)
+        out = self._own_target().parse(value)
         if out is UNRESOLVED:
-            return value if default is _MISSING else default
+            return value if default is UNRESOLVED else default
         return out
+
+    def final(self, value: Any) -> Any:
+        """Return the value the handler will receive for this rule's submitted ``value``.
+
+        Unlike ``parsed()``, this includes what the model's own validators did to it. It falls
+        back to ``parsed()`` when the model did not validate.
+        """
+        if self.target is None:
+            return self.parsed(value)
+        if self.target.value is UNRESOLVED:  # a default, which Pydantic doesn't validate
+            return value
+        if value is not self.target.value:
+            return self.parsed(value)
+        out = self.target.final_value(self.validated, self.parsed_items)
+        return value if out is UNRESOLVED else out
+
+    def other(self, path: str | Sequence[str]) -> tuple[Any, Any]:
+        """Return another field's submitted and final values, or ``None`` when it is absent.
+
+        Each ``*`` in ``path`` stands for the same item as in this rule's own path. A sequence
+        of names is taken literally.
+        """
+        if isinstance(path, str):
+            own = self.field_names
+            path = [
+                own[idx] if segment == "*" and idx < len(own) else segment
+                for idx, segment in enumerate(path.split("."))
+            ]
+        data = self.data if self.submitted is UNRESOLVED else self.submitted
+        target = locate_one(self.model, data, path, self.branches)
+        final = target.final_value(self.validated, self.parsed_items)
+        submitted = final if target.value is UNRESOLVED else target.value
+        if submitted is UNRESOLVED:
+            return None, None
+        return submitted, submitted if final is UNRESOLVED else final
 
 
 class FieldError(ValueError):
@@ -102,60 +151,6 @@ def field(name: str, *rules: Any) -> FieldRule:
     return FieldRule(name=name, rules=tuple(rules))
 
 
-def get_dot_value(data: Mapping[str, Any], path: str, default: Any = _MISSING) -> Any:
-    """Traverse a nested mapping/list using a dot-separated path."""
-    if path in data:
-        return data[path]
-    current: Any = data
-    for segment in path.split("."):
-        if isinstance(current, Mapping) and segment in current:
-            current = current[segment]
-        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
-            if not segment.isdigit():
-                return default
-            idx = int(segment)
-            if 0 <= idx < len(current):
-                current = current[idx]
-            else:
-                return default
-        else:
-            return default
-    return current
-
-
-def expand_field_paths(pattern: str, data: Mapping[str, Any]) -> list[tuple[str, Any]]:
-    """Expand a field path pattern with optional '*' segments into concrete (path, value) pairs."""
-    if "*" not in pattern:
-        val = get_dot_value(data, pattern)
-        return [] if val is _MISSING else [(pattern, val)]
-
-    parts = pattern.split(".")
-    results: list[tuple[str, Any]] = []
-
-    def _walk(node: Any, idx: int, prefix: list[str]) -> None:
-        if idx == len(parts):
-            results.append((".".join(prefix), node))
-            return
-        seg = parts[idx]
-        if seg == "*":
-            if isinstance(node, list):
-                for pos, item in enumerate(node):
-                    _walk(item, idx + 1, [*prefix, str(pos)])
-            elif isinstance(node, Mapping):
-                for key, item in node.items():
-                    _walk(item, idx + 1, [*prefix, str(key)])
-            return
-        if isinstance(node, Mapping) and seg in node:
-            _walk(node[seg], idx + 1, [*prefix, seg])
-        elif isinstance(node, list) and seg.isdigit():
-            pos = int(seg)
-            if 0 <= pos < len(node):
-                _walk(node[pos], idx + 1, [*prefix, seg])
-
-    _walk(data, 0, [])
-    return results
-
-
 def normalize_rule_result(result: Any) -> list[str]:
     """Normalize a rule return value into a list of error message strings."""
     if result is None or result is True:
@@ -184,9 +179,10 @@ def _accepts_ctx(fn: Any) -> bool:
     return positional >= 2
 
 
-def call_rule_fn(fn: Any, value: Any, ctx: ValidationContext) -> Any:
-    """Call a plain rule callable as fn(value, ctx) or fn(value), chosen by its signature."""
-    return fn(value, ctx) if _accepts_ctx(fn) else fn(value)
+def request_user(request: Any) -> Any:
+    """Return the user signed in on a request, if any."""
+    user = getattr(request, "user", None)
+    return user() if callable(user) else user
 
 
 async def run_rule(rule: Any, value: Any, ctx: ValidationContext) -> list[str]:
@@ -194,7 +190,7 @@ async def run_rule(rule: Any, value: Any, ctx: ValidationContext) -> list[str]:
     if hasattr(rule, "check") and callable(rule.check):
         outcome = rule.check(value, ctx)
     elif callable(rule):
-        outcome = call_rule_fn(rule, value, ctx)
+        outcome = rule(value, ctx) if _accepts_ctx(rule) else rule(value)
     else:
         raise TypeError(f"Expected Rule or callable, got {type(rule).__name__}.")
     if inspect.isawaitable(outcome):

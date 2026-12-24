@@ -32,14 +32,6 @@ def _extract_pk(obj: Any, pk_name: str | None = None, *, explicit: bool = False)
     return obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key)
 
 
-def _hashable_key(val: Any) -> Any:
-    try:
-        hash(val)
-    except TypeError:
-        return repr(val)
-    return val
-
-
 def _warn_counted(method: str) -> None:
     """Deprecation path: ``count(n).make()/create()`` returned a list despite being typed ``M``."""
     import warnings

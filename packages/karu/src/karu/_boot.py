@@ -136,21 +136,10 @@ def resolve_metrics_config(opts: Any, cfg: Any) -> Any:
 
 def resolve_openapi_config(opts: Any, cfg: Any) -> Any:
     """Resolve effective OpenAPIConfig: explicit Options.openapi wins over OPENAPI_* env vars."""
-    if opts.openapi is not None:
-        return opts.openapi if opts.openapi.enabled else None
-    ocfg = cfg.openapi
-    if not ocfg.enabled:
-        return None
-    from karu.openapi.config import OpenAPIConfig
+    from karu.openapi.config import configured_openapi
 
-    return OpenAPIConfig(
-        title=ocfg.title,
-        version=ocfg.version,
-        spec_path=ocfg.path,
-        swagger_path=ocfg.docs_path,
-        scalar_path=ocfg.scalar_path,
-        enabled=True,
-    )
+    resolved = configured_openapi(opts, cfg)
+    return resolved if resolved.enabled else None
 
 
 def register_and_validate_routes(

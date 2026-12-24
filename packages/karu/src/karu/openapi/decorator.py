@@ -60,9 +60,5 @@ def get_handler_openapi(handler: Any) -> OpenAPIMeta | None:
     direct = getattr(handler, _OPENAPI_META_ATTR, None)
     if isinstance(direct, OpenAPIMeta):
         return direct
-    try:
-        unwrapped = inspect.unwrap(handler)
-    except Exception:
-        return None
-    found = getattr(unwrapped, _OPENAPI_META_ATTR, None)
+    found = getattr(inspect.unwrap(handler), _OPENAPI_META_ATTR, None)
     return found if isinstance(found, OpenAPIMeta) else None

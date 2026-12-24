@@ -8,12 +8,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Self, cast
 
+from karu._internal.hashable import hashable_key
 from karu.factory._faker import make_fake
 from karu.factory._helpers import (
     StateItem,
     _apply_state,
     _extract_pk,
-    _hashable_key,
     _resolve_pk_name,
     _warn_counted,
 )
@@ -179,13 +179,12 @@ class Factory[M]:
             attrs.update(parent_fks)
             attrs.update(overrides)
             has_collision = any(
-                f in attrs and _hashable_key(attrs[f]) in seen_unique[f]
-                for f in self._unique_fields
+                f in attrs and hashable_key(attrs[f]) in seen_unique[f] for f in self._unique_fields
             )
             if not has_collision:
                 for f in self._unique_fields:
                     if f in attrs:
-                        seen_unique[f].add(_hashable_key(attrs[f]))
+                        seen_unique[f].add(hashable_key(attrs[f]))
                 return attrs
         raise RuntimeError(f"Could not generate unique value after {_UNIQUE_MAX_ATTEMPTS} tries.")
 

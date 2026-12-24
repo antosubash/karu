@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
@@ -11,24 +11,28 @@ from pydantic import ValidationError as PydanticValidationError
 from karu._internal.errors import ForbiddenError
 from karu.i18n._pydantic import translate_pydantic
 from karu.i18n._translate import tr
+from karu.validation._typed import strip_union_labels
+from karu.validation.rule import FieldError, FieldRule
 
 __all__ = [
     "call_hook",
     "extract_pydantic_errors",
-    "field_label",
     "model_labels",
+    "model_rules",
     "path_has_failed",
     "run_phase_0",
-    "to_plain_mapping",
 ]
 
 
-def format_loc(loc: Sequence[int | str]) -> str:
-    cleaned = [str(part) for part in loc]
-    return ".".join(cleaned) if cleaned else "__root__"
+# The errors that a parent usually gets once its own fields have passed.
+_RAISED_AFTER_FIELDS = frozenset({"value_error", "assertion_error", "too_short"})
 
 
-def path_has_failed(path: str, failed_paths: set[str]) -> bool:
+def format_loc(cls: Any, loc: Sequence[int | str]) -> str:
+    return ".".join(strip_union_labels(cls, loc)) or "__root__"
+
+
+def path_has_failed(path: str, failed_paths: Collection[str]) -> bool:
     if path in failed_paths or "__root__" in failed_paths:
         return True
     parts = path.split(".")
@@ -40,14 +44,22 @@ def call_hook(cls: type[Any], name: str) -> Any:
     return hook() if callable(hook) else None
 
 
+def model_rules(cls: type[Any]) -> list[FieldRule]:
+    """Return the rules from the model's ``rules()`` hook, refusing any that would be ignored."""
+    if not callable(getattr(cls, "rules", None)):
+        return []
+    result = call_hook(cls, "rules")
+    if isinstance(result, Iterable) and not isinstance(result, (str, Mapping)):
+        rules = list(result)
+        if all(isinstance(rule, FieldRule) for rule in rules):
+            return rules
+    raise TypeError(f"{cls.__name__}.rules() must return field(...) rules, got {result!r}.")
+
+
 def model_labels(cls: Any) -> Mapping[str, str]:
     """Return the names that the model's ``labels()`` hook gives its fields."""
     labels = call_hook(cls, "labels")
     return labels if isinstance(labels, Mapping) else {}
-
-
-def field_label(labels: Mapping[str, str], path: str) -> str:
-    return labels.get(path, path)
 
 
 def _apply_overrides(
@@ -59,7 +71,7 @@ def _apply_overrides(
 ) -> str:
     for key in (f"{field_path}.{err_type}", field_path, err_type):
         if key in messages:
-            return messages[key].replace(":attribute", field_label(labels, field_path))
+            return messages[key].replace(":attribute", labels.get(field_path, field_path))
     if (label := labels.get(field_path)) is not None:
         return tr("The {field} field: {message}", field=label, message=default_msg)
     return default_msg
@@ -69,19 +81,20 @@ def extract_pydantic_errors(
     exc: PydanticValidationError,
     cls: type[Any],
 ) -> tuple[dict[str, list[str]], set[str]]:
+    """Return messages by path, and the paths whose nested fields may not have been checked."""
     raw_messages = call_hook(cls, "messages")
     messages = raw_messages if isinstance(raw_messages, Mapping) else {}
     labels = model_labels(cls)
     errors: dict[str, list[str]] = {}
-    failed_paths: set[str] = set()
+    unchecked: set[str] = set()
     for err in exc.errors(include_url=False):
         raw_loc = err.get("loc", ())
-        path = format_loc(raw_loc)
+        path = format_loc(cls, raw_loc)
         field_err = (err.get("ctx") or {}).get("error")
-        if isinstance(getattr(field_err, "field", None), str) and isinstance(field_err, ValueError):
-            target = str(getattr(field_err, "field", ""))
-            path = target if path == "__root__" else f"{path}.{target}"
-        failed_paths.add(path)
+        if err["type"] not in _RAISED_AFTER_FIELDS:
+            unchecked.add(path)
+        if isinstance(field_err, FieldError):
+            path = field_err.field if path == "__root__" else f"{path}.{field_err.field}"
         raw_msg = str(err.get("msg", "Invalid value."))
         for prefix in ("Value error, ", "Assertion failed, "):
             if raw_msg.startswith(prefix):
@@ -96,8 +109,10 @@ def extract_pydantic_errors(
             messages,
             labels,
         )
-        errors.setdefault(path, []).append(msg)
-    return errors, failed_paths
+        messages_at_path = errors.setdefault(path, [])
+        if msg not in messages_at_path:
+            messages_at_path.append(msg)
+    return errors, unchecked
 
 
 async def run_phase_0(cls: type[Any], request: Any) -> None:
@@ -115,15 +130,3 @@ async def run_phase_0(cls: type[Any], request: Any) -> None:
         )
     if not result:
         raise ForbiddenError("This action is unauthorized.")
-
-
-def to_plain_mapping(validated: Any, raw_data: Mapping[str, Any] | None) -> Mapping[str, Any]:
-    if raw_data is not None:
-        return raw_data
-    if hasattr(validated, "model_dump") and callable(validated.model_dump):
-        dumped = validated.model_dump(mode="python")
-        if isinstance(dumped, Mapping):
-            return dumped
-    if hasattr(validated, "__dataclass_fields__"):
-        return {name: getattr(validated, name) for name in validated.__dataclass_fields__}
-    return {}

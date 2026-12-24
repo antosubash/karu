@@ -6,7 +6,7 @@ from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DataError, DBAPIError
 
 from karu._internal.errors import KaruError
 
@@ -22,6 +22,7 @@ __all__ = [
     "TransactionConcurrencyError",
     "UniqueViolationError",
     "is_connection_lost",
+    "is_unusable_value",
     "missing_table_hint",
     "translate_db_error",
 ]
@@ -124,6 +125,13 @@ def _message_of(exc: BaseException) -> str:
     if isinstance(exc, DBAPIError) and orig is not None:
         return str(orig).lower()
     return " ".join(str(e) for e in (exc, orig) if e is not None).lower()
+
+
+def is_unusable_value(exc: Exception) -> bool:
+    """Return True if a value doesn't fit the column's type or range, so no row can have it."""
+    # The sqlite3 module raises OverflowError, which SQLAlchemy passes on as it is.
+    causes = (exc, exc.__cause__, getattr(exc.__cause__, "orig", None))
+    return any(isinstance(cause, (DataError, OverflowError)) for cause in causes)
 
 
 def is_connection_lost(exc: BaseException) -> bool:

@@ -9,7 +9,7 @@ from karu.db._declared_types import normalize_sqlite_rows
 from karu.db.engine import fetch_all, fetch_scalar
 from karu.db.types import RawExpr
 
-__all__ = ["exec_aggregate", "exec_get", "query_has_raw_expr"]
+__all__ = ["exec_aggregate", "exec_get", "exec_row", "query_has_raw_expr"]
 
 
 def query_has_raw_expr(query: Any) -> bool:
@@ -52,3 +52,10 @@ async def exec_get(query: Any) -> list[dict[str, Any]]:
 
 async def exec_aggregate(query: Any, stmt: Any) -> Any:
     return await _read(query, stmt, lambda conn: fetch_scalar(conn, stmt))
+
+
+async def exec_row(query: Any, stmt: Any) -> Any:
+    async def _run(conn: Any) -> Any:
+        return (await conn.execute(stmt)).first()
+
+    return await _read(query, stmt, _run)

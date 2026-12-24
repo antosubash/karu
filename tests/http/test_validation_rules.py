@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,6 +28,8 @@ from karu.validation import (
 
 class _Recorder:
     """Minimal DB stub recording the values bound into ``where`` clauses."""
+
+    dialect = SimpleNamespace(name="sqlite")
 
     def __init__(self, exists: bool) -> None:
         self.bound: list[Any] = []

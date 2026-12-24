@@ -17,7 +17,7 @@ import pytest
 from karu import process
 from karu.app import App
 from karu.config.env import read_testing_env
-from karu.httpclient import Client, HttpConnectionError
+from karu.httpclient import Client, HttpConnectionError, HttpRetryWarning
 from karu.mail import Email, Mailer, MemoryTransport, SendMailJob
 from karu.options import Options
 from karu.process import ProcessTimeoutError
@@ -78,7 +78,8 @@ async def test_httpclient_does_not_retry_non_idempotent_by_default(method: str) 
 
     client = Client().with_transport(httpx2.MockTransport(_handler)).retry(2, backoff=0.0)
     try:
-        resp = await client.send(method, "https://api.test/items")
+        with pytest.warns(HttpRetryWarning):
+            resp = await client.send(method, "https://api.test/items")
         assert resp.status == 503
         assert calls == 1
     finally:
@@ -95,7 +96,7 @@ async def test_httpclient_non_idempotent_transport_error_not_retried_by_default(
 
     client = Client().with_transport(httpx2.MockTransport(_handler)).retry(2, backoff=0.0)
     try:
-        with pytest.raises(HttpConnectionError):
+        with pytest.warns(HttpRetryWarning), pytest.raises(HttpConnectionError):
             await client.post("https://api.test/items")
         assert calls == 1
     finally:

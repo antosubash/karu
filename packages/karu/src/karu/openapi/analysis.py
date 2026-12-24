@@ -78,7 +78,10 @@ def _attribute(owner: Any, name: str) -> Any:
     missing = object()
     found = inspect.getattr_static(owner, name, missing)
     if inspect.ismemberdescriptor(found):  # a slot, which may be unset
-        return getattr(owner, name, None)
+        try:  # getattr() would go on to the class's __getattr__ for an unset slot
+            return found.__get__(owner)
+        except (AttributeError, TypeError):  # unset, or ``owner`` is the class itself
+            return None
     runs_code = hasattr(found, "__get__") and not (
         inspect.isfunction(found) or isinstance(found, (classmethod, staticmethod))
     )

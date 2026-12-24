@@ -368,3 +368,18 @@ async def test_a_response_from_unpacking_is_not_forgotten() -> None:
         return response  # noqa: RET504
 
     assert list(_operation(show)["responses"]) == ["200", "204"]
+
+
+class _UnsetSlot(_Unready):
+    __slots__ = ("client",)
+
+
+_unset = _UnsetSlot()
+
+
+async def test_an_unset_slot_runs_none_of_the_apps_code() -> None:
+    async def ping(request: Request) -> Response:
+        await _unset.client.send()
+        return json_response({})
+
+    assert "200" in _operation(ping)["responses"]

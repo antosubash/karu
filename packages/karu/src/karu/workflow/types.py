@@ -144,6 +144,12 @@ def clean_signal_name(name: str) -> str:
     return clean_name(name, label="signal name", limit=MAX_KEY_LENGTH)
 
 
+def clean_queue_name(queue: str | None) -> str | None:
+    if queue is None or not queue.strip():
+        return None
+    return clean_name(queue, label="queue name", limit=191)
+
+
 def error_text(exc: BaseException) -> str:
     """Describe ``exc`` in text that every database can store."""
     named = isinstance(exc, (StepFailedError, WorkflowCancelledError, _ScopeClosedError))

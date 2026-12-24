@@ -40,6 +40,7 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowStatus,
     clean_name,
+    clean_queue_name,
     clean_signal_name,
     resolve_now,
     validate_workflow_class,
@@ -238,7 +239,7 @@ class WorkflowManager:
             name=name,
             payload=dict(payload) if payload is not None else {},
             parent_run_id=parent_run_id,
-            queue=clean_name(queue, label="queue name", limit=191) if queue else None,
+            queue=clean_queue_name(queue),
             now=self._now(),
         )
 
@@ -399,10 +400,14 @@ class WorkflowManager:
 
     async def _after_end(self, run: WorkflowRun) -> None:
         events = self._events if self._events is not None else getattr(self._app, "events", None)
-        try:
-            await self._wake_parent(run)
-        finally:
-            await announce_end(events, run, app=self._app)
+
+        async def _tell() -> None:
+            try:
+                await self._wake_parent(run)
+            finally:
+                await announce_end(events, run, app=self._app)
+
+        await once_committed(_tell)
 
     async def list_runs(
         self,

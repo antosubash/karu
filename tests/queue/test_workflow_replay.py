@@ -2012,14 +2012,15 @@ async def test_a_result_that_the_store_refuses_fails_the_run(
     assert flow.calls == ["turn"]
 
 
+@pytest.mark.parametrize("ending", ["completed", "cancelled"])
 async def test_an_end_that_was_saved_without_a_reply_is_announced(
-    flow: Harness, monkeypatch: pytest.MonkeyPatch
+    flow: Harness, monkeypatch: pytest.MonkeyPatch, ending: str
 ) -> None:
     change, broken = flow.manager.store.transition_status, [1]
 
     async def no_reply(run_id: str, status: str, *args: Any, **kwargs: Any) -> Any:
         saved = await change(run_id, status, *args, **kwargs)
-        if status == "completed" and broken:
+        if status == ending and broken:
             broken.pop()
             raise ConnectionError("lost the connection")
         return saved
@@ -2029,11 +2030,15 @@ async def test_an_end_that_was_saved_without_a_reply_is_announced(
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         return await ctx.child("replay.child")
 
-    flow.define("replay.child", _child_failing(flow, times=0))
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        if ending == "cancelled":
+            raise WorkflowCancelledError("no longer needed")
+
+    flow.define("replay.child", child)
     run_id = await flow.start(body)
     await flow.work()
     assert not broken
-    assert (await flow.status(run_id)).result == "child"
+    assert (await flow.status(run_id)).status == ending
 
 
 async def test_durations_up_to_a_fixed_time_are_checked_only_once(flow: Harness) -> None:
@@ -2241,6 +2246,99 @@ async def test_a_try_after_the_time_is_up_times_out(flow: Harness) -> None:
     await flow.work(later=31)
     assert "TimeoutError" in (await flow.status(run_id)).result
     assert flow.calls == ["a"]
+
+
+async def test_a_new_child_that_fails_after_a_retry_is_not_retried_too(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        await ctx.step("first", first)
+        return await ctx.child("replay.child")
+
+    first = flow.call("first", OSError("down"))
+    flow.define("replay.child", _child_failing(flow, times=1))
+    flow.client.freeze_time()
+    run_id = await flow.start(body)
+    await flow.work()
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    assert flow.calls == ["first", "first", "child"]
+
+
+async def test_a_workflow_can_handle_a_bad_queue_name_for_a_child(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        try:
+            return await ctx.child("replay.child", queue="q" * 200)
+        except ValueError:
+            return "handled"
+
+    flow.define("replay.child", _child_failing(flow, times=0))
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "handled"
+
+
+async def test_a_queue_that_is_down_while_a_wait_is_saved_does_not_delay_the_run(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child_ids: list[str] = []
+    change = flow.manager.store.transition_status
+
+    async def child_ends_first(run_id: str, status: str, *args: Any, **kwargs: Any) -> Any:
+        if status == "waiting" and run_id not in child_ids and not child_ids:
+            (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+            child_ids.append(child_run.id)
+            await flow.manager.run_once(child_run.id)
+        return await change(run_id, status, *args, **kwargs)
+
+    enqueue, broken = flow.manager._enqueue, [1]
+
+    async def flaky(run_id: str, **kwargs: Any) -> None:
+        if kwargs.get("child_ended") and broken:
+            broken.pop()
+            raise ConnectionError("queue down")
+        await enqueue(run_id, **kwargs)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def kid() -> None:
+            await ctx.child("replay.child", key="c")
+            flow.calls.append("parent heard")
+
+        work = flow.call("b", OSError("down"))
+        await asyncio.gather(kid(), ctx.step("b", work, tries=2, backoff=3600))
+
+    monkeypatch.setattr(flow.manager.store, "transition_status", child_ends_first)
+    monkeypatch.setattr(flow.manager, "_enqueue", flaky)
+    flow.define("replay.child", _child_failing(flow, times=0))
+    await flow.start(body)
+    await flow.work()
+    await flow.work(later=2)
+    assert not broken
+    assert "parent heard" in flow.calls
+
+
+async def test_a_cancel_in_a_transaction_is_announced_while_the_queue_is_down(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.wait_for_signal("never")
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.child("replay.child")
+
+    async def down(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionError("queue down")
+
+    ended: list[str] = []
+    flow.client.app.events.listen(RunCancelled, lambda event: ended.append(event.workflow_name))
+    flow.define("replay.child", child)
+    await flow.start(body)
+    await flow.work()
+    (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+    monkeypatch.setattr(flow.manager, "_enqueue", down)
+    with pytest.raises(ConnectionError):
+        async with db.transaction():
+            await karu.workflow.cancel(child_run.id)
+    assert ended == ["replay.child"]
 
 
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:

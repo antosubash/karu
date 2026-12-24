@@ -184,15 +184,28 @@ async def _wait(
     )
     if updated is None:
         return await manager.store.get_run(run.id)
-    if await _has_arrived(manager, run, reason):
-        await manager._enqueue(
-            run.id,
-            workflow_name=run.name,
-            queue=run.queue,
-            child_ended=reason.waiting_child_id is not None,
-        )
-    elif reason.wake_at is not None and not early:
-        await _enqueue(manager, run, reason)
+    try:
+        if await _has_arrived(manager, run, reason):
+            await manager._enqueue(
+                run.id,
+                workflow_name=run.name,
+                queue=run.queue,
+                child_ended=reason.waiting_child_id is not None,
+            )
+        elif reason.wake_at is not None and not early:
+            await _enqueue(manager, run, reason)
+    except BaseException:
+        # Have the repeated job go on: it would find a run that waits for a later timer.
+        with contextlib.suppress(Exception):
+            await manager.store.transition_status(
+                run.id,
+                "pending",
+                expected_statuses=("waiting",),
+                wake_at=None,
+                waiting_signal=None,
+                now=manager._now(),
+            )
+        raise
     return updated
 
 
@@ -223,8 +236,9 @@ async def _finish(
     error: str | None = None,
     ctx: Any = None,
 ) -> WorkflowRun | None:
+    now = manager._now()
+
     async def _save() -> WorkflowRun | None:
-        now = manager._now()
         return await manager.store.transition_status(
             run.id,
             status,
@@ -241,11 +255,7 @@ async def _finish(
     updated = await (_save() if ctx is None else ctx._store_call(_save, may_refuse=True))
     if updated is None:
         updated = await manager.store.get_run(run.id)
-        if (
-            updated is None
-            or status == "cancelled"
-            or (updated.status, updated.lease_token) != (status, run.lease_token)
-        ):
+        if updated is None or (updated.status, updated.completed_at) != (status, now):
             return updated
         # It was saved after all, although the store said that it failed.
     if status == "cancelled":

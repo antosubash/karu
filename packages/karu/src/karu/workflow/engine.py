@@ -38,6 +38,7 @@ from karu.workflow.types import (
     _ScopeClosedError,
     _TurnEndedError,
     clean_name,
+    clean_queue_name,
     clean_signal_name,
     error_text,
     fatal,
@@ -498,13 +499,15 @@ class WorkflowContext(Journal):
                     "Give children that start only in some cases their own key."
                 )
             child_run = await self._get_child(started["child_run_id"])
-        is_old = child_run is not None and self._is_old_failure(child_run, failure_key)
+        started = 0 if saved is None else saved.seq
+        is_old = child_run is not None and self._is_old_failure(child_run, failure_key, started)
         if is_old and child_run.is_held(self._now()):  # cancelled, but still finishing a step
             await self._suspend(wake_at=child_run.leased_until)
         if child_run is None:
             # Mistakes in the arguments are the workflow's own errors, not the store's.
             self._manager._resolve_workflow(workflow_cls)
             encode_json_str(dict(payload or {}))
+            clean_queue_name(queue)
         if child_run is None or is_old or child_run.status == "pending":
             await self._begin_work()
             if is_old:
@@ -537,7 +540,7 @@ class WorkflowContext(Journal):
         }
         raise self._saved_error(await self._record("child_failed", failure_key, ended))
 
-    def _is_old_failure(self, child: WorkflowRun, failure_key: str) -> bool:
+    def _is_old_failure(self, child: WorkflowRun, failure_key: str, started: int) -> bool:
         """Whether the child failed before this run tried again, and is yet to be retried for it."""
         if child.status not in ("failed", "cancelled") or child.completed_at is None:
             return False
@@ -553,7 +556,10 @@ class WorkflowContext(Journal):
         if str(child.completed_at) in endings:
             return True
         # Retried on its own since, or never heard of because something next to it failed first.
-        return any(ev.kind == "retried" and child.completed_at <= ev.created_at for ev in events)
+        return any(
+            ev.kind == "retried" and ev.seq > started and child.completed_at <= ev.created_at
+            for ev in events
+        )
 
     async def _get_child(self, child_run_id: str) -> WorkflowRun:
         child: WorkflowRun | None = await self._store_call(

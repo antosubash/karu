@@ -10,6 +10,7 @@ from typing import Any
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import FileResponse
 
+from karu._internal.asyncfn import cancel_task
 from karu.cookie import Cookie
 from karu.web._file_send import FileSendContext, open_regular_file, send_opened_file
 from karu.web.body import ASGIReceive
@@ -126,7 +127,7 @@ async def send_file(
                 cookies=cookies,
                 spec_version=spec_ver,
                 watch_fn=_watch_disconnect,
-                cancel_fn=_cancel_task,
+                cancel_fn=cancel_task,
                 disconnect_event=disconnect_event,
             )
             return await send_opened_file(ctx, fh, st, resp, file_path)
@@ -173,13 +174,6 @@ async def _watch_disconnect(raw_receive: ASGIReceive, disconnect_event: asyncio.
                 return
             seen_body_end = True
         await asyncio.sleep(0)
-
-
-async def _cancel_task(task: asyncio.Task[Any]) -> None:
-    if not task.done():
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
 
 
 async def send_stream(
@@ -252,10 +246,10 @@ async def send_stream(
                     return_when=asyncio.FIRST_COMPLETED,
                 )
             except BaseException:
-                await _cancel_task(get_task)
+                await cancel_task(get_task)
                 raise
             if get_task not in done:
-                await _cancel_task(get_task)
+                await cancel_task(get_task)
                 if disconnect_event.is_set():
                     client_gone = True
                     break
@@ -268,10 +262,10 @@ async def send_stream(
                 break
             await send({"type": "http.response.body", "body": item, "more_body": True})
     finally:
-        await _cancel_task(producer)
+        await cancel_task(producer)
         for task in waiters:
-            await _cancel_task(task)
-        await _cancel_task(watch_task)
+            await cancel_task(task)
+        await cancel_task(watch_task)
 
     if not client_gone and not disconnect_event.is_set():
         await send({"type": "http.response.body", "body": b"", "more_body": False})

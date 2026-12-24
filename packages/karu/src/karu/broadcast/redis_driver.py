@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from karu._internal.asyncfn import cancel_task
 from karu._internal.clock import SystemClock
 from karu._internal.json import decode_json, encode_json
 from karu.broadcast.contracts import BroadcastMessage
@@ -89,7 +90,7 @@ class RedisDriver:
         return self._task is not None and not self._task.done() and self._ready.is_set()
 
     async def publish(self, message: BroadcastMessage) -> None:
-        payload = {**message.to_payload(), "node": self.node_id}
+        payload = message.to_payload()
         if self.history is not None and not is_internal_event(message.event):
             await self.history.publish(
                 self.channel, message.channels, encode_json(payload).decode()
@@ -119,9 +120,7 @@ class RedisDriver:
         task, self._task = self._task, None
         self._ready.clear()
         if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+            await cancel_task(task)
 
     async def _run(self) -> None:
         while True:

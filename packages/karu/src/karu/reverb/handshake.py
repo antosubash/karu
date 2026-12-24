@@ -54,9 +54,9 @@ def _handshake_request(ws: Any) -> Any:
         scope,
         bounded,
         headers=ws.headers,
-        ip=getattr(ws, "ip", ""),
-        is_secure=bool(getattr(ws, "is_secure", False)),
-        host=getattr(ws, "host", ""),
+        ip=ws.ip,
+        is_secure=ws.is_secure,
+        host=ws.host,
         app=ws.app,
         path=str(scope.get("path", "/")),
     )

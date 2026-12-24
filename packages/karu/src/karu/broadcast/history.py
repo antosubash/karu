@@ -116,20 +116,16 @@ class RedisHistory:
         self.prefix = prefix
         self.size = int(size)
         self.ttl_ms = max(0, int(float(ttl) * 1000))
-        self._script: Any = None
-        self._script_owner: Any = None
 
     def keys(self, channel: str) -> tuple[str, str]:
         return f"{self.prefix}:seq:{channel}", f"{self.prefix}:hist:{channel}"
 
     async def publish(self, pubsub_channel: str, channels: tuple[str, ...], body: str) -> list[int]:
         """Assign one seq per channel, store the message, and publish it atomically."""
-        client = self._client()
-        if self._script is None or self._script_owner is not client:
-            self._script, self._script_owner = client.register_script(PUBLISH_LUA), client
         keys = [key for channel in channels for key in self.keys(channel)]
         args = [pubsub_channel, body, str(self.size), str(self.ttl_ms)]
-        return [int(seq) for seq in await self._script(keys=keys, args=args)]
+        publish = self._client().register_script(PUBLISH_LUA)
+        return [int(seq) for seq in await publish(keys=keys, args=args)]
 
     async def since(self, channel: str, since_seq: int | None) -> HistoryWindow:
         seq_key, hist_key = self.keys(channel)

@@ -138,8 +138,11 @@ class ChannelHub:
             return
         if previous is not None:
             self._leave(conn, channel)
-        already_member = member is not None and any(
-            m.id == member.id for m in self.members(channel)
+        announce = (
+            member is not None
+            and self.presence is None  # a backend announces joins itself
+            and conn.presence_events
+            and all(m.id != member.id for m in self.members(channel))
         )
         subs = self._channels.setdefault(channel, {})
         subs[conn.socket_id] = conn
@@ -148,7 +151,7 @@ class ChannelHub:
             return
         if self.presence is not None:
             self.presence.enter(channel, conn.socket_id, member, announce=conn.presence_events)
-        elif not already_member and conn.presence_events:
+        elif announce:
             self._fanout(channel, MEMBER_ADDED, member.to_dict(), except_socket=conn.socket_id)
 
     async def join(self, channel: str, ws: Any, member: ChannelMember) -> list[ChannelMember]:
@@ -237,9 +240,7 @@ class ChannelHub:
             payload["seq"] = seq
         queued = 0
         for socket_id, conn in list(subs.items()):
-            if socket_id in excluded or self._channels.get(channel, {}).get(socket_id) is not conn:
-                continue
-            if conn.offer(payload, channel=channel):
+            if socket_id not in excluded and conn.offer(payload, channel=channel):
                 queued += 1
         return queued
 

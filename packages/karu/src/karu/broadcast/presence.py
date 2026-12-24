@@ -18,10 +18,11 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
+from karu._internal.asyncfn import cancel_task
 from karu._internal.json import decode_json, encode_json_str
 from karu._internal.strings import decode_redis_text
 from karu.broadcast.contracts import BroadcastMessage
-from karu.reverb import MEMBER_ADDED, MEMBER_REMOVED, ChannelMember
+from karu.reverb import MEMBER_ADDED, MEMBER_REMOVED, ChannelMember, member_from_auth
 
 __all__ = ["RedisPresence"]
 
@@ -69,13 +70,9 @@ return gone
 
 def _member(raw: Any) -> ChannelMember | None:
     try:
-        decoded = decode_json(decode_redis_text(raw))
+        return member_from_auth(decode_json(decode_redis_text(raw)))
     except (ValueError, TypeError):
         return None
-    if not isinstance(decoded, dict) or decoded.get("id") is None:
-        return None
-    info = decoded.get("info")
-    return ChannelMember(str(decoded["id"]), dict(info) if isinstance(info, dict) else {})
 
 
 class RedisPresence:
@@ -102,22 +99,14 @@ class RedisPresence:
         self.local: dict[tuple[str, str], tuple[ChannelMember, bool]] = {}
         self._chains: dict[tuple[str, str], asyncio.Task[Any]] = {}
         self._pending: set[asyncio.Task[Any]] = set()
-        self._scripts: tuple[Any, Any, Any] | None = None
         self._loop_task: asyncio.Task[None] | None = None
         self._abandoned = False
 
-    # -- keys / scripts ----------------------------------------------------------------------
+    # -- keys ----------------------------------------------------------------------
     def _keys(self, channel: str) -> list[str]:
         p = f"{self.prefix}:presence"
         return [f"{p}:{channel}", f"{p}:info:{channel}", f"{p}:owner:{channel}",
                 f"{p}:count:{channel}", f"{p}:index"]  # fmt: skip
-
-    def _script(self, which: int) -> Any:
-        client = self._client()
-        if self._scripts is None or self._scripts[0] is not client:
-            join, remove = client.register_script(_JOIN_LUA), client.register_script(_REMOVE_LUA)
-            self._scripts = (client, join, remove)
-        return self._scripts[which]
 
     def _entry(self, socket_id: str) -> str:
         return f"{self.node_id}/{socket_id}"
@@ -183,15 +172,10 @@ class RedisPresence:
         snapshot of unfinished tasks covers earlier work. Re-gathering the live set (as
         heartbeats keep adding to it, or while a finished task is still in it) could spin.
         """
-        if key is not None:
-            tail = self._chains.get(key)
-            if tail is not None and not tail.done():
-                await asyncio.gather(tail, return_exceptions=True)
-            return
-        self._pending = {t for t in self._pending if not t.done()}
-        if self._pending:
-            await asyncio.gather(*list(self._pending), return_exceptions=True)
-            self._pending = {t for t in self._pending if not t.done()}
+        tasks = self._pending if key is None else {self._chains.get(key)}
+        waiting = [t for t in tasks if t is not None and not t.done()]
+        if waiting:
+            await asyncio.gather(*waiting, return_exceptions=True)
 
     # -- redis operations --------------------------------------------------------------------
     async def _join(self, channel: str, socket_id: str) -> None:
@@ -201,7 +185,9 @@ class RedisPresence:
         member, announce = current
         args = [self._entry(socket_id), repr(self._now()), encode_json_str(member.to_dict()),
                 member.id, channel]  # fmt: skip
-        added = int(await self._script(1)(keys=self._keys(channel), args=args))
+        added = int(
+            await self._client().register_script(_JOIN_LUA)(keys=self._keys(channel), args=args)
+        )
         if added and announce:
             await self._publish(
                 BroadcastMessage(
@@ -210,7 +196,9 @@ class RedisPresence:
             )
 
     async def _remove(self, channel: str, mode: str, target: str, announce: bool) -> None:
-        gone = await self._script(2)(keys=self._keys(channel), args=[mode, target, channel])
+        gone = await self._client().register_script(_REMOVE_LUA)(
+            keys=self._keys(channel), args=[mode, target, channel]
+        )
         for raw in gone or ():
             member = _member(raw)
             if member is not None and announce:
@@ -264,9 +252,7 @@ class RedisPresence:
     async def stop(self) -> None:
         task, self._loop_task = self._loop_task, None
         if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+            await cancel_task(task)
         await self.settle()
 
     async def abandon(self) -> None:

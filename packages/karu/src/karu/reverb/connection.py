@@ -13,6 +13,7 @@ from typing import Any
 __all__ = [
     "DEFAULT_OUTBOX_SIZE",
     "SLOW_CONSUMER_CLOSE",
+    "SOCKET_ID_KEY",
     "ChannelMember",
     "Connection",
     "generate_socket_id",
@@ -22,6 +23,7 @@ __all__ = [
 
 SLOW_CONSUMER_CLOSE = 4008
 DEFAULT_OUTBOX_SIZE = 1024
+SOCKET_ID_KEY = "karu.broadcast.socket_id"  # where the unit scope keeps the current socket id
 _SOCKET_ID_RE = re.compile(r"[0-9]{1,20}\.[0-9]{1,20}")
 
 

@@ -7,8 +7,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from karu._internal.json import decode_json
+from karu._internal.scope import current_unit
 from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
-from karu.reverb.connection import ChannelMember, Connection
+from karu.reverb.connection import SOCKET_ID_KEY, ChannelMember, Connection
 from karu.reverb.handshake import current_user_id, run_websocket_handshake
 from karu.reverb.hub import ChannelHub, MaxChannelsExceededError
 from karu.reverb.resume import parse_since_seq, subscribe_and_reply
@@ -144,8 +145,6 @@ async def serve(
     """
     from starlette.websockets import WebSocketDisconnect
 
-    from karu._internal.scope import current_unit
-
     if int(max_frame_bytes) < 1:
         raise ValueError("max_frame_bytes must be >= 1.")
     frame_limit = int(max_frame_bytes)
@@ -164,7 +163,7 @@ async def serve(
     conn = target.connect(ws)
     conn.presence_events = True
     if (unit := current_unit()) is not None:
-        unit.set_extra("karu.broadcast.socket_id", conn.socket_id)
+        unit.set_extra(SOCKET_ID_KEY, conn.socket_id)
     signer = signer_for(app)
     target.send(conn, CONNECTION_ESTABLISHED, {"socket_id": conn.socket_id})
     try:

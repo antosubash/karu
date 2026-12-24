@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
 from collections.abc import MutableMapping
 from dataclasses import dataclass
 from typing import Any
 
-import uvicorn
 import websockets
 
 from karu import App, Options, Routes, services_of
@@ -18,6 +16,7 @@ from karu.config.env import Env
 from karu.reverb import ChannelHub, ChannelMember
 from karu.routing import Router
 from karu.testing import TestClient
+from karu.testing.live import live_server
 from karu.web import Request, Response, WebSocket, WebSocketDisconnect, text
 
 
@@ -323,31 +322,11 @@ async def test_live_uvicorn_websocket_handshake_and_echo() -> None:
 
     app = App(Options(routes=Routes(web=web_routes), env=Env({"APP_URL": "http://127.0.0.1"})))
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.listen(16)
-
-    config = uvicorn.Config(
-        app, host="127.0.0.1", port=port, log_level="error", ws="websockets-sansio"
-    )
-    server = uvicorn.Server(config)
-    task = asyncio.create_task(server.serve(sockets=[sock]))
-    try:
-        while not server.started:
-            if task.done():
-                task.result()
-            await asyncio.sleep(0.02)
-        async with websockets.connect(f"ws://127.0.0.1:{port}/echo/7") as client_ws:
-            await client_ws.send("hello karu")
-            raw = await asyncio.wait_for(client_ws.recv(), timeout=5.0)
-            assert json.loads(raw) == {
-                "channel": "echo.7",
-                "event": "echo",
-                "data": "hello karu",
-            }
-    finally:
-        server.should_exit = True
-        await asyncio.wait_for(task, timeout=5.0)
-        sock.close()
+    async with (
+        live_server(app) as server,
+        websockets.connect(f"ws://127.0.0.1:{server.port}/echo/7") as client_ws,
+    ):
+        await client_ws.send("hello karu")
+        raw = await asyncio.wait_for(client_ws.recv(), timeout=5.0)
+        assert json.loads(raw) == {"channel": "echo.7", "event": "echo", "data": "hello karu"}
     assert hub.connection_count("echo.7") == 0

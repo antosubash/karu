@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Self
+from functools import partial
+from typing import Any
 
-from karu.mail.manager import Mailer, MailInterceptorFn
+from karu.mail.manager import Mailer
 from karu.mail.message import Message
+from karu.testing._fakes import InstalledFake, swap_interceptor
 
 __all__ = ["MailFake"]
 
@@ -96,23 +98,13 @@ def _describe(
     return label if to is None else f"{label} to {to!r}"
 
 
-class MailFake:
+class MailFake(InstalledFake):
     """Record mail sent or queued on a single Mailer without invoking transports."""
 
     def __init__(self, mailer: Mailer) -> None:
-        self._mailer = mailer
-        self._previous_stack: list[MailInterceptorFn | None] = []
+        super().__init__(partial(swap_interceptor, mailer), self._intercept)
         self._sent: list[_Recorded] = []
         self._queued: list[_Recorded] = []
-
-    def __enter__(self) -> Self:
-        self._previous_stack.append(self._mailer.interceptor)
-        self._mailer.set_interceptor(self._intercept)
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._previous_stack:
-            self._mailer.set_interceptor(self._previous_stack.pop())
 
     def _intercept(self, kind: str, data: dict[str, Any]) -> None:
         recorded = self._queued if kind == "queue" else self._sent

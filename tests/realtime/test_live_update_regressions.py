@@ -25,7 +25,7 @@ from karu.reverb import (
 )
 from karu.reverb.commands import build_reverb_asgi_app
 from karu.routing import Router
-from karu.testing import TestClient, WebSocketClosed
+from karu.testing import TestClient, WebSocketClosed, fake_broadcast
 from karu.testing.websocket import WebSocketSession
 
 
@@ -259,3 +259,16 @@ async def test_standalone_server_does_not_report_a_client_that_left(
         with pytest.raises(WebSocketClosed):
             await session.__aenter__()
     assert reported == []
+
+
+async def test_broadcast_fake_entered_twice_restores_the_original() -> None:
+    async with TestClient(_options()) as client:
+        broadcaster = client.app.broadcaster
+        fake = fake_broadcast(client)
+        with fake:
+            with fake:
+                pass
+            await broadcaster.publish("news", "Tick", {})
+        fake.assert_broadcast("Tick", times=1)
+        await broadcaster.publish("news", "Tock", {})
+        fake.assert_not_broadcast("Tock")

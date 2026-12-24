@@ -194,18 +194,14 @@ class Message:
             domain = self.from_address.email.rpartition("@")[2]
             msg["Message-ID"] = make_msgid(domain=domain if domain.isascii() else "localhost")
 
-        html_part: EmailMessage | None = None
         if self.text is not None and self.html is not None:
             msg.set_content(self.text)
             msg.add_alternative(self.html, subtype="html")
-            payload = msg.get_payload()
-            if isinstance(payload, list) and payload and isinstance(payload[-1], EmailMessage):
-                html_part = payload[-1]
         elif self.html is not None:
             msg.set_content(self.html, subtype="html")
-            html_part = msg
         else:
             msg.set_content(self.text if self.text is not None else "")
+        html_part = msg.get_body(("html",))
 
         # Inline parts go first: a body that already has attachments can't become "related".
         for att in sorted(self.attachments, key=lambda a: not (a.inline and a.content_id)):

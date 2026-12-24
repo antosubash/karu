@@ -28,7 +28,7 @@ class FrameRecorder:
         return [f.get("data") for f in self.frames if f.get("event") == name]
 
 
-async def until(hubs: Sequence[Any], predicate: Callable[[], bool], timeout: float) -> bool:
+async def until(hubs: Sequence[Any], predicate: Callable[[], bool], timeout: float = 3.0) -> bool:
     """Flush ``hubs`` until ``predicate`` holds; False when ``timeout`` seconds pass first."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout

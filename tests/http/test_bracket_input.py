@@ -15,6 +15,7 @@ from karu.config import read_testing_env
 from karu.testing import TestClient
 from karu.validation import UploadedFile
 from karu.web import Limits, Request, Response, json_response
+from karu.web._nested import nest_pairs
 
 
 class Item(BaseModel):
@@ -237,3 +238,38 @@ async def test_file_takes_the_last_of_a_repeated_key(client: TestClient) -> None
     response = await _post(client, "/raw", files=[_file("doc", "old"), _file("doc", "new")])
 
     assert response.json()["one"] == "new"
+
+
+async def test_file_skips_an_empty_input_of_the_same_name(client: TestClient) -> None:
+    body = "".join(
+        f'--x\r\nContent-Disposition: form-data; name="doc"; filename="{name}"\r\n'
+        f"Content-Type: text/plain\r\n\r\n{content}\r\n"
+        for name, content in [("a.txt", "hi"), ("", "")]
+    )
+
+    response = await _post(
+        client,
+        "/raw",
+        content=f"{body}--x--\r\n".encode(),
+        headers={"content-type": "multipart/form-data; boundary=x"},
+    )
+
+    assert response.json()["one"] == "a.txt"
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        (["d[0][0]", "d[1][0]"], [[], ["f"]]),
+        (["d[0][]", "d[1][]"], [[], ["f"]]),
+        (["d[0][x]", "d[1][x]"], [{}, {"x": "f"}]),
+        (["d[0]", "d[1]"], ["f"]),
+        (["d[1][x]", "d[0][x]"], [{"x": "f"}]),
+    ],
+)
+def test_only_rows_before_a_filled_one_are_kept(keys: list[str], expected: list[Any]) -> None:
+    # The first key is left empty, except in the last case, where the first is filled.
+    values = ["", "f"] if keys[0] < keys[1] else ["f", ""]
+    pairs = list(zip(keys, values, strict=True))
+
+    assert nest_pairs(pairs, skip=lambda value: value == "") == {"d": expected}

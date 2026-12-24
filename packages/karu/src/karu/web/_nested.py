@@ -93,6 +93,18 @@ def _add(tree: _Branch, key: str, value: Any, max_depth: int) -> None:
     leaf.is_list |= is_list
 
 
+def _is_list(node: _Branch) -> bool:
+    """Numbered from 0 without a gap is a list. Other numbers are the keys of a mapping."""
+    return {as_index(name) for name in node} == set(range(len(node)))
+
+
+def _empty(node: _Branch | _Leaf) -> Any:
+    """Return what a row with nothing left stands as, or ``None`` if it isn't a row."""
+    if isinstance(node, _Leaf):
+        return [] if node.is_list else None
+    return [] if _is_list(node) else {}
+
+
 def _finish(node: _Branch | _Leaf, skip: Callable[[Any], bool] | None) -> tuple[bool, Any]:
     """Return whether anything is left of a node, and what it is."""
     if isinstance(node, _Leaf):
@@ -101,21 +113,18 @@ def _finish(node: _Branch | _Leaf, skip: Callable[[Any], bool] | None) -> tuple[
             return False, None
         return True, values[0] if len(values) == 1 and not node.is_list else values
 
-    # Numbered from 0 without a gap is a list. Other numbers are the keys of a mapping.
-    indexes = {as_index(name) for name in node}
-    is_list = indexes == set(range(len(node)))
+    is_list = _is_list(node)
     names = sorted(node, key=int) if is_list else list(node)
-    children = [(name, _finish(node[name], skip)) for name in names]
-    if not any(present for _, (present, _) in children):
+    done = [(name, *_finish(node[name], skip)) for name in names]
+    if not any(present for _, present, _ in done):
         return False, None
     if not is_list:
-        return True, {name: value for name, (present, value) in children if present}
-    # A row with nothing left stays, so that the rows after it don't move up.
-    return True, [
-        value if present else {}
-        for name, (present, value) in children
-        if present or isinstance(node[name], dict)
-    ]
+        return True, {name: value for name, present, value in done if present}
+    # An emptied row stays when others follow it, so that they don't move up.
+    while not done[-1][1]:
+        done.pop()
+    rows = (value if present else _empty(node[name]) for name, present, value in done)
+    return True, [row for row in rows if row is not None]
 
 
 def nest_pairs(

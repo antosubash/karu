@@ -303,8 +303,9 @@ class Request(RequestExtMixin):
     async def file(self, name: str) -> UploadFile | None:
         """Return an uploaded file, or ``None`` when there is none or its input was left empty."""
         form = await self.form()
-        last = form.get(name)  # of a repeated plain key, the last one counts
-        uploads = [last] if isinstance(last, UploadFile) else form_uploads(form, name)
+        plain = [item for item in form.getlist(name) if isinstance(item, UploadFile)]
+        # Of a repeated plain key the last one counts, and before any with brackets.
+        uploads = [*reversed(plain), *form_uploads(form, name)]
         return next((item for item in uploads if not is_blank_file(item)), None)
 
     async def files(self, name: str) -> list[UploadFile]:

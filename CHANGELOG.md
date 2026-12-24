@@ -11,12 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`make:event`** writes an event dataclass.
 - **Stricter lint rules in new apps:** ruff checks type annotations (`ANN`), names (`N`) and blocking calls (`ASYNC`), and refuses calls that go around Karu, such as `datetime.now()` and `os.environ`.
+- `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
+- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 
 ### Changed
 
 - **Generators write code that is wired and typed:** `make:model` exports the model from `app/models/__init__.py`, `make:listener` adds the listener to `LISTENERS`, creates its event if it is missing and types it, `make:workflow` keeps a `WORKFLOWS` tuple, and `make:handler` writes a page in apps that have pages.
 - **Breaking:** `make:policy Post` writes `PostPolicy` to `app/models/post_policy.py`, next to its model, instead of a class named `Post` in `app/policies/`. Its abilities allow nobody until you write them. `make:mail` writes to `app/mails/`, and `make:listener` needs `--event`. Files that you already have stay as they are.
 - New apps have one handler module for each resource: `welcome.ping` and `welcome.not_found` are now `ping.show` and `not_found.show`.
+
+### Fixed
+
+- **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
 
 ## [0.2.1] - 2026-12-24
 

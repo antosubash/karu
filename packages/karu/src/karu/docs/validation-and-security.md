@@ -151,6 +151,20 @@ contents = await data.attachment.read()
 
 A file input that the user left empty counts as missing: a required field fails, and an optional one with a default (`= None`) keeps it. `request.file()` returns `None` for it, while `request.files()` still lists it, so repeated rows keep their positions.
 
+Form and query keys with brackets give lists and objects, as Inertia's client and HTML forms send them:
+
+| Keys | What the model gets |
+| --- | --- |
+| `tags=a&tags=b`, `tags[]=a&tags[]=b`, `tags[0]=a&tags[1]=b` | `tags: ["a", "b"]` |
+| `user[name]=Ann` | `user: {"name": "Ann"}` |
+| `items[0][name]=a&items[1][name]=b` | `items: [{"name": "a"}, {"name": "b"}]` |
+
+Numbers make a list only when they run from 0 without a gap; otherwise they are the keys of a `dict`. Errors and `Precognition-Validate-Only` use dotted paths, such as `items.0.name`. `request.file("avatar")` and `request.files("attachments")` also find `avatar[0]`, `attachments[]` and `attachments[0]`. `request.form()` and `request.query_params` keep the keys as sent. A row with named fields, such as `items[0][file]`, keeps its place when its file input is left empty and rows follow it; such a row at the end is dropped. In a flat list (`files[0]`, `files[1]`), empty inputs are left out.
+
+Inertia numbers arrays in forms, but not in the query of a `GET` visit. To send a list of objects there, pass `queryStringArrayFormat: "indices"` to the visit.
+
+A request is refused with a `400` when its keys contradict each other (`user` and `user[name]`), give a list of objects without numbers (`items[][name]`), nest more than `Limits(max_depth=10)` levels, or when a query string or form has more than `Limits(max_fields=1000)` keys with brackets.
+
 `FileRule(max_bytes=, mimes=, extensions=, message=)` checks the size, the MIME type detected by `sniff_mime()` from the file's **bytes** (never the client's `Content-Type` or the filename alone), and, optionally, the filename extension. `sniff_mime` recognises:
 
 | Kind | MIME types |

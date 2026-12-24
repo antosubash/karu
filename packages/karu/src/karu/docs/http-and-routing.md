@@ -119,7 +119,29 @@ app = App(
 ```
 
 - Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
-- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `request.validate()` / `request.validate_query()` / `validate_request()` calls), route/stack middleware (security schemes & `401`: the session cookie for `Authenticate`, a bearer token for `via(...)`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas, route and stack middleware, and per-route `.openapi(summary=..., tags=..., query=..., request_body=..., response=..., response_status=..., responses=..., include_in_schema=...)` metadata.
+
+**What is read from the handler.** The source is read, never run, also in the functions of your app that the handler calls, a few calls deep:
+
+- the models given to `request.validate()`, `request.validate_query()` and `validate_request()`. On `GET` and `DELETE`, the fields of a `validate()` model are query parameters. When a model can't be told from the source, building the document warns; declare it with `query=` or `request_body=`.
+- the status of the returned response: `201` for `created()`, `204` for `no_content()`, or the `status=` you give as a number. Declare any other with `response_status=`.
+- the errors it raises: `abort()`, `raise` of an `HttpError`, `authorize()` (`403`), `cursor_paginate()` (`400`), and `from_route()`, `find_or_fail()`, `first_or_fail()` and `get_one()` (`404`).
+
+Karu also lists `404` for a path with parameters, `422` for validated input, `401` and `403` for authentication middleware, and `429` for `Throttle`. Errors have the schema `ErrorResponse` (`{"message": ...}`) or, for `422`, `ValidationErrorResponse` (`message` and `errors`). With your own `Errors(render=...)` they are listed without a schema. Declare others with `responses={409: None}`.
+
+**What you declare.** A handler returns a `Response`, so its JSON has no type that Karu could read. Declare it, and the status that the handler returns still applies:
+
+```python
+router.get("/entries", index).openapi(
+    response=CursorPaginator[Entry], query={"cursor": str, "per_page": int}
+)
+router.post("/entries", store).openapi(response=Entry)  # documented as 201 with created()
+```
+
+`Paginator[T]`, `SimplePaginator[T]` and `CursorPaginator[T]` are described as the JSON they write. Name the query parameters that you read yourself, such as `cursor`, in `query=`.
+
+**Names.** The `operationId` is the route's name (`api.v1.entries.store` becomes `api_v1_entries_store`), and generated clients use it for their function names. The default tag is the part before the action in the name (`entries`), or the first path segment after `api` and the version. Summaries and descriptions come from docstrings. Set `servers` on `OpenAPIConfig` if the API is not on the host that serves the document.
+
 - Request bodies with an `UploadedFile` field are documented as `multipart/form-data`. Response schemas use the keys that `json_response()` sends: field names, not aliases, plus computed fields.
 - The document is built on the first request and kept. Routes that share a method and path but differ by domain can't both appear, so the first one is used and a warning names the path.
 - The docs pages load Swagger UI and Scalar from jsDelivr, pinned to one version with an integrity hash.

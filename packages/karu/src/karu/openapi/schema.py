@@ -7,7 +7,7 @@ from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, get_args, get_origin, is_typeddict
+from typing import Any, TypedDict, get_args, get_origin, is_typeddict
 from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
@@ -27,6 +27,8 @@ from karu._internal.annotations import (
 )
 from karu._internal.json import SecretStr, is_secret_type
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
+from karu.pagination.cursor import CursorPaginator
+from karu.pagination.paginator import Paginator, SimplePaginator
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
 
@@ -53,6 +55,47 @@ _ANNOTATION_SCHEMAS: dict[Any, dict[str, Any]] = {
     datetime: {"type": "string", "format": "date-time"},
     date: {"type": "string", "format": "date"},
 }
+
+
+# What the paginators write as JSON, which is not what their fields are.
+class CursorPage[T](TypedDict):
+    items: list[T]
+    per_page: int
+    next_cursor: str | None
+    prev_cursor: str | None
+    has_more: bool
+
+
+_Positions = TypedDict("_Positions", {"from": int | None, "to": int | None})
+
+
+class SimplePage[T](_Positions):
+    items: list[T]
+    per_page: int
+    current_page: int
+    next_page: int | None
+    previous_page: int | None
+    has_more_pages: bool
+
+
+class Page[T](SimplePage[T]):
+    total: int
+    last_page: int
+
+
+_PAGES: dict[Any, Any] = {
+    CursorPaginator: CursorPage,
+    SimplePaginator: SimplePage,
+    Paginator: Page,
+}
+
+
+def _as_written(tp: Any) -> Any:
+    """Return the type that describes the JSON of a paginator, also inside a list or union."""
+    origin, args = get_origin(tp), get_args(tp)
+    if (page := _PAGES.get(origin or tp)) is not None:
+        return page[args[0]] if args else page[Any]
+    return tp
 
 
 class _KaruJsonSchemaGenerator(GenerateJsonSchema):
@@ -166,6 +209,8 @@ class SchemaRegistry:
         """
         if isinstance(tp, Mapping):
             return dict(tp)
+        if mode == "serialization":
+            tp = _as_written(tp)
         if tp is None:
             return {"type": "null"}
         redacted = _redacted_schema(unwrap(tp))

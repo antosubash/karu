@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** OpenAPI `operationId`s are the route names (`api_v1_entries_store`, not `post_api_v1_entries_store`). Regenerate your clients. Routes with several methods keep the method in the id.
+- OpenAPI operations get a default tag from the route name or path; `.openapi(tags=[])` leaves it out.
+
+### Fixed
+
+- A client generated from the OpenAPI document works against the API: `created()` is documented as `201` and `no_content()` as `204`, and errors (`400`, `403`, `404`, `422` and others) are listed with their JSON.
+- OpenAPI finds the models that helper functions validate, and `validate()` models on `GET` routes. It warns when it can't tell which model a route validates.
+- OpenAPI describes `Paginator`, `SimplePaginator` and `CursorPaginator` responses as the JSON they write.
+- `.openapi()` refuses a `response` for a status that has no body, such as `204`.
+
 ## [0.2.1] - 2026-12-24
 
 Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.

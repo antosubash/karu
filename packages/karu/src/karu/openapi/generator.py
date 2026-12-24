@@ -6,30 +6,28 @@ import inspect
 import re
 import warnings
 from collections.abc import Collection, Mapping
-from typing import Any, Union, get_args, get_type_hints
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from starlette.datastructures import UploadFile
 
 from karu._internal.annotations import declared_fields, iter_types, union_choices, unwrap
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
+from karu.openapi.analysis import analyze_handler
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, configured_openapi, merge_meta
 from karu.openapi.decorator import get_handler_openapi
-from karu.openapi.introspect import (
-    BEARER_SCHEME,
-    InferredValidation,
-    infer_handler_validation,
-    inspect_route_middleware,
-)
+from karu.openapi.introspect import BEARER_SCHEME, inspect_route_middleware
+from karu.openapi.responses import build_responses
 from karu.openapi.schema import SchemaRegistry, is_schema_candidate, path_param_schema
+from karu.pagination.cursor import CursorPaginator
 from karu.web.request import Request
-from karu.web.response import Response, status_phrase
+from karu.web.response import Response
 
 __all__ = ["generate_openapi"]
 
 _IGNORED_METHODS = frozenset({"HEAD", "OPTIONS", WEBSOCKET_METHOD})
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _METHOD_ORDER: tuple[str, ...] = ("get", "post", "put", "patch", "delete", "trace")
-_RESPONSE_KEYS = frozenset({"description", "content", "headers", "$ref"})
+_VERSION_RE = re.compile(r"v\d+")
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_]+")
 
 
@@ -110,12 +108,14 @@ def _build_operation_id(
     used_ids: set[str],
     *,
     explicit: str | None = None,
+    several_methods: bool = False,
 ) -> str:
+    """Name the operation: generated clients use the name for their functions."""
+    slug = _SLUG_RE.sub("_", route_name).strip("_")
     if explicit:
         base = explicit
-    elif route_name:
-        slug = _SLUG_RE.sub("_", route_name).strip("_")
-        base = f"{method.lower()}_{slug}" if slug else method.lower()
+    elif slug:
+        base = f"{method.lower()}_{slug}" if several_methods else slug
     else:
         handler_name = getattr(handler, "__name__", "handler")
         path_slug = _SLUG_RE.sub("_", path.strip("/")).strip("_") or "root"
@@ -129,34 +129,25 @@ def _build_operation_id(
     return candidate
 
 
-def _describe_response(code: str, model: Any, registry: SchemaRegistry) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "description": status_phrase(int(code)) if code.isdigit() else "Response"
-    }
-    if model is not None:
-        schema = registry.schema_for(model, "serialization")
-        out["content"] = {"application/json": {"schema": schema}}
-    return out
+def _default_tags(route_name: str, segments: tuple[Segment, ...]) -> list[str]:
+    """Group by the resource: ``api.v1.entries.store`` and ``/api/v1/entries`` are "entries"."""
+    parts = route_name.split(".")
+    if len(parts) > 1:
+        return [parts[-2]]
+    for seg in segments:
+        if seg.kind == "static" and seg.value != "api" and not _VERSION_RE.fullmatch(seg.value):
+            return [seg.value]
+    return []
 
 
-def _build_responses(
-    meta: OpenAPIMeta,
-    inferred_return: Any,
-    registry: SchemaRegistry,
-) -> dict[str, dict[str, Any]]:
-    responses: dict[str, dict[str, Any]] = {}
-    for raw_code, spec in (meta.responses or {}).items():
-        code = str(raw_code)
-        if isinstance(spec, Mapping) and not _RESPONSE_KEYS.isdisjoint(spec):
-            responses[code] = {**_describe_response(code, None, registry), **spec}
-        else:
-            responses[code] = _describe_response(code, spec, registry)
-
-    model = meta.response if meta.response is not None else inferred_return
-    code = str(meta.response_status or 200)
-    if code not in responses and (model is not None or meta.response_status is not None):
-        responses[code] = _describe_response(code, model, registry)
-    return responses or {"200": {"description": "Successful Response"}}
+def _warn_unknown_models(route: str, *, query: bool, body: bool) -> None:
+    for missing, option in ((query, "query"), (body, "request_body")):
+        if missing:
+            warnings.warn(
+                f"OpenAPI can't tell which model {route} validates. "
+                f"Declare it with .openapi({option}=Model).",
+                stacklevel=3,
+            )
 
 
 def _excluded_paths(app: Any) -> set[str]:
@@ -241,6 +232,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
     used_op_ids: set[str] = set()
     used_schemes: set[str] = set()
     paths_map: dict[str, dict[str, dict[str, Any]]] = {}
+    errors_config = getattr(app.options, "errors", None)
+    known_error_shape = getattr(errors_config, "render", None) is None
 
     for route in app._router.routes:
         handler_meta = get_handler_openapi(route.handler)
@@ -265,30 +258,42 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         path_param_names = frozenset(route.pattern.param_names)
         mw_hints = inspect_route_middleware(app, route)
 
-        needs_inferred_body = meta.request_body is None and any(m in _BODY_METHODS for m in methods)
+        has_body_method = any(m in _BODY_METHODS for m in methods)
+        needs_inferred_body = meta.request_body is None and has_body_method
         inferred_body = (
             _infer_request_body_type(route.handler, hints, path_param_names)
             if needs_inferred_body
             else None
         )
-        need_ast = meta.query is None or (needs_inferred_body and inferred_body is None)
-        ast_validation = (
-            infer_handler_validation(route.handler) if need_ast else InferredValidation()
-        )
+        facts = analyze_handler(route.handler)
         if needs_inferred_body and inferred_body is None:
-            inferred_body = ast_validation.body
+            inferred_body = facts.body
 
-        effective_query = meta.query if meta.query is not None else ast_validation.query
+        effective_query = meta.query if meta.query is not None else facts.query
+        # validate() reads the query string when the request has no body.
+        if effective_query is None and not has_body_method:
+            effective_query = facts.body
         query_params = registry.query_parameters_for(effective_query)
 
+        _warn_unknown_models(
+            f"{'/'.join(methods)} {route.pattern.raw}",
+            query=facts.unknown_query and meta.query is None,
+            body=facts.unknown_body and needs_inferred_body and inferred_body is None,
+        )
+
         inferred_return = _infer_return_type(hints)
-        responses = _build_responses(meta, inferred_return, registry)
-        if mw_hints.auth_schemes and "401" not in responses:
-            responses["401"] = {"description": status_phrase(401)}
-        if mw_hints.throttled and "429" not in responses:
-            responses["429"] = {"description": status_phrase(429)}
-        if (mw_hints.precognitive or ast_validation.query is not None) and "422" not in responses:
-            responses["422"] = {"description": status_phrase(422)}
+        errors = set(facts.raised)
+        if mw_hints.auth_schemes:
+            errors.add(401)
+        if mw_hints.verified_email:
+            errors |= {401, 403}
+        if mw_hints.throttled:
+            errors.add(429)
+        if get_origin(meta.response) is CursorPaginator or meta.response is CursorPaginator:
+            errors.add(400)
+        validates_query = effective_query is not None and declared_fields(effective_query)
+        if mw_hints.precognitive or validates_query:
+            errors.add(422)
 
         for variant_segments in route.variants or (route.pattern.segments,):
             oa_path = _openapi_path(variant_segments)
@@ -317,6 +322,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                         route.handler,
                         used_op_ids,
                         explicit=meta.operation_id,
+                        several_methods=len(methods) > 1,
                     ),
                 }
                 summary = meta.summary if meta.summary is not None else doc_summary
@@ -325,8 +331,11 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     op["summary"] = summary
                 if description:
                     op["description"] = description
-                if meta.tags:
-                    op["tags"] = list(meta.tags)
+                tags = meta.tags
+                if tags is None:
+                    tags = _default_tags(route.name, variant_segments)
+                if tags:
+                    op["tags"] = list(tags)
                 if meta.deprecated:
                     op["deprecated"] = True
                 if meta.security is not None:
@@ -345,14 +354,20 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                 if body_spec is not None:
                     op["requestBody"] = _request_body(body_spec, meta, registry)
 
-                op_responses = {code: dict(val) for code, val in responses.items()}
-                if (
-                    method in _BODY_METHODS
-                    and inferred_body is not None
-                    and "422" not in op_responses
-                ):
-                    op_responses["422"] = {"description": status_phrase(422)}
-                op["responses"] = dict(sorted(op_responses.items()))
+                op_errors = set(errors)
+                if path_params:
+                    op_errors.add(404)
+                if body_spec is not None and method in _BODY_METHODS:
+                    op_errors.add(422)
+                op["responses"] = build_responses(
+                    meta,
+                    inferred_return,
+                    facts.returned,
+                    facts.unknown_return,
+                    op_errors,
+                    registry,
+                    known_error_shape=known_error_shape,
+                )
                 path_item[m_lower] = op
 
     info: dict[str, Any] = {

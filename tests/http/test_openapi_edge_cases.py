@@ -127,7 +127,7 @@ async def test_response_status_without_body_and_raw_response_and_multi_method() 
         spec = generate_openapi(app)
 
         delete_responses = spec["paths"]["/api/items/{id}"]["delete"]["responses"]
-        assert list(delete_responses) == ["204"]
+        assert list(delete_responses) == ["204", "404"]  # the path has a parameter
         assert delete_responses["204"]["description"] == "No Content"
 
         raw_200 = spec["paths"]["/api/raw"]["get"]["responses"]["200"]
@@ -137,7 +137,7 @@ async def test_response_status_without_body_and_raw_response_and_multi_method() 
         put_op = spec["paths"]["/api/items/{id}"]["put"]
         patch_op = spec["paths"]["/api/items/{id}"]["patch"]
         assert put_op["operationId"] != patch_op["operationId"]
-        assert list(put_op["responses"]) == ["202"]
+        assert list(put_op["responses"]) == ["202", "404"]
         assert put_op["responses"] is not patch_op["responses"]
 
         assert "/api/files/{path}" in spec["paths"]
@@ -441,7 +441,8 @@ async def test_optional_path_param_nullable_annotation_and_mutually_recursive_re
         assert page_param["schema"] == {"type": "integer"}
 
         schemas = spec["components"]["schemas"]
-        assert sorted(name.rpartition("___")[2] for name in schemas) == [
+        names = (name.rpartition("___")[2] for name in schemas if name != "ErrorResponse")
+        assert sorted(names) == [
             "Edge",
             "Edge",
             "Node",

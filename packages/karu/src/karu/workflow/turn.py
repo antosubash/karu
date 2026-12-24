@@ -118,7 +118,9 @@ async def _execute(
 
 
 def _refusal(failure: _BackendFailedError) -> str:
-    return f"The workflow store refused to go on: {error_text(failure.error)}"
+    # A database error without its statement, parameters and details: they may hold secrets.
+    error = getattr(failure.error, "orig", None) or failure.error
+    return f"The workflow store refused to go on: {error_text(error).partition('\n')[0]}"
 
 
 async def _save_undoes(
@@ -216,7 +218,14 @@ async def _finish(
 
     updated = await (_save() if ctx is None else ctx._store_call(_save, may_refuse=True))
     if updated is None:
-        return await manager.store.get_run(run.id)
+        updated = await manager.store.get_run(run.id)
+        if (
+            updated is None
+            or status == "cancelled"
+            or (updated.status, updated.lease_token) != (status, run.lease_token)
+        ):
+            return updated
+        # It was saved after all, although the store said that it failed.
     if status == "cancelled":
         await _release(manager, run)  # a listener may retry it
     await manager._after_end(updated)

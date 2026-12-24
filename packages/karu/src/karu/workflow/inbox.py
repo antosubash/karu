@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
+from karu._internal.json import encode_json_str
 from karu.workflow.types import WorkflowError, clean_signal_name
 
 if TYPE_CHECKING:
@@ -55,7 +56,7 @@ class Inbox[T]:
         invalid = WorkflowError(f"Workflow signal {self._name!r} has an invalid payload.")
         for payload, events in items:
             try:
-                valid.append(self._adapter.validate_python(payload))
+                valid.append(self._adapter.validate_json(encode_json_str(payload)))
             except Exception as exc:
                 error = error or exc
                 invalid._undoes += events

@@ -6,7 +6,11 @@ import math
 from collections.abc import Sequence
 from datetime import timedelta
 
-__all__ = ["duration_seconds", "parse_backoff", "positive_duration"]
+__all__ = ["STEP_TIMEOUT", "duration_seconds", "parse_backoff", "positive_duration"]
+
+
+#: So that a step that hangs fails, unless it is given more time.
+STEP_TIMEOUT = timedelta(hours=1)
 
 
 def duration_seconds(duration: timedelta | float, *, label: str) -> float:

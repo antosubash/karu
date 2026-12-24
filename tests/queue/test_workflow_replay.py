@@ -7,11 +7,13 @@ import contextlib
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import DBAPIError
 
 import karu
 from karu import App, Options, db
@@ -2008,6 +2010,164 @@ async def test_a_result_that_the_store_refuses_fails_the_run(
     assert run.status == "failed"
     assert "too large" in (run.error or "")
     assert flow.calls == ["turn"]
+
+
+async def test_an_end_that_was_saved_without_a_reply_is_announced(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    change, broken = flow.manager.store.transition_status, [1]
+
+    async def no_reply(run_id: str, status: str, *args: Any, **kwargs: Any) -> Any:
+        saved = await change(run_id, status, *args, **kwargs)
+        if status == "completed" and broken:
+            broken.pop()
+            raise ConnectionError("lost the connection")
+        return saved
+
+    monkeypatch.setattr(flow.manager.store, "transition_status", no_reply)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.child("replay.child")
+
+    flow.define("replay.child", _child_failing(flow, times=0))
+    run_id = await flow.start(body)
+    await flow.work()
+    assert not broken
+    assert (await flow.status(run_id)).result == "child"
+
+
+async def test_durations_up_to_a_fixed_time_are_checked_only_once(flow: Harness) -> None:
+    ends = karu.dates.now() + timedelta(seconds=30)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        left = ends - karu.dates.now()
+        await ctx.step("a", lambda: _slow("a", flow), timeout=left)
+        await ctx.claim_token("go", ttl=left)
+        await ctx.sleep(60)
+        return "done"
+
+    run_id = await flow.start(body)
+    await flow.work()
+    await flow.work(later=61)
+    assert (await flow.status(run_id)).result == "done"
+
+
+async def test_a_queue_that_is_down_does_not_start_or_signal_twice(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.wait_for_signal("go")
+
+    run_id = await flow.start(body)
+    await flow.work()
+
+    async def down(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionError("queue down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(flow.manager, "_enqueue", down)
+        with pytest.raises(ConnectionError):
+            await karu.workflow.start("replay.main", run_id="twice")
+        await karu.workflow.signal(run_id, "go", 1)
+    assert "Could not wake workflow run" in caplog.text
+    assert (await flow.status("twice")).status == "cancelled"
+    flow.client.travel(timedelta(minutes=5))
+    assert await flow.manager.recover() == 1
+    await flow.work()
+    assert (await flow.status(run_id)).result == 1
+    assert (await flow.status("twice")).status == "cancelled"
+
+
+async def test_cancelling_a_child_again_wakes_its_parent(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.wait_for_signal("never")
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.child("replay.child")
+
+    async def down(*args: Any, **kwargs: Any) -> None:
+        raise ConnectionError("queue down")
+
+    flow.define("replay.child", child)
+    run_id = await flow.start(body)
+    await flow.work()
+    (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+    with monkeypatch.context() as patch:
+        patch.setattr(flow.manager, "_enqueue", down)
+        with pytest.raises(ConnectionError):
+            await karu.workflow.cancel(child_run.id)
+    await karu.workflow.cancel(child_run.id)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "cancelled"
+
+
+async def test_a_refused_event_does_not_put_the_payload_in_the_error(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = flow.manager.store.record_event
+
+    async def picky(run_id: str, kind: str, key: str, payload: Any, **kwargs: Any) -> Any:
+        if kind == "step":
+            cause = ValueError("refused\nDETAIL: SECRET")
+            raise DBAPIError("INSERT INTO workflow_history", {"payload": payload}, cause)
+        return await record(run_id, kind, key, payload, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "record_event", picky)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.step("a", lambda: "SECRET")
+
+    run_id = await flow.start(body)
+    await flow.work()
+    error = (await flow.status(run_id)).error or ""
+    assert "ValueError: refused" in error
+    assert "SECRET" not in error
+
+
+class _Booking(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    day: date
+
+
+async def test_an_inbox_reads_dates_with_a_strict_schema(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return (await ctx.inbox("booking", _Booking).receive()).day.year
+
+    run_id = await flow.start(body)
+    await karu.workflow.signal(run_id, "booking", {"day": "2026-01-01"})
+    await flow.work()
+    assert (await flow.status(run_id)).result == 2026
+
+
+async def test_ids_and_queues_that_do_not_fit_are_refused(flow: Harness) -> None:
+    with pytest.raises(ValueError, match="run id is longer than 64"):
+        await karu.workflow.start("replay.main", run_id="x" * 65)
+    flow.define("replay.main", _child_failing(flow, times=0))
+    with pytest.raises(ValueError, match="queue name is longer than 191"):
+        await karu.workflow.start("replay.main", queue="x" * 192)
+
+
+async def test_a_step_that_hangs_fails_after_the_default_timeout(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waited: list[float | None] = []
+
+    async def give_up(awaitable: Any, timeout: float | None) -> Any:
+        waited.append(timeout)
+        awaitable.close()
+        raise TimeoutError
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.step("a", lambda: _slow("a", flow))
+
+    run_id = await flow.start(body)
+    monkeypatch.setattr("karu.workflow.engine.asyncio.wait_for", give_up)
+    await flow.manager.run_once(run_id)
+    assert waited == [3600]
+    assert (await flow.status(run_id)).status == "failed"
 
 
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:

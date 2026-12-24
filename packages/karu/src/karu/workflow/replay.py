@@ -12,6 +12,9 @@ from typing import Any
 
 from karu.workflow.types import (
     MAX_KEY_LENGTH,
+    FatalStepError,
+    StepFailedError,
+    WorkflowCancelledError,
     WorkflowError,
     _ScopeClosedError,
     _TurnEndedError,
@@ -23,6 +26,7 @@ __all__ = [
     "active_scope",
     "failures_behind",
     "is_failure",
+    "is_final_failure",
     "is_own_cancellation",
     "is_turn_end",
     "named_branches",
@@ -186,6 +190,15 @@ def is_failure(exc: BaseException) -> bool:
     if isinstance(exc, BaseExceptionGroup):
         return all(is_failure(inner) for inner in exc.exceptions)
     return isinstance(exc, (Exception, asyncio.CancelledError, _ScopeClosedError))
+
+
+def is_final_failure(exc: BaseException) -> bool:
+    """Whether trying again is pointless: ``fatal()``, here or in an inner step, or a cancel."""
+    if isinstance(exc, BaseExceptionGroup):
+        return any(is_final_failure(inner) for inner in exc.exceptions)
+    return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
+        isinstance(exc, StepFailedError) and exc.fatal
+    )
 
 
 def is_own_cancellation(exc: BaseException) -> bool:

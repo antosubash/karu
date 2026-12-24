@@ -12,7 +12,7 @@ from typing import Any, NoReturn
 
 from karu import dates as karu_date
 from karu._internal.json import encode_json_str
-from karu.workflow.durations import duration_seconds, parse_backoff, positive_duration
+from karu.workflow.durations import STEP_TIMEOUT, duration_seconds, parse_backoff, positive_duration
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
 from karu.workflow.journal import Journal
@@ -20,6 +20,7 @@ from karu.workflow.replay import (
     Scope,
     failures_behind,
     is_failure,
+    is_final_failure,
     is_own_cancellation,
     is_turn_end,
     named_branches,
@@ -29,7 +30,6 @@ from karu.workflow.replay import (
 from karu.workflow.tokens import sign_claim_token
 from karu.workflow.types import (
     FatalStepError,
-    StepFailedError,
     WorkflowCancelledError,
     WorkflowError,
     WorkflowEvent,
@@ -45,15 +45,6 @@ from karu.workflow.types import (
 )
 
 __all__ = ["WorkflowContext"]
-
-
-def _is_final(exc: BaseException) -> bool:
-    """Whether trying again is pointless: ``fatal()``, here or in an inner step, or a cancel."""
-    if isinstance(exc, BaseExceptionGroup):
-        return any(_is_final(inner) for inner in exc.exceptions)
-    return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
-        isinstance(exc, StepFailedError) and exc.fatal
-    )
 
 
 class WorkflowContext(Journal):
@@ -84,13 +75,14 @@ class WorkflowContext(Journal):
         *,
         tries: int = 1,
         backoff: float | timedelta | Sequence[float | timedelta] | None = None,
-        timeout: float | timedelta | None = None,
+        timeout: float | timedelta = STEP_TIMEOUT,
     ) -> T:
         """Execute ``fn`` (with optional retries/timeout) and replay its saved result afterwards.
 
         Raises ``StepFailedError`` once ``fn`` has failed ``tries`` times, on every replay too.
         Each step needs its own ``name``; a step that raised may be tried again under the same one.
         ``fn`` runs again if the worker dies before its result is saved, so make it safe to repeat.
+        Make it async if it does I/O: a sync one blocks the worker, and ``timeout`` can't stop it.
         """
         step_name = clean_name(name, label="step name")
         if isinstance(tries, bool) or not isinstance(tries, int) or tries < 1:
@@ -100,7 +92,7 @@ class WorkflowContext(Journal):
             fn,
             tries=tries,
             backoff=parse_backoff(backoff),
-            timeout=(None if timeout is None else duration_seconds(timeout, label="step timeout")),
+            timeout=timeout,
         )
         return result
 
@@ -111,7 +103,7 @@ class WorkflowContext(Journal):
         *,
         tries: int = 1,
         backoff: tuple[float, ...] = (),
-        timeout: float | None = None,
+        timeout: float | timedelta = STEP_TIMEOUT,
         is_branch: bool = False,
     ) -> Any:
         scope = self._scope()
@@ -136,6 +128,8 @@ class WorkflowContext(Journal):
                 raise self._saved_error(failed)
         if saved is not None:
             return saved.decode_payload()
+        # Not checked in replays: one computed up to a fixed time shrinks, as for a sleep.
+        limit = duration_seconds(timeout, label="step timeout")
 
         async with self._manager._tracer().start_span(
             "workflow.step",
@@ -157,11 +151,10 @@ class WorkflowContext(Journal):
                     scope.attempts[name] += 1
                     attempt = scope.attempts[name]
                     attempt_scope = scope.for_attempt(name, is_branch=is_branch)
-                    clock = asyncio.get_running_loop().time
-                    until = None if timeout is None else clock() + timeout
+                    until = asyncio.get_running_loop().time() + limit
                     with self._working(attempt_scope):
                         try:
-                            value = await self._attempt(attempt_scope, fn, timeout)
+                            value = await self._attempt(attempt_scope, fn, limit)
                         except Exception as exc:
                             cause = exc
                         else:
@@ -171,7 +164,7 @@ class WorkflowContext(Journal):
                             return (await self._record("step", key, value)).decode_payload()
                         undoes = self.with_failures_beside(failures_behind(cause), attempt_scope)
                         tried = attempt - before
-                        is_final = tried >= tries or _is_final(cause)
+                        is_final = tried >= tries or is_final_failure(cause)
                         delay = backoff[min(tried, len(backoff)) - 1] if backoff else 0.0
                         failed = await self._record(
                             *self._failure_id(scope, name, attempt),
@@ -179,7 +172,7 @@ class WorkflowContext(Journal):
                                 "step": name,
                                 "error": error_text(cause),
                                 "final": is_final,
-                                "fatal": _is_final(cause),
+                                "fatal": is_final_failure(cause),
                                 "cancelled": isinstance(cause, WorkflowCancelledError),
                                 "retry_at": (self._now() + timedelta(seconds=delay)).isoformat(),
                                 "undoes": undoes,
@@ -227,7 +220,7 @@ class WorkflowContext(Journal):
                 await self._stop(self._ended)
             await self._begin_work()
 
-    async def _attempt(self, scope: Scope, fn: Callable[[], Any], timeout: float | None) -> Any:
+    async def _attempt(self, scope: Scope, fn: Callable[[], Any], timeout: float) -> Any:
         try:
             try:
                 value = fn()
@@ -351,9 +344,9 @@ class WorkflowContext(Journal):
     ) -> str:
         """Generate a replay-deterministic HMAC-SHA256 signed resume token for ``signal_name``."""
         signal = clean_signal_name(signal_name)
-        lifetime = positive_duration(ttl, label="claim token ttl")
 
         def _sign() -> str:
+            lifetime = positive_duration(ttl, label="claim token ttl")
             keys = self._manager._claim_sign_keys()
             return sign_claim_token(self._run.id, signal, self._now() + lifetime, keys)
 
@@ -375,9 +368,9 @@ class WorkflowContext(Journal):
         on its confirmation page. The value can be read, but not changed, by whoever has the link.
         """
         signal = clean_signal_name(signal_name)
-        lifetime = positive_duration(ttl, label="resume link ttl")
 
         def _sign() -> str:
+            lifetime = positive_duration(ttl, label="resume link ttl")
             url: str = self._manager._resume_url(
                 self._run.id, signal, value, self._now() + lifetime, label=label
             )

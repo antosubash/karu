@@ -125,22 +125,23 @@ def _storable(text: str) -> str:
     return text.encode("utf-8", "replace").decode("utf-8").replace("\x00", "?")
 
 
-def clean_name(name: str, *, label: str) -> str:
-    """Return ``name`` without surrounding spaces, refusing an empty or unstorable one."""
+def clean_name(name: str, *, label: str, limit: int | None = None) -> str:
+    """Return ``name`` without surrounding spaces, refusing an empty or unstorable one.
+
+    ``limit`` is the length of its database column: SQLite would accept a longer one.
+    """
     cleaned = name.strip()
     if not cleaned:
         raise ValueError(f"Workflow {label} must be a non-empty string.")
     if _storable(cleaned) != cleaned:
         raise ValueError(f"Workflow {label} {cleaned!r} holds a character that can't be stored.")
+    if limit is not None and len(cleaned) > limit:
+        raise ValueError(f"Workflow {label} is longer than {limit} characters.")
     return cleaned
 
 
 def clean_signal_name(name: str) -> str:
-    """Like ``clean_name``, for a signal: its name must fit its database column too."""
-    cleaned = clean_name(name, label="signal name")
-    if len(cleaned) > MAX_KEY_LENGTH:
-        raise ValueError(f"Workflow signal name is longer than {MAX_KEY_LENGTH} characters.")
-    return cleaned
+    return clean_name(name, label="signal name", limit=MAX_KEY_LENGTH)
 
 
 def error_text(exc: BaseException) -> str:

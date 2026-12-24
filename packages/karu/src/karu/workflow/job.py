@@ -22,9 +22,9 @@ class RunWorkflowJob:
 
     __karu_job_name__ = "karu.workflow.run"
     after_commit = True
-    # A step may take longer than an ordinary job; the run's lease, not this timeout, detects a
-    # dead worker.
-    timeout = 3600.0
+    # Each step has a timeout of its own, and the run's lease detects a dead worker. This only frees
+    # a worker from a workflow that hangs outside its steps.
+    timeout = 86400.0
     # For a store or queue that is briefly down: a workflow's own errors don't fail the job.
     tries = 10
     backoff = (1.0, 10.0, 60.0)

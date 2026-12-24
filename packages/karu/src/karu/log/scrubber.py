@@ -64,20 +64,27 @@ _SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in SECRET_KEYS)
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/\s:@?#]*):([^/\s@?#]+)@")
 # People paste database passwords unescaped, so this one runs up to the last "@"
 # and only stops at a quote that ends the URL.
-_POSTGRES_USERINFO_RE = re.compile(
-    r"(postgres(?:ql)?(?:\+\w{1,16})?://)([^/\s:@]{0,128}):((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
+_DATABASE_USERINFO_RE = re.compile(
+    r"((?:postgres(?:ql)?(?:\+\w{1,16})?|rediss?)://)([^/\s:@]{0,128}):"
+    r"((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
     re.IGNORECASE,
 )
 # For text that is only a URL, so the password can hold anything.
 _WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:@/]*):.*@", re.DOTALL)
-# A quoted string that was cut off runs to the end of the text.
-_REPR_FIELD_RE = re.compile(
-    r"""(\b\w{1,64}=|'[\w-]{1,64}':\ )"""
-    r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))""",
-    re.DOTALL,
-)
+_WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")  # in names such as ``dbPassword``
 _QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]{1,64})=")
 _QUERY_VALUE_RE = re.compile(r"[^&#\s'\"]+")
+# ``password='x'`` and ``'password': 'x'``, as fields and items are shown.
+_REPR_NAME_RE = re.compile(r"(?:\b(\w{1,64})=|'([\w-]{1,64})': )")
+# A quoted string (escaped when it is inside another one), a call or collection, or a bare word.
+# A string that was cut off runs to the end of the text.
+_REPR_VALUE_RE = re.compile(
+    r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))"""
+    r"""|b?\\+(['"]).*?(?:\\+\1|\Z)"""
+    r"""|[\w.]*[(\[{][^()\[\]{}]*[)\]}]"""
+    r"""|[^\s,)\]}&'"]+""",
+    re.DOTALL,
+)
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -98,7 +105,7 @@ __all__ = [
 
 
 def _normalize_key(key: str) -> str:
-    return key.strip().lower().replace("-", "_")
+    return _WORD_START_RE.sub("_", key.strip()).lower().replace("-", "_")
 
 
 def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
@@ -180,6 +187,11 @@ class _Scrubber:
             return "..."
         inside = (*parents, id(value))
         if isinstance(value, _LIST_TYPES) and not hasattr(value, "_fields"):
+            if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], str):
+                # A pair, such as one of ``headers.items()``.
+                return self._scrub_text(value[0]), self.scrub(
+                    value[1], key=value[0], parents=inside
+                )
             items = [self.scrub(item, parents=inside) for item in value]
             return tuple(items) if isinstance(value, tuple) else items
         if isinstance(value, Mapping):
@@ -200,34 +212,27 @@ class _Scrubber:
 
     def _scrub_text(self, text: str) -> str:
         """Redact credentials in URLs, ``Authorization`` values and query strings."""
-        cleaned = _POSTGRES_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
+        cleaned = _DATABASE_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
         cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
         cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
         cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
-        return self._scrub_query(cleaned)
+        return self._skip_secrets(cleaned, _QUERY_NAME_RE, _QUERY_VALUE_RE)
 
-    def _scrub_query(self, text: str) -> str:
-        # Only secret values are skipped over: another one can be a URL with its own query.
+    def _scrub_repr(self, text: str) -> str:
+        return self._scrub_text(self._skip_secrets(text, _REPR_NAME_RE, _REPR_VALUE_RE))
+
+    def _skip_secrets(self, text: str, name_re: re.Pattern[str], value_re: re.Pattern[str]) -> str:
+        """Redact the value after each secret name; other values can hold such names themselves."""
         parts: list[str] = []
         done = 0
-        for field in _QUERY_NAME_RE.finditer(text):
-            if field.start() < done or not _names_secret(field.group(1), self._extra_keys):
+        for field in name_re.finditer(text):
+            name = field[field.lastindex or 0]
+            if field.start() < done or not _names_secret(name, self._extra_keys):
                 continue
-            if value := _QUERY_VALUE_RE.match(text, field.end()):
+            if value := value_re.match(text, field.end()):
                 parts += text[done : field.end()], REDACTED
                 done = value.end()
         return "".join((*parts, text[done:]))
-
-    def _scrub_repr(self, text: str) -> str:
-        """Redact ``password='...'`` and ``'password': '...'``, as fields and items are shown."""
-
-        def redact(match: re.Match[str]) -> str:
-            name = match.group(1).strip("'=: ")
-            if not _names_secret(name, self._extra_keys):
-                return match.group()
-            return f"{match.group(1)}{REDACTED}"
-
-        return self._scrub_text(_REPR_FIELD_RE.sub(redact, text))
 
 
 def scrub_value(

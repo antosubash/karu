@@ -43,6 +43,7 @@ from karu.testing.asgi import run_lifespan
 from karu.tracing.otel import OTelConfig
 from karu.web import Request, json_response
 from karu.web._readiness import _has_configured_db
+from karu.web.asgi import handle_lifespan
 from karu.web.proxy import parse_proxies
 
 # --- configuration ---------------------------------------------------------------------------
@@ -323,6 +324,8 @@ def test_objects_that_point_back_are_written_once() -> None:
         "a://b:" * 10_000,
         "a='" * 20_000,
         "&a" * 30_000,
+        "password=(" * 6000,
+        "password=\\'" * 6000,
         "a='\\" * 20_000,
     ],
 )
@@ -614,3 +617,59 @@ async def test_a_strict_model_reads_any_uuid_from_json() -> None:
     async with TestClient(App(Options(routes=Routes(bare=lambda r: r.post("/", check))))) as client:
         res = await client.post("/", json=order, headers={"accept": "application/json"})
     assert (res.status_code, res.json()) == (200, order)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"cfg": "Config(password='hunter2')"},
+        {"cfg": "it's Config(password='hunter2 x')"},
+        {"password": 9021090210},
+        {"credentials": ["hunter2", "b"]},
+        {"url": "https://h/?token=hunter2&page=1"},
+    ],
+)
+def test_nested_and_unquoted_secrets_in_reprs_are_redacted(fields: dict[str, Any]) -> None:
+    shown = str(scrub_value(SimpleNamespace(**fields, name="ann")))
+    assert not any(secret in shown for secret in ("hunter2", "90210"))
+    assert shown.endswith("name='ann')")
+
+
+def test_camel_case_names_and_pairs_are_redacted() -> None:
+    assert scrub_value({"dbPassword": "x", "accessToken": "y", "tokenCount": 3}) == {
+        "dbPassword": log.REDACTED,
+        "accessToken": log.REDACTED,
+        "tokenCount": 3,
+    }
+    headers = {"cookie": "sess=abc", "X-API-Key": "k", "host": "h"}
+    assert scrub_value(headers.items()) == list(scrub_value(headers).items())
+
+
+@pytest.mark.parametrize("password", ["pa/ss", "p@ss", "p?s#s"])
+def test_unescaped_redis_passwords_are_redacted(password: str) -> None:
+    assert scrub_value(f"redis://:{password}@h:6379") == f"redis://:{log.REDACTED}@h:6379"
+
+
+def test_daily_log_keeps_files_it_did_not_write(tmp_path: Path) -> None:
+    archive = tmp_path / "karu-20200101.log"
+    archive.touch()
+    log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=2))
+    assert archive.exists()
+
+
+async def test_a_startup_error_sent_to_the_server_is_redacted() -> None:
+    async def fail() -> None:
+        raise RuntimeError("no connection to redis://user:hunter2@cache?ssn=123")
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "lifespan.startup"}
+
+    sent: list[Any] = []
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    await handle_lifespan(receive, send, fail, None, secret_keys=("ssn",))
+    assert sent[0]["message"] == (
+        f"no connection to redis://user:{log.REDACTED}@cache?ssn={log.REDACTED}"
+    )

@@ -52,7 +52,9 @@ def build_reverb_asgi_app(app: Any, *, ws_path: str = DEFAULT_REVERB_PATH) -> AS
     async def _asgi(scope: dict[str, Any], receive: ASGIReceive, send: ASGISend) -> None:
         scope_type = scope.get("type")
         if scope_type == "lifespan":
-            await handle_lifespan(receive, send, _startup, app._shutdown)
+            await handle_lifespan(
+                receive, send, _startup, app._shutdown, secret_keys=app.options.log_secret_keys
+            )
             return
 
         if scope_type == "http":

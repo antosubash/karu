@@ -111,7 +111,9 @@ class _DailyFileSink:
             if candidate.suffix != self._path.suffix or not candidate.stem.startswith(prefix):
                 continue
             with contextlib.suppress(ValueError, OSError):
-                if date.fromisoformat(candidate.stem.removeprefix(prefix)) < oldest:
+                text = candidate.stem.removeprefix(prefix)
+                day = date.fromisoformat(text)
+                if day < oldest and day.isoformat() == text:  # it reads "20260701" as well
                     candidate.unlink()
 
     def _close(self) -> None:

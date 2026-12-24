@@ -144,7 +144,14 @@ class Kernel:
     ) -> None:
         scope_type = scope.get("type")
         if scope_type == "lifespan":
-            await handle_lifespan(receive, send, self._lifespan_startup, self._lifespan_shutdown)
+            options = getattr(self._app, "options", None)
+            await handle_lifespan(
+                receive,
+                send,
+                self._lifespan_startup,
+                self._lifespan_shutdown,
+                secret_keys=getattr(options, "log_secret_keys", ()),
+            )
             return
         if scope_type == "websocket":
             await handle_websocket(self, scope, receive, send)

@@ -6,7 +6,7 @@ import contextlib
 import inspect
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from starlette.datastructures import Headers
@@ -14,6 +14,7 @@ from starlette.datastructures import Headers
 from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
 from karu._internal.routepattern import normalize_uri
+from karu.log.scrubber import scrub_value
 from karu.web.body import ASGIReceive
 from karu.web.conditional import cache_directives
 from karu.web.request import LifecycleHook, Request
@@ -169,8 +170,18 @@ async def handle_lifespan(
     send: ASGISend,
     startup: Callable[[], Awaitable[None]] | None,
     shutdown: Callable[[], Awaitable[None]] | None,
+    *,
+    secret_keys: Collection[str] = (),
 ) -> None:
-    """Handle ASGI lifespan.startup and lifespan.shutdown protocol messages."""
+    """Handle ASGI lifespan.startup and lifespan.shutdown messages.
+
+    Servers print the message of a failure, so it is redacted.
+    """
+
+    def failed(event: str, exc: Exception) -> dict[str, Any]:
+        message = scrub_value(str(exc), extra_secret_keys=secret_keys)
+        return {"type": f"lifespan.{event}.failed", "message": message}
+
     while True:
         msg_type = (await receive()).get("type")
         if msg_type == "lifespan.startup":
@@ -178,7 +189,7 @@ async def handle_lifespan(
                 if startup is not None:
                     await startup()
             except Exception as exc:
-                await send({"type": "lifespan.startup.failed", "message": str(exc)})
+                await send(failed("startup", exc))
                 return
             await send({"type": "lifespan.startup.complete"})
         elif msg_type == "lifespan.shutdown":
@@ -186,7 +197,7 @@ async def handle_lifespan(
                 if shutdown is not None:
                     await shutdown()
             except Exception as exc:
-                await send({"type": "lifespan.shutdown.failed", "message": str(exc)})
+                await send(failed("shutdown", exc))
                 return
             await send({"type": "lifespan.shutdown.complete"})
             return

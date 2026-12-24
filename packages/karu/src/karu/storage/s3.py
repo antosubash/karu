@@ -68,6 +68,15 @@ class S3Config:
     public_url: str = ""
     force_path_style: bool | None = None
 
+    def __post_init__(self) -> None:
+        has_id = bool(self.access_key_id)
+        has_secret = bool(self.secret_access_key.get_secret_value())
+        if has_id != has_secret or (self.session_token.get_secret_value() and not has_id):
+            raise ValueError(
+                "S3 keys are incomplete: set both the access key ID and the secret access key, "
+                "or neither to use the credentials of the environment."
+            )
+
 
 class S3Disk:
     """Async S3 disk backed by Rust ``obstore`` with lazy import for bare wheels."""

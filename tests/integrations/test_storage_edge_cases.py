@@ -299,6 +299,15 @@ async def test_the_local_disk_keeps_the_folder_of_the_public_disk(tmp_path: Path
         assert await public.list() == ["b.txt"]
 
 
+async def test_the_local_disk_keeps_the_folders_of_the_apps_own_disks(tmp_path: Path) -> None:
+    env = read_testing_env({"STORAGE_LOCAL_ROOT": str(tmp_path)})
+    (tmp_path / "avatars").mkdir()
+    app = App(Options(env=env, disks={"avatars": LocalDisk(tmp_path / "avatars")}))
+    async with app:
+        with pytest.raises(PathConflictError):
+            await app.storage.disk("local").put("avatars", b"x")
+
+
 async def test_a_folder_removed_during_a_write_is_a_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -432,18 +441,10 @@ async def test_s3_stream_stays_on_one_version(monkeypatch: pytest.MonkeyPatch) -
             await disk.put("a.bin", b"new content, long enough for another part")
 
 
-@pytest.mark.parametrize(
-    "config",
-    [
-        S3Config(bucket="b", access_key_id="AK"),
-        S3Config(bucket="b", secret_access_key=SecretStr("SK")),
-        S3Config(bucket="b", session_token=SecretStr("T")),
-    ],
-)
-def test_incomplete_s3_keys_are_an_error(config: S3Config) -> None:
-    pytest.importorskip("obstore")
-    with pytest.raises(StorageError, match="incomplete"):
-        S3Disk(config).temporary_url("a.txt", _MINUTE)
+@pytest.mark.parametrize("name", ["S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_SESSION_TOKEN"])
+def test_incomplete_s3_keys_stop_startup(tmp_path: Path, name: str) -> None:
+    with pytest.raises(StartupError, match="S3 keys are incomplete"):
+        _app(_public_routes, tmp_path, S3_BUCKET="b", **{name: "x"})
 
 
 async def test_s3_stream_of_an_empty_file_when_the_store_ignores_the_range(

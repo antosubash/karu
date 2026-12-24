@@ -67,7 +67,7 @@ class LocalDisk(ServedDisk):
             clock=clock,
         )
         self._root = Path(root)
-        self._nested_roots = tuple(nested_roots)
+        self._nested_roots = tuple(Path(nested).absolute() for nested in nested_roots)
 
     @property
     def root(self) -> Path:
@@ -81,7 +81,7 @@ class LocalDisk(ServedDisk):
     def _write_key(self, path: str) -> str:
         """Normalize a key to write, refusing one that needs a file where another root is."""
         norm = normalize_storage_path(path)
-        target = self._root / norm
+        target = self._root.absolute() / norm
         if any(target == nested or target in nested.parents for nested in self._nested_roots):
             raise PathConflictError(f"The folder of another disk is in the way of {norm!r}.")
         return norm

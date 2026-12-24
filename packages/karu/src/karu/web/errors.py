@@ -147,7 +147,7 @@ def render_error(
         detail = tr("Internal Server Error")
         headers = {}
 
-    is_inertia = request.headers.get("x-inertia", "").lower() == "true"
+    is_inertia = request.is_inertia
     is_precog = bool(isinstance(exc, ValidationError) and getattr(exc, "precognitive", False))
     sess = request.session
     has_flash_session = sess is not None and callable(getattr(sess, "flash_errors", None))

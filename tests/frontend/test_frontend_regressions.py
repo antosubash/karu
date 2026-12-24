@@ -118,7 +118,7 @@ async def test_scroll_prop_emits_merge_and_prepend_props_and_honors_reset(tmp_pa
             "Feed",
             {
                 "items": scroll(paginator, wrapper="data"),
-                "raw_items": scroll([{"id": 9}], wrapper=""),
+                "raw_items": scroll(paginator, wrapper=""),
             },
         )
 

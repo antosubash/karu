@@ -208,8 +208,13 @@ async def test_start_session_applies_pending_auth_cookies_on_guest_routes() -> N
                 hashlib.sha256(raw_token.encode()).hexdigest() if raw_token else None
             )
 
-        async def update_password(self, user: _RememberUser, hashed_password: str) -> None:
+        async def update_password(
+            self, user: _RememberUser, hashed_password: str, *, verified: str | None = None
+        ) -> bool:
+            if verified not in (None, user.password):
+                return False
             user.password = hashed_password
+            return True
 
     u = _RememberUser(id=1, email="ada@example.com")
     users = _MemUsers(u)
@@ -292,8 +297,11 @@ async def test_starter_template_share_inertia_props_resolves_session_user_on_pub
         async def update_remember_token(self, user: _User, raw_token: str | None) -> None:
             del user, raw_token
 
-        async def update_password(self, user: _User, hashed_password: str) -> None:
-            del user, hashed_password
+        async def update_password(
+            self, user: _User, hashed_password: str, *, verified: str | None = None
+        ) -> bool:
+            del user, hashed_password, verified
+            return True
 
     template_mw = (
         Path(karu.__file__).resolve().parent / "_starter_template" / "app" / "middleware.py"

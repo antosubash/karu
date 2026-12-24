@@ -53,8 +53,13 @@ class _MemUsers:
     async def find_by_email(self, email: str) -> _MemUser | None:
         return next((u for u in self._users.values() if u.email == email), None)
 
-    async def update_password(self, user: _MemUser, hashed_password: str) -> None:
+    async def update_password(
+        self, user: _MemUser, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        if verified not in (None, user.password):
+            return False
         user.password = hashed_password
+        return True
 
     async def update_remember_token(self, user: _MemUser, raw_token: str | None) -> None:
         user.set_remember_token(raw_token)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karu.scaffold._common import MIGRATIONS_INIT, TESTS_CONFTEST
+from karu.scaffold._common import GITIGNORE, MAIN_PY, MIGRATIONS_INIT, TESTS_CONFTEST
 
 __all__ = ["SSR_TEMPLATE_FILES"]
 
@@ -28,18 +28,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "# MAIL_FROM_ADDRESS=noreply@example.com\n"
         "# MAIL_FROM_NAME={{app_name}}\n"
     ),
-    ".gitignore": (
-        ".env\n"
-        "__pycache__/\n"
-        "*.pyc\n"
-        ".pytest_cache/\n"
-        ".ruff_cache/\n"
-        ".venv/\n"
-        "storage/*.db*\n"
-        "storage/cache/\n"
-        "storage/logs/\n"
-        "storage/sessions/\n"
-    ),
+    ".gitignore": GITIGNORE,
     "README.md": (
         "# {{app_name}}\n\n"
         "Classic Jinja2 SSR app built with Karu (pure Python, no Node/Vite).\n\n"
@@ -51,14 +40,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "uv run pytest\n"
         "```\n"
     ),
-    "main.py": (
-        '"""CLI entrypoint for the {{app_name}} Jinja2 SSR Karu app."""\n\n'
-        "from __future__ import annotations\n\n"
-        "import karu\n\n"
-        "from app.bootstrap import create_options\n\n"
-        'if __name__ == "__main__":\n'
-        "    raise SystemExit(karu.run(create_options()))\n"
-    ),
+    "main.py": MAIN_PY,
     "app/database/migrations/__init__.py": MIGRATIONS_INIT,
     "app/__init__.py": '"""{{app_name}} Jinja2 SSR package."""\n',
     "app/bootstrap.py": (
@@ -118,10 +100,12 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     "app/routes/web.py": (
         '"""Browser-facing web routes for {{app_name}}."""\n\n'
         "from __future__ import annotations\n\n"
+        "from pathlib import Path\n\n"
         "from karu.config import Config\n"
         "from karu.routing import Router\n"
         "from karu.web import public_asset_handler\n\n"
-        "from app.handlers import home\n\n\n"
+        "from app.handlers import home\n\n"
+        '_PUBLIC_ROOT = Path(__file__).resolve().parents[2] / "public"\n\n\n'
         "def register(router: Router, cfg: Config) -> None:\n"
         '    """Register Jinja2 SSR web routes."""\n'
         "    del cfg\n"
@@ -130,7 +114,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "def register_bare(router: Router, cfg: Config) -> None:\n"
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
-        '    router.get("/static/{path:path}", public_asset_handler("public"))\n'
+        '    router.get("/static/{path:path}", public_asset_handler(_PUBLIC_ROOT))\n'
     ),
     "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
     "app/handlers/home.py": (

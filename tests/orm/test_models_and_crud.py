@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar
@@ -508,6 +509,8 @@ async def test_hidden_and_encrypted_fields_security() -> None:
         encoded = decode_json(encode_json_str(plain_u))
         assert "password_hash" not in encoded
         assert encoded["name"] == "Pub"
+        for rows in (iter([plain_u]), reversed([plain_u]), deque([plain_u])):
+            assert decode_json(encode_json_str(rows)) == [encoded]
     await db.close()
 
 

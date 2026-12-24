@@ -393,8 +393,13 @@ class _FakeUsers:
     async def update_remember_token(self, user: _FakeUser, raw_token: str | None) -> None:
         _ = (user, raw_token)
 
-    async def update_password(self, user: _FakeUser, hashed_password: str) -> None:
+    async def update_password(
+        self, user: _FakeUser, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        if verified not in (None, user.password):
+            return False
         user.password = hashed_password
+        return True
 
 
 @pytest.mark.asyncio

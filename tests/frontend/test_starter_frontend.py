@@ -110,7 +110,7 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
         version = client.app.inertia.version()
         assert version
 
-        # Inertia XHR visit to /notes returns JSON component with CSRF token.
+        # Inertia XHR visit to /notes returns the JSON component; the CSRF token is in a cookie.
         notes_xhr = await client.get(
             "/notes",
             headers={"X-Inertia": "true", "X-Inertia-Version": version},
@@ -118,8 +118,8 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
         notes_xhr.assert_ok()
         assert notes_xhr.headers.get("x-inertia") == "true"
         notes_page = notes_xhr.assert_inertia("Notes").page
-        csrf_token = notes_page["props"]["csrf_token"]
-        assert isinstance(csrf_token, str) and len(csrf_token) > 10
+        assert "csrf_token" not in notes_page["props"]
+        csrf_token = client.cookies["XSRF-TOKEN"]
 
         # POST /notes without CSRF token is rejected with 419 and Inertia Error component.
         bad_csrf = await client.post(
@@ -135,7 +135,7 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
         invalid_post = await client.post(
             "/notes",
             headers={
-                "X-CSRF-TOKEN": csrf_token,
+                "X-XSRF-TOKEN": csrf_token,
                 "X-Inertia": "true",
                 "X-Inertia-Version": version,
                 "Referer": "http://localhost/notes",
@@ -156,7 +156,7 @@ async def test_starter_inertia_notes_csrf_validation_flash_and_404(tmp_path: Pat
         valid_post = await client.post(
             "/notes",
             headers={
-                "X-CSRF-TOKEN": csrf_token,
+                "X-XSRF-TOKEN": csrf_token,
                 "X-Inertia": "true",
                 "X-Inertia-Version": version,
             },

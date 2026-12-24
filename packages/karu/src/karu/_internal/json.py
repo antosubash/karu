@@ -5,12 +5,11 @@ from __future__ import annotations
 import copy
 import dataclasses
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from functools import partial
-from types import GeneratorType
 from typing import Any, ClassVar, NoReturn
 from uuid import UUID
 
@@ -52,13 +51,13 @@ def _format_decimal(obj: Decimal) -> str:
     return format(obj, "f")
 
 
-def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
+def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
     if obj is MISSING or (
         convert is None and (obj is None or type(obj) in (bool, int, float, str))
     ):
         return obj
-    prepare = partial(_prepare_for_json, convert=convert)
+    prepare = partial(prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
         _refuse_secret(obj)
     if bool(getattr(type(obj), "__karu_hidden__", False)):
@@ -88,7 +87,7 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
             if prepared is not MISSING:
                 out[str(k)] = prepared
         return out
-    if isinstance(obj, (list, tuple, set, frozenset, deque, GeneratorType)):
+    if isinstance(obj, (list, tuple, set, frozenset)):
         return [item for item in (prepare(v) for v in obj) if item is not MISSING]
     to_json = getattr(type(obj), "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
@@ -112,6 +111,9 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
         return prepare(obj.model_dump(mode="python"))
     if isinstance(obj, Enum):
         return prepare(obj.value)
+    if isinstance(obj, (deque, Iterator)):
+        # The encoder accepts these too, and would write the hidden fields of models in them.
+        return prepare(list(obj))
     return obj
 
 
@@ -125,7 +127,7 @@ def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> byt
     ``convert`` may replace any value, at every depth, before its default encoding applies. It
     never gets secret or hidden values, and must return a value it already converted unchanged.
     """
-    prepared = _prepare_for_json(obj, convert)
+    prepared = prepare_for_json(obj, convert)
     if prepared is MISSING:
         return b"null"
     return pydantic_core.to_json(prepared, fallback=_json_fallback)

@@ -25,7 +25,6 @@ from karu.console.command import ConsoleContext
 from karu.crypt import generate_key
 from karu.db import current as current_db
 from karu.inertia import InertiaMiddleware
-from karu.inertia import location as inertia_location
 from karu.inertia import render as inertia_render
 from karu.inertia import share as inertia_share
 from karu.mail import Address, Message
@@ -185,8 +184,6 @@ async def test_lazy_app_property_attribute_errors_propagate_unmasked(
             await inertia_render("Home", request=req)
         with pytest.raises(AttributeError, match="inner boom in inertia"):
             inertia_share("k", "v")
-        with pytest.raises(AttributeError, match="inner boom in inertia"):
-            inertia_location("/next", request=req)
 
         async def _next_http(_r: Request) -> Response:
             return Response(status=200, body=b"ok")

@@ -142,7 +142,7 @@ async def test_initial_html_xss_escaping_and_xhr_visit(tmp_path: Path) -> None:
         assert "\\u0026" in html_resp.text
         assert "\\u2028" in html_resp.text
         assert "\\u2029" in html_resp.text
-        assert "<title>Welcome — Karu</title>" in html_resp.text
+        assert ">Welcome — Karu</title>" in html_resp.text
         (
             html_resp.assert_inertia("Home")
             .where("evil", evil)
@@ -486,7 +486,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
         r_head = await client.get("/head")
         r_head.assert_ok()
         assert "<TITLE>SSR Title</TITLE>" in r_head.text
-        assert "<title>Server</title>" not in r_head.text
+        assert ">Server — Karu</title>" not in r_head.text
         assert "<main>SSR</main>" in r_head.text
 
         r_full = await client.get("/full-root")
@@ -497,14 +497,14 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
 
         r_fail = await client.get("/fail")
         r_fail.assert_ok()
-        assert "<title>Fallback — Karu</title>" in r_fail.text
+        assert ">Fallback — Karu</title>" in r_fail.text
         assert '<div id="app"></div>' in r_fail.text
 
         before = seen_calls
         r_no_ssr = await client.get("/no-ssr")
         r_no_ssr.assert_ok()
         assert seen_calls == before
-        assert "<title>Client — Karu</title>" in r_no_ssr.text
+        assert ">Client — Karu</title>" in r_no_ssr.text
 
 
 async def test_ssr_network_error_and_bad_json_fallback() -> None:

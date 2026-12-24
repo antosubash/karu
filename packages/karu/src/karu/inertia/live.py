@@ -53,7 +53,9 @@ def _validate_event(event: str) -> str:
     return stripped
 
 
-def _validate_throttle_ms(throttle_ms: int) -> int:
+def _validate_throttle_ms(throttle_ms: int | None) -> int | None:
+    if throttle_ms is None:
+        return None
     if isinstance(throttle_ms, bool) or not isinstance(throttle_ms, (int, float)):
         raise ValueError("throttle_ms must be a non-negative integer.")
     if isinstance(throttle_ms, float):
@@ -65,6 +67,17 @@ def _validate_throttle_ms(throttle_ms: int) -> int:
     return throttle_ms
 
 
+def _listener(channel: str, event: str) -> dict[str, Any]:
+    """Describe a channel as Inertia's client does: its name without the prefix, and its type."""
+    for kind in ("private", "presence"):
+        if channel.startswith(f"{kind}-"):
+            wire = {"name": channel.removeprefix(f"{kind}-"), "type": kind}
+            break
+    else:
+        wire = {"name": channel, "type": "public"}
+    return {"channel": wire, "events": [event]}
+
+
 @dataclass(frozen=True, slots=True)
 class LiveProp:
     """Prop evaluated on initial render and partial reloads, subscribed to Reverb live updates."""
@@ -72,14 +85,20 @@ class LiveProp:
     channels: tuple[str, ...]
     value: Any
     event: str = LIVE_EVENT_NAME
-    throttle_ms: int = 0
+    throttle_ms: int | None = None
+
+    def metadata(self) -> dict[str, Any]:
+        """The prop's ``liveProps`` entry, in the format of Inertia's client."""
+        entry: dict[str, Any] = {"listeners": [_listener(ch, self.event) for ch in self.channels]}
+        if self.throttle_ms is not None:
+            entry["throttle"] = self.throttle_ms
+        return entry
 
 
 @dataclass(frozen=True, slots=True)
 class _LiveBroadcastEvent:
     channels: tuple[str, ...]
     event_name: str
-    props: tuple[str, ...] | None = None
 
     def broadcast_on(self) -> tuple[str, ...]:
         return self.channels
@@ -88,7 +107,7 @@ class _LiveBroadcastEvent:
         return self.event_name
 
     def broadcast_with(self) -> dict[str, Any]:
-        return {"props": list(self.props) if self.props is not None else None}
+        return {}
 
 
 def live(
@@ -96,9 +115,12 @@ def live(
     value: Callable[[], Awaitable[Any] | Any] | Any,
     *,
     event: str = LIVE_EVENT_NAME,
-    throttle_ms: int = 0,
+    throttle_ms: int | None = None,
 ) -> LiveProp:
-    """Wrap a value or callable as a realtime Inertia live prop subscribed to Reverb channel(s)."""
+    """Wrap a value or callable as a prop the client reloads when ``event`` arrives on a channel.
+
+    The client reloads the prop at most once per ``throttle_ms`` (by default, once a second).
+    """
     channels = _normalize_channels(channel)
     valid_event = _validate_event(event)
     valid_throttle = _validate_throttle_ms(throttle_ms)
@@ -114,28 +136,12 @@ async def broadcast_live(
     channel: str | Channel | Sequence[str | Channel],
     *,
     event: str = LIVE_EVENT_NAME,
-    props: Sequence[str] | None = None,
     except_socket_id: str | None = None,
 ) -> None:
-    """Broadcast a live-prop invalidation event on the active App's broadcaster."""
+    """Tell clients to reload the ``live()`` props that listen for ``event`` on these channels."""
     from karu.broadcast import broadcast as karu_broadcast
 
     channels = _normalize_channels(channel)
     valid_event = _validate_event(event)
-    prop_names: tuple[str, ...] | None = None
-    if props is not None:
-        if isinstance(props, (str, bytes, bytearray)):
-            raise TypeError("props must be a sequence of prop names, not a string or bytes.")
-        cleaned: list[str] = []
-        for prop in props:
-            if not isinstance(prop, str) or not prop.strip():
-                raise ValueError(f"Invalid live prop name: {prop!r}.")
-            cleaned.append(prop)
-        prop_names = tuple(dict.fromkeys(cleaned))
-
-    live_event = _LiveBroadcastEvent(
-        channels=channels,
-        event_name=valid_event,
-        props=prop_names,
-    )
+    live_event = _LiveBroadcastEvent(channels=channels, event_name=valid_event)
     await karu_broadcast(live_event, except_socket=except_socket_id)

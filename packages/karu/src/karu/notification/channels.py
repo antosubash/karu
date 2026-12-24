@@ -69,18 +69,14 @@ class MailNotificationChannel:
         mail_obj = notification.to_mail(notifiable)
         if isinstance(mail_obj, Message):
             return mail_obj.to_json_dict()
-        route = resolve_route(notifiable, "mail")
-        extra_to = self._coerce_mail_route(route)
-        message = self._app.mail.resolve(mail_obj, to=extra_to)
-        return message.to_json_dict()
+        return self._app.mail.resolve(mail_obj, to=self._mail_route(notifiable)).to_json_dict()
 
     @staticmethod
-    def _coerce_mail_route(route: Any) -> tuple[Any, ...]:
+    def _mail_route(notifiable: Any) -> tuple[Any, ...]:
+        route = resolve_route(notifiable, "mail")
         if route is None:
             return ()
-        if isinstance(route, str):
-            return (route,)
-        if isinstance(route, Sequence) and not isinstance(route, (bytes, bytearray)):
+        if isinstance(route, Sequence) and not isinstance(route, str):
             return tuple(route)
         return (route,)
 
@@ -88,9 +84,7 @@ class MailNotificationChannel:
         mail_obj = notification.to_mail(notifiable)
         if isinstance(mail_obj, Message):
             return await self._app.mail.send_message(mail_obj)
-        route = resolve_route(notifiable, "mail")
-        extra_to = self._coerce_mail_route(route)
-        return await self._app.mail.send(mail_obj, to=extra_to)
+        return await self._app.mail.send(mail_obj, to=self._mail_route(notifiable))
 
     async def send_queued(self, payload: Mapping[str, Any]) -> Any:
         message = Message.from_json_dict(payload)
@@ -129,18 +123,18 @@ class DatabaseNotificationChannel:
     async def send_queued(self, payload: Mapping[str, Any]) -> str:
         now = karu_date.now()
         notif_id = str(payload.get("id") or uuid.uuid4())
-        await self._app.db.table(self._table).insert(
-            {
-                "id": notif_id,
-                "type": str(payload["type"]),
-                "notifiable_type": str(payload["notifiable_type"]),
-                "notifiable_id": str(payload["notifiable_id"]),
-                "data": str(payload["data"]),
-                "read_at": None,
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
+        row = {
+            "id": notif_id,
+            "type": str(payload["type"]),
+            "notifiable_type": str(payload["notifiable_type"]),
+            "notifiable_id": str(payload["notifiable_id"]),
+            "data": str(payload["data"]),
+            "read_at": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        # A retried job carries the same id: keep the row an earlier attempt already stored.
+        await self._app.db.table(self._table).upsert([row], ("id",), idempotent=True)
         return notif_id
 
 

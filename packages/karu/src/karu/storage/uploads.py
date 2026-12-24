@@ -19,10 +19,10 @@ _CHUNK_BYTES = 1024 * 1024
 # What a file may keep from the client's name. Anything else could be a type that a browser runs,
 # also from a bucket or CDN that sends no sandbox policy.
 _HARMLESS = frozenset(
-    ".7z .aac .avi .avif .bmp .bz2 .csv .doc .docx .epub .flac .gif .gz .heic .heif .ico .ics "
+    ".7z .aac .avi .avif .bmp .bz2 .csv .doc .docx .epub .flac .gif .gz .heic .heif .ico .ics "  # noqa: SIM905
     ".jpeg .jpg .json .log .m4a .m4b .m4v .md .mka .mkv .mov .mp3 .mp4 .odp .ods .odt .oga .ogg "
     ".ogv .opus .pdf .png .ppt .pptx .rar .rtf .tar .tgz .tif .tiff .tsv .txt .vcf .wav .weba "
-    ".webm .webp .xls .xlsx .xz .zip".split()  # noqa: SIM905
+    ".webm .webp .xls .xlsx .xz .zip".split()
 )
 # The extensions that fit each type told from the content, the usual one first.
 _EXTENSIONS = {

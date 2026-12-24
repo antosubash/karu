@@ -38,9 +38,6 @@ class StdlibLogHandler(logging.Handler):
         unit = current_unit()
         return unit.app if unit is not None and unit.app in self.apps else self.apps[-1]
 
-    def target(self) -> Any:
-        return self.current_app().logger
-
     def emit(self, record: logging.LogRecord) -> None:
         # A custom log handler may itself write to stdlib logging: never loop.
         if getattr(self._active, "on", False):
@@ -51,7 +48,7 @@ class StdlibLogHandler(logging.Handler):
             fields: dict[str, Any] = {"logger": record.name}
             if record.exc_info:
                 fields["exc_info"] = record.exc_info
-            getattr(self.target(), method)(record.getMessage(), **fields)
+            getattr(self.current_app().logger, method)(record.getMessage(), **fields)
         except Exception:
             self.handleError(record)
         finally:

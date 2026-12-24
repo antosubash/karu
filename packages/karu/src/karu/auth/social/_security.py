@@ -130,11 +130,7 @@ async def consume_pending_atomic(
         from karu.session._resolve import request_session_store
 
         store = request_session_store(request)
-        if (
-            store is not None
-            and not isinstance(store, CookieSessionStore)
-            and callable(getattr(store, "write", None))
-        ):
+        if store is not None and not isinstance(store, CookieSessionStore):
             app_cfg = getattr(app, "config", None)
             lifetime = float(getattr(getattr(app_cfg, "session", None), "lifetime", 7200.0))
             if not await store.write(

@@ -174,15 +174,18 @@ class FileSessionStore:
         return await asyncio.to_thread(self._write, path, encoded, existing)
 
     def _write(self, path: Path, encoded: bytes, existing: bool) -> bool:
-        with self._guard():
+        with self._guard(path):
             if existing and not path.exists():
                 return False
             atomic_write(self._root, path, encoded, prefix=".sess_", suffix=".tmp")
         return True
 
-    def _guard(self) -> AbstractContextManager[None]:
-        """Keep a logout from deleting a file between the check and the write in ``_write``."""
-        return file_lock(self._root / ".lock")
+    def _guard(self, path: Path) -> AbstractContextManager[None]:
+        """Keep a logout from deleting a file between the check and the write in ``_write``.
+
+        One lock for each first character of the ids, so that few requests wait for another.
+        """
+        return file_lock(self._root / f".lock_{path.name[0]}")
 
     async def destroy(self, session_id: str) -> bool:
         if not is_valid_session_id(session_id):
@@ -190,7 +193,7 @@ class FileSessionStore:
         return await asyncio.to_thread(self._unlink, self._path(session_id))
 
     def _unlink(self, path: Path) -> bool:
-        with self._guard():
+        with self._guard(path):
             try:
                 path.unlink()
             except FileNotFoundError:

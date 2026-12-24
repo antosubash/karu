@@ -7,11 +7,11 @@ from datetime import datetime, timedelta
 from typing import Any, Self
 
 from karu._internal.clock import FrozenClock
+from karu.auth.contracts import user_type_name
 from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
 from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
-    user_type_name,
 )
 
 __all__ = ["ClientModes", "Restore", "coerce_travel"]

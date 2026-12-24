@@ -22,7 +22,6 @@ __all__ = [
     "generate_session_id",
     "is_valid_session_id",
     "user_index_key",
-    "user_type_name",
 ]
 
 SESSION_SCOPE_KEY = "karu.session"
@@ -55,11 +54,6 @@ def is_valid_session_id(sid: str) -> bool:
 def user_index_key(user_id: str | int | None) -> str | None:
     """The form stores keep a session's user id in, so 7 and "7" name the same user."""
     return None if user_id is None or isinstance(user_id, bool) else str(user_id)
-
-
-def user_type_name(u: object) -> str:
-    """Name the type of a logged-in user, to tell user 1 of one table from user 1 of another."""
-    return f"{type(u).__module__}.{type(u).__qualname__}"
 
 
 def current_session() -> Session | None:

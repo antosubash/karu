@@ -10,7 +10,6 @@ from karu._internal.scope import (
     DB_STICKY_PREFIX,
     UnitScope,
     current_unit,
-    read_from_primary,
 )
 from karu.cookie import SameSite
 from karu.middleware.base import Next
@@ -82,7 +81,7 @@ class PreventStaleDatabaseReads:
             and recorded_ts is not None
             and 0.0 <= (now_ts - recorded_ts) <= self._window
         ):
-            read_from_primary()
+            unit.set_extra(DB_STICKY_ALL_EXTRA, True)
 
         resp = await next(request)
 

@@ -188,7 +188,7 @@ class Generator:
         _reject_reserved(query)
         encrypter = self._require_encrypter()
         base, given_query, fragment = _split_url(path)
-        _reject_reserved(dict.fromkeys(parse_qs(given_query, keep_blank_values=True)))
+        _reject_reserved(parse_qs(given_query, keep_blank_values=True))
         raw_path = _normalize_path(base)
         params: dict[str, Any] = dict(query) if query else {}
         if expires_at is not None:

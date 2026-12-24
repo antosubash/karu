@@ -98,24 +98,21 @@ class _Site:
 
     async def login(self, *, remember: bool = False) -> None:
         """Log in on a new device."""
-        self.jar.clear()
+        self.client.clear_cookies()
         body = {"email": "ada@example.com", "password": PASSWORD, "remember": remember}
         (await self.client.post("/login", json=body)).assert_status(204)
 
-    @property
-    def jar(self) -> Any:
-        assert self.client._http is not None
-        return self.client._http.cookies
-
     def cookies(self, name: str = "") -> str:
         """The browser's cookies as a header, to replay them the way a copied cookie would be."""
-        return "; ".join(f"{c.name}={c.value}" for c in self.jar.jar if name in c.name)
+        return "; ".join(
+            f"{key}={value}" for key, value in self.client.cookies.items() if name in key
+        )
 
     async def status(self, path: str, cookies: str | None = None) -> int:
         """Request ``path``, from another device when ``cookies`` are given."""
         if cookies is None:
             return (await self.client.get(path, headers=JSON)).status_code
-        self.jar.clear()
+        self.client.clear_cookies()
         return (await self.client.get(path, headers={**JSON, "Cookie": cookies})).status_code
 
 
@@ -326,7 +323,7 @@ async def test_via_remember_stays_true_when_a_second_guard_checks_the_user() -> 
     async with _site(handlers={"/remembered": remembered}) as site:
         await site.login(remember=True)
         cookie = site.cookies("remember")
-        site.jar.clear()
+        site.client.clear_cookies()
         response = await site.client.get("/remembered", headers={"Cookie": cookie})
         assert response.json() is True
         assert (await site.client.get("/remembered")).json() is False

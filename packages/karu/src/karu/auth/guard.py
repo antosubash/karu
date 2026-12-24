@@ -11,9 +11,14 @@ from typing import Any
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.json import decode_json, encode_json, encode_json_str
-from karu._internal.scope import current_unit, read_from_primary, require_app
+from karu._internal.scope import current_unit, reading_from_primary, require_app
 from karu._internal.signing import sign_message, verify_message
-from karu.auth.contracts import Authenticatable, Users, authenticatable_type_error
+from karu.auth.contracts import (
+    Authenticatable,
+    Users,
+    authenticatable_type_error,
+    user_type_name,
+)
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
 from karu.auth.via import queue_auth_cookie, set_current_user, user, via_remember
 from karu.cookie import Cookie
@@ -26,9 +31,7 @@ from karu.session.session import (
     SESSION_ACT_AS_SCOPE_KEY,
     SESSION_ACT_AS_TYPE_SCOPE_KEY,
     Session,
-    user_type_name,
 )
-from karu.web.form import report_request_error
 from karu.web.redirect import is_safe_redirect, redirect
 from karu.web.request import Request
 from karu.web.response import Response
@@ -95,10 +98,8 @@ def _is_login_of(sess: Session, u: Authenticatable) -> bool:
     return isinstance(login, dict) and login.get("type") == user_type_name(u)
 
 
-def _is_same_user(a: object, b: object) -> bool:
-    if type(a) is not type(b) or not isinstance(a, Authenticatable):
-        return False
-    return isinstance(b, Authenticatable) and a.auth_id() == b.auth_id()
+def _is_same_user(a: Any, b: Any) -> bool:
+    return type(a) is type(b) and a.auth_id() == b.auth_id()
 
 
 class SessionGuard[U]:
@@ -164,31 +165,32 @@ class SessionGuard[U]:
         proof = str(sess.get(_LOGIN_KEY).get("proof", ""))
         return verify_message(_sign_keys(request), _login_message(u, "session"), proof)
 
-    async def _find_user(self, user_id: int | str, accepts: Callable[[U], bool]) -> U | None:
+    async def _load_user(self, user_id: int | str) -> U | None:
+        found = await self._users.find_by_id(user_id)
+        if found is not None and not isinstance(found, Authenticatable):
+            raise authenticatable_type_error(found)
+        return found
+
+    async def _find_user(self, user_id: int | str, accepts: Callable[[Any], bool]) -> U | None:
         """Return the user if ``accepts`` agrees, or else as the primary database has it.
 
         A replica that lags behind still has the old password hash just after a change.
         """
-        found = await self._users.find_by_id(user_id)
+        found = await self._load_user(user_id)
         if found is None or not accepts(found):
-            read_from_primary()
-            found = await self._users.find_by_id(user_id)
-        if found is not None and not isinstance(found, Authenticatable):
-            raise authenticatable_type_error(found)
+            with reading_from_primary():
+                found = await self._load_user(user_id)
         return found
 
     async def _session_user(self, request: Request) -> U | None:
         sess = request.session
         if sess is None or sess.user_id is None:
             return None
-
-        def is_settled(u: U) -> bool:
-            """No need to ask the primary: a login of another type of user stays refused."""
-            return isinstance(u, Authenticatable) and (
-                self._holds_login(request, sess, u) or not _is_login_of(sess, u)
-            )
-
-        found = await self._find_user(sess.user_id, is_settled)
+        # A login of another type of user is refused whatever the primary says.
+        found = await self._find_user(
+            sess.user_id,
+            lambda u: self._holds_login(request, sess, u) or not _is_login_of(sess, u),
+        )
         if not isinstance(found, Authenticatable):
             return None
         if self._holds_login(request, sess, found):
@@ -258,9 +260,7 @@ class SessionGuard[U]:
         sent = self._read_remember_cookie(request)
         if sent is None:
             return None
-        found = await self._find_user(
-            sent["id"], lambda u: isinstance(u, Authenticatable) and self._is_remembered(request, u)
-        )
+        found = await self._find_user(sent["id"], lambda u: self._is_remembered(request, u))
         if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
             return None
         self._start_session(request, found)
@@ -354,7 +354,7 @@ class SessionGuard[U]:
         try:
             await self._dispatch(request, LoggedOut(user=current))
         except Exception as exc:  # raising here would keep the old session cookie in the browser
-            await report_request_error(request.app, exc, {"listener_for": "LoggedOut"})
+            await request.report(exc, listener_for="LoggedOut")
         return forget
 
     async def logout_other_devices(self, request: Request, current_password: str) -> None:

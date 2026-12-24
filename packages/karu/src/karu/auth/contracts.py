@@ -10,6 +10,7 @@ __all__ = [
     "MustVerifyEmail",
     "Users",
     "authenticatable_type_error",
+    "user_type_name",
 ]
 
 _AUTHENTICATABLE_METHODS: tuple[str, ...] = (
@@ -25,6 +26,14 @@ def authenticatable_type_error(obj: object) -> TypeError:
     missing = [name for name in _AUTHENTICATABLE_METHODS if not callable(getattr(obj, name, None))]
     detail = f" (missing: {', '.join(missing)})" if missing else ""
     return TypeError(f"User {type(obj).__name__} must implement Authenticatable{detail}.")
+
+
+def user_type_name(u: object) -> str:
+    """Name the type of a logged-in user, to tell user 1 of one table from user 1 of another.
+
+    Login proofs cover this name, so changing its form logs everyone out.
+    """
+    return f"{type(u).__module__}.{type(u).__qualname__}"
 
 
 @runtime_checkable

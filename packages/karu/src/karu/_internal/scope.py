@@ -48,7 +48,7 @@ __all__ = [
     "is_tx_suppressed",
     "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
-    "read_from_primary",
+    "reading_from_primary",
     "require_app",
     "require_unit",
     "reset_tx",
@@ -127,11 +127,19 @@ def require_unit(fn_name: str, *, hint: str | None = None) -> UnitScope:
     return unit
 
 
-def read_from_primary() -> None:
-    """Send the rest of this unit's reads to the primary database instead of a replica."""
+@contextlib.contextmanager
+def reading_from_primary() -> Generator[None]:
+    """Send this unit's reads to the primary database: ``karu.db.writer()`` without SQLAlchemy."""
     unit = current_unit()
-    if unit is not None:
-        unit.set_extra(DB_STICKY_ALL_EXTRA, True)
+    if unit is None:
+        yield
+        return
+    previous = unit.get_extra(DB_STICKY_ALL_EXTRA, False)
+    unit.set_extra(DB_STICKY_ALL_EXTRA, True)
+    try:
+        yield
+    finally:
+        unit.set_extra(DB_STICKY_ALL_EXTRA, previous)
 
 
 def current_app() -> App | None:

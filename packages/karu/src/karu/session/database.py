@@ -104,8 +104,8 @@ class DatabaseSessionStore:
         }
         with without_sticky():  # sessions are read from the primary anyway
             rows = self._db.table(self._table)
-            updated = await rows.where("id", session_id).update(record)
-            if updated or existing:
+            if existing:
+                updated: int = await rows.where("id", session_id).update(record)
                 return updated > 0
             await rows.upsert([record], conflict_cols=["id"], update_cols=list(record))
         return True

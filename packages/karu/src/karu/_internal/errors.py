@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import traceback
 from collections.abc import Iterable, Mapping, Sequence
-from typing import overload
+from typing import Any, overload
 
 
 class KaruError(Exception):
@@ -59,7 +59,11 @@ class StartupError(KaruError):
 
 
 class HttpError(KaruError):
-    """HTTP error carrying status code, safe public detail, and optional headers."""
+    """HTTP error carrying status code, safe public detail, and optional headers.
+
+    With ``values``, ``detail`` is a template such as ``"{model} not found."``, which can be
+    translated before the values are filled in.
+    """
 
     status_code: int = 500
     default_detail: str = "Internal Server Error"
@@ -73,9 +77,12 @@ class HttpError(KaruError):
         status_code: int | None = None,
         headers: Mapping[str, str] | None = None,
         reason: str | None = None,
+        values: Mapping[str, Any] | None = None,
     ) -> None:
         self.status_code = self.status_code if status_code is None else status_code
-        self.detail = self.default_detail if detail is None else detail
+        self.template = self.default_detail if detail is None else detail
+        self.values: dict[str, Any] = dict(values) if values else {}
+        self.detail = self.template.format(**self.values) if self.values else self.template
         self.headers: dict[str, str] = dict(headers) if headers else {}
         if reason is not None:
             self.reason = reason
@@ -104,6 +111,11 @@ class NotFoundError(HttpError):
     reason = "not-found"
     status_code = 404
     default_detail = "Not Found"
+
+
+def model_not_found(model: type[Any]) -> NotFoundError:
+    """Return the 404 for a missing row of ``model``."""
+    return NotFoundError("{model} not found.", values={"model": model.__name__})
 
 
 class MethodNotAllowedError(HttpError):

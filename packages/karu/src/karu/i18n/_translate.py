@@ -17,6 +17,7 @@ from karu._internal.scope import (
 )
 
 if TYPE_CHECKING:
+    from karu._internal.errors import HttpError
     from karu.i18n.catalog import Translations
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "preferred_locale",
     "set_locale",
     "tr",
+    "translate_detail",
     "trn",
     "use_locale",
 ]
@@ -157,6 +159,11 @@ def gettext_noop(message: str, /) -> str:
 def tr(message: str, /, **values: Any) -> str:
     """Translate one of Karu's own messages (the ``karu`` domain)."""
     return fill(_lookup("karu", message), values)
+
+
+def translate_detail(error: HttpError) -> str:
+    """Translate what an HTTP error tells the visitor; the error itself stays in English."""
+    return tr(error.template, **error.values) if error.values else tr(error.detail)
 
 
 def trn(singular: str, plural: str, n: int, /, **values: Any) -> str:

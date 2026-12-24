@@ -27,6 +27,7 @@ from karu.i18n.catalog import (
     Translations,
     catalog_path,
     find_locales,
+    frontend_plurals,
     normalize_locale,
     parents,
 )
@@ -76,11 +77,21 @@ def check_app(app: Any, locales: Sequence[str] | None = None) -> CheckReport:
         )
     domains, problems = collect(resolve_app_root(app), app.views)
     report = CheckReport(problems)
-    for locale in locales or find_locales(path):
+    found_locales = find_locales(path)
+    default = app.translations.default
+    if not found_locales:
+        report.notes.append(f"{path}: no translations yet")
+    if not (_is_english(default) or found_locales.keys() & set(parents(default))):
+        report.problems.append(f"APP_LOCALE is {default!r}, but {path} has no such language")
+    for locale in map(normalize_locale, locales or found_locales):
         found = check_locale(path, locale, domains)
         report.problems.extend(found.problems)
         report.notes.extend(found.notes)
     return report
+
+
+def _is_english(locale: str) -> bool:
+    return locale.split("-")[0] == "en"
 
 
 def package_texts(translations: Translations) -> set[tuple[str | None, str]]:
@@ -121,7 +132,10 @@ def update_file(
     if not exists and not messages:
         return None
     po = read_po(path) if exists else new_po(locale)
-    plural_expression(po, path)
+    if domain == FRONTEND_DOMAIN:
+        frontend_plurals(po, path)
+    else:
+        plural_expression(po, path)
     template = new_po(locale)
     wanted = {(m.context, m.msgid) for m in messages}
     for m in messages:
@@ -198,7 +212,7 @@ def check_locale(root: Path, locale: str, domains: Domains) -> CheckReport:
         framework = domain == FRAMEWORK_DOMAIN
         inherited = _parent_translations(root, locale, domain)
         # The text in the code is English, so English needs no translation.
-        messages = [] if normalize_locale(locale).split("-")[0] == "en" else messages
+        messages = [] if _is_english(locale) else messages
         messages = [m for m in messages if (m.context, m.msgid, m.plural) not in inherited]
         if not path.is_file():
             if framework and messages:

@@ -6,14 +6,17 @@ import asyncio
 import dataclasses
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import BaseModel, Field
 
 from app.bootstrap import STARTER_ROOT, create_options
 from karu import App, Options, Registrar, Routes, inertia, notification
+from karu._internal.errors import model_not_found
+from karu._internal.scope import after_commit
 from karu.config import Config, read_testing_env
 from karu.crypt import generate_key
 from karu.i18n import (
@@ -29,17 +32,21 @@ from karu.i18n import (
     set_locale,
     use_locale,
 )
+from karu.i18n._pydantic import translate_pydantic
 from karu.inertia import InertiaMiddleware
 from karu.mail import Email, MemoryTransport
 from karu.mail.auth_emails import make_password_reset_sender
 from karu.notification import Notification, ShouldQueue
 from karu.queue import MemoryDriver, Worker, job
+from karu.queue.contracts import JobEnvelope
+from karu.queue.worker import execute_envelope
 from karu.routing import Router
 from karu.session import StartSession
 from karu.testing import TestClient
 from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
 from karu.web import NotFoundError, Request, Response, json, stream
+from karu.workflow import Workflow
 
 HEADER = (
     'msgid ""\nmsgstr ""\n'
@@ -68,6 +75,11 @@ FRAMEWORK = (
     + 'msgstr[0] "Al menos {min_length} carácter"\nmsgstr[1] "Al menos {min_length} caracteres"\n\n'
     + pair("The {field} must contain {values}.", "{field} debe contener {values}.")
     + pair("Not Found", "No encontrado")
+    + pair("{model} not found.", "{model}: no encontrado.")
+    + pair("Input should be {expected}", "Debe ser {expected}")
+    + pair("{choices} or {last}", "{choices} o {last}")
+    + pair("Input should be an object", "Debe ser un objeto")
+    + pair("Input should be a valid duration, {error}", "Duración no válida: {error}")
     + pair("Reset Password", "Restablecer contraseña")
 )
 STATUS = gettext_noop("Hi")
@@ -114,6 +126,16 @@ async def _missing(r: Request) -> Response:
     raise NotFoundError()
 
 
+async def _broken(r: Request) -> Response:
+    del r
+    raise RuntimeError("oops")
+
+
+async def _no_model(r: Request) -> Response:
+    del r
+    raise model_not_found(_Person)
+
+
 async def _page(r: Request) -> Response:
     return await inertia.render("Home", {}, r=r)
 
@@ -136,6 +158,8 @@ def _routes(router: Router, cfg: Config) -> None:
         group.get("/choose", _choose)
         group.post("/signup", _signup)
         group.get("/missing", _missing)
+        group.get("/broken", _broken)
+        group.get("/no-model", _no_model)
         group.get("/page", _page)
         group.get("/stream", _stream)
 
@@ -217,9 +241,20 @@ async def test_validation_messages_are_translated(client: TestClient) -> None:
 
 
 async def test_error_details_are_translated(client: TestClient) -> None:
-    found = await client.get("/missing", headers={**ES, "Accept": "application/json"})
+    headers = {**ES, "Accept": "application/json"}
+    found = await client.get("/missing", headers=headers)
     assert found.status_code == 404
     assert "No encontrado" in found.text
+    assert (await client.get("/no-model", headers=headers)).json()["message"] == (
+        "_Person: no encontrado."
+    )
+
+
+async def test_errors_vary_on_the_language_too(client: TestClient) -> None:
+    for path in ("/missing", "/broken"):
+        response = await client.get(path, headers=ES)
+        assert response.status_code >= 400
+        assert "accept-language" in response.headers["vary"].lower()
 
 
 async def test_pages_receive_the_catalog_once_per_language(client: TestClient) -> None:
@@ -325,6 +360,54 @@ async def test_jobs_run_in_the_language_they_were_queued_in(options: Options) ->
                 await app.queue.dispatch(_Greet())
         await Worker(app.queue, stop_when_empty=True).run()
     assert SEEN == ["Hi", "Hola"]
+
+
+async def test_a_job_in_a_language_the_app_dropped_uses_the_default(options: Options) -> None:
+    SEEN.clear()
+    opts = dataclasses.replace(options, jobs=[_Greet])
+    async with App(opts) as app:
+        envelope = JobEnvelope(id="1", job_name="i18n.greet", payload={}, locale="fr")
+        await execute_envelope(app.queue, envelope)
+        await execute_envelope(app.queue, dataclasses.replace(envelope, locale="es-MX"))
+    assert SEEN == ["Hi", "Hola"]
+
+
+async def test_work_after_commit_keeps_the_language_of_its_block(options: Options) -> None:
+    seen: list[str] = []
+
+    async def later() -> None:
+        await asyncio.sleep(0)
+        seen.append(gettext("Hi"))
+
+    async with App(options) as app, app.scope(), app.db.transaction():
+        with use_locale("es"):
+            after_commit(later)
+            after_commit(lambda: seen.append(gettext("Hi")))
+        after_commit(lambda: seen.append(gettext("Hi")))
+    assert seen == ["Hola", "Hola", "Hi"]
+
+
+class _Greeter(Workflow):
+    async def run(self, ctx: Any, payload: Any) -> str:
+        del payload
+        await ctx.wait_for_signal("go")
+        SEEN.append(gettext("Hi"))
+        return "done"
+
+
+async def test_a_workflow_does_not_take_the_language_of_who_resumes_it(options: Options) -> None:
+    SEEN.clear()
+    opts = dataclasses.replace(options, workflows=[_Greeter])
+    async with App(opts) as app:
+        async with app.scope():
+            set_locale("es")
+            run_id = await app.workflows.start(_Greeter)
+        await Worker(app.queue, stop_when_empty=True).run()
+        async with app.scope():
+            set_locale("es")
+            await app.workflows.signal(run_id, "go")
+        await Worker(app.queue, stop_when_empty=True).run()
+    assert SEEN == ["Hi"]
 
 
 @dataclass
@@ -443,3 +526,37 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419
         assert expired.inertia_page()["props"]["message"] == "El token CSRF no coincide."
+
+
+class _Address(BaseModel):
+    street: str
+
+
+class _Order(BaseModel):
+    size: Literal["s", "m", "l"]
+    address: _Address
+    wait: timedelta
+
+
+async def test_choices_objects_and_json_wording_are_translated(options: Options) -> None:
+    async with App(options) as app, app.scope():
+        set_locale("es")
+        with pytest.raises(ValidationError) as caught:
+            await validate(_Order, {"size": "x", "address": 1, "wait": "1 xyz"})
+        assert caught.value.errors["size"] == ["Debe ser 's', 'm' o 'l'"]
+        json_errors = {
+            "model_type": "Input should be an object",
+            "time_delta_parsing": "Input should be a valid duration, bad",
+        }
+        translated = [
+            translate_pydantic(kind, {"error": "bad", "class_name": "A"}, text)
+            for kind, text in json_errors.items()
+        ]
+        assert translated == ["Debe ser un objeto", "Duración no válida: bad"]
+        # A custom error that reuses one of Pydantic's types keeps its braces.
+        assert translate_pydantic("greater_than", {"gt": 1}, "Above {gt}") == "Above {gt}"
+        # One choice that only looks like two.
+        choice = {"expected": "'a or b'"}
+        assert translate_pydantic("literal_error", choice, "Input should be 'a or b'") == (
+            "Debe ser 'a or b'"
+        )

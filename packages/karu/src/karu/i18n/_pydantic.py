@@ -30,14 +30,20 @@ _SAMPLE_CONTEXT: Final[dict[str, Any]] = {
 # Mistakes in the program, or messages Karu shows without Pydantic's own text.
 _NOT_FOR_USERS: Final = re.compile(
     r"value_error|assertion_error|recursion_|.*_argument|arguments_type|multiple_argument_values"
-    r"|frozen_(?:field|instance)|callable_type|dataclass_|model_|named_tuple|default_factory"
-    r"|(?:missing_sentinel|ellipsis)_error|iteration_error|complex_|fraction_|bytes_"
+    r"|frozen_(?:field|instance)|callable_type|dataclass_exact_type|default_factory"
+    r"|(?:missing_sentinel|ellipsis)_error|iteration_error|complex_|fraction_"
 )
-_JSON_WORDING: Final = (
+# Pydantic words these differently for JSON input, and offers no public way to list them.
+_JSON_TEMPLATES: Final = (
     "Input should be a valid array",
+    "Input should be an array or an object",
     "Input should be an object",
+    "Input should be null",
     "Input should be a valid duration",
+    "Input should be a valid duration, {error}",
 )
+# The end of a list of choices: "'a', 'b' or 'c'", "1 or 2".
+_LAST_CHOICE_RE: Final = re.compile(r"(.*['\d]) or ('[^']*'|\d+)")
 
 
 def _plural_parts(template: str) -> tuple[str, str, str] | None:
@@ -48,6 +54,13 @@ def _plural_parts(template: str) -> tuple[str, str, str] | None:
     return template.replace(_PLURAL_FIELD, ""), template.replace(_PLURAL_FIELD, "s"), match[1]
 
 
+def _translate_choices(choices: str) -> str:
+    match = _LAST_CHOICE_RE.fullmatch(choices)
+    if match is None:
+        return choices
+    return tr("{choices} or {last}", choices=match[1], last=match[2])
+
+
 def translate_pydantic(error_type: str, context: Mapping[str, Any] | None, message: str) -> str:
     """Return ``message`` in the current language, or unchanged when it has no translation."""
     values = dict(context or {})
@@ -55,8 +68,12 @@ def translate_pydantic(error_type: str, context: Mapping[str, Any] | None, messa
         known = PydanticKnownError(cast("Any", error_type), values or None)
     except (KeyError, TypeError, ValueError):
         return message  # A custom error type: its text belongs to the app.
+    if isinstance(choices := values.get("expected"), str):
+        values["expected"] = _translate_choices(choices)
     if known.message() != message:
-        return tr(message)  # Worded for JSON input, or by a custom error reusing this type.
+        # Worded for JSON input, or by a custom error reusing this type.
+        template = next((t for t in _JSON_TEMPLATES if fill(t, values) == message), None)
+        return tr(message) if template is None else tr(template, **values)
     if "actual_length" in values and values["actual_length"] is None:
         values["actual_length"] = tr("more")  # Pydantic stopped counting: "..., not more".
     template = known.message_template
@@ -84,5 +101,5 @@ def pydantic_messages() -> Iterator[tuple[str, str | None]]:
             continue
         parts = _plural_parts(template)
         yield (template, None) if parts is None else parts[:2]
-    for message in _JSON_WORDING:
-        yield message, None
+    for template in _JSON_TEMPLATES:
+        yield template, None

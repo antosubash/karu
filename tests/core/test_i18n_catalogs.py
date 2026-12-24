@@ -184,6 +184,22 @@ def test_edited_files_reload_only_when_asked_and_survive_a_mistake(tmp_path: Pat
     assert live.catalog("es").gettext("Hi") == "Buenas"
 
 
+def test_a_missing_plural_header_is_reported_with_the_line_to_add(tmp_path: Path) -> None:
+    path = write_po(tmp_path, "es", "")
+    days = 'msgid "{n} day"\nmsgid_plural "{n} days"\nmsgstr[0] "día"\nmsgstr[1] "días"\n'
+    path.write_text(pair("Yes", "Sí"), encoding="utf-8")
+    assert Translations(tmp_path).catalog("es").gettext("Yes") == "Sí"
+    path.write_text(days, encoding="utf-8")
+    with pytest.raises(TranslationFileError, match=r'add "Plural-Forms: nplurals=3'):
+        Translations(tmp_path)
+
+
+def test_a_file_that_cannot_be_opened_is_reported(tmp_path: Path) -> None:
+    write_po(tmp_path, "es", pair("Yes", "Sí")).with_name("karu.po").symlink_to("nowhere")
+    with pytest.raises(TranslationFileError, match=r"karu\.po"):
+        Translations(tmp_path)
+
+
 def test_every_problem_is_reported_when_the_app_starts(tmp_path: Path) -> None:
     write_po(tmp_path, "es", "broken")
     write_po(tmp_path, "fr", pair("Hi", "Salut"), "mesages")
@@ -216,7 +232,16 @@ def test_script_scanner_reads_quotes_escapes_and_line_breaks() -> None:
 
 def test_framework_messages_cover_rules_errors_and_pydantic() -> None:
     found = {m.msgid: m.plural for m in framework_messages()}
-    for text in ("The {field} has already been taken.", "Not Found", "Field required"):
-        assert text in found
+    for text in (
+        "The {field} has already been taken.",
+        "Not Found",
+        "Field required",
+        "{model} not found.",
+        "CSRF token mismatch: no active session.",
+        "OAuth authentication failed.",
+        "Input should be a valid dictionary or instance of {class_name}",
+        "Input should be null",
+    ):
+        assert text in found, text
     assert found["The password must be at least {n} character."] is not None
     assert not [text for text in found if "{expected_plural}" in text]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from karu._internal.errors import HttpError
 from karu._internal.scope import get_attr_without_masking
-from karu.i18n._translate import tr
+from karu.i18n._translate import translate_detail
 from karu.inertia.render import InertiaManager, validate_inertia_location
 from karu.middleware.base import Next
 from karu.web.request import Request
@@ -69,7 +69,7 @@ class InertiaMiddleware:
                 resp = await mgr.render(
                     r,
                     mgr.error_component,
-                    {"status": exc.status_code, "message": tr(exc.detail)},
+                    {"status": exc.status_code, "message": translate_detail(exc)},
                     status=exc.status_code,
                 )
                 for key, val in exc.headers.items():

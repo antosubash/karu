@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from karu._internal.hostpattern import matches_wildcard
-from karu.i18n._translate import tr
+from karu.i18n._translate import translate_detail
 from karu.middleware.base import Next
 from karu.validation.errors import ValidationError
 from karu.web.request import Request
@@ -90,7 +90,7 @@ class HandlePrecognition:
             if not filtered:
                 return precognition_success_response()
             return json_response(
-                {"message": tr(exc.detail), "errors": filtered},
+                {"message": translate_detail(exc), "errors": filtered},
                 status=422,
                 headers={"Precognition": "true"},
             )

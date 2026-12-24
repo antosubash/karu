@@ -9,8 +9,10 @@ import pytest
 
 from app.bootstrap import STARTER_ROOT, create_options
 from karu import App, Options, Registrar
-from karu.config import read_testing_env
+from karu.config import Env, read_testing_env
 from karu.crypt import generate_key
+from karu.i18n._check import check_app
+from karu.i18n._extract import extract_app
 from karu.testing import TestClient, assert_translations_complete
 
 HANDLER = """
@@ -38,15 +40,21 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _app(root: Path) -> App:
-    return App(
-        Options(
-            env=read_testing_env({"APP_KEY": generate_key()}, root=root),
-            base_path=root,
-            views_path=str(root / "views"),
-            locales_path="locales",
-        )
+def _env(root: Path, **values: str) -> Env:
+    return read_testing_env({"APP_KEY": generate_key(), **values}, root=root)
+
+
+def _options(root: Path) -> Options:
+    return Options(
+        env=_env(root),
+        base_path=root,
+        views_path=str(root / "views"),
+        locales_path="locales",
     )
+
+
+def _app(root: Path) -> App:
+    return App(_options(root))
 
 
 async def _run(root: Path, *argv: str) -> tuple[int, str]:
@@ -242,3 +250,41 @@ async def test_scan_reports_unreadable_files_and_skips_only_top_level_output(roo
     messages = _file(root).read_text(encoding="utf-8")
     assert "In app/public" in messages
     assert '"In public"' not in messages
+
+
+async def test_extract_only_warns_about_text_it_would_miss(root: Path) -> None:
+    (root / "app" / "calls.py").write_text(
+        "from karu.i18n import gettext as _\n\n\n"
+        "def fine(row, labels):\n"
+        '    return _(row["status"]), _(labels.get("title")), _(row["a"] + row["b"])\n\n\n'
+        "def missed(name, new):\n"
+        '    _("Hi " + name)\n'
+        '    _("Hi {}".format(name))\n'
+        '    _("New" if new else "Old")\n'
+    )
+    (root / "views" / "calls.html").write_text(
+        '{{ _(row["status"]) }}{{ _(labels.get("title")) }}\n'
+        '{{ _("Hi " ~ name) }}\n{{ _("Hi %s"|format(name)) }}\n{{ _("New" if new else "Old") }}\n'
+    )
+    problems = extract_app(root, _app(root).views).problems
+    assert [p.partition(": ")[0] for p in problems] == [
+        *(f"app/calls.py:{line}" for line in (9, 10, 11)),
+        *(f"views/calls.html:{line}" for line in (2, 3, 4)),
+    ]
+
+
+async def test_check_knows_folder_names_and_the_default_language(root: Path) -> None:
+    code, output = await _run(root, "i18n:check")
+    assert (code, "no translations yet" in output) == (0, True)
+    await _run(root, "i18n:extract", "es_MX")
+    report = check_app(_app(root), ["es_MX"])
+    assert any("not translated: 'Paid'" in p for p in report.problems)
+    german = dataclasses.replace(_options(root), env=_env(root, APP_LOCALE="de"))
+    assert any("APP_LOCALE is 'de'" in p for p in check_app(App(german)).problems)
+
+
+async def test_extract_refuses_a_plural_rule_browsers_cannot_use(root: Path) -> None:
+    (root / "Page.tsx").write_text('ngettext("{n} order", "{n} orders", n)')
+    code, output = await _run(root, "i18n:extract", "kw")
+    assert (code, "not supported in the browser" in output) == (1, True)
+    _app(root)  # still starts

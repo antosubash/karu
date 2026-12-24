@@ -61,7 +61,16 @@ __all__ = [
 class UnitScope:
     """Isolated per-unit-of-work state stored in a single ContextVar."""
 
-    __slots__ = ("app", "clock", "extras", "finisher", "locale", "once", "request")
+    __slots__ = (
+        "app",
+        "clock",
+        "extras",
+        "finisher",
+        "locale",
+        "locale_negotiated",
+        "once",
+        "request",
+    )
 
     def __init__(
         self,
@@ -79,6 +88,8 @@ class UnitScope:
         self.finisher: Finisher | None = finisher
         self.request: Any = request
         self.locale: str | None = locale
+        #: Whether the response depends on the ``Accept-Language`` header.
+        self.locale_negotiated = False
         self.extras: dict[str, Any] | None = None
 
     def ensure_once(self) -> OnceStore:
@@ -178,8 +189,26 @@ def after_commit(fn: FinishCallback) -> Awaitable[Any] | Any | None:
     """Defer fn until the outermost tx commits, else run now and return its (awaitable) result."""
     tx = _tx_scope.get()
     if tx is not None:
-        return tx.after_commit(fn)
+        return tx.after_commit(_keep_locale(fn))
     return fn()
+
+
+def _keep_locale(fn: FinishCallback) -> FinishCallback:
+    """Run ``fn`` in the language of the ``use_locale`` block that is active now, if any."""
+    locale = _locale_override.get()
+    if locale is None:
+        return fn
+
+    async def finish(result: Awaitable[Any]) -> Any:
+        with override_locale(locale):
+            return await result
+
+    def run() -> Any:
+        with override_locale(locale):
+            result = fn()
+        return finish(result) if inspect.isawaitable(result) else result
+
+    return run
 
 
 def chosen_locale() -> str | None:
@@ -192,7 +221,7 @@ def chosen_locale() -> str | None:
 
 
 @contextlib.contextmanager
-def override_locale(locale: str) -> Generator[None]:
+def override_locale(locale: str | None) -> Generator[None]:
     token = _locale_override.set(locale)
     try:
         yield

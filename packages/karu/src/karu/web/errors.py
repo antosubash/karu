@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from karu._internal.errors import HttpError, ValidationError
-from karu.i18n._translate import current_locale, tr
+from karu.i18n._translate import current_locale, tr, translate_detail
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
@@ -136,7 +136,7 @@ def render_error(
     del errors_cfg
     if isinstance(exc, HttpError):
         status = exc.status_code
-        detail = tr(exc.detail)
+        detail = translate_detail(exc)
         headers = exc.headers
     else:
         status = 500

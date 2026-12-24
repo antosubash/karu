@@ -69,12 +69,17 @@ def read_po(path: Path) -> Catalog:
     # The folder names the language, for files without a header.
     locale = path.parent.parent.name.replace("-", "_")
     try:
-        with path.open("rb") as file:
-            return pofile.read_po(file, locale=locale, abort_invalid=True)
+        content = path.read_bytes()
+        catalog = pofile.read_po(io.BytesIO(content), locale=locale, abort_invalid=True)
     except pofile.PoFileError as exc:
         raise TranslationFileError(f"{path}:{exc.lineno + 1}: {exc}") from None
-    except (ValueError, LookupError, IndexError) as exc:
+    except (OSError, ValueError, LookupError, IndexError) as exc:
         raise TranslationFileError(f"{path}: {exc}") from None
+    if b"Plural-Forms:" not in content and any(m.pluralizable for m in catalog):
+        # Babel would assume the language's usual rule, and drop translations that don't fit it.
+        rule = catalog.plural_forms
+        raise TranslationFileError(f'{path}: add "Plural-Forms: {rule}\\n" to the header')
+    return catalog
 
 
 def write_po(path: Path, catalog: Catalog) -> None:

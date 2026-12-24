@@ -94,7 +94,9 @@ def decode_provider_json(resp: httpx.Response, endpoint: str) -> Any:
     try:
         return resp.json()
     except ValueError as exc:
-        raise OAuthError(f"OAuth {endpoint} endpoint returned invalid JSON.") from exc
+        raise OAuthError(
+            "OAuth {endpoint} endpoint returned invalid JSON.", values={"endpoint": endpoint}
+        ) from exc
 
 
 def _pkce_challenge(verifier: str) -> str:
@@ -136,7 +138,9 @@ class OAuthProvider:
 
     def _require_config(self) -> OAuthConfig:
         if self._config is None:
-            raise OAuthError(f"OAuth provider {self.name!r} has no default OAuthConfig.")
+            raise OAuthError(
+                "OAuth provider '{name}' has no default OAuthConfig.", values={"name": self.name}
+            )
         return self._config
 
     def _client(self) -> httpx.AsyncClient:
@@ -215,7 +219,9 @@ class OAuthProvider:
         if denied:
             # Such as "access_denied" when the person presses Cancel. Anyone can put text here.
             known = denied if _ERROR_CODE.fullmatch(denied) else "unknown error"
-            raise OAuthError(f"The OAuth provider refused the login: {known}.")
+            raise OAuthError(
+                "The OAuth provider refused the login: {reason}.", values={"reason": known}
+            )
         code = r.query_params.get("code", "")
         if not code:
             raise OAuthError("Missing OAuth authorization code.")
@@ -234,7 +240,9 @@ class OAuthProvider:
             async with self._client() as client:
                 return await self._exchange(client, form, cfg, pending)
         except httpx.HTTPError as exc:
-            raise OAuthError(f"Could not reach the OAuth provider {self.name!r}.") from exc
+            raise OAuthError(
+                "Could not reach the OAuth provider '{name}'.", values={"name": self.name}
+            ) from exc
 
     async def _exchange(
         self,
@@ -250,7 +258,10 @@ class OAuthProvider:
             headers={"Accept": "application/json"},
         )
         if token_resp.status_code != 200:
-            raise OAuthError(f"OAuth token exchange failed with status {token_resp.status_code}.")
+            raise OAuthError(
+                "OAuth token exchange failed with status {status}.",
+                values={"status": token_resp.status_code},
+            )
         token_data = decode_provider_json(token_resp, "token")
         if not isinstance(token_data, Mapping):
             raise OAuthError("OAuth token endpoint returned a non-object payload.")
@@ -282,7 +293,10 @@ class OAuthProvider:
             headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
         )
         if resp.status_code != 200:
-            raise OAuthError(f"OAuth userinfo request failed with status {resp.status_code}.")
+            raise OAuthError(
+                "OAuth userinfo request failed with status {status}.",
+                values={"status": resp.status_code},
+            )
         payload = decode_provider_json(resp, "userinfo")
         if not isinstance(payload, dict):
             raise OAuthError("OAuth userinfo endpoint returned a non-object payload.")

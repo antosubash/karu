@@ -46,7 +46,9 @@ class SetLocale:
             unit.locale = saved
             return await next(r)
         unit.locale = translations.negotiate(r.headers.get("accept-language", ""))
-        return (await next(r)).with_vary("Accept-Language")
+        # The kernel adds the Vary header, which error responses need as well.
+        unit.locale_negotiated = True
+        return await next(r)
 
 
 def remember_locale(r: Request, locale: str) -> None:

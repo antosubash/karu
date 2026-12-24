@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from karu._internal.json import encode_json_str
 from karu.i18n._plurals import plural_table
@@ -24,6 +24,9 @@ from karu.i18n._po import (
     read_po,
 )
 
+if TYPE_CHECKING:
+    from babel.messages.catalog import Catalog
+
 __all__ = [
     "FRAMEWORK_DOMAIN",
     "FRONTEND_DOMAIN",
@@ -31,6 +34,7 @@ __all__ = [
     "Translations",
     "catalog_path",
     "find_locales",
+    "frontend_plurals",
     "normalize_locale",
     "parents",
 ]
@@ -93,7 +97,7 @@ def find_locales(root: Path) -> dict[str, Path]:
 class _Loaded:
     locales: tuple[str, ...]
     catalogs: dict[tuple[str, str], gettext.NullTranslations] = field(default_factory=dict)
-    frontend: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    frontend: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)
     signature: tuple[tuple[str, int, int], ...] = ()
 
 
@@ -133,7 +137,10 @@ class Translations:
         return sorted(p for root in roots for p in root.glob("*/LC_MESSAGES/*.po"))
 
     def _signature(self) -> tuple[tuple[str, int, int], ...]:
-        stats = ((str(p), p.stat()) for p in self._files())
+        try:
+            stats = [(str(p), p.stat()) for p in self._files()]
+        except OSError as exc:
+            raise TranslationFileError(str(exc)) from None
         return tuple((name, st.st_mtime_ns, st.st_size) for name, st in stats)
 
     def _load(self) -> _Loaded:
@@ -170,14 +177,15 @@ class Translations:
                 ]
                 found = [c for p in paths if p.is_file() and (c := compile_file(p)) is not None]
                 loaded.catalogs[locale, domain] = _chain(found)
-            loaded.frontend[locale] = []
+            frontend: list[dict[str, Any]] = []
             for name in names:
                 path = own[name] / "LC_MESSAGES" / f"{FRONTEND_DOMAIN}.po" if name in own else None
                 if path is not None and path.is_file() and compile_file(path) is not None:
                     try:
-                        loaded.frontend[locale].append(_frontend_catalog(path))
+                        frontend.append(_frontend_catalog(path))
                     except TranslationFileError as exc:
                         problems.append(str(exc))
+            loaded.frontend[locale] = _frontend_prop(locale, loaded.locales, frontend)
         if problems:
             raise TranslationFileError("\n".join(dict.fromkeys(problems)))
         return loaded
@@ -191,7 +199,7 @@ class Translations:
             if signature == self._loaded.signature:
                 return
             self._loaded = self._load()
-        except (TranslationFileError, OSError) as exc:
+        except TranslationFileError as exc:
             _logger.warning("i18n.reload_failed: %s", exc)
 
     def match(self, locale: str) -> str | None:
@@ -228,13 +236,7 @@ class Translations:
 
     def frontend(self, locale: str) -> tuple[str, dict[str, Any]]:
         """Return a content-based key and the data the ``useI18n`` hook reads for ``locale``."""
-        payload = {
-            "locale": locale,
-            "locales": list(self.locales),
-            "catalogs": self._loaded.frontend.get(self.match(locale) or self.default, []),
-        }
-        digest = hashlib.sha256(encode_json_str(payload).encode()).hexdigest()[:12]
-        return f"i18n:{locale}:{digest}", payload
+        return self._loaded.frontend[self.match(locale) or self.default]
 
 
 def _chain(catalogs: Iterable[gettext.GNUTranslations]) -> gettext.NullTranslations:
@@ -250,12 +252,25 @@ def _chain(catalogs: Iterable[gettext.GNUTranslations]) -> gettext.NullTranslati
     return head if head is not None else _UNTRANSLATED
 
 
-def _frontend_catalog(path: Path) -> dict[str, Any]:
-    po = read_po(path)
+def _frontend_prop(
+    locale: str, locales: Sequence[str], catalogs: list[dict[str, Any]]
+) -> tuple[str, dict[str, Any]]:
+    payload = {"locale": locale, "locales": list(locales), "catalogs": catalogs}
+    digest = hashlib.sha256(encode_json_str(payload).encode()).hexdigest()[:12]
+    return f"i18n:{locale}:{digest}", payload
+
+
+def frontend_plurals(po: Catalog, path: Path) -> list[int]:
+    """Return the plural rule of ``po`` as the table that browsers use."""
     try:
-        table = plural_table(plural_expression(po, path))
+        return plural_table(plural_expression(po, path))
     except ValueError as exc:
         raise TranslationFileError(f"{path}: {exc}") from None
+
+
+def _frontend_catalog(path: Path) -> dict[str, Any]:
+    po = read_po(path)
+    table = frontend_plurals(po, path)
     messages: dict[str, str | list[str]] = {}
     for message in po:
         text, plural = message_texts(message)

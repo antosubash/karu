@@ -70,6 +70,12 @@ class BoundedReceive:
     def max_bytes(self) -> int:
         return self._max_bytes
 
+    def _too_large(self) -> PayloadTooLargeError:
+        return PayloadTooLargeError(
+            "Request body exceeds maximum allowed size of {size} bytes.",
+            values={"size": self._max_bytes},
+        )
+
     def set_limit(self, max_bytes: int) -> None:
         """Adjust the active streaming byte cap and validate declared/consumed bytes."""
         self._max_bytes = max_bytes
@@ -80,23 +86,17 @@ class BoundedReceive:
             len(self._cached_body) if self._cached_body is not None else 0,
         )
         if consumed > self._max_bytes:
-            raise PayloadTooLargeError(
-                f"Request body exceeds maximum allowed size of {self._max_bytes} bytes."
-            )
+            raise self._too_large()
 
     def check_content_length(self) -> None:
         """Reject upfront when a declared Content-Length exceeds max_bytes."""
         if self._content_length is not None and self._content_length > self._max_bytes:
-            raise PayloadTooLargeError(
-                f"Request body exceeds maximum allowed size of {self._max_bytes} bytes."
-            )
+            raise self._too_large()
 
     def _charge(self, size: int) -> None:
         self._bytes_read += size
         if self._bytes_read > self._max_bytes:
-            raise PayloadTooLargeError(
-                f"Request body exceeds maximum allowed size of {self._max_bytes} bytes."
-            )
+            raise self._too_large()
 
     async def _receive_chunk(self) -> bytes:
         try:

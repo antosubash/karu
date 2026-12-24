@@ -68,7 +68,7 @@ def summary(name: str, count: int, status: str) -> list[str]:
 - **`pgettext(context, text)`** keeps apart equal texts that need different translations. `npgettext` combines both.
 - **`gettext_noop(text)`** marks a constant. Module-level code runs before there is a language, so translate it where you use it.
 
-Jinja templates have the same functions as globals, plus `locale()`: `<html lang="{{ locale() }}">` and `{{ _("Hello {name}", name=user.name) }}`. The result is escaped as usual.
+Jinja templates have the same functions as globals, plus `locale()`: `<html lang="{{ locale() }}">` and `{{ _("Hello {name}", name=user.name) }}`. The result is escaped as usual. Don't translate in a `{% set %}` at the top of a file that others `{% import %}`: Jinja runs it once and keeps the first visitor's language. Translate inside the macro instead.
 
 ## Which language is used
 
@@ -104,7 +104,7 @@ URLs that match no route skip the web middleware. The fallback handler in new ap
 ## Jobs, emails and notifications
 
 - A queued job runs in the language that was active when it was dispatched. Background work keeps the language of its request.
-- Scheduled tasks and commands start in `APP_LOCALE`.
+- Scheduled tasks, commands and workflows start in `APP_LOCALE`. A workflow can be resumed by someone else, days later, so put the language in its payload and wrap the texts in `use_locale`.
 - Notifications, password reset and email verification messages use the recipient's `preferred_locale`. For other mail, wrap the send:
 
 ```python

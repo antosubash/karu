@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any, Final
 
 import jinja2
-from jinja2.ext import extract_from_ast
+from jinja2 import nodes
 
-__all__ = ["Extraction", "Message", "extract_app", "scan_calls", "scan_script"]
+__all__ = ["Extraction", "Message", "extract_app", "function_name", "scan_calls", "scan_script"]
 
 # Function name -> how many leading string arguments it takes.
 _FUNCTIONS: Final[dict[str, int]] = {
@@ -76,18 +76,45 @@ class Extraction:
             message.references.append(path)
 
 
-def _function_name(node: ast.expr) -> str | None:
+def function_name(node: ast.expr) -> str | None:
     if isinstance(node, ast.Name):
         return node.id
     # ``i18n.gettext(...)``, but not ``something._(...)``.
     return node.attr if isinstance(node, ast.Attribute) and node.attr != "_" else None
 
 
-def _holds_text(node: ast.AST) -> bool:
-    return any(
-        isinstance(n, ast.JoinedStr) or (isinstance(n, ast.Constant) and isinstance(n.value, str))
-        for n in ast.walk(node)
-    )
+def _is_text(node: ast.expr) -> bool:
+    """Whether ``node`` is text or puts text together, unlike ``row["status"]``."""
+    match node:
+        case ast.Constant(value=str()) | ast.JoinedStr():
+            return True
+        case ast.BinOp(left=first, right=second) | ast.IfExp(body=first, orelse=second):
+            return _is_text(first) or _is_text(second)
+        case ast.BoolOp(values=choices):
+            return any(map(_is_text, choices))
+        case ast.Call(func=ast.Attribute(value=owner)):  # "Hi {}".format(name)
+            return _is_text(owner)
+        case _:
+            return False
+
+
+def _is_template_text(node: nodes.Node) -> bool:
+    """Do the same as ``_is_text`` for a Jinja expression."""
+    match node:
+        case nodes.Const(value=str()):
+            return True
+        case nodes.Concat(nodes=parts):
+            return any(map(_is_template_text, parts))
+        case nodes.BinExpr(left=first, right=second):
+            return _is_template_text(first) or _is_template_text(second)
+        case nodes.CondExpr(expr1=first, expr2=second):
+            return _is_template_text(first) or (second is not None and _is_template_text(second))
+        case nodes.Filter(node=nodes.Node() as owner):  # "Hi %s"|format(name)
+            return _is_template_text(owner)
+        case nodes.Call(node=nodes.Getattr(node=owner)):
+            return _is_template_text(owner)
+        case _:
+            return False
 
 
 def scan_calls(tree: ast.AST, names: Mapping[str, int]) -> Iterator[Call]:
@@ -98,7 +125,7 @@ def scan_calls(tree: ast.AST, names: Mapping[str, int]) -> Iterator[Call]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        name = _function_name(node.func)
+        name = function_name(node.func)
         if name is None or name not in names:
             continue
         args = node.args[: names[name]]
@@ -107,7 +134,7 @@ def scan_calls(tree: ast.AST, names: Mapping[str, int]) -> Iterator[Call]:
         )
         if len(strings) == names[name]:
             yield node.lineno, name, strings
-        elif any(_holds_text(a) for a in args):
+        elif any(map(_is_text, args)):
             yield node.lineno, name, None
 
 
@@ -124,7 +151,7 @@ def _module_level_calls(tree: ast.AST) -> set[int]:
             continue
         if isinstance(node, ast.Lambda):
             continue
-        if isinstance(node, ast.Call) and _function_name(node.func) in _FUNCTIONS:
+        if isinstance(node, ast.Call) and function_name(node.func) in _FUNCTIONS:
             lines.add(node.lineno)
         pending.extend(ast.iter_child_nodes(node))
     return lines
@@ -152,11 +179,18 @@ def _scan_template(env: jinja2.Environment, path: Path, where: str, out: Extract
     except (OSError, jinja2.TemplateSyntaxError, UnicodeDecodeError) as exc:
         out.problems.append(f"{where}: {exc}")
         return
-    for line, name, raw in extract_from_ast(tree, tuple(_FUNCTIONS)):
-        args = raw if isinstance(raw, tuple) else (raw,)
-        strings = tuple(s for s in args[: _FUNCTIONS[name]] if isinstance(s, str))
+    for call in tree.find_all(nodes.Call):
+        if not isinstance(call.node, nodes.Name) or call.node.name not in _FUNCTIONS:
+            continue
+        name = call.node.name
+        args = call.args[: _FUNCTIONS[name]]
+        strings = tuple(
+            a.value for a in args if isinstance(a, nodes.Const) and isinstance(a.value, str)
+        )
         if len(strings) == _FUNCTIONS[name]:
-            out.add("messages", f"{where}:{line}", name, strings)
+            out.add("messages", f"{where}:{call.lineno}", name, strings)
+        elif any(map(_is_template_text, args)):
+            out.problems.append(f"{where}:{call.lineno}: {name}(): {_NOT_LITERAL}")
 
 
 def _unescape_script(text: str) -> str:

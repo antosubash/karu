@@ -36,12 +36,14 @@ function fill(text: string, values: Values): string {
   );
 }
 
-function pluralIndex(table: number[], count: number): number {
-  const n = Math.abs(Math.trunc(count));
-  if (n < 200) {
-    return table[n];
+function pluralForm(forms: string[], table: number[], n: number): string {
+  if (!Number.isInteger(n) || n < 0) {
+    return forms[forms.length - 1]; // the general form, as in "1.5 hours"
   }
-  return n % 1_000_000 === 0 ? table[200] : table[100 + (n % 100)];
+  if (n < 200) {
+    return forms[table[n]];
+  }
+  return forms[n % 1_000_000 === 0 ? table[200] : table[100 + (n % 100)]];
 }
 
 export function createI18n(props?: I18nProps): I18n {
@@ -68,7 +70,7 @@ export function createI18n(props?: I18nProps): I18n {
     for (const { messages, plural: table } of catalogs) {
       const found = Object.hasOwn(messages, key) ? messages[key] : undefined;
       if (Array.isArray(found)) {
-        return fill(found[pluralIndex(table, n)], filled);
+        return fill(pluralForm(found, table, n), filled);
       }
     }
     return fill(n === 1 ? singular : plural, filled);

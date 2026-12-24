@@ -23,8 +23,33 @@ msgstr "Solicitud incorrecta"
 msgid "CSRF token mismatch."
 msgstr "El token CSRF no coincide."
 
+msgid "CSRF token mismatch: no active session."
+msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
+
+#, python-brace-format
+msgid "Could not reach the OAuth provider '{name}'."
+msgstr "No se pudo conectar con el proveedor de OAuth '{name}'."
+
 msgid "Current password is incorrect."
 msgstr "La contraseña actual es incorrecta."
+
+#, python-brace-format
+msgid "Data should be valid {encoding}: {encoding_error}"
+msgstr "Los datos deben ser {encoding} válido: {encoding_error}"
+
+#, python-brace-format
+msgid "Data should have at least {min_length} byte"
+msgid_plural "Data should have at least {min_length} bytes"
+msgstr[0] "Los datos deben tener al menos {min_length} byte"
+msgstr[1] "Los datos deben tener al menos {min_length} bytes"
+msgstr[2] "Los datos deben tener al menos {min_length} bytes"
+
+#, python-brace-format
+msgid "Data should have at most {max_length} byte"
+msgid_plural "Data should have at most {max_length} bytes"
+msgstr[0] "Los datos deben tener como máximo {max_length} byte"
+msgstr[1] "Los datos deben tener como máximo {max_length} bytes"
+msgstr[2] "Los datos deben tener como máximo {max_length} bytes"
 
 msgid "Date should be in the future"
 msgstr "La fecha debe ser futura"
@@ -59,6 +84,15 @@ msgstr[0] "El valor no debe tener más de {whole_digits} dígito antes del separ
 msgstr[1] "El valor no debe tener más de {whole_digits} dígitos antes del separador decimal"
 msgstr[2] "El valor no debe tener más de {whole_digits} dígitos antes del separador decimal"
 
+msgid "Duplicate expires parameter."
+msgstr "El parámetro expires está repetido."
+
+msgid "Duplicate signature parameter."
+msgstr "El parámetro signature está repetido."
+
+msgid "Duplicate signed storage query parameter."
+msgstr "Hay un parámetro firmado repetido."
+
 msgid "Email address is not verified."
 msgstr "La dirección de correo no está verificada."
 
@@ -78,12 +112,20 @@ msgstr "Acceso prohibido"
 msgid "Input should be None"
 msgstr "El valor debe estar vacío"
 
+#, python-brace-format
+msgid "Input should be a dictionary or an instance of {class_name}"
+msgstr "Debe ser un objeto"
+
 msgid "Input should be a finite number"
 msgstr "El valor debe ser un número finito"
 
 #, python-brace-format
 msgid "Input should be a multiple of {multiple_of}"
 msgstr "El valor debe ser múltiplo de {multiple_of}"
+
+#, python-brace-format
+msgid "Input should be a tuple, list, dictionary or an instance of {class_name}"
+msgstr "Debe ser una lista o un objeto"
 
 msgid "Input should be a valid Counter"
 msgstr "El valor debe ser un contador válido"
@@ -107,6 +149,9 @@ msgstr "El valor debe ser verdadero o falso"
 
 msgid "Input should be a valid boolean, unable to interpret input"
 msgstr "El valor debe ser verdadero o falso"
+
+msgid "Input should be a valid bytes"
+msgstr "Deben ser datos binarios válidos"
 
 msgid "Input should be a valid date"
 msgstr "El valor debe ser una fecha válida"
@@ -139,8 +184,19 @@ msgstr "El valor debe ser una cola válida"
 msgid "Input should be a valid dictionary"
 msgstr "El valor debe ser un diccionario válido"
 
+#, python-brace-format
+msgid "Input should be a valid dictionary or instance of {class_name}"
+msgstr "Debe ser un objeto"
+
+msgid "Input should be a valid dictionary or object to extract fields from"
+msgstr "Debe ser un objeto"
+
 msgid "Input should be a valid duration"
 msgstr "El valor debe ser una duración válida"
+
+#, python-brace-format
+msgid "Input should be a valid duration, {error}"
+msgstr "Debe ser una duración válida: {error}"
 
 msgid "Input should be a valid frozendict"
 msgstr "El valor debe ser un diccionario inmutable válido"
@@ -192,6 +248,9 @@ msgstr "El valor debe ser una duración válida, {error}"
 msgid "Input should be a valid tuple"
 msgstr "El valor debe ser una tupla válida"
 
+msgid "Input should be an array or an object"
+msgstr "Debe ser una lista o un objeto"
+
 msgid "Input should be an object"
 msgstr "El valor debe ser un objeto"
 
@@ -224,6 +283,9 @@ msgstr "El valor debe ser menor o igual que {le}"
 msgid "Input should be less than {lt}"
 msgstr "El valor debe ser menor que {lt}"
 
+msgid "Input should be null"
+msgstr "Debe estar vacío"
+
 #, python-brace-format
 msgid "Input should be {expected}"
 msgstr "El valor debe ser {expected}"
@@ -245,6 +307,9 @@ msgstr "El valor no cumple la sintaxis estricta de las URL, {error}"
 msgid "Internal Server Error"
 msgstr "Error interno del servidor"
 
+msgid "Invalid JSON request body."
+msgstr "La solicitud no contiene JSON válido."
+
 #, python-brace-format
 msgid "Invalid JSON: {error}"
 msgstr "JSON no válido: {error}"
@@ -253,8 +318,28 @@ msgstr "JSON no válido: {error}"
 msgid "Invalid datetime object, got {error}"
 msgstr "Fecha y hora no válidas: {error}"
 
+msgid "Invalid expires parameter."
+msgstr "El parámetro expires no es válido."
+
+#, python-brace-format
+msgid "Invalid route parameter '{name}'."
+msgstr "El parámetro '{name}' de la dirección no es válido."
+
+msgid "Invalid signature encoding."
+msgstr "La codificación de la firma no es válida."
+
+msgid "Invalid signature or expires encoding."
+msgstr "La codificación de la firma o de expires no es válida."
+
 msgid "Invalid signature."
 msgstr "Firma no válida."
+
+msgid "Invalid storage URL signature."
+msgstr "La firma de la URL del archivo no es válida."
+
+#, python-brace-format
+msgid "Invalid {name} parameter encoding."
+msgstr "La codificación del parámetro {name} no es válida."
 
 msgid "JSON input should be string, bytes or bytearray"
 msgstr "El JSON debe ser un texto o bytes"
@@ -262,11 +347,69 @@ msgstr "El JSON debe ser un texto o bytes"
 msgid "Keys should be strings"
 msgstr "Las claves deben ser textos"
 
+msgid "Malformed expires parameter."
+msgstr "El parámetro expires no tiene el formato correcto."
+
+msgid "Malformed signature parameter."
+msgstr "El parámetro signature no tiene el formato correcto."
+
+msgid "Malformed signed storage query parameter."
+msgstr "Un parámetro firmado no tiene el formato correcto."
+
 msgid "Method Not Allowed"
 msgstr "Método no permitido"
 
+msgid "Missing OAuth authorization code."
+msgstr "Falta el código de autorización de OAuth."
+
+msgid "Missing URL signature."
+msgstr "Falta la firma de la URL."
+
+msgid "Missing signature or expires parameter."
+msgstr "Falta el parámetro signature o expires."
+
+msgid "Missing storage URL signature."
+msgstr "Falta la firma de la URL del archivo."
+
+msgid "No URL generator configured for signature verification."
+msgstr "No hay un generador de URL configurado para verificar la firma."
+
 msgid "Not Found"
 msgstr "No encontrado"
+
+msgid "OAuth authentication failed."
+msgstr "No se pudo iniciar sesión con OAuth."
+
+#, python-brace-format
+msgid "OAuth provider '{name}' has no default OAuthConfig."
+msgstr "El proveedor de OAuth '{name}' no tiene un OAuthConfig predeterminado."
+
+msgid "OAuth redirect requires an active session."
+msgstr "La redirección de OAuth necesita una sesión activa."
+
+msgid "OAuth token endpoint returned a non-object payload."
+msgstr "El servicio de tokens de OAuth no devolvió un objeto."
+
+#, python-brace-format
+msgid "OAuth token exchange failed with status {status}."
+msgstr "El intercambio de tokens de OAuth falló con el estado {status}."
+
+msgid "OAuth token response missing access_token."
+msgstr "Falta access_token en la respuesta de OAuth."
+
+msgid "OAuth userinfo endpoint returned a non-object payload."
+msgstr "El servicio de usuarios de OAuth no devolvió un objeto."
+
+#, python-brace-format
+msgid "OAuth userinfo request failed with status {status}."
+msgstr "La consulta del usuario en OAuth falló con el estado {status}."
+
+msgid "OAuth userinfo response has no user id."
+msgstr "La respuesta de OAuth no incluye el identificador del usuario."
+
+#, python-brace-format
+msgid "OAuth {endpoint} endpoint returned invalid JSON."
+msgstr "El servicio {endpoint} de OAuth devolvió JSON no válido."
 
 msgid "Payload Too Large"
 msgstr "Contenido demasiado grande"
@@ -274,8 +417,30 @@ msgstr "Contenido demasiado grande"
 msgid "Please confirm."
 msgstr "Confirma, por favor."
 
+msgid "Presence channels need an authenticated member id."
+msgstr "Los canales de presencia necesitan un miembro autenticado."
+
+msgid "Query returned no rows."
+msgstr "La consulta no devolvió resultados."
+
 msgid "Request Timeout"
 msgstr "Tiempo de espera agotado"
+
+#, python-brace-format
+msgid "Request body exceeds maximum allowed size of {size} bytes."
+msgstr "La solicitud supera el tamaño máximo de {size} bytes."
+
+msgid "Request body is empty."
+msgstr "La solicitud está vacía."
+
+msgid "Request body read timed out."
+msgstr "La solicitud tardó demasiado en llegar."
+
+msgid "Request does not expose raw ASGI path/query bytes."
+msgstr "La solicitud no incluye la dirección original."
+
+msgid "Request handler timed out."
+msgstr "La respuesta tardó demasiado."
 
 msgid "Reset Password"
 msgstr "Restablecer contraseña"
@@ -285,6 +450,12 @@ msgstr "Los elementos del conjunto no son válidos"
 
 msgid "Signature has expired."
 msgstr "La firma ha caducado."
+
+msgid "Signed Content-Type header mismatch."
+msgstr "La cabecera Content-Type no coincide con la firmada."
+
+msgid "Storage URL signature has expired."
+msgstr "La firma de la URL del archivo ha caducado."
 
 msgid "String should contain only ASCII characters"
 msgstr "El texto solo debe contener caracteres ASCII"
@@ -309,6 +480,10 @@ msgstr "El texto debe seguir el patrón '{pattern}'"
 
 msgid "Thank you"
 msgstr "Gracias"
+
+#, python-brace-format
+msgid "The OAuth provider refused the login: {reason}."
+msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
 
 msgid "The field is invalid."
 msgstr "El campo no es válido."
@@ -413,6 +588,9 @@ msgstr[2] "{field} no debe superar los {n} bytes."
 msgid "This action is unauthorized."
 msgstr "No tienes permiso para realizar esta acción."
 
+msgid "This channel subscription is not authorized."
+msgstr "No tienes permiso para suscribirte a este canal."
+
 msgid "This link is invalid or has expired."
 msgstr "Este enlace no es válido o ha caducado."
 
@@ -458,12 +636,28 @@ msgid "Unauthorized"
 msgstr "No autorizado"
 
 #, python-brace-format
+msgid "Unknown social OAuth provider: '{name}'."
+msgstr "Proveedor de OAuth desconocido: '{name}'."
+
+msgid "Untrusted host header."
+msgstr "La cabecera Host no es de confianza."
+
+#, python-brace-format
 msgid ""
 "Use the following link to reset your password:\n"
 "{url}"
 msgstr ""
 "Usa este enlace para restablecer tu contraseña:\n"
 "{url}"
+
+msgid "Verification link email hash mismatch."
+msgstr "El enlace de verificación no corresponde a este correo electrónico."
+
+msgid "Verification link user ID mismatch."
+msgstr "El enlace de verificación no corresponde a este usuario."
+
+msgid "Verification request requires an active App."
+msgstr "La verificación necesita una aplicación activa."
 
 msgid "Verify Email Address"
 msgstr "Verifica tu correo electrónico"
@@ -489,6 +683,13 @@ msgstr "Tu respuesta se ha enviado. Si ya había una decisión, cuenta la primer
 msgid "more"
 msgstr "más"
 
+msgid "socket_id and channel_name are required and must be well-formed."
+msgstr "socket_id y channel_name son obligatorios y deben tener el formato correcto."
+
+#, python-brace-format
+msgid "{choices} or {last}"
+msgstr "{choices} o {last}"
+
 #, python-brace-format
 msgid "{field_type} should have at least {min_length} item after validation, not {actual_length}"
 msgid_plural "{field_type} should have at least {min_length} items after validation, not {actual_length}"
@@ -502,4 +703,8 @@ msgid_plural "{field_type} should have at most {max_length} items after validati
 msgstr[0] "Debe haber como máximo {max_length} elemento, no {actual_length}"
 msgstr[1] "Debe haber como máximo {max_length} elementos, no {actual_length}"
 msgstr[2] "Debe haber como máximo {max_length} elementos, no {actual_length}"
+
+#, python-brace-format
+msgid "{model} not found."
+msgstr "{model}: no encontrado."
 

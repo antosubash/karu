@@ -311,8 +311,11 @@ class _DummyUsers:
     async def update_remember_token(self, user: Any, raw_token: str | None) -> None:
         del user, raw_token
 
-    async def update_password(self, user: Any, hashed_password: str) -> None:
-        del user, hashed_password
+    async def update_password(
+        self, user: Any, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        del user, hashed_password, verified
+        return True
 
 
 @pytest.mark.asyncio

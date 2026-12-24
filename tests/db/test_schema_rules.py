@@ -27,6 +27,15 @@ async def db(db_url: str) -> AsyncGenerator[DB]:
         await database.close()
 
 
+@pytest.fixture
+async def sqlite_db() -> AsyncGenerator[DB]:
+    database = open_db(DatabaseConfig(url=SecretStr("sqlite:///:memory:")))
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
 def _translations(t: Blueprint) -> None:
     t.id()
     t.integer("article_id")
@@ -178,7 +187,8 @@ async def test_a_new_table_refuses_what_it_cannot_have(db: DB) -> None:
     assert await s.tables() == []
 
 
-async def test_every_misread_rule_on_one_column_is_found_and_repaired(db: DB) -> None:
+async def test_every_misread_rule_on_one_column_is_found_and_repaired(sqlite_db: DB) -> None:
+    db = sqlite_db  # PostgreSQL merges such rules when it creates the table
     s = Schema(db)
     await s.create(
         "posts",
@@ -217,15 +227,13 @@ async def test_a_unique_rule_is_dropped_together_with_its_column(db: DB) -> None
     assert [col["name"] for col in await s.columns("n")] == ["id", "a"]
 
 
-async def test_sqlite_drops_a_unique_index_without_a_rebuild() -> None:
-    db = open_db(DatabaseConfig(url=SecretStr("sqlite:///:memory:")))
-    s = Schema(db)
+async def test_sqlite_drops_a_unique_index_without_a_rebuild(sqlite_db: DB) -> None:
+    db, s = sqlite_db, Schema(sqlite_db)
     await db.exec("CREATE TABLE t (A TEXT COLLATE NOCASE)")  # which can't be rebuilt
     await s.alter("t", lambda t: t.string("d").nullable().unique())
     await s.alter("t", lambda t: t.drop_unique("uq_t_d"))
     await s.alter("t", lambda t: t.rename_column("a", "c"))
     assert [col["name"] for col in await s.columns("t")] == ["c", "d"]
-    await db.close()
 
 
 async def test_altering_a_missing_table_says_so(db: DB) -> None:

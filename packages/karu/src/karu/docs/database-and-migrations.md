@@ -197,6 +197,7 @@ async def up(s: Schema) -> None:
 
 For `index`, use `drop_index("b")` and `index("a", "b")`.
 
+- PostgreSQL merges the unique rules that a new table has on the same column. So after `t.string("tenant").unique()`, `t.unique("tenant", "email")` and `t.unique("tenant", "slug")` in 0.2.1, only one rule on `tenant` exists. When you drop it, add all the rules that you meant.
 - Look at every `unique()` and `index()` with several names in your migrations, too: the check goes by the name of a column, so it misses a rule if that column was renamed or dropped later.
 - If the app has a schema dump, run `schema:dump` again after the repair. A dump made with 0.2.1 contains the wrong rule, and `migrate:fresh` loads it.
 

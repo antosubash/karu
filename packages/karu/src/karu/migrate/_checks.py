@@ -47,7 +47,8 @@ def _misread_rules(conn: Any) -> list[str]:
                 found.append(
                     f"Table {table!r}: the {kind} rule {name!r} covers only {on[0]!r}. If the "
                     f"migration says {meant}, Karu 0.2.1 made the wrong rule. Repair it in a new "
-                    f'migration with drop_{kind}("{name}") and {meant}. The guide "Database and '
-                    'Migrations" shows how.'
+                    f'migration with drop_{kind}("{name}") and {meant}, and add every other rule '
+                    f"that your migrations start with {on[0]!r}: the database may have merged them "
+                    'into this one. The guide "Database and Migrations" shows how.'
                 )
     return found

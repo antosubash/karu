@@ -181,7 +181,7 @@ def without_private_fields(model_cls: type[Any], document: Mapping[str, Any]) ->
 
 
 def _comparable(value: Any) -> Any:
-    """Give equal values one JSON form, and one that sorts: numbers, UTC times, ordered keys."""
+    """Give equal values one JSON form, and one that sorts: plain numbers and UTC times."""
     if hasattr(value, "tolist"):  # NumPy arrays and numbers
         value = value.tolist()
     if isinstance(value, Decimal):
@@ -196,19 +196,22 @@ def _comparable(value: Any) -> Any:
         return int(value) if value.is_integer() else value
     if isinstance(value, datetime) and value.tzinfo is not None:
         return value.astimezone(UTC)
-    if isinstance(value, Mapping):
-        return {key: _comparable(value[key]) for key in sorted(value, key=str)}
-    if isinstance(value, (list, tuple)):
-        return [_comparable(item) for item in value]
-    return value
+    return dict(value) if isinstance(value, Mapping) else value
+
+
+def _with_sorted_keys(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _with_sorted_keys(value[key]) for key in sorted(value)}
+    return [_with_sorted_keys(item) for item in value] if isinstance(value, list) else value
 
 
 def to_json_document(document: Mapping[str, Any]) -> dict[str, Any]:
     """Convert ``document`` to the JSON values that engines store and compare.
 
     Query filters go through the same conversion, so a ``UUID`` or ``Decimal`` filter matches.
+    Keys are sorted, because SQLite compares objects as text.
     """
-    return decode_json(encode_json(_comparable(document)))
+    return _with_sorted_keys(decode_json(encode_json(document, convert=_comparable)))
 
 
 def _json_filters(filters: Mapping[str, Any]) -> dict[str, Any]:

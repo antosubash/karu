@@ -44,6 +44,15 @@ class _Note(model.Model):
         return {"id": self.id, "title": self.title}
 
 
+class _PinnedNote(_Note):
+    """Lives in the table of ``_Note``, which is the registered class."""
+
+
+@model.dataclass(table="drafts")
+class _Draft(_Note):
+    pass
+
+
 async def _create_notes(schema: Schema) -> None:
     await schema.create("notes", lambda t: (t.string("id").primary(), t.string("title")))
 
@@ -232,6 +241,24 @@ async def test_suppression_does_not_reach_work_started_inside_the_block(app: App
                 await _create("From another unit of work")
     await app.wait_background()
     assert await _titles(app) == {"From the background", "From another unit of work"}
+
+
+@pytest.mark.parametrize("queue", ["", "search"])
+async def test_records_of_a_subclass(tmp_path: Path, queue: str) -> None:
+    app = _app(tmp_path, env={"QUEUE_DRIVER": "sync", "SEARCH_QUEUE": queue})
+    try:
+        async with app.scope():
+            await app.migrator().run()
+            await Schema(app.db).create(
+                "drafts", lambda t: (t.string("id").primary(), t.string("title"))
+            )
+            pinned = await model.create(_PinnedNote, {"title": "Pinned"})
+            await model.create(_Draft, {"title": "In a table of its own"})
+            assert await _titles(app) == {"Pinned"}
+            await model.delete(pinned)
+            assert await _titles(app) == set()
+    finally:
+        await app.close()
 
 
 async def test_suppression_needs_a_unit_of_work() -> None:

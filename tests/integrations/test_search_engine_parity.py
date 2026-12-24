@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +31,12 @@ from karu.search import (
 
 _OWNER = UUID("0190a5a0-0000-7000-8000-000000000001")
 _NOON_UTC = datetime(2026, 1, 1, 12, tzinfo=UTC)
+
+
+@dataclass
+class _Money:
+    currency: str
+    amount: Decimal
 
 
 def _open(url: str) -> DB:
@@ -81,6 +88,8 @@ class _EngineCases:
             ({"box": {"a": [1], "b": 2}}, ["3"]),
             ({"id": 2}, ["2"]),
             ({"ratio": None}, ["1", "2", "3"]),
+            ({"price": Sometimes(Decimal("9.99"))}, ["1"]),
+            ({"cost": {"amount": Decimal("9.99"), "currency": "EUR"}}, ["2"]),
             ({"tags": "new", "price": 100}, ["2"]),
         ],
     )
@@ -107,6 +116,7 @@ class _EngineCases:
                     "active": 1,
                     "tags": ["new"],
                     "size": None,
+                    "cost": _Money("EUR", Decimal("9.99")),
                 },
                 {
                     "id": "3",

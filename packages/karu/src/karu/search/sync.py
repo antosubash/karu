@@ -10,7 +10,7 @@ from typing import Any
 
 from karu._internal.scope import after_commit, require_app
 from karu.event.dispatcher import ListenerRegistration
-from karu.search._models import find_record, is_in_default_db, record_key
+from karu.search._models import find_record, is_in_default_db, record_key, registered_class
 from karu.search.manager import is_syncing_disabled
 from karu.search.types import (
     Searchable,
@@ -82,8 +82,7 @@ def wire_searchable_models(app: Any) -> None:
                 exc, phase="search.sync", model=type(record).__qualname__
             )
 
-    async def _sync(record: Any, *, deleted: bool) -> None:
-        index_name = resolve_index_name(record)
+    async def _sync(record: Any, index_name: str, *, deleted: bool) -> None:
         doc_id = str(record.search_key()).strip()
         queue = app.config.search.queue.strip()
         # Documents are built now, before anything else changes the record. Jobs reread records
@@ -104,9 +103,10 @@ def wire_searchable_models(app: Any) -> None:
         record = event.model
         if is_syncing_disabled() or not isinstance(record, Searchable):
             return
-        if type(record) in app._searchable_models:
-            deleted = isinstance(event, Deleted)
-            await _reported(record, lambda: _sync(record, deleted=deleted))
+        model_cls = registered_class(app, record)
+        if model_cls is not None:
+            index_name, deleted = resolve_index_name(model_cls), isinstance(event, Deleted)
+            await _reported(record, lambda: _sync(record, index_name, deleted=deleted))
 
     # after_commit=False runs the listeners at once, while without_syncing_to_search() still
     # applies. The engine write itself waits for the commit.

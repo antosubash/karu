@@ -13,6 +13,7 @@ __all__ = [
     "model_batches",
     "private_names",
     "record_key",
+    "registered_class",
 ]
 
 
@@ -31,6 +32,18 @@ def private_names(model_cls: type[Any]) -> frozenset[str]:
         return frozenset()
     fields = spec.hidden_fields | spec.encrypted_fields
     return fields | {spec.field_to_column[name] for name in fields}
+
+
+def registered_class(app: Any, record: Any) -> type[Any] | None:
+    """Return the searchable model that ``record`` is an instance of, if one is registered.
+
+    A subclass with a table of its own is another model, and counts only when it is registered.
+    """
+    spec = _spec(type(record))
+    for cls in type(record).__mro__:
+        if cls in app._searchable_models and is_model(cls) and _spec(cls).table == spec.table:
+            return cls
+    return None
 
 
 def _records(app: Any, model_cls: type[Any]) -> Any:

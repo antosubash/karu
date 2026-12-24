@@ -352,15 +352,16 @@ class OAuthProvider:
         nonce = pending.get("nonce")
         if not nonce:
             raise OAuthError("Missing expected OAuth nonce for id_token verification.")
+        now = clock_timestamp(self._clock)
         try:
-            decoded = await self._keys.decode(client, token["id_token"])
+            decoded = await self._keys.decode(client, token["id_token"], now)
             return self._authlib.check_claims(
                 decoded,
                 issuers=self.issuers,
                 client_id=cfg.client_id,
                 nonce=nonce,
                 access_token=token["access_token"],
-                now=clock_timestamp(self._clock),
+                now=now,
             )
         except self._authlib.JoseError as exc:
             raise OAuthError(f"OAuth id_token is not valid: {exc.error}.") from exc

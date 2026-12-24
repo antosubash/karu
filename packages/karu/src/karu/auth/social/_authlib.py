@@ -26,6 +26,7 @@ __all__ = [
 # Signed with the provider's private key only. HS256 would accept its public key as a secret.
 _ALGORITHMS = ["RS256", "ES256"]
 _CLOCK_SKEW = 120
+_KEYS_MAX_AGE = 3600
 
 
 def authorization_url(
@@ -52,20 +53,22 @@ def authorization_url(
 
 
 class SigningKeys:
-    """The keys a provider signs id_tokens with, kept until they fail to check a token."""
+    """The keys a provider signs id_tokens with, kept for an hour or until one doesn't fit."""
 
     def __init__(self, url: str) -> None:
         self._url = url
         self._keys: KeySet | None = None
+        self._fetched_at = 0.0
 
-    async def decode(self, client: httpx2.AsyncClient, id_token: str) -> jwt.Token:
+    async def decode(self, client: httpx2.AsyncClient, id_token: str, now: float) -> jwt.Token:
         """Return the token if one of the provider's keys signed it."""
-        if self._keys is not None:
+        # The age limit drops a key that the provider has withdrawn.
+        if self._keys is not None and now - self._fetched_at < _KEYS_MAX_AGE:
             try:
                 return self._decode(id_token, self._keys)
             except (InvalidKeyIdError, BadSignatureError):
                 pass  # Providers replace their keys every few weeks, not all under a new id.
-        self._keys = await self._fetch(client)
+        self._keys, self._fetched_at = await self._fetch(client), now
         return self._decode(id_token, self._keys)
 
     @staticmethod

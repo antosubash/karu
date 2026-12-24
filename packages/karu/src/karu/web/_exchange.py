@@ -149,6 +149,8 @@ class HttpExchange:
         if self._needs_security_headers:
             resp = ensure_security_headers(resp)
         resp = apply_reason(resp, request, debug=settings.debug, env=settings.env)
+        for header in request.vary:
+            resp = resp.with_vary(header)
         resp = keep_cookies_private(resp)
         if "x-request-id" not in resp.headers:
             resp = resp.with_header("X-Request-Id", request.request_id)

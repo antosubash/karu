@@ -8,6 +8,7 @@ from app.models import User
 from karu import model
 from karu.auth import ModelUsers, SessionGuard, apply_pending_auth_cookies
 from karu.auth import user as auth_user
+from karu.i18n import gettext as _
 from karu.web import Request, Response, UnauthorizedError, created, json_response, no_content
 
 
@@ -35,16 +36,16 @@ async def register(request: Request) -> Response:
     """Create a new user account, hash its password, and start an authenticated session."""
     payload = await request.json()
     if not isinstance(payload, dict):
-        return json_response({"error": "JSON object body is required"}, status=422)
+        return json_response({"error": _("JSON object body is required")}, status=422)
     name = _str_field(payload, "name").strip()
     email = _str_field(payload, "email").strip().lower()
     password = _str_field(payload, "password")
     if not name or not email or not password:
-        return json_response({"error": "name, email, and password are required"}, status=422)
+        return json_response({"error": _("name, email, and password are required")}, status=422)
     users = user_provider(request.app.db)
     existing = await users.find_by_email(email)
     if existing is not None:
-        return json_response({"error": "email already registered"}, status=422)
+        return json_response({"error": _("email already registered")}, status=422)
     hashed = await request.app.hasher.make(password)
     account = await model.create(User, {"name": name, "email": email, "password": hashed})
     await guard(request).login(request, account, remember=bool(payload.get("remember", False)))
@@ -55,13 +56,13 @@ async def login(request: Request) -> Response:
     """Authenticate an existing user with throttled constant-time password verification."""
     payload = await request.json()
     if not isinstance(payload, dict):
-        return json_response({"error": "JSON object body is required"}, status=422)
+        return json_response({"error": _("JSON object body is required")}, status=422)
     email = _str_field(payload, "email").strip().lower()
     password = _str_field(payload, "password")
     remember = bool(payload.get("remember", False))
     account = await guard(request).attempt_throttled(request, email, password, remember=remember)
     if account is None:
-        raise UnauthorizedError("Invalid credentials.")
+        raise UnauthorizedError(_("Invalid credentials."))
     return apply_pending_auth_cookies(json_response(account))
 
 

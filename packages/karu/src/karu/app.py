@@ -19,7 +19,7 @@ from karu import (
     _boot_tracing,
 )
 from karu._internal.clock import SystemClock
-from karu._internal.errors import StartupError
+from karu._internal.errors import KaruError, StartupError
 from karu._internal.protocols import Clock, TelemetryTracer
 from karu._internal.scope import UnitScope, enter_unit, require_app
 from karu.background import BackgroundFn, BackgroundGroup
@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from karu.cache.manager import CacheManager
     from karu.db import DB
     from karu.hash.hasher import Hasher
+    from karu.i18n.catalog import Translations
     from karu.metrics.collectors import BuiltinMetrics
     from karu.metrics.registry import MetricsRegistry
     from karu.rate.limiter import RateLimiter
@@ -115,19 +116,26 @@ class App(
 
         self._tracer_source = _boot_tracing.resolve_tracer_config(opts, self.config, errors)
 
+        from karu._boot_v020 import build_translations, resolve_metrics_config
+
+        translations: Any = None
+        try:
+            translations = build_translations(self, registrar)
+        except (KaruError, ValueError) as exc:
+            errors.append(exc)
+
         errors.extend(self.env.errors[drained:])
         if errors:
             raise StartupError(errors)
 
         self.logger: Any = app_logger
+        self.translations: Translations = translations
         self.encrypter: Encrypter | None = encrypter
         self.clock: Clock = SystemClock()
         self.tracer: TelemetryTracer = _boot_tracing.build_tracer(self._tracer_source)
         self._tracer_stopped = False
         self.metrics: MetricsRegistry | None = None
         self._builtin_metrics: BuiltinMetrics | None = None
-        from karu._boot_v020 import resolve_metrics_config
-
         resolved_metrics = resolve_metrics_config(opts, self.config)
         if resolved_metrics is not None:
             from karu.metrics.collectors import setup_app_metrics

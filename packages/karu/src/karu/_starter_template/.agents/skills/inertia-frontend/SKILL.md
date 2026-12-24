@@ -67,3 +67,12 @@ async def dashboard(request: Request) -> Response:
 - Shared data & errors/flash: `share`, `share_request`, `flash` (`INERTIA_FLASH_KEY`), `location` (`validate_inertia_location`). Ordinary validation errors redirect `303` and flash the `errors` prop when a session is attached and the request does not expect JSON (otherwise JSON/Precognition requests return `422`).
 - SSR & DevTools: Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED`, `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT`, `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY`. `SSRClient` renders server-side HTML when enabled.
 - Realtime live props: wrap props with `karu.inertia.live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=0)`, publish invalidations with `await karu.inertia.broadcast_live(channel, *, event=LIVE_EVENT_NAME, props=None, except_socket_id=None)`, and subscribe in React with `useLiveProps()` from `resources/js/hooks/useLiveProps.ts`.
+
+## Localization (`karu.i18n`)
+
+Read `localization.md` in `docs_dir()` before translating anything.
+
+- Translation files need the `karu[i18n]` extra.
+- Mark text with `_("Hello {name}", name=name)` (`from karu.i18n import gettext as _`) in Python and Jinja, and with `useI18n()` from `resources/js/hooks/useI18n.ts` in React: `_("Hello {name}", { name })`. Pass the text itself, never an f-string or a template string with values. Use `ngettext` for counts.
+- Module-level constants need `gettext_noop("...")`, then `_()` where the text is shown.
+- After changing text, run `i18n:extract`, translate the new entries in `locales/<locale>/LC_MESSAGES/*.po`, and run `i18n:check`.

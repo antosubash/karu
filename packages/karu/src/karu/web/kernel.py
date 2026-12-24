@@ -299,8 +299,7 @@ class Kernel:
                         )
                     if resp is not None:
                         resp = apply_reason(resp, req, debug=debug, env=env)
-                        # A file, such as a script or a style sheet, is the same for everyone.
-                        for header in req.vary if resp.file_path is None else ():
+                        for header in req.vary:
                             resp = resp.with_vary(header)
                         if "x-request-id" not in resp.headers:
                             resp = resp.with_header("X-Request-Id", request_id)

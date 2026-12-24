@@ -47,7 +47,15 @@ from karu.session import StartSession
 from karu.testing import TestClient
 from karu.validation import Contains, FieldRule, ValidationError, validate
 from karu.validation import field as rule_for
-from karu.web import NotFoundError, Request, Response, file, json_response, stream
+from karu.web import (
+    NotFoundError,
+    Request,
+    Response,
+    file,
+    json_response,
+    public_asset_handler,
+    stream,
+)
 from karu.workflow import Workflow
 
 SPANISH = (
@@ -128,7 +136,7 @@ async def _no_model(request: Request) -> Response:
     raise model_not_found(_Person)
 
 
-async def _script(request: Request) -> Response:
+async def _terms(request: Request) -> Response:
     del request
     return file(__file__)
 
@@ -166,7 +174,10 @@ def _routes(router: Router, cfg: Config) -> None:
         group.get("/broken", _broken)
         group.get("/no-model", _no_model)
         group.get("/reworded", _reworded)
-        group.get("/script", _script)
+        group.get("/terms", _terms)
+        group.get(
+            "/assets/{path:path}", public_asset_handler(Path(__file__).parent, allow_prefixes=None)
+        )
         group.get("/page", _page)
         group.get("/stream", _stream)
 
@@ -261,8 +272,11 @@ async def test_errors_vary_on_the_language_too(client: TestClient) -> None:
         response = await client.get(path, headers=ES)
         assert response.status_code >= 400
         assert "accept-language" in response.headers["vary"].lower()
-    script = await client.get("/script", headers=ES)  # Caches must keep one copy for everyone.
-    assert (script.status_code, "vary" in script.headers) == (200, False)
+    # A handler may pick a file by language, but an asset is the same for everyone.
+    terms = await client.get("/terms", headers=ES)
+    assert "accept-language" in terms.headers["vary"].lower()
+    asset = await client.get("/assets/po_files.py", headers=ES)
+    assert (asset.status_code, "vary" in asset.headers) == (200, False)
 
 
 async def test_pages_receive_the_catalog_once_per_language(client: TestClient) -> None:

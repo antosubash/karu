@@ -73,7 +73,8 @@ def _safe_static_path(
     return candidate
 
 
-def _serve_static_file(target: Path, *, cache_control: str) -> Response:
+def _serve_static_file(request: Request, target: Path, *, cache_control: str) -> Response:
+    request.clear_vary()  # Middleware may have chosen a language, which a script doesn't use.
     ext = target.suffix.lower()
     media_type = (
         STATIC_MIME_TYPES.get(ext)
@@ -128,6 +129,6 @@ def public_asset_handler(
         if target is None:
             request.set_reason("asset-not-found")
             return text("Not Found", status=404)
-        return _serve_static_file(target, cache_control=cache_control)
+        return _serve_static_file(request, target, cache_control=cache_control)
 
     return _serve_public_asset

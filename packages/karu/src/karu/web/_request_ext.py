@@ -59,6 +59,10 @@ class RequestExtMixin:
         """Name ``header`` in the ``Vary`` header of whatever answers, error pages included."""
         object.__setattr__(self, "_vary", (*self.vary, header))
 
+    def clear_vary(self) -> None:
+        """Forget ``add_vary``, for a response that is the same for everyone."""
+        object.__setattr__(self, "_vary", ())
+
     @property
     def precognitive(self) -> bool:
         return bool(getattr(self, "_precognitive", False))

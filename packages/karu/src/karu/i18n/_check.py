@@ -158,13 +158,11 @@ def update_file(
     messages: Sequence[Message],
     *,
     keep: Container[MessageKey] = (),
-    retire: bool = True,
 ) -> UpdateResult | None:
     """Write ``messages`` to the locale's file, keeping every translation and comment.
 
     Messages that are no longer used move to the end as ``#~`` lines, and come back when the
-    text does, except those in ``keep``. With ``retire=False`` they all stay where they are.
-    Returns ``None`` when there is nothing to write.
+    text does, except those in ``keep``. Returns ``None`` when there is nothing to write.
     """
     path = catalog_path(root, locale, domain)
     exists = path.is_file()
@@ -179,8 +177,7 @@ def update_file(
     known = {message_key(m) for m in po if m.id}
     template = _template(locale, messages)
     for old in po:
-        key = message_key(old)
-        if old.id and key not in wanted and (key in keep or not retire):
+        if old.id and message_key(old) in keep and message_key(old) not in wanted:
             template.add(old.id, context=old.context)
     _revive(po, wanted, known)
     # Fuzzy matching would guess translations from texts that only look alike.

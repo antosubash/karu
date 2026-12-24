@@ -35,19 +35,17 @@ class I18nExtractCommand:
                 c.error("Name a language to add, such as: i18n:extract es")
                 return 1
             domains, scan = collect(resolve_app_root(c.app), c.app.views)
+            if scan.unreadable:
+                # The text in these files would look unused, and lose its translations.
+                for problem in scan.unreadable:
+                    c.error(problem)
+                c.error("Nothing was updated: fix these files first.")
+                return 1
             overrides = package_texts(c.app.translations)
             for locale in locales:
                 for domain, messages in domains.items():
                     keep = overrides if domain == MESSAGES_DOMAIN else ()
-                    result = update_file(
-                        root,
-                        locale,
-                        domain,
-                        messages,
-                        keep=keep,
-                        # The text in a file that can't be read only looks unused.
-                        retire=not scan.unreadable,
-                    )
+                    result = update_file(root, locale, domain, messages, keep=keep)
                     if result is not None:
                         c.info(
                             f"{result.path}: {result.total} messages, {result.added} new, "
@@ -56,7 +54,7 @@ class I18nExtractCommand:
         except (KaruError, ValueError) as exc:
             c.error(str(exc))
             return 1
-        for problem in (*scan.unreadable, *scan.problems):
+        for problem in scan.problems:
             c.warning(problem)
         return 0
 

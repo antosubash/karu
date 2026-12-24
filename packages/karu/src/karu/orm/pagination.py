@@ -96,7 +96,9 @@ async def cursor_paginate[T](
         if parsed is not None and (is_type_mismatch(exc) or _refused_by_type(exc)):
             raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
         raise
-    page = cursor_page(rows, per_page, parsed, lambda row: _cursor_values(row[-len(columns) :]))
+    page = cursor_page(
+        rows, per_page, parsed, lambda row: _cursor_values(columns, row[-len(columns) :])
+    )
     return page.map(lambda row: row[0])
 
 
@@ -121,16 +123,17 @@ async def from_route[M](
     value = request.path_value(param or snake(kind.__name__))
     try:
         key = TypeAdapter(column.type.python_type).validate_python(value)
-        found = await _fetch(session, query.where(column == key))
+        # unique() because a list that is loaded with a join repeats its row.
+        found = (await session.scalars(query.where(column == key))).unique().first()
     except ValidationError as exc:
         raise model_not_found(kind) from exc
     except (DBError, SQLAlchemyError, OverflowError) as exc:
         if is_unusable_value(exc):
             raise model_not_found(kind) from exc
         raise
-    if not found:
+    if found is None:
         raise model_not_found(kind)
-    return found[0][0]
+    return found
 
 
 async def _offset_page[T](
@@ -179,17 +182,25 @@ def _sort_columns(
     return [order_by, *(key for key in keys if (key.parent, key.key) != same)]
 
 
-def _cursor_values(values: Sequence[Any]) -> tuple[Any, ...]:
-    return tuple(value.name if isinstance(value, Enum) else value for value in values)
+def _enum(column: Any) -> type[Enum] | None:
+    """Return the enum whose member names the column stores."""
+    return column.type.enum_class if isinstance(column.type, sa.Enum) else None
+
+
+def _cursor_values(columns: Sequence[Any], values: Sequence[Any]) -> tuple[Any, ...]:
+    return tuple(
+        value.name if value is not None and _enum(column) else value
+        for column, value in zip(columns, values, strict=True)
+    )
 
 
 def _checked(column: Any, value: Any) -> Any:
     """Return a cursor's value for ``column``, or refuse it. It comes from the client."""
-    if isinstance(column.type, sa.types.NullType):
+    if isinstance(column.type, sa.types.NullType) and isinstance(value, (int, float, str, bytes)):
         return value
+    if (names := _enum(column)) and isinstance(value, str) and value in names.__members__:
+        return names[value]
     expected = column.type.python_type
-    if issubclass(expected, Enum) and isinstance(value, str) and value in expected.__members__:
-        return expected[value]
     if isinstance(value, bool) != (expected is bool) or not isinstance(
         value, (int, float) if expected is float else expected
     ):

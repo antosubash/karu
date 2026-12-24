@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from types import SimpleNamespace
@@ -228,14 +228,21 @@ async def test_cursor_pages_of_aliases_and_composite_keys(handle: DB) -> None:
 
 @pytest.mark.parametrize(
     "values",
-    [("x", "y"), (1,), (1, 2), (True, uuid4()), (datetime(2026, 1, 1), uuid4())],
+    [
+        ("x", "y"),
+        (1,),
+        (1, 2),
+        (True, uuid4()),
+        (datetime(2026, 1, 1), uuid4()),
+        (timedelta(1), uuid4()),
+    ],
 )
 @pytest.mark.parametrize("name", ["rank", "sent_at", "price"])
 async def test_made_up_cursors_are_bad_requests(handle: DB, name: str, values: Any) -> None:
     cursor = Cursor(values=values).encode()
     async with handle.session(read_only=True) as s:
         query, column = sa.select(Text), getattr(Text, name)
-        if handle.dialect.name == "sqlite" and len(values) == 2:  # it compares any two values
+        if handle.dialect.name == "sqlite" and values == ("x", "y"):  # it compares any two values
             await orm.cursor_paginate(s, query, order_by=column, cursor=cursor)
         else:
             with pytest.raises(InvalidCursorError):
@@ -257,6 +264,8 @@ async def test_models_from_routes(handle: DB) -> None:
         assert await orm.from_route(s, Text, request(text=str(text.id))) is text
         query = sa.select(Writer).options(selectinload(Writer.texts))
         assert len((await orm.from_route(s, query, request(name="Ann"), "name")).texts) == 6
+        query = sa.select(Writer).options(joinedload(Writer.texts))
+        assert (await orm.from_route(s, query, request(name="Bo"), "name")).name == "Bo"
         for wrong in ("nonsense", str(uuid4()), ""):
             with pytest.raises(NotFoundError, match="Text not found"):
                 await orm.from_route(s, Text, request(text=wrong))

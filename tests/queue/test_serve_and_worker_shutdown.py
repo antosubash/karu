@@ -177,6 +177,11 @@ async def test_queue_work_command_wires_shutdown_timeout_from_config_and_flag(
     assert seen_timeouts == [19.0, 4.5, 0.5]
 
 
+def test_uvicorn_does_not_log_request_urls() -> None:
+    config = build_uvicorn_config(object(), host="127.0.0.1", port=8000, shutdown_timeout=1)
+    assert config.access_log is False
+
+
 def test_build_uvicorn_config_rounds_subsecond_and_validates_shutdown_timeout() -> None:
     dummy_app = object()
     assert (

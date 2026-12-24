@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -15,7 +16,9 @@ import pytest
 import karu
 from karu import App, Options, Routes
 from karu.config.env import read_testing_env
+from karu.config.models import LogConfig
 from karu.crypt import generate_key
+from karu.log import create_logger
 from karu.mail import Email
 from karu.middleware.base import MiddlewareStacks
 from karu.queue import MemoryDriver, Worker
@@ -151,17 +154,41 @@ async def test_link_in_a_sent_email_completes_the_run(tmp_path: Path, store_kind
         assert (await client.post(links["reject"])).status_code == 404
 
 
+async def test_link_token_stays_out_of_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _fail(token: str) -> None:
+        raise RuntimeError("database is down")
+
+    stream = io.StringIO()
+    logger = create_logger(LogConfig(level="debug", format="json"), stream=stream)
+    async with _running_app(tmp_path, "memory", logger=logger) as (client, _):
+        await karu.workflow.start(Approval)
+        with client.fake_mail():
+            await _drain(client)
+        stream.truncate(0)
+        assert (await client.get(links["approve"])).status_code == 200
+        monkeypatch.setattr(client.app.workflows, "check_resume_link", _fail)
+        assert (await client.get(links["approve"])).status_code == 500
+
+    logged = stream.getvalue()
+    assert "http.request" in logged
+    assert "database is down" in logged
+    assert re.split(r"[/=]", links["approve"])[-1] not in logged
+
+
 async def test_bad_expired_and_unknown_links(tmp_path: Path) -> None:
     async with _running_app(tmp_path, "memory") as (client, _):
         rid = await karu.workflow.start(Approval)
         with client.fake_mail():
             await _drain(client)
-        base, token = links["approve"].rsplit("/", 1)
+        base, token = links["approve"].split("?token=")
         version, payload, mac = token.split(".")
-        forged = f"{base}/{version}.{payload}.{'A' * len(mac)}"
+        forged = f"{base}?token={version}.{payload}.{'A' * len(mac)}"
         assert (await client.get(forged)).status_code == 403
         assert (await client.post(forged)).status_code == 403
-        assert (await client.post(f"{base}/nonsense")).status_code == 403
+        assert (await client.post(f"{base}?token=nonsense")).status_code == 403
+        assert (await client.get(base)).status_code == 403
 
         # A link can't be used as a claim token, which would let its holder choose the value.
         with pytest.raises(InvalidClaimTokenError):
@@ -215,7 +242,7 @@ async def test_resume_route_works_inside_a_named_group(tmp_path: Path) -> None:
     async with _running_app(tmp_path, "memory", routes=Routes(api=_routes)) as (client, _):
         rid = await karu.workflow.start(Approval)
         await _drain(client)
-        assert "/admin/workflows/resume/" in links["approve"]
+        assert "/admin/workflows/resume?token=" in links["approve"]
         assert (await client.post(links["approve"])).status_code == 202
         await _drain(client)
         assert (await karu.workflow.status(rid)).status == "completed"

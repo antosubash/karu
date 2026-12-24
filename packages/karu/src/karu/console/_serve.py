@@ -48,6 +48,7 @@ def build_uvicorn_config(
         proxy_headers=False,
         lifespan="on",
         log_config=None,
+        access_log=False,  # Karu writes its own, without the query string
         timeout_graceful_shutdown=max(0, math.ceil(shutdown_timeout)),
     )
 

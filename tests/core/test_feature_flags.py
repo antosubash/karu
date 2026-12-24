@@ -808,7 +808,7 @@ async def test_feature_fake_and_command_additional_surface() -> None:
     from karu.testing import fake_features
 
     # FeaturePurgeCommand without an app returns exit code 1
-    ctx = ConsoleContext(app=None, args=())
+    ctx = ConsoleContext(app=None)
     assert await FeaturePurgeCommand().handle(ctx) == 1
 
     async def _async_flag(_scope: Any) -> bool:

@@ -69,6 +69,7 @@ def _console_ctx(app: Any) -> ConsoleContext:
     buf = io.StringIO()
     return ConsoleContext(
         app=app,
+        params={"namespace": None, "store": None},
         console=RichConsole(file=buf, force_terminal=False, no_color=True),
     )
 

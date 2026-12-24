@@ -347,8 +347,7 @@ async def test_route_group_shortcuts_and_route_list_nowrap() -> None:
         app = _App()
 
         def __init__(self) -> None:
-            self.options: dict[str, Any] = {}
-            self.args: tuple[str, ...] = ()
+            self.params: dict[str, Any] = {"json": False, "verbose": False}
 
         def table(
             self,

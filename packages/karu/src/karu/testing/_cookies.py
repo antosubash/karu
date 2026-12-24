@@ -266,7 +266,7 @@ def build_request_with_cookies(
     req_cookies: Mapping[str, str],
     kwargs: dict[str, Any],
 ) -> httpx2.Request:
-    """Select URL-scoped jar cookies via HTTPX, then merge header and per-request overrides."""
+    """Select URL-scoped jar cookies via httpx2, then merge header and per-request overrides."""
     raw_headers = httpx2.Headers(kwargs.get("headers"))
     caller_cookie_headers = raw_headers.get_list("cookie")
     stripped_headers = httpx2.Headers(

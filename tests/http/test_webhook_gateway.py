@@ -289,4 +289,4 @@ def test_docs_cover_cache_tables_testclient_host_and_stream_proxy() -> None:
     assert "TRUSTED_PROXIES" in cfg_doc
 
     for cmd_cls in (ScheduleRunCommand, ScheduleWorkCommand, ScheduleListCommand):
-        assert cmd_cls.usage
+        assert cmd_cls.description

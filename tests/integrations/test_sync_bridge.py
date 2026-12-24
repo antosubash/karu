@@ -21,6 +21,7 @@ from rich.console import Console as RichConsole
 from karu import App, Options, Routes, httpclient, log
 from karu.config.env import Env, read_testing_env
 from karu.config.models import LogConfig
+from karu.console import parse_params
 from karu.console.builtin import RouteListCommand
 from karu.console.command import ConsoleContext
 from karu.event.commands import EventListCommand
@@ -40,11 +41,13 @@ from karu.web import SECRET_HEADERS, Request, Response, scrub_headers
 from karu.web.response import json_response
 
 
-def _console_ctx(app: Any, args: tuple[str, ...] = ()) -> tuple[ConsoleContext, io.StringIO]:
+def _console_ctx(
+    app: Any, args: tuple[str, ...] = (), *, command: Any
+) -> tuple[ConsoleContext, io.StringIO]:
     buf = io.StringIO()
     ctx = ConsoleContext(
         app=app,
-        args=args,
+        params=parse_params(command, args),
         console=RichConsole(file=buf, width=120, force_terminal=False, no_color=True),
     )
     return ctx, buf
@@ -300,7 +303,7 @@ async def test_route_list_includes_stack_and_global_middleware_counts() -> None:
     opts = Options(routes=Routes(api=_api, health="/up"), middleware=_middleware)
     async with TestClient(opts) as client:
         expected_global = len(client.app._middleware.global_)
-        ctx, buf = _console_ctx(client.app, ("--json",))
+        ctx, buf = _console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx) == 0
         rows = {row["name"]: row for row in json.loads(buf.getvalue())}
 
@@ -378,7 +381,7 @@ async def test_registrar_listen_accepts_name_for_event_list() -> None:
             r.listen(SyncCompleted, _closure)
 
     async with TestClient(Options(packages=(_SyncMetricsPackage(),))) as client:
-        ctx, buf = _console_ctx(client.app, ("--json",))
+        ctx, buf = _console_ctx(client.app, ("--json",), command=EventListCommand())
         assert await EventListCommand().handle(ctx) == 0
         items = json.loads(buf.getvalue())
         assert [item["listener"] for item in items[:2]] == [

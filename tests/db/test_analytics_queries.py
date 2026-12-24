@@ -26,6 +26,7 @@ from karu import App, Options, Routes, model
 from karu._internal.json import SecretStr
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.db import DialectCapabilityError, QueryEvent, normalize_db_url, open_db
 from karu.inertia import InertiaMiddleware, SSRClient
@@ -270,7 +271,7 @@ async def test_schema_dump_stdout_does_not_wrap() -> None:
         buf = io.StringIO()
         ctx = ConsoleContext(
             app=app,
-            args=("--stdout",),
+            params=parse_params(SchemaDumpCommand(), ("--stdout",)),
             console=RichConsole(file=buf, width=80, force_terminal=False, no_color=True),
         )
         code = await SchemaDumpCommand().handle(ctx)

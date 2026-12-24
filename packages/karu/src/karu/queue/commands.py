@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
+
+import click
 
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
-from karu.console._args import flag_value, has_flag, positional_args
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
 from karu.queue._make_job import camel_to_snake, scaffold_job_file
 from karu.queue.contracts import Failer, QueueError, Sizer
 from karu.queue.worker import Worker
-from karu.scaffold._make_base import display_path
+from karu.scaffold._make_base import display_path, make_params, target_dir
 from karu.scaffold._registry import register_class
 
 __all__ = [
@@ -30,14 +30,8 @@ __all__ = [
 ]
 
 
-_VALUE_FLAGS = (
-    "--queue",
-    "--connection",
-    "--max-jobs",
-    "--concurrency",
-    "--shutdown-timeout",
-    "--dir",
-)
+_CONNECTION = click.Option(["--connection"], help="Queue connection, if not the default.")
+_QUEUE = click.Option(["--queue"], default="default", show_default=True, help="Queue name.")
 
 
 def _get_queue(c: ConsoleContext) -> Any | None:
@@ -53,62 +47,58 @@ class QueueWorkCommand:
 
     name = "queue:work"
     description = "Process jobs from the queue."
-    usage = (
-        "queue:work [--queue=default] [--connection=<name>] "
-        "[--max-jobs=<n>] [--concurrency=1] [--shutdown-timeout=<sec>] "
-        "[--once] [--stop-when-empty] [--quiet]"
+    params = (
+        click.Option(
+            ["--queue"],
+            default="default",
+            show_default=True,
+            help="Queue names, separated by commas, most important first.",
+        ),
+        _CONNECTION,
+        click.Option(["--max-jobs"], type=int, help="Stop after this many jobs."),
+        click.Option(
+            ["--concurrency"], type=int, default=1, show_default=True, help="Jobs run at once."
+        ),
+        click.Option(
+            ["--shutdown-timeout"],
+            type=parse_duration,
+            metavar="DURATION",
+            help="How long to wait for running jobs, such as 30 or 1m (SERVER_SHUTDOWN_TIMEOUT).",
+        ),
+        click.Option(["--once"], is_flag=True, help="Process one job, then stop."),
+        click.Option(["--stop-when-empty"], is_flag=True, help="Stop when the queue is empty."),
+        click.Option(["--quiet"], is_flag=True, help="Don't print a line for each job."),
     )
 
     tick_process = "queue"
 
     def with_ticks(self, c: ConsoleContext) -> bool:
         """Long-running workers run ticks; one-shot (--once/--stop-when-empty) runs do not."""
-        return not (
-            c.options.get("once")
-            or c.options.get("stop_when_empty")
-            or has_flag(c.args, "--once")
-            or has_flag(c.args, "--stop-when-empty")
-        )
+        return not (c.params["once"] or c.params["stop_when_empty"])
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        once = bool(c.options.get("once") or has_flag(c.args, "--once"))
-        stop_when_empty = bool(
-            c.options.get("stop_when_empty") or has_flag(c.args, "--stop-when-empty")
-        )
-        queue_arg = flag_value(c.args, "--queue") or c.options.get("queue") or "default"
-        queues = tuple(q.strip() for q in str(queue_arg).split(",") if q.strip()) or ("default",)
-        connection = flag_value(c.args, "--connection") or c.options.get("connection")
-        max_jobs_raw = flag_value(c.args, "--max-jobs") or c.options.get("max_jobs")
-        conc_raw = flag_value(c.args, "--concurrency") or c.options.get("concurrency") or 1
-        timeout_raw = flag_value(c.args, "--shutdown-timeout")
-        if timeout_raw is None:
-            timeout_raw = c.options.get("shutdown_timeout")
-        try:
-            max_jobs = int(max_jobs_raw) if max_jobs_raw is not None else None
-            concurrency = int(conc_raw)
-        except ValueError:
-            c.error("Invalid integer option for --max-jobs or --concurrency.")
-            return 1
-        if timeout_raw is not None:
-            try:
-                shutdown_timeout: float | None = parse_duration(str(timeout_raw))
-            except ValueError:
-                c.error("Invalid duration option for --shutdown-timeout.")
-                return 1
-        else:
+        queues = tuple(q.strip() for q in c.params["queue"].split(",") if q.strip())
+        shutdown_timeout: float | None = c.params["shutdown_timeout"]
+        if shutdown_timeout is None:
             server_cfg = getattr(getattr(c.app, "config", None), "server", None)
             raw_cfg_timeout = getattr(server_cfg, "shutdown_timeout", None)
             shutdown_timeout = float(raw_cfg_timeout) if raw_cfg_timeout is not None else None
         stop_event = getattr(c.app, "stop_event", None)
-        quiet = bool(c.options.get("quiet") or has_flag(c.args, "--quiet"))
         worker = Worker(
-            manager, queues=queues, connection=connection, concurrency=concurrency,
-            max_jobs=max_jobs, once=once, stop_when_empty=stop_when_empty, stop_event=stop_event,
-            log_jobs=not quiet, shutdown_timeout=shutdown_timeout,
-        )  # fmt: skip
+            manager,
+            queues=queues or ("default",),
+            connection=c.params["connection"],
+            concurrency=c.params["concurrency"],
+            max_jobs=c.params["max_jobs"],
+            once=c.params["once"],
+            stop_when_empty=c.params["stop_when_empty"],
+            stop_event=stop_event,
+            log_jobs=not c.params["quiet"],
+            shutdown_timeout=shutdown_timeout,
+        )
         with stop_on_signals(stop_event):
             processed = await worker.run()
         if worker.failed_count or worker.released_count:
@@ -132,14 +122,14 @@ class QueueFailedCommand:
 
     name = "queue:failed"
     description = "List all failed queue jobs."
-    usage = "queue:failed [--connection=<name>] [--json]"
+    params = (_CONNECTION, click.Option(["--json"], is_flag=True, help="Print JSON."))
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        connection = flag_value(c.args, "--connection") or c.options.get("connection")
-        as_json = bool(c.options.get("json") or has_flag(c.args, "--json"))
+        connection = c.params["connection"]
+        as_json = c.params["json"]
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             if as_json:
@@ -168,18 +158,14 @@ class QueueRetryCommand:
 
     name = "queue:retry"
     description = "Retry a failed queue job (UUID or 'all')."
-    usage = "queue:retry <uuid|all> [--connection=<name>]"
+    params = (click.Argument(["uuid"], metavar="UUID|all"), _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
-        if not pos:
-            c.error("Usage: queue:retry <uuid|all>")
-            return 1
-        target = pos[0]
-        connection = flag_value(c.args, "--connection") or c.options.get("connection")
+        target: str = c.params["uuid"]
+        connection = c.params["connection"]
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
@@ -207,26 +193,23 @@ class QueueForgetCommand:
 
     name = "queue:forget"
     description = "Delete a failed queue job record."
-    usage = "queue:forget <uuid> [--connection=<name>]"
+    params = (click.Argument(["uuid"]), _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
-        if not pos:
-            c.error("Usage: queue:forget <uuid>")
-            return 1
-        connection = flag_value(c.args, "--connection") or c.options.get("connection")
+        fail_uuid: str = c.params["uuid"]
+        connection = c.params["connection"]
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
             return 1
-        removed = await drv.forget_failed(pos[0])
+        removed = await drv.forget_failed(fail_uuid)
         if not removed:
-            c.error(f"Failed job {pos[0]} not found.")
+            c.error(f"Failed job {fail_uuid} not found.")
             return 1
-        c.info(f"Forgot failed job {pos[0]}.")
+        c.info(f"Forgot failed job {fail_uuid}.")
         return 0
 
 
@@ -235,13 +218,13 @@ class QueueFlushCommand:
 
     name = "queue:flush"
     description = "Flush all failed queue jobs."
-    usage = "queue:flush [--connection=<name>]"
+    params = (_CONNECTION,)
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
         if manager is None:
             return 1
-        connection = flag_value(c.args, "--connection") or c.options.get("connection")
+        connection = c.params["connection"]
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
             c.error("Selected queue connection does not support failed job storage.")
@@ -256,7 +239,7 @@ class QueueClearCommand:
 
     name = "queue:clear"
     description = "Delete all jobs from the specified queue."
-    usage = "queue:clear [--queue=default] [--connection=<name>] [--force]"
+    params = (_QUEUE, _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)
@@ -266,13 +249,13 @@ class QueueClearCommand:
             "Application is in production. Really clear all jobs from the queue?"
         ):
             return 1
-        queue_name = flag_value(c.args, "--queue") or c.options.get("queue") or "default"
-        connection = flag_value(c.args, "--connection") or c.options.get("connection")
+        queue_name = c.params["queue"]
+        connection = c.params["connection"]
         drv = manager.use(connection)
         if not isinstance(drv, Sizer):
             c.error("Selected queue connection does not support clearing.")
             return 1
-        removed = await drv.clear(str(queue_name))
+        removed = await drv.clear(queue_name)
         c.info(f"Cleared {removed} job(s) from queue '{queue_name}'.")
         return 0
 
@@ -283,27 +266,23 @@ class MakeJobCommand:
     name = "make:job"
     with_startup_hooks = False
     description = "Create a new queue job class."
-    usage = "make:job <Name> [--dir=<path>]"
+    params = make_params()
 
     async def handle(self, c: ConsoleContext) -> int:
-        pos = positional_args(c.args, value_flags=_VALUE_FLAGS)
-        if not pos:
-            c.error("Usage: make:job <Name>")
-            return 1
-        dir_arg = flag_value(c.args, "--dir") or c.options.get("dir")
-        target_dir = Path(str(dir_arg)) if dir_arg else resolve_app_root(c.app) / "app" / "jobs"
+        name: str = c.params["name"]
+        default_dir = resolve_app_root(c.app) / "app" / "jobs"
+        directory = target_dir(c, default_dir)
         try:
-            path = scaffold_job_file(pos[0], target_dir)
+            path = scaffold_job_file(name, directory)
         except (ValueError, FileExistsError) as exc:
             c.error(str(exc))
             return 1
         c.info(f"Created {display_path(path, c)}")
-        stem = camel_to_snake(pos[0])
-        default_dir = resolve_app_root(c.app) / "app" / "jobs"
-        if target_dir.resolve() == default_dir.resolve() and register_class(
-            target_dir, "JOBS", package="app.jobs", stem=stem, name=pos[0]
+        stem = camel_to_snake(name)
+        if directory.resolve() == default_dir.resolve() and register_class(
+            directory, "JOBS", package="app.jobs", stem=stem, name=name
         ):
-            c.info(f"Registered it in {display_path(target_dir / '__init__.py', c)}")
+            c.info(f"Registered it in {display_path(directory / '__init__.py', c)}")
             return 0
-        c.info(f"Register it: Options(jobs=({pos[0]},)) (from app.jobs.{stem} import {pos[0]})")
+        c.info(f"Register it: Options(jobs=({name},)) (from app.jobs.{stem} import {name})")
         return 0

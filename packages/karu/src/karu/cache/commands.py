@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import click
+
 from karu._internal.scope import get_attr_without_masking
 from karu.console.command import ConsoleContext
 
@@ -13,14 +15,14 @@ class CacheClearCommand:
 
     name = "cache:clear"
     description = "Flush the application cache."
-    usage = "cache:clear [store]"
+    params = (click.Argument(["store"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
         cache = get_attr_without_masking(c.app, "cache") if c.app is not None else None
         if cache is None:
             c.error("Cache manager is not configured on this app.")
             return 1
-        store_name = c.args[0] if c.args else None
+        store_name = c.params["store"]
         count = await cache.use(store_name).flush()
         label = store_name or "default"
         c.info(f"Cleared {count} cache entries from '{label}'.")
@@ -32,14 +34,14 @@ class CachePruneCommand:
 
     name = "cache:prune"
     description = "Prune expired entries from the application cache."
-    usage = "cache:prune [store]"
+    params = (click.Argument(["store"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
         cache = get_attr_without_masking(c.app, "cache") if c.app is not None else None
         if cache is None:
             c.error("Cache manager is not configured on this app.")
             return 1
-        store_name = c.args[0] if c.args else None
+        store_name = c.params["store"]
         count = await cache.use(store_name).prune()
         label = store_name or "default"
         c.info(f"Pruned {count} expired entries from '{label}'.")

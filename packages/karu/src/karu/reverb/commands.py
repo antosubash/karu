@@ -7,9 +7,10 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import click
+
 from karu._internal.routepattern import normalize_uri
 from karu._internal.scope import enter_unit
-from karu.console._args import flag_value
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import ConsoleContext
 from karu.reverb.protocol import serve as serve_reverb
@@ -150,27 +151,28 @@ class ReverbStartCommand:
     name = "reverb:start"
     manages_lifespan = True
     description = "Run the standalone Reverb WebSocket server with Uvicorn."
-    usage = "reverb:start [--host=<host>] [--port=<port>] [--path=<ws_path>]"
+    params = (
+        click.Option(["--host"], help="Address to listen on (SERVER_HOST)."),
+        click.Option(
+            ["--port"],
+            type=click.IntRange(0, 65535),
+            default=DEFAULT_REVERB_PORT,
+            show_default=True,
+            help="Port to listen on.",
+        ),
+        click.Option(
+            ["--path"], default=DEFAULT_REVERB_PATH, show_default=True, help="WebSocket path."
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("reverb:start requires an application instance.")
             return 1
         cfg = c.app.config
-        host = flag_value(c.args, "--host") or cfg.server.host
-        port_raw = flag_value(c.args, "--port")
-        if port_raw is not None:
-            try:
-                port = int(port_raw)
-            except ValueError:
-                c.error(f"Invalid port: {port_raw!r}")
-                return 1
-            if not (0 <= port <= 65535):
-                c.error(f"Invalid port: {port_raw!r} (must be between 0 and 65535)")
-                return 1
-        else:
-            port = DEFAULT_REVERB_PORT
-        ws_path = normalize_uri(flag_value(c.args, "--path") or DEFAULT_REVERB_PATH)
+        host = c.params["host"] or cfg.server.host
+        port: int = c.params["port"]
+        ws_path = normalize_uri(c.params["path"])
         asgi_app = build_reverb_asgi_app(c.app, ws_path=ws_path)
         uv_config = build_uvicorn_config(
             asgi_app,

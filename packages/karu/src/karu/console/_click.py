@@ -1,0 +1,95 @@
+"""Turns Karu commands into Click commands, which parse options and print help."""
+
+from __future__ import annotations
+
+import difflib
+from collections.abc import Callable, Collection, Sequence
+from typing import Any
+
+import click
+
+from karu.console.command import Command
+
+__all__ = ["build_command", "help_text", "parse_params", "unknown_command_message"]
+
+# Commands known from other frameworks that Karu leaves out on purpose, with what to use.
+_REMOVED_HINTS = {
+    "migrate:rollback": (
+        "Karu migrations are forward-only (there is no down()). Write a new migration "
+        "to undo a change, or use migrate:fresh to rebuild a development database."
+    ),
+    "migrate:reset": "Karu migrations are forward-only; use migrate:fresh in development.",
+    "migrate:refresh": "Karu migrations are forward-only; use migrate:fresh in development.",
+}
+
+
+def build_command(
+    command: Command,
+    *,
+    callback: Callable[..., Any] | None = None,
+    echo: Callable[[str], None] = click.echo,
+) -> click.Command:
+    """Build the Click command for ``command.params`` and the options every command has."""
+
+    def show_help(ctx: click.Context, _param: click.Parameter, wanted: bool) -> None:
+        if wanted and not ctx.resilient_parsing:
+            echo(ctx.get_help())
+            ctx.exit()
+
+    return click.Command(
+        command.name,
+        callback=callback,
+        help=command.description,
+        add_help_option=False,
+        params=[
+            *getattr(command, "params", ()),
+            click.Option(
+                ["--force"],
+                is_flag=True,
+                help="Don't ask for confirmation in production, and overwrite existing files.",
+            ),
+            click.Option(
+                ["--isolated"],
+                is_flag=False,
+                flag_value=0,
+                type=int,
+                metavar="[CODE]",
+                help="Skip the run, with this exit code (0), while another one is going.",
+            ),
+            click.Option(
+                ["-h", "--help"],
+                is_flag=True,
+                is_eager=True,
+                expose_value=False,
+                callback=show_help,
+                help="Show this message and exit.",
+            ),
+        ],
+    )
+
+
+def parse_params(
+    command: Command, args: Sequence[str] = (), *, echo: Callable[[str], None] = click.echo
+) -> dict[str, Any]:
+    """Parse ``args``; raises ``click.UsageError``, or ``click.exceptions.Exit`` for ``--help``."""
+    with build_command(command, echo=echo).make_context(command.name, list(args)) as ctx:
+        return ctx.params
+
+
+def help_text(command: Command) -> str:
+    """Return what ``<command> --help`` prints."""
+    built = build_command(command)
+    with click.Context(built, info_name=command.name) as ctx:
+        return built.get_help(ctx)
+
+
+def unknown_command_message(name: str, known: Collection[str]) -> str:
+    """``Unknown command`` error with a did-you-mean suggestion or a removed-command hint."""
+    message = f"Unknown command: {name}"
+    hint = _REMOVED_HINTS.get(name)
+    if hint is not None:
+        return f"{message}. {hint}"
+    close = difflib.get_close_matches(name, sorted(known), n=3, cutoff=0.6)
+    if close:
+        message += ". Did you mean " + " or ".join(f'"{c}"' for c in close) + "?"
+    return message

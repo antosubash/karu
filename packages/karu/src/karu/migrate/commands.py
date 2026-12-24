@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import click
+
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
-from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 from karu.scaffold._make_migration import MakeMigrationCommand
 from karu.schema.dump import dump_schema
@@ -40,7 +41,6 @@ class MigrateCommand:
     name = "migrate"
     with_startup_hooks = False
     description = "Run pending database migrations."
-    usage = "migrate"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -61,14 +61,11 @@ class MigrateFreshCommand:
     name = "migrate:fresh"
     with_startup_hooks = False
     description = "Drop all tables and re-run all migrations."
-    usage = "migrate:fresh [--force]"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("migrate:fresh requires an application instance.")
             return 1
-        if has_flag(c.args, "--force"):
-            c.force = True
         if not c.confirm_to_proceed("Drop all tables and re-run all migrations?"):
             return 1
         ran = await c.app.migrator().fresh(lock=_migration_lock(c.app))
@@ -86,14 +83,14 @@ class MigrateStatusCommand:
     name = "migrate:status"
     with_startup_hooks = False
     description = "Show the status of each migration."
-    usage = "migrate:status [--json]"
+    params = (click.Option(["--json"], is_flag=True, help="Print JSON."),)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("migrate:status requires an application instance.")
             return 1
         statuses = await c.app.migrator().status()
-        if c.options.get("json") or has_flag(c.args, "--json"):
+        if c.params["json"]:
             records = [
                 {
                     "migration": item.name,
@@ -137,18 +134,24 @@ class SchemaDumpCommand:
     name = "schema:dump"
     with_startup_hooks = False
     description = "Dump database schema DDL to a file."
-    usage = "schema:dump [--stdout] [--output=<path>]"
+    params = (
+        click.Option(["--stdout"], is_flag=True, help="Print the schema."),
+        click.Option(
+            ["--output"],
+            type=click.Path(dir_okay=False, path_type=Path),
+            help="File to write, instead of the app's schema.sql.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("schema:dump requires an application instance.")
             return 1
         sql = await dump_schema(c.app.db)
-        if has_flag(c.args, "--stdout"):
+        if c.params["stdout"]:
             c.echo_raw(sql)
             return 0
-        out_arg = flag_value(c.args, "--output")
-        out_path = Path(out_arg) if out_arg else _default_dump_path(resolve_app_root(c.app))
+        out_path = c.params["output"] or _default_dump_path(resolve_app_root(c.app))
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(sql, encoding="utf-8")
         c.info(f"Schema dumped to {out_path}")

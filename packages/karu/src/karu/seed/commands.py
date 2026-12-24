@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from karu.console._args import flag_value, has_flag
+import click
+
 from karu.console.command import ConsoleContext
 
 __all__ = ["DbSeedCommand"]
@@ -13,16 +14,15 @@ class DbSeedCommand:
 
     name = "db:seed"
     description = "Run registered database seeders."
-    usage = "db:seed [--seeder=<name>] [--mute-events] [--force]"
-    accepted_options = ("mute-events", "force")
-    value_options = ("class",)
+    params = (
+        click.Option(["--seeder", "--class", "seeder"], help="Run only this seeder."),
+        click.Option(["--mute-events"], is_flag=True, help="Don't dispatch model events."),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("db:seed requires an application instance.")
             return 1
-        if has_flag(c.args, "--force"):
-            c.force = True
         cfg_env = getattr(getattr(getattr(c.app, "config", None), "app", None), "env", None)
         if cfg_env is not None:
             c.env_name = str(cfg_env)
@@ -31,15 +31,10 @@ class DbSeedCommand:
         ):
             return 1
 
-        only = (
-            flag_value(c.args, "--seeder")
-            or flag_value(c.args, "--class")
-            or c.options.get("seeder")
-            or c.options.get("class")
-        )
-        mute_events = has_flag(c.args, "--mute-events") or bool(c.options.get("mute_events", False))
         try:
-            ran = await c.app.seeder(mute_events=mute_events).run(only=only)
+            ran = await c.app.seeder(mute_events=c.params["mute_events"]).run(
+                only=c.params["seeder"]
+            )
         except KeyError as exc:
             message = str(exc.args[0]) if exc.args else str(exc)
             known = ", ".join(str(getattr(s, "name", s)) for s in c.app.seeders) or "(none)"

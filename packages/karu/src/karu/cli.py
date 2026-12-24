@@ -6,27 +6,23 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import click
 from rich.console import Console as RichConsole
 
 from karu import __version__
+from karu.console._click import build_command
 from karu.console.builtin import standalone_commands
+from karu.console.command import Command
 from karu.console.runner import Console
-from karu.scaffold._common import DB_CHOICES
-from karu.scaffold.source import KARU_SOURCE_HELP
 
 __all__ = ["APP_ENTRY_ENV", "DEFAULT_APP_ENTRY", "app_entry", "main"]
 
 
-def _run_console(argv: list[str]) -> int:
-    rich_console = RichConsole(
-        file=sys.stdout,
-        force_terminal=False,
-        no_color=True,
-    )
-    runner = Console(console=rich_console, defaults=standalone_commands())
-    return asyncio.run(runner.arun(argv))
+def _console() -> Console:
+    rich_console = RichConsole(file=sys.stdout, force_terminal=False, no_color=True)
+    return Console(console=rich_console, defaults=standalone_commands())
 
 
 APP_ENTRY_ENV = "KARU_APP"
@@ -71,103 +67,12 @@ def main() -> None:
     """Root CLI group for Karu commands."""
 
 
-@main.command("info")
-def info_cmd() -> None:
-    """Display basic framework information."""
-    raise SystemExit(_run_console(["info"]))
+def _add_standalone(command: Command) -> None:
+    def run(**params: Any) -> None:
+        raise SystemExit(asyncio.run(_console().execute(command, params)))
+
+    main.add_command(build_command(command, callback=run))
 
 
-@main.command("list")
-def list_cmd() -> None:
-    """List all registered Karu console commands."""
-    raise SystemExit(_run_console(["list"]))
-
-
-@main.command("help")
-@click.argument("command_name", required=False)
-def help_cmd(command_name: str | None) -> None:
-    """Show available commands or help for a specific command."""
-    argv = ["help", command_name] if command_name else ["help"]
-    raise SystemExit(_run_console(argv))
-
-
-@main.command("key:generate")
-@click.option("--show", is_flag=True, help="Print the generated key instead of writing .env.")
-@click.option(
-    "--env-file",
-    type=click.Path(dir_okay=False, path_type=str),
-    default=None,
-    help="Target .env file path.",
-)
-def key_generate_cmd(show: bool, env_file: str | None) -> None:
-    """Generate a new 256-bit base64 APP_KEY."""
-    argv = ["key:generate"]
-    if show:
-        argv.append("--show")
-    if env_file is not None:
-        argv.extend(["--env-file", env_file])
-    raise SystemExit(_run_console(argv))
-
-
-@main.command("docs:search")
-@click.argument("query", nargs=-1)
-@click.option(
-    "--limit",
-    type=str,
-    default=None,
-    help="Maximum number of documentation matches to display.",
-)
-def docs_search_cmd(query: tuple[str, ...], limit: str | None) -> None:
-    """Search bundled Karu documentation by keyword or phrase."""
-    argv = ["docs:search"]
-    if limit is not None:
-        argv.append(f"--limit={limit}")
-    if query:
-        argv.extend(["--", *query])
-    raise SystemExit(_run_console(argv))
-
-
-@main.command("new")
-@click.argument("name")
-@click.option(
-    "--dir",
-    "dest_dir",
-    type=click.Path(file_okay=False, path_type=str),
-    default=None,
-    help="Parent directory in which to create the application.",
-)
-@click.option("--force", is_flag=True, help="Overwrite files in a non-empty directory.")
-@click.option("--api", is_flag=True, help="Scaffold a pure-Python JSON API (no Node/Vite).")
-@click.option("--ssr", is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite).")
-@click.option(
-    "--db",
-    type=click.Choice(DB_CHOICES),
-    default="sqlite",
-    show_default=True,
-    help="Database driver: picks the karu[...] extra and seeds DB_URL in .env.",
-)
-@click.option("--redis", is_flag=True, help="Add the karu[redis] extra and REDIS_URL to .env.")
-@click.option("--karu-source", default="auto", show_default=True, help=KARU_SOURCE_HELP)
-def new_cmd(
-    name: str,
-    dest_dir: str | None,
-    force: bool,
-    api: bool,
-    ssr: bool,
-    db: str,
-    redis: bool,
-    karu_source: str,
-) -> None:
-    """Scaffold a new Karu application."""
-    argv = ["new", name, f"--db={db}", f"--karu-source={karu_source}"]
-    if redis:
-        argv.append("--redis")
-    if dest_dir is not None:
-        argv.append(f"--dir={dest_dir}")
-    if force:
-        argv.append("--force")
-    if api:
-        argv.append("--api")
-    if ssr:
-        argv.append("--ssr")
-    raise SystemExit(_run_console(argv))
+for _command in standalone_commands():
+    _add_standalone(_command)

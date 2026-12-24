@@ -5,16 +5,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+import click
 from rich.console import Console as RichConsole
 from rich.text import Text
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
-from karu.console._args import parse_options
-from karu.console._validate import unknown_command_message, unknown_option, value_options
+from karu.console._click import parse_params, unknown_command_message
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -24,54 +24,8 @@ _DEFAULT_ISOLATION_TTL = 3600.0
 _HELP_FLAGS = frozenset({"-h", "--help"})
 
 
-def _print_command_help(console: RichConsole, command: Command) -> None:
-    console.print(f"{command.name} — {command.description}", markup=False)
-    usage = getattr(command, "usage", None)
-    if not usage:
-        return
-    if isinstance(usage, str):
-        console.print(f"Usage: {usage}", markup=False)
-        return
-    for line in usage:
-        console.print(f"Usage: {line}", markup=False)
-
-
 def _print_error(console: RichConsole, message: str) -> None:
     console.print(Text.assemble(("ERROR", "red"), " ", message), soft_wrap=True, highlight=False)
-
-
-def _split_common_flags(
-    argv: Sequence[str],
-) -> tuple[tuple[str, ...], bool, bool, int | None]:
-    remaining: list[str] = []
-    force = False
-    show = False
-    isolated_code: int | None = None
-    past_separator = False
-    for arg in argv:
-        if past_separator:
-            remaining.append(arg)
-            continue
-        if arg == "--":
-            past_separator = True
-            remaining.append(arg)
-            continue
-        if arg == "--force":
-            force = True
-        elif arg == "--show":
-            show = True
-            remaining.append(arg)
-        elif arg == "--isolated":
-            isolated_code = 0
-        elif arg.startswith("--isolated="):
-            raw_code = arg.split("=", 1)[1]
-            try:
-                isolated_code = int(raw_code)
-            except ValueError as exc:
-                raise ValueError(f"Invalid --isolated exit code: {raw_code!r}.") from exc
-        else:
-            remaining.append(arg)
-    return tuple(remaining), force, show, isolated_code
 
 
 def _wants_ticks(command: Command, ctx: ConsoleContext) -> bool:
@@ -187,46 +141,37 @@ class Console:
         if raw_args[0] in ("--version", "-V"):
             self._console.print(f"karu {__version__}", markup=False)
             return 0
-        if raw_args[0] in _HELP_FLAGS:
-            raw_args = ("help",)
-
-        try:
-            args, force, show, isolated_code = _split_common_flags(raw_args)
-        except ValueError as exc:
-            _print_error(self._console, str(exc))
-            return 1
-
-        if not args:
-            args = ("list",)
-        cmd_name = args[0]
-        if cmd_name in _HELP_FLAGS:
-            cmd_name = "help"
-            args = ("help", *args[1:])
+        cmd_name = "help" if raw_args[0] in _HELP_FLAGS else raw_args[0]
         command = self.commands.get(cmd_name)
         if command is None:
             _print_error(self._console, unknown_command_message(cmd_name, self.commands))
             return 1
 
-        for flag in args[1:]:
-            if flag == "--":
-                break
-            if flag in _HELP_FLAGS:
-                _print_command_help(self._console, command)
-                return 0
-        bad_option = unknown_option(command, args[1:])
-        if bad_option is not None:
-            _print_error(self._console, bad_option)
-            return 1
+        def echo(text: str) -> None:
+            self._console.print(text, markup=False, highlight=False, soft_wrap=True)
 
+        try:
+            params = parse_params(command, raw_args[1:], echo=echo)
+        except click.exceptions.Exit as exc:
+            return exc.exit_code
+        except click.UsageError as exc:
+            _print_error(self._console, exc.format_message())
+            if exc.ctx is not None:
+                echo(exc.ctx.get_usage())
+            return exc.exit_code
+        return await self.execute(command, params, enter_app=enter_app)
+
+    async def execute(
+        self, command: Command, params: Mapping[str, Any], *, enter_app: bool = True
+    ) -> int:
+        """Run ``command`` with parsed ``params``, inside the app's lifespan when there is one."""
+        own = dict(params)
+        force = bool(own.pop("force", False))
+        isolated_code: int | None = own.pop("isolated", None)
         ctx = ConsoleContext(
             app=self._app,
             console=self._console,
-            args=args[1:],
-            options={
-                **parse_options(args[1:], value_options=value_options(command)),
-                "show": show,
-                "isolated": isolated_code is not None,
-            },
+            params=own,
             commands=self.commands,
             input_fn=self._input_fn,
             search_fn=self._search_fn,
@@ -237,7 +182,7 @@ class Console:
         if self._app is None:
             return await _run_command(command, ctx, isolated_code)
 
-        if cmd_name == "serve" or getattr(command, "manages_lifespan", False) or not enter_app:
+        if getattr(command, "manages_lifespan", False) or not enter_app:
             async with enter_unit(self._app):
                 return await _run_command(command, ctx, isolated_code)
 

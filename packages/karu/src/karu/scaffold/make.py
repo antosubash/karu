@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import click
+
 from karu._internal.fs import resolve_app_root
-from karu.console._args import flag_value, has_flag
 from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
@@ -14,6 +15,7 @@ from karu.scaffold._make_base import (
     SimpleMake,
     class_name,
     database_dir,
+    make_params,
     pluralize,
     snake_case,
     target_dir,
@@ -50,14 +52,18 @@ class MakeModelCommand:
     name = "make:model"
     with_startup_hooks = False
     description = "Create a model class (-m/--migration, -f/--factory, --table=<name>)."
-    usage = "make:model <Name> [-m|--migration] [-f|--factory] [--table=<name>] [--dir=<path>]"
+    params = make_params(
+        click.Option(["-m", "--migration"], is_flag=True, help="Also create its migration."),
+        click.Option(["-f", "--factory"], is_flag=True, help="Also create its factory."),
+        click.Option(["--table"], help="Table name, instead of the plural of the model's."),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
-        name = class_name(c, self.usage)
+        name = class_name(c)
         if name is None:
             return 1
         snake = snake_case(name)
-        table = flag_value(c.args, "--table") or pluralize(snake)
+        table = c.params["table"] or pluralize(snake)
         models_dir = target_dir(c, "app/models")
         app_dir = models_dir.parent
         if not write_new_file(
@@ -66,12 +72,12 @@ class MakeModelCommand:
             return 1
         module = f"app.models.{snake}"
         c.info(f"Export it from app/models/__init__.py: from {module} import {name}")
-        if has_flag(c.args, "-f") or has_flag(c.args, "--factory"):
+        if c.params["factory"]:
             factory = _stubs.FACTORY.format(name=name, model_module=module)
             factory_path = database_dir(app_dir, "factories") / f"{snake}_factory.py"
             if not write_new_file(c, factory_path, factory):
                 return 1
-        if has_flag(c.args, "-m") or has_flag(c.args, "--migration"):
+        if c.params["migration"]:
             clock = getattr(c.app, "clock", None)
             now = clock.now() if clock is not None else date_now()
             columns = '    t.string("name", 255)\n'
@@ -85,7 +91,6 @@ class MakeHandlerCommand(SimpleMake):
 
     name = "make:handler"
     description = "Create an HTTP handler module (index/show) under app/handlers."
-    usage = "make:handler <Name> [--dir=<path>]"
     directory = "app/handlers"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
@@ -98,7 +103,6 @@ class MakeTestCommand(SimpleMake):
 
     name = "make:test"
     description = "Create a pytest module using TestClient under tests/feature/."
-    usage = "make:test <Name> [--dir=<path>]"
     directory = "tests/feature"
     package = False
     module_prefix = "test_"
@@ -112,9 +116,7 @@ class MakeTestCommand(SimpleMake):
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         conftest = resolve_app_root(c.app) / "tests" / "conftest.py"
         shared = conftest.is_file() and "def client(" in conftest.read_text(encoding="utf-8")
-        stub = (
-            _stubs.TEST_WITH_CLIENT if shared and not flag_value(c.args, "--dir") else _stubs.TEST
-        )
+        stub = _stubs.TEST_WITH_CLIENT if shared and c.params["directory"] is None else _stubs.TEST
         return stub.format(name=name, snake=snake.removeprefix("test_"))
 
     def hint(self, name: str, snake: str) -> str | None:
@@ -127,12 +129,13 @@ class MakeListenerCommand(SimpleMake):
 
     name = "make:listener"
     description = "Create an async event listener function under app/listeners."
-    usage = "make:listener <Name> [--event=<EventClass>] [--dir=<path>]"
+    params = make_params(
+        click.Option(["--event"], default="SomeEvent", help="Event class to listen for.")
+    )
     directory = "app/listeners"
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        event = flag_value(c.args, "--event") or "SomeEvent"
-        return _stubs.LISTENER.format(name=name, func=snake, event=event)
+        return _stubs.LISTENER.format(name=name, func=snake, event=c.params["event"])
 
     def hint(self, name: str, snake: str) -> str | None:
         del name
@@ -144,14 +147,14 @@ class MakeCommandCommand(SimpleMake):
 
     name = "make:command"
     description = "Create a console command class under app/commands."
-    usage = "make:command <Name> [--command=<app:name>] [--dir=<path>]"
+    params = make_params(click.Option(["--command"], help="Console name, instead of app:<name>."))
     directory = "app/commands"
     registry = "COMMANDS"
     registers_instance = True
 
     def runtime_name(self, c: ConsoleContext, snake: str) -> str:
         base = snake.removesuffix("_command").replace("_", "-") or snake
-        return flag_value(c.args, "--command") or f"app:{base}"
+        return c.params["command"] or f"app:{base}"
 
     def registered(self, c: ConsoleContext) -> tuple[Any, ...]:
         return tuple(getattr(c.app, "commands", ()))
@@ -170,7 +173,6 @@ class MakeSeederCommand(SimpleMake):
 
     name = "make:seeder"
     description = "Create a database seeder under app/database/seeders."
-    usage = "make:seeder <Name> [--dir=<path>]"
     directory = "app/database/seeders"
     registry = "SEEDERS"
 

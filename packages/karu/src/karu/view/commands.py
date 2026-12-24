@@ -6,9 +6,10 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
+import click
+
 from karu._internal.fs import resolve_app_root
 from karu._internal.scope import get_attr_without_masking
-from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 from karu.view.engine import validate_namespace
 
@@ -45,23 +46,22 @@ class VendorPublishCommand:
     name = "vendor:publish"
     with_startup_hooks = False
     description = "Publish package views and vendor assets to the application."
-    usage = "vendor:publish [--namespace=<ns>] [--force]"
+    params = (click.Option(["--namespace"], help="Publish only this package's files."),)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("vendor:publish requires an application instance.")
             return 1
 
-        raw_ns = flag_value(c.args, "--namespace") or c.options.get("namespace")
+        raw_ns = c.params["namespace"]
         filter_ns: str | None = None
         if raw_ns is not None:
             try:
-                filter_ns = validate_namespace(str(raw_ns))
+                filter_ns = validate_namespace(raw_ns)
             except ValueError as exc:
                 c.error(str(exc))
                 return 1
 
-        force = bool(c.force or c.options.get("force") or has_flag(c.args, "--force"))
         app_root = resolve_app_root(c.app)
 
         total_copied = 0
@@ -74,7 +74,7 @@ class VendorPublishCommand:
                 if filter_ns is not None and ns != filter_ns:
                     continue
                 dst = app_root / "resources" / "views" / "vendor" / ns
-                copied, skipped = _copy_tree(Path(src), dst, force=force)
+                copied, skipped = _copy_tree(Path(src), dst, force=c.force)
                 total_copied += copied
                 total_skipped += skipped
                 c.info(f"views/{ns}: copied {copied}, skipped {skipped}")
@@ -86,7 +86,7 @@ class VendorPublishCommand:
                 if filter_ns is not None and ns != filter_ns:
                     continue
                 dst = app_root / "public" / "vendor" / ns
-                copied, skipped = _copy_tree(Path(src), dst, force=force)
+                copied, skipped = _copy_tree(Path(src), dst, force=c.force)
                 total_copied += copied
                 total_skipped += skipped
                 c.info(f"assets/{ns}: copied {copied}, skipped {skipped}")

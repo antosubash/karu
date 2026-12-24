@@ -22,6 +22,7 @@ from karu._internal.json import SecretStr
 from karu.auth import ModelUsers, SessionGuard
 from karu.config import DatabaseConfig, HashingConfig
 from karu.config.env import read_testing_env
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.db import open_db
 from karu.hash import Hasher
@@ -345,7 +346,7 @@ async def test_queue_work_reports_failed_count() -> None:
     ctx = ConsoleContext(
         app=app,
         console=RichConsole(file=buf, force_terminal=False, no_color=True),
-        args=("--once", "--connection=memory"),
+        params=parse_params(QueueWorkCommand(), ("--once", "--connection=memory")),
     )
     assert await QueueWorkCommand().handle(ctx) == 0
     out = buf.getvalue()
@@ -357,7 +358,7 @@ async def test_queue_work_reports_failed_count() -> None:
     ok_ctx = ConsoleContext(
         app=app,
         console=RichConsole(file=ok_buf, force_terminal=False, no_color=True),
-        args=("--once", "--connection=memory"),
+        params=parse_params(QueueWorkCommand(), ("--once", "--connection=memory")),
     )
     assert await QueueWorkCommand().handle(ok_ctx) == 0
     assert "INFO Processed 1 job(s)." in ok_buf.getvalue()

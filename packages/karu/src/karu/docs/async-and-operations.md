@@ -280,7 +280,7 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 ### Running workers and process signals
 
-`queue:work`, `schedule:work`, `serve` and `reverb:start` stop gracefully on `SIGTERM` or `SIGINT` (Ctrl+C): the in-flight job/task/request finishes, ticks stop, `on_shutdown` hooks run and the process exits **0** — the same for all four, so a supervisor can treat any non-zero status as a failure (`serve` used to exit `-15` because uvicorn re-raised the signal). Exit codes: `0` success or graceful stop; `1` command error, bad usage or failed boot; `130` Ctrl+C before the app finished starting.
+`queue:work`, `schedule:work`, `serve` and `reverb:start` stop gracefully on `SIGTERM` or `SIGINT` (Ctrl+C): the in-flight job/task/request finishes, ticks stop, `on_shutdown` hooks run and the process exits **0** — the same for all four, so a supervisor can treat any non-zero status as a failure (`serve` used to exit `-15` because uvicorn re-raised the signal). Exit codes: `0` success or graceful stop; `1` command error or failed boot; `2` a wrong argument or option; `130` Ctrl+C before the app finished starting.
 
 **App commands run through your app's entrypoint.** `queue:work`, `schedule:work`, `serve` and `migrate` need your `App`, so they run through the file that calls `karu.run(options)` (the starter's `main.py`). The `karu` console script has only standalone commands (`list`, `info`, `key:generate`, `new`, ...); run inside a project, it hands any other command to that entry file, `./main.py` or the file named by `$KARU_APP`, by `exec`ing `python main.py <args>` (like `php artisan`). So `exec .venv/bin/karu queue:work` also works, and the signal still reaches the worker because the `karu` process is replaced. Outside a project it reports `No such command`.
 
@@ -326,7 +326,31 @@ Commands implement the `Command` protocol (`name: str`, `description: str`, `asy
 
 - **Non-interactive input.** When stdin is closed or not a TTY (cron, CI, `docker exec` without `-t`, `</dev/null`), `ask()`/`confirm()` return their default instead of raising `EOFError`; `confirm_to_proceed()` then prints `Command cancelled: no interactive input. Re-run with --force.` and returns `False` (built-ins exit 1).
 - **Markup.** `info()`/`warning()`/`error()` print the message as plain text, so user data containing `[...]` is never interpreted; pass `markup=True` to use Rich markup. Lines are never soft-wrapped, so long paths stay copyable. `table()` renders `str` cells as plain text too (`markup=True` interprets them); pass `rich.text.Text` (e.g. `Text("UP", style="green")`) or any Rich renderable for styled cells.
-- **Option validation.** Before `handle()` runs, options are checked against `accepted_options` (names without dashes) when the command declares it, else against every `--flag`/`-f` spelled in `usage`. Options that take a value, as shown in `usage` or listed in `value_options`, are accepted either way. An unknown option fails with exit 1 and a did-you-mean hint (`The "--prot" option does not exist for "serve". Did you mean "--port"?`). Commands with neither attribute accept anything; set `accepted_options = None` to opt out. `--force`, `--isolated`, `--show` and `--help` are always accepted. Unknown commands suggest close matches; `migrate:rollback` explains that migrations are forward-only. Public flag helpers for your own commands: `from karu.console import flag_value, has_flag, positional_args` — `flag_value(c.args, "--name", default=None)` reads `--name=val` or `--name val`, `has_flag(c.args, "--force")` tests for a bare flag, and `positional_args(c.args, value_flags=("--name",))` returns the non-flag arguments. `c.options` also holds your command's own flags, parsed by `parse_options(c.args)`: `--sync` → `True`, and `--limit=5` or `--limit 5` → `"5"` when `usage` shows that the option takes a value (`[--limit=<n>]`) or the command lists it in `value_options = ("limit",)`. Without either, `--limit 5` can't be told apart from a flag followed by an argument and gives `True`. The framework keys `show` and `isolated` are always present; `c.args` is unchanged. `Console` supports `--isolated` / `--isolated=<exit_code>` (backed by the app cache lock; import and implement `from karu.console.command import Isolation` to customize lock name and expiry).
+- **Arguments and options.** Declare them with [Click](https://click.palletsprojects.com/en/stable/parameters/) in `params`, and read the parsed values from `c.params`:
+
+  ```python
+  import click
+  from karu.console import ConsoleContext
+
+
+  class ImportCommand:
+      name = "app:import"
+      description = "Import a price list."
+      params = (
+          click.Argument(["path"], type=click.Path(exists=True)),
+          click.Option(["--limit"], type=int, default=100, show_default=True, help="Rows to read."),
+          click.Option(["--dry-run"], is_flag=True, help="Show what would change."),
+      )
+
+      async def handle(self, c: ConsoleContext) -> int:
+          if c.params["dry_run"]:
+              c.info(f"Would import {c.params['limit']} rows from {c.params['path']}.")
+          return 0
+  ```
+
+  Click converts and checks the values, and writes the `--help` text. A wrong or unknown option exits with 2 before `handle()` runs, and suggests a close match. A command without `params` takes no arguments. To call `handle()` directly in a test, fill in the values with `ConsoleContext(app=app, params=parse_params(command, ["--limit=5"]))` (`parse_params` is in `karu.console`).
+- **Options every command has.** `--force` sets `c.force`, which skips `confirm_to_proceed()`. `--isolated` skips the run while another one is going, and exits with 0, or with the code in `--isolated=<code>`; it uses the app's cache lock (implement `Isolation` from `karu.console.command` to choose the lock's name and expiry). They go after the command's name.
+- **Unknown commands** suggest close matches; `migrate:rollback` explains that migrations are forward-only.
 
 Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `info`, `key:generate [--show] [--env-file=<path>]`, `docs:search <query> [--limit=<n>]` (searches bundled `karu.docs` via `karu.docs.search_docs()`), `new <name> [--dir=<path>] [--force] [--api | --ssr] [--db=sqlite|postgres] [--redis] [--karu-source=...]` (see [Frontend and Inertia](frontend-and-inertia.md#scaffolding-new-apps-karu-new)).
 

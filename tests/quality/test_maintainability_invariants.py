@@ -177,7 +177,7 @@ def test_all_registered_cli_commands_define_metadata_and_usage() -> None:
         seen[cmd.name] = cmd
     missing: list[str] = []
     for name, cmd in sorted(seen.items()):
-        for field_name in ("name", "description", "usage"):
+        for field_name in ("name", "description"):
             value = getattr(cmd, field_name, None)
             if not isinstance(value, str) or not value.strip():
                 missing.append(f"{type(cmd).__name__} ({name!r}) missing non-empty {field_name!r}")

@@ -18,6 +18,7 @@ from karu._internal.errors import StartupError
 from karu.cli import main as karu_cli_main
 from karu.config.env import Env, read_testing_env
 from karu.config.models import LogConfig, from_env
+from karu.console import parse_params
 from karu.console.builtin import RouteListCommand
 from karu.console.command import ConsoleContext
 from karu.db.engine import create_async_db_engine
@@ -292,7 +293,7 @@ async def test_queue_failed_and_stop_when_empty() -> None:
     work_buf = io.StringIO()
     work_ctx = ConsoleContext(
         app=app,
-        args=("--stop-when-empty",),
+        params=parse_params(QueueWorkCommand(), ("--stop-when-empty",)),
         console=RichConsole(file=work_buf, force_terminal=False, no_color=True),
     )
     assert await QueueWorkCommand().handle(work_ctx) == 0
@@ -306,6 +307,7 @@ async def test_queue_failed_and_stop_when_empty() -> None:
     tbl_ctx = ConsoleContext(
         app=app,
         console=RichConsole(file=tbl_buf, width=160, force_terminal=False, no_color=True),
+        params=parse_params(QueueFailedCommand()),
     )
     assert await QueueFailedCommand().handle(tbl_ctx) == 0
     tbl_out = tbl_buf.getvalue()
@@ -330,7 +332,7 @@ async def _failed_json(app: Any) -> Any:
     json_buf = io.StringIO()
     json_ctx = ConsoleContext(
         app=app,
-        args=("--json",),
+        params=parse_params(QueueFailedCommand(), ("--json",)),
         console=RichConsole(file=json_buf, force_terminal=False, no_color=True),
     )
     assert await QueueFailedCommand().handle(json_ctx) == 0
@@ -353,7 +355,7 @@ async def test_queue_failed_json_on_non_failer_driver() -> None:
     plain_buf = io.StringIO()
     plain_ctx = ConsoleContext(
         app=app,
-        args=(),
+        params=parse_params(QueueFailedCommand(), ()),
         console=RichConsole(file=plain_buf, force_terminal=False, no_color=True),
     )
     assert await QueueFailedCommand().handle(plain_ctx) == 0
@@ -434,6 +436,7 @@ async def test_route_and_schedule_list_no_truncation_and_json() -> None:
         route_ctx = ConsoleContext(
             app=client.app,
             console=RichConsole(file=route_buf, width=80, force_terminal=False, no_color=True),
+            params=parse_params(RouteListCommand()),
         )
         assert await RouteListCommand().handle(route_ctx) == 0
         route_out = route_buf.getvalue()
@@ -443,7 +446,7 @@ async def test_route_and_schedule_list_no_truncation_and_json() -> None:
         route_json_buf = io.StringIO()
         route_json_ctx = ConsoleContext(
             app=client.app,
-            args=("--json",),
+            params=parse_params(RouteListCommand(), ("--json",)),
             console=RichConsole(file=route_json_buf, force_terminal=False, no_color=True),
         )
         assert await RouteListCommand().handle(route_json_ctx) == 0
@@ -458,6 +461,7 @@ async def test_route_and_schedule_list_no_truncation_and_json() -> None:
         sched_ctx = ConsoleContext(
             app=client.app,
             console=RichConsole(file=sched_buf, width=80, force_terminal=False, no_color=True),
+            params=parse_params(ScheduleListCommand()),
         )
         assert await ScheduleListCommand().handle(sched_ctx) == 0
         sched_out = sched_buf.getvalue()
@@ -466,7 +470,7 @@ async def test_route_and_schedule_list_no_truncation_and_json() -> None:
         sched_json_buf = io.StringIO()
         sched_json_ctx = ConsoleContext(
             app=client.app,
-            args=("--json",),
+            params=parse_params(ScheduleListCommand(), ("--json",)),
             console=RichConsole(file=sched_json_buf, force_terminal=False, no_color=True),
         )
         assert await ScheduleListCommand().handle(sched_json_ctx) == 0

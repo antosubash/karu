@@ -6,12 +6,12 @@ import asyncio
 import math
 from typing import Any
 
+import click
 from rich.text import Text
 
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.signals import stop_on_signals
-from karu.console._args import flag_value, has_flag
 from karu.console.command import ConsoleContext
 
 __all__ = [
@@ -61,7 +61,6 @@ class ScheduleRunCommand:
 
     name = "schedule:run"
     description = "Run all due scheduled tasks once (exits 1 if any task failed)."
-    usage = "schedule:run"
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -82,12 +81,27 @@ class ScheduleRunCommand:
         return 0
 
 
+def _positive_seconds(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(raw)
+    return value
+
+
 class ScheduleWorkCommand:
     """Run the scheduler continuously on minute boundaries (or --interval=<sec>)."""
 
     name = "schedule:work"
     description = "Run the scheduler loop until stopped."
-    usage = "schedule:work [--interval=<sec>] [--quiet]"
+    params = (
+        click.Option(
+            ["--interval"],
+            type=_positive_seconds,
+            metavar="SECONDS",
+            help="Check this often, instead of once at the start of every minute.",
+        ),
+        click.Option(["--quiet"], is_flag=True, help="Don't print a line for each task."),
+    )
     with_ticks = True
     tick_process = "schedule"
 
@@ -95,20 +109,8 @@ class ScheduleWorkCommand:
         if c.app is None:
             c.error("schedule:work requires an application instance.")
             return 1
-        interval_raw = flag_value(c.args, "--interval") or c.options.get("interval")
-        interval: float | None = None
-        if interval_raw is not None:
-            try:
-                parsed = float(interval_raw)
-            except (TypeError, ValueError):
-                c.error(f"Invalid --interval value: {interval_raw!r}")
-                return 1
-            if not math.isfinite(parsed) or parsed <= 0.0:
-                c.error("--interval must be a positive finite number.")
-                return 1
-            interval = parsed
-
-        quiet = bool(c.options.get("quiet")) or has_flag(c.args, "--quiet")
+        interval: float | None = c.params["interval"]
+        quiet = c.params["quiet"]
         stop_event: asyncio.Event = c.app.stop_event
         c.info("Running scheduled tasks. Press Ctrl+C (or send SIGTERM) to stop.")
         with stop_on_signals(stop_event):
@@ -135,7 +137,7 @@ class ScheduleListCommand:
     name = "schedule:list"
     with_startup_hooks = False
     description = "List all registered scheduled tasks."
-    usage = "schedule:list [--json]"
+    params = (click.Option(["--json"], is_flag=True, help="Print JSON."),)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
@@ -159,7 +161,7 @@ class ScheduleListCommand:
         except RuntimeError as exc:
             c.error(str(exc))
             return 1
-        if c.options.get("json") or has_flag(c.args, "--json"):
+        if c.params["json"]:
             items = [
                 {
                     "cron": expr,

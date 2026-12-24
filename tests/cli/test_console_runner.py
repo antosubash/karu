@@ -6,12 +6,14 @@ import io
 import json
 from typing import Any
 
+import click
+import pytest
 from rich.console import Console as RichConsole
 from rich.text import Text
 
 from karu import Options, Routes
 from karu.config import read_testing_env
-from karu.console import Console, ConsoleContext
+from karu.console import Console, ConsoleContext, help_text, parse_params
 from karu.console.builtin import default_commands
 from karu.middleware import Next
 from karu.routing import Router
@@ -40,7 +42,6 @@ def _eof(prompt: str) -> str:
 class _Dangerous:
     name = "danger"
     description = "Ask before doing something destructive."
-    usage = "danger [--force]"
 
     def __init__(self) -> None:
         self.ran = False
@@ -52,21 +53,25 @@ class _Dangerous:
         return 0
 
 
-class _Greedy:
-    """A user command that never declared ``usage``: options are not validated."""
+class _Plain:
+    """A user command without ``params``."""
 
-    name = "greedy"
-    description = "Accept anything."
+    name = "plain"
+    description = "Take no arguments."
 
     async def handle(self, c: ConsoleContext) -> int:
-        c.echo(json.dumps(sorted(k for k in c.options if k not in ("show", "isolated"))))
+        del c
         return 0
 
 
 class _Declared:
     name = "declared"
-    description = "Explicit accepted options."
-    accepted_options = ("limit", "dry-run")
+    description = "Declare params."
+    params = (
+        click.Argument(["words"], nargs=-1),
+        click.Option(["--limit"], type=float),
+        click.Option(["--dry-run"], is_flag=True),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         del c
@@ -114,22 +119,22 @@ async def test_unknown_option_is_rejected_with_did_you_mean() -> None:
     cmd = _Dangerous()
     runner, buf = _runner(cmd)
     code = await runner.arun(["danger", "--forse"])
-    assert code == 1
+    assert code == 2
     assert cmd.ran is False
     out = buf.getvalue()
-    assert '"--forse"' in out
-    assert "does not exist" in out
-    assert "--force" in out
+    assert "No such option" in out and "--forse" in out
+    assert "Did you mean" in out and "--force" in out
+    assert "Usage: danger [OPTIONS]" in out
 
 
 async def test_builtin_typo_options_fail_before_handler_runs() -> None:
     runner, buf = _runner()
-    assert await runner.arun(["serve", "--prot=9000"]) == 1
+    assert await runner.arun(["serve", "--prot=9000"]) == 2
     assert "--port" in buf.getvalue()
     buf.truncate(0)
     buf.seek(0)
-    assert await runner.arun(["migrate", "--bogus"]) == 1
-    assert '"--bogus"' in buf.getvalue()
+    assert await runner.arun(["migrate", "--bogus"]) == 2
+    assert "--bogus" in buf.getvalue()
 
 
 async def test_known_and_global_options_are_accepted() -> None:
@@ -139,16 +144,17 @@ async def test_known_and_global_options_are_accepted() -> None:
     assert await runner.arun(["key:generate", "--show"]) == 0
 
 
-async def test_commands_without_usage_keep_accepting_any_option() -> None:
-    runner, buf = _runner(_Greedy())
-    assert await runner.arun(["greedy", "--anything=1", "--other"]) == 0
-    assert json.loads(buf.getvalue().strip()) == ["anything", "other"]
+async def test_commands_without_params_take_no_options() -> None:
+    runner, buf = _runner(_Plain())
+    assert await runner.arun(["plain"]) == 0
+    assert await runner.arun(["plain", "--anything=1"]) == 2
+    assert "--anything" in buf.getvalue()
 
 
-async def test_accepted_options_attribute_is_enforced() -> None:
+async def test_declared_params_are_enforced() -> None:
     runner, buf = _runner(_Declared())
     assert await runner.arun(["declared", "--limit=3", "--dry-run"]) == 0
-    assert await runner.arun(["declared", "--dryrun"]) == 1
+    assert await runner.arun(["declared", "--dryrun"]) == 2
     assert "--dry-run" in buf.getvalue()
 
 
@@ -173,7 +179,7 @@ async def test_migrate_rollback_explains_forward_only_migrations() -> None:
 
 def test_serve_usage_does_not_claim_a_hard_coded_default_port() -> None:
     serve = next(c for c in default_commands() if c.name == "serve")
-    assert "8000" not in str(getattr(serve, "usage", ""))
+    assert "8000" not in help_text(serve)
     assert "SERVER_PORT" in serve.description
 
 
@@ -258,8 +264,8 @@ async def test_route_list_verbose_shows_middleware_names() -> None:
 
 def test_db_seed_usage_matches_documented_flags() -> None:
     seed = next(c for c in default_commands() if c.name == "db:seed")
-    for flag in ("--seeder=<name>", "--mute-events", "--force"):
-        assert flag in str(getattr(seed, "usage", ""))
+    for flag in ("--seeder", "--mute-events", "--force"):
+        assert flag in help_text(seed)
 
 
 async def test_db_seed_unknown_seeder_message_is_clean_and_lists_known() -> None:
@@ -334,46 +340,24 @@ async def test_console_formats_missing_extra_runtime_error_cleanly() -> None:
         await runner.arun(["demo:boom"], enter_app=False)
 
 
-async def test_space_separated_option_values_reach_c_options() -> None:
-    seen: list[dict[str, object]] = []
-
-    class Greet:
-        name = "greet"
-        description = "x"
-        usage = "greet <name> [--times=<n>] [--to <who>] [--loud]"
-
-        async def handle(self, c: ConsoleContext) -> int:
-            seen.append({k: v for k, v in c.options.items() if k not in ("show", "isolated")})
-            return 0
-
-    class Declared(Greet):
-        name = "declared"
-        usage = "declared <name>"
-        value_options = ("times",)
-
-    console = Console(commands=[Greet(), Declared()])
-    for argv in (
-        ["greet", "--times", "3", "bob"],
-        ["greet", "--times=3", "--loud", "bob"],
-        ["greet", "--times", "-.2", "--to", "ann"],
-        ["greet", "--times", "--loud"],
-        ["declared", "--times", "3", "bob"],
-    ):
-        assert await console.arun(argv) == 0
-    assert seen == [
-        {"times": "3"},
-        {"times": "3", "loud": True},
-        {"times": "-.2", "to": "ann"},
-        {"times": True, "loud": True},
-        {"times": "3"},
-    ]
+def test_option_values_are_converted_and_checked() -> None:
+    command = _Declared()
+    assert parse_params(command, ["--limit", "3", "bob"]) == {
+        "words": ("bob",),
+        "limit": 3.0,
+        "dry_run": False,
+        "force": False,
+        "isolated": None,
+    }
+    assert parse_params(command, ["--limit", "-.2"])["limit"] == -0.2
+    assert parse_params(command, ["--isolated"])["isolated"] == 0
+    assert parse_params(command, ["--isolated=5"])["isolated"] == 5
+    with pytest.raises(click.UsageError, match="requires an argument"):
+        parse_params(command, ["--limit"])
 
 
-def test_value_options_are_accepted_without_listing_them_twice() -> None:
-    from karu.console._validate import unknown_option, value_options
+def test_db_seed_accepts_both_names_of_the_seeder_option() -> None:
     from karu.seed.commands import DbSeedCommand
 
-    command = DbSeedCommand()
-    assert unknown_option(command, ["--class", "UserSeeder", "--force"]) is None
-    assert unknown_option(command, ["--clas", "UserSeeder"]) is not None
-    assert value_options(command) >= {"class", "seeder"}  # declared, and shown in ``usage``
+    for flag in ("--seeder", "--class"):
+        assert parse_params(DbSeedCommand(), [flag, "UserSeeder"])["seeder"] == "UserSeeder"

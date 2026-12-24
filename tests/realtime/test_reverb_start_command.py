@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from karu import App, Options, Routes
+from karu.console import help_text
 from karu.console.builtin import default_commands
 from karu.reverb import commands as reverb_commands
 from karu.reverb.commands import (
@@ -25,9 +26,9 @@ def test_reverb_start_registered_in_default_commands() -> None:
     assert "reverb:start" in by_name
     cmd = by_name["reverb:start"]
     assert isinstance(cmd, ReverbStartCommand)
-    assert "--host" in cmd.usage
-    assert "--port" in cmd.usage
-    assert "--path" in cmd.usage
+    assert "--host" in help_text(cmd)
+    assert "--port" in help_text(cmd)
+    assert "--path" in help_text(cmd)
 
 
 async def test_reverb_start_uses_defaults_and_graceful_server(
@@ -86,12 +87,12 @@ async def test_reverb_start_custom_flags_and_invalid_port(
         assert "ws://127.0.0.2:9090/realtime" in ok.output
 
         bad = await client.command().run("reverb:start", "--port=not-a-port")
-        assert bad.exit_code == 1
-        assert "Invalid port" in bad.output
+        assert bad.exit_code == 2
+        assert "'--port'" in bad.output
 
         out_of_range = await client.command().run("reverb:start", "--port=70000")
-        assert out_of_range.exit_code == 1
-        assert "Invalid port" in out_of_range.output
+        assert out_of_range.exit_code == 2
+        assert "'--port'" in out_of_range.output
 
 
 async def test_reverb_asgi_wrapper_http_probes_and_websocket_protocol() -> None:
@@ -251,7 +252,7 @@ async def test_reverb_start_console_arun_manages_lifespan_without_double_shutdow
     try:
         console = Console(app=app, commands=app.commands)
         bad_rc = await console.arun(["reverb:start", "--port=bad"], enter_app=True)
-        assert bad_rc == 1
+        assert bad_rc == 2
         assert events == []
 
         ok_rc = await console.arun(["reverb:start"], enter_app=True)

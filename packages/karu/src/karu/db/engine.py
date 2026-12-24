@@ -83,6 +83,7 @@ def create_async_db_engine(
             # fail with a pool timeout after ``MEMORY_POOL_TIMEOUT`` seconds.
             engine = create_async_engine(
                 sa_url,
+                hide_parameters=True,
                 poolclass=AsyncAdaptedQueuePool,
                 pool_size=1,
                 max_overflow=0,
@@ -94,11 +95,13 @@ def create_async_db_engine(
             ensure_sqlite_parent_dir(sa_url)
             engine = create_async_engine(
                 sa_url,
+                hide_parameters=True,
                 connect_args={"check_same_thread": False, "timeout": 5.0},
             )
         configure_sqlite_events(engine, memory=memory)
     else:
         kwargs: dict[str, Any] = {
+            "hide_parameters": True,
             "pool_pre_ping": True,
             "pool_size": pool_size,
             "max_overflow": max_overflow,

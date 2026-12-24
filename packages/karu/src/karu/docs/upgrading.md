@@ -13,6 +13,8 @@
 | `model.created_at_col()`, `model.updated_at_col()` | the mixin `orm.Timestamps` |
 | `model.soft_delete_col()` | the mixin `orm.SoftDeletes` |
 | `model.json_col()` | `mapped_column(orm.Json)` |
+| `model.hidden()` | `mapped_column(info=orm.HIDDEN)` |
+| `model.encrypted()` | `mapped_column(orm.EncryptedText)`, or `orm.EncryptedText(SecretStr)` |
 | `BelongsTo`, `HasOne`, `HasMany` | `relationship()` |
 | `BelongsToMany` | `relationship(secondary=...)` |
 | `MorphTo`, `MorphMany`, `MorphToMany` | not available. Use one nullable foreign key, or one link table, per kind of model |
@@ -31,4 +33,7 @@ Things that behave differently:
 
 - Reading and writing happens inside `async with db.session() as session:`, which is one transaction. Without the block, nothing is saved.
 - An object from an earlier session is saved only after `session.add(post)`.
+- Encrypted columns stay out of JSON, as hidden ones do.
+- A job or queued event can't hold a model. Pass its `id`.
+- A Pydantic model with a field such as `post: Post` accepts a `Post` object, but doesn't build one from a dictionary.
 - Two objects for the same row are equal only inside one session. Compare their `id` instead.

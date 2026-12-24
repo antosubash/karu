@@ -94,9 +94,10 @@ def is_schema_candidate(tp: Any) -> bool:
     tp = unwrap(tp)
     if choices := union_choices(tp):
         return any(is_schema_candidate(choice) for choice in choices)
-    if hasattr(get_origin(tp) or tp, "__karu_json__"):
+    origin = get_origin(tp) or tp
+    if hasattr(origin, "__karu_json__") and not hasattr(origin, "__get_pydantic_json_schema__"):
         return False  # it writes keys of its own, which the annotation doesn't tell
-    if (get_origin(tp) or tp) in (list, tuple, set, frozenset, dict):
+    if origin in (list, tuple, set, frozenset, dict):
         return get_origin(tp) is not None
     return bool(declared_fields(tp)) or (isinstance(tp, type) and issubclass(tp, BaseModel))
 

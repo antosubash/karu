@@ -1,0 +1,163 @@
+"""Regression tests: the OpenAPI document describes what the app accepts and returns."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import MISSING, BaseModel, Field, computed_field
+
+from karu import App, OpenAPIConfig, Options, Routes
+from karu.openapi import generate_openapi, render_scalar_ui, render_swagger_ui
+from karu.testing import TestClient
+from karu.validation import UploadedFile, validate_request
+from karu.web import Request, Response, json_response
+
+
+class Note(BaseModel):
+    title: str
+
+
+class Person(BaseModel):
+    first_name: str = Field(alias="firstName")
+
+    @computed_field
+    @property
+    def full(self) -> str:
+        return self.first_name
+
+
+class Page[T](BaseModel):
+    items: list[T]
+
+
+class Upload(BaseModel):
+    title: str
+    files: list[UploadedFile]
+
+
+class Filters(BaseModel):
+    search: str = Field(validation_alias="q", default="")
+    tag: str | MISSING = MISSING
+    page: int
+
+
+@dataclass
+class Form:
+    title: str
+
+
+async def store(request: Request) -> Response:
+    return json_response((await validate_request(request, Note)).title)
+
+
+async def index(request: Request) -> Response:
+    await validate_request(request, Filters, query_only=True)
+    return json_response([])
+
+
+async def form(request: Request) -> Response:
+    return json_response((await request.validate(Form)).title)
+
+
+async def upload(request: Request) -> Response:
+    return json_response((await request.validate(Upload)).title)
+
+
+async def paged(request: Request) -> Page[Note]:
+    raise NotImplementedError
+
+
+async def person(request: Request) -> Response:
+    return json_response(await request.validate(Person))
+
+
+async def _document(register: Any, **options: Any) -> dict[str, Any]:
+    app = App(Options(routes=Routes(api=register), **options))
+    try:
+        return generate_openapi(app)
+    finally:
+        await app.close()
+
+
+async def test_bodies_queries_and_responses_match_the_handlers() -> None:
+    def _api(router: Any) -> None:
+        router.post("/notes", store)
+        router.get("/notes", index)
+        router.post("/form", form)
+        router.post("/upload", upload)
+        router.get("/paged", paged)
+        router.post("/person", person).openapi(response=Person)
+
+    spec = await _document(_api)
+    paths, schemas = spec["paths"], spec["components"]["schemas"]
+
+    body = paths["/api/notes"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert body == {"$ref": "#/components/schemas/Note"}
+    assert "422" in paths["/api/notes"]["post"]["responses"]
+    query = {param["name"]: param["required"] for param in paths["/api/notes"]["get"]["parameters"]}
+    assert query == {"q": False, "tag": False, "page": True}
+    assert "requestBody" in paths["/api/form"]["post"]
+
+    content = paths["/api/upload"]["post"]["requestBody"]["content"]
+    assert list(content) == ["multipart/form-data"]
+    item = schemas["Upload"]["properties"]["files"]["items"]
+    assert item == {"type": "string", "format": "binary"}
+
+    assert all(re.fullmatch(r"[A-Za-z0-9._-]+", name) for name in schemas)
+    assert set(schemas["Person-Input"]["properties"]) == {"firstName"}
+    assert set(schemas["Person-Output"]["properties"]) == {"first_name", "full"}
+
+
+async def test_response_schema_has_the_keys_that_are_sent() -> None:
+    routes = Routes(api=lambda router: router.post("/person", person) and None)
+    async with TestClient(Options(routes=routes)) as client:
+        res = await client.post_json("/api/person", {"firstName": "a"})
+        assert res.json() == {"first_name": "a", "full": "a"}
+
+
+async def test_routes_that_differ_only_by_domain_warn() -> None:
+    def _api(router: Any) -> None:
+        router.domain("a.test").get("/x", index)
+        router.domain("b.test").get("/x", paged)
+
+    with pytest.warns(UserWarning, match="GET /api/x"):
+        spec = await _document(_api)
+    assert "parameters" in spec["paths"]["/api/x"]["get"]
+
+
+async def test_export_uses_the_environment_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAPI_ENABLED", "true")
+    monkeypatch.setenv("OPENAPI_TITLE", "Env title")
+    spec = await _document(lambda router: None)
+    assert spec["info"]["title"] == "Env title"
+
+
+async def test_document_is_built_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import karu.openapi.ui as ui
+
+    built: list[int] = []
+    original = ui.generate_openapi
+    monkeypatch.setattr(
+        ui, "generate_openapi", lambda *a, **kw: built.append(1) or original(*a, **kw)
+    )
+    routes = Routes(api=lambda router: router.post("/notes", store) and None)
+    async with TestClient(Options(routes=routes, openapi=OpenAPIConfig())) as client:
+        first, second = await client.get("/openapi.json"), await client.get("/openapi.json")
+        assert first.json() == second.json()
+        assert first.headers["content-type"] == "application/json"
+    assert built == [1]
+
+
+def test_docs_pages_load_pinned_scripts_with_a_checksum() -> None:
+    pages = render_swagger_ui(title="x", spec_url="/s") + render_scalar_ui(title="x", spec_url="/s")
+    tags = re.findall(r"<(?:script|link)[^>]*jsdelivr[^>]*>", pages)
+    assert len(tags) == 3
+    for tag in tags:
+        assert re.search(r"@\d+\.\d+\.\d+/", tag)
+        assert re.search(r'integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous"', tag)

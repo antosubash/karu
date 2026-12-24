@@ -26,12 +26,12 @@ async def store(request: Request):
 
 Key exports in `karu.validation`:
 
-- Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(request, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
+- Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(request, cls, *inline_rules, bag="default", query_only=False, final=True)`, `ValidationError`, `can_use_raw_json_fast_path`.
 - On requests: `await request.validate(cls, *inline_rules, bag="default")` (body) and `await request.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`, `FieldError`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`, `UploadFile` (Starlette's class, re-exported), `UploadedFile` (Pydantic field type for uploads).
-- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
+- Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`. Old input never contains password fields, fields with a secret type (`SecretStr`, `Encrypted`, `pydantic.SecretStr`, ...), names in the model's `dont_flash`, or the `<name>_confirmation` copy of any of them.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
 > **Omitted vs explicit `null`:** Declare the field as `nickname: str | None | MISSING = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `model.update()`, `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
@@ -43,8 +43,12 @@ Key exports in `karu.validation`:
 ### How validation runs
 
 1. **Phase 0 — `authorize()`**: if the model defines `authorize(cls, request) -> bool` (sync or async classmethod/staticmethod; `validate_request` / `request.validate` only), returning `False` raises `ForbiddenError` (403). It must return a real `bool`.
-2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`).
-3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts). Rules are skipped for paths (and their children) that already failed Phase 1.
+2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`), with the key the client sent when the field has an alias.
+3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts). Rules are skipped for paths (and their children) that already failed Phase 1. A rule may name a field by its own name or its alias. `rules()` must return `field(...)` rules; anything else raises `TypeError`.
+
+A field that accepts `None` skips `In`, `Contains`, `Confirmed`, `Password`, `Unique`, `Exists` and the file rules when its value is `None`. `RequiredIf`, `RequiredWithout` and `CurrentPassword` still run. In `RequiredIf("items.*.type", "gift")`, `*` means the same item as in the rule's own path.
+
+Query strings and forms repeat a key for each item, so a list field also accepts a single value there. JSON must send a list.
 
 Model hooks (all optional, plain methods/classmethods returning data):
 
@@ -89,9 +93,9 @@ await request.validate(
 )
 ```
 
-`ValidationContext` carries `request`, `app`, `db`, `hasher`, `user`, `data` (the submitted mapping), `field_path` (the concrete path, e.g. `lines.2.amount`), `model` (the class being validated) and `parsed(value, default=...)`.
+`ValidationContext` carries `request`, `app`, `db`, `hasher`, `user`, `data` (the submitted mapping), `field_path` (the concrete path, e.g. `lines.2.amount`), `field_name` (the field's own name in the model), `model` (the class being validated), `parsed(value, default=...)`, `final(value)` and `other(path)` (another field's submitted and final values).
 
-> **Rules see raw values.** `value` and `ctx.data` are the *submitted* values (form strings, JSON numbers as `float`), not Phase-1 parsed ones — use `ctx.parsed(value)` to get the declared type (`int`, `Decimal`, nested models, ...). `Exists` / `Unique` do this automatically for numeric / `bool` fields, so `"156"` from a form is bound as `156` (Postgres rejects `bigint = varchar`).
+> **Rules see raw values.** `value` and `ctx.data` are the *submitted* values (form strings, JSON numbers as `float`), not Phase-1 parsed ones — use `ctx.parsed(value)` to get the declared type (`int`, `Decimal`, nested models, ...). `ctx.final(value)` returns what the handler will receive, after the model's own validators too. `Exists` / `Unique` compare that value, so `"156"` from a form is bound as `156` (Postgres rejects `bigint = varchar`), and an email that the model lowercases is looked up in lowercase. On a wildcard path they check all items with one query per 500 distinct values.
 
 **Cross-field / model-level errors.** Errors raised in a Pydantic `@model_validator` have no field location and are reported under `__root__` (which also skips every Phase 2 rule). To attach one to a field, raise `FieldError`:
 
@@ -104,6 +108,15 @@ def _balanced(self) -> Entry:
 ```
 
 Inside a nested model the field is prefixed with that model's location (`items.1.end`).
+
+### Precognition
+
+Mark a route `.precognitive()` and add `HandlePrecognition()` to validate a form while the user fills it in. When validation passes, the handler stops there and the client gets a `204`. This holds for `request.validate()`, `validate_request()` and plain `validate()`. If the handler validates twice, pass `final=False` to every call but the last, or the later ones never run:
+
+```python
+filters = await request.validate_query(Filters, final=False)
+data = await request.validate(CreateBooking)
+```
 
 ### File uploads
 

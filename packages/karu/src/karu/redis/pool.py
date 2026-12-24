@@ -25,7 +25,7 @@ class KaruBlockingPool(BlockingConnectionPool):
         try:
             return await super().get_connection()
         except RedisConnectionError as exc:
-            if not isinstance(exc, RedisPoolTimeoutError) and _POOL_TIMEOUT_MESSAGE in str(exc):
+            if _POOL_TIMEOUT_MESSAGE in str(exc):
                 raise RedisPoolTimeoutError(
                     f"Redis pool exhausted: no connection free within {self.timeout}s "
                     f"(max_connections={self.max_connections}). Raise REDIS_MAX_CONNECTIONS "

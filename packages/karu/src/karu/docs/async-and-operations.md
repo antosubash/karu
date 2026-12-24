@@ -13,8 +13,9 @@ def register(r: Registrar) -> None:
 ```
 
 - `queued=True` pushes an allowlisted JSON job (`karu.event.queued_listener`) carrying the event payload; the listener runs on whichever worker pops it. `connection=` / `queue=` choose where it is pushed (default: the default connection and the job's default queue), so workers on a non-default connection pick it up.
-- `tries` / `backoff` / `timeout` set the queued job's retry policy; unset, the job defaults apply (`3`, `(1, 5, 30)`, `60`). Use a `JobFailed` listener for "give up" handling.
-- The event is serialized as JSON: `to_payload()` if defined, else dataclass fields, Pydantic `model_dump(mode="json")`, a mapping, or public `__dict__` attributes. On the worker it is rebuilt with `from_payload()`, `model_validate()`, or the dataclass constructor (ISO strings are coerced back to `datetime`/`date`/`UUID`/`Decimal` per the field annotations).
+- `tries` / `backoff` / `timeout` set the queued job's retry policy; unset, the job defaults apply (`3`, `(1, 5, 30)`, `QUEUE_TIMEOUT`). Use a `JobFailed` listener for "give up" handling.
+- The event is serialized as JSON: `to_payload()` if defined, else dataclass fields, Pydantic `model_dump(mode="json", round_trip=True)`, a mapping, or public `__dict__` attributes. On the worker it is rebuilt with `from_payload()`, `model_validate()`, or the dataclass constructor (each value is converted to its field's annotated type; see "Arguments" under Queues).
+- A listener registered for a base class gets the subclass that was dispatched, so the worker must have imported that subclass.
 - `after_commit` defaults to `True` for queued listeners and `False` otherwise (`registrar.listen` only; a raw `ListenerRegistration` keeps its own `after_commit=False` default).
 - In `Options(listeners=[...])` use 2/3-tuples `(Event, handler[, after_commit])` for inline listeners or `ListenerRegistration(Event, handler, queued=True, queue=..., connection=..., name=...)` for queued ones; `Dispatcher.listen_queued(..., connection=...)` is the runtime equivalent.
 - Boot fails fast (`StartupError`) when a queued listener names an unknown queue connection, when `queue=`/`connection=`/`tries=`/`backoff=`/`timeout=` is passed without `queued=True`, or when `tries < 1` / `timeout <= 0`.
@@ -90,9 +91,13 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
+**Arguments.** A job's arguments are stored as JSON and converted back to the types its parameters declare: `datetime`, `date`, `UUID`, `Decimal`, enums, `Path`, dataclasses, Pydantic models, and lists or dicts of these. A parameter without an annotation, or a value that doesn't fit it, arrives as plain JSON. The declared type decides: a value of a subclass comes back as the declared class, without the subclass's own fields. Database models arrive as dicts, because their hidden columns aren't stored; pass the ID and load the model in the job instead. For a union of similar classes, use Pydantic models with a discriminator field.
+
+**Default queue and timeout.** Without `queue=` or `timeout=`, a job uses `QUEUE_DEFAULT` and `QUEUE_TIMEOUT`. `queue:work` without `--queue` also works on `QUEUE_DEFAULT`.
+
 **Option precedence.** An argument passed to `@job(...)` always wins over a class attribute, including one inherited from a base class; an omitted argument keeps the class attribute (`queue = "polls"`, `tries = 5`, ...), else the default. Fields of a `@dataclass(slots=True)` job are per-instance and are read at dispatch time.
 
-**Job middleware.** Declare middleware with `@job(middleware=(RateLimited("api", 60),))` or a method that is called each time the job runs (so it can read settings or job state):
+**Job middleware.** Declare middleware with `@job(middleware=(RateLimited(lambda job, envelope: "api", max_attempts=60),))` or a method that is called each time the job runs (so it can read settings or job state):
 
 ```python
 @job(queue="polls")
@@ -102,14 +107,18 @@ class PollFeed:
 
     def middleware(self) -> list[Any]:
         settings = karu.services_of(Settings)
-        return [RateLimited(f"host:{self.host}", settings.per_host_limit)]
+        return [
+            RateLimited(lambda job, _: f"host:{job.host}", max_attempts=settings.per_host_limit)
+        ]
 
     async def handle(self) -> None: ...
 ```
 
 Decorator middleware runs first, then the method's. A `middleware` attribute that is neither a list/tuple nor a method raises `TypeError` at decoration.
 
-**Unique jobs.** `unique=True` derives the lock key from the job name and payload. Define `unique_id()` (method) or a `unique_id` string attribute to choose the key yourself, e.g. `def unique_id(self) -> str: return f"poll:{self.source_id}"`; the lock lasts `unique_for` seconds or until the job finishes.
+**Unique jobs.** `unique=True` derives the lock key from the job name and payload. Define `unique_id()` (method) or a `unique_id` string attribute to choose the key yourself, e.g. `def unique_id(self) -> str: return f"poll:{self.source_id}"`; the lock lasts `unique_for` seconds or until the job finishes. Two kinds of job may use the same ID.
+
+If a chain reaches a unique job that is already queued, the chain stops there: the worker logs `queue.chain.stopped` and runs the chain's catch callbacks. Jobs in a batch ignore `unique`.
 
 **Debounced jobs.** A unique job keeps the first dispatch; a debounced job keeps the latest one. Use it for work like updating a search index after the last of several edits:
 
@@ -133,7 +142,7 @@ class ReindexPost:
 - Jobs in a chain or batch, on the `sync` queue, or sent with `dispatch_sync` are never delayed or dropped.
 - A job can't be both `unique` and debounced.
 
-**Releases vs. tries.** A job released by middleware (`RateLimited`, `WithoutOverlapping`) or by raising `JobReleasedError(delay=...)` is put back on the queue without using up a try: only exceptions count against `tries`. (Releases never count, so a job that is always released is retried forever.)
+**Releases vs. tries.** A job released by middleware (`RateLimited`, `WithoutOverlapping`) or by raising `JobReleasedError(delay=...)` is put back on the queue without using up a try: only exceptions count against `tries`. (Releases never count, so a job that is always released is retried forever.) The `sync` queue has nowhere to put a released job, so it logs `queue.job.release_dropped` and doesn't run the job again.
 
 **Failure handling.** There is no per-job `failed()` method; listen for `JobFailed` (`envelope`, `err`) — `r.listen(JobFailed, on_job_failed)` — and branch on `event.envelope.job_name`. Failed jobs are listed by `queue:failed`.
 
@@ -152,6 +161,7 @@ Drivers exported by `karu.queue`:
 - Single & bulk dispatch: `dispatch`, `dispatch_sync`, `bulk`, `push_raw_envelope`.
 - Chains: `chain(jobs, queue=..., connection=..., catch_fn=...)` / `dispatch_chain(...)` (`Chain`; `.catch(*callbacks)` appends).
 - Batch lookup: `await app.queue.batches.find(batch_id)` returns the `Batch` (or `None`) with `total_jobs`, `pending_jobs`, `failed_jobs`, `progress()`, `finished()`, `cancelled()`; `await app.queue.batches.cancel(batch_id)` cancels it.
+- The `sync` queue runs each job of a `bulk` or batch, then raises the first error. A batch with `allow_failures=True` doesn't raise.
 - Batches: `batch(jobs, name="", allow_failures=False, ...)` / `dispatch_batch(..., then_fn=..., catch_fn=..., finally_fn=..., after_commit=None)` (`Batch`, `BatchOutcome`, `PendingBatch`, `BatchRepository`, `MemoryBatchStore`, `DatabaseBatchStore`, `RedisBatchStore`). `PendingBatch.then/catch/finally_(*callbacks)` append.
 
 Batch and chain callbacks work across processes (the web process can dispatch, any `queue:work` process settles). They are stored as JSON with the batch record (in `job_batches.options` / the Redis batch hash) or in the chain's job envelope, and resolved only through the startup job allowlist — never pickled, never imported dynamically. A callback must be either:
@@ -161,9 +171,15 @@ Batch and chain callbacks work across processes (the web process can dispatch, a
 
 Passing an unregistered lambda, closure, bound method, or unregistered job raises `QueueError("... callback ... is not registered ...")` at dispatch time, before anything is pushed. Each stage is *claimed* by exactly one worker: repositories claim transitions atomically (`UPDATE ... WHERE finished_at IS NULL` in SQL, `HSETNX` in a Lua script on Redis) and return them as `BatchOutcome(batch, first_failure, finished_now)`. `catch` fires on the first failure; `then` fires once all jobs finished with no failures and the batch was not cancelled; `finally` fires once all jobs finished. Custom repositories implement `create(name=, total_jobs=, options=, batch_id=)`, `find`, `record_success`/`record_failure` (returning `BatchOutcome | None`), `cancel`, `delete`; verify them with `karu.testing.contracts.contract_batch_repository(store_a, store_b)`. `RedisBatchStore` expires finished batches after `finished_ttl` (7 days).
 
-**Delivery guarantees.** Jobs are at-least-once (a job whose worker dies is re-run after `retry_after`). Batch/chain callbacks are *at-most-once*: the transition is claimed atomically so no two workers run a callback, but the claim is recorded before the callback runs, so if the claiming worker is killed (`kill -9`, OOM) mid-callback the surviving workers do not re-run `then`/`catch`/`finally`. Make callbacks idempotent and keep them short; for must-run follow-up work have the callback dispatch a job (jobs are retried) rather than doing the work inline. Callback errors are logged through the app error reporter (an error log line with `phase=queue.callback.failed`) and never kill the worker.
+**Delivery guarantees.** Jobs are at-least-once (a job whose worker dies is re-run after `QUEUE_RETRY_AFTER`). Batch/chain callbacks are *at-most-once*: the transition is claimed atomically so no two workers run a callback, but the claim is recorded before the callback runs, so if the claiming worker is killed (`kill -9`, OOM) mid-callback the surviving workers do not re-run `then`/`catch`/`finally`. Make callbacks idempotent and keep them short; for must-run follow-up work have the callback dispatch a job (jobs are retried) rather than doing the work inline. Callback errors are logged through the app error reporter (an error log line with `phase=queue.callback.failed`) and never kill the worker.
 
-Worker resilience: once a job is acknowledged (or failed), post-processing — unique-lock release, chain advance, batch counters and callbacks, lifecycle events — is contained. Transient errors (for example SQLite `database is locked`) are retried up to three times, then reported as `queue.job.bookkeeping_failed`; the worker keeps running. If processing crashes before the job is settled (for example a `JobProcessing` listener raises), the error is reported as `queue.worker.job_crashed` and the job is released for retry, or failed once its tries are used up.
+**Long jobs and dead workers.** A worker reserves a job for `QUEUE_RETRY_AFTER` seconds and renews that while the job runs, so a job may take longer than that. Renewing needs the event loop: an `async` job that blocks it can lose its reservation, and then a second worker runs the job too or, after the last try, records it as failed. In that case only the worker that holds the reservation settles the job's chain, batch and unique lock; the other logs `queue.job.reservation_lapsed`. A worker that dies has used up one of the job's `tries`, so a job that kills its workers ends up in the failed jobs. When a stopping worker runs out of `--shutdown-timeout`, it puts its unfinished jobs back on the queue without using up a try. A sync job then waits `QUEUE_RETRY_AFTER` first, because its thread may still be running.
+
+**Sync jobs** run in a thread of their own. Python can't stop a thread, so after a timeout the job counts as failed while its thread runs on. Its next try waits at least `QUEUE_RETRY_AFTER`.
+
+**Custom drivers.** `ack()` and `release()` return `False` when the reservation has lapsed, and `fail()` returns an empty string. A driver whose `push()` runs the job itself sets `runs_inline = True`. Add `retry_after` and `renew(receipt_id)` (the `Renewer` protocol) to have reservations renewed. Check a driver with `karu.testing.contracts.contract_queue_driver`.
+
+Worker resilience: when the queue can't be reached, `queue:work` reports `queue.worker.poll_failed` and tries again, waiting up to 30 seconds between tries. It still exits with an error if the first poll fails, or with `--once` or `--stop-when-empty`. Once a job is acknowledged (or failed), post-processing — unique-lock release, chain advance, batch counters and callbacks, lifecycle events — is contained. Transient errors (for example SQLite `database is locked`) are retried up to three times, then reported as `queue.job.bookkeeping_failed`; the worker keeps running. If processing crashes before the job is settled (for example a `JobProcessing` listener raises), the error is reported as `queue.worker.job_crashed` and the job is released for retry, or failed once its tries are used up.
 - Unique jobs & middleware: `DEFAULT_UNIQUE_FOR_SECONDS`, `validate_unique_for`, `WithoutOverlapping`, `RateLimited`, `JobMiddleware`. Note that `unique=True` with shared queue drivers (`database`, `redis`) requires a shared cache store (such as Redis) to enforce uniqueness across workers.
 - Lifecycle events & errors: `JobProcessing`, `JobProcessed`, `JobFailed`, `JobReleasedError`, `JobTimeoutError`, `QueueError`, `UnknownJobError`.
 - Worker: `Worker(manager, queues=("default",), connection=None, concurrency=1, ..., log_jobs=True)` (`run()`, `stop()`, `stop_event`).
@@ -176,10 +192,10 @@ Queue console commands:
 | --- | --- | --- |
 | `queue:work` | `[--once] [--stop-when-empty] [--queue=<name>[,<name>...]] [--connection=<name>] [--max-jobs=<n>] [--concurrency=<n>] [--shutdown-timeout=<sec>] [--quiet]` | Process jobs from the queue; `--queue=high,default,low` is a priority list (earlier queues are drained first) |
 | `queue:failed` | `[--connection=<name>] [--json]` | List failed queue jobs (UUID, job, connection, queue, exception summary, timestamp) |
-| `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs |
+| `queue:retry` | `<uuid\|all> [--connection=<name>]` | Retry a failed job or all failed jobs. The retried job no longer counts towards its batch. `all` goes on past a unique job that is already queued, and then exits 1 |
 | `queue:forget` | `<uuid> [--connection=<name>]` | Delete a failed job record |
 | `queue:flush` | `[--connection=<name>]` | Flush all failed queue jobs |
-| `queue:clear` | `[--queue=<name>] [--connection=<name>]` | Delete all jobs from a queue |
+| `queue:clear` | `[--queue=<name>] [--connection=<name>]` | Delete the jobs of a queue, except those a worker is running |
 | `make:job` | `<ClassName> [--dir=<path>]` | Scaffold a JSON-serializable job class |
 
 ## Durable Workflows (`karu.workflow`)
@@ -274,6 +290,12 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 `s.call(fn, *args, **kwargs)` runs `fn(*args, **kwargs)` (sync or async) inside a fresh `app.scope()`, so `require_app()`, `karu.db.current()` and models work there. `s.job(JobClass)` dispatches a new job each run; `s.command(name, *args)` runs a console command (non-zero exit = failure).
 
+`when(pred)` and `skip(pred)` take a sync or async function with no argument or with the current time. An error in one fails that task only; the other tasks still run.
+
+**Overlapping runs.** `schedule:work` starts the due tasks of each minute on time, even while an earlier minute's tasks are still running. Within a minute, tasks run one after another. Add `without_overlapping()` to a task that must not run twice at once. Its lock expires after `expires_after` seconds (one hour by default), in case a process dies. If you run the scheduler on several servers, make that longer than the task ever takes. Sync functions run in a thread without an event loop, so use `async def` for a task that calls asyncio.
+
+**Task names.** `without_overlapping()` and `on_one_server()` recognize a task by its `name(...)`, or else by its function, job or command. If you schedule the same function more than once, give each a name. Without names they are told apart by their order in the schedule, so changing that order during a deploy can mix up their locks.
+
 **Timezones.** Cron expressions and the `weekdays()`/`between()`/`when()` filters are evaluated in the task's timezone: `APP_TIMEZONE` by default (UTC unless set; an unknown name fails at boot), or per task with `.timezone("Europe/London")`. `s.call(send_reminders).daily_at("18:00").timezone("Europe/London")` fires at 18:00 London time in both GMT and BST. On DST changes a time that does not exist locally (e.g. 01:30 when clocks spring forward) is skipped that day, and one that occurs twice runs twice. `schedule:list` shows each task's next run with its UTC offset (and `"timezone"` in `--json`). Storage and `karu.dates.now()` stay UTC — see "Dates and timezones" below.
 
 **Outcomes.** `await app.schedule.run_due_report(app)` runs every due task and returns a `ScheduleRunReport` (`ran`, `failed`, `skipped` name lists, `ok`, and `outcomes` with `status`, `duration_ms`, `error`, `reason`); `run_due()` returns just the `ran` names. A task skipped because another server already ran it this minute (`on_one_server()`) or because its previous run still holds the lock (`without_overlapping()`) is reported as skipped with that reason, not as "not due". Task errors also go to the app error reporter.
@@ -282,7 +304,7 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 `queue:work`, `schedule:work`, `serve` and `reverb:start` stop gracefully on `SIGTERM` or `SIGINT` (Ctrl+C): the in-flight job/task/request finishes, ticks stop, `on_shutdown` hooks run and the process exits **0** — the same for all four, so a supervisor can treat any non-zero status as a failure (`serve` used to exit `-15` because uvicorn re-raised the signal). Exit codes: `0` success or graceful stop; `1` command error, bad usage or failed boot; `130` Ctrl+C before the app finished starting.
 
-**App commands run through your app's entrypoint.** `queue:work`, `schedule:work`, `serve` and `migrate` need your `App`, so they run through the file that calls `karu.run(options)` (the starter's `main.py`). The `karu` console script has only standalone commands (`list`, `info`, `key:generate`, `new`, ...); run inside a project, it hands any other command to that entry file, `./main.py` or the file named by `$KARU_APP`, by `exec`ing `python main.py <args>` (like `php artisan`). So `exec .venv/bin/karu queue:work` also works, and the signal still reaches the worker because the `karu` process is replaced. Outside a project it reports `No such command`.
+**App commands run through your app's entrypoint.** `queue:work`, `schedule:work`, `serve` and `migrate` need your `App`, so they run through the file that calls `karu.run(options)` (the starter's `main.py`). The `karu` console script has only standalone commands (`list`, `info`, `key:generate`, `new`, ...); run inside a project, it hands any other command to that entry file, `./main.py` or the file named by `$KARU_APP`, by `exec`ing `python main.py <args>`. So `exec .venv/bin/karu queue:work` also works, and the signal still reaches the worker because the `karu` process is replaced. Outside a project it reports `No such command`.
 
 ```bash
 # supervisor / shell script: `exec` replaces the shell so the PID is the worker's

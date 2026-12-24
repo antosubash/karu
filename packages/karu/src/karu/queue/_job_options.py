@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import inspect
-import math
 from typing import Any
 
+from karu._internal.checks import positive_seconds
 from karu.queue.contracts import DEFAULT_UNIQUE_FOR_SECONDS, validate_unique_for
 
 __all__ = [
     "apply_class_options",
     "job_middleware_of",
     "job_options_of",
-    "resolve_debounce_options",
+    "unset_options",
 ]
 
 
@@ -28,32 +28,24 @@ class _Unset:
 _UNSET: Any = _Unset()
 
 _DEFAULTS: dict[str, Any] = {
-    "queue": "default",
+    "queue": None,  # QUEUE_DEFAULT
     "tries": 3,
     "backoff": (1.0, 5.0, 30.0),
-    "timeout": 60.0,
+    "timeout": None,  # QUEUE_TIMEOUT
     "unique": False,
     "unique_for": DEFAULT_UNIQUE_FOR_SECONDS,
     "after_commit": True,
 }
 
 _NORMALIZERS: dict[str, Any] = {
-    "queue": str,
+    "queue": lambda v: None if v is None else str(v),
     "tries": int,
     "backoff": lambda v: (float(v),) if isinstance(v, (int, float)) else tuple(float(x) for x in v),
-    "timeout": float,
+    "timeout": lambda v: None if v is None else positive_seconds("timeout", v),
     "unique": bool,
     "unique_for": validate_unique_for,
     "after_commit": bool,
 }
-
-
-def _positive_seconds(name: str, value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} must be a positive finite number, got {value!r}.")
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be a positive finite number, got {value!r}.")
-    return float(value)
 
 
 def resolve_debounce_options(
@@ -62,13 +54,13 @@ def resolve_debounce_options(
     """Validate ``debounce_for`` and ``max_wait``; ``max_wait`` means nothing on its own."""
     if debounce_for is None:
         return None, None
-    window = _positive_seconds("debounce_for", debounce_for)
+    window = positive_seconds("debounce_for", debounce_for)
     if unique:
         raise ValueError(
             f"Job {label!r} can't be both unique and debounced: unique=True keeps the first "
             "dispatch and debounce_for keeps the latest."
         )
-    return window, None if max_wait is None else _positive_seconds("max_wait", max_wait)
+    return window, None if max_wait is None else positive_seconds("max_wait", max_wait)
 
 
 def _apply_class_debounce(obj: type[Any], explicit: dict[str, Any]) -> None:
@@ -80,6 +72,11 @@ def _apply_class_debounce(obj: type[Any], explicit: dict[str, Any]) -> None:
         resolve_debounce_options(
             window, getattr(obj, "max_wait", None), unique=unique, label=_label(obj)
         )
+
+
+def unset_options() -> dict[str, Any]:
+    """Options of a job that was registered without ``@job(...)`` arguments."""
+    return dict.fromkeys((*_DEFAULTS, "debounce_for", "max_wait"), _UNSET)
 
 
 def apply_class_options(obj: type[Any], explicit: dict[str, Any], middleware: Any) -> None:
@@ -132,32 +129,19 @@ def job_middleware_of(job_obj: Any) -> tuple[Any, ...]:
 
 
 def job_options_of(job_obj: Any) -> dict[str, Any]:
-    """Extract normalized dispatch options from a job instance or class."""
-    raw_backoff = getattr(job_obj, "backoff", (1.0, 5.0, 30.0))
-    backoff = (
-        (float(raw_backoff),)
-        if isinstance(raw_backoff, (int, float))
-        else tuple(float(x) for x in raw_backoff)
-    )
-    unique = bool(getattr(job_obj, "unique", False))
-    raw_unique_for = getattr(job_obj, "unique_for", DEFAULT_UNIQUE_FOR_SECONDS)
-    unique_for = validate_unique_for(raw_unique_for) if unique else DEFAULT_UNIQUE_FOR_SECONDS
-    debounce_for, max_wait = resolve_debounce_options(
+    """Extract normalized dispatch options from a job instance or class.
+
+    ``queue`` and ``timeout`` are None when the job leaves them to the app's settings.
+    """
+    options = {
+        key: _NORMALIZERS[key](getattr(job_obj, key, default)) for key, default in _DEFAULTS.items()
+    }
+    options["tries"] = max(1, options["tries"])
+    options["debounce_for"], options["max_wait"] = resolve_debounce_options(
         getattr(job_obj, "debounce_for", None),
         getattr(job_obj, "max_wait", None),
-        unique=unique,
+        unique=options["unique"],
         label=_label(job_obj),
     )
-    middleware = job_middleware_of(job_obj)
-    return {
-        "queue": str(getattr(job_obj, "queue", "default")),
-        "tries": max(1, int(getattr(job_obj, "tries", 3))),
-        "backoff": backoff,
-        "timeout": float(getattr(job_obj, "timeout", 60.0)),
-        "unique": unique,
-        "unique_for": unique_for,
-        "debounce_for": debounce_for,
-        "max_wait": max_wait,
-        "middleware": middleware,
-        "after_commit": bool(getattr(job_obj, "after_commit", True)),
-    }
+    options["middleware"] = job_middleware_of(job_obj)
+    return options

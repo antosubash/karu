@@ -6,9 +6,18 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["RedisQueueConnection", "declare_redis", "resolve_queue_connections"]
+from karu._internal.checks import positive_seconds
 
-_PREFIX_RE = re.compile(r"[A-Za-z0-9_.:{}\-]{1,64}")
+__all__ = [
+    "BUILTIN_QUEUE_CONNECTIONS",
+    "QUEUE_PREFIX_RE",
+    "RedisQueueConnection",
+    "declare_redis",
+    "resolve_queue_connections",
+]
+
+BUILTIN_QUEUE_CONNECTIONS = frozenset({"sync", "database", "redis", "discard", "memory"})
+QUEUE_PREFIX_RE = re.compile(r"[A-Za-z0-9_.:{}\-]{1,64}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,13 +41,18 @@ class RedisQueueConnection:
             found.append(
                 ValueError(f"queue_connection({name!r}): redis= must be a connection name.")
             )
-        if self.prefix is not None and not _PREFIX_RE.fullmatch(self.prefix):
+        if self.prefix is not None and not QUEUE_PREFIX_RE.fullmatch(self.prefix):
             found.append(
                 ValueError(
                     f"queue_connection({name!r}): prefix {self.prefix!r} is invalid: use 1-64 "
                     "characters from letters, digits and _ - . : { }."
                 )
             )
+        if self.retry_after is not None:
+            try:
+                positive_seconds(f"queue_connection({name!r}): retry_after", self.retry_after)
+            except ValueError as exc:
+                found.append(exc)
         return found
 
     def build(self, app: Any, clock: Any) -> Any:

@@ -17,7 +17,7 @@ from karu.console._serve import build_uvicorn_config
 from karu.queue import QueueManager, Worker, job
 from karu.queue.commands import QueueWorkCommand
 from karu.queue.drivers_local import MemoryDriver
-from karu.queue.worker import _drain_in_flight
+from karu.queue.worker import _raise_first_error
 from karu.testing import CommandTester
 
 
@@ -279,7 +279,7 @@ async def test_drain_in_flight_retrieves_all_exceptions_before_raising() -> None
         await asyncio.wait({t1, t2})
 
         with pytest.raises(RuntimeError, match=r"first|second"):
-            await _drain_in_flight({t1, t2}, shutdown_timeout=1.0)
+            _raise_first_error({t1, t2})
         del t1, t2
         import gc
 

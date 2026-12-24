@@ -36,7 +36,6 @@ class SearchSyncJob:
     """
 
     __karu_job_name__ = "karu.search.sync"
-    queue = "default"
     after_commit = True
 
     index_name: str

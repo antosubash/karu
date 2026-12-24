@@ -17,7 +17,7 @@ import inspect
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from karu._internal.callables import accepts_positional, callable_name
+from karu._internal.callables import await_if_needed, callable_name, takes_positional
 from karu.queue._report import report_queue_error
 from karu.queue.contracts import QueueError
 
@@ -94,12 +94,11 @@ async def run_callbacks(
                 fn = manager.registry.resolve_function(str(spec["fn"]))
                 call_args = (
                     (*args, error)
-                    if error is not None and accepts_positional(fn, len(args) + 1, unknown=False)
+                    if error is not None
+                    and takes_positional(fn, len(args) + 1, default=False, optional=True)
                     else args
                 )
-                result = fn(*call_args)
-                if inspect.isawaitable(result):
-                    await result
+                await await_if_needed(fn(*call_args))
             elif "job" in spec:
                 raw_payload = spec.get("payload")
                 payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}

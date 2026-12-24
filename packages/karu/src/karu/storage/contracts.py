@@ -23,10 +23,12 @@ __all__ = [
     "FileNotFoundOnDiskError",
     "InvalidSignatureError",
     "Metadata",
+    "PathConflictError",
     "PathTraversalError",
     "SignedRequest",
     "StorageError",
     "StorageForbiddenError",
+    "VerifiedStorageSignature",
     "guess_content_type",
     "validate_byte_range",
 ]
@@ -48,6 +50,12 @@ class PathTraversalError(StorageError):
     """Raised when a path escapes the disk root, contains illegal syntax, or hits a symlink."""
 
     status_code: int = 400
+
+
+class PathConflictError(StorageError):
+    """Raised on a write whose key needs a file where a folder is, or the other way around."""
+
+    status_code: int = 409
 
 
 class StorageForbiddenError(StorageError):
@@ -89,16 +97,38 @@ class SignedRequest:
     expires_at: datetime
 
 
-def validate_byte_range(start: int, end: int) -> None:
-    """Validate a half-open byte range ``[start, end)``."""
-    if start < 0 or end < start:
+@dataclass(frozen=True, slots=True)
+class VerifiedStorageSignature:
+    """Validated metadata extracted from a signed storage URL."""
+
+    path: str
+    method: str
+    expires_at: datetime
+    filename: str | None = None
+    content_type: str | None = None
+
+
+def validate_byte_range(start: int, end: int | None) -> None:
+    """Validate a half-open byte range ``[start, end)``; ``end=None`` means end of file."""
+    if start < 0 or (end is not None and end < start):
         raise ValueError(f"Invalid byte range [{start}, {end}): expected 0 <= start <= end.")
+
+
+_DEFAULT_CONTENT_TYPE = "application/octet-stream"
+_COMPRESSED_CONTENT_TYPES = {
+    "gzip": "application/gzip",
+    "bzip2": "application/x-bzip2",
+    "xz": "application/x-xz",
+}
 
 
 def guess_content_type(path: str) -> str:
     """Infer MIME type from a storage key, defaulting to ``application/octet-stream``."""
-    guessed, _ = mimetypes.guess_type(path)
-    return guessed or "application/octet-stream"
+    guessed, encoding = mimetypes.guess_type(path)
+    if encoding is not None:
+        # ``guess_type("a.csv.gz")`` is ``("text/csv", "gzip")``, but the stored bytes are gzip.
+        return _COMPRESSED_CONTENT_TYPES.get(encoding, _DEFAULT_CONTENT_TYPE)
+    return guessed or _DEFAULT_CONTENT_TYPE
 
 
 @runtime_checkable
@@ -109,7 +139,16 @@ class Disk(Protocol):
 
     async def get_range(self, path: str, start: int, end: int) -> bytes: ...
 
-    def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]: ...
+    def get_stream(
+        self,
+        path: str,
+        *,
+        start: int = 0,
+        end: int | None = None,
+        chunk_size: int = 65536,
+    ) -> AsyncIterator[bytes]:
+        """Stream the bytes ``[start, end)`` of one version of the object (all by default)."""
+        ...
 
     async def put(
         self,
@@ -157,4 +196,9 @@ class Disk(Protocol):
         expires_in: timedelta,
         *,
         content_type: str | None = None,
-    ) -> SignedRequest: ...
+    ) -> SignedRequest:
+        """Return a signed PUT request.
+
+        ``S3Disk`` can't enforce ``content_type``: ``obstore.sign`` doesn't sign headers.
+        """
+        ...

@@ -7,6 +7,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, overload
 
+from karu._internal.callables import await_if_needed
 from karu._internal.payload import from_payload, to_payload
 from karu.queue._job_options import (
     _UNSET,
@@ -53,8 +54,7 @@ class FunctionJob:
         return functools.partial(self._fn, **self._kwargs)
 
     async def handle(self) -> Any:
-        result = self.body()
-        return await result if inspect.isawaitable(result) else result
+        return await await_if_needed(self.body())
 
 
 def _function_job_class(fn: Any, *, name: str | None = None) -> type[FunctionJob]:

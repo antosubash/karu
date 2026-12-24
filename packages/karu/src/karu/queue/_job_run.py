@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
+from karu._internal.callables import await_if_needed
 from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
 from karu._internal.signals import being_cancelled
 from karu.metrics.collectors import record_queue_job
@@ -155,7 +156,7 @@ class JobRun:
             except asyncio.CancelledError:
                 self._thread_left_running = True
                 raise
-            return await result if inspect.isawaitable(result) else result
+            return await await_if_needed(result)
 
         envelope = self.envelope
         try:

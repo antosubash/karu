@@ -10,6 +10,7 @@ from collections.abc import Generator
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from karu._internal.callables import await_if_needed
 from karu._internal.signals import being_cancelled
 from karu.schedule._events import (
     ScheduledTaskFailed,
@@ -40,8 +41,7 @@ async def invoke_task(app: Any, task: ScheduledTask) -> None:
             result = task.target(*task.args, **task.kwargs)
         else:  # in a thread, so that it doesn't hold up the other minutes
             result = await asyncio.to_thread(task.target, *task.args, **task.kwargs)
-        if inspect.isawaitable(result):
-            await result
+        await await_if_needed(result)
         return
     if task.kind == "job":
         target = task.target

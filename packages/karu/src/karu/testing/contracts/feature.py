@@ -11,7 +11,7 @@ __all__ = ["contract_feature_store"]
 
 
 async def contract_feature_store(store: Any) -> None:
-    """Exercise ``FeatureStore``: lookup, upsert, rich values, update_all, delete, purge."""
+    """Exercise ``FeatureStore``: lookup, upsert, add, rich values, update_all, delete, purge."""
     flag_a = "__karu_contract_flag_a__"
     flag_b = "__karu_contract_flag_b__"
     scope_1 = "User:1"
@@ -31,6 +31,15 @@ async def contract_feature_store(store: Any) -> None:
         await store.set(flag_a, scope_2, False)
         found, val = await store.get(flag_a, scope_2)
         check(found is True and val is False, f"expected (True, False), got {(found, val)!r}")
+
+        # Add stores a value only once
+        check(await store.add(flag_a, scope_2, True) is False, "add() must not overwrite a value")
+        found, val = await store.get(flag_a, scope_2)
+        check(found is True and val is False, "a refused add() must keep the stored value")
+        check(await store.add(flag_b, scope_2, "first") is True, "add() must store a new value")
+        found, val = await store.get(flag_b, scope_2)
+        check(found is True and val == "first", f"add() stored {(found, val)!r}")
+        await store.delete(flag_b, scope_2)
 
         # Upsert overwrites existing entry with rich JSON-serializable variant value
         variant = {"plan": "pro", "limits": [10, 20], "enabled": True}

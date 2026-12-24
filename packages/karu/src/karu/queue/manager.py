@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from karu._internal.callables import await_if_needed
 from karu._internal.protocols import Clock
 from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx
@@ -162,9 +162,7 @@ class QueueManager:
     async def emit_event(self, event: Any) -> None:
         if self.events is None:
             return
-        res = self.events.dispatch(event)
-        if inspect.isawaitable(res):
-            await res
+        await await_if_needed(self.events.dispatch(event))
 
     async def handle_chain_failure(
         self, envelope: JobEnvelope, err: BaseException, *, connection: str | None = None
@@ -194,10 +192,7 @@ class QueueManager:
         self, fn: Callable[[], Awaitable[Any] | Any], *, use_after_commit: bool
     ) -> Any:
         deferred = use_after_commit and current_tx() is not None
-        res = schedule_after_commit(fn) if deferred else fn()
-        if inspect.isawaitable(res):
-            return await res
-        return res
+        return await await_if_needed(schedule_after_commit(fn) if deferred else fn())
 
     async def dispatch(
         self,

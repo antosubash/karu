@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import re
 from collections.abc import Callable
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any
 
-from karu._internal.callables import accepts_positional
+from karu._internal.callables import await_if_needed, takes_positional
 from karu.schedule._events import SKIP_ONE_SERVER, SKIP_OVERLAPPING
 
 __all__ = [
@@ -96,8 +95,8 @@ def normalize_day(day: int | str) -> int:
 
 async def eval_predicate(pred: Callable[..., Any], now: datetime) -> bool:
     """Call a sync or async schedule filter that takes no argument or the current datetime."""
-    result = pred(now) if accepts_positional(pred, 1, unknown=True) else pred()
-    return bool(await result if inspect.isawaitable(result) else result)
+    result = pred(now) if takes_positional(pred, 1, default=True, optional=True) else pred()
+    return bool(await await_if_needed(result))
 
 
 def _guard_key(prefix: str, task_key: str) -> str:

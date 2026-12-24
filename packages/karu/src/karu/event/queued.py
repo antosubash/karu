@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from typing import Any
 
+from karu._internal.callables import await_if_needed
 from karu._internal.checks import positive_seconds
 from karu._internal.payload import from_payload, to_payload
 from karu._internal.scope import require_app
@@ -131,9 +131,7 @@ class QueuedEventJob:
             )
         event_type = _find_event_type(matched.event_type, self.event_type)
         event_obj = from_payload(event_type, self.event_data)
-        result = matched.handler(event_obj)
-        if inspect.isawaitable(result):
-            await result
+        await await_if_needed(matched.handler(event_obj))
 
 
 def wire_queued_events(app: Any) -> None:

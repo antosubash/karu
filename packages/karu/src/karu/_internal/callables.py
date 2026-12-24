@@ -1,4 +1,4 @@
-"""Inspect functions that an app hands to Karu."""
+"""Helpers for calling user callbacks that may be async or take optional arguments."""
 
 from __future__ import annotations
 
@@ -6,7 +6,12 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["accepts_positional", "callable_name"]
+__all__ = ["await_if_needed", "callable_name", "takes_positional"]
+
+
+async def await_if_needed(result: Any) -> Any:
+    """Return ``result``, awaited first if the callback that made it was async."""
+    return await result if inspect.isawaitable(result) else result
 
 
 def callable_name(fn: Any) -> str:
@@ -15,16 +20,24 @@ def callable_name(fn: Any) -> str:
     return str(name or type(fn).__qualname__)
 
 
-def accepts_positional(fn: Callable[..., Any], count: int, *, unknown: bool) -> bool:
-    """Whether ``fn`` can be called with ``count`` positional arguments.
+def takes_positional(
+    fn: Callable[..., Any], count: int, *, default: bool, optional: bool = False
+) -> bool:
+    """Whether ``fn`` asks for at least ``count`` positional arguments (or takes ``*args``).
 
-    ``unknown`` is the answer for a callable without a signature, such as some C functions.
+    Parameters with a default count only with ``optional=True``, so an unrelated ``status=403`` is
+    never filled in. ``default`` is the answer for a callable without a readable signature.
     """
     try:
         params = inspect.signature(fn).parameters.values()
     except (TypeError, ValueError):
-        return unknown
-    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params):
+        return default
+    if any(p.kind is p.VAR_POSITIONAL for p in params):
         return True
-    positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    return sum(p.kind in positional for p in params) >= count
+    wanted = [
+        p
+        for p in params
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        and (optional or p.default is p.empty)
+    ]
+    return len(wanted) >= count

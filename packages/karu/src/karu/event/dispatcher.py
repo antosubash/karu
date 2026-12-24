@@ -5,12 +5,11 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
-import inspect
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
-from karu._internal.callables import callable_name
+from karu._internal.callables import await_if_needed, callable_name
 from karu._internal.scope import after_commit as schedule_after_commit
 from karu._internal.scope import current_tx, require_app
 
@@ -63,11 +62,6 @@ def queued_listener_name(reg: ListenerRegistration) -> str:
 
 def _type_hierarchy(event_type: type[Any]) -> frozenset[type[Any]]:
     return frozenset(cls for cls in event_type.__mro__ if cls is not object)
-
-
-async def _await_if(result: Any) -> None:
-    if inspect.isawaitable(result):
-        await result
 
 
 class Dispatcher:
@@ -187,7 +181,7 @@ class Dispatcher:
             else:
                 call = functools.partial(reg.handler, event)
             deferred = reg.after_commit and in_tx
-            await _await_if(schedule_after_commit(call) if deferred else call())
+            await await_if_needed(schedule_after_commit(call) if deferred else call())
         if self.broadcast_hook is not None and callable(getattr(event, "broadcast_on", None)):
             await self.broadcast_hook(event)
 

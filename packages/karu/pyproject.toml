@@ -49,7 +49,7 @@ dependencies = [
 db = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14"]
 postgres = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14", "psycopg[binary]>=3.2"]
 sqlite = ["sqlalchemy[asyncio]>=2.0", "alembic>=1.14", "aiosqlite>=0.20"]
-redis = ["redis>=5.2"]
+redis = ["redis>=5.3"]
 storage = ["obstore>=0.5"]
 mail = ["aiosmtplib>=3.0"]
 bcrypt = ["bcrypt>=4.2"]

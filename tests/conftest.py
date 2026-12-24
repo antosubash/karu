@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
@@ -27,9 +28,9 @@ def with_pg_search_path(pg_url: str, schema_name: str) -> str:
     return urlunparse(parsed._replace(query=urlencode(params, quote_via=quote)))
 
 
-@pytest.fixture
-async def pg_schema_url() -> AsyncGenerator[str]:
-    """Create an isolated PostgreSQL schema for a test and drop it on teardown."""
+@contextlib.asynccontextmanager
+async def pg_schema() -> AsyncGenerator[str]:
+    """Create an isolated PostgreSQL schema, yield its URL and drop it afterwards."""
     from karu._internal.json import SecretStr
     from karu.config.models import DatabaseConfig
     from karu.db import open_db
@@ -48,6 +49,19 @@ async def pg_schema_url() -> AsyncGenerator[str]:
                 await admin.exec(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE')
         finally:
             await admin.close()
+
+
+@pytest.fixture
+def new_pg_schema() -> Callable[[], contextlib.AbstractAsyncContextManager[str]]:
+    """For a test or fixture that only sometimes needs a schema."""
+    return pg_schema
+
+
+@pytest.fixture
+async def pg_schema_url() -> AsyncGenerator[str]:
+    """Create an isolated PostgreSQL schema for a test and drop it on teardown."""
+    async with pg_schema() as url:
+        yield url
 
 
 @pytest.hookimpl(wrapper=True)

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from karu._internal.callables import await_if_needed
 from karu._internal.checks import positive_seconds
 from karu._internal.signals import wait_for_stop
 
@@ -94,9 +94,7 @@ class TickRunner:
     async def _run_once(self, tick: Tick) -> None:
         try:
             async with self._app.scope():
-                result = tick.fn()
-                if inspect.isawaitable(result):
-                    await result
+                await await_if_needed(tick.fn())
         except Exception as exc:
             await self._report(tick, exc)
 

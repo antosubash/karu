@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from karu.cache.store import Envelope, now_ts
+from karu.cache.store import Envelope, advance_window, now_ts, pull_from
 
 __all__ = ["DiscardStore", "FailoverStore"]
 
@@ -31,22 +31,32 @@ def _operational_errors() -> tuple[type[BaseException], ...]:
 
 
 class FailoverStore:
-    """Cache store that falls back to a secondary store on operational errors."""
+    """Cache store that falls back to a secondary store on operational errors.
 
-    def __init__(self, primary: Any, fallback: Any, *, failover_locks: bool = True) -> None:
+    Nothing is copied between the two stores. A key that is changed or forgotten during an outage
+    has its old value again when the primary comes back, until that value expires, so use short
+    TTLs for anything that must not be stale.
+
+    Locks stay on the primary and raise while it is down. With ``failover_locks=True`` they move
+    to the fallback, which doesn't know who holds a lock on the primary, so two owners can hold
+    the same lock.
+    """
+
+    def __init__(self, primary: Any, fallback: Any, *, failover_locks: bool = False) -> None:
         self._primary = primary
         self._fallback = fallback
         self._failover_locks = failover_locks
         self._errors = _operational_errors()
 
-    async def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+    async def _attempt(self, name: str, op: Callable[[Any], Awaitable[Any]]) -> Any:
         try:
-            fn: Callable[..., Awaitable[Any]] = getattr(self._primary, name)
-            return await fn(*args, **kwargs)
+            return await op(self._primary)
         except self._errors as exc:
             _logger.warning("Cache primary %s failed (%s); using fallback.", name, exc)
-            fb: Callable[..., Awaitable[Any]] = getattr(self._fallback, name)
-            return await fb(*args, **kwargs)
+            return await op(self._fallback)
+
+    async def _call(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        return await self._attempt(name, lambda store: getattr(store, name)(*args, **kwargs))
 
     async def _call_lock(self, name: str, *args: Any, **kwargs: Any) -> Any:
         if self._failover_locks:
@@ -65,8 +75,11 @@ class FailoverStore:
         result: dict[str, Any] = await self._call("many", keys)
         return result
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        return bool(await self._call("put_envelope", key, envelope, ttl))
+    async def pull(self, key: str, default: Any = None) -> Any:
+        return await self._attempt("pull", lambda store: pull_from(store, key, default))
+
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
+        return bool(await self._call("put_envelope", key, envelope))
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
         return bool(await self._call("put", key, value, ttl))
@@ -128,7 +141,10 @@ class DiscardStore:
     async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
         return dict.fromkeys(keys)
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
+    async def pull(self, key: str, default: Any = None) -> Any:
+        return default
+
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
         return True
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
@@ -155,7 +171,7 @@ class DiscardStore:
         return -amount
 
     async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
-        return 1, now_ts(None) + max(0.001, float(ttl))
+        return advance_window(None, now_ts(None), ttl)
 
     async def forget(self, key: str) -> bool:
         return True

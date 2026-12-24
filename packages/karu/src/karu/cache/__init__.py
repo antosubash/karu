@@ -5,8 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from karu.cache.commands import CacheClearCommand, CachePruneCommand
+from karu.cache.file_store import FileStore
 from karu.cache.lock import AtomicLock
-from karu.cache.manager import CacheManager, MemoRepository, Repository
+from karu.cache.manager import CacheManager
+from karu.cache.memo import MemoRepository
+from karu.cache.repository import Repository
 from karu.cache.store import (
     Envelope,
     EnvelopeStore,
@@ -16,7 +19,8 @@ from karu.cache.store import (
     PruningStore,
     Store,
 )
-from karu.cache.stores_local import DiscardStore, FailoverStore, FileStore, MemoryStore
+from karu.cache.stores_extra import DiscardStore, FailoverStore
+from karu.cache.stores_local import MemoryStore
 
 if TYPE_CHECKING:
     from karu.cache.database import DatabaseStore, create_cache_tables

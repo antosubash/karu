@@ -18,11 +18,17 @@ def is_sqlite_memory(url: str) -> bool:
     return ":memory:" in lowered or "mode=memory" in lowered
 
 
+def _lower(value: Any) -> str | None:
+    return None if value is None else str(value).lower()
+
+
 def configure_sqlite_events(engine: AsyncEngine, *, memory: bool) -> None:
     @event.listens_for(engine.sync_engine, "connect")
     def _on_connect(dbapi_conn: Any, _connection_record: Any) -> None:
         # Disable Python sqlite3 implicit transactions so SQLAlchemy controls BEGIN/COMMIT.
         dbapi_conn.isolation_level = None
+        # SQLite's own lower() only changes A to Z.
+        dbapi_conn.create_function("karu_lower", 1, _lower, deterministic=True)
         cursor = dbapi_conn.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys = ON")

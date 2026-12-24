@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from pydantic import BaseModel
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import (
@@ -33,6 +34,7 @@ from karu._internal.protocols import RouteKeyable
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
 from karu.schema import Blueprint, Schema
+from karu.validation import Exists, Unique, ValidationError, field, validate
 
 
 class Base(orm.Model, DeclarativeBase):
@@ -490,5 +492,49 @@ async def test_enums_and_large_numbers_are_stored_as_before(db_url: str) -> None
         stored = await db.table("sa_sized").where("size", big).first()
         assert stored is not None
         assert (stored["state"], stored["rank"]) == ("draft", 1)
+    finally:
+        await db.close()
+
+
+class _Choice(BaseModel):
+    value: str
+
+
+async def _refused(db: DB, value: str, rule: Any) -> bool:
+    try:
+        await validate(_Choice, {"value": value}, field("value", rule), db=db)
+    except ValidationError:
+        return True
+    return False
+
+
+async def test_enum_columns_compare_like_the_columns_they_are(db_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    try:
+        await Schema(db).create(
+            "sa_sized",
+            lambda t: (t.id(), t.big_integer("size"), t.string("state", 10), t.integer("rank")),
+        )
+        async with db.session() as s:
+            s.add(Sized(size=1, state=StoredState.LIVE, rank=StoredRank.LOW))
+        state: Any = Sized.state
+        rank: Any = Sized.rank
+        async with db.session(read_only=True) as s:
+            for found, expected in (
+                (state == "live", 1),
+                (state == "bogus", 0),
+                (state != "bogus", 1),
+                (state.in_(["bogus"]), 0),
+                (state.in_(["live", "bogus"]), 1),
+                (state.like("li%"), 1),
+                (state.startswith("li"), 1),
+                (state.contains("iv"), 1),
+                (rank > 0, 1),
+                (rank == 1, 1),
+            ):
+                assert len((await s.scalars(sa.select(Sized).where(found))).all()) == expected
+        assert await _refused(db, "1", Unique(Sized, "rank"))
+        assert not await _refused(db, "1", Exists(Sized, "rank"))
+        assert not await _refused(db, "live", Exists(Sized, "state", where={"rank": "1"}))
     finally:
         await db.close()

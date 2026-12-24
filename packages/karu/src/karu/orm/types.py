@@ -147,7 +147,17 @@ class EnumValue(sa.TypeDecorator[Enum]):
 
     def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
         del dialect
-        return None if value is None else self.enum_class(value).value
+        if value is None:
+            return None
+        if self.whole and isinstance(value, str):
+            value = int(value)  # as a form sends it
+        try:
+            return self.enum_class(value).value
+        except ValueError:
+            # A pattern, or a value that no member has, is compared as it is, as sa.Enum does.
+            if isinstance(value, int if self.whole else str):
+                return value
+            raise
 
     def process_result_value(self, value: Any, dialect: sa.Dialect) -> Enum | None:
         del dialect

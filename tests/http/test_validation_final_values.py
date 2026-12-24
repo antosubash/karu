@@ -45,6 +45,7 @@ from karu.validation import (
     validate,
 )
 from karu.validation._mime import sniff_mime
+from karu.validation.errors import scrub_old_input
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web import Request, Response, json_response
 
@@ -699,6 +700,9 @@ def test_a_document_inside_a_zip_does_not_make_it_a_document(streamed: bool) -> 
 
     document = _zip(**{"[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w/>"})
     assert str(sniff_mime(document)).endswith("wordprocessingml.document")
+    size_at = 18  # of a ZIP64 entry, which has its size elsewhere
+    zip64 = document[:size_at] + b"\xff" * 8 + document[size_at + 8 :]
+    assert sniff_mime(zip64) == sniff_mime(document)
     if not streamed:  # a stream has no sizes to skip the inner file with
         assert sniff_mime(_zip(**{"a.txt": b"x", "a.docx": document})) == "application/zip"
 
@@ -721,7 +725,8 @@ async def test_rules_get_the_declared_default_when_another_field_fails() -> None
 
 
 async def test_secrets_behind_a_new_type_or_root_model_stay_out_of_old_input() -> None:
-    pin_type = NewType("pin_type", SecretStr)
+    key_type = NewType("key_type", SecretStr)
+    pin_type = NewType("pin_type", key_type)
 
     class _Pin(RootModel[SecretStr]):
         pass
@@ -734,3 +739,37 @@ async def test_secrets_behind_a_new_type_or_root_model_stay_out_of_old_input() -
     with pytest.raises(ValidationError) as caught:
         await validate(_Card, {"first": "1", "second": "2", "n": "x"})
     assert caught.value.old_input == {"n": "x"}
+
+
+async def test_unhashable_metadata_on_the_validated_type_itself_is_fine() -> None:
+    assert await _errors(Annotated[_Line, {"doc": 1}], {"kind": 1}) == ["kind"]
+
+
+async def test_a_null_parent_has_no_defaults_for_rules() -> None:
+    class _Address(BaseModel):
+        kind: str = "home"
+
+    class _Person(BaseModel):
+        address: _Address | None = None
+        note: str | None = None
+
+    rules = [field("address.kind", MinLen(9)), field("note", RequiredIf("address.kind", "home"))]
+    await validate(_Person, {"address": None}, *rules)
+
+
+async def test_a_transform_may_return_what_json_cannot_hold() -> None:
+    class _Login(BaseModel):
+        password: SecretStr
+
+    async def handler(request: Request) -> Response:
+        request.transform(lambda _key, value: SecretStr(value))
+        return json_response((await request.validate(_Login)).password.get_secret_value())
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    async with TestClient(Options(routes=routes)) as client:
+        assert (await client.post_json("/api/x", {"password": "hunter2"})).json() == "hunter2"
+
+
+def test_every_spelling_of_a_password_field_stays_out_of_old_input() -> None:
+    names = ("newPassword", "new-password", "new_password", "NewPasswordConfirmation", "name")
+    assert scrub_old_input(dict.fromkeys(names, "x")) == {"name": "x"}

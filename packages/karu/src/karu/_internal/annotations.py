@@ -35,6 +35,8 @@ from pydantic import (
 from pydantic.dataclasses import rebuild_dataclass
 from pydantic.fields import FieldInfo
 
+from karu._internal.hashable import hashable_key
+
 __all__ = [
     "InputKeys",
     "adapter_for",
@@ -71,7 +73,7 @@ def expand_alias(tp: Any) -> Any:
     while True:
         if isinstance(tp, NewType):
             tp = tp.__supertype__
-        if isinstance(tp, TypeAliasType):
+        elif isinstance(tp, TypeAliasType):
             tp = tp.__value__
         elif isinstance(origin := get_origin(tp), TypeAliasType):
             tp = _fill_alias(origin, get_args(tp))
@@ -104,12 +106,7 @@ def iter_types(annotation: Any) -> Iterator[Any]:
     while pending:
         tp = pending.pop()
         # By value, because a recursive alias gives a new object each time it is expanded.
-        try:
-            hash(tp)
-            key = tp
-        except TypeError:  # unhashable annotation metadata
-            key = id(tp)
-        if key in seen:
+        if (key := hashable_key(tp)) in seen:
             continue
         seen.add(key)
         tp = expand_alias(tp)
@@ -221,7 +218,8 @@ def input_keys(tp: Any, name: str, info: FieldInfo, outer: Any = None) -> list[I
     """Return the input locations Pydantic reads a field from, in the order it tries them."""
     alias = info.validation_alias
     if alias is None:
-        return [(name,)]
+        positions = getattr(tp, "_fields", ())  # a NamedTuple may come as a list too
+        return [(name,), (positions.index(name),)] if name in positions else [(name,)]
     config = config_of(config_owner(tp, outer))
     keys: list[InputKeys] = []
     if config.get("validate_by_alias") is not False:

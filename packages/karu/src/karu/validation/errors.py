@@ -87,7 +87,7 @@ def _collect_model_secrets(
     for name in parts:
         if name.lower() in excluded:
             for keys in input_keys(tp, name, infos[name], outer):
-                excluded.add(next(k for k in reversed(keys) if isinstance(k, str)).lower())
+                excluded.add(next((k for k in reversed(keys) if isinstance(k, str)), name).lower())
     for part in {part for found in parts.values() for part in found if isinstance(part, type)}:
         if (part, outer) not in seen:
             _collect_model_secrets(part, outer, excluded, seen)
@@ -99,11 +99,18 @@ def model_dont_flash(model_cls: type[Any] | None) -> frozenset[str]:
     if model_cls is not None:
         seen: set[tuple[Any, Any]] = set()
         for part in iter_types(model_cls):
-            _collect_model_secrets(part, None, excluded, seen)
+            if isinstance(part, type):
+                _collect_model_secrets(part, None, excluded, seen)
     return _excluded_names(excluded)
 
 
 _SKIP: Any = object()
+_NO_SEPARATORS = str.maketrans("", "", "-_")
+
+
+def _spelling(name: Any) -> str:
+    """Return what ``new_password``, ``new-password`` and ``newPassword`` have in common."""
+    return str(name).lower().translate(_NO_SEPARATORS)
 
 
 def _scrub_value(value: Any, excluded: frozenset[str]) -> Any:
@@ -113,7 +120,7 @@ def _scrub_value(value: Any, excluded: frozenset[str]) -> Any:
         kept = {
             str(key): _scrub_value(item, excluded)
             for key, item in value.items()
-            if str(key).lower() not in excluded
+            if _spelling(key) not in excluded
         }
         return {key: item for key, item in kept.items() if item is not _SKIP}
     if isinstance(value, list):
@@ -129,4 +136,5 @@ def scrub_old_input(
     model_cls: type[Any] | None = None,
 ) -> dict[str, Any]:
     """Return a JSON-safe copy of input stripped of passwords, secrets, and dont_flash keys."""
-    return _scrub_value(data, model_dont_flash(model_cls) | _excluded_names(dont_flash or ()))
+    names = model_dont_flash(model_cls) | _excluded_names(dont_flash or ())
+    return _scrub_value(data, frozenset(map(_spelling, names)))

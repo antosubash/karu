@@ -1,0 +1,92 @@
+"""Rules on list items check every item that the handler receives, however it was sent."""
+
+from __future__ import annotations
+
+from typing import Any, NamedTuple
+
+import pytest
+from pydantic import BaseModel, Field, Json, field_validator, model_validator
+
+from karu.validation import In, RequiredIf, ValidationError, field, validate
+
+_ONLY_OK = field("items.*.code", In(["ok"]))
+
+
+class _Item(BaseModel):
+    code: str = "ok"
+    qty: int = 1
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value: Any) -> Any:
+        return {"code": value} if isinstance(value, str) else value
+
+
+class _Pair(NamedTuple):
+    code: str
+    qty: int
+
+
+class _Order(BaseModel):
+    items: list[_Item] = Field(alias="theItems", default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unpack(cls, value: Any) -> Any:
+        return value.get("data", value) if isinstance(value, dict) else value
+
+
+async def _paths(cls: Any, data: Any, *rules: Any) -> list[str]:
+    try:
+        await validate(cls, data, *rules)
+    except ValidationError as exc:
+        return list(exc.errors)
+    return []
+
+
+@pytest.mark.parametrize(
+    ("data", "path"),
+    [
+        ({"theItems": [{"code": "evil"}]}, "theItems.0.code"),
+        ({"theItems": ["ok", "evil"]}, "items.1.code"),
+        ({"data": {"theItems": [{"code": "evil"}]}}, "items.0.code"),
+        ({"data": {"theItems": [{"code": "evil"}]}, "theItems": [{"code": "ok"}]}, "items.0.code"),
+        (_Order(theItems=[_Item(code="evil")]), "items.0.code"),
+    ],
+)
+async def test_every_received_item_is_checked(data: Any, path: str) -> None:
+    assert await _paths(_Order, data, _ONLY_OK) == [path]
+
+
+async def test_items_in_other_forms_are_checked() -> None:
+    class _Pairs(BaseModel):
+        items: list[_Pair]
+
+    class _Text(BaseModel):
+        items: Json[list[_Item]]
+
+    class _Tags(BaseModel):
+        tags: set[str]
+
+        @field_validator("tags", mode="before")
+        @classmethod
+        def _split(cls, value: str) -> list[str]:
+            return value.split(",")
+
+    assert await _paths(_Pairs, {"items": [["evil", 1]]}, _ONLY_OK) == ["items.0.0"]
+    assert await _paths(_Text, {"items": '["evil"]'}, _ONLY_OK) == ["items.0.code"]
+    assert await _paths(_Tags, {"tags": "evil"}, field("tags.*", In(["ok"]))) == ["tags.0"]
+
+
+async def test_an_item_sent_as_usual_is_checked_once() -> None:
+    seen: list[Any] = []
+    data = {"theItems": [{"code": "b", "qty": "2"}, {"code": "a"}]}
+    rules = [field("items.*.code", seen.append), field("items.*.qty", seen.append)]
+    await validate(_Order, data, *rules, field("items.*", seen.append))
+    assert seen == ["b", "a", "2", 1, {"code": "b", "qty": "2"}, {"code": "a"}]
+
+
+async def test_a_rule_on_a_built_item_reads_the_fields_beside_it() -> None:
+    rule = field("items.*.code", RequiredIf("items.*.qty", 2))
+    data = {"data": {"theItems": [{"code": "", "qty": 2}]}, "theItems": [{"code": "x"}]}
+    assert await _paths(_Order, data, rule) == ["items.0.code"]

@@ -27,6 +27,7 @@ from karu._internal.annotations import (
 
 __all__ = [
     "UNRESOLVED",
+    "Dumped",
     "FieldTarget",
     "locate",
     "locate_one",
@@ -37,6 +38,13 @@ __all__ = [
 
 UNRESOLVED: Any = object()
 _EVERY: Any = object()  # what ``*`` in a pattern becomes
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Dumped:
+    """A validated model as plain data, whose keys are field names and never aliases."""
+
+    data: Any
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -171,6 +179,9 @@ def locate(
     each value belongs to, for the next call with the same data.
     """
     branches = {} if branches is None else branches
+    by_name = isinstance(data, Dumped)
+    if by_name:
+        data = data.data
 
     def _walk(
         node: Any,
@@ -183,7 +194,8 @@ def locate(
         info: FieldInfo | None = None,
     ) -> Iterator[FieldTarget]:
         if not segments:
-            yield _target(path, names, tp, node, outer, item, info)
+            # A dumped item is at its own place in the model, so it needs no parsing.
+            yield _target(path, names, tp, node, outer, None if by_name else item, info)
             return
         declared, tp = tp, _structure(tp)
         if union_choices(tp) and node is not UNRESOLVED:
@@ -198,7 +210,7 @@ def locate(
                 node.items()
                 if isinstance(node, Mapping)
                 else enumerate(node)
-                if _is_list(node)
+                if _is_list(node) or isinstance(node, (set, frozenset))
                 else ()
             )
             for key, value in items:
@@ -208,7 +220,8 @@ def locate(
                 yield from _walk(value, child_type, rest, (*path, step), inner.names, inner, outer)
             return
         is_index = _is_list(node) and segment.isdecimal()
-        if item and node is not UNRESOLVED and not is_index and not isinstance(node, Mapping):
+        has_fields = isinstance(node, Mapping) or (_is_list(node) and hasattr(tp, "_fields"))
+        if item and node is not UNRESOLVED and not is_index and not has_fields:
             return  # an item of another shape, which Pydantic has already judged
         name = _find_field(tp, segment, outer)
         if name is None and _EVERY not in rest:  # perhaps an alias that contains dots
@@ -218,7 +231,10 @@ def locate(
             info, name, child, candidates = None, segment, _item_type(tp, segment), [(segment,)]
         else:
             info = field_infos(tp, outer)[name]
-            child, candidates = annotation_of(info), input_keys(tp, name, info, outer)
+            child = annotation_of(info)
+            candidates = input_keys(tp, name, info, outer)
+            if by_name and info.validation_alias is not None:
+                candidates = [(name,)]
         for keys in candidates:
             if (value := _read(node, keys)) is not UNRESOLVED:
                 break
@@ -226,7 +242,8 @@ def locate(
             keys, value = candidates[0], UNRESOLVED
         if is_index:
             item = _target((*path, *keys), (*names, name), child, value, outer)
-        info = None if node is UNRESOLVED else info
+        if not isinstance(node, Mapping) and not _is_list(node):  # nothing that has the field
+            info = None
         yield from _walk(value, child, rest, (*path, *keys), (*names, name), item, outer, info)
 
     if isinstance(pattern, str):

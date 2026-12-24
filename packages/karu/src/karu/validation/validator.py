@@ -15,6 +15,7 @@ from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
 from karu._internal.annotations import adapter_for, field_infos
+from karu._internal.hashable import hashable_key
 from karu._internal.json import decode_json
 from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
@@ -25,7 +26,7 @@ from karu.validation._format import (
     run_phase_0,
     to_plain_mapping,
 )
-from karu.validation._typed import UNRESOLVED, locate, locate_one
+from karu.validation._typed import UNRESOLVED, Dumped, FieldTarget, locate, locate_one
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
@@ -72,16 +73,37 @@ _LIST_ERRORS = frozenset(
 )
 
 
+def _has_custom_transform(request: Any) -> bool:
+    """Return True when a transform may have turned a JSON value into any other object."""
+    owners = (getattr(fn, "__self__", None) for fn in getattr(request, "_transforms", ()))
+    return not all(isinstance(owner, (TrimStrings, ConvertEmptyStrings)) for owner in owners)
+
+
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     """Return True when raw JSON bytes can go directly into pydantic-core validate_json()."""
     transforms = getattr(request, "_transforms", ())
-    for fn in transforms:
-        owner = getattr(fn, "__self__", None)
-        if not isinstance(owner, (TrimStrings, ConvertEmptyStrings)):
-            return False
-        if getattr(owner, "_except", ()):
-            return False
+    if _has_custom_transform(request):
+        return False
+    if any(getattr(getattr(fn, "__self__", None), "_except", ()) for fn in transforms):
+        return False
     return not transforms or _MAY_NEED_TRIMMING_RE.search(raw_bytes) is None
+
+
+def _unsent(
+    received: ValidationContext, pattern: str, sent: Sequence[FieldTarget]
+) -> list[FieldTarget]:
+    """Return the fields in the validated model whose value isn't one of those the client sent.
+
+    A validator can build a list from other input, and then nobody has checked its items.
+    """
+    found = locate(received.model, received.submitted, pattern, received.branches)
+    unsent = [target for target in found if target.value is not UNRESOLVED]
+    known = {hashable_key(target.value) for target in sent}
+    unsent = [target for target in unsent if hashable_key(target.value) not in known]
+    if unsent:  # parsing is slower, so only when the values as sent don't settle it
+        finals = (target.final_value(received.validated, received.parsed_items) for target in sent)
+        known = {hashable_key(_plain(final)) for final in finals if final is not UNRESOLVED}
+    return [target for target in unsent if hashable_key(target.value) not in known]
 
 
 async def _run_phase_2(
@@ -94,10 +116,19 @@ async def _run_phase_2(
 ) -> None:
     failed_paths = frozenset(errors)
     selection = None if validate_only is None else FieldSelection(validate_only)
+    received = base  # for the items that only the validated model has
+    if base.validated is not UNRESOLVED and any("*" in entry.name for entry in rules):
+        received = replace(base, submitted=Dumped(_plain(base.validated)), branches={})
     for entry in rules:
         values: list[Any] = []
         contexts: list[ValidationContext] = []
-        for target in locate(base.model, submitted, entry.name, base.branches):
+        targets = [
+            (base, target) for target in locate(base.model, submitted, entry.name, base.branches)
+        ]
+        if received is not base and "*" in entry.name:
+            sent = [target for _, target in targets]
+            targets += [(received, target) for target in _unsent(received, entry.name, sent)]
+        for origin, target in targets:
             paths = {target.path, ".".join(target.names)}  # loc_by_alias decides on one
             if selection is not None and not any(map(selection.includes, paths)):
                 continue
@@ -105,10 +136,10 @@ async def _run_phase_2(
                 continue
             value = target.value
             if value is UNRESOLVED:
-                default = target.final_value(base.validated, base.parsed_items)
+                default = target.final_value(origin.validated, base.parsed_items)
                 value = None if default is UNRESOLVED else _plain(default)
             values.append(value)
-            contexts.append(replace(base, field_path=target.path, target=target))
+            contexts.append(replace(origin, field_path=target.path, target=target))
         for rule in entry.rules:
             if len(contexts) > 1 and callable(getattr(rule, "check_many", None)):
                 outcomes = await rule.check_many(values, contexts)
@@ -189,8 +220,10 @@ def _plain(value: Any) -> Any:
     return adapter_for(Any).dump_python(value, by_alias=False)
 
 
-def _rule_data(cls: Any, submitted: Mapping[str, Any], validated: Any) -> dict[str, Any]:
+def _rule_data(cls: Any, submitted: Any, validated: Any) -> dict[str, Any]:
     """Return the submitted input, with the model's values for the fields left out of it."""
+    if not isinstance(submitted, Mapping):
+        submitted = {}
     defaults = {k: v for k, v in to_plain_mapping(validated).items() if v is not MISSING}
     data = {**defaults, **submitted}
     for name in field_infos(cls).keys() & submitted.keys():
@@ -267,8 +300,9 @@ async def validate[T](
     if isinstance(data, bytes):
         submitted = _decode_or_none(data) if rules or errors else None
     elif not isinstance(data, (Mapping, list)):
-        submitted = to_plain_mapping(validated)
-    old_input = submitted if isinstance(submitted, Mapping) else {}
+        submitted = Dumped(_plain(validated))
+    plain = submitted.data if isinstance(submitted, Dumped) else submitted
+    old_input = plain if isinstance(plain, Mapping) else {}
 
     if rules:
         resolved_app = app if app is not None else getattr(request, "app", None)
@@ -281,7 +315,7 @@ async def validate[T](
             ),
             user=user if user is not None else request_user(request),
             model=cls,
-            data=_rule_data(cls, old_input, validated),
+            data=_rule_data(cls, submitted, validated),
             validated=validated,
             submitted=submitted,
         )
@@ -362,7 +396,7 @@ async def validate_request[T](
 
     return await validate(
         cls,
-        _Input(payload, is_json, repeatable),
+        _Input(payload, is_json and not _has_custom_transform(request), repeatable),
         *inline_rules,
         bag=bag,
         request=request,

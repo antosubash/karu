@@ -247,7 +247,7 @@ class _PropResolver:
             return  # the client fills in the value and expiry it already has
         self.props[key] = await eval_prop_value(prop.fn)
         part = not self._wants_all(key) or (self.partial and _inside(key, self.excluded))
-        if part and once_key in self.held_once_keys:
+        if part and once_key in self.held_once_keys and not prop.fresh:
             return  # the client keeps its expiry, because the parts left out are not renewed
         self.once_props[once_key] = entry
         expires_ms = resolve_expires_ms(prop.expires)

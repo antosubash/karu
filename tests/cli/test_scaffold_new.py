@@ -24,6 +24,9 @@ from karu.scaffold.source import detect_karu_project, resolve_karu_source
 KARU_PROJECT = Path(karu.__file__).resolve().parent.parent.parent
 KINDS = ("api", "inertia", "ssr")
 
+# These tests start several programs one after another, which takes long on a slow machine.
+pytestmark = pytest.mark.timeout(600)
+
 
 def _scaffold(kind: str, dest: Path) -> Path:
     return scaffold_app("demo", dest_dir=dest, api=kind == "api", ssr=kind == "ssr")

@@ -247,7 +247,7 @@ def extract_document(
             raise TypeError(
                 f"{type(item).__qualname__}.to_searchable_array() must return a mapping."
             )
-        doc = without_private_fields(cls, raw)
+        doc = without_private_fields(type(item), without_private_fields(cls, raw))
     elif isinstance(item, Mapping):
         doc = dict(item)
         raw_id = doc.get("id")

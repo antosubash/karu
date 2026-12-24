@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -25,6 +25,7 @@ from karu.search import (
     is_syncing_disabled,
     without_syncing_to_search,
 )
+from karu.search.types import extract_document
 from karu.testing import CommandTester, fake_search
 
 
@@ -275,11 +276,36 @@ async def test_records_of_a_subclass(tmp_path: Path, queue: str) -> None:
         await app.close()
 
 
+async def test_a_subclass_is_indexed_alike_by_every_path(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _whole_record(self: Any) -> dict[str, Any]:
+        return {"title": self.title, "type": type(self).__name__}
+
+    monkeypatch.setattr(_Note, "to_searchable_array", _whole_record)
+    await model.create(_PinnedNote, {"title": "Pinned"})
+    synced = (await app.search.search(_Note)).hits
+    assert synced[0].document["type"] == "_Note"
+    assert (await CommandTester(app).run("search:import")).exit_code == 0
+    assert (await app.search.search(_Note)).hits == synced
+
+
 async def test_entering_the_fake_twice_restores_the_real_manager(app: App) -> None:
     real, fake = app.search, fake_search(app)
     with fake, fake:
         assert app.search is not real
     assert app.search is real
+
+
+def test_documents_leave_out_what_a_subclass_hides(monkeypatch: pytest.MonkeyPatch) -> None:
+    @model.dataclass(table="notes")
+    class Private(_Note):
+        token: Annotated[str, model.hidden()] = "secret"
+
+    monkeypatch.setattr(_Note, "to_searchable_array", asdict)
+    document = extract_document(Private(title="Shown", id="1"), model_cls=_Note)
+    assert document["title"] == "Shown"
+    assert "token" not in document
 
 
 async def test_an_unusable_index_name_does_not_fail_the_write(

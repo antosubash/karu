@@ -88,9 +88,12 @@ def wire_searchable_models(app: Any) -> None:
         queue = app.config.search.queue.strip()
         # Documents are built now, before anything else changes the record. Jobs reread records
         # from the default database, so those of another one are written without the queue.
-        if queue and is_in_default_db(app, record):
-            job = SearchSyncJob(index_name, doc_id, record_key(record))
+        in_default_db = is_in_default_db(app, record)
+        job = SearchSyncJob(index_name, doc_id, record_key(record))
+        if queue and in_default_db:
             write = partial(app.queue.dispatch, job, queue=queue)
+        elif in_default_db and type(record) is not model_cls:
+            write = job.handle  # reads the row as the registered class, like search:import
         elif deleted:
             write = partial(app.search.engine.delete, index_name, [doc_id])
         else:

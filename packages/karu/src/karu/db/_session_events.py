@@ -21,14 +21,19 @@ from karu.db.errors import DBError, translate_db_error
 from karu.db.tx import TransactionScope
 from karu.tracing.context import extract_sql_operation
 
-__all__ = ["configure_session_events", "watch_session"]
+__all__ = ["configure_session_events", "restore_watch", "watch"]
 
 _SESSION_OPTION = "karu_session"
 _TRANSACTION = frozenset({"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"})
 _READS = frozenset({"SELECT", "VALUES", "SHOW", "PRAGMA"})
 _MAY_WRITE = frozenset({"WITH", "EXPLAIN"})
 _WRITE_RE = re.compile(
-    r"\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|UPDATE\s.+?\sSET)\b", re.IGNORECASE | re.DOTALL
+    r"\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|MERGE\s+INTO|DELETE\s+FROM"
+    r"|UPDATE\s.+?\sSET)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+_QUOTED_RE = re.compile(
+    r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/|\$(\w*)\$.*?\$\1\$""", re.DOTALL
 )
 
 
@@ -43,16 +48,21 @@ def _is_write(sql: str) -> bool:
     sql = sql.lstrip("( \n")
     operation = extract_sql_operation(sql)
     if operation in _MAY_WRITE:
-        return _WRITE_RE.search(sql) is not None
+        return _WRITE_RE.search(_QUOTED_RE.sub(" x ", sql)) is not None
     return operation not in _READS
 
 
+def watch(tx: TransactionScope, *, read_only: bool) -> None:
+    """Watch what is sent on the connection of ``tx`` from now on."""
+    conn: Any = tx.conn.sync_connection
+    conn.execution_options(**{_SESSION_OPTION: _Watched(tx.db, tx, read_only)})
+
+
 @contextlib.contextmanager
-def watch_session(db: Any, tx: TransactionScope, *, read_only: bool) -> Generator[None]:
-    """Watch the statements that a session sends on the connection of ``tx``."""
+def restore_watch(tx: TransactionScope) -> Generator[None]:
+    """Give the connection back to the outer session, or to none, when the block ends."""
     conn: Any = tx.conn.sync_connection
     before = conn.get_execution_options().get(_SESSION_OPTION)
-    conn.execution_options(**{_SESSION_OPTION: _Watched(db, tx, read_only)})
     try:
         yield
     finally:

@@ -274,6 +274,8 @@ async def test_read_only_session_allows_every_kind_of_read(notes: DB) -> None:
         assert [n.label for n in await s.scalars(query)] == ["a"]
         assert await s.scalar(sa.func.lower("A")) == "a"
         assert await s.scalar(sa.text("WITH q AS (SELECT 1 AS n) SELECT n FROM q")) == 1
+        quoted = "WITH q AS (SELECT 'delete from x' AS n) SELECT n FROM q -- insert into x"
+        assert await s.scalar(sa.text(quoted)) == "delete from x"
         cte = sa.select(Note.label).cte()
         assert (await s.scalars(sa.select(cte))).all() == ["a"]
         both = sa.union_all(sa.select(Note.label).limit(1), sa.select(Note.label))
@@ -386,3 +388,50 @@ async def test_date_arithmetic(notes: DB) -> None:
         return
     async with notes.session() as s:
         assert (await s.scalars(query)).all() == ["a"]
+
+
+async def test_sqlite_insert_or_ignore_after_with_is_a_write(tmp_path: Path) -> None:
+    handle = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'x.db'}")))
+    try:
+        await _create_table(handle)
+        for sql in (
+            "WITH q AS (SELECT 1) INSERT OR IGNORE INTO session_notes (label) SELECT * FROM q",
+            "WITH q AS (SELECT 'b' AS l) REPLACE INTO session_notes (label) SELECT l FROM q",
+        ):
+            with pytest.raises(DBError, match="read-only"):
+                async with handle.session(read_only=True) as s:
+                    await s.execute(sa.text(sql))
+    finally:
+        await handle.close()
+
+
+async def test_read_only_belongs_to_one_session(notes: DB) -> None:
+    async with notes.session() as s, notes.session(read_only=True) as r:
+        assert (await r.scalars(sa.select(Note))).all() == []
+        s.add(Note(label="a"))
+        await s.flush()
+        with pytest.raises(DBError, match="read-only"):
+            await r.execute(sa.delete(Note))
+    async with notes.transaction(), notes.session(read_only=True) as r, notes.session() as s:
+        s.add(Note(label="b"))
+        await s.flush()
+        with pytest.raises(DBError, match="read-only"):
+            await r.execute(sa.delete(Note))
+    assert await _labels(notes) == ["a", "b"]
+
+
+async def test_callbacks_after_a_caught_error_in_begin_nested(notes: DB) -> None:
+    ran: list[str] = []
+    async with notes.session() as s:
+        s.add(Note(label="a"))
+        tx = notes.active_tx()
+        assert tx is not None
+        async with s.begin_nested():
+            tx.after_commit(lambda: ran.append("lost"))
+            s.add(Note(label="a"))
+            with pytest.raises(UniqueViolationError):
+                await s.flush()
+            await notes.table("session_notes").insert({"label": "b"})
+            tx.after_commit(lambda: ran.append("kept"))
+    assert ran == ["kept"]
+    assert await _labels(notes) == ["a", "b"]

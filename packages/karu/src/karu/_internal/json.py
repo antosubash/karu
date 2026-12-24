@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any, ClassVar, Final
 from uuid import UUID
 
+import pydantic
 import pydantic_core
 from pydantic_core import core_schema
 
@@ -33,49 +34,13 @@ class _UnsetType:
 UNSET: Final[_UnsetType] = _UnsetType()
 
 
-class SecretStr:
-    """Secret string wrapper that redacts repr/str and refuses plain JSON encoding."""
+class SecretStr(pydantic.SecretStr):
+    """Pydantic's ``SecretStr``, which Karu's JSON encoder refuses instead of writing asterisks."""
 
-    __slots__ = ("_value",)
     __karu_refuse_json__: ClassVar[bool] = True
 
-    def __init__(self, value: str) -> None:
-        self._value = value
-
-    def get_secret_value(self) -> str:
-        return self._value
-
     def __bool__(self) -> bool:
-        return bool(self._value)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, SecretStr):
-            return self._value == other._value
-        return NotImplemented
-
-    def __hash__(self) -> int:
-        return hash(self._value)
-
-    def __repr__(self) -> str:
-        return "SecretStr('**********')"
-
-    def __str__(self) -> str:
-        return "**********"
-
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls,
-        source_type: Any,
-        handler: Any,
-    ) -> core_schema.CoreSchema:
-        def validate(value: Any) -> SecretStr:
-            if isinstance(value, SecretStr):
-                return value
-            if isinstance(value, str):
-                return cls(value)
-            raise TypeError("Expected a string for SecretStr")
-
-        return core_schema.no_info_plain_validator_function(validate)
+        return bool(self._secret_value)
 
 
 class Sometimes[T]:

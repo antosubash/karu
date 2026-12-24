@@ -45,6 +45,24 @@ Key `Options` fields (`karu.options.Options`):
 - `health`: liveness probe path, default `"/up"` (set `None` to disable).
 - `ready`: opt-in readiness probe path (default `None`; e.g. `"/ready"` checks DB/Redis and returns `503` during graceful shutdown).
 
+## Application layout
+
+`karu new` and the starter app give each kind of code one place inside the `app` package:
+
+| Path | What it holds |
+| --- | --- |
+| `app/bootstrap.py` | `create_options()`, which lists everything the app runs |
+| `app/routes/` | `web.py`, `api.py` and `channels.py`, each with a `register` function |
+| `app/handlers/` | One module per resource, with `index`, `create`, `store`, `show`, `edit`, `update` and `destroy` |
+| `app/models/` | Models, with their policies |
+| `app/services.py` | The app's own clients, built once at startup by `Services.build(env)` and read with `services()` |
+| `app/commands/` | Console commands, listed in `COMMANDS`, and the schedule in `schedule.py` |
+| `app/jobs/`, `app/events/`, `app/listeners/` | Queued jobs (`JOBS`), events, and listeners (`LISTENERS`) |
+| `app/database/` | `migrations/` (`MIGRATIONS`), `seeders/` (`SEEDERS`), `factories/`, and schema dumps in `schema/` |
+| `tests/` | The shared `client` fixture in `conftest.py`, and tests in `feature/` |
+
+Nothing is discovered by scanning folders: a command, job, listener, seeder or migration runs only when its tuple lists it. `make:command`, `make:job`, `make:seeder` and `make:migration` add the class for you. Add packages such as `app/actions/`, `app/mails/`, `app/notifications/` or `app/workflows/` when you need them.
+
 ## Modular Packages: `Package`, `Registrar`, and `builder`
 
 Reusable plugins implement `Package` and receive a `Registrar` (`karu.package`):

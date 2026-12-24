@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from app import routes as starter_routes
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note
+from app.routes import api, web
 from karu import App, Routes, model
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
@@ -93,11 +93,11 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
             await reverb_serve(ws)
 
         router.websocket("/ws", ws_endpoint)
-        starter_routes.web(router, cfg)
+        web.register(router, cfg)
 
     opts = dataclasses.replace(
         base_opts,
-        routes=Routes(web=_web_with_ws, api=starter_routes.api),
+        routes=Routes(web=_web_with_ws, api=api.register),
     )
 
     sigint_before = signal.getsignal(signal.SIGINT)

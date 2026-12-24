@@ -1,0 +1,13 @@
+"""The task schedule for {{app_name}}, run by `python main.py schedule:work`."""
+
+from __future__ import annotations
+
+from karu.schedule import Schedule
+
+
+def register(schedule: Schedule) -> None:
+    """Point entries at a command, job or plain function (needs `karu[schedule]`).
+
+    Example: ``schedule.command("inspire").hourly()``
+    """
+    del schedule

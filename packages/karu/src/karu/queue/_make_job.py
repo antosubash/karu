@@ -35,10 +35,14 @@ def render_job_source(class_name: str, *, queue: str = "default") -> str:
 
 def scaffold_job_file(class_name: str, target_dir: Path, *, queue: str = "default") -> Path:
     """Validate class_name and write the generated job file under target_dir."""
-    if not JOB_NAME_RE.fullmatch(class_name) or keyword.iskeyword(class_name):
+    if (
+        not JOB_NAME_RE.fullmatch(class_name)
+        or keyword.iskeyword(class_name)
+        or keyword.iskeyword(camel_to_snake(class_name))
+    ):
         raise ValueError(
-            f"Invalid job name {class_name!r}. Must be a non-keyword matching "
-            "^[A-Za-z][A-Za-z0-9_]{0,63}$."
+            f"Invalid job name {class_name!r}. Must not be a Python keyword (in any case) and "
+            "must match ^[A-Za-z][A-Za-z0-9_]{0,63}$."
         )
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / f"{camel_to_snake(class_name)}.py"

@@ -4,15 +4,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from karu import Options, Routes
+from karu import Options, Registrar, Routes
 from karu.auth import ModelUsers
 from karu.config import Env
 
-from app import routes
-from app.migrations import MIGRATIONS
+from app.commands import COMMANDS, schedule
+from app.database.migrations import MIGRATIONS
+from app.database.seeders import SEEDERS
+from app.jobs import JOBS
+from app.listeners import LISTENERS
 from app.models import User
+from app.routes import api, channels, web
+from app.services import Services
 
 APP_ROOT = Path(__file__).resolve().parent.parent
+
+
+def register(registrar: Registrar) -> None:
+    """Add shared services and broadcast channels after all packages have registered."""
+    registrar.services(Services.build(registrar.env))
+    channels.register(registrar)
 
 
 def create_options(env: Env | None = None) -> Options:
@@ -20,8 +31,14 @@ def create_options(env: Env | None = None) -> Options:
     return Options(
         env=env,
         base_path=APP_ROOT,
-        routes=Routes(web=routes.web, api=routes.api),
+        routes=Routes(web=web.register, api=api.register),
+        register=register,
         migrations=MIGRATIONS,
+        seeders=SEEDERS,
+        commands=COMMANDS,
+        schedule=schedule.register,
+        listeners=LISTENERS,
+        jobs=JOBS,
         users=ModelUsers(User, remember_token_col="remember_token_hash"),  # noqa: S106
         views_path=str(APP_ROOT / "resources" / "views"),
         public_path=str(APP_ROOT / "public"),

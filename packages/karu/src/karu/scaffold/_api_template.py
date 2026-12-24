@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karu.scaffold._common import MIGRATIONS_INIT
+from karu.scaffold._common import MIGRATIONS_INIT, TESTS_CONFTEST
 
 __all__ = ["API_TEMPLATE_FILES"]
 
@@ -61,18 +61,27 @@ API_TEMPLATE_FILES: dict[str, str] = {
         'if __name__ == "__main__":\n'
         "    raise SystemExit(karu.run(create_options()))\n"
     ),
-    "app/migrations/__init__.py": MIGRATIONS_INIT,
+    "app/database/migrations/__init__.py": MIGRATIONS_INIT,
     "app/__init__.py": '"""{{app_name}} headless JSON API package."""\n',
     "app/bootstrap.py": (
         '"""Application wiring for the {{app_name}} headless JSON API."""\n\n'
         "from __future__ import annotations\n\n"
         "from pathlib import Path\n\n"
-        "from karu import Options, Routes\n"
+        "from karu import Options, Registrar, Routes\n"
         "from karu.config import Env\n\n"
-        "from app.migrations import MIGRATIONS\n"
-        "from app.routes import register_api\n\n"
+        "from app.commands import COMMANDS, schedule\n"
+        "from app.database.migrations import MIGRATIONS\n"
+        "from app.database.seeders import SEEDERS\n"
+        "from app.jobs import JOBS\n"
+        "from app.listeners import LISTENERS\n"
+        "from app.routes import api, channels\n"
+        "from app.services import Services\n\n"
         '__all__ = ["APP_ROOT", "create_options"]\n\n'
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
+        "def register(registrar: Registrar) -> None:\n"
+        '    """Add shared services and broadcast channels after all packages have registered."""\n'
+        "    registrar.services(Services.build(registrar.env))\n"
+        "    channels.register(registrar)\n\n\n"
         "def create_options(env: Env | None = None) -> Options:\n"
         '    """Build Karu Options (tests pass a testing ``env``; otherwise APP_ROOT/.env)."""\n'
         "    # Note: global_ enables TrimStrings and ConvertEmptyStrings by default.\n"
@@ -86,41 +95,52 @@ API_TEMPLATE_FILES: dict[str, str] = {
         "    return Options(\n"
         "        env=env,\n"
         "        base_path=APP_ROOT,\n"
-        "        routes=Routes(web=None, api=register_api),\n"
+        "        routes=Routes(web=None, api=api.register),\n"
+        "        register=register,\n"
         "        migrations=MIGRATIONS,\n"
+        "        seeders=SEEDERS,\n"
+        "        commands=COMMANDS,\n"
+        "        schedule=schedule.register,\n"
+        "        listeners=LISTENERS,\n"
+        "        jobs=JOBS,\n"
         "    )\n"
     ),
-    "app/routes.py": (
-        '"""JSON API route definitions for {{app_name}}."""\n\n'
+    "app/routes/api.py": (
+        '"""JSON API routes for {{app_name}}, mounted under /api."""\n\n'
         "from __future__ import annotations\n\n"
         "from karu.config import Config\n"
-        "from karu.routing import Router\n"
+        "from karu.routing import Router\n\n"
+        "from app.handlers import ping\n\n\n"
+        "def register(router: Router, cfg: Config) -> None:\n"
+        '    """Register JSON API routes."""\n'
+        "    del cfg\n"
+        '    router.get("/ping", ping.show).name("api.ping")\n'
+    ),
+    "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
+    "app/handlers/ping.py": (
+        '"""The ping handler."""\n\n'
+        "from __future__ import annotations\n\n"
         "from karu.web import Request, Response\n"
-        "from karu.web import json as json_response\n\n"
-        '__all__ = ["register_api"]\n\n\n'
-        "async def ping(r: Request) -> Response:\n"
+        "from karu.web import json as json_response\n\n\n"
+        "async def show(r: Request) -> Response:\n"
         '    """Return a basic JSON health payload."""\n'
         "    del r\n"
-        '    return json_response({"status": "ok", "app": "{{app_name}}"})\n\n\n'
-        "def register_api(router: Router, cfg: Config) -> None:\n"
-        '    """Register routes mounted under /api."""\n'
-        "    del cfg\n"
-        '    router.get("/ping", ping).name("api.ping")\n'
+        '    return json_response({"status": "ok", "app": "{{app_name}}"})\n'
     ),
-    "tests/test_smoke.py": (
-        '"""Smoke tests for the {{app_name}} headless JSON API."""\n\n'
+    "tests/conftest.py": TESTS_CONFTEST,
+    "tests/feature/test_api.py": (
+        '"""Feature tests for the {{app_name}} JSON API."""\n\n'
         "from __future__ import annotations\n\n"
-        "from karu.testing import TestClient\n\n"
-        "from app.bootstrap import create_options\n\n\n"
-        "async def test_api_smoke() -> None:\n"
-        "    async with TestClient(create_options()) as client:\n"
-        '        (await client.get("/up")).assert_ok()\n'
-        '        ping = await client.get("/api/ping")\n'
-        "        ping.assert_ok()\n"
-        '        assert ping.json()["status"] == "ok"\n'
-        '        html = {"Accept": "text/html"}\n'
-        '        missing = await client.get("/api/does-not-exist", headers=html)\n'
-        "        missing.assert_status(404)\n"
-        '        assert "application/json" in missing.headers.get("content-type", "")\n'
+        "from karu.testing import TestClient\n\n\n"
+        "async def test_ping_returns_ok(client: TestClient) -> None:\n"
+        '    (await client.get("/up")).assert_ok()\n'
+        '    ping = await client.get("/api/ping")\n'
+        "    ping.assert_ok()\n"
+        '    assert ping.json()["status"] == "ok"\n\n\n'
+        "async def test_unknown_routes_answer_in_json(client: TestClient) -> None:\n"
+        '    html = {"Accept": "text/html"}\n'
+        '    missing = await client.get("/api/does-not-exist", headers=html)\n'
+        "    missing.assert_status(404)\n"
+        '    assert "application/json" in missing.headers.get("content-type", "")\n'
     ),
 }

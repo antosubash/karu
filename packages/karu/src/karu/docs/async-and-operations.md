@@ -268,18 +268,18 @@ Standalone `karu` CLI commands (no `App` required): `help [command]`, `list`, `i
 
 ### Generators (`make:*`)
 
-Generators write into the app root (`--dir=<path>` overrides the directory), print app-relative paths, create missing package `__init__.py` files and refuse to overwrite an existing file without `--force`. Every stub passes the scaffold's ruff and ty configuration.
+Generators write into the app root (`--dir=<path>` overrides the directory), print app-relative paths, create missing package `__init__.py` files and refuse to overwrite an existing file without `--force`. Every stub passes the scaffold's ruff and ty configuration. When a registry tuple is missing (or `--dir` points elsewhere), the command prints how to register the class instead. Apps that keep `app/migrations/` directly under `app/` (created before `app/database/`) keep their folders.
 
 | Command | Writes |
 | --- | --- |
-| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (`@model.dataclass` with `id`/`name`/timestamps); `-m` adds a `create_<table>` migration, `-f` an `app/factories/<snake>_factory.py` `Factory` |
-| `make:migration <name>` | `app/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/migrations/__init__.py` |
+| `make:model <Name> [-m\|--migration] [-f\|--factory] [--table=<name>]` | `app/models/<snake>.py` (`@model.dataclass` with `id`/`name`/timestamps); `-m` adds a `create_<table>` migration, `-f` an `app/database/factories/<snake>_factory.py` `Factory` |
+| `make:migration <name>` | `app/database/migrations/m<ts>_<name>.py`; `create_<table>` writes `schema.create(...)`, `add_<col>_to_<table>` writes `schema.alter(...)`. Timestamps always increase (two migrations in the same second keep creation order), duplicate names are rejected, and the migration is appended to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `make:handler <Name>` | `app/handlers/<snake>.py` with `index`/`show` handlers |
-| `make:test <Name>` | `tests/test_<snake>.py` using `TestClient(create_options())` |
-| `make:listener <Name> [--event=<Event>]` | `app/listeners/<snake>.py` async listener function |
-| `make:command <Name> [--command=<app:name>]` | `app/commands/<snake>.py` console command class (register via `Options(commands=...)`) |
-| `make:seeder <Name>` | `app/seeders/<snake>.py` `seeder(...)` (register via `Options(seeders=...)`) |
-| `make:job <Name>` | `app/jobs/<snake>.py` queue job (see Queues above) |
+| `make:test <Name>` | `tests/feature/test_<snake>.py` using the `client` fixture from `tests/conftest.py`, or `TestClient(create_options())` when there is none |
+| `make:listener <Name> [--event=<Event>]` | `app/listeners/<snake>.py` async listener function (add it to `LISTENERS` in `app/listeners/__init__.py`) |
+| `make:command <Name> [--command=<app:name>]` | `app/commands/<snake>.py` console command class, added to `COMMANDS` in `app/commands/__init__.py` |
+| `make:seeder <Name>` | `app/database/seeders/<snake>.py` `seeder(...)`, added to `SEEDERS` in `app/database/seeders/__init__.py` |
+| `make:job <Name>` | `app/jobs/<snake>.py` queue job, added to `JOBS` in `app/jobs/__init__.py` (see Queues above) |
 | `make:notification <Name>` | `app/notifications/<snake>.py` `Notification` subclass |
 | `make:workflow <Name>` | `app/workflows/<snake>.py` durable `Workflow` subclass |
 | `make:mail <Name>` | `app/mail/<snake>.py` `Mailable` class |

@@ -40,9 +40,9 @@ Reference baseline: `v0.5.0` (2026-12-22). The implementation plan was written a
 
 ## Application structure
 
-The reference keeps one kind of code in each package at the root of the application. Karu targets the same names inside an `app` package, which prevents clashes with other Python modules.
+The reference keeps one kind of code in each package at the root of the application. Karu uses the same names inside an `app` package, which prevents clashes with other Python modules.
 
-| Reference | Karu target | Holds |
+| Reference | Karu | Holds |
 | --- | --- | --- |
 | `main.go` | `main.py` | Entry point |
 | `bootstrap/app.go` | `app/bootstrap.py` | All wiring |
@@ -54,12 +54,14 @@ The reference keeps one kind of code in each package at the root of the applicat
 | `jobs/`, `events/`, `listeners/` | `app/jobs/`, `app/events/`, `app/listeners/` | Background work and events |
 | `database/{migrations,schema,seeders,factories}/` | `app/database/{migrations,schema,seeders,factories}/` | Database code |
 | `resources/`, `public/`, `storage/` | `resources/`, `public/`, `storage/` | Frontend source, served files, generated files |
-| `tests/tests.go`, `tests/feature/` | `tests/`, `tests/feature/` | Shared test setup and feature tests |
+| `tests/tests.go`, `tests/feature/` | `tests/conftest.py`, `tests/feature/` | Shared test setup and feature tests |
 | `AGENTS.md`, `.agents/skills/` | `AGENTS.md`, `.agents/skills/` | Guidance for coding agents |
 
 Added when an app needs them: `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, `policies/`, and `rules/`.
 
-**This is the target, not the current state.** As of 2026-12-23, `starter/` and the `karu new` template use a single `app/routes.py`, keep migrations, seeders, and factories directly under `app/`, and ship no `AGENTS.md`. The `notes` handler in `starter/` also uses `page` and `store_web`, which are outside the standard actions.
+`starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` for the full-stack template; `starter/` relies on the one at the root of this repository.
+
+One known exception: the `auth` handler in `starter/` uses `register`, `login`, `me`, and `logout` rather than the standard actions.
 
 ## Deliberate differences
 

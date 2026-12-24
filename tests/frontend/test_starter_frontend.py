@@ -97,7 +97,7 @@ async def test_starter_inertia_welcome_and_build_assets(tmp_path: Path) -> None:
         assert css_resp.headers.get("x-content-type-options") == "nosniff"
 
         # Path traversal attempts must be refused with 404.
-        (await client.get("/build/../app/routes.py")).assert_status(404)
+        (await client.get("/build/../app/routes/web.py")).assert_status(404)
         (await client.get("/build/does-not-exist.js")).assert_status(404)
 
 

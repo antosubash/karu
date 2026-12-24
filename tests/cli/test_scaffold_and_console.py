@@ -214,7 +214,7 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
     for cmd in ("main.py serve", "main.py migrate", "pytest", "pnpm run build"):
         assert cmd in readme
 
-    smoke_test = (target / "tests" / "test_smoke.py").read_text(encoding="utf-8")
-    assert "TestClient" in smoke_test
-    assert "/api/ping" in smoke_test
-    assert "Welcome" in smoke_test
+    feature_test = (target / "tests" / "feature" / "test_welcome.py").read_text(encoding="utf-8")
+    assert "TestClient" in feature_test
+    assert "/api/ping" in feature_test
+    assert "Welcome" in feature_test

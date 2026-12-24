@@ -244,9 +244,8 @@ def test_vite_configs_include_hot_file_plugin() -> None:
 
 
 def test_starter_template_routes_include_inertia_middleware() -> None:
-    routes_path = (
-        REPO_ROOT / "packages" / "karu" / "src" / "karu" / "_starter_template" / "app" / "routes.py"
-    )
+    template_app = REPO_ROOT / "packages" / "karu" / "src" / "karu" / "_starter_template" / "app"
+    routes_path = template_app / "routes" / "web.py"
     text = routes_path.read_text(encoding="utf-8")
     assert "from karu.inertia import InertiaMiddleware" in text
     assert "InertiaMiddleware(" in text

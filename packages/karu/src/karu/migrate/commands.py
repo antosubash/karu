@@ -124,6 +124,13 @@ class MigrateStatusCommand:
         return 0
 
 
+def _default_dump_path(root: Path) -> Path:
+    app_database = root / "app" / "database"
+    if app_database.is_dir():
+        return app_database / "schema" / "schema.sql"
+    return root / "database" / "schema.sql"
+
+
 class SchemaDumpCommand:
     """Dump the active database schema DDL to stdout or a SQL file."""
 
@@ -141,7 +148,7 @@ class SchemaDumpCommand:
             c.echo_raw(sql)
             return 0
         out_arg = flag_value(c.args, "--output")
-        out_path = Path(out_arg) if out_arg else resolve_app_root(c.app) / "database" / "schema.sql"
+        out_path = Path(out_arg) if out_arg else _default_dump_path(resolve_app_root(c.app))
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(sql, encoding="utf-8")
         c.info(f"Schema dumped to {out_path}")

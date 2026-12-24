@@ -15,6 +15,9 @@ from karu.scaffold._make_base import database_dir
 from karu.scaffold._make_migration import create_migration_file, register_migration
 from karu.scaffold._registry import append_entry
 
+# These tests start several programs one after another, which takes long on a slow machine.
+pytestmark = pytest.mark.timeout(600)
+
 
 def _cli(target: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603

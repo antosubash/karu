@@ -65,7 +65,7 @@ asyncio_default_test_loop_scope = "function"
 filterwarnings = ["error"]
 addopts = "-q"
 # Seconds for one test and its fixtures, so that a hanging test fails instead of blocking the run.
-# The slowest tests start other programs and take about 15 seconds; CI machines are slower.
+# Tests that start several programs in a row set a higher one with `pytest.mark.timeout`.
 timeout = 120
 markers = [
     "integration: tests using real sockets or external services",

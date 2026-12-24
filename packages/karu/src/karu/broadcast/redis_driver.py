@@ -27,7 +27,7 @@ from karu.reverb import ChannelHub, is_internal_event
 __all__ = ["RedisDriver"]
 
 _logger = logging.getLogger("karu.broadcast")
-_IDLE_SECONDS = 30.0
+IDLE_SECONDS = 15.0
 
 
 class RedisDriver:
@@ -144,12 +144,18 @@ class RedisDriver:
         pubsub = self._client().pubsub()
         try:
             await pubsub.subscribe(self.channel)
+            pinged = False
             while True:
-                # With a timeout of its own, a quiet channel isn't taken for a lost connection
-                # when the client is set to a socket_timeout.
-                item = await pubsub.get_message(timeout=_IDLE_SECONDS)
+                # A timeout of its own, or a client set to a socket_timeout would take a quiet
+                # channel for a lost connection. The ping tells them apart.
+                item = await pubsub.get_message(timeout=IDLE_SECONDS)
                 if item is None:
+                    if pinged:
+                        raise ConnectionError("Redis no longer answers on the pub/sub connection.")
+                    await pubsub.ping()
+                    pinged = True
                     continue
+                pinged = False
                 if item.get("type") == "subscribe":  # also after the client reconnected by itself
                     self._subscribed()
                 elif item.get("type") == "message":
@@ -162,6 +168,8 @@ class RedisDriver:
     def _subscribed(self) -> None:
         if self._missed_messages:
             self.hub.missed_messages()
+        else:
+            self.hub.ended.reset()
         self._missed_messages = True  # if it happens again
         self._ready.set()
 

@@ -6,14 +6,13 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from karu._internal.callables import await_if_needed
-from karu._internal.errors import ShutdownError
 from karu._internal.scope import after_commit, current_app, current_unit, require_app
 from karu.broadcast.channels import Channel, channel_name
 from karu.finish import on_finish_for
 from karu.reverb.access import user_key
 from karu.reverb.handshake import WS_UNIT_KEY
 
-__all__ = ["disconnect_user", "disconnect_when_finished", "remove_from_channel"]
+__all__ = ["disconnect_after_login_ends", "disconnect_user", "remove_from_channel"]
 
 
 async def disconnect_user(user: Any) -> None:
@@ -36,24 +35,29 @@ async def remove_from_channel(channel: str | Channel, user: Any) -> None:
     await await_if_needed(after_commit(_ending(app, user_key(user), channel_name(channel))))
 
 
-def disconnect_when_finished(user: str) -> None:
-    """For login code: close the sockets of the user with this ``user_key`` after the request.
+async def disconnect_after_login_ends(user: str) -> None:
+    """For login code: close the sockets of the user with this ``user_key``.
 
-    The session is stored at the end of a request. A client that connects again before that would
-    be let in with the old one. Does nothing without an app, for login code used on its own.
+    In an HTTP request that happens at the end, after the session is stored: a client that
+    connects again before that would be let in with the old one. Elsewhere it waits only for the
+    active transaction. The login has ended either way, so a failure is reported, not raised.
+    Does nothing without an app, for login code used on its own.
     """
     app, unit = current_app(), current_unit()
     if app is None or unit is None or getattr(app, "broadcaster", None) is None:
         return
     end = _ending(app, user, None)
-    if unit.finisher is None or unit.get_extra(WS_UNIT_KEY):
+    if unit.request is not None and unit.finisher is not None and not unit.get_extra(WS_UNIT_KEY):
+        after_commit(lambda: on_finish_for(("karu.disconnect", user), end))
+        return
+
+    async def end_or_report() -> None:
         try:
-            app.background(end)  # a socket can stay open for hours
-            return
-        except ShutdownError:
-            if unit.finisher is None:
-                raise
-    after_commit(lambda: on_finish_for(("karu.disconnect", user), end))
+            await end()
+        except Exception as exc:
+            await app.error_reporter.report(exc, phase="broadcast")
+
+    await await_if_needed(after_commit(end_or_report))
 
 
 def _ending(app: Any, user: str, channel: str | None) -> Callable[[], Awaitable[None]]:

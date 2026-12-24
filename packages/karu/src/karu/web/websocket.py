@@ -265,6 +265,8 @@ async def run_websocket(
     )
     reporter = resolve_reporter(app)
     try:
+        if (broadcaster := getattr(app, "_broadcaster", None)) is not None:
+            await broadcaster.start()  # hear of logouts before the handler checks the user
         async with enter_unit(app, reporter=reporter) as unit:
             unit.set_extra(WS_UNIT_KEY, True)
             if timeout is not None and timeout > 0:

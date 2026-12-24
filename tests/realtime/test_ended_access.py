@@ -247,7 +247,33 @@ async def test_quiet_channel_with_a_socket_timeout_is_not_an_outage() -> None:
         assert (await ws.receive_json())["event"] == "karu:pong"
 
 
-async def test_reset_during_shutdown_still_reaches_other_servers(
+async def test_dead_redis_connection_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("karu.broadcast.redis_driver.IDLE_SECONDS", 0.05)
+    env = {
+        "BROADCAST_DRIVER": "redis",
+        "BROADCAST_PREFIX": f"kea_{secrets.token_hex(4)}",
+        "REDIS_URL": require_redis(),
+    }
+    options = Options(routes=Routes(bare=lambda r: r.websocket("/ws", lambda ws: serve(ws))))
+    async with TestClient(options, env=env) as client:
+        redis = client.app.redis.from_()
+        pubsub, opened = redis.pubsub, []
+        monkeypatch.setattr(redis, "pubsub", lambda: opened.append(pubsub()) or opened[-1])
+        async with client.websocket("/ws") as ws:
+            await _hello(ws)
+            await asyncio.sleep(0.3)
+            assert len(opened) == 1  # Redis answers the pings
+
+            async def lost() -> None:
+                return None
+
+            monkeypatch.setattr(opened[0], "ping", lost)
+            with pytest.raises(WebSocketClosed) as closed:
+                await ws.receive_json()
+            assert closed.value.code == RECONNECT_CLOSE
+
+
+async def test_password_changed_outside_a_request_closes_sockets_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = App(_options())
@@ -258,10 +284,9 @@ async def test_reset_during_shutdown_still_reaches_other_servers(
 
     async with app:
         monkeypatch.setattr(app.broadcaster.driver, "end_access", record)
-        app._background._closed = True
         async with app.scope():
             await app.session_guard.update_password(_User(1), "a new password")
-    assert ended == [user_key(_User(1))]
+            assert ended == [user_key(_User(1))]
 
 
 async def test_refused_second_login_closes_the_socket() -> None:

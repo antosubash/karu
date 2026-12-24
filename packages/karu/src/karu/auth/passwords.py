@@ -21,7 +21,7 @@ from karu.auth.contracts import (
 )
 from karu.auth.events import PasswordReset, Verified
 from karu.auth.users import Users
-from karu.broadcast.access import disconnect_when_finished
+from karu.broadcast.access import disconnect_after_login_ends
 from karu.dates import now as date_now
 from karu.dates import parse as parse_date
 from karu.db.connection import DB
@@ -170,7 +170,7 @@ class PasswordBroker[U]:
                 return False
             await self._users.update_password(found, hashed_pw)
             await self._users.update_remember_token(found, secrets.token_urlsafe(32))
-        disconnect_when_finished(user_key(found))
+        await disconnect_after_login_ends(user_key(found))
         if self._events is not None:
             await self._events.dispatch(PasswordReset(user=found))
         return True

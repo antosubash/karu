@@ -21,7 +21,7 @@ from karu.auth.contracts import (
 )
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
 from karu.auth.via import queue_auth_cookie, set_current_user, user, via_remember
-from karu.broadcast.access import disconnect_when_finished
+from karu.broadcast.access import disconnect_after_login_ends
 from karu.cookie import Cookie
 from karu.cookie import forget as forget_cookie
 from karu.crypt.types import MissingKeyError
@@ -173,7 +173,7 @@ class SessionGuard[U: Authenticatable]:
         if (dispatcher := self._get_events(request)) is not None:
             await dispatcher.dispatch(event)
 
-    def _start_session(
+    async def _start_session(
         self, request: Request, u: Authenticatable, *, former_proofs: Sequence[str] = ()
     ) -> None:
         """Bind ``u`` to the session under a new id."""
@@ -182,7 +182,7 @@ class SessionGuard[U: Authenticatable]:
             return
         former = self._session_user_key(request)
         if former is not None and former != user_key(u):
-            disconnect_when_finished(former)
+            await disconnect_after_login_ends(former)
         sess.regenerate(destroy_old=True)
         sess.user_id = u.auth_id()
         proofs = [_sign_login(request, u, _SESSION), *former_proofs]
@@ -317,7 +317,7 @@ class SessionGuard[U: Authenticatable]:
             found = await self._load_user(sent["id"])
         if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
             return None
-        self._start_session(request, found)
+        await self._start_session(request, found)
         set_current_user(found, remember=True)
         return found
 
@@ -399,7 +399,7 @@ class SessionGuard[U: Authenticatable]:
         elif self._cookie_name in request.cookies or self._read_remember_cookie(request):
             self._queue_forget_cookie(request)  # it would log its user in again later
         had_login = request.session is not None and request.session.user_id is not None
-        self._start_session(request, stored)
+        await self._start_session(request, stored)
         set_current_user(u, remember=False)
         try:
             await self._dispatch(request, LoggedIn(user=u, remember=remember))
@@ -407,7 +407,7 @@ class SessionGuard[U: Authenticatable]:
             if (sess := request.session) is not None:  # an error response still saves it
                 if had_login:
                     sess.invalidate()  # the data belongs to whoever was logged in before
-                    disconnect_when_finished(user_key(stored))
+                    await disconnect_after_login_ends(user_key(stored))
                 else:
                     sess.user_id = None
                     sess.forget(_LOGIN_KEY)
@@ -460,7 +460,7 @@ class SessionGuard[U: Authenticatable]:
         set_current_user(None)
         forget = self._queue_forget_cookie(request)
         for key in {former, user_key(current) if current is not None else None} - {None}:
-            disconnect_when_finished(str(key))
+            await disconnect_after_login_ends(str(key))
         try:
             await self._dispatch(request, LoggedOut(user=current))
         except Exception as exc:  # raising here would keep the old session cookie in the browser
@@ -536,9 +536,9 @@ class SessionGuard[U: Authenticatable]:
         if not await self._users.update_password(u, hashed, verified=verified):
             raise UnauthorizedError("The password was changed by another request.")
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
-        disconnect_when_finished(user_key(u))
+        await disconnect_after_login_ends(user_key(u))
         # The old proofs count again if a transaction around this is rolled back.
         if request is not None and renewed:
-            self._start_session(request, u, former_proofs=renewed)
+            await self._start_session(request, u, former_proofs=renewed)
         if request is not None and remembered:
             self._queue_remember_cookie(request, u, former_proofs=remembered)

@@ -100,11 +100,6 @@ async def run_websocket_handshake(ws: Any) -> HandshakeResult:
     from karu.web.response import no_content
 
     unit = current_unit()
-    broadcaster = getattr(ws.app, "_broadcaster", None)
-    if broadcaster is not None:
-        await broadcaster.start()  # from here on, this node hears of logouts
-    if unit is not None:
-        unit.started_at = unit.clock.now()
     stack = tuple(ws.scope.get(WS_MIDDLEWARE_SCOPE_KEY, ()))
     req = _handshake_request(ws)
     resolved: dict[str, Any] = {}

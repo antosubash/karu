@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Self
+from typing import Any
 
 from karu.search.engines import MemorySearchEngine
 from karu.search.manager import SearchManager
@@ -14,8 +14,13 @@ from karu.search.types import (
     extract_document,
     resolve_index_name,
 )
+from karu.testing._fakes import InstalledFake
 
 __all__ = ["SearchFake", "fake_search"]
+
+
+def _index_name(index_or_model: str | type[Any] | Searchable | None) -> str | None:
+    return None if index_or_model is None else resolve_index_name(index_or_model)
 
 
 class _RecordingSearchEngine:
@@ -30,8 +35,7 @@ class _RecordingSearchEngine:
 
     async def upsert(self, index: str, documents: Sequence[Mapping[str, Any]]) -> None:
         for raw in documents:
-            _, doc = extract_document(raw)
-            self.indexed.append((index, dict(doc)))
+            self.indexed.append((index, extract_document(raw)))
         await self._inner.upsert(index, documents)
 
     async def delete(self, index: str, ids: Sequence[str]) -> None:
@@ -52,7 +56,7 @@ class _RecordingSearchEngine:
         return {**inner_status, "engine": "fake"}
 
 
-class SearchFake:
+class SearchFake(InstalledFake):
     """Swap an App's SearchManager with a recording MemorySearchEngine (sync or async)."""
 
     def __init__(self, app_or_client: Any) -> None:
@@ -62,26 +66,7 @@ class SearchFake:
             engine=self._engine,
             models=self._app.search.registered_models(),
         )
-        self._previous: SearchManager | None = None
-        self._active = False
-
-    def __enter__(self) -> Self:
-        self._previous = self._app.swap_search(self._manager)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            if self._previous is not None:
-                self._app.swap_search(self._previous)
-            self._previous = None
-            self._active = False
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
+        super().__init__(self._app.swap_search, self._manager)
 
     @property
     def indexed(self) -> list[tuple[str, dict[str, Any]]]:
@@ -107,7 +92,7 @@ class SearchFake:
         predicate: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         """Assert at least one document was indexed (optionally matching index/id/predicate)."""
-        target_index = resolve_index_name(index_or_model) if index_or_model is not None else None
+        target_index = _index_name(index_or_model)
         matches = [
             doc
             for idx, doc in self._engine.indexed
@@ -127,7 +112,7 @@ class SearchFake:
         doc_id: str | None = None,
     ) -> None:
         """Assert at least one document was deleted (optionally matching index/id)."""
-        target_index = resolve_index_name(index_or_model) if index_or_model is not None else None
+        target_index = _index_name(index_or_model)
         matches = [
             key
             for idx, key in self._engine.deleted
@@ -163,7 +148,7 @@ class SearchFake:
         predicate: Callable[[SearchQuery], bool] | None = None,
     ) -> None:
         """Assert at least one search query was executed matching the given criteria."""
-        target_index = resolve_index_name(index_or_model) if index_or_model is not None else None
+        target_index = _index_name(index_or_model)
         matches = [
             sq
             for sq in self._engine.searched

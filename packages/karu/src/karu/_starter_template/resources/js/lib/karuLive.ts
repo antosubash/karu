@@ -130,10 +130,14 @@ export function karuLive({
     switch (frame.event) {
       case "karu:connection_established":
         socketId = frame.data?.socket_id ?? null;
-        failedAttempts = 0;
         for (const name of new Set([...listeners].map((listener) => listener.channel))) {
+          if (!hasConnected && failedAttempts > 0) {
+            // Inertia only reloads after a connection that has worked before.
+            delayed.add(name);
+          }
           void subscribe(name);
         }
+        failedAttempts = 0;
         break;
       case "karu_internal:subscription_succeeded":
         settle(channel);
@@ -176,10 +180,6 @@ export function karuLive({
       }
       forgetSocket();
       reportStatus(false);
-      if (!hasConnected) {
-        // Inertia only reloads after a connection it has seen working.
-        listeners.forEach((listener) => delayed.add(listener.channel));
-      }
       const delay = retryDelay(failedAttempts);
       failedAttempts += 1;
       reconnectTimer = window.setTimeout(() => {

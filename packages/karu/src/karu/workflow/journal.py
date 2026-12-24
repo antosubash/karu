@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import datetime
 from typing import Any, NoReturn
 
+from karu import dates as karu_date
 from karu._internal.json import encode_json_str
 from karu.workflow.replay import Scope, active_scope, stored_key
 from karu.workflow.types import (
@@ -20,6 +21,7 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowTimeoutError,
     _BackendFailedError,
+    _ScopeClosedError,
     _SuspendWorkflowError,
     _TurnEndedError,
     _TurnLostError,
@@ -83,8 +85,7 @@ class Journal:
         """
         if self._ended is not None:
             await self._stop(self._ended)
-        self._check_open()
-        scope = self._scope()
+        scope = self._check_open()
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
         if explicit is None:
@@ -106,21 +107,62 @@ class Journal:
             key = stored_key(f"{scope.key(name)} >#{attempt}")
         return name, key, self._history.get((kind, key))
 
-    def _check_open(self) -> None:
-        if any(scope.closed for scope in self._scope().chain()):
-            raise WorkflowError(
+    def _check_open(self) -> Scope:
+        """Return the active scope, unless the workflow or step that it belongs to is over."""
+        current = self._scope()
+        if any(scope.closed for scope in current.chain()):
+            for scope in current.chain():
+                scope.ended = True
+            raise _ScopeClosedError(
                 f"Workflow {self._run.name!r} goes on after the workflow or step that it is in "
-                "has ended. Await every task that you start."
+                "has ended."
             )
+        return current
 
     def _undo_behind(self, event: WorkflowEvent) -> None:
         """Let another try of a failed step run again what made it fail, and only that."""
         if event.kind != "step_failed":
             return
         failure = event.decode_payload()
-        self._undone.update((kind, key) for kind, key in failure["undoes"])
-        if failure["final"] and isinstance(self._ended, _SuspendWorkflowError):
-            self._ended.wake_at = self._now()  # the workflow hears of it in the next turn
+        # Not a failure from outside the step, which would run again without a retry of the run.
+        self._undone.update(
+            (kind, key) for kind, key in failure["undoes"] if key.startswith(failure["path"])
+        )
+        if isinstance(self._ended, _SuspendWorkflowError):
+            # The workflow hears of it, or tries the step again, in the next turn.
+            due = self._now() if failure["final"] else karu_date.parse(failure["retry_at"])
+            self._ended.wake_at = min(due, self._ended.wake_at or due)
+
+    def with_failures_beside(
+        self, undoes: tuple[tuple[str, str], ...]
+    ) -> tuple[tuple[str, str], ...]:
+        """Add the steps that failed side by side with those in ``undoes``.
+
+        ``asyncio.gather()`` raises the first failure only, so the workflow never heard of others.
+        """
+        finals = [
+            (event, failure)
+            for event in self._history.values()
+            if event.kind == "step_failed" and (failure := event.decode_payload())["final"]
+        ]
+        beside = [
+            (other.kind, other.key)
+            for event, failure in finals
+            if (event.kind, event.key) in undoes
+            for other, others_failure in finals
+            if others_failure["scope"] == failure["scope"]
+            and other.seq > failure["began"]
+            and event.seq > others_failure["began"]
+        ]
+        return tuple(dict.fromkeys((*undoes, *beside)))
+
+    async def _forget_rolled_back(self, scope: Scope) -> None:
+        """Drop what a failed attempt saved in a database transaction that it rolled back."""
+        saved = await self._store_call(lambda: self._manager.store.list_events(self._run.id))
+        ids = {(event.kind, event.key) for event in saved}
+        for kind, key in list(self._history):
+            if key.startswith(scope.path) and (kind, key) not in ids:
+                del self._history[(kind, key)]
 
     def _current_failure(self, kind: str, name: str) -> tuple[str, WorkflowEvent | None]:
         """Return the key for a failure of this operation, and its event if it is saved.
@@ -323,3 +365,7 @@ class Journal:
         status = await self._store_call(lambda: self._manager._renew_lease(self._run))
         if status != "running":
             await self._stop(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))
+        # The turn or the step around this one may have ended in the meantime.
+        if self._ended is not None:
+            await self._stop(self._ended)
+        self._check_open()

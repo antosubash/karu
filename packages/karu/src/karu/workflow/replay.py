@@ -8,19 +8,23 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError
+from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError, _TurnEndedError
 
-__all__ = ["Scope", "active_scope", "failures_behind", "stored_key"]
+__all__ = ["Scope", "active_scope", "failures_behind", "is_turn_end", "stored_key"]
 
 _SEPARATOR = " > "
 
 
-def stored_key(key: str) -> str:
+#: Short enough that a stored key always starts with its scope's whole path.
+_MAX_PATH_LENGTH = 120
+
+
+def stored_key(key: str, limit: int = MAX_KEY_LENGTH) -> str:
     """Shorten a key that is too long for its database column, keeping it unique."""
-    if len(key) <= MAX_KEY_LENGTH:
+    if len(key) <= limit:
         return key
     digest = hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"{key[: MAX_KEY_LENGTH - len(digest) - 1]}~{digest}"
+    return f"{key[: limit - len(digest) - 1]}~{digest}"
 
 
 @dataclass(slots=True, eq=False)
@@ -53,7 +57,7 @@ class Scope:
     def for_attempt(self, name: str, *, is_branch: bool) -> Scope:
         return Scope(
             self.ctx,
-            path=self.key(name) + _SEPARATOR,
+            path=stored_key(self.key(name), _MAX_PATH_LENGTH) + _SEPARATOR,
             outer=self,
             in_branch=self.in_branch or is_branch,
         )
@@ -89,3 +93,15 @@ def failures_behind(exc: BaseException | None) -> tuple[tuple[str, str], ...]:
             return tuple(event for inner in exc.exceptions for event in failures_behind(inner))
         exc = exc.__cause__
     return ()
+
+
+def is_turn_end(exc: BaseException | None) -> bool:
+    """Whether ``exc`` only passes on that the turn ends, and is no failure of its own.
+
+    An error raised while handling the end of the turn counts as well.
+    """
+    if exc is None or isinstance(exc, _TurnEndedError):
+        return exc is not None
+    if isinstance(exc, BaseExceptionGroup):
+        return all(is_turn_end(inner) for inner in exc.exceptions)
+    return is_turn_end(exc.__cause__) or is_turn_end(exc.__context__)

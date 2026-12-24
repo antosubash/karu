@@ -167,6 +167,10 @@ class _TurnEndedError(BaseException):
     """
 
 
+class _ScopeClosedError(_TurnEndedError):
+    """An operation started in a workflow or step that is over, by a task nobody awaited."""
+
+
 class _TurnLostError(_TurnEndedError):
     """The run was cancelled, or another worker has taken it over."""
 

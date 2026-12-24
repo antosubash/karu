@@ -16,7 +16,7 @@ from karu.workflow.durations import duration_seconds, parse_backoff, positive_du
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
 from karu.workflow.journal import Journal
-from karu.workflow.replay import Scope, failures_behind, stored_key
+from karu.workflow.replay import Scope, failures_behind, is_turn_end, stored_key
 from karu.workflow.tokens import sign_claim_token
 from karu.workflow.types import (
     FatalStepError,
@@ -26,6 +26,7 @@ from karu.workflow.types import (
     WorkflowEvent,
     WorkflowNotFoundError,
     WorkflowRun,
+    _ScopeClosedError,
     _TurnEndedError,
     clean_name,
     clean_signal_name,
@@ -44,6 +45,11 @@ def _is_final(exc: BaseException) -> bool:
     return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
         isinstance(exc, StepFailedError) and exc.fatal
     )
+
+
+def _failures_in(group: BaseExceptionGroup[Any]) -> BaseExceptionGroup[Any]:
+    """``group`` without the end of the turn, which a wait in another task of it may have added."""
+    return group.split(_TurnEndedError)[1] or group
 
 
 def is_own_cancellation(exc: BaseException) -> bool:
@@ -131,6 +137,10 @@ class WorkflowContext(Journal):
                 raise self._saved_error(failed)
         if saved is not None:
             return saved.decode_payload()
+        if failed is not None:
+            began = failed.decode_payload()["began"]
+        else:
+            began = max((event.seq for event in self._history.values()), default=0)
 
         async with self._manager._tracer().start_span(
             "workflow.step",
@@ -159,6 +169,8 @@ class WorkflowContext(Journal):
                         await self.close(attempt_scope)
                         if cause is None:
                             return (await self._record("step", key, value)).decode_payload()
+                        undoes = self.with_failures_beside(failures_behind(cause))
+                        await self._forget_rolled_back(attempt_scope)
                         tried = attempt - before
                         is_final = tried >= tries or _is_final(cause)
                         delay = backoff[min(tried, len(backoff)) - 1] if backoff else 0.0
@@ -171,7 +183,10 @@ class WorkflowContext(Journal):
                                 "fatal": _is_final(cause),
                                 "cancelled": isinstance(cause, WorkflowCancelledError),
                                 "retry_at": (self._now() + timedelta(seconds=delay)).isoformat(),
-                                "undoes": failures_behind(cause),
+                                "undoes": undoes,
+                                "scope": scope.path,  # where the step was called
+                                "path": attempt_scope.path,
+                                "began": began,  # the last event before the first try
                             },
                         )
                     if is_final:
@@ -227,12 +242,14 @@ class WorkflowContext(Journal):
                 encode_json_str(value)
             except Exception as exc:
                 raise FatalStepError(f"its result can't be saved as JSON: {exc}") from exc
-        except Exception:
-            if scope.ended and self._ended is not None:
-                raise self._ended from None
+        except (Exception, BaseExceptionGroup) as exc:
+            if scope.ended and is_turn_end(exc):
+                raise (self._ended or _ScopeClosedError()) from None
+            if isinstance(exc, BaseExceptionGroup):
+                raise _failures_in(exc) from None
             raise
-        if scope.ended and self._ended is not None:
-            raise self._ended  # ``fn`` caught it, for example in a TaskGroup
+        if scope.ended:
+            raise self._ended or _ScopeClosedError()  # ``fn`` caught it
         return value
 
     async def parallel(
@@ -503,17 +520,23 @@ class WorkflowContext(Journal):
             "error": f"Child workflow {child_name!r} ({child_run_id}) {outcome}",
             "cancelled": is_cancelled,
             "child_run_id": child_run_id,
-            "child_ended_at": str(child_run.completed_at),
         }
         raise self._saved_error(await self._record("child_failed", failure_key, ended))
 
     def _is_old_failure(self, child: WorkflowRun, failure_key: str) -> bool:
-        """Whether this run failed on this very failure before, and has yet to retry the child."""
-        return ("child_retry", failure_key) not in self._history and any(
+        """Whether the child ended before this run tried again, and has yet to be retried for it."""
+        if ("child_retry", failure_key) in self._history:
+            return False
+        events = self._history.values()
+        is_undone = any(
             event.kind == "child_failed"
-            and (failure := event.decode_payload())["child_run_id"] == child.id
-            and failure["child_ended_at"] == str(child.completed_at)
-            for event in self._history.values()
+            and (event.kind, event.key) in self._undone
+            and event.decode_payload()["child_run_id"] == child.id
+            for event in events
+        )
+        tried_again = [ev.created_at for ev in events if ev.kind in ("retried", "step_failed")]
+        return (
+            is_undone and child.completed_at is not None and child.completed_at <= max(tried_again)
         )
 
     async def _create_child(

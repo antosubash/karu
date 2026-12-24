@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any, Self
+from typing import Any
 
+from karu.testing._fakes import InstalledFake
 from karu.workflow.manager import WorkflowManager
 from karu.workflow.store import MemoryWorkflowStore
 from karu.workflow.types import Workflow, WorkflowRun, clean_signal_name, workflow_name_of
@@ -63,7 +64,7 @@ class _RecordingWorkflowManager(WorkflowManager):
         )
 
 
-class WorkflowFake:
+class WorkflowFake(InstalledFake):
     """Swap an App's WorkflowManager with a recording fake (sync or async context manager)."""
 
     def __init__(self, app_or_client: Any) -> None:
@@ -76,30 +77,11 @@ class WorkflowFake:
             workflows=self._app.workflows.registered_workflows(),
             clock=self._app.clock,
         )
-        self._previous: WorkflowManager | None = None
-        self._active = False
+        super().__init__(self._app.swap_workflows, self._manager)
 
     @property
     def manager(self) -> WorkflowManager:
         return self._manager
-
-    def __enter__(self) -> Self:
-        self._previous = self._app.swap_workflows(self._manager)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            if self._previous is not None:
-                self._app.swap_workflows(self._previous)
-            self._previous = None
-            self._active = False
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
 
     def assert_started(
         self,

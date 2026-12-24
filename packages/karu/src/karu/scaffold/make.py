@@ -18,7 +18,9 @@ from karu.scaffold._make_base import (
     class_name,
     database_dir,
     display_path,
+    is_keyword,
     make_params,
+    module_defining,
     snake_case,
     target_dir,
     uses_flat_layout,
@@ -116,47 +118,53 @@ class MakeHandlerCommand(SimpleMake):
 
     def _page(self, c: ConsoleContext, snake: str) -> tuple[Path, str, str] | None:
         """The page's path, its stub and the handler stub; ``None`` for a JSON handler."""
-        root = resolve_app_root(c.app)
+        resources = resolve_app_root(c.app) / "resources"
         if snake.startswith("api_"):
             return None
-        pages = root / "resources" / "js" / "pages"
-        if pages.is_dir():
-            page = pages / snake.title().replace("_", "") / "Index.tsx"
-            return page, _stubs.PAGE, _stubs.HANDLER_PAGE
-        views = root / "resources" / "views"
-        if views.is_dir():
+        if (resources / "js" / "pages").is_dir():
+            page = resources / "js" / "pages" / _component(snake) / "Index.tsx"
+            translated = (resources / "js" / "hooks" / "useI18n.ts").is_file()
+            stub = _stubs.PAGE if translated else _stubs.PAGE_UNTRANSLATED
+            return page, stub, _stubs.HANDLER_PAGE
+        views = resources / "views"
+        if (views / "layouts" / "base.html").is_file():
             return views / "pages" / snake / "index.html", _stubs.VIEW, _stubs.HANDLER_VIEW
         return None
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del name
         page = self._page(c, snake)
-        slug = snake.removeprefix("api_").replace("_", "-")
         return (_stubs.HANDLER_JSON if page is None else page[2]).format(
-            slug=slug,
+            slug=snake.removeprefix("api_").replace("_", "-"),
             routes="api" if page is None else "web",
             module=snake,
-            page=snake.title().replace("_", ""),
+            page=_component(snake),
         )
 
-    async def handle(self, c: ConsoleContext) -> int:
-        code = await super().handle(c)
-        if code != 0:
-            return code
-        snake = snake_case(c.params["name"])
+    def companions(self, c: ConsoleContext, snake: str) -> tuple[tuple[Path, str], ...]:
         page = self._page(c, snake)
-        if page is not None and c.params["directory"] is None and not page[0].exists():
-            title = snake.replace("_", " ").capitalize()
-            write_new_file(c, page[0], page[1].format(title=title), package=False)
-        return 0
+        if page is None:
+            return ()
+        path, stub, _ = page
+        return ((path, stub.format(title=snake.replace("_", " ").capitalize())),)
 
-    def hint(self, name: str, snake: str) -> str | None:
-        slug = snake.removeprefix("api_").replace("_", "-")
-        routes = "api" if snake.startswith("api_") else "web"
-        return (
-            f'Route it, e.g. in app/routes/{routes}.py: router.resource("{slug}", {snake}). '
-            f"Then test it: make:test {name}"
-        )
+    def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
+        """Say how to route it: where a route belongs is the app's choice."""
+        slug = path.stem.removeprefix("api_").replace("_", "-")
+        if self._page(c, path.stem) is None:  # named apart from the pages of the same resource
+            routes = "api"
+            route = f'router.get("/{slug}", {path.stem}.index).name("api.{slug}.index")'
+        else:
+            routes = "web"
+            route = f'router.resource("{slug}", {path.stem})'
+        c.info(f"Route it, e.g. in app/routes/{routes}.py: {route}")
+        c.info(f"Then test it: make:test {name}")
+        return True
+
+
+def _component(snake: str) -> str:
+    """The folder of a resource's pages: ``blog_posts`` has ``BlogPosts/Index``."""
+    return snake.title().replace("_", "")
 
 
 class MakeTestCommand(SimpleMake):
@@ -205,28 +213,36 @@ class MakeListenerCommand(SimpleMake):
     params = make_params(ValueOption(["--event"], required=True, help="Event class to listen for."))
     directory = "app/listeners"
 
+    def _event(self, c: ConsoleContext) -> tuple[str, str]:
+        """The event's module and class name."""
+        event: str = c.params["event"]
+        found = module_defining(resolve_app_root(c.app) / "app" / "events", event)
+        return found or snake_case(event), event
+
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del name
         module, event = self._event(c)
-        return _stubs.LISTENER.format(func=snake, event_module=module, event=event)
-
-    def _event(self, c: ConsoleContext) -> tuple[str, str]:
-        event: str = c.params["event"]
-        return f"app.events.{snake_case(event)}", event
+        return _stubs.LISTENER.format(func=snake, event_module=f"app.events.{module}", event=event)
 
     def refusal(self, c: ConsoleContext, name: str) -> str | None:
         del name
-        event = c.params["event"]
-        if CLASS_NAME_RE.fullmatch(event) and event[:1].isupper():
-            return None
-        return f"Invalid event {event!r}: use the name of a class, e.g. PostPublished."
+        module, event = self._event(c)
+        if not CLASS_NAME_RE.fullmatch(event) or not event[:1].isupper() or is_keyword(event):
+            return f"Invalid event {event!r}: use the name of a class, e.g. PostPublished."
+        events = resolve_app_root(c.app) / "app" / "events"
+        if (events / f"{module}.py").exists() and module_defining(events, event) is None:
+            return f"app/events/{module}.py has no class {event}. Add it, or use the right name."
+        return None
+
+    def companions(self, c: ConsoleContext, snake: str) -> tuple[tuple[Path, str], ...]:
+        del snake
+        module, event = self._event(c)
+        path = resolve_app_root(c.app) / "app" / "events" / f"{module}.py"
+        return ((path, _stubs.EVENT.format(name=event)),)
 
     def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
         root = resolve_app_root(c.app)
         module, event = self._event(c)
-        event_path = root / f"{module.replace('.', '/')}.py"
-        if not event_path.exists():
-            write_new_file(c, event_path, _stubs.EVENT.format(name=event))
         init = path.parent / "__init__.py"
         if path.parent.resolve() != self.default_dir(root).resolve() or not init.is_file():
             return False
@@ -235,7 +251,7 @@ class MakeListenerCommand(SimpleMake):
             package="app.listeners",
             module=f"app.listeners.{path.stem}",
             name=path.stem,
-            event_module=module,
+            event_module=f"app.events.{module}",
             event=event,
         )
         if text is None:
@@ -246,7 +262,7 @@ class MakeListenerCommand(SimpleMake):
 
     def hint(self, name: str, snake: str) -> str | None:
         del name
-        return f"Add (<Event>, {snake}) to LISTENERS in app/listeners/__init__.py"
+        return f"List it as (<Event>, {snake}) in LISTENERS in app/listeners/__init__.py"
 
 
 class MakeCommandCommand(SimpleMake):

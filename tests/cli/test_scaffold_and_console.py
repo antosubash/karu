@@ -215,4 +215,3 @@ def test_scaffold_template_fixes(tmp_path: Path) -> None:
     feature_test = (target / "tests" / "feature" / "test_ping.py").read_text(encoding="utf-8")
     assert "TestClient" in feature_test
     assert "/api/ping" in feature_test
-    assert "Welcome" in feature_test

@@ -182,6 +182,16 @@ def test_unusual_model_exports_are_left_alone(text: str) -> None:
     assert _export(text) is None
 
 
+def test_a_model_is_exported_above_the_list_whatever_the_file_looks_like() -> None:
+    assert _export("__all__ = []") == ('from app.models.post import Post\n\n__all__ = ["Post"]')
+    relative = _export('from .user import User\n\n__all__ = ["User"]\n')
+    assert relative is not None
+    assert relative.index("import Post") < relative.index("__all__")
+    late = _export("__all__ = []\n\nfrom app.models.user import User\n")
+    assert late is not None
+    assert late.startswith("from app.models.post import Post\n")
+
+
 def test_listeners_are_listed_with_their_event() -> None:
     def add(text: str) -> str | None:
         return append_listener(
@@ -202,3 +212,5 @@ def test_listeners_are_listed_with_their_event() -> None:
     assert add(updated) == updated
     assert add("from vendor import Joined\n\nLISTENERS = ()\n") is None
     assert add("LISTENERS = build()\n") is None
+    other = "from app.listeners.greet import greet\n\nLISTENERS = ((Left, greet),)\n"
+    assert add(other) is None

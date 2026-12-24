@@ -75,21 +75,25 @@ def _offset(text: str, line: int, column: int) -> int:
     return sum(map(len, lines[: line - 1])) + len(prefix)
 
 
-def _insert_import(text: str, package: str, module: str, statement: str, registry: str) -> str:
-    """Place ``statement`` among the app's own imports, keeping them sorted."""
+def _insert_import(text: str, package: str, module: str, statement: str, before: int) -> str:
+    """Place ``statement`` among the app's own imports, sorted, or before line ``before``."""
     own_root = package.split(".")[0]
     tree = ast.parse(text)
     lines = _lines(text)
     own = [
-        (node.module, node.lineno - 1, node.end_lineno or node.lineno)
+        (
+            f"{package}.{node.module}" if node.level else node.module,
+            node.lineno - 1,
+            node.end_lineno or node.lineno,
+        )
         for node in tree.body
         if isinstance(node, ast.ImportFrom)
         and node.module is not None
-        and node.module.startswith(f"{own_root}.")
+        and (node.level == 1 or node.module.startswith(f"{own_root}."))
+        and node.lineno < before
     ]
     if not own:
-        found = _find_tuple(tree, registry)
-        at = found[0].lineno - 1 if found is not None else len(lines)
+        at = before - 1
         statement = f"{statement}\n"
     else:
         at = next(
@@ -147,9 +151,22 @@ def append_entry(
 def append_listener(
     text: str, *, package: str, module: str, name: str, event_module: str, event: str
 ) -> str | None:
-    """Like :func:`append_entry`, for an ``(Event, listener)`` pair in ``LISTENERS``."""
+    """Like :func:`append_entry`, for an ``(Event, listener)`` pair in ``LISTENERS``.
+
+    ``None`` also when the listener is already listed with something else than this event.
+    """
     imports = [(event_module, event, None), (module, name, None)]
-    return _append(text, "LISTENERS", package, imports, f"({event}, {name})")
+    item = f"({event}, {name})"
+    updated = _append(text, "LISTENERS", package, imports, item)
+    found = _find_tuple(ast.parse(updated), "LISTENERS") if updated is not None else None
+    if found is None:
+        return None
+    uses = [
+        ast.unparse(entry)
+        for entry in found[1].elts
+        if any(isinstance(node, ast.Name) and node.id == name for node in ast.walk(entry))
+    ]
+    return updated if uses == [item] else None
 
 
 def _append(
@@ -183,7 +200,10 @@ def _append(
     try:
         for module, name, alias in missing:
             statement = _import_statement(module, name, alias)
-            updated = _insert_import(updated, package, module, statement, registry)
+            listing = _find_tuple(ast.parse(updated), registry)
+            if listing is None:
+                return None
+            updated = _insert_import(updated, package, module, statement, listing[0].lineno)
         check = _find_tuple(ast.parse(updated), registry)
     except SyntaxError:
         return None
@@ -228,11 +248,10 @@ def export_class(text: str, *, package: str, module: str, name: str) -> str | No
     if len(f"__all__ = {listing}") > _LINE_LIMIT:
         listing = "[\n" + "".join(f"    {q},\n" for q in quoted) + "]"
     updated = text[:start] + listing + text[end:]
-    if origins:
-        return updated
-    return _insert_import(
-        updated, package, module, _import_statement(module, name, None), "__all__"
-    )
+    if not origins:
+        statement = _import_statement(module, name, None)
+        updated = _insert_import(updated, package, module, statement, found.lineno)
+    return updated
 
 
 def register_class(

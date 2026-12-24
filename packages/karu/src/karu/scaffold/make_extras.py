@@ -7,7 +7,7 @@ from pathlib import Path
 from karu._internal.fs import resolve_app_root
 from karu.console.command import ConsoleContext
 from karu.scaffold import _stubs
-from karu.scaffold._make_base import SimpleMake, snake_case
+from karu.scaffold._make_base import SimpleMake, module_defining, snake_case
 
 __all__ = [
     "MakeMailCommand",
@@ -85,7 +85,7 @@ _POLICY_STUB = '''"""Who may do what with a {resource}. A guest never may."""
 
 from __future__ import annotations
 
-from karu.auth import Ability
+from karu import auth
 
 {imports}
 
@@ -99,8 +99,8 @@ def _may_change(user: User, {target}: {model}) -> bool:
 class {name}:
     """Check one with ``await auth.authorize({name}.update, {target})``."""
 
-    update = Ability(_may_change, user_type=User, name="{module}.update")
-    delete = Ability(_may_change, user_type=User, name="{module}.delete")
+    update = auth.Ability(_may_change, user_type=User, name="{module}.update")
+    delete = auth.Ability(_may_change, user_type=User, name="{module}.delete")
 '''
 
 
@@ -126,7 +126,7 @@ class MakeWorkflowCommand(SimpleMake):
 
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
         del c
-        return _WORKFLOW_STUB.format(name=name, snake=snake.removesuffix("_workflow") or snake)
+        return _WORKFLOW_STUB.format(name=name, snake=snake)
 
     def register(self, c: ConsoleContext, path: Path, name: str) -> bool:
         root = resolve_app_root(c.app)
@@ -173,24 +173,31 @@ class MakePolicyCommand(SimpleMake):
         return f"{name.removesuffix('Policy') or name}Policy"
 
     def refusal(self, c: ConsoleContext, name: str) -> str | None:
-        models = resolve_app_root(c.app) / "app" / "models"
-        model = name.removesuffix("Policy")
-        for needed in (model, "User"):
-            if not (models / f"{snake_case(needed)}.py").is_file():
+        for needed in (name.removesuffix("Policy"), "User"):
+            if module_defining(self._models(c), needed) is None:
                 return f"A policy needs the {needed} model. Create it first: make:model {needed}"
         return None
 
+    def _models(self, c: ConsoleContext) -> Path:
+        return resolve_app_root(c.app) / "app" / "models"
+
     def render(self, c: ConsoleContext, name: str, snake: str) -> str:
-        del c
         module, model = snake.removesuffix("_policy"), name.removesuffix("Policy")
         about_user = model == "User"  # what may one user do with another user?
         target = "other" if about_user else module
-        modules = sorted({f"from app.models.{snake_case(m)} import {m}" for m in (model, "User")})
+        modules: dict[str, set[str]] = {}
+        for needed in (model, "User"):
+            found = module_defining(self._models(c), needed)
+            modules.setdefault(found or snake_case(needed), set()).add(needed)
+        imports = [
+            f"from app.models.{found} import {', '.join(sorted(names))}"
+            for found, names in sorted(modules.items())
+        ]
         return _POLICY_STUB.format(
             name=name,
             model=model,
             module=module,
-            imports="\n".join(modules),
+            imports="\n".join(imports),
             target=target,
             example="other.id == user.id" if about_user else f"{module}.user_id == user.id",
             resource=module.replace("_", " "),

@@ -227,6 +227,48 @@ def test_generators_say_what_is_missing(tmp_path: Path) -> None:
     assert listener.returncode == 1
     assert "Invalid event" in listener.stdout + listener.stderr
     assert not (target / "app" / "listeners" / "notify.py").exists()
+    assert _cli(target, "make:listener", "Notify", "--event=Import").returncode == 1
+    (target / "app" / "events" / "joined.py").write_text("", encoding="utf-8")
+    empty = _cli(target, "make:listener", "Notify", "--event=Joined")
+    assert empty.returncode == 1
+    assert "has no class Joined" in empty.stdout + empty.stderr
+
+
+def test_generators_use_the_classes_an_app_has_wherever_they_are(tmp_path: Path) -> None:
+    target = scaffold_app("demo", dest_dir=tmp_path)
+    app = target / "app"
+    (app / "events" / "orders.py").write_text("class OrderPlaced: ...\n", encoding="utf-8")
+    done = _cli(target, "make:listener", "NotifyBuyer", "--event=OrderPlaced")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (app / "events" / "order_placed.py").exists()
+    listener = (app / "listeners" / "notify_buyer.py").read_text(encoding="utf-8")
+    assert "from app.events.orders import OrderPlaced" in listener
+    again = _cli(target, "make:listener", "NotifyBuyer", "--event=OrderPaid", "--force")
+    assert "List it as" in again.stdout
+    listed = (app / "listeners" / "__init__.py").read_text(encoding="utf-8")
+    assert "OrderPaid" not in listed
+
+    assert _cli(target, "make:model", "HTMLPage").returncode == 0
+    assert _cli(target, "make:policy", "HtmlPage").returncode == 1
+    assert _cli(target, "make:model", "Ability").returncode == 0
+    assert _cli(target, "make:policy", "Ability").returncode == 0
+    policy = _run([sys.executable, "-c", "import app.models.ability_policy"], target)
+    assert policy.returncode == 0, policy.stderr
+
+
+def test_handlers_follow_what_the_app_can_show(tmp_path: Path) -> None:
+    api = scaffold_app("api", dest_dir=tmp_path, api=True)
+    (api / "resources" / "views" / "emails").mkdir(parents=True)
+    done = _cli(api, "make:handler", "BlogPosts")
+    assert 'app/routes/api.py: router.get("/blog-posts", blog_posts.index)' in done.stdout
+    assert "json_response" in (api / "app/handlers/blog_posts.py").read_text(encoding="utf-8")
+
+    pages = scaffold_app("pages", dest_dir=tmp_path)
+    (pages / "resources" / "js" / "hooks" / "useI18n.ts").unlink()
+    assert _cli(pages, "make:handler", "iOSApps", "--dir=lib").returncode == 0
+    assert '"IosApps/Index"' in (pages / "lib" / "ios_apps.py").read_text(encoding="utf-8")
+    page = (pages / "resources/js/pages/IosApps/Index.tsx").read_text(encoding="utf-8")
+    assert "useI18n" not in page
 
 
 def test_generator_refuses_to_overwrite_without_force(tmp_path: Path) -> None:

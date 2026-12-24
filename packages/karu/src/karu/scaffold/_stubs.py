@@ -17,6 +17,7 @@ __all__ = [
     "MODELS_INIT",
     "MODEL_BASE",
     "PAGE",
+    "PAGE_UNTRANSLATED",
     "SEEDER",
     "TEST",
     "TEST_WITH_CLIENT",
@@ -193,6 +194,15 @@ export default function Index() {{
   return (
     <main>
       <h1>{{_("{title}")}}</h1>
+    </main>
+  );
+}}
+"""
+
+PAGE_UNTRANSLATED = """export default function Index() {{
+  return (
+    <main>
+      <h1>{title}</h1>
     </main>
   );
 }}

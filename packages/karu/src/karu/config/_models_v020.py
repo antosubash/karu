@@ -8,11 +8,13 @@ from karu._internal.json import SecretStr
 from karu.config.env import Env
 
 __all__ = [
+    "AIConfig",
     "FeaturesConfig",
     "MetricsEnvConfig",
     "OpenAPIEnvConfig",
     "SearchConfig",
     "WorkflowConfig",
+    "ai_from_env",
     "features_from_env",
     "metrics_from_env",
     "openapi_from_env",
@@ -64,6 +66,24 @@ class WorkflowConfig:
 
     store: str = "database"
     queue: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AIConfig:
+    """Default model, conversation storage and tracing detail for ``karu.ai``."""
+
+    model: str = ""
+    conversations: str = "database"
+    trace_content: bool = False
+
+
+def ai_from_env(env: Env, base: AIConfig) -> AIConfig:
+    """Load AIConfig from AI_MODEL, AI_CONVERSATIONS, and AI_TRACE_CONTENT."""
+    return AIConfig(
+        model=env.string("AI_MODEL", base.model),
+        conversations=env.string("AI_CONVERSATIONS", base.conversations),
+        trace_content=env.bool_("AI_TRACE_CONTENT", base.trace_content),
+    )
 
 
 def features_from_env(env: Env, base: FeaturesConfig) -> FeaturesConfig:

@@ -1,0 +1,82 @@
+"""The Pydantic AI capability that connects an agent to the running Karu App."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, Instrumentation
+
+from karu._internal.scope import current_app, current_tx, require_app
+from karu.tracing.context import active_tracer
+
+if TYPE_CHECKING:
+    from pydantic_ai import RunContext
+    from pydantic_ai.agent import AgentRunResult
+    from pydantic_ai.models import (
+        Model,
+        ModelRequestContext,
+        ModelResolutionContext,
+        ModelSelectionContext,
+    )
+
+__all__ = ["Karu"]
+
+
+def _select_model(ctx: ModelSelectionContext[Any]) -> Model:
+    # An agent that names its own model keeps it; AI_MODEL is the default for the others.
+    manager = require_app("ai.Karu()").ai
+    if manager.override is None and ctx.model is not None:
+        return ctx.model
+    return manager.model
+
+
+class Karu(AbstractCapability[Any]):
+    """Run an agent with the running App's model, API keys, tracer and test fake.
+
+    ``Agent(name="support", capabilities=[ai.Karu()])`` can live at module level: nothing is
+    looked up until a run starts, so two Apps in one process can share the agent.
+    """
+
+    def get_model(self) -> Any:
+        return _select_model
+
+    async def resolve_model_id(
+        self, ctx: ModelResolutionContext[Any], *, model_id: str
+    ) -> Model | None:
+        """Build a model the agent names as a string with the App's own API keys."""
+        del ctx
+        app = current_app()
+        return None if app is None else app.ai.resolve_model(model_id)
+
+    async def for_run(self, ctx: RunContext[Any]) -> AbstractCapability[Any]:
+        settings = require_app("ai.Karu()").ai.instrumentation
+        if settings is None:
+            return self
+        tracing = await Instrumentation(settings).for_run(ctx)
+        return CombinedCapability([tracing, self])
+
+    async def wrap_run(self, ctx: RunContext[Any], *, handler: Any) -> AgentRunResult[Any]:
+        """Trace the run, and keep tools from sharing an open transaction's connection."""
+        app = require_app("ai.Karu()")
+        if app.ai.instrumentation is not None:
+            return await self._run_tools_safely(app, ctx, handler)
+        name = (ctx.agent.name if ctx.agent is not None else None) or "agent"
+        async with active_tracer().start_span("ai.run", {"karu.ai.agent": name}) as span:
+            result = await self._run_tools_safely(app, ctx, handler)
+            span.set_attribute("karu.ai.input_tokens", result.usage.input_tokens)
+            span.set_attribute("karu.ai.output_tokens", result.usage.output_tokens)
+            return result
+
+    async def _run_tools_safely(self, app: Any, ctx: RunContext[Any], handler: Any) -> Any:
+        if ctx.agent is None or current_tx() is None:
+            return await handler()
+        with ctx.agent.parallel_tool_call_execution_mode("sequential"):
+            return await handler()
+
+    async def before_model_request(
+        self, ctx: RunContext[Any], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        """Send every request to the test fake while one is active."""
+        fake = require_app("ai.Karu()").ai.intercept(ctx, request_context.messages)
+        return request_context if fake is None else replace(request_context, model=fake)

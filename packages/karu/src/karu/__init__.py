@@ -3,6 +3,7 @@
 __version__ = "0.1.0"
 
 from karu import (
+    ai,
     config,
     console,
     cookie,
@@ -53,6 +54,7 @@ __all__ = [
     "ShutdownError",
     "StartupError",
     "__version__",
+    "ai",
     "background",
     "builder",
     "config",

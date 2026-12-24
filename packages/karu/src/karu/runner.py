@@ -18,6 +18,9 @@ from karu.options import Options
 __all__ = ["run"]
 
 _TRACE_FLAGS = ("--traceback", "--trace")
+# Pydantic AI prints a banner on the first run and looks for updates online once a day. Neither
+# belongs in an app's own output, and it offers only these variables to turn them off.
+_QUIET_LIBRARIES = ("PYDANTIC_AI_NO_BANNER", "PYDANTIC_AI_NO_VERSION_CHECK")
 
 
 def _entry_root() -> Path | None:
@@ -47,6 +50,8 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
         flag in args for flag in _TRACE_FLAGS
     )
     args = [a for a in args if a not in _TRACE_FLAGS]
+    for quiet in _QUIET_LIBRARIES:
+        os.environ.setdefault(quiet, "1")
     if options.env is None and options.base_path is None:
         root = _entry_root()
         if root is not None:

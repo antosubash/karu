@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from app.handlers import notes, welcome
+from app.handlers import chat, notes, welcome
 from karu.config import Config
 from karu.inertia import InertiaMiddleware
+from karu.rate import Throttle
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 
@@ -27,3 +28,6 @@ def _inertia_routes(router: Router) -> None:
     router.get("/", welcome.index).name("home")
     router.get("/notes", notes.index).name("notes.index")
     router.post("/notes", notes.store).name("notes.store")
+    router.get("/chat", chat.index).name("chat.index")
+    router.post("/chat", chat.store).name("chat.store").middleware(Throttle(20))
+    router.post("/chat/new", chat.reset).name("chat.reset")

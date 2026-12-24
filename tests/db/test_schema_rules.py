@@ -13,6 +13,7 @@ from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, UniqueViolationError, open_db
 from karu.migrate import Migration, Migrator
+from karu.migrate._checks import find_problems
 from karu.schema import Blueprint, Schema
 from karu.testing import TestClient
 
@@ -175,3 +176,67 @@ async def test_a_new_table_refuses_what_it_cannot_have(db: DB) -> None:
     with pytest.raises(ValueError, match=r"drop_column\(\), change\(\)"):
         await s.create("users", lambda t: (t.string("email").change(), t.drop_column("x")))
     assert await s.tables() == []
+
+
+async def test_every_misread_rule_on_one_column_is_found_and_repaired(db: DB) -> None:
+    s = Schema(db)
+    await s.create(
+        "posts",
+        lambda t: (
+            t.string("tenant").unique(),
+            t.string("email"),
+            t.string("slug"),
+            t.integer("n"),
+            t.unique("tenant", name="email"),
+            t.unique("tenant", name="slug"),
+            t.index("tenant", name="n", unique=True, where="n > 0"),
+        ),
+    )
+    problems = await find_problems(db)
+    assert len(problems) == 3
+    assert 'index("tenant", "n", unique=True, where=' in problems[2]
+    names = {rule["name"] for rule in await s.unique_constraints("posts")}
+    assert names == {"uq_posts_tenant", "email", "slug"}
+    await s.alter(
+        "posts",
+        lambda t: (
+            t.drop_unique("email"),
+            t.unique("tenant", "email"),
+            t.drop_unique("slug"),
+            t.unique("tenant", "slug"),
+        ),
+    )
+    names = {rule["name"] for rule in await s.unique_constraints("posts")}
+    assert names == {"uq_posts_tenant", "uq_posts_tenant_email", "uq_posts_tenant_slug"}
+
+
+async def test_a_unique_rule_is_dropped_together_with_its_column(db: DB) -> None:
+    s = Schema(db)
+    await s.create("n", lambda t: (t.id(), t.string("a"), t.string("b"), t.unique("a", "b")))
+    await s.alter("n", lambda t: (t.drop_unique("uq_n_a_b"), t.drop_column("b")))
+    assert [col["name"] for col in await s.columns("n")] == ["id", "a"]
+
+
+async def test_sqlite_drops_a_unique_index_without_a_rebuild() -> None:
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite:///:memory:")))
+    s = Schema(db)
+    await db.exec("CREATE TABLE t (A TEXT COLLATE NOCASE)")  # which can't be rebuilt
+    await s.alter("t", lambda t: t.string("d").nullable().unique())
+    await s.alter("t", lambda t: t.drop_unique("uq_t_d"))
+    await s.alter("t", lambda t: t.rename_column("a", "c"))
+    assert [col["name"] for col in await s.columns("t")] == ["c", "d"]
+    await db.close()
+
+
+async def test_altering_a_missing_table_says_so(db: DB) -> None:
+    with pytest.raises(DBError, match="no such table: nope"):
+        await Schema(db).alter("nope", lambda t: t.string("x").nullable())
+
+
+async def test_migrate_warns_after_loading_an_old_dump(db_url: str) -> None:
+    created = Migration("m1", _made_by_021)
+    env = read_testing_env({"DB_URL": db_url})
+    async with TestClient(App(Options(migrations=[created], env=env))) as client:
+        await client.command().run("migrate")
+        fresh = await client.command().run("migrate:fresh", "--force")
+        assert 'unique("article_id", "locale")' in fresh.output

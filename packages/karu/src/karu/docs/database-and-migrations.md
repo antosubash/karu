@@ -197,6 +197,9 @@ async def up(s: Schema) -> None:
 
 For `index`, use `drop_index("b")` and `index("a", "b")`.
 
+- Look at every `unique()` and `index()` with several names in your migrations, too: the check goes by the name of a column, so it misses a rule if that column was renamed or dropped later.
+- If the app has a schema dump, run `schema:dump` again after the repair. A dump made with 0.2.1 contains the wrong rule, and `migrate:fresh` loads it.
+
 Console commands (registered by `default_commands()` when `sqlalchemy` is installed):
 
 | Command | Flags / Args | Purpose |

@@ -9,9 +9,11 @@ from typing import Any
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from sqlalchemy.exc import NoSuchTableError
 
 from karu.db.dialect import validate_identifier
 from karu.db.errors import DBError, DialectCapabilityError
+from karu.schema._sqlite_sql import unique_constraints
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import (
     CheckDef,
@@ -184,9 +186,15 @@ def check_create(bp: Blueprint, dialect: str) -> None:
 
 def check_alter(sync_conn: Any, bp: Blueprint) -> None:
     """Refuse columns that the table doesn't have, with the same message on every database."""
-    columns = [col["name"] for col in sa.inspect(sync_conn).get_columns(bp.table)]
+    any_case = sync_conn.dialect.name == "sqlite"
+    try:
+        columns = [col["name"] for col in sa.inspect(sync_conn).get_columns(bp.table)]
+    except NoSuchTableError:
+        raise DBError(f"alter({bp.table!r}): no such table: {bp.table}") from None
 
     def find(name: str, method: str) -> int:
+        if any_case and method == "rename_column":  # which SQLite does itself
+            name = next((col for col in columns if col.lower() == name.lower()), name)
         if name not in columns:
             raise DBError(
                 f"{method}({name!r}): table {bp.table!r} has no such column. "
@@ -203,7 +211,7 @@ def check_alter(sync_conn: Any, bp: Blueprint) -> None:
             find(col.name, "change")
         else:
             columns.append(col.name)
-    _check_rules(bp, columns, any_case=sync_conn.dialect.name == "sqlite")
+    _check_rules(bp, columns, any_case=any_case)
 
 
 def create_table_sync(sync_conn: Any, bp: Blueprint, dialect_name: str) -> None:
@@ -282,26 +290,31 @@ def dropped_fk_names(conn: Any, bp: Blueprint) -> list[str]:
 def dropped_unique_names(conn: Any, bp: Blueprint) -> tuple[list[str], list[str]]:
     """Return the constraints and the indexes among the unique rules to drop.
 
-    A unique rule on a new table is a constraint. SQLite gets an index if it is added later.
+    Those that go with their column are left out. A unique rule on a new table is a constraint.
+    SQLite gets an index if a column's rule is added later.
     """
     if not bp.dropped_uniques:
         return [], []
-    inspector = sa.inspect(conn)
-    rules = {rule["name"] for rule in inspector.get_unique_constraints(bp.table)}
-    indexes = {idx["name"] for idx in inspector.get_indexes(bp.table) if idx["unique"]} - rules
+    gone = {*bp.dropped_columns}
+    rules = {rule["name"]: rule["column_names"] for rule in unique_constraints(conn, bp.table)}
+    indexes = {
+        idx["name"]: idx["column_names"]
+        for idx in sa.inspect(conn).get_indexes(bp.table)
+        if idx["unique"] and idx["name"] not in rules
+    }
     constraints: list[str] = []
     dropped: list[str] = []
     for given in bp.dropped_uniques:
-        name = given if given in rules | indexes else short_name(given)
-        if name in rules:
-            constraints.append(name)
-        elif name in indexes:
-            dropped.append(name)
+        found = rules | indexes
+        name = given if given in found else short_name(given)
+        if name in found:
+            if not gone & {*found[name]}:
+                (constraints if name in rules else dropped).append(name)
         else:
-            found = ", ".join(sorted(str(rule) for rule in rules | indexes)) or "none"
+            names = ", ".join(sorted(str(rule) for rule in found)) or "none"
             raise DBError(
                 f"drop_unique({given!r}): table {bp.table!r} has no such unique rule. "
-                f"Its unique rules: {found}."
+                f"Its unique rules: {names}."
             )
     return constraints, dropped
 

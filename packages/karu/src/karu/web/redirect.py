@@ -4,35 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
+from karu._internal.hostpattern import parse_origin
 from karu._internal.scope import current_unit, get_attr_without_masking
 
 if TYPE_CHECKING:
     from karu.web.request import Request
     from karu.web.response import Response
 
-__all__ = ["back", "is_safe_redirect", "redirect", "redirect_route"]
-
-
-def _normalize_origin(scheme: str, netloc: str) -> tuple[str, str, int] | None:
-    norm_scheme = scheme.lower()
-    if norm_scheme not in ("http", "https") or not netloc or "\\" in netloc:
-        return None
-    try:
-        parsed = urlsplit(f"{norm_scheme}://{netloc}")
-        port = parsed.port
-    except ValueError:
-        return None
-    if parsed.path or parsed.query or parsed.fragment:
-        return None
-    if parsed.username is not None or parsed.password is not None:
-        return None
-    hostname = (parsed.hostname or "").lower().rstrip(".")
-    if not hostname:
-        return None
-    effective_port = port if port is not None else (443 if norm_scheme == "https" else 80)
-    return (norm_scheme, hostname, effective_port)
+__all__ = ["back", "encode_location", "is_safe_redirect", "redirect", "redirect_route"]
 
 
 def is_safe_redirect(
@@ -54,21 +35,22 @@ def is_safe_redirect(
     except ValueError:
         return False
     if parsed.scheme:
-        if parsed.scheme.lower() not in ("http", "https"):
+        origin = parse_origin(stripped)
+        if origin is None or allowed_host is None:
             return False
-        if not parsed.netloc or "\\" in parsed.netloc:
-            return False
-        if parsed.username is not None or parsed.password is not None:
-            return False
-        if allowed_host is None:
-            return False
-        target_origin = _normalize_origin(parsed.scheme, parsed.netloc)
         expected_scheme = allowed_scheme if allowed_scheme is not None else parsed.scheme
-        allowed_origin = _normalize_origin(expected_scheme, allowed_host)
-        return target_origin is not None and target_origin == allowed_origin
+        return origin == parse_origin(f"{expected_scheme}://{allowed_host}")
     if parsed.netloc:
         return False
     return stripped.startswith("/")
+
+
+def encode_location(url: str) -> str:
+    """Trim ``url`` and percent-encode what a ``Location`` header can't hold.
+
+    Existing escapes are kept.
+    """
+    return quote(url.strip(), safe=":/%#?=@[]!$&'()*+,;~")
 
 
 def redirect(
@@ -81,7 +63,7 @@ def redirect(
     from karu.web.response import Response, _make_headers
 
     hdrs = _make_headers(headers)
-    hdrs["Location"] = url
+    hdrs["Location"] = encode_location(url)
     return Response(status=status, headers=hdrs, body=b"")
 
 

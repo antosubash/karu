@@ -181,7 +181,7 @@ Console commands (always registered on `default_commands()`; database-backed sto
 
 ## Rate Limiting (`karu.rate`)
 
-Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `request.ip_network`, or a custom `key_fn`):
+Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `request.ip_network`, or a custom `key_fn`). Routes with the same limit share one count per client, and different limits are counted apart:
 
 ```python
 from karu.rate import Throttle

@@ -14,6 +14,7 @@ from starlette.datastructures import Headers
 from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
 from karu._internal.routepattern import normalize_uri
 from karu.web.body import ASGIReceive
+from karu.web.conditional import cache_directives
 from karu.web.request import LifecycleHook, Request
 from karu.web.response import Response
 from karu.web.send import ASGISend
@@ -24,6 +25,7 @@ __all__ = [
     "ensure_security_headers",
     "handle_lifespan",
     "is_api_path",
+    "keep_cookies_private",
     "log_access",
     "parse_content_length",
     "resolve_proxy_context",
@@ -69,6 +71,26 @@ def ensure_security_headers(resp: Response) -> Response:
     return resp
 
 
+def keep_cookies_private(resp: Response) -> Response:
+    """Mark a response that sets cookies ``private``.
+
+    A shared cache may store ``Set-Cookie`` with the response, even without a ``Cache-Control``
+    header, and would then hand one visitor's session to the next.
+    """
+    if not resp.cookies and "set-cookie" not in resp.headers:
+        return resp
+    directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
+    # private="Field" only covers that field, so it is no protection for the cookie
+    if directives.get("private") == "" or "no-store" in directives:
+        return resp
+    kept = [
+        f"{name}={arg}" if arg else name
+        for name, arg in directives.items()
+        if name not in ("public", "private", "s-maxage")
+    ]
+    return resp.with_header("Cache-Control", ", ".join(["private", *kept]))
+
+
 def log_access(
     app: Any,
     env: str,
@@ -112,7 +134,7 @@ def resolve_request_id(headers: Headers) -> str:
 def parse_content_length(headers: Headers) -> int | None:
     """Parse a non-negative integer Content-Length header if present."""
     raw = headers.get("content-length", "").strip()
-    return int(raw) if raw and raw.isdigit() else None
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 19 else None
 
 
 def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:

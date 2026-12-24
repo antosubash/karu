@@ -136,9 +136,12 @@ class Numeric(sa.TypeDecorator[Decimal]):
         )
 
     def process_bind_param(self, value: Decimal | None, dialect: sa.Dialect) -> Any:
-        if dialect.name == "sqlite" and isinstance(value, Decimal):
-            return to_sqlite_number(value)  # text would be larger than any sum() or product
-        return value
+        if dialect.name != "sqlite" or not isinstance(value, Decimal):
+            return value
+        number = to_sqlite_number(value)  # text would be larger than any sum() or product
+        if number != value and value.copy_abs() < 2**63 and value == value.to_integral_value():
+            return int(value)  # SQLite keeps whole numbers of 64 bits, which a float rounds
+        return number
 
     def process_result_value(self, value: Any, dialect: sa.Dialect) -> Decimal | None:
         del dialect

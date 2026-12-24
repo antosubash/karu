@@ -32,6 +32,7 @@ class ModelSession(Session):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self.removing: object | None = None
         self.removing_rows = False
 
     def delete(self, instance: object) -> None:
@@ -50,12 +51,18 @@ class ModelSession(Session):
 
     def force_delete(self, instance: object) -> None:
         """Delete a row for good, and the rows that a relation's cascade deletes with it."""
-        self.flush()  # so that other pending changes aren't let through too
-        super().delete(instance)
-        self.removing_rows = True
+        self.removing = instance
         try:
+            self.flush()  # so that other pending changes aren't let through too
+            if inspect(
+                instance, raiseerr=True
+            ).deleted:  # it was removed from a "delete-orphan" relation
+                return
+            super().delete(instance)
+            self.removing_rows = True
             self.flush()
         finally:
+            self.removing = None
             self.removing_rows = False
 
 
@@ -71,7 +78,9 @@ async def force_delete(session: AsyncSession, instance: object) -> None:
 def _refuse_lost_rows(_mapper: object, _connection: object, instance: object) -> None:
     """Stop a relation's cascade, which deletes rows without calling ``session.delete()``."""
     session = object_session(instance)
-    if isinstance(session, ModelSession) and not session.removing_rows:
+    if isinstance(session, ModelSession) and not (
+        session.removing_rows or session.removing is instance
+    ):
         name = type(instance).__name__
         raise TypeError(
             f"A relation's cascade would delete a {name} for good. Delete it with "

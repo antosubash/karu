@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -166,6 +167,11 @@ async def test_large_whole_numbers_are_exact(handle: DB) -> None:
     async with handle.session() as s:
         s.add(Post(title="x", price=price))
         assert await s.scalar(sa.select(Post.price).where(Post.price == price)) == price
+
+
+async def test_a_huge_exponent_is_handled_at_once() -> None:
+    huge, dialect = Decimal("1E+999999999"), sqlite.dialect()
+    assert orm.Numeric().process_bind_param(huge, dialect) == float("inf")
 
 
 async def test_json_none_is_null_and_secrets_are_refused(handle: DB) -> None:
@@ -344,6 +350,13 @@ async def test_a_cascade_removes_rows_only_when_forced(handle: DB) -> None:
                 loaded = await s.get_one(Author, author.id, options=[selectinload(Author.posts)])
                 loaded.posts.clear()
         assert await handle.table("sa_posts").count() == 2
+        async with handle.session() as s:
+            loaded = await s.get_one(Author, author.id, options=[selectinload(Author.posts)])
+            post = loaded.posts.pop()
+            await orm.force_delete(s, post)
+        assert await handle.table("sa_posts").pluck("title") == ["gone"]
+        async with handle.session() as s:
+            s.add(Post(title="another", author_id=author.id))
         async with handle.session() as s:
             await orm.force_delete(s, await s.get_one(Author, author.id))
         # The deleted one is left to the foreign key's ON DELETE. This table has no foreign key.

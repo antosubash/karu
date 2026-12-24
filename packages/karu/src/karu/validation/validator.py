@@ -304,8 +304,9 @@ async def validate[T](
         submitted = _decode_or_none(data) if rules or errors else None
     elif not isinstance(data, (Mapping, list)):
         submitted = Source(as_plain(validated), by_name=True)
-    plain = submitted.data if isinstance(submitted, Source) else submitted
-    old_input = plain if isinstance(plain, Mapping) else {}
+    old_input = submitted if isinstance(submitted, Mapping) else {}
+    if isinstance(submitted, Source):  # which has its secrets in the clear
+        old_input = {name: getattr(validated, name) for name in field_infos(type(validated))}
 
     if rules:
         resolved_app = app if app is not None else getattr(request, "app", None)

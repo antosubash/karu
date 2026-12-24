@@ -18,6 +18,7 @@ from pydantic import BaseModel, BeforeValidator, StringConstraints, model_valida
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
 from karu.db import DB, open_db
+from karu.db import raw as raw_sql
 from karu.pagination import (
     Cursor,
     InvalidCursorError,
@@ -471,3 +472,33 @@ async def test_a_number_too_large_for_the_database_matches_no_row(db: DB) -> Non
     await db.exec("CREATE TABLE targets (id BIGINT)")
     with pytest.raises(ValidationError):
         await validate(_Ref, {"id": 10**30}, field("id", Exists("targets", "id")), db=db)
+
+
+async def test_each_key_of_a_mapping_is_looked_up_in_its_own_column(db: DB) -> None:
+    class _Card(BaseModel):
+        contact: dict[str, str]
+
+    await db.exec("CREATE TABLE cards (name TEXT, email TEXT)")
+    await db.table("cards").insert({"name": "x", "email": "e@x"})
+    data = {"contact": {"name": "new", "email": "e@x"}}
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Card, data, field("contact.*", Unique("cards")), db=db)
+    assert list(caught.value.errors) == ["contact.email"]
+
+
+@pytest.mark.parametrize("joined", [False, True])
+async def test_cursor_sorts_by_a_computed_column(db: DB, joined: bool) -> None:
+    await db.exec("CREATE TABLE people (id INTEGER PRIMARY KEY)")
+    await db.exec("CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, owner INTEGER)")
+    await db.table("people").insert({"id": 1})
+    for n, title in enumerate(("B", "a", "C"), 1):
+        await db.table("books").insert({"id": n, "title": title, "owner": 1})
+    query = db.table("books").select("books.id", raw_sql("lower(books.title) as lt"))
+    if joined:
+        query = query.join("people", "owner", "=", "id")
+    first = await cursor_paginate_query(query, order_column="lt", per_page=2)
+    second = await cursor_paginate_query(
+        query, order_column="lt", per_page=2, cursor=first.next_cursor
+    )
+    assert [row["lt"] for row in (*first.items, *second.items)] == ["a", "b", "c"]
+    assert set(second.items[0]) == {"id", "lt"}

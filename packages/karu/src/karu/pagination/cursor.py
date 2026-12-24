@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from karu._internal.errors import BadRequestError
 from karu._internal.json import decode_json, encode_json
+
+if TYPE_CHECKING:
+    from karu.db.query_clauses import SelectAlias
 
 __all__ = [
     "Cursor",
@@ -185,7 +188,12 @@ class CursorPaginator[T]:
 
 
 def _rows_after(
-    columns: tuple[str, ...], values: tuple[Any, ...], sort_dir: str, *, last_is_unique: bool
+    columns: tuple[str, ...],
+    values: tuple[Any, ...],
+    sort_dir: str,
+    *,
+    aliases: Mapping[str, SelectAlias],
+    last_is_unique: bool,
 ) -> Callable[[Callable[[str], Any], Any], Any]:
     """Build the condition for the rows that come after ``values`` in the sort order.
 
@@ -196,48 +204,61 @@ def _rows_after(
     def _build(column: Callable[[str], Any], dialect: Any) -> Any:
         import sqlalchemy as sa
 
-        from karu.db.query_clauses import bind_value
+        from karu.db.query_clauses import bind_value, raw_condition
 
         nulls_last = (dialect.name == "sqlite") == (sort_dir == "desc")
 
-        def _bind(value: Any) -> Any:
+        def _left(name: str) -> Any:  # an alias can't be used in WHERE, only what it stands for
+            return raw_condition(aliases[name].expr) if name in aliases else column(name)
+
+        def _bind(name: str, value: Any) -> Any:
             if dialect.name == "sqlite" and isinstance(value, timedelta):
                 raise InvalidCursorError("SQLite has no columns for a time interval.")
-            return bind_value(value)
+            return bind_value(value, raw=name in aliases)
 
-        def _beyond(col: Any, value: Any, *, nullable: bool) -> Any:
+        def _beyond(name: str, value: Any, *, nullable: bool) -> Any:
+            col = _left(name)
             if value is None:
                 return sa.false() if nulls_last else col.is_not(None)
-            later = col > _bind(value) if sort_dir == "asc" else col < _bind(value)
+            bound = _bind(name, value)
+            later = col > bound if sort_dir == "asc" else col < bound
             return sa.or_(later, col.is_(None)) if nullable and nulls_last else later
 
-        first, *rest = (column(name) for name in columns)
+        first, *rest = columns
         after = _beyond(first, values[0], nullable=bool(rest) or not last_is_unique)
         if not rest:
             return after
-        same = first.is_(None) if values[0] is None else first == _bind(values[0])
+        col = _left(first)
+        same = col.is_(None) if values[0] is None else col == _bind(first, values[0])
         after = sa.or_(after, sa.and_(same, _beyond(rest[0], values[1], nullable=False)))
         if values[0] is None or nulls_last:
             return after
         # Follows from the rest, but without it the database can't seek in an index.
-        start = first >= _bind(values[0]) if sort_dir == "asc" else first <= _bind(values[0])
+        bound = _bind(first, values[0])
+        start = col >= bound if sort_dir == "asc" else col <= bound
         return sa.and_(start, after)
 
     return _build
 
 
-def _select_keys(query: Any, columns: tuple[str, ...]) -> tuple[Any, tuple[str, ...]]:
+def _select_keys(
+    query: Any, columns: tuple[str, ...], aliases: Mapping[str, SelectAlias]
+) -> tuple[Any, tuple[str, ...]]:
     """Return the query, and the row keys that hold the values of ``columns``.
 
     On a join, the row's ``id`` may be another table's, so the values get names of their own.
     """
     if not query.joins or query.unions:
         return query, tuple(map(_row_key, columns))
-    keys = tuple(f"_cursor_{index}" for index in range(len(columns)))
+    keys = tuple(
+        name if name in aliases else f"_cursor_{index}" for index, name in enumerate(columns)
+    )
     from karu.db.types import RawExpr, raw
 
     extra: list[RawExpr] = []
     for column, key in zip(columns, keys, strict=True):
+        if column in aliases:
+            continue
         full = column if "." in column else f"{query.table_name}.{column}"
         quoted = ".".join(f'"{part}"' for part in full.split("."))
         extra.append(raw(f'{quoted} AS "{key}"'))
@@ -261,6 +282,7 @@ async def cursor_paginate_query[T](
 ) -> CursorPaginator[Any]:
     """Paginate query forward or backward using composite keyset comparison on order_column."""
     from karu.db.errors import DBError
+    from karu.db.query_clauses import select_aliases
 
     if isinstance(per_page, bool) or per_page < 1:
         raise ValueError(f"per_page must be an integer >= 1, got {per_page!r}.")
@@ -276,14 +298,17 @@ async def cursor_paginate_query[T](
     if parsed is not None and len(parsed.values) != len(columns):
         raise InvalidCursorError("The cursor doesn't fit this list's sort column and tie-breaker.")
 
+    aliases = select_aliases(query)
     is_prev = parsed is not None and not parsed.points_to_next
     sort_dir = ("desc" if norm_dir == "asc" else "asc") if is_prev else norm_dir
-    q, keys = _select_keys(replace(query, orders=()), columns)
+    q, keys = _select_keys(replace(query, orders=()), columns, aliases)
     for column in columns:
         q = q.order_by(column, sort_dir)
     if parsed is not None:
         unique = tie_breaker is not None
-        q = q.where_expr(_rows_after(columns, parsed.values, sort_dir, last_is_unique=unique))
+        q = q.where_expr(
+            _rows_after(columns, parsed.values, sort_dir, aliases=aliases, last_is_unique=unique)
+        )
     try:
         rows = await q.limit(per_page + 1).get()
     except (DBError, OverflowError) as exc:
@@ -318,7 +343,9 @@ async def cursor_paginate_query[T](
     prev_cursor = _cursor(page_rows[0], forward=False) if has_prev else None
     next_cursor = _cursor(page_rows[-1], forward=True) if has_next else None
     if q.columns != query.columns:
-        page_rows = [{k: v for k, v in row.items() if k not in keys} for row in page_rows]
+        page_rows = [
+            {k: v for k, v in row.items() if not k.startswith("_cursor_")} for row in page_rows
+        ]
     items = [mapper(row) for row in page_rows] if mapper is not None else page_rows
     return CursorPaginator(
         items=items,

@@ -35,16 +35,14 @@ def _known_keys(item: FieldTarget) -> set[Any]:
     return {keys[0] for name in infos for keys in input_keys(tp, name, infos[name], item.outer)}
 
 
-def _keeps_input(sent: FieldTarget, parsed: Any, received: Any) -> bool:
-    """Return True if ``received`` still has each field that the client sent, and maybe others."""
+def _kept_fields(sent: FieldTarget, parsed: Any, received: Any) -> list[bool]:
+    """Return for each field that the client sent whether ``received`` still has its value."""
     fields = field_infos(type(parsed))
-    if not isinstance(sent.value, Mapping) or type(parsed) is not type(received) or not fields:
-        return False
+    if not isinstance(sent.value, Mapping) or type(parsed) is not type(received):
+        return []
     source = Source(sent.value, from_json=sent.from_json)
     given = [n for n in fields if locate_one(type(parsed), source, (n,)).value is not UNRESOLVED]
-    return bool(given) and all(
-        _content(getattr(parsed, name)) == _content(getattr(received, name)) for name in given
-    )
+    return [_content(getattr(parsed, name)) == _content(getattr(received, name)) for name in given]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,9 +84,10 @@ class ReceivedItems:
             item = self._value(target)
             if queue := same.get(_content(item)):
                 matches[target.names] = _Match(queue.popleft(), is_same=True)
-            elif target.names in parsed and _keeps_input(*parsed[target.names], item):
+            elif target.names in parsed and (kept := _kept_fields(*parsed[target.names], item)):
                 sent = parsed[target.names][0]
-                matches[target.names] = _Match(sent, is_same=False)
+                if all(kept):
+                    matches[target.names] = _Match(sent, is_same=False)
                 # Such as ``password_confirmation``, which only the input has.
                 extra = sent.value.keys() - target.value.keys() - _known_keys(sent)
                 target.value.update({key: sent.value[key] for key in extra})

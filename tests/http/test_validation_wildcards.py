@@ -6,13 +6,32 @@ import json
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import date
+from enum import Enum
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import BaseModel, Field, Json, field_serializer, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    Json,
+    SecretStr,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
-from karu.validation import Confirmed, In, NotIn, RequiredIf, ValidationError, field, validate
+from karu.hash import PasswordRule
+from karu.validation import (
+    Confirmed,
+    In,
+    NotIn,
+    Password,
+    RequiredIf,
+    ValidationError,
+    field,
+    validate,
+)
 
 _ONLY_OK = field("items.*.code", In(["ok"]))
 
@@ -289,3 +308,74 @@ async def test_an_allowed_decoy_does_not_cover_the_received_value() -> None:
     assert await _paths(_Member, data, field("role", In(["user"]))) == ["role"]
     form = {"role": "user", "level": "2"}
     assert await _paths(_Member, form, field("level", In(["2"]))) == []
+
+
+class _Kind(Enum):
+    A = "a"
+    B = "b"
+
+
+class _Contact(BaseModel):
+    email: str
+    kind: _Kind
+    level: int = 1
+
+
+class _Contacts(BaseModel):
+    """A list whose validator changes each item."""
+
+    items: list[_Contact]
+
+    @field_validator("items")
+    @classmethod
+    def _lower(cls, value: list[_Contact]) -> list[_Contact]:
+        return [item.model_copy(update={"email": item.email.lower()}) for item in value]
+
+
+@pytest.mark.parametrize("email", ["a@x", "A@x"])
+async def test_a_changed_item_is_judged_like_an_unchanged_one(email: str) -> None:
+    data = {"items": [{"email": email, "kind": "b", "level": "2"}]}
+    for name, refused, allowed in (("kind", "b", "a"), ("kind", _Kind.B, "a"), ("level", "2", "3")):
+        path = f"items.*.{name}"
+        assert await _paths(_Contacts, data, field(path, NotIn([allowed]))) == []
+        assert len(await _paths(_Contacts, data, field(path, NotIn([refused])))) == 1
+        assert await _paths(_Contacts, data, field(path, In([refused]))) == []
+        assert len(await _paths(_Contacts, data, field(path, In([allowed])))) == 1
+        data["items"][0]["note"] = ""
+        assert len(await _paths(_Contacts, data, field("items.*.note", RequiredIf(path, refused))))
+
+
+async def test_passwords_of_changed_items_are_checked_as_text() -> None:
+    @dataclass
+    class _Member:
+        password: SecretStr
+        uid: UUID = dataclass_field(default_factory=uuid4)
+
+    class _Members(BaseModel):
+        members: list[_Member]
+
+    rules = (Password(PasswordRule().min(3)), Confirmed())
+    good = {"password": "secret", "password_confirmation": "secret"}
+    data = {"members": [good, {**good, "password": "x"}]}
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Members, data, field("members.*.password", *rules))
+    assert list(caught.value.errors) == ["members.1.password"]
+    await validate(_Members, {"members": [good]}, field("members.*.password", *rules))
+
+
+async def test_items_that_differ_only_in_a_secret_are_told_apart() -> None:
+    class _Credential(BaseModel):
+        name: str
+        pin: SecretStr
+
+    class _Credentials(BaseModel):
+        items: list[_Credential]
+
+        @field_validator("items")
+        @classmethod
+        def _last_wins(cls, value: list[_Credential]) -> list[_Credential]:
+            return list({item.name: item for item in value}.values())
+
+    data = {"items": [{"name": "x", "pin": "good"}, {"name": "x", "pin": "bad"}]}
+    rule = field("items.*", lambda item: "Refused." if item["pin"] == "bad" else None)
+    assert await _paths(_Credentials, data, rule) == ["items.1"]

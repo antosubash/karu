@@ -131,7 +131,9 @@ class _RowRule:
         pairs = list(zip(values, contexts, strict=True))
         bound = [_bind_value(value, ctx, dialect) for value, ctx in pairs]
         overridden = type(self).check is not _RowRule.check  # so a subclass decides item by item
-        if overridden or not all(isinstance(bind, Hashable) for bind in bound):
+        # In a mapping, each key names its own column.
+        columns = {_resolve_target(self._target, self._column, ctx) for ctx in contexts}
+        if overridden or len(columns) > 1 or not all(isinstance(bind, Hashable) for bind in bound):
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
         wanted = list(dict.fromkeys(bind for bind in bound if bind is not None))

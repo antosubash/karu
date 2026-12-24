@@ -5,10 +5,11 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
+from enum import Enum
 from functools import lru_cache, partial
 from typing import Any, Literal, get_args, get_origin
 
-from pydantic import MISSING, BaseModel, RootModel, TypeAdapter
+from pydantic import MISSING, BaseModel, RootModel, Secret, SecretBytes, SecretStr, TypeAdapter
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, to_json
 
@@ -53,7 +54,7 @@ class Source:
 
 
 def as_plain(value: Any, *, only_set: bool = False) -> Any:
-    """Return a validated value with mappings and lists in place of models, as input has them.
+    """Return a validated value as input has it: no models, enum members or secret wrappers.
 
     Pydantic's own ``model_dump()`` would apply serializers, which say how to show a value.
     ``only_set`` leaves out the fields of Pydantic models that have their default.
@@ -71,7 +72,10 @@ def as_plain(value: Any, *, only_set: bool = False) -> Any:
         return {name: as_plain(item, only_set=only_set) for name, item in kept.items()}
     if _is_list(value) or isinstance(value, (set, frozenset)):
         return [as_plain(item, only_set=only_set) for item in value]
-    return value
+    if isinstance(value, Enum):
+        return value.value
+    is_secret = isinstance(value, (Secret, SecretStr, SecretBytes))
+    return value.get_secret_value() if is_secret else value
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

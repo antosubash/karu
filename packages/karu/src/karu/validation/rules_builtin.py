@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from datetime import date, time
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from karu._internal.scope import current_app, get_attr_without_masking
 from karu.hash.password_rule import PasswordRule
 from karu.i18n._translate import tr
 from karu.validation._rules_db import Exists, Unique
 from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
+from karu.validation._typed import as_plain
 from karu.validation.rule import ValidationContext, request_user, run_rule
 
 __all__ = [
@@ -31,6 +35,18 @@ __all__ = [
     "Unique",
     "sniff_mime",
 ]
+
+
+def _is_one_of(value: Any, choices: Sequence[Any]) -> bool:
+    """Return True if a choice is the value, or is how input would write it.
+
+    So ``Color.RED`` is one of ``["red"]``, and ``2`` is one of ``["2"]``.
+    """
+    plain = as_plain(value)
+    forms = [value, plain]
+    if isinstance(plain, (int, float, Decimal, UUID, date, time)) and not isinstance(plain, bool):
+        forms.append(str(plain))
+    return any(form in choices or form in map(as_plain, choices) for form in forms)
 
 
 def _is_blank(value: Any) -> bool:
@@ -129,10 +145,9 @@ class In:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         final = ctx.final(value)
-        if final is None or final in self._values:
+        if final is None or _is_one_of(final, self._values):
             return None
-        # The list may have the values as a client writes them, such as "2" for a number, but only
-        # what the client sent for this field counts.
+        # The list may have the value as this client wrote it, such as "on" for True.
         if value in self._values and ctx.parsed(value) == final:
             return None
         return tr("The selected {field} is invalid.", field=ctx.label)
@@ -143,7 +158,7 @@ class NotIn:
         self._values = tuple(values)
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value in self._values or ctx.final(value) in self._values:
+        if value in self._values or _is_one_of(ctx.final(value), self._values):
             return tr("The selected {field} is invalid.", field=ctx.label)
         return None
 
@@ -174,7 +189,8 @@ class RequiredIf:
         self._expected = expected
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if self._expected in ctx.other(self._other) and _is_blank(value):
+        others = ctx.other(self._other)
+        if any(_is_one_of(other, [self._expected]) for other in others) and _is_blank(value):
             return tr(
                 "The {field} field is required when {other} is {value}.",
                 field=ctx.label,

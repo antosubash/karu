@@ -10,15 +10,10 @@ import httpx2
 from authlib.integrations.httpx_client import AsyncOAuth2Client, OAuthError
 from authlib.oauth2 import OAuth2Client
 from authlib.oidc.core import CodeIDToken
+from cryptography.exceptions import UnsupportedAlgorithm
 from joserfc import jwt
-from joserfc.errors import (
-    BadSignatureError,
-    InvalidKeyCurveError,
-    InvalidKeyIdError,
-    InvalidKeyTypeError,
-    JoseError,
-)
-from joserfc.jwk import JWKRegistry, Key, KeySet
+from joserfc.errors import JoseError
+from joserfc.jwk import JWKRegistry, Key
 from joserfc.jws import JWSRegistry
 
 __all__ = [
@@ -33,7 +28,6 @@ __all__ = [
 # Signed with the provider's private key only. HS256 would accept its public key as a secret.
 _ALGORITHMS = ["RS256", "ES256"]
 _CLOCK_SKEW = 120
-_WRONG_KEY = (BadSignatureError, InvalidKeyCurveError, InvalidKeyIdError, InvalidKeyTypeError)
 _KEYS_MAX_AGE = 3600
 
 
@@ -61,43 +55,46 @@ def authorization_url(
 
 
 class SigningKeys:
-    """The keys a provider signs id_tokens with, kept for an hour or until one doesn't fit."""
+    """The keys a provider signs id_tokens with, kept for an hour or until none of them fits."""
 
     def __init__(self, url: str) -> None:
         self._url = url
-        self._keys: KeySet | None = None
+        self._keys: list[Key] = []
         self._fetched_at = 0.0
 
     async def decode(self, client: httpx2.AsyncClient, id_token: str, now: float) -> jwt.Token:
         """Return the token if one of the provider's keys signed it."""
         # The age limit drops a key that the provider has withdrawn.
-        if self._keys is not None and now - self._fetched_at < _KEYS_MAX_AGE:
-            try:
-                return self._decode(id_token, self._keys)
-            except _WRONG_KEY:
-                pass  # Providers replace their keys every few weeks, not all under a new id.
+        if self._keys and now - self._fetched_at < _KEYS_MAX_AGE:
+            # Providers replace their keys every few weeks, not all under a new id.
+            with contextlib.suppress(JoseError):
+                return self._decode(id_token)
         self._keys, self._fetched_at = await self._fetch(client), now
-        return self._decode(id_token, self._keys)
+        return self._decode(id_token)
 
-    @staticmethod
-    def _decode(id_token: str, keys: KeySet) -> jwt.Token:
+    def _decode(self, id_token: str) -> jwt.Token:
+        # Not every provider gives its keys an id, or a different one each, so try them all.
         registry = JWSRegistry(algorithms=_ALGORITHMS, strict_check_header=False)
-        return jwt.decode(id_token, keys, registry=registry)
+        *others, last = self._keys
+        for key in others:
+            with contextlib.suppress(JoseError):
+                return jwt.decode(id_token, key, registry=registry)
+        return jwt.decode(id_token, last, registry=registry)
 
-    async def _fetch(self, client: httpx2.AsyncClient) -> KeySet:
+    async def _fetch(self, client: httpx2.AsyncClient) -> list[Key]:
         # These are public, so the person's access token stays out of the request.
         resp = await client.get(self._url, auth=None)
         resp.raise_for_status()
-        # Leave out keys that can't have signed the token or that joserfc can't read: one of them
-        # would fail the whole set, or be picked instead of the right key.
-        usable: list[Key] = []
+        # A provider can add a key that can't be read here; the others must keep working.
+        readable: list[Key] = []
         for key in resp.json()["keys"]:
-            with contextlib.suppress(JoseError, KeyError, TypeError, ValueError):
-                if key["kty"] == "RSA" or (key["kty"] == "EC" and key["crv"] == "P-256"):
-                    usable.append(JWKRegistry.import_key(key))
-        if not usable:
-            raise ValueError("The provider has no usable signing key.")
-        return KeySet(usable)
+            with contextlib.suppress(
+                JoseError, KeyError, TypeError, ValueError, UnsupportedAlgorithm
+            ):
+                readable.append(JWKRegistry.import_key(key))
+        if not readable:
+            raise ValueError("The provider has no signing key that can be read.")
+        return readable
 
 
 def check_claims(

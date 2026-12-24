@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 from joserfc import jwt
-from joserfc.errors import InvalidKeyIdError
+from joserfc.errors import BadSignatureError, JoseError
 from joserfc.jwk import ECKey, KeySet, OctKey, RSAKey
 
 from karu import Options, Routes
@@ -343,8 +343,25 @@ async def test_signing_keys_are_kept_until_the_provider_replaces_them() -> None:
         await keys.decode(client, new, 0)
         assert len(fetches) == 2
         published.append(_published(SIGNING_KEY))
-        with pytest.raises(InvalidKeyIdError):  # withdrawn, so refused within the hour
+        with pytest.raises(BadSignatureError):  # withdrawn, so refused within the hour
             await keys.decode(client, new, 3600)
+
+
+async def test_any_of_several_keys_without_ids_may_have_signed_the_token() -> None:
+    from karu.auth.social._authlib import SigningKeys
+
+    old, new = (RSAKey.generate_key(2048) for _ in range(2))
+    other = ECKey.generate_key("P-256")
+    encryption = RSAKey.generate_key(2048, {"use": "enc"})
+    reply = httpx2.Response(200, json=_published(encryption, old, new, other))
+    keys = SigningKeys("https://idp.example.test/keys")
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _: reply)) as client:
+        for key, alg in ((old, "RS256"), (new, "RS256"), (other, "ES256")):
+            token = jwt.encode({"alg": alg}, {"sub": "1"}, key)
+            assert (await keys.decode(client, token, 0)).claims == {"sub": "1"}
+        with pytest.raises(JoseError):
+            forged = jwt.encode({"alg": "RS256"}, {"sub": "1"}, OTHER_KEY)
+            await keys.decode(client, forged, 0)
 
 
 async def test_unusable_keys_beside_the_signing_key_are_skipped() -> None:

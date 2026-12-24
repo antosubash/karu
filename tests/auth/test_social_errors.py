@@ -398,3 +398,37 @@ def test_manager_and_missing_config() -> None:
         manager.register("", GoogleProvider())
     with pytest.raises(OAuthError, match="no default OAuthConfig"):
         manager.driver("google").redirect(None)  # ty: ignore[invalid-argument-type]
+
+
+async def test_a_new_key_without_an_id_is_fetched() -> None:
+    from karu.auth.social._authlib import SigningKeys
+
+    old, new = (RSAKey.generate_key(2048) for _ in range(2))
+    published = [_published(old)]
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(200, json=published[-1]))
+    keys = SigningKeys("https://idp.example.test/keys")
+    async with httpx2.AsyncClient(transport=transport) as client:
+        await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "1"}, old))
+        published.append(_published(new))
+        token = await keys.decode(client, jwt.encode({"alg": "RS256"}, {"sub": "2"}, new))
+    assert token.claims == {"sub": "2"}
+
+
+async def test_a_null_token_type_means_bearer() -> None:
+    result = await _login(token={**TOKEN, "token_type": None})
+    assert result.status_code == 200
+
+
+def test_checked_claims_are_a_plain_dict() -> None:
+    from karu.auth.social._authlib import check_claims
+
+    token = jwt.decode(_signed("n"), SIGNING_KEY)
+    claims = check_claims(
+        token,
+        issuers=GoogleProvider.issuers,
+        client_id="client-1",
+        nonce="n",
+        access_token="tok",
+        now=time.time(),
+    )
+    assert type(claims) is dict

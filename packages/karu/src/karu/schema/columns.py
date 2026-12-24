@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
@@ -170,7 +171,10 @@ class ColumnDef:
 
     def server_default(self) -> sa.ColumnElement[Any] | None:
         """Return the default as a literal, which SQLAlchemy quotes for each dialect."""
-        return None if self.default_value is None else sa.literal(self.default_value)
+        value = self.default_value
+        if isinstance(value, Enum):
+            value = value.value
+        return None if value is None else sa.literal(value)
 
     def compile_type(self, dialect_name: str) -> sa.types.TypeEngine[Any]:
         is_pg = dialect_name == "postgresql"

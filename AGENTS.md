@@ -11,8 +11,10 @@ Karu follows a reference framework, linked in [`README.md`](README.md), for feat
   - **HTTP / ASGI / WS:** Own pure ASGI 3.0 `Kernel` (with full `lifespan`), custom `Router`, `HandleCORS` (fail-fast on `allow_credentials=True` with `*`/empty origins), `TrustHosts`, SSE, and `/storage`. Use Starlette **only** for stateless primitives (`Headers`, `MutableHeaders`, `QueryParams`, `FormData`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`; `MultiPartException` is caught and mapped to Karu errors at the `web/form.py` boundary). **Never** use `BaseHTTPMiddleware`, `StaticFiles`, `CORSMiddleware`, `TrustedHostMiddleware`, or Starlette's `Router`. Run `uvicorn[standard]` with `proxy_headers=False`.
   - **Zero global state:** Every unit of work runs in an isolated `ContextVar` `UnitScope` (`__slots__`) with separate `_tx_scope` and copy-on-write `_log_attrs`. **Never** call `structlog.configure()`, `structlog.contextvars.*`, `dotenv.load_dotenv()`, or `trace.set_tracer_provider()`.
   - **SQL, pools & DDL:** SQLAlchemy Core + local Alembic `Operations(MigrationContext.configure(sync_conn))` inside `run_sync` *(never SQLAlchemy ORM sessions or global `alembic.op`)*.
-  - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) beneath a thin Karu facade (`Sometimes[T]`, `SecretStr`, fail-closed `Encrypted[T]`, `html_safe_json_dumps()`).
+  - **Validation & JSON:** Pydantic v2 (`pydantic-core`, Rust) beneath a thin Karu facade (`SecretStr`, fail-closed `Encrypted[T]`, `html_safe_json_dumps()`). Use Pydantic's `MISSING` for omitted keys.
   - **Views / HTTP / Crypto / Hash / Logs / Storage / CLI:** Sync Jinja2 (`enable_async=False`), `httpx`, `cryptography` (HKDF-SHA256 + AES-256-GCM AAD), bounded-pool `argon2-cffi`, per-`App` `structlog.wrap_logger()`, `obstore`, `click`, `rich`.
+
+- **Own code or a package:** own the spine. For everything else, look in this order: the standard library, a package Karu already installs, a new package that passes the checks in [`docs/principles.md`](docs/principles.md#own-code-or-a-package), and only then our own code. Don't wrap a package only to rename it.
 
 ## Workspace Layout
 

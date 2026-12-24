@@ -41,6 +41,12 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `abortf()` is gone: use `abort(404, f"...")`.
   - Functions that take the request name it `request` instead of `r`, which matters where you pass it by keyword: `inertia.render(..., request=request)`.
 - **Breaking: `StartupError` is an `ExceptionGroup`:** `except*` works on it and its traceback shows every collected error. It no longer accepts an empty list, and a subclass with its own arguments must override `__new__` instead of `__init__`. `errors` still works and is the same as `exceptions`.
+- **Breaking: more of the work is done by the packages Karu already installs:** These replace Karu's own versions. Starlette 1.11.2 and Pydantic 2.14 are now the minimum.
+  - `Sometimes[T]` and `UNSET` are gone. Write `name: str | MISSING = MISSING` with `MISSING` from `pydantic`, and test `form.name is MISSING` instead of `form.name.is_set`.
+  - Starlette's `FileResponse` sends files. A `Range` header with any part past the end of the file now gets 416 instead of the valid parts, and `Range` applies to `HEAD` too.
+  - SQLAlchemy checks every pooled connection before use (`pool_pre_ping`). `DB_IDLE_PING` and `idle_ping_seconds` are gone.
+  - `SecretStr` is a subclass of Pydantic's. The JSON encoder still refuses it.
+  - Models that share a class name appear once each in the OpenAPI document, under names that include their module, such as `app__billing__User`, instead of `User` and `User_2`.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

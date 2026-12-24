@@ -193,7 +193,7 @@ Wrap database tests in `RefreshDatabase` (from `karu.testing` or `client.refresh
 
 ## Models with SQLAlchemy (`karu.orm`)
 
-New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Events, factories, pagination, validation rules, search and login still need a `karu.model` class. A password or another secret does too: `karu.orm` models can't hide or encrypt a field yet.
+New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Events, factories, pagination, validation rules, search and login still need a `karu.model` class. A password or another secret does too: `karu.orm` models can't hide or encrypt a field yet, and they can't be turned into JSON.
 
 The app has one base class. Each model picks the mixins that its table needs:
 
@@ -245,6 +245,6 @@ async with db.session(read_only=True) as session:
 - **Keys:** `orm.Uuid7Key` and `orm.UlidKey` add an `id` that is known as soon as the object exists. For a number that the database counts up, use `mapped_column(primary_key=True, init=False)`.
 - **Timestamps:** `orm.Timestamps` fills `created_at` and `updated_at`.
 - **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so.
-- **Soft deletes:** with `orm.SoftDeletes`, `await session.delete(post)` sets `deleted_at`, and doesn't cascade to related rows. Queries, relations and `update()` leave deleted rows out. Add `.execution_options(with_trashed=True)` to include them, and set `deleted_at = None` to restore one. `await orm.force_delete(session, post)` removes the row. A `delete(Post)` statement raises an error unless it has `.execution_options(force_delete=True)`. In the session that deleted a post, `session.get()` still returns it.
+- **Soft deletes:** with `orm.SoftDeletes`, `await session.delete(post)` sets `deleted_at`, and doesn't cascade to related rows. Queries, relations and `update()` leave deleted rows out. A relation with `cascade="all, delete"` or `delete-orphan` raises an error instead of removing rows of such a model, unless you use `orm.force_delete()`. Deleting a parent for good doesn't see its already deleted children, so give the foreign key `on_delete="cascade"` or `on_delete="set null"` in the migration. Add `.execution_options(with_trashed=True)` to include them, and set `deleted_at = None` to restore one. `await orm.force_delete(session, post)` removes the row. A `delete(Post)` statement raises an error unless it has `.execution_options(force_delete=True)`. In the session that deleted a post, `session.get()` still returns it.
 - **Column types:** `datetime`, `time`, `Decimal` and `UUID` annotations use Karu's types, which store values as the query builder does. Use `orm.Json` for `json()` and `jsonb()` columns, and assign a new value to save a change.
 - Two model objects are equal only if they are the same object. `repr()` shows the loaded columns.

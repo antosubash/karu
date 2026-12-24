@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, ClassVar, dataclass_transform
+from typing import Any, ClassVar, NoReturn, dataclass_transform
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -50,6 +50,11 @@ class Model(_KeywordDataclass, kw_only=True, eq=False, repr=False):
         Decimal: Numeric,
         UUID: Uuid,
     }
+
+    def __karu_json__(self) -> NoReturn:
+        raise TypeError(
+            f"{type(self).__name__} can't be turned into JSON yet. Pass the values to include."
+        )
 
     def __repr__(self) -> str:
         """Show the loaded columns. Reading others would need the database."""

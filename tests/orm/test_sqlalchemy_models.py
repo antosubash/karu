@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -11,6 +13,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
@@ -22,7 +25,7 @@ from sqlalchemy.orm import (
 )
 
 from karu import model, orm
-from karu._internal.json import SecretStr
+from karu._internal.json import SecretStr, encode_json_str
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
 from karu.schema import Blueprint, Schema
@@ -243,6 +246,18 @@ async def test_soft_deleted_rows_are_hidden_everywhere(handle: DB) -> None:
             assert [p.title for p in found.posts] == ["kept"]
 
 
+async def test_a_deleted_object_can_be_refreshed(handle: DB) -> None:
+    _, _, gone = await _author_with_posts(handle)
+    async with handle.session() as s:
+        s.add(gone)
+        await s.refresh(gone)
+        post = (await s.scalars(sa.select(Post))).one()
+        await s.delete(post)
+        await s.flush()
+        await s.refresh(post)
+        assert post.deleted_at is not None
+
+
 async def test_trashed_rows_can_be_read_and_restored(handle: DB) -> None:
     _, _, gone = await _author_with_posts(handle)
     async with handle.session() as s:
@@ -275,6 +290,7 @@ async def test_deleting_for_good(handle: DB) -> None:
         async with handle.session() as s:
             await s.execute(sa.delete(Post))
     async with handle.session() as s:
+        await s.delete((await s.scalars(sa.select(Post))).one())
         await s.execute(sa.delete(Post).execution_options(force_delete=True))
         await s.delete(await s.get_one(Author, author.id))
     assert await handle.table("sa_posts").count() == 0
@@ -301,3 +317,85 @@ async def test_text_and_core_statements_are_left_alone(handle: DB) -> None:
         assert len((await s.scalars(sa.select(Post).from_statement(text))).all()) == 2
         assert len((await s.execute(sa.select(Post.__table__))).all()) == 2
         assert await s.scalar(sa.select(sa.literal(1))) == 1
+
+
+def test_the_package_can_be_the_first_import() -> None:
+    subprocess.run([sys.executable, "-c", "from karu import orm"], check=True)
+
+
+async def test_a_cascade_removes_rows_only_when_forced(handle: DB) -> None:
+    author, _, _ = await _author_with_posts(handle)
+    cascade = Author.posts.property.cascade
+    Author.posts.property.cascade = "all, delete-orphan"
+    try:
+        with pytest.raises(TypeError, match="would delete a Post for good"):
+            async with handle.session() as s:
+                await s.delete(await s.get_one(Author, author.id))
+        with pytest.raises(TypeError, match="would delete a Post for good"):
+            async with handle.session() as s:
+                loaded = await s.get_one(Author, author.id, options=[selectinload(Author.posts)])
+                loaded.posts.clear()
+        assert await handle.table("sa_posts").count() == 2
+        async with handle.session() as s:
+            await orm.force_delete(s, await s.get_one(Author, author.id))
+        # The deleted one is left to the foreign key's ON DELETE. This table has no foreign key.
+        assert await handle.table("sa_posts").pluck("title") == ["gone"]
+    finally:
+        Author.posts.property.cascade = cascade
+
+
+async def test_merge_finds_a_deleted_row_and_leaves_others_linked(handle: DB) -> None:
+    author, _, gone = await _author_with_posts(handle)
+    gone.title = "merged"
+    async with handle.session() as s:
+        await s.merge(gone)
+    assert await handle.table("sa_posts").where("title", "merged").count() == 1
+    async with handle.session() as s:
+        query = sa.select(Author).options(selectinload(Author.posts))
+        author = (await s.scalars(query)).one()
+    async with handle.session() as s:
+        await s.merge(author)
+    assert await handle.table("sa_posts").where("author_id", author.id).count() == 2
+
+
+async def test_statements_that_read_or_change_deleted_rows(handle: DB) -> None:
+    _, kept, gone = await _author_with_posts(handle)
+    rows = [{"id": kept.id, "title": "a"}, {"id": gone.id, "title": "b"}]
+    async with handle.session() as s:
+        with pytest.raises(TypeError, match="also changes deleted ones"):
+            await s.execute(sa.update(Post), rows)
+        await s.execute(sa.update(Post).execution_options(with_trashed=True), rows)
+        both = sa.select(Post.title).union_all(sa.select(Post.title))
+        assert (await s.scalars(both)).all() == ["a", "a"]
+        copy = sa.insert(Author).from_select(["name"], sa.select(Post.title))
+        with pytest.raises(TypeError, match="also copies deleted rows"):
+            await s.execute(copy)
+        s.add_all([Author(name="a"), Author(name="b")])
+    async with handle.session() as s:
+        await s.execute(sa.delete(Author).where(Author.name.in_(sa.select(Post.title))))
+    assert await handle.table("sa_authors").order_by("name").pluck("name") == ["b"]
+
+
+async def test_an_object_of_another_open_session_is_not_deleted_silently(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add(Post(title="x"))
+    async with handle.session() as first:
+        post = (await first.scalars(sa.select(Post))).one()
+        async with handle.session() as second:
+            with pytest.raises(InvalidRequestError, match="already attached"):
+                await second.delete(post)
+
+
+async def test_decimals_compare_with_computed_values(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add_all([Post(title="x", price=Decimal(50)), Post(title="y", price=Decimal(7))])
+    async with handle.session() as s:
+        total = sa.func.sum(Post.price)
+        assert (await s.scalars(sa.select(total).having(total > Decimal(10)))).all() == [57]
+        doubled = sa.select(Post.title).where(Post.price * 2 > Decimal("14.5"))
+        assert (await s.scalars(doubled)).all() == ["x"]
+
+
+def test_json_is_refused_until_fields_can_be_hidden() -> None:
+    with pytest.raises(TypeError, match="Post can't be turned into JSON yet"):
+        encode_json_str({"post": Post(title="x")})

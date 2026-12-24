@@ -12,7 +12,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.types import TypeEngine, UserDefinedType
 
 from karu._internal.json import json_value
-from karu.db.types import coerce_dialect_value
+from karu.db.types import coerce_dialect_value, to_sqlite_number
 from karu.numeric.decimal import from_db as decimal_from_db
 
 __all__ = ["Json", "Numeric", "TimeOfDay", "UtcDateTime", "Uuid"]
@@ -136,7 +136,9 @@ class Numeric(sa.TypeDecorator[Decimal]):
         )
 
     def process_bind_param(self, value: Decimal | None, dialect: sa.Dialect) -> Any:
-        return None if value is None else coerce_dialect_value(value, dialect.name)
+        if dialect.name == "sqlite" and isinstance(value, Decimal):
+            return to_sqlite_number(value)  # text would be larger than any sum() or product
+        return value
 
     def process_result_value(self, value: Any, dialect: sa.Dialect) -> Decimal | None:
         del dialect

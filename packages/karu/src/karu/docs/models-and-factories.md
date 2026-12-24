@@ -1,5 +1,7 @@
 # Models and Factories
 
+This guide covers the older `karu.model` classes, and [their replacement](#models-with-sqlalchemy-karuorm) at the end. [Upgrading](upgrading.md) lists what replaces what.
+
 Karu models are plain `@dataclass` classes decorated with `@model.dataclass` (optionally inheriting from `model.Model` for loaded-relation and connection helpers). There is no SQLAlchemy ORM session or identity map.
 
 ## Defining Models (`karu.model`)
@@ -188,3 +190,61 @@ Define seeders with `Seeder`, `FunctionSeeder`, or `seeder(name, fn)` (where `fn
 ## Testing with `RefreshDatabase`
 
 Wrap database tests in `RefreshDatabase` (from `karu.testing` or `client.refresh_database(seed=False, statement_savepoints=True)`): it runs migrations once, optionally seeds once via `seed_once()`, strips replicas, opens a primary transaction with savepoints, and rolls it back at teardown. See [Testing](testing.md) for full details.
+
+## Models with SQLAlchemy (`karu.orm`)
+
+New models are SQLAlchemy models. They will replace `karu.model`, which the rest of this guide describes, before the next release. Events, factories, pagination, validation rules, search and login still need a `karu.model` class. A password or another secret does too: `karu.orm` models can't hide or encrypt a field yet.
+
+The app has one base class. Each model picks the mixins that its table needs:
+
+```python
+from sqlalchemy import ForeignKey
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from karu import orm
+
+
+class Base(orm.Model, DeclarativeBase):
+    """The base class of every model in this app."""
+
+
+class Author(orm.Timestamps, Base):
+    __tablename__ = "authors"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    posts: Mapped[list["Post"]] = relationship(init=False, back_populates="author")
+
+
+class Post(orm.Uuid7Key, orm.SoftDeletes, orm.Timestamps, Base):
+    __tablename__ = "posts"
+
+    title: Mapped[str]
+    body: Mapped[str | None] = mapped_column(default=None)
+    tags: Mapped[list[str] | None] = mapped_column(orm.Json, default=None)
+    author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
+    author: Mapped[Author] = relationship(init=False, back_populates="posts")
+```
+
+Models are dataclasses that take keyword arguments. Migrations stay as they are, with `karu.schema`. Read and write inside [`db.session()`](database-and-migrations.md):
+
+```python
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from karu import db
+
+async with db.session() as session:
+    session.add(Post(title="Hello", author_id=1))
+
+async with db.session(read_only=True) as session:
+    query = select(Post).options(selectinload(Post.author)).order_by(Post.created_at.desc())
+    posts = (await session.scalars(query)).all()
+```
+
+- **Keys:** `orm.Uuid7Key` and `orm.UlidKey` add an `id` that is known as soon as the object exists. For a number that the database counts up, use `mapped_column(primary_key=True, init=False)`.
+- **Timestamps:** `orm.Timestamps` fills `created_at` and `updated_at`.
+- **Relations** load only when you ask for them, with `selectinload()`, `joinedload()` or `await session.refresh(post, ["author"])`. Reading one that needs a query raises an error that says so.
+- **Soft deletes:** with `orm.SoftDeletes`, `await session.delete(post)` sets `deleted_at`, and doesn't cascade to related rows. Queries, relations and `update()` leave deleted rows out. Add `.execution_options(with_trashed=True)` to include them, and set `deleted_at = None` to restore one. `await orm.force_delete(session, post)` removes the row. A `delete(Post)` statement raises an error unless it has `.execution_options(force_delete=True)`. In the session that deleted a post, `session.get()` still returns it.
+- **Column types:** `datetime`, `time`, `Decimal` and `UUID` annotations use Karu's types, which store values as the query builder does. Use `orm.Json` for `json()` and `jsonb()` columns, and assign a new value to save a change.
+- Two model objects are equal only if they are the same object. `repr()` shows the loaded columns.

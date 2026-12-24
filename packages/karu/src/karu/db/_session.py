@@ -9,13 +9,14 @@ from urllib.parse import unquote
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, SessionTransaction
+from sqlalchemy.orm import SessionTransaction
 from sqlalchemy.util import await_only
 
 from karu.db._session_events import watch_session
 from karu.db._sqlite import finish_even_if_cancelled, is_sqlite_memory
 from karu.db.engine import open_connection
 from karu.db.tx import TransactionScope
+from karu.orm.session import ModelSession
 
 __all__ = ["open_session"]
 
@@ -24,7 +25,7 @@ class _RolledBackError(Exception):
     """The app called ``session.rollback()``, so undo the transaction without an error."""
 
 
-class _KaruSession(Session):
+class _KaruSession(ModelSession):
     """Makes its savepoints cover the query builder and ``after_commit`` callbacks too."""
 
     def __init__(self, *, scope: TransactionScope, **kw: Any) -> None:

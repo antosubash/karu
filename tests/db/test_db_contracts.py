@@ -16,6 +16,7 @@ from karu.testing.contracts import (
     contract_db_session_replicas,
     contract_db_sessions,
     contract_json_decimal_and_listeners,
+    contract_orm_models,
     contract_postgres_concurrent_index,
     contract_replicas_and_sticky,
     contract_schema_and_migrations,
@@ -51,6 +52,10 @@ async def test_contract_transactions_and_savepoints(contract_db: DB) -> None:
 
 async def test_contract_db_sessions(contract_db: DB) -> None:
     await contract_db_sessions(contract_db)
+
+
+async def test_contract_orm_models(contract_db: DB) -> None:
+    await contract_orm_models(contract_db)
 
 
 async def test_contract_schema_and_migrations(contract_db: DB) -> None:

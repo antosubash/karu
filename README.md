@@ -91,6 +91,7 @@ The guides ship inside the package, so they match the version you have installed
 - [Localization](packages/karu/src/karu/docs/localization.md)
 - [AI agents](packages/karu/src/karu/docs/ai.md)
 - [Testing](packages/karu/src/karu/docs/testing.md)
+- [Upgrading](packages/karu/src/karu/docs/upgrading.md)
 
 ## Design
 

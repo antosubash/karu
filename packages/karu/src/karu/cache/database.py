@@ -122,6 +122,7 @@ class DatabaseStore(BaseEnvelopeStore):
 
     async def _upsert(self, envelopes: Mapping[str, Envelope]) -> None:
         rows = [{"key": bounded_key(key), **self._columns(env)} for key, env in envelopes.items()]
+        rows.sort(key=lambda row: row["key"])  # one order, so that two batches can't deadlock
         for batch in batched(rows, _KEYS_PER_QUERY):
             await self._hint(
                 self._db.table(self._table).upsert(batch, ["key"], ["value", "expiration"])

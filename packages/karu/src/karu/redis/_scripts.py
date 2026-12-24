@@ -27,10 +27,12 @@ return 1
 """
 
 # Rewrite only the expiry after the value: cjson would change empty lists and large integers.
+# Returns -1 for an entry in another layout, such as one that an older version wrote.
 TOUCH_SCRIPT = """
-local raw = redis.call('GET', KEYS[1]) or ''
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
 local head, e, s = string.match(raw, '^(.*),"e":([^,]*),"s":([^,}]*)}$')
-if not head then return 0 end
+if not head then return -1 end
 local limit = tonumber(s) or tonumber(e)
 if limit and limit <= tonumber(ARGV[1]) then return 0 end
 local payload = head .. ',"e":' .. ARGV[2] .. ',"s":null}'

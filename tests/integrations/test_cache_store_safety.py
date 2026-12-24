@@ -110,6 +110,14 @@ async def test_pull_does_not_delete_a_newer_value(store: Any) -> None:
     assert await store.add("t", "again", 60)
 
 
+async def test_concurrent_put_many_in_different_orders(store: Any) -> None:
+    keys = [f"k{i}" for i in range(200)]
+    forward, backward = dict.fromkeys(keys, 1), dict.fromkeys(reversed(keys), 1)
+    for _ in range(10):
+        await asyncio.gather(*(store.put_many(v, 60) for v in (forward, backward) * 2))
+    assert await store.many(keys) == forward
+
+
 async def test_many_reads_long_key_lists(store: Any) -> None:
     await store.put_many({"k0": 0, "k1200": 1200}, 60)
     found = await store.many([f"k{i}" for i in range(1500)])
@@ -157,6 +165,10 @@ async def test_unreadable_redis_entry_is_a_miss() -> None:
         assert await store.get("bad") == "good"
         await client.set(store._k("bad"), b"garbage")
         assert await store.increment("bad") == 1
+        await client.set(store._k("old"), b'{"e":null,"s":null,"v":5}')  # as 0.1.0 wrote it
+        assert await store.touch("old", 60)
+        assert await client.pttl(store._k("old")) > 0
+        assert await store.get("old") == 5
     finally:
         await store.flush()
         await conns.close()

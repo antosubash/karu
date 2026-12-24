@@ -114,7 +114,7 @@ class RedisCacheStore(BaseEnvelopeStore):
             encode_json(new.expires_at),
             str(self._expiry_ms(new)),
         )
-        return bool(int(touched))
+        return await super().touch(key, ttl) if int(touched) < 0 else bool(int(touched))
 
     async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
         while True:  # each failed swap means that another writer succeeded

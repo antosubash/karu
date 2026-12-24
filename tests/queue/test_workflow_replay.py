@@ -946,6 +946,118 @@ async def test_retry_refuses_a_run_that_is_cancelled_at_that_moment(
         await karu.workflow.retry(run_id)
 
 
+async def test_an_outer_try_keeps_an_inner_failure_that_was_handled(flow: Harness) -> None:
+    charge = flow.call("charge", OSError("declined"))
+    mail = flow.call("mail", OSError("down"))
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def pay() -> str:
+            try:
+                await ctx.step("charge", charge)
+            except StepFailedError:
+                await ctx.step("invoice", flow.call("invoice"))
+            return mail()
+
+        return await ctx.step("pay", pay, tries=2)
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "mail"
+    assert flow.calls == ["charge", "invoice", "mail", "mail"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_nothing_goes_on_after_a_step_next_to_it_failed(flow: Harness, nested: bool) -> None:
+    async def charge() -> str:
+        flow.calls.append("charge")
+        await asyncio.sleep(0.05)
+        return "paid"
+
+    fail_once = flow.call("fail", OSError("down"))
+
+    async def fail() -> str:
+        await _until(lambda: "charge" in flow.calls)
+        return fail_once()
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def charge_and_ship() -> str:
+            await ctx.step("charge", charge)
+            return await ctx.step("ship", flow.call("ship"))
+
+        async def both() -> Any:
+            return await asyncio.gather(ctx.step("fail", fail), charge_and_ship())
+
+        return await (ctx.step("both", both, tries=2) if nested else both())
+
+    run_id = await flow.start(body)
+    await flow.work()
+    if not nested:
+        assert (await flow.status(run_id)).status == "failed"
+        assert flow.calls == ["charge", "fail"]
+        await karu.workflow.retry(run_id)
+        await flow.work()
+    assert (await flow.status(run_id)).result == ["fail", "ship"]
+    assert sorted(flow.calls) == ["charge", "fail", "fail", "ship"]
+
+
+async def test_a_failure_next_to_a_wait_fails_the_run(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        started = asyncio.Event()
+
+        async def charge() -> None:
+            started.set()
+            await asyncio.sleep(0.05)
+            raise OSError("declined")
+
+        async def approval() -> Any:
+            if not ctx._history:
+                await started.wait()
+            return await ctx.wait_for_signal("approved")
+
+        return await asyncio.gather(ctx.step("charge", charge), approval())
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert "declined" in ((await flow.status(run_id)).error or "")
+
+
+async def test_a_backoff_ends_while_the_clock_is_frozen(flow: Harness) -> None:
+    flow.client.freeze_time()
+    api = flow.call("api", OSError("down"))
+    run_id = await flow.start(lambda ctx, payload: ctx.step("api", api, tries=2, backoff=0.1))
+    await asyncio.wait_for(flow.work(), 5)
+    assert (await flow.status(run_id)).result == "api"
+
+
+async def test_a_signal_read_again_is_not_taken_for_another_one(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        inbox = ctx.inbox("n", int)
+        return [await inbox.receive(key="n"), await inbox.receive(key="n #2")]
+
+    run_id = await flow.start(body)
+    for payload in ("zzz", 1, 2):
+        await karu.workflow.signal(run_id, "n", payload)
+    await flow.work()
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).result == [1, 2]
+
+
+async def test_a_cancelled_parent_does_not_retry_its_child(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        if len(flow.calls) == 1:
+            await karu.workflow.cancel(ctx.run_id)
+        return await ctx.child("replay.child")
+
+    flow.define("replay.child", _child_failing(flow, times=1))
+    run_id = await flow.start(body)
+    await flow.work()
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "cancelled"
+    assert flow.calls == ["child"]
+
+
 # --- A store or queue that is down ---
 
 

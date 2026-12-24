@@ -148,13 +148,16 @@ class WorkflowContext(Journal):
                     await self._begin_work()
                     scope.attempts[name] += 1
                     attempt = scope.attempts[name]
-                    attempt_scope = scope.for_attempt(name, attempt, is_branch=is_branch)
+                    attempt_scope = scope.for_attempt(name, is_branch=is_branch)
                     with self._working(attempt_scope):
                         try:
                             value = await self._attempt(attempt_scope, fn, timeout)
                         except Exception as exc:
                             cause = exc
                         else:
+                            cause = None
+                        await self.close(attempt_scope)
+                        if cause is None:
                             return (await self._record("step", key, value)).decode_payload()
                         tried = attempt - before
                         is_final = tried >= tries or _is_final(cause)
@@ -191,7 +194,10 @@ class WorkflowContext(Journal):
 
         Not inside another step, whose work so far would then run again.
         """
-        while (delay := retry_at - self._now()) > timedelta(0):
+        clock = asyncio.get_running_loop().time
+        ends_at = clock() + (retry_at - self._now()).total_seconds()
+        # Real time counts too, for a test that freezes the app's clock.
+        while (delay := retry_at - self._now()) > timedelta(0) and clock() < ends_at:
             if (
                 delay >= QUEUE_TIMER_FIRST
                 and self._scope().outer is None
@@ -280,7 +286,7 @@ class WorkflowContext(Journal):
             raise
 
     def _branches_error(self, names: Iterable[str]) -> WorkflowError | None:
-        """The error of the first branch that failed. Undoing it starts all unfinished ones anew."""
+        """The error of the first branch that failed. Undoing it runs all unfinished ones again."""
         scope = self._scope()
         failures: list[WorkflowEvent] = []
         undoes: list[tuple[str, str]] = []
@@ -291,6 +297,13 @@ class WorkflowContext(Journal):
             undoes.append(("step_failed", key))
             if failed is not None:
                 failures.append(failed)
+                continue
+            # Cut off, perhaps right after a failure that it could not react to any more.
+            inside = scope.for_attempt(name, is_branch=True).path
+            events = [event for event in self._history.values() if event.key.startswith(inside)]
+            last = max(events, key=lambda event: event.seq, default=None)
+            if last is not None and last.kind == "step_failed":
+                undoes.append((last.kind, last.key))
         if not failures:
             return None
         error = self._saved_error(min(failures, key=lambda event: event.seq))
@@ -468,6 +481,7 @@ class WorkflowContext(Journal):
             return child_run.result
         if child_run.status in ("failed", "cancelled"):
             if self._is_old_failure(child_run, failure_key):
+                await self._begin_work()
                 if child_run.is_held(self._now()):  # cancelled, but still finishing a step
                     await self._suspend(wake_at=child_run.leased_until)
                 await self._queue_call(lambda: self._manager.retry(child_run_id))
@@ -475,6 +489,7 @@ class WorkflowContext(Journal):
                 await self._suspend(waiting_child_id=child_run_id)
         else:
             if child_run.status == "pending":  # new, or left without a job by a turn cut short
+                await self._begin_work()
                 await self._queue_call(
                     lambda: self._manager._enqueue(
                         child_run_id, workflow_name=child_run.name, queue=child_run.queue

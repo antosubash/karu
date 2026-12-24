@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -27,17 +28,17 @@ class Scope:
     """Where names must be unique: the workflow itself, or one attempt of a step or branch.
 
     A new attempt starts with a new scope but the same ``path``, so it finds what the attempt
-    before it finished. Failures are kept under ``failure_path``, which names the attempt too, so
-    that a new attempt runs again what failed in the last one.
+    before it finished, and the failures it handled.
     """
 
     ctx: object
     path: str = ""
-    failure_path: str = ""
     outer: Scope | None = None
     in_branch: bool = False
     #: Whether an operation in this scope ended the turn.
     ended: bool = False
+    #: Whether the workflow or attempt is over, so that nothing may start in this scope any more.
+    closed: bool = False
     used: set[tuple[str, str]] = field(default_factory=set)
     counts: Counter[str] = field(default_factory=Counter)
     #: How many attempts of each step this turn has gone through.
@@ -47,16 +48,22 @@ class Scope:
         return self.path + _escape(name)
 
     def failure_key(self, name: str, attempt: int) -> str:
-        return f"{self.failure_path}{_escape(name)} #{attempt}"
+        return f"{self.key(name)} #{attempt}"
 
-    def for_attempt(self, name: str, attempt: int, *, is_branch: bool) -> Scope:
+    def for_attempt(self, name: str, *, is_branch: bool) -> Scope:
         return Scope(
             self.ctx,
             path=self.key(name) + _SEPARATOR,
-            failure_path=self.failure_key(name, attempt) + _SEPARATOR,
             outer=self,
             in_branch=self.in_branch or is_branch,
         )
+
+    def chain(self) -> Iterator[Scope]:
+        """This scope and those around it, innermost first."""
+        scope: Scope | None = self
+        while scope is not None:
+            yield scope
+            scope = scope.outer
 
 
 def _escape(name: str) -> str:

@@ -75,7 +75,7 @@ async def _execute(
         if ctx.ended is None and status == "failed":
             span.record_exception(exc)
 
-    await ctx.settle()  # steps may go on after asyncio.gather() raised for another one
+    await ctx.close()
     # Decides also when the workflow caught the exception and went on.
     if isinstance(ctx.ended, _TurnLostError):
         return await manager.store.get_run(run.id)
@@ -85,7 +85,8 @@ async def _execute(
         status, result, undoes = "failed", _UNSET, ()
         error = f"The workflow store refused to go on: {error_text(ctx.ended.error)}"
         span.record_exception(ctx.ended.error)
-    if isinstance(ctx.ended, _SuspendWorkflowError):
+    # A step that failed next to a wait ends the run, unless the workflow handles it.
+    if isinstance(ctx.ended, _SuspendWorkflowError) and not undoes:
         span.set_attribute("karu.workflow.status", "waiting")
         return await _wait(manager, run, ctx.ended)
     span.set_attribute("karu.workflow.status", status)

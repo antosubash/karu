@@ -62,9 +62,10 @@ class Journal:
         self._ended: _TurnEndedError | None = None
         self._stopping = asyncio.Event()  # set together with _ended
         self._active: set[Scope] = set()  # step attempts at work
-        self._idle = asyncio.Event()  # set while _active is empty
-        self._idle.set()
+        self._done = asyncio.Event()  # set, and replaced, whenever one of them is done
         self._write_lock = asyncio.Lock()
+        for ev in events:
+            self._undo_behind(ev)
 
     # --- Names and history ---
 
@@ -82,6 +83,7 @@ class Journal:
         """
         if self._ended is not None:
             await self._stop(self._ended)
+        self._check_open()
         scope = self._scope()
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
@@ -100,8 +102,25 @@ class Journal:
         key, attempt = stored_key(scope.key(name)), 1
         while (kind, key) in self._undone:
             attempt += 1
-            key = stored_key(f"{scope.key(name)} #{attempt}")
+            # No name or path contains " >#": see replay.py.
+            key = stored_key(f"{scope.key(name)} >#{attempt}")
         return name, key, self._history.get((kind, key))
+
+    def _check_open(self) -> None:
+        if any(scope.closed for scope in self._scope().chain()):
+            raise WorkflowError(
+                f"Workflow {self._run.name!r} goes on after the workflow or step that it is in "
+                "has ended. Await every task that you start."
+            )
+
+    def _undo_behind(self, event: WorkflowEvent) -> None:
+        """Let another try of a failed step run again what made it fail, and only that."""
+        if event.kind != "step_failed":
+            return
+        failure = event.decode_payload()
+        self._undone.update((kind, key) for kind, key in failure["undoes"])
+        if failure["final"] and isinstance(self._ended, _SuspendWorkflowError):
+            self._ended.wake_at = self._now()  # the workflow hears of it in the next turn
 
     def _current_failure(self, kind: str, name: str) -> tuple[str, WorkflowEvent | None]:
         """Return the key for a failure of this operation, and its event if it is saved.
@@ -137,18 +156,28 @@ class Journal:
         return ts
 
     async def _record(self, kind: str, key: str, payload: Any) -> WorkflowEvent:
-        event: WorkflowEvent = await self._store_call(
-            lambda: self._manager.store.record_event(
+
+        async def _save() -> WorkflowEvent:
+            event: WorkflowEvent = await self._manager.store.record_event(
                 self._run.id,
                 kind,
                 key,
                 payload,
                 lease_token=self._run.lease_token,
                 now=self._now(),
-            ),
-            may_refuse=True,
-        )
-        self._history[(kind, key)] = event
+            )
+            self._history[(kind, key)] = event
+            return event
+
+        try:
+            event = await self._store_call(_save, may_refuse=True)
+        except asyncio.CancelledError:
+            # The work is done, so save it all the same, and know whether it was saved.
+            with contextlib.suppress(Exception):
+                async with self._write_lock:
+                    await _save()
+            raise
+        self._undo_behind(event)
         return event
 
     def _remember(self, kind: str, key: str, payload: Any) -> None:
@@ -181,11 +210,9 @@ class Journal:
 
         Ending it at once would cut them off halfway, and lose results they could still save.
         """
-        scope: Scope | None = self._scope()
-        while scope is not None:
+        for scope in self._scope().chain():
             scope.ended = True
-            self._set_active(scope, False)
-            scope = scope.outer
+            self._set_done(scope)
         ended = self._ended
         if not isinstance(ended, _SuspendWorkflowError):
             self._ended = ended or reason
@@ -194,32 +221,40 @@ class Journal:
         elif reason.wake_at is not None:  # two waits side by side: wake up for the earlier one
             ended.wake_at = min(reason.wake_at, ended.wake_at or reason.wake_at)
         self._stopping.set()
-        await self.settle()
+        await self._settle()
         raise reason from cause
 
-    async def settle(self) -> None:
+    async def _settle(self, within: Scope | None = None) -> None:
         """Wait until no step is at work any more, except those that wait here themselves."""
-        while self._active:
-            await self._idle.wait()
+        while any(
+            within is None or (scope is not within and within in scope.chain())
+            for scope in self._active
+        ):
+            await self._done.wait()
 
-    def _set_active(self, scope: Scope, is_active: bool) -> None:
-        if is_active:
-            self._active.add(scope)
-            self._idle.clear()
-        else:
-            self._active.discard(scope)
-            if not self._active:
-                self._idle.set()
+    async def close(self, scope: Scope | None = None) -> None:
+        """Start nothing more in ``scope``, or in the workflow, and wait for the steps in it.
+
+        ``asyncio.gather()`` lets the others go on when one of them fails.
+        """
+        scope = scope or self._root
+        scope.closed = True
+        await self._settle(within=scope)
+
+    def _set_done(self, scope: Scope) -> None:
+        self._active.discard(scope)
+        self._done.set()
+        self._done = asyncio.Event()
 
     @contextlib.contextmanager
     def _working(self, scope: Scope) -> Generator[None]:
         """Run a step attempt in ``scope``, up to and including saving its outcome."""
         token = active_scope.set(scope)
-        self._set_active(scope, True)
+        self._active.add(scope)
         try:
             yield
         finally:
-            self._set_active(scope, False)
+            self._set_done(scope)
             active_scope.reset(token)
 
     async def _suspend(
@@ -250,14 +285,17 @@ class Journal:
                 return await self._try_store(call)
             except Exception:
                 await asyncio.sleep(delay)
-        is_refused = False
-        try:
-            if may_refuse:
-                await self._try_store(self._save_probe)
-                is_refused = True
-            return await self._try_store(call)
-        except Exception as exc:
-            await self._stop(_BackendFailedError(exc, is_permanent=is_refused), exc)
+        for is_last in (False, True):
+            is_refused = False
+            try:
+                if may_refuse:
+                    await self._try_store(self._save_probe)
+                    is_refused = True
+                return await self._try_store(call)
+            except Exception as exc:
+                if is_last or not is_refused:
+                    await self._stop(_BackendFailedError(exc, is_permanent=is_refused), exc)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     async def _try_store[T](self, call: Callable[[], Awaitable[T]]) -> T:
         try:
@@ -281,6 +319,7 @@ class Journal:
 
     async def _begin_work(self) -> None:
         """Start nothing new for a run that was cancelled or that another worker took over."""
+        self._check_open()
         status = await self._store_call(lambda: self._manager._renew_lease(self._run))
         if status != "running":
             await self._stop(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))

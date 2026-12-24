@@ -90,6 +90,21 @@ async def test_isolated_needs_a_cache_that_processes_share() -> None:
     assert (await run("testing", "memory"))[0] == 0
 
 
+async def test_key_generate_asks_for_a_production_file_in_another_environment(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env.production"
+    env_file.write_text("APP_ENV=production\nAPP_KEY=base64:old\n")
+    ctx, _ = _context(
+        app=App(Options(env=read_testing_env())),
+        env_name="testing",
+        args=(f"--env-file={env_file}",),
+        input_fn=lambda _prompt: "n",
+    )
+    assert await KeyGenerateCommand().handle(ctx) == 1
+    assert "base64:old" in env_file.read_text()
+
+
 async def test_key_generate_asks_before_replacing_a_production_key(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("APP_KEY=base64:old\n")

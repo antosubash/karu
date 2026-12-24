@@ -58,14 +58,18 @@ def init_core_services(
         for handler in log_handlers:
             app_logger = wrap(app_logger, handler)
     else:
-        app_logger = create_logger(
-            cfg.log,
-            env=cfg.app.env,
-            handlers=log_handlers,
-            root=env.root,
-            extra_processors=opts.log_extra_processors,
-            extra_secret_keys=opts.log_secret_keys,
-        )
+        app_logger = None
+        try:
+            app_logger = create_logger(
+                cfg.log,
+                env=cfg.app.env,
+                handlers=log_handlers,
+                root=env.root,
+                extra_processors=opts.log_extra_processors,
+                extra_secret_keys=opts.log_secret_keys,
+            )
+        except OSError as exc:  # the log file can't be written
+            errors.append(exc)
     if is_production_env(cfg.app.env):
         if cfg.app.key.get_secret_value().strip() == TESTING_DEFAULT_APP_KEY or any(
             k.get_secret_value().strip() == TESTING_DEFAULT_APP_KEY for k in cfg.app.previous_keys

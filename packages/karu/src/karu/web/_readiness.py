@@ -25,7 +25,7 @@ def _has_configured_db(app: Any) -> bool:
     if not url_str:
         return False
     env = getattr(app, "env", None)
-    if env is not None and callable(getattr(env, "has", None)) and env.has("DB_URL"):
+    if env is not None and env.string("DB_URL").strip():
         return True
     opts = getattr(app, "options", None)
     if getattr(opts, "config", None) is not None:

@@ -7,6 +7,7 @@ import dataclasses
 import enum
 import io
 import logging
+import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -34,6 +35,7 @@ from karu.package import Registrar
 from karu.scaffold.source import resolve_karu_source
 from karu.testing.asgi import run_lifespan
 from karu.tracing.otel import OTelConfig
+from karu.web._readiness import _has_configured_db
 from karu.web.proxy import parse_proxies
 
 # --- configuration ---------------------------------------------------------------------------
@@ -62,6 +64,12 @@ def test_choices_ignore_case_and_blank_values_mean_the_default() -> None:
     assert cfg.app.url == "http://localhost"
     assert cfg.session.cookie == "karu_session"
     assert env.errors == []
+
+
+def test_blank_database_url_is_not_a_configured_database() -> None:
+    values = {"APP_ENV": "testing", "LOG_CHANNEL": "discard"}
+    assert _has_configured_db(App(Options(env=Env({**values, "DB_URL": ""})))) is False
+    assert _has_configured_db(App(Options(env=Env({**values, "DB_URL": "sqlite:///x"})))) is True
 
 
 def test_blank_values_that_mean_none_are_kept() -> None:
@@ -188,17 +196,19 @@ def test_disk_and_mailer_names_are_trimmed() -> None:
 # --- karu.run --------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("flags", [[], ["--traceback"]])
 def test_a_failing_startup_hook_prints_a_clean_redacted_message(
+    flags: list[str],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     def fail() -> None:
         raise RuntimeError("no connection to redis://user:hunter2@cache")
 
     options = Options(env=read_testing_env(), register=lambda r: r.on_startup(fail))
-    assert karu.runner.run(options, ["schedule:run"]) == 1
+    assert karu.runner.run(options, [*flags, "schedule:run"]) == 1
     err = capsys.readouterr().err
     assert "no connection to redis://" in err
-    assert "Traceback" not in err
+    assert ("Traceback" in err) is bool(flags)
     assert "hunter2" not in err
 
 
@@ -223,7 +233,8 @@ def test_an_app_below_the_python_prefix_is_still_an_app(
 
 
 @pytest.mark.parametrize(
-    "key", ["db_password", "stripe_secret", "aws_secret_access_key", "github_token", "passphrase"]
+    "key",
+    ["db_password", "stripe_secret", "aws_secret_access_key", "github_token", "ssh_passphrase"],
 )
 def test_keys_that_end_in_a_secret_name_are_redacted(key: str) -> None:
     assert scrub_value({key: "hunter2", "token_count": 3}) == {key: log.REDACTED, "token_count": 3}
@@ -282,6 +293,13 @@ def test_long_text_is_redacted_in_linear_time(text: str) -> None:
     assert time.perf_counter() - started < 1
 
 
+@pytest.mark.parametrize("password", ["p'w/x", 'p"w#x', "p@w?x"])
+def test_unescaped_database_passwords_are_redacted(password: str) -> None:
+    url = f"postgresql://u:{password}@h/db"
+    assert scrub_value(url) == f"postgresql://u:{log.REDACTED}@h/db"
+    assert scrub_value(f"{{'url': '{url}', 'mail': 'a@b.c'}}").endswith("'mail': 'a@b.c'}")
+
+
 def test_database_password_with_url_characters_is_redacted() -> None:
     shown = str(scrub_value("failed: postgresql://app:hun/t@er?2#x@db/app"))
     assert "er?2" not in shown
@@ -315,11 +333,18 @@ def test_daily_log_has_one_file_per_day_and_deletes_old_ones(
     assert "second 3" in content
 
 
-def test_a_log_file_that_cannot_be_written_does_not_raise(
+def test_a_log_file_that_cannot_be_written_stops_startup(tmp_path: Path) -> None:
+    (tmp_path / "file").touch()
+    env = read_testing_env({"LOG_CHANNEL": "daily", "LOG_PATH": str(tmp_path / "file" / "x.log")})
+    with pytest.raises(StartupError, match="file"):
+        App(Options(env=env))
+
+
+def test_a_log_file_that_becomes_unwritable_does_not_raise(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     logger = log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "gone" / "x.log")))
-    (tmp_path / "gone").rmdir()
+    shutil.rmtree(tmp_path / "gone")
     logger.info("still here")
     assert "still here" in capsys.readouterr().err
 
@@ -343,6 +368,19 @@ def test_a_failing_log_processor_does_not_print_secrets(
     err = capsys.readouterr().err
     assert "cannot format" in err
     assert "hunter2" not in err
+
+
+def test_an_argument_that_cannot_be_printed_does_not_fail_the_log_call(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Broken:
+        def __repr__(self) -> str:
+            raise ValueError("no text")
+
+    handler = StdlibLogHandler()
+    handler.apps.append(App(Options(env=read_testing_env())))
+    handler.handle(logging.LogRecord("lib", logging.ERROR, "", 0, "x %s", (Broken(),), None))
+    assert "no text" in capsys.readouterr().err
 
 
 async def test_serve_redacts_startup_errors_of_an_app_with_its_own_logger(

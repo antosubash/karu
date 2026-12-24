@@ -24,6 +24,7 @@ from karu.queue import (
 
 class _App:
     def __init__(self) -> None:
+        self.options = Options()
         self.cap = LogCapture()
         self.logger = structlog.wrap_logger(None, processors=[self.cap])
         self.error_reporter = AppErrorReporter(self)
@@ -64,8 +65,6 @@ async def test_reporter_survives_reserved_context_keys() -> None:
 
 async def test_reporter_falls_back_to_stderr_when_logging_fails(capsys: Any) -> None:
     app = _App()
-
-    app.options = Options()
 
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("sink down")

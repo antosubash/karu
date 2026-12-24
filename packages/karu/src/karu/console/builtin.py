@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.config.env import is_production_env
 from karu.console._args import flag_value, has_flag, positional_args
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console._validate import unknown_command_message
@@ -155,8 +156,12 @@ class KeyGenerateCommand:
         env_file_arg = flag_value(c.args, "--env-file") or c.options.get("env_file")
         env_path = Path(str(env_file_arg)) if env_file_arg else resolve_app_root(c.app) / ".env"
         current = dotenv_values(env_path) if env_path.is_file() else {}
-        if c.app is None:  # `karu key:generate`: the console doesn't know the environment
-            c.env_name = os.environ.get("APP_ENV") or current.get("APP_ENV") or c.env_name
+        # The key belongs to the file's environment, which may not be the one of this process.
+        known = [current.get("APP_ENV"), os.environ.get("APP_ENV")]
+        if c.app is not None:
+            known.append(c.env_name)
+        names = [name for name in known if name]
+        c.env_name = next(filter(is_production_env, names), names[0] if names else c.env_name)
         if current.get("APP_KEY"):
             proceed = c.confirm_to_proceed(
                 f"{env_path} already has an APP_KEY. Data and sessions encrypted with it can't "

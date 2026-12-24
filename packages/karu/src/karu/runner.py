@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import site
 import sys
 import sysconfig
 import traceback
@@ -40,7 +41,7 @@ def _python_dirs() -> set[str]:
     The whole ``sys.prefix`` counts only in a virtual environment: for a system Python it is
     ``/usr``, and a container's app is often in ``/usr/src/app``.
     """
-    dirs = {str(Path(sys.executable).parent)}
+    dirs = {str(Path(sys.executable).parent), *site.getsitepackages()}
     for scheme in (sysconfig.get_default_scheme(), sysconfig.get_preferred_scheme("user")):
         dirs.update(
             sysconfig.get_path(name, scheme) for name in ("scripts", "purelib", "platlib", "stdlib")
@@ -78,8 +79,8 @@ def run(options: Options, argv: Sequence[str] | None = None) -> int:
             undo_log_forwarding()
     except StartupError as exc:  # from the App itself, or from its on_startup hooks
         if show_trace:
-            traceback.print_exc()
+            text = traceback.format_exc()
         else:
-            print(scrub_value(str(exc), extra_secret_keys=options.log_secret_keys), file=sys.stderr)
-            print("(re-run with --traceback or KARU_TRACEBACK=1 for a traceback)", file=sys.stderr)
+            text = f"{exc}\n(re-run with --traceback or KARU_TRACEBACK=1 for a traceback)"
+        print(scrub_value(text, extra_secret_keys=options.log_secret_keys), file=sys.stderr)
         return 1

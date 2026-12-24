@@ -53,15 +53,7 @@ SECRET_KEYS: frozenset[str] = frozenset(
 )
 
 # Names built from a known one, such as ``slack_api_token`` or ``s3_secret_access_key``.
-_SECRET_KEY_SUFFIXES = (
-    "_access_key",
-    "_api_key",
-    "_password",
-    "_private_key",
-    "_secret",
-    "_secret_key",
-    "_token",
-)
+_SECRET_KEY_SUFFIXES = tuple(f"_{name}" for name in (*SECRET_KEYS, "access_key", "secret_key"))
 
 _QUERY_SECRET_KEYS: tuple[str, ...] = (
     "access_token",
@@ -75,9 +67,11 @@ _QUERY_SECRET_KEYS: tuple[str, ...] = (
 )
 # Lengths are limited so that a long text without a match takes linear time.
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/\s:@?#]*):([^/\s@?#]+)@")
-# People paste database passwords unescaped, so this one runs up to the last "@".
+# People paste database passwords unescaped, so this one runs up to the last "@"
+# and only stops at a quote that ends the URL.
 _POSTGRES_USERINFO_RE = re.compile(
-    r"(postgres(?:ql)?(?:\+\w{1,16})?://)([^/\s:@]{0,128}):([^\s\"']{1,256})@", re.IGNORECASE
+    r"(postgres(?:ql)?(?:\+\w{1,16})?://)([^/\s:@]{0,128}):((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
+    re.IGNORECASE,
 )
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(

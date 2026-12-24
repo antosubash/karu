@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 import threading
@@ -59,12 +60,19 @@ class StdlibLogHandler(logging.Handler):
 
     def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
         """Print what went wrong, as ``logging`` does, but with secrets redacted."""
-        if logging.raiseExceptions:
-            keys = self.current_app().options.log_secret_keys
-            details = scrub_value((record.msg, record.args), extra_secret_keys=keys)
-            text = f"{traceback.format_exc()}Message and arguments: {details!r}\n"
-            text = scrub_value(text, extra_secret_keys=keys)
-            sys.stderr.write(f"--- Logging error ---\n{text}")
+        if not logging.raiseExceptions:
+            return
+        with contextlib.suppress(Exception):  # a log call must not raise
+            sys.stderr.write(f"--- Logging error ---\n{self._describe_error(record)}\n")
+
+    def _describe_error(self, record: logging.LogRecord) -> str:
+        keys = self.current_app().options.log_secret_keys
+        try:
+            details = repr(scrub_value((record.msg, record.args), extra_secret_keys=keys))
+        except Exception:
+            details = "(can't be printed)"
+        text = f"{traceback.format_exc()}Message and arguments: {details}"
+        return str(scrub_value(text, extra_secret_keys=keys))
 
 
 class RedactingFormatter(logging.Formatter):

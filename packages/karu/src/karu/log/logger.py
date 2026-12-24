@@ -81,6 +81,8 @@ class _DailyFileSink:
         self._lock = threading.Lock()
         self._day: date | None = None
         self._file: FileIO | None = None
+        self._open(self._clock.now().date())  # fail at startup when the file can't be written
+        self._close()
 
     def msg(self, message: str) -> None:
         line = f"{message}\n".encode(errors="backslashreplace")

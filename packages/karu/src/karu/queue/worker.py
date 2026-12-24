@@ -30,7 +30,12 @@ async def execute_envelope(
 ) -> Any:
     """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
     run = JobRun(manager, envelope, driver, receipt_id, connection)
-    return await run.execute(rethrow=rethrow)
+    try:
+        return await run.execute(rethrow=rethrow)
+    except Exception as exc:
+        if not run.settled:  # an error outside the job's body
+            await run.recover_from_crash(exc)
+        raise
 
 
 class Worker:

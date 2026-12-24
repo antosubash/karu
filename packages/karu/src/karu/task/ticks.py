@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
-import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from karu._internal.checks import positive_seconds
 from karu._internal.signals import wait_for_stop
 
 __all__ = ["Tick", "TickRunner"]
@@ -39,12 +39,7 @@ class Tick:
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
             raise ValueError("Tick.name must be a non-empty string.")
-        if (
-            isinstance(self.interval, bool)
-            or not math.isfinite(self.interval)
-            or self.interval <= 0
-        ):
-            raise ValueError("Tick.interval must be a finite number > 0.")
+        positive_seconds("Tick.interval", self.interval)
         if self.processes is not None:
             procs = (self.processes,) if isinstance(self.processes, str) else tuple(self.processes)
             if not procs or not all(isinstance(p, str) and p.strip() for p in procs):
@@ -102,8 +97,6 @@ class TickRunner:
                 result = tick.fn()
                 if inspect.isawaitable(result):
                     await result
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             await self._report(tick, exc)
 

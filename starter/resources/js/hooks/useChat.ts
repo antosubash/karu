@@ -26,6 +26,9 @@ export function messageText(message: ChatMessage): string {
 }
 
 function failureText(status: number): string {
+  if (status === 401) {
+    return "You are signed out. Sign in and try again.";
+  }
   if (status === 419) {
     return "This page has expired. Reload it and try again.";
   }
@@ -128,7 +131,8 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
           signal: controller.signal,
           headers: {
             "Content-Type": "application/json",
-            Accept: "text/event-stream",
+            // JSON too, so that Karu answers a failure with its status instead of a redirect.
+            Accept: "text/event-stream, application/json",
             ...(xsrf ? { "X-XSRF-TOKEN": xsrf } : {}),
           },
           // The server keeps the history, so only the new message is sent.
@@ -138,7 +142,10 @@ export function useChat(url: string, chatId: string, initial: ChatMessage[]) {
             messages: [question],
           }),
         });
-        if (!response.ok || !response.body) {
+        const streams = response.headers
+          .get("Content-Type")
+          ?.startsWith("text/event-stream");
+        if (!response.ok || !response.body || !streams) {
           return fail(failureText(response.status));
         }
         for await (const event of readEvents(response.body)) {

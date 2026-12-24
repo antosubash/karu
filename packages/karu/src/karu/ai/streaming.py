@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pydantic
 from pydantic_ai import CancellationToken, RunCancelled, UsageLimits
 from pydantic_ai.conversation_store import ConversationConflict, ConversationStore
-from pydantic_ai.exceptions import UserError
+from pydantic_ai.exceptions import ContentFilterError, UserError
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 
@@ -49,6 +49,7 @@ _LIMITED_USAGE = MappingProxyType(
     }
 )
 _FAILED = "Something went wrong while answering. Please try again."
+_REFUSED = "The model declined to answer this message."
 _OUTDATED = "This conversation is out of date. Reload it and try again."
 
 
@@ -76,8 +77,12 @@ class _EventStream(VercelAIEventStream[Any, Any]):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         app = require_app("karu.ai.chat()")
+        refused = isinstance(error, ContentFilterError)
+        if refused:
+            # The library only ends the stream here, which looks like an answer that was saved.
+            yield ErrorChunk(error_text=_REFUSED)
         outdated = _is_outdated_request(error)
-        if not outdated:
+        if not refused and not outdated:
             await app.error_reporter.report(error, phase="ai.chat")
         async for chunk in super().on_error(error):
             if isinstance(chunk, ErrorChunk) and (outdated or not app.config.app.debug):

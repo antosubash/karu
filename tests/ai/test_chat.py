@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from pydantic_ai import Agent, UsageLimits
+from pydantic_ai.exceptions import ContentFilterError
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -226,6 +227,23 @@ async def test_failure_is_reported_and_hidden_outside_debug(
     assert error["errorText"]
     assert [str(exc) for exc in reported] == ["key sk-123 refused"]
     assert (await client.get("/chat/c1", headers=ADA)).json() == []
+
+
+async def test_a_refused_answer_is_an_error_but_not_reported(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def refuse(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        yield "par"
+        raise ContentFilterError("blocked: sk-123")
+
+    reported = _record_reports(client, monkeypatch)
+    with client.fake_ai(FunctionModel(stream_function=refuse)):
+        refused = await client.post("/chat", json=_body("hi"), headers=ADA)
+    [error] = [e for e in _events(refused.text) if e["type"] == "error"]
+    assert "declined" in error["errorText"]
+    assert "sk-123" not in refused.text
+    assert reported == []
+    assert await _saved(client) == []
 
 
 async def test_a_message_waits_for_the_answer_before_it(client: TestClient) -> None:

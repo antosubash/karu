@@ -351,6 +351,15 @@ async def test_starter_chat_streams_stops_and_survives_a_reload(
         assert await page.locator("article").count() == 2
         await page.get_by_label("Message").fill("")
 
+    # So does one that a redirect to a page swallowed.
+    await page.route("**/chat", lambda route: route.fulfill(content_type="text/html", body="Hi"))
+    await page.get_by_label("Message").fill("Where to?")
+    await page.get_by_role("button", name="Send").click()
+    await page.wait_for_function("document.querySelector('#chat-message').value === 'Where to?'")
+    assert await page.locator("article").count() == 2
+    await page.unroute("**/chat")
+    await page.get_by_label("Message").fill("")
+
     # The browser restores the page as it was first loaded, before the answer.
     await page.get_by_role("link", name="Back to Welcome").click()
     await page.wait_for_url(f"{base_url}/")

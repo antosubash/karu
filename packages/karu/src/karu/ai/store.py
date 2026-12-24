@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from pydantic import TypeAdapter
+from pydantic import ConfigDict, TypeAdapter
 from pydantic_ai.conversation_store import (
     ConversationConflict,
     ConversationDetails,
@@ -23,8 +23,13 @@ from karu._internal.strings import validate_sql_identifier
 
 __all__ = ["DatabaseConversationStore"]
 
-_RECORDS: TypeAdapter[ConversationRecord] = TypeAdapter(ConversationRecord)
-_MESSAGES: TypeAdapter[ModelMessage] = TypeAdapter(ModelMessage)
+# Messages and records can carry bytes, which JSON can only hold as base64.
+_BYTES_AS_BASE64 = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+_MESSAGES: TypeAdapter[ModelMessage] = TypeAdapter(ModelMessage, config=_BYTES_AS_BASE64)
+# In a tuple, because Pydantic takes no config for a dataclass on its own.
+_RECORDS: TypeAdapter[tuple[ConversationRecord]] = TypeAdapter(
+    tuple[ConversationRecord], config=_BYTES_AS_BASE64
+)
 _WHOLE_HISTORY = 2**31 - 1
 
 
@@ -33,7 +38,7 @@ def _dump_metadata(metadata: Mapping[str, Any] | None) -> str | None:
 
 
 def _record_from_row(row: Mapping[str, Any]) -> ConversationRecord:
-    record = _RECORDS.validate_json(row["record_json"])
+    [record] = _RECORDS.validate_json(row["record_json"])
     record.title = row["title"]
     record.metadata = None if row["metadata_json"] is None else decode_json(row["metadata_json"])
     return record
@@ -122,7 +127,7 @@ class DatabaseConversationStore(ConversationStore):
         values = {
             "scope": record.scope,
             "revision": record.revision,
-            "record_json": _RECORDS.dump_json(record).decode(),
+            "record_json": _RECORDS.dump_json((record,)).decode(),
             # The app's clock, which pruning compares it with, not the library's wall clock.
             "updated_at": karu_date.now(),
         }

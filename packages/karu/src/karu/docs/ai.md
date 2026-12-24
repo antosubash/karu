@@ -80,10 +80,11 @@ MIGRATIONS = (ai.conversations_migration(),)
 ```
 
 - **Format.** Request and response use the Vercel AI SDK's stream format. `useChat` from `@ai-sdk/react` works as it is, and the starter app has a small hook without that dependency in `resources/js/hooks/useChat.ts`.
+- **Your own client.** Send `Accept: text/event-stream, application/json`. Without the second part, an expired session or an invalid request is answered with a redirect, as for a page.
 - **History.** The conversation is loaded from the database by the request's `id`. Only the new message is taken from the request, so a client can't rewrite the past.
 - **Ownership.** A conversation belongs to the signed-in user. Another user's id gives a 404, and a guest gets a 401. Pass `scope="..."` to choose the owner yourself, for example a random value kept in a guest's session. Use a value the client can't choose.
 - **Leaving.** When the client disconnects or presses stop, the run stops and the partial answer is saved.
-- **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on.
+- **Failures.** A run that fails is reported to the app's error reporter and is not saved, so the user can send the message again. The client sees the error text only when `APP_DEBUG` is on. An answer the provider's content filter blocks is not reported or saved either, and the client is told that the model declined.
 - **Two messages at once.** A message sent while another is being answered waits for its turn. With several server processes that can't be guaranteed: if another process changed the conversation in the meantime, the later answer is not saved, and the client is asked to reload.
 - **Limits.** One message may cause up to 50 model requests. Pass `usage_limits=` for other limits, for example `UsageLimits(total_tokens_limit=20_000)`. They apply to each message on its own, not to the whole conversation.
 

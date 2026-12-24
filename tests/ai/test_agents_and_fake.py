@@ -347,3 +347,19 @@ def test_the_pydantic_ai_banner_is_off_without_the_runner() -> None:
     code = "import os; from karu import ai; ai.Karu; assert os.environ['PYDANTIC_AI_NO_BANNER']"
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYDANTIC_AI")}
     subprocess.run([sys.executable, "-c", code], env=env, check=True)  # noqa: S603
+
+
+def test_base_url_reaches_a_provider_that_calls_it_api_base(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pydantic_ai import providers
+
+    class Provider:
+        credential_env_vars = ()
+
+        def __init__(self, *, api_key: str | None = None, api_base: str | None = None) -> None:
+            self.api_base = api_base
+
+    monkeypatch.setattr(providers, "infer_provider_class", lambda name: Provider)
+    env = read_testing_env({"LITELLM_BASE_URL": "http://localhost:4000"})
+    assert _build_provider("litellm", env).api_base == "http://localhost:4000"

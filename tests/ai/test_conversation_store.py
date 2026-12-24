@@ -9,9 +9,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai import DeferredToolRequests
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationConflict, InMemoryConversationStore
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 
 from karu import App, Options, ai
 from karu.config.env import read_testing_env
@@ -141,6 +149,27 @@ async def test_missing_tables_name_the_migration(tmp_path: Path) -> None:
                 await ai.DatabaseConversationStore(app).load("c")
     finally:
         await app.close()
+
+
+async def test_bytes_in_messages_and_records_are_saved(app: App) -> None:
+    raw = b"\x89PNG\xff"
+    messages = [
+        ModelRequest(parts=[UserPromptPart("x")], metadata={"raw": raw}),
+        ModelResponse(
+            parts=[ToolCallPart("draw", {"raw": raw}, tool_call_id="1")],
+            provider_details={"raw": raw},
+        ),
+        ModelRequest(parts=[ToolReturnPart("draw", raw, tool_call_id="1", metadata={"raw": raw})]),
+    ]
+    waiting = DeferredToolRequests(metadata={"1": {"raw": raw}})
+    async with app.scope():
+        store = app.ai.conversations
+        chat = Conversation(messages=messages, conversation_id="c", deferred_tool_requests=waiting)
+        await store.save(chat)
+        loaded = await store.load("c")
+        assert loaded is not None
+        assert len(loaded.messages) == 3
+        assert loaded.deferred_tool_requests is not None
 
 
 async def test_metadata_can_hold_a_date(app: App) -> None:

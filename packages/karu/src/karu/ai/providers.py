@@ -55,6 +55,8 @@ def _build_provider(name: str, env: Env) -> Any:
     )
     found = {"api_key": _first_set(env, key_names), "base_url": _first_set(env, url_names)}
     accepted = inspect.signature(provider_cls).parameters
+    if "api_base" in accepted:  # LiteLLM's name for it
+        found["api_base"] = found.pop("base_url")
     options = {key: value for key, value in found.items() if value and key in accepted}
     return provider_cls(**options) if options else infer_provider(name)
 

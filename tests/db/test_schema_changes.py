@@ -13,6 +13,7 @@ from enum import IntEnum
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+import aiosqlite
 import pytest
 
 from karu._internal.json import SecretStr
@@ -816,3 +817,29 @@ async def test_column_types_read_before_the_commit_are_not_kept(sqlite_db: DB) -
         await s.alter("t", lambda t: t.datetime("at").default(at))
         await asyncio.create_task(read(), context=contextvars.Context())
     assert await sqlite_db.table("t").value("at") == at
+
+
+async def test_a_cancelled_schema_transaction_turns_foreign_keys_back_on(
+    sqlite_db: DB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await Schema(sqlite_db).create("t", lambda t: t.id())
+    execute, started = aiosqlite.Connection.execute, asyncio.Event()
+
+    async def slow(self: aiosqlite.Connection, sql: str, *args: object) -> object:
+        if sql == "PRAGMA foreign_keys = ON":
+            started.set()
+            await asyncio.sleep(0.05)
+        return await execute(self, sql, *args)
+
+    async def change() -> None:
+        async with Schema(sqlite_db).transaction():
+            pass
+
+    monkeypatch.setattr(aiosqlite.Connection, "execute", slow)
+    task = asyncio.create_task(change())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert (await sqlite_db.select("PRAGMA foreign_keys"))[0]["foreign_keys"] == 1
+    assert await sqlite_db.table("t").count() == 0

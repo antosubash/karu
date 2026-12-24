@@ -496,10 +496,23 @@ async def test_aggregates_of_distinct_rows(db: DB) -> None:
     await Schema(db).create("pairs", lambda t: (t.integer("a"), t.integer("b")))
     pairs = db.table("pairs")
     await pairs.insert_many([{"a": 1, "b": 5}, {"a": 2, "b": 5}, {"a": 2, "b": 5}])
-    assert await pairs.distinct().sum("b") == 10
     assert await pairs.distinct().count() == 2
     assert await pairs.distinct().count("b") == 1
+    assert await pairs.distinct().sum("b") == 5
+    assert await pairs.distinct().select("a", "b").sum("b") == 10
 
 
 async def test_raw_filters_may_end_in_a_comment(db: DB) -> None:
     assert await (await _numbers(db)).where_raw("a = 1 -- first").count() == 1
+
+
+async def test_unions_leave_plain_arms_as_they_are(db: DB) -> None:
+    numbers = await _numbers(db)
+    limited = numbers.select("id", "a").limit(1)
+    assert len(await numbers.select("id", raw("1")).union_all(limited).get()) == 6
+
+
+async def test_distinct_rows_ordered_by_an_expression_after_another(db: DB) -> None:
+    down = raw("a * :k", {"k": -1})
+    query = (await _numbers(db)).select(raw("a * 2 as n"), down).distinct().order_by(down)
+    assert [row["n"] for row in await query.get()] == [10, 8, 6, 4, 2]

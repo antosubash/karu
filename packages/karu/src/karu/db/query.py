@@ -73,6 +73,10 @@ class Query(QueryWriteMixin):
         return self.select(*self.columns, *cols)
 
     def distinct(self) -> Query:
+        """Leave out repeated rows.
+
+        Without ``select()``, an aggregate of a column covers its distinct values.
+        """
         return replace(self, _distinct=True)
 
     def _build_where(self, boolean: str, col: str | RawExpr, op_or_val: Any, val: Any) -> Query:
@@ -327,6 +331,8 @@ class Query(QueryWriteMixin):
         if col == "*":
             return await exec_aggregate(rows, rows._select_over(lambda _: fn()))
         validate_identifier(col)
+        if self._distinct and not self.columns:
+            rows = rows.select(col)
 
         def expr(inner: Any) -> Any:
             if inner is None:
@@ -336,9 +342,7 @@ class Query(QueryWriteMixin):
         return await exec_aggregate(rows, rows._select_over(expr))
 
     async def count(self, col: str = "*") -> int:
-        # Over all distinct rows, a column would be counted once for every row.
-        rows = self.select(col) if self._distinct and not self.columns and col != "*" else self
-        return int(await rows._aggregate(sa.func.count, col) or 0)
+        return int(await self._aggregate(sa.func.count, col) or 0)
 
     async def sum(self, col: str) -> Any:
         return await self._aggregate(sa.func.sum, col)

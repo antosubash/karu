@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import itertools
 import uuid
@@ -139,18 +140,24 @@ class DB:
         # statement on ``conn`` would begin.
         driver: Any = (await conn.get_raw_connection()).driver_connection
 
-        async def release() -> None:
+        async def restore() -> None:
             try:
                 if driver.in_transaction:  # the commit failed, and the pragma needs none
                     await driver.rollback()
                 await driver.execute("PRAGMA foreign_keys = ON")
-            except BaseException as exc:
+            except Exception as exc:  # closed, as after a cancelled statement
                 await conn.invalidate(exc)
-                if not isinstance(exc, Exception):
-                    raise
-                # Otherwise the connection was closed, as after a cancelled statement.
             finally:
                 await conn.close()
+
+        async def release() -> None:
+            # Not stopped by a cancellation, or the pool gets a connection without the checks.
+            task = asyncio.create_task(restore())
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await asyncio.wait({task})
+                raise
 
         try:
             await driver.execute("PRAGMA foreign_keys = OFF")

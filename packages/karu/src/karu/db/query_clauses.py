@@ -366,8 +366,11 @@ def _union_stmt(first: Any, query: Any) -> Any:
         arms.append((other.to_select(), other.columns, bool(nested)))
     modes = [keep_all for _, keep_all in query.unions]
     if len(set(modes)) > 1 or any(nested for *_, nested in arms):
-        # All of them, because SQLAlchemy counts "*" as one column.
-        stmts = [_derived(stmt, columns) for stmt, columns, _ in arms]
+        # Also those with "*", which _derived() reports as the only column.
+        stmts = [
+            _derived(stmt, columns) if nested or _has_star(columns) else stmt
+            for stmt, columns, nested in arms
+        ]
     else:
         stmts = [stmt for stmt, *_ in arms]
     parts, current = stmts[:1], modes[0]
@@ -423,7 +426,9 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
         same = [found.ref for found in aliases.values() if found.expr == col]
         if not same and query._distinct and col in query.columns:
             before = query.columns[: query.columns.index(col)]
-            if not _has_star(before) and all(isinstance(c, str) for c in before):
+            # A fragment with a comma may hold several columns.
+            texts = [c.sql if isinstance(c, RawExpr) else c for c in before]
+            if not any("," in text or text.rstrip().endswith("*") for text in texts):
                 same = [sa.literal_column(str(len(before) + 1))]
         return same[0] if same else ref(col)
 

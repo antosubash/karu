@@ -296,12 +296,14 @@ async def test_assets_are_the_same_in_every_language(options: Options, tmp_path:
     )
     async with TestClient(opts) as client:
         await disk.put("logo.txt", b"Karu")
-        for path in ("/assets/app.css", "/vendor/ui/app.css", "/storage/logo.txt"):
+        for path in ("/assets/app.css", "/vendor/ui/app.css"):
             asset = await client.get(path, headers=ES)
             assert (path, asset.status_code, asset.headers.get("vary")) == (path, 200, None)
-        # A handler may pick a file by language.
-        terms = await client.get("/terms", headers=ES)
-        assert "accept-language" in terms.headers["vary"].lower()
+        # A handler may pick a file by language, and a stored file can be behind a login.
+        for path in ("/terms", "/storage/logo.txt"):
+            stored = await client.get(path, headers=ES)
+            assert (path, stored.status_code) == (path, 200)
+            assert {"cookie", "accept-language"} <= set(stored.headers["vary"].lower().split(", "))
 
 
 async def test_pages_receive_the_catalog_once_per_language(client: TestClient) -> None:

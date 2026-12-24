@@ -228,7 +228,6 @@ def mount_storage_routes(
                     active_disk, sig_method, norm, request.raw_query, url_prefix=route_prefix
                 )
                 signed_filename = verified.filename
-            request.same_for_everyone()
             return await disk_file(
                 active_disk,
                 norm,

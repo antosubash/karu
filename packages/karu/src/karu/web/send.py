@@ -135,7 +135,8 @@ async def send_file(
         out = dict(message)
         if out["type"] == "http.response.start":
             status = int(out["status"])
-            if status in (400, 416):  # built by FileResponse without the headers set above
+            if status in (400, 416) and status != resp.status:
+                # FileResponse built this error without the headers set above.
                 out["headers"] = [*out["headers"], *build_range_error_headers(extra).raw]
         elif not out.get("more_body", False):
             sent = True

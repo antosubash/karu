@@ -10,11 +10,10 @@ from typing import Any
 
 import click
 from rich.console import Console as RichConsole
-from rich.text import Text
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
-from karu.console._click import parse, unknown_command_message
+from karu.console._click import parse, split_params, unknown_command_message
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -22,10 +21,6 @@ __all__ = ["Console"]
 
 _DEFAULT_ISOLATION_TTL = 3600.0
 _HELP_FLAGS = frozenset({"-h", "--help"})
-
-
-def _print_error(console: RichConsole, message: str) -> None:
-    console.print(Text.assemble(("ERROR", "red"), " ", message), soft_wrap=True, highlight=False)
 
 
 def _wants_ticks(command: Command, ctx: ConsoleContext) -> bool:
@@ -142,9 +137,10 @@ class Console:
             self._console.print(f"karu {__version__}", markup=False)
             return 0
         cmd_name = "help" if raw_args[0] in _HELP_FLAGS else raw_args[0]
+        errors = ConsoleContext(console=self._console)
         command = self.commands.get(cmd_name)
         if command is None:
-            _print_error(self._console, unknown_command_message(cmd_name, self.commands))
+            errors.error(unknown_command_message(cmd_name, self.commands))
             return 1
 
         def echo(text: str) -> None:
@@ -155,7 +151,7 @@ class Console:
         except click.exceptions.Exit as exc:
             return exc.exit_code
         except click.UsageError as exc:
-            _print_error(self._console, exc.format_message())
+            errors.error(exc.format_message())
             if exc.ctx is not None:
                 echo(exc.ctx.get_usage())
             return exc.exit_code
@@ -168,9 +164,7 @@ class Console:
         self, command: Command, params: Mapping[str, Any], *, enter_app: bool = True
     ) -> int:
         """Run ``command`` with parsed ``params``, inside the app's lifespan when there is one."""
-        own = dict(params)
-        force = bool(own.pop("force", False))
-        isolated_code: int | None = own.pop("isolated", None)
+        own, force, isolated_code = split_params(params)
         ctx = ConsoleContext(
             app=self._app,
             console=self._console,

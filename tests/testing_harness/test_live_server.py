@@ -70,3 +70,19 @@ async def test_a_finished_download_is_not_reported_as_aborted(
             response = await http.get("/api/report")
             assert len(response.content) == 200_000
     assert statuses == [200, 200, 200]
+
+
+async def test_a_file_sent_as_an_error_page_keeps_one_copy_of_its_headers(tmp_path: Path) -> None:
+    path = tmp_path / "bad.html"
+    path.write_text("bad request")
+
+    async def page(_req: Request) -> Response:
+        response = file(path)
+        response.status = 400
+        response.headers["x-page"] = "1"
+        return response
+
+    async with TestClient(Options(routes=Routes(api=lambda r: r.get("/page", page)))) as client:
+        response = await client.get("/api/page")
+    assert response.status_code == 400
+    assert response.headers.get_list("x-page") == ["1"]

@@ -171,7 +171,7 @@ def test_no_duplicate_top_level_helper_functions() -> None:
     assert not duplicates, "Duplicate top-level functions found:\n" + "\n".join(sorted(duplicates))
 
 
-def test_all_registered_cli_commands_define_metadata_and_usage() -> None:
+def test_all_registered_cli_commands_define_metadata() -> None:
     seen: dict[str, object] = {}
     for cmd in (*standalone_commands(), *default_commands()):
         seen[cmd.name] = cmd

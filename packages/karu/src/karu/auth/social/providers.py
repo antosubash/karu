@@ -61,13 +61,12 @@ class GitHubProvider(OAuthProvider):
         return profile
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
-        verified = raw.get("email_verified")
         return self._build_user(
             raw,
             token_data,
             id=raw.get("id"),
             email=raw.get("email"),
-            email_verified=verified if isinstance(verified, bool) else None,
+            email_verified=raw.get("email_verified"),
             name=raw.get("name") or raw.get("login"),
             avatar=raw.get("avatar_url"),
         )

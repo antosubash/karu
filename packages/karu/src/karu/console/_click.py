@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import difflib
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 import click
 
 from karu.console.command import Command
 
-__all__ = ["build_command", "help_text", "parse", "parse_params", "unknown_command_message"]
+__all__ = [
+    "build_command",
+    "help_text",
+    "parse",
+    "parse_params",
+    "split_params",
+    "unknown_command_message",
+]
 
 # Commands known from other frameworks that Karu leaves out on purpose, with what to use.
 _REMOVED_HINTS = {
@@ -84,9 +91,15 @@ def parse(
     return build_command(command, echo=echo).make_context(command.name, list(args))
 
 
+def split_params(params: Mapping[str, Any]) -> tuple[dict[str, Any], bool, int | None]:
+    """Split parsed values into the command's own, ``--force`` and the ``--isolated`` code."""
+    own = dict(params)
+    return own, bool(own.pop("force", False)), own.pop("isolated", None)
+
+
 def parse_params(command: Command, args: Sequence[str] = ()) -> dict[str, Any]:
     """Return the values ``handle()`` finds in ``c.params`` when it runs with ``args``."""
-    return parse(command, args).params
+    return split_params(parse(command, args).params)[0]
 
 
 def help_text(command: Command) -> str:

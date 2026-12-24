@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 from collections import deque
-from collections.abc import Generator
 from datetime import date, datetime
 from decimal import Decimal
+from enum import Enum
+from types import GeneratorType
 from typing import Any, ClassVar, NoReturn
 from uuid import UUID
 
@@ -20,9 +21,6 @@ class SecretStr(pydantic.SecretStr):
     """Pydantic's ``SecretStr``, refused in JSON instead of written as asterisks."""
 
     __karu_refuse_json__: ClassVar[bool] = True
-
-    def __bool__(self) -> bool:
-        return bool(self._secret_value)
 
     @classmethod
     def __get_pydantic_core_schema__(
@@ -80,7 +78,7 @@ def _prepare_for_json(obj: Any) -> Any:
             if prepared is not MISSING:
                 out[str(k)] = prepared
         return out
-    if isinstance(obj, (list, tuple, set, frozenset, deque, Generator)):
+    if isinstance(obj, (list, tuple, set, frozenset, deque, GeneratorType)):
         return [item for item in (_prepare_for_json(v) for v in obj) if item is not MISSING]
     to_json = getattr(type(obj), "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
@@ -102,18 +100,12 @@ def _prepare_for_json(obj: Any) -> Any:
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return _prepare_for_json(obj.model_dump(mode="python"))
+    if isinstance(obj, Enum):
+        return _prepare_for_json(obj.value)
     return obj
 
 
-def _json_fallback(obj: Any) -> Any:
-    if _is_secret_refusal(obj):
-        _refuse_secret(obj)
-    if isinstance(obj, Decimal):
-        return _format_decimal(obj)
-    if isinstance(obj, (datetime, date)):
-        return obj.isoformat()
-    if isinstance(obj, UUID):
-        return str(obj)
+def _json_fallback(obj: Any) -> NoReturn:
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 

@@ -51,7 +51,7 @@ class MakeModelCommand:
 
     name = "make:model"
     with_startup_hooks = False
-    description = "Create a model class (-m/--migration, -f/--factory, --table=<name>)."
+    description = "Create a model class."
     params = make_params(
         click.Option(["-m", "--migration"], is_flag=True, help="Also create its migration."),
         click.Option(["-f", "--factory"], is_flag=True, help="Also create its factory."),

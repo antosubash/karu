@@ -31,7 +31,6 @@ __all__ = [
 
 
 _CONNECTION = click.Option(["--connection"], help="Queue connection, if not the default.")
-_QUEUE = click.Option(["--queue"], default="default", show_default=True, help="Queue name.")
 
 
 def _get_queue(c: ConsoleContext) -> Any | None:
@@ -239,7 +238,10 @@ class QueueClearCommand:
 
     name = "queue:clear"
     description = "Delete all jobs from the specified queue."
-    params = (_QUEUE, _CONNECTION)
+    params = (
+        click.Option(["--queue"], default="default", show_default=True, help="Queue name."),
+        _CONNECTION,
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         manager = _get_queue(c)

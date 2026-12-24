@@ -124,22 +124,24 @@ class RedisDriver:
 
     async def _run(self) -> None:
         while True:
-            pubsub = self._client().pubsub()
             try:
-                await pubsub.subscribe(self.channel)
-                self._ready.set()
-                async for item in pubsub.listen():
-                    if item.get("type") == "message":
-                        await self._deliver(item.get("data"))
-            except asyncio.CancelledError:
-                raise
+                await self._listen()
             except Exception:
                 _logger.warning("broadcast redis listener failed; reconnecting", exc_info=True)
-            finally:
-                self._ready.clear()
-                with contextlib.suppress(Exception):
-                    await pubsub.aclose()
             await asyncio.sleep(self._reconnect_delay)
+
+    async def _listen(self) -> None:
+        pubsub = self._client().pubsub()
+        try:
+            await pubsub.subscribe(self.channel)
+            self._ready.set()
+            async for item in pubsub.listen():
+                if item.get("type") == "message":
+                    await self._deliver(item.get("data"))
+        finally:
+            self._ready.clear()
+            with contextlib.suppress(Exception):  # must not replace a cancellation
+                await pubsub.aclose()
 
     async def _deliver(self, raw: Any) -> None:
         try:

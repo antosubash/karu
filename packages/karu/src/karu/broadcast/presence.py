@@ -102,7 +102,7 @@ class RedisPresence:
         self._loop_task: asyncio.Task[None] | None = None
         self._abandoned = False
 
-    # -- keys ----------------------------------------------------------------------
+    # -- keys --------------------------------------------------------------------------------
     def _keys(self, channel: str) -> list[str]:
         p = f"{self.prefix}:presence"
         return [f"{p}:{channel}", f"{p}:info:{channel}", f"{p}:owner:{channel}",

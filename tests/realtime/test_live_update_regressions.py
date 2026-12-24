@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from karu import App, Options, Routes
-from karu.broadcast import BroadcastMessage, LocalDriver
+from karu.broadcast import BroadcastMessage, LocalDriver, RedisDriver
 from karu.broadcast.history import LocalHistory
 from karu.config.env import read_testing_env
 from karu.reverb import (
@@ -26,22 +26,17 @@ from karu.reverb import (
 from karu.reverb.commands import build_reverb_asgi_app
 from karu.routing import Router
 from karu.testing import TestClient, WebSocketClosed, fake_broadcast
+from karu.testing.contracts._helpers import FrameRecorder
 from karu.testing.websocket import WebSocketSession
 
 
-class _Sock:
-    def __init__(self) -> None:
-        self.frames: list[dict[str, Any]] = []
-        self.close_code: int | None = None
-
-    async def send_json(self, payload: dict[str, Any]) -> None:
-        await asyncio.sleep(0)
-        self.frames.append(payload)
+class _Sock(FrameRecorder):
+    close_code: int | None = None
 
     async def close(self, code: int = 1000) -> None:
         self.close_code = code
 
-    def events(self) -> list[str]:
+    def names(self) -> list[str]:
         return [frame["event"] for frame in self.frames]
 
 
@@ -99,7 +94,7 @@ async def test_member_joining_during_the_roster_read_arrives_after_the_reply() -
     sock = _Sock()
     await subscribe_and_reply(hub, hub.connect(sock), "presence-x", member=ChannelMember("1"))
     await hub.flush()
-    assert sock.events() == [SUBSCRIPTION_SUCCEEDED, MEMBER_ADDED]
+    assert sock.names() == [SUBSCRIPTION_SUCCEEDED, MEMBER_ADDED]
 
 
 async def test_replay_longer_than_the_outbox_is_not_a_slow_consumer() -> None:
@@ -189,7 +184,7 @@ async def test_restarted_history_never_passes_for_the_old_sequence(
     await publish(LocalDriver(hub, history=10), 7)
     await subscribe_and_reply(hub, hub.connect(sock), "feed", member=None, since_seq=seen)
     await hub.flush()
-    assert sock.events() == [SUBSCRIPTION_SUCCEEDED, RESUME_FAILED]
+    assert sock.names() == [SUBSCRIPTION_SUCCEEDED, RESUME_FAILED]
 
 
 async def test_local_history_forgets_idle_channels(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,3 +267,18 @@ async def test_broadcast_fake_entered_twice_restores_the_original() -> None:
         fake.assert_broadcast("Tick", times=1)
         await broadcaster.publish("news", "Tock", {})
         fake.assert_not_broadcast("Tock")
+
+
+async def test_redis_listener_retries_when_the_client_cannot_be_built() -> None:
+    calls = 0
+
+    def client() -> Any:
+        nonlocal calls
+        calls += 1
+        raise ValueError("bad redis url")
+
+    driver = RedisDriver(client, ChannelHub(), reconnect_delay=0, presence=False)
+    driver.start_soon()
+    while calls < 3:
+        await asyncio.sleep(0)
+    await driver.stop()

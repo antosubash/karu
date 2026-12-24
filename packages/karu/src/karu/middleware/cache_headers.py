@@ -20,13 +20,16 @@ _CACHEABLE_STATUSES = frozenset({200, 203, 206, 304})
 _LIFETIMES = ("max-age", "s-maxage", "stale-while-revalidate", "stale-if-error")
 
 
-def _allows_reuse(cache_control: str) -> bool:
+def _without_reuse(cache_control: str) -> str:
+    """Return the value for responses that caches must not reuse, such as redirects."""
     directives = cache_directives(cache_control)
-    if directives.keys() & {"no-store", "no-cache"}:
-        return False
-    return "public" in directives or any(
-        directives.get(name, "0").strip('"') != "0" for name in _LIFETIMES
+    allows_reuse = not directives.keys() & {"no-store", "no-cache"} and (
+        "public" in directives
+        or any(directives.get(name, "0").strip('"') != "0" for name in _LIFETIMES)
     )
+    if not allows_reuse:
+        return cache_control
+    return "private" if "private" in directives else ""
 
 
 class CacheHeaders:
@@ -34,8 +37,9 @@ class CacheHeaders:
 
     A ``cache_control`` that lets caches reuse a response is only added to successful GET and HEAD
     responses, so redirects and form posts are never cached. A restrictive one, such as
-    ``no-store``, ``private`` or ``max-age=0``, goes on every response the handler returns. An
-    error raised in the handler becomes a response further out and gets neither.
+    ``no-store``, ``private`` or ``max-age=0``, goes on every response the handler returns, and
+    ``private, max-age=60`` leaves ``private`` on the others. An error raised in the handler
+    becomes a response further out and gets neither.
     """
 
     def __init__(
@@ -46,14 +50,15 @@ class CacheHeaders:
     ) -> None:
         self._cache_control = cache_control
         self._etag = etag
-        self._allows_reuse = _allows_reuse(cache_control)
+        self._elsewhere = _without_reuse(cache_control)
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
         is_read = request.method in ("GET", "HEAD")
-        applies = not self._allows_reuse or (is_read and resp.status in _CACHEABLE_STATUSES)
-        if self._cache_control and applies and "cache-control" not in resp.headers:
-            resp = resp.with_header("Cache-Control", self._cache_control)
+        is_cacheable = is_read and resp.status in _CACHEABLE_STATUSES
+        value = self._cache_control if is_cacheable else self._elsewhere
+        if value and "cache-control" not in resp.headers:
+            resp = resp.with_header("Cache-Control", value)
 
         if (
             self._etag

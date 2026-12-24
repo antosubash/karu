@@ -14,6 +14,7 @@ from karu._internal.errors import (
 )
 
 READ_AHEAD = 65536
+UNREAD_BODY_TIMEOUT = 60.0  # when the body timeout is off
 
 type ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
 
@@ -197,8 +198,9 @@ class BoundedReceive:
 
     async def _wait_for_reader(self) -> None:
         self._reader_moved.clear()
+        patience = self._body_timeout if self._body_timeout > 0 else UNREAD_BODY_TIMEOUT
         try:
-            async with asyncio.timeout(self._body_timeout if self._body_timeout > 0 else None):
+            async with asyncio.timeout(patience):
                 await self._reader_moved.wait()
         except TimeoutError:
             self._abandoned = not self._stream_started
@@ -210,6 +212,7 @@ class BoundedReceive:
         Body chunks that arrive meanwhile stay in the buffer for a handler that still reads the
         request, but never much more than ``READ_AHEAD``. When nobody starts to read a longer body
         within the body timeout, it is dropped, because the disconnect only arrives behind it.
+        A reader that pauses keeps its bytes, so its disconnect is noticed once it reads on.
         A slow upload is no error here, only for the code that waits for it.
         """
         try:

@@ -79,7 +79,7 @@ def keep_cookies_private(resp: Response) -> Response:
     """
     if not resp.cookies and "set-cookie" not in resp.headers:
         return resp
-    directives = cache_directives(resp.headers.get("cache-control", ""))
+    directives = cache_directives(", ".join(resp.headers.getlist("cache-control")))
     if directives.keys() & {"private", "no-store"} or not (
         directives.keys() & {"public", "max-age", "s-maxage"}
     ):

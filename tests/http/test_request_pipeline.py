@@ -258,9 +258,13 @@ async def test_watcher_does_not_outrun_an_active_reader() -> None:
     assert bounded.disconnected.is_set()
 
 
-async def test_a_disconnect_is_noticed_behind_a_large_unread_body() -> None:
+@pytest.mark.parametrize("body_timeout", [0.05, 0])
+async def test_a_disconnect_is_noticed_behind_a_large_unread_body(
+    body_timeout: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("karu.web.body.UNREAD_BODY_TIMEOUT", 0.05)
     receive = body_messages(*[b"x" * READ_AHEAD] * 3)
-    bounded = BoundedReceive(receive, max_bytes=10 * READ_AHEAD, body_timeout=0.05)
+    bounded = BoundedReceive(receive, max_bytes=10 * READ_AHEAD, body_timeout=body_timeout)
     watcher = asyncio.create_task(bounded.watch_disconnect())
     await asyncio.sleep(0.01)
     assert len(receive.left) == 2  # not the whole upload is held in memory
@@ -561,6 +565,23 @@ async def test_stale_or_shared_lifetimes_count_as_reuse(value: str) -> None:
     mw = CacheHeaders(cache_control=value)
     app = make_app(lambda r: r.middleware(mw).post("/form", ok))
     assert (await fetch(app, "POST", "/form")).header("cache-control") is None
+
+
+async def test_a_private_lifetime_still_keeps_other_responses_private() -> None:
+    mw = CacheHeaders(cache_control="private, max-age=60")
+    app = make_app(lambda r: r.middleware(mw).post("/form", ok))
+    assert (await fetch(app, "POST", "/form")).header("cache-control") == "private"
+
+
+async def test_a_second_cache_control_line_is_kept_private_too() -> None:
+    async def handler(_request: web.Request) -> web.Response:
+        resp = web.text("hi", headers={"Cache-Control": "no-cache"})
+        resp = resp.with_cookie(new_cookie("seen", "1"))
+        return resp.with_header("Cache-Control", "public, max-age=60", append=True)
+
+    app = make_app(lambda r: r.get("/", handler))
+    value = (await fetch(app, "GET", "/")).header("cache-control")
+    assert value == "private, no-cache, max-age=60"
 
 
 async def test_a_raw_set_cookie_header_is_kept_private_too() -> None:

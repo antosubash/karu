@@ -264,12 +264,18 @@ async def test_file_skips_an_empty_input_of_the_same_name(client: TestClient) ->
         (["d[0][]", "d[1][]"], [[], ["f"]]),
         (["d[0][x]", "d[1][x]"], [{}, {"x": "f"}]),
         (["d[0]", "d[1]"], ["f"]),
-        (["d[1][x]", "d[0][x]"], [{"x": "f"}]),
+        (["d[1][x]", "d[0][x]"], [{}, {"x": "f"}]),
     ],
 )
 def test_only_rows_before_a_filled_one_are_kept(keys: list[str], expected: list[Any]) -> None:
-    # The first key is left empty, except in the last case, where the first is filled.
-    values = ["", "f"] if keys[0] < keys[1] else ["f", ""]
+    # The value of row 0 is left empty, as an untouched file input is.
+    values = ["f" if key.startswith("d[1]") else "" for key in keys]
     pairs = list(zip(keys, values, strict=True))
 
     assert nest_pairs(pairs, skip=lambda value: value == "") == {"d": expected}
+
+
+def test_an_empty_row_at_the_end_is_dropped() -> None:
+    pairs = [("d[0][x]", "f"), ("d[1][x]", "")]
+
+    assert nest_pairs(pairs, skip=lambda value: value == "") == {"d": [{"x": "f"}]}

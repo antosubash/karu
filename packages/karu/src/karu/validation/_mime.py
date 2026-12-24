@@ -12,9 +12,9 @@ SNIFF_BYTES = 65536
 """How many leading bytes ``FileRule`` passes to ``sniff_mime`` (enough for OOXML entry names)."""
 
 _OOXML = (
-    (b"word/", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    (b"xl/", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    (b"ppt/", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+    (b"word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    (b"xl", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    (b"ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
 )
 _FTYP_BRANDS = {
     b"qt  ": "video/quicktime",
@@ -45,6 +45,7 @@ _HTML_PREFIXES = (
     b"<iframe",
 )
 _DOCTYPE_HTML_RE = re.compile(rb"<!doctype[ \t\n\r\f]+html(?:[ \t\n\r>/]|$)")
+_ZIP_ENTRY_RE = re.compile(rb"PK\x03\x04.{26}(?=([!-~]{1,255}))", re.DOTALL)
 _TAG_DELIMS = frozenset(b" \t\n\r>/")
 _TEXT_CONTROL_OK = frozenset(b"\t\n\r\f\x1b")
 
@@ -54,9 +55,12 @@ def _sniff_zip(head: bytes) -> str:
         declared = head[38:120].split(b"PK", 1)[0]
         if declared.startswith(b"application/vnd.oasis.opendocument."):
             return declared.decode("ascii", "replace")
-    if b"[Content_Types].xml" in head:
-        for marker, mime in _OOXML:
-            if marker in head:
+    names = _ZIP_ENTRY_RE.findall(head)
+    # Excel writes [Content_Types].xml first and openpyxl last, but both name a package part early.
+    if any(name.startswith((b"[Content_Types].xml", b"_rels/", b"docProps/")) for name in names):
+        folders = {name.partition(b"/")[0] for name in names}
+        for folder, mime in _OOXML:
+            if folder in folders:
                 return mime
     return "application/zip"
 

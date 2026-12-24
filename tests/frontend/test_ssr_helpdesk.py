@@ -203,7 +203,7 @@ async def test_merges_pydantic_defaults_without_clobbering_none_or_unset() -> No
             field(
                 "new_tag_color",
                 lambda v, _ctx: captured_explicit_none.append(v),
-                In(("slate", "teal")),
+                lambda v, _ctx: v is not None,
             ),
         )
     assert captured_explicit_none == [None]

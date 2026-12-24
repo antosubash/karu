@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from typing import Any
 
 from karu._internal.scope import get_attr_without_masking
@@ -13,8 +13,8 @@ from karu.validation._rules_file import FileRule, ImageRule, sniff_mime
 from karu.validation.rule import (
     ValidationContext,
     call_rule_fn,
-    get_dot_value,
     normalize_rule_result,
+    request_user,
 )
 
 __all__ = [
@@ -37,7 +37,18 @@ __all__ = [
     "sniff_mime",
 ]
 
-_MISSING: Any = object()
+
+def _is_blank(value: Any) -> bool:
+    return value is None or value == "" or value == []
+
+
+def _hashable(value: Any) -> Hashable:
+    """Return a hashable stand-in for JSON data, equal only for equal values."""
+    if isinstance(value, Mapping):
+        return "map", frozenset((key, _hashable(item)) for key, item in value.items())
+    if isinstance(value, list):
+        return "list", tuple(_hashable(item) for item in value)
+    return value
 
 
 class Password:
@@ -47,6 +58,8 @@ class Password:
         self._rule = rule
 
     def check(self, value: Any, _ctx: ValidationContext) -> list[str]:
+        if value is None:
+            return []
         if not isinstance(value, str):
             return ["The password must be a string."]
         return self._rule.validate(value)
@@ -68,9 +81,8 @@ class CurrentPassword:
         if hasher is None:
             raise RuntimeError("CurrentPassword rule requires an active app.hasher.")
         user = ctx.user
-        if user is None and ctx.request is not None:
-            user_attr = getattr(ctx.request, "user", None)
-            user = user_attr() if callable(user_attr) else user_attr
+        if user is None:
+            user = request_user(ctx.request)
         if user is None:
             return self._message or "The password is incorrect."
         from karu.auth.contracts import Authenticatable
@@ -91,6 +103,8 @@ class Contains:
         self._needles = needles
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
+        if value is None:
+            return None
         if not isinstance(value, str) or any(n not in value for n in self._needles):
             return f"The {ctx.field_path} must contain {', '.join(self._needles)}."
         return None
@@ -98,12 +112,10 @@ class Contains:
 
 class Distinct:
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-            seen: list[Any] = []
-            for item in value:
-                if item in seen:
-                    return f"The {ctx.field_path} field has a duplicate value."
-                seen.append(item)
+        if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+            return None
+        if len({_hashable(item) for item in value}) < len(value):
+            return f"The {ctx.field_path} field has a duplicate value."
         return None
 
 
@@ -112,7 +124,9 @@ class In:
         self._values = tuple(values)
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value not in self._values:
+        if value is None:
+            return None
+        if value not in self._values and ctx.final(value) not in self._values:
             return f"The selected {ctx.field_path} is invalid."
         return None
 
@@ -122,7 +136,7 @@ class NotIn:
         self._values = tuple(values)
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value in self._values:
+        if value in self._values or ctx.final(value) in self._values:
             return f"The selected {ctx.field_path} is invalid."
         return None
 
@@ -153,8 +167,7 @@ class RequiredIf:
         self._expected = expected
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        other_val = get_dot_value(ctx.data, self._other, None)
-        if other_val == self._expected and value in (None, "", []):
+        if self._expected in ctx.other(self._other) and _is_blank(value):
             return f"The {ctx.field_path} field is required when {self._other} is {self._expected}."
         return None
 
@@ -164,8 +177,8 @@ class RequiredWithout:
         self._other = other_field
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        other_val = get_dot_value(ctx.data, self._other, None)
-        if other_val in (None, "", []) and value in (None, "", []):
+        other, _ = ctx.other(self._other)
+        if _is_blank(other) and _is_blank(value):
             return f"The {ctx.field_path} field is required when {self._other} is not present."
         return None
 
@@ -176,7 +189,7 @@ class Confirmed:
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
         other = self._confirmation_field or f"{ctx.field_path}_confirmation"
-        if get_dot_value(ctx.data, other, _MISSING) != value:
+        if ctx.other(other)[0] != value:
             return f"The {ctx.field_path} confirmation does not match."
         return None
 

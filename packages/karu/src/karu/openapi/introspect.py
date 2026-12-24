@@ -5,13 +5,16 @@ from __future__ import annotations
 import ast
 import inspect
 import textwrap
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel
+from karu.validation._typed import declared_fields
+from karu.validation.validator import validate_request
 
 __all__ = [
+    "BEARER_SCHEME",
+    "SESSION_SCHEME",
     "InferredValidation",
     "RouteMiddlewareHints",
     "infer_handler_validation",
@@ -22,23 +25,23 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class InferredValidation:
-    """Pydantic models inferred from in-body ``await req.validate(...)`` calls."""
+    """Models inferred from the validation calls in a handler's body."""
 
-    body: type[BaseModel] | None = None
-    query: type[BaseModel] | None = None
+    body: type[Any] | None = None
+    query: type[Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class RouteMiddlewareHints:
     """OpenAPI security and error-response hints derived from route middleware."""
 
-    requires_auth: bool = False
+    auth_scheme: str | None = None
     throttled: bool = False
     precognitive: bool = False
 
 
-def _is_pydantic_model(obj: Any) -> bool:
-    return isinstance(obj, type) and issubclass(obj, BaseModel)
+BEARER_SCHEME = "bearerAuth"
+SESSION_SCHEME = "sessionAuth"
 
 
 def _resolve_ast_expr(
@@ -58,13 +61,23 @@ def _resolve_ast_expr(
     return None
 
 
-def _extract_model_arg(call: ast.Call) -> ast.AST | None:
-    if call.args:
-        return call.args[0]
-    for kw in call.keywords:
-        if kw.arg in ("cls", "schema", "model"):
-            return kw.value
-    return None
+def _is_true(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is True
+
+
+def _validation_call(
+    call: ast.Call, resolve: Callable[[ast.AST], Any]
+) -> tuple[bool, ast.AST | None] | None:
+    """Return (query only, model argument) for a Karu validation call, else None."""
+    keywords = {kw.arg: kw.value for kw in call.keywords}
+    if resolve(call.func) is validate_request:
+        position, query_only = 1, _is_true(keywords.get("query_only"))
+    elif isinstance(call.func, ast.Attribute) and call.func.attr in ("validate", "validate_query"):
+        position, query_only = 0, call.func.attr == "validate_query"
+    else:
+        return None
+    model = call.args[position] if len(call.args) > position else keywords.get("cls")
+    return query_only, model
 
 
 def _walk_own_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
@@ -81,7 +94,7 @@ def _walk_own_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.
 
 
 def infer_handler_validation(handler: Any) -> InferredValidation:
-    """Inspect a handler's AST for ``await <req>.validate(Model)`` / ``validate_query(Model)``."""
+    """Find the models a handler validates: ``await request.validate(Model)`` and its variants."""
     target = handler
     try:
         target = inspect.unwrap(handler)
@@ -108,32 +121,21 @@ def infer_handler_validation(handler: Any) -> InferredValidation:
     raw_globals = getattr(target, "__globals__", None)
     globals_ns: Mapping[str, Any] = raw_globals if isinstance(raw_globals, Mapping) else {}
 
-    body_model: type[BaseModel] | None = None
-    query_model: type[BaseModel] | None = None
-
+    models: dict[bool, type[Any]] = {}
     for node in _walk_own_body(fn_node):
-        if not isinstance(node, ast.Await):
+        if not isinstance(node, ast.Await) or not isinstance(node.value, ast.Call):
             continue
-        call = node.value
-        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+        found = _validation_call(
+            node.value, lambda expr: _resolve_ast_expr(expr, nonlocals, globals_ns)
+        )
+        query_only, arg = found or (False, None)
+        if arg is None:
             continue
-        method_name = call.func.attr
-        if method_name not in ("validate", "validate_query"):
-            continue
-        arg_node = _extract_model_arg(call)
-        if arg_node is None:
-            continue
-        resolved = _resolve_ast_expr(arg_node, nonlocals, globals_ns)
-        if not _is_pydantic_model(resolved):
-            continue
-        if method_name == "validate" and body_model is None:
-            body_model = resolved
-        elif method_name == "validate_query" and query_model is None:
-            query_model = resolved
-        if body_model is not None and query_model is not None:
-            break
+        model = _resolve_ast_expr(arg, nonlocals, globals_ns)
+        if declared_fields(model):
+            models.setdefault(query_only, model)
 
-    return InferredValidation(body=body_model, query=query_model)
+    return InferredValidation(body=models.get(False), query=models.get(True))
 
 
 def resolve_route_middleware(app: Any, route: Any) -> tuple[Any, ...]:
@@ -150,6 +152,13 @@ def resolve_route_middleware(app: Any, route: Any) -> tuple[Any, ...]:
     return (*global_items, *stack_items, *route_items)
 
 
+def _uses_session(authenticate: Any) -> bool:
+    from karu.auth.guard import SessionGuard
+
+    guard = getattr(authenticate, "_guard", None)  # None stands for the app's session guard
+    return guard is None or isinstance(guard, SessionGuard)
+
+
 def inspect_route_middleware(app: Any, route: Any) -> RouteMiddlewareHints:
     """Derive OpenAPI security and error-response hints from a route's resolved middleware."""
     from karu.auth.middleware import Authenticate
@@ -157,24 +166,22 @@ def inspect_route_middleware(app: Any, route: Any) -> RouteMiddlewareHints:
     from karu.rate.middleware import Throttle
     from karu.validation.precognition import HandlePrecognition
 
-    requires_auth = False
+    auth_scheme: str | None = None
     throttled = False
     precognitive = bool(getattr(route, "precognitive", False))
 
     for mw in resolve_route_middleware(app, route):
-        if (
-            isinstance(mw, Authenticate)
-            or mw is Authenticate
-            or (isinstance(mw, ViaGuard) and not getattr(mw, "_optional", False))
-        ):
-            requires_auth = True
+        if mw is Authenticate or isinstance(mw, Authenticate):
+            auth_scheme = SESSION_SCHEME if _uses_session(mw) else BEARER_SCHEME
+        elif isinstance(mw, ViaGuard) and not getattr(mw, "_optional", False):
+            auth_scheme = BEARER_SCHEME
         if isinstance(mw, Throttle) or mw is Throttle:
             throttled = True
         if isinstance(mw, HandlePrecognition) or mw is HandlePrecognition:
             precognitive = True
 
     return RouteMiddlewareHints(
-        requires_auth=requires_auth,
+        auth_scheme=auth_scheme,
         throttled=throttled,
         precognitive=precognitive,
     )

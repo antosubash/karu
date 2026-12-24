@@ -1,96 +1,258 @@
-"""Resolve the declared type at a dotted field path and parse raw values against it."""
+"""Follow dotted field paths through a declared type and the submitted data side by side."""
 
 from __future__ import annotations
 
 import dataclasses
 import types
-from collections.abc import Mapping, Sequence
-from decimal import Decimal
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from functools import lru_cache
-from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    TypeAliasType,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
 
-from pydantic import MISSING, BaseModel, TypeAdapter
+from pydantic import MISSING, AliasChoices, AliasPath, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-__all__ = ["UNRESOLVED", "annotation_at_path", "db_bind_value", "parse_at_path"]
+__all__ = [
+    "UNRESOLVED",
+    "FieldTarget",
+    "declared_fields",
+    "field_input_keys",
+    "iter_types",
+    "locate",
+    "locate_one",
+    "parse_as",
+    "read_validated",
+    "strip_union_labels",
+    "wrap_single_values",
+]
 
 UNRESOLVED: Any = object()
-_NUMERIC_SCALARS: tuple[type[Any], ...] = (int, float, Decimal)
+type _Keys = tuple[str | int, ...]
 
 
-def _unwrap(tp: Any) -> Any:
-    """Strip Annotated / Optional / MISSING wrappers to the effective declared type."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class FieldTarget:
+    """One field that a rule applies to."""
+
+    path: str
+    """Dotted path of the submitted key, so aliases appear as the client sent them."""
+    names: tuple[str, ...]
+    """The same path in the model's own field names."""
+    annotation: Any
+    """The declared type, or ``UNRESOLVED``."""
+    value: Any
+    """The submitted value, or ``UNRESOLVED`` when the client left it out."""
+
+
+def _expand_alias(tp: Any) -> Any:
+    """Return what a ``type X = ...`` alias stands for, or ``tp`` itself."""
     while True:
-        origin = get_origin(tp)
-        if origin is Annotated:
-            tp = get_args(tp)[0]
-        elif origin in (Union, types.UnionType):
-            declared = [a for a in get_args(tp) if a is not type(None) and a is not MISSING]
-            if len(declared) != 1:
-                return tp
-            tp = declared[0]
+        if isinstance(tp, TypeAliasType):
+            tp = tp.__value__
+        elif isinstance(origin := get_origin(tp), TypeAliasType):
+            tp = origin.__value__[get_args(tp)]
         else:
             return tp
 
 
-def _field_type(owner: Any, name: str) -> Any:
-    if isinstance(owner, type) and issubclass(owner, BaseModel):
-        fields = owner.model_fields
-        info = fields.get(name) or next(
-            (f for f in fields.values() if name in (f.alias, f.validation_alias)), None
-        )
-        return info.annotation if info is not None else UNRESOLVED
-    if isinstance(owner, type) and (
-        dataclasses.is_dataclass(owner) or hasattr(owner, "__annotations__")
-    ):
-        try:
-            hints = get_type_hints(owner, include_extras=True)
-        except Exception:
-            return UNRESOLVED
-        return hints.get(name, UNRESOLVED)
-    return UNRESOLVED
+def _union_choices(tp: Any) -> list[Any]:
+    if get_origin(tp) not in (Union, types.UnionType):
+        return []
+    return [arg for arg in get_args(tp) if arg is not type(None) and arg is not MISSING]
 
 
-def annotation_at_path(cls: Any, path: str) -> Any:
-    """Return the declared annotation at a concrete dotted path ("lines.0.id"), else UNRESOLVED."""
-    current: Any = cls
-    for segment in path.split("."):
-        current = _unwrap(current)
-        origin = get_origin(current)
-        args = get_args(current)
-        if segment.isdigit() and origin is not None and isinstance(origin, type):
-            if issubclass(origin, Mapping):
-                current = args[1] if len(args) == 2 else UNRESOLVED
-            elif issubclass(origin, Sequence) or origin in (list, tuple, set, frozenset):
-                current = args[0] if args else UNRESOLVED
-            else:
-                return UNRESOLVED
-        elif origin is not None and isinstance(origin, type) and issubclass(origin, Mapping):
-            current = args[1] if len(args) == 2 else UNRESOLVED
+def _unwrap(tp: Any) -> Any:
+    """Strip aliases and Annotated / Optional / MISSING wrappers to the effective declared type."""
+    while True:
+        tp = _expand_alias(tp)
+        if get_origin(tp) is Annotated:
+            tp = get_args(tp)[0]
+        elif len(choices := _union_choices(tp)) == 1:
+            tp = choices[0]
         else:
-            current = _field_type(current, segment)
-        if current is UNRESOLVED:
+            return tp
+
+
+def iter_types(annotation: Any) -> Iterator[Any]:
+    """Yield every type and ``Annotated`` marker that an annotation is made of."""
+    pending, seen = [annotation], []
+    while pending:
+        tp = _expand_alias(pending.pop())
+        if any(tp is known for known in seen):
+            continue
+        seen.append(tp)
+        origin = get_origin(tp)
+        if origin is None:
+            yield tp
+            continue
+        if origin is not Annotated:
+            yield origin
+        if origin is not Literal:
+            pending.extend(get_args(tp))
+
+
+def _pydantic_fields(tp: Any) -> Mapping[str, Any]:
+    fields = getattr(tp, "__pydantic_fields__", None) if isinstance(tp, type) else None
+    return fields if isinstance(fields, Mapping) else {}
+
+
+def declared_fields(tp: Any) -> dict[str, Any]:
+    """Return the field annotations of a Pydantic model, dataclass or TypedDict, else ``{}``."""
+    if fields := _pydantic_fields(tp):
+        return {
+            name: Annotated[(info.annotation, *info.metadata)] if info.metadata else info.annotation
+            for name, info in fields.items()
+        }
+    if not isinstance(tp, type) or not (dataclasses.is_dataclass(tp) or is_typeddict(tp)):
+        return {}
+    try:
+        return get_type_hints(tp, include_extras=True)
+    except (NameError, TypeError):  # a forward reference that can't be resolved here
+        return dict(getattr(tp, "__annotations__", {}))
+
+
+def field_input_keys(owner: Any, name: str) -> list[_Keys]:
+    """Return the input locations Pydantic reads a field from, in the order it tries them."""
+    info = _pydantic_fields(owner).get(name)
+    alias = getattr(info, "validation_alias", None)
+    if alias is None:
+        return [(name,)]
+    config = getattr(owner, "model_config", None) or getattr(owner, "__pydantic_config__", {})
+    keys: list[_Keys] = []
+    if config.get("validate_by_alias") is not False:
+        for choice in alias.choices if isinstance(alias, AliasChoices) else [alias]:
+            keys.append(tuple(choice.path) if isinstance(choice, AliasPath) else (choice,))
+    if not keys or config.get("validate_by_name") or config.get("populate_by_name"):
+        keys.append((name,))
+    return keys
+
+
+def _find_field(owner: Any, segment: str) -> str | None:
+    """Return the name of the field that ``segment`` refers to by name or alias."""
+    fields = declared_fields(owner)
+    if segment in fields:
+        return segment
+    return next((name for name in fields if (segment,) in field_input_keys(owner, name)), None)
+
+
+def _item_type(tp: Any, segment: str) -> Any:
+    """Return the declared type of one item in a list, tuple, set or mapping type."""
+    origin, args = get_origin(tp), get_args(tp)
+    if not isinstance(origin, type) or not args:
+        return UNRESOLVED
+    if issubclass(origin, Mapping):
+        return args[1] if len(args) == 2 else UNRESOLVED
+    if not issubclass(origin, Collection) or not segment.isdecimal():
+        return UNRESOLVED
+    if origin is tuple and args[-1] is not Ellipsis:
+        return args[int(segment)] if int(segment) < len(args) else UNRESOLVED
+    return args[0]
+
+
+def _is_list(node: Any) -> bool:
+    return isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray))
+
+
+def _read(node: Any, keys: _Keys) -> Any:
+    for key in keys:
+        if isinstance(node, Mapping) and key in node:
+            node = node[key]
+        elif _is_list(node) and str(key).isdecimal() and int(key) < len(node):
+            node = node[int(key)]
+        else:
             return UNRESOLVED
-    return current
+    return node
+
+
+def locate(cls: Any, data: Any, pattern: str) -> Iterator[FieldTarget]:
+    """Yield each field that ``pattern`` names, with ``*`` standing for every item.
+
+    A field the client left out is still yielded, with ``UNRESOLVED`` as its value, so that
+    rules such as ``RequiredIf`` can report it.
+    """
+
+    def _walk(
+        node: Any, tp: Any, segments: list[str], path: _Keys, names: tuple[str, ...], in_item: bool
+    ) -> Iterator[FieldTarget]:
+        if not segments:
+            yield FieldTarget(".".join(map(str, path)), names, tp, node)
+            return
+        tp = _unwrap(tp)
+        segment, rest = segments[0], segments[1:]
+        if segment == "*":
+            items = (
+                node.items()
+                if isinstance(node, Mapping)
+                else enumerate(node)
+                if _is_list(node)
+                else ()
+            )
+            for key, item in items:
+                step = str(key)
+                yield from _walk(
+                    item, _item_type(tp, step), rest, (*path, step), (*names, step), True
+                )
+            return
+        if in_item and node is not UNRESOLVED and not isinstance(node, Mapping):
+            return  # an item of another shape, which Pydantic has already judged
+        name = _find_field(tp, segment)
+        if name is None and rest and (name := _find_field(tp, ".".join(segments))):
+            rest = []  # an alias that contains dots
+        if name is None:
+            name, child, candidates = segment, _item_type(tp, segment), [(segment,)]
+        else:
+            child, candidates = declared_fields(tp)[name], field_input_keys(tp, name)
+        for keys in candidates:
+            if (value := _read(node, keys)) is not UNRESOLVED:
+                break
+        else:
+            keys, value = candidates[0], UNRESOLVED
+        yield from _walk(value, child, rest, (*path, *keys), (*names, name), in_item)
+
+    return _walk(data, cls, pattern.split("."), (), (), False)
+
+
+def locate_one(cls: Any, data: Any, path: str) -> FieldTarget:
+    """Return the single field at a path without ``*``."""
+    return next(locate(cls, data, path))
+
+
+def read_validated(validated: Any, names: Sequence[str]) -> Any:
+    """Read a field from the validated model by its field names, else ``UNRESOLVED``."""
+    node = validated
+    for name in names:
+        if isinstance(node, Mapping) or _is_list(node):
+            node = _read(node, (name,))
+        else:
+            node = getattr(node, name, UNRESOLVED)
+        if node is UNRESOLVED or node is MISSING:
+            return UNRESOLVED
+    return node
 
 
 @lru_cache(maxsize=512)
-def _adapter(tp: Any) -> TypeAdapter[Any]:
+def _cached_adapter(tp: Any) -> TypeAdapter[Any]:
     return TypeAdapter(tp)
 
 
-def parse_at_path(cls: Any, path: str, value: Any) -> Any:
-    """Validate value against the declared type at path; return UNRESOLVED if impossible/invalid."""
-    if cls is None or not path:
-        return UNRESOLVED
-    tp = annotation_at_path(cls, path)
-    if tp is UNRESOLVED:
+def parse_as(annotation: Any, value: Any) -> Any:
+    """Validate value against a declared type; return UNRESOLVED if impossible or invalid."""
+    if annotation is UNRESOLVED:
         return UNRESOLVED
     try:
         try:
-            adapter = _adapter(tp)
+            adapter = _cached_adapter(annotation)
         except TypeError:  # unhashable annotation metadata: build uncached
-            adapter = TypeAdapter(tp)
+            adapter = TypeAdapter(annotation)
     except Exception:
         return UNRESOLVED
     try:
@@ -99,19 +261,51 @@ def parse_at_path(cls: Any, path: str, value: Any) -> Any:
         return UNRESOLVED
 
 
-def db_bind_value(cls: Any, path: str, value: Any) -> Any:
-    """Coerce a raw form string to the declared numeric/bool type before binding it in SQL.
+def _choose_branch(choices: list[Any], label: str) -> Any:
+    """Return the union member that Pydantic's error label names, else UNRESOLVED."""
+    for choice in choices:
+        tp = _unwrap(choice)
+        if getattr(tp, "__name__", None) == label:
+            return tp
+        tags = (_unwrap(field) for field in declared_fields(tp).values())
+        if any(get_origin(tag) is Literal and label in map(str, get_args(tag)) for tag in tags):
+            return tp
+    return UNRESOLVED
 
-    Form posts deliver strings; binding ``"156"`` against a ``bigint`` column fails on
-    Postgres (``operator does not exist: bigint = character varying``).
+
+def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
+    """Drop the union member names that Pydantic adds to an error's location.
+
+    ``v: int | UUID`` reports ``("v", "int")`` and ``("v", "uuid")``, but the form has only ``v``.
     """
-    if not isinstance(value, str) or cls is None:
-        return value
-    tp = annotation_at_path(cls, path)
-    if tp is UNRESOLVED:
-        return value
-    target = _unwrap(tp)
-    if target is bool or (isinstance(target, type) and issubclass(target, _NUMERIC_SCALARS)):
-        parsed = parse_at_path(cls, path, value)
-        return value if parsed is UNRESOLVED else parsed
-    return value
+    tp, out = cls, []
+    for segment in loc:
+        tp = _unwrap(tp)
+        choices = _union_choices(tp)
+        if choices and isinstance(segment, str):
+            tp = _choose_branch(choices, segment)
+            continue
+        out.append(str(segment))
+        name = _find_field(tp, str(segment))
+        tp = _item_type(tp, str(segment)) if name is None else declared_fields(tp)[name]
+    return out
+
+
+def wrap_single_values(cls: Any, data: Mapping[str, Any], keys: Collection[str]) -> dict[str, Any]:
+    """Return data with the lone value of each list field in ``keys`` put in a list.
+
+    Query strings and forms repeat a key for each item, so one item looks like a plain value.
+    """
+    wrapped = dict(data)
+    for name, annotation in declared_fields(cls).items():
+        tp = _unwrap(annotation)
+        origin = get_origin(tp) or tp
+        if not isinstance(origin, type) or not issubclass(origin, Collection):
+            continue
+        if issubclass(origin, (str, bytes, bytearray, Mapping)) or is_typeddict(origin):
+            continue
+        for key, *nested in field_input_keys(cls, name):
+            value = wrapped.get(str(key))
+            if not nested and key in keys and value is not None and not isinstance(value, list):
+                wrapped[str(key)] = [value]
+    return wrapped

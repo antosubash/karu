@@ -190,6 +190,9 @@ def _compile_where_clause(
             language=language,
             col_ref_fn=col_ref,
         )
+    if kind == "expr":
+        (build,) = args
+        return build(lambda name: col_ref(registry, table_name, name), dialect)
     if kind == "raw":
         (expr,) = args
         return sa.text(expr.sql).bindparams(**expr.params)

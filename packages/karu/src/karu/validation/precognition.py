@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
-from karu._internal.hostpattern import matches_wildcard
 from karu.middleware.base import Next
 from karu.validation.errors import ValidationError
 from karu.web.request import Request
@@ -52,24 +51,44 @@ def parse_validate_only(request: Request) -> tuple[str, ...] | None:
     return fields or None
 
 
+def _matches_segments(path: str, pattern: str) -> bool:
+    """Compare as many dotted segments as both have; ``*`` in the pattern matches any one."""
+    pairs = zip(path.split("."), pattern.split("."), strict=False)
+    return all(expected in ("*", actual) for actual, expected in pairs)
+
+
 def precognition_field_selected(path: str, validate_only: Sequence[str] | None) -> bool:
-    """Return True if path matches the Precognition-Validate-Only selection (or no filter)."""
+    """Return True if path is, or is inside, a field that the client asked to validate."""
     if validate_only is None:
         return True
-    for pat in validate_only:
-        if path == pat or path.startswith(f"{pat}.") or matches_wildcard(path, pat):
-            return True
-    return False
+    return any(
+        path.count(".") >= pattern.count(".") and _matches_segments(path, pattern)
+        for pattern in validate_only
+    )
 
 
 def filter_precognition_errors(
     errors: Mapping[str, Sequence[str]],
     validate_only: Sequence[str] | None,
+    *,
+    unchecked: Collection[str] = (),
 ) -> dict[str, list[str]]:
-    """Filter validation errors to fields requested by Precognition-Validate-Only."""
-    if validate_only is None:
-        return {k: list(v) for k, v in errors.items()}
-    return {k: list(v) for k, v in errors.items() if precognition_field_selected(k, validate_only)}
+    """Filter validation errors to fields requested by Precognition-Validate-Only.
+
+    ``unchecked`` names the failed paths whose nested fields could not be checked. Their errors
+    are kept when a requested field is inside them, because that field was never validated.
+    """
+
+    def _hides_requested(path: str) -> bool:
+        return path in unchecked and (
+            path == "__root__" or any(_matches_segments(path, pat) for pat in validate_only or ())
+        )
+
+    return {
+        path: list(messages)
+        for path, messages in errors.items()
+        if precognition_field_selected(path, validate_only) or _hides_requested(path)
+    }
 
 
 class HandlePrecognition:
@@ -84,7 +103,11 @@ class HandlePrecognition:
         except PrecognitionShortCircuit as signal:
             return signal.response
         except ValidationError as exc:
-            filtered = filter_precognition_errors(exc.errors, validate_only)
+            filtered = (
+                exc.errors  # validate() has already filtered them
+                if exc.precognitive
+                else filter_precognition_errors(exc.errors, validate_only)
+            )
             if not filtered:
                 return precognition_success_response()
             return json_response(

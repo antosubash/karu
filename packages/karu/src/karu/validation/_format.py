@@ -3,28 +3,31 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
 from karu._internal.errors import ForbiddenError
+from karu.validation._typed import strip_union_labels
+from karu.validation.rule import FieldRule
 
 __all__ = [
     "call_hook",
     "extract_pydantic_errors",
+    "model_rules",
     "path_has_failed",
     "run_phase_0",
     "to_plain_mapping",
 ]
 
 
-def format_loc(loc: Sequence[int | str]) -> str:
-    cleaned = [str(part) for part in loc]
+def format_loc(cls: Any, loc: Sequence[int | str]) -> str:
+    cleaned = strip_union_labels(cls, loc)
     return ".".join(cleaned) if cleaned else "__root__"
 
 
-def path_has_failed(path: str, failed_paths: set[str]) -> bool:
+def path_has_failed(path: str, failed_paths: Collection[str]) -> bool:
     if path in failed_paths or "__root__" in failed_paths:
         return True
     parts = path.split(".")
@@ -34,6 +37,18 @@ def path_has_failed(path: str, failed_paths: set[str]) -> bool:
 def call_hook(cls: type[Any], name: str) -> Any:
     hook = getattr(cls, name, None)
     return hook() if callable(hook) else None
+
+
+def model_rules(cls: type[Any]) -> list[FieldRule]:
+    """Return the rules from the model's ``rules()`` hook, refusing any that would be ignored."""
+    if not callable(getattr(cls, "rules", None)):
+        return []
+    result = call_hook(cls, "rules")
+    if isinstance(result, Iterable) and not isinstance(result, (str, Mapping)):
+        rules = list(result)
+        if all(isinstance(rule, FieldRule) for rule in rules):
+            return rules
+    raise TypeError(f"{cls.__name__}.rules() must return field(...) rules, got {result!r}.")
 
 
 def _apply_overrides(
@@ -55,20 +70,22 @@ def extract_pydantic_errors(
     exc: PydanticValidationError,
     cls: type[Any],
 ) -> tuple[dict[str, list[str]], set[str]]:
+    """Return messages by path, and the paths whose nested fields could not be checked."""
     raw_messages = call_hook(cls, "messages")
     raw_labels = call_hook(cls, "labels")
     messages = raw_messages if isinstance(raw_messages, Mapping) else {}
     labels = raw_labels if isinstance(raw_labels, Mapping) else {}
     errors: dict[str, list[str]] = {}
-    failed_paths: set[str] = set()
+    unchecked: set[str] = set()
     for err in exc.errors(include_url=False):
         raw_loc = err.get("loc", ())
-        path = format_loc(raw_loc)
+        path = format_loc(cls, raw_loc)
         field_err = (err.get("ctx") or {}).get("error")
         if isinstance(getattr(field_err, "field", None), str) and isinstance(field_err, ValueError):
             target = str(getattr(field_err, "field", ""))
             path = target if path == "__root__" else f"{path}.{target}"
-        failed_paths.add(path)
+        if err["type"] == "missing" or err["type"].endswith("_type"):
+            unchecked.add(path)
         raw_msg = str(err.get("msg", "Invalid value."))
         for prefix in ("Value error, ", "Assertion failed, "):
             if raw_msg.startswith(prefix):
@@ -81,8 +98,10 @@ def extract_pydantic_errors(
             messages,
             labels,
         )
-        errors.setdefault(path, []).append(msg)
-    return errors, failed_paths
+        messages_at_path = errors.setdefault(path, [])
+        if msg not in messages_at_path:
+            messages_at_path.append(msg)
+    return errors, unchecked
 
 
 async def run_phase_0(cls: type[Any], request: Any) -> None:
@@ -102,11 +121,12 @@ async def run_phase_0(cls: type[Any], request: Any) -> None:
         raise ForbiddenError("This action is unauthorized.")
 
 
-def to_plain_mapping(validated: Any, raw_data: Mapping[str, Any] | None) -> Mapping[str, Any]:
-    if raw_data is not None:
-        return raw_data
+def to_plain_mapping(validated: Any) -> Mapping[str, Any]:
+    """Return a validated model's fields by name, or ``{}`` when it has none."""
+    if isinstance(validated, Mapping):
+        return validated
     if hasattr(validated, "model_dump") and callable(validated.model_dump):
-        dumped = validated.model_dump(mode="python")
+        dumped = validated.model_dump(mode="python", by_alias=False)
         if isinstance(dumped, Mapping):
             return dumped
     if hasattr(validated, "__dataclass_fields__"):

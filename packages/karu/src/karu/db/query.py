@@ -151,6 +151,10 @@ class Query(QueryWriteMixin):
     def where_raw(self, sql: str, params: dict[str, Any] | None = None) -> Query:
         return self._add_where("and", "raw", raw(sql, params))
 
+    def where_expr(self, build: Callable[[Callable[[str], Any], Any], Any]) -> Query:
+        """Add a SQLAlchemy condition; ``build`` gets a column lookup and the dialect."""
+        return self._add_where("and", "expr", build)
+
     def when(self, cond: Any, fn: Callable[[Query], Query]) -> Query:
         return fn(self) if cond else self
 

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import types
 from collections.abc import Mapping
+from dataclasses import MISSING, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Union, cast, get_args, get_origin
 from uuid import UUID
 
 from pydantic import (
-    BaseModel,
     PydanticSchemaGenerationError,
     PydanticUndefinedAnnotation,
     TypeAdapter,
@@ -21,6 +21,7 @@ from pydantic_core import core_schema
 
 from karu._internal.json import SecretStr
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
+from karu.validation._typed import declared_fields, field_input_keys
 
 __all__ = ["SchemaRegistry", "is_schema_candidate", "path_param_schema"]
 
@@ -68,6 +69,12 @@ class _KaruJsonSchemaGenerator(GenerateJsonSchema):
             return super().default_schema(schema)
         except Exception:
             return self.generate_inner(schema["schema"])
+
+    def _get_alias_name(self, field: Any, name: str) -> str:
+        # Karu's JSON encoder writes field names unless the model's config asks for aliases.
+        if self.mode == "serialization" and not self._config.serialize_by_alias:
+            return name
+        return super()._get_alias_name(field, name)
 
     def handle_invalid_for_json_schema(self, schema: Any, error_info: str) -> JsonSchemaValue:
         redacted = _redacted_schema_for_core(cast(Mapping[str, Any], schema), error_info)
@@ -138,6 +145,16 @@ def path_param_schema(
     return {"type": "string"}
 
 
+def _is_required(owner: Any, name: str) -> bool:
+    """Return whether a model, dataclass or TypedDict needs a value for the field."""
+    if (info := getattr(owner, "__pydantic_fields__", {}).get(name)) is not None:
+        return info.is_required()
+    if is_dataclass(owner):
+        field = next(f for f in fields(owner) if f.name == name)
+        return field.default is MISSING and field.default_factory is MISSING
+    return name in getattr(owner, "__required_keys__", ())
+
+
 class SchemaRegistry:
     """Collects the types in a document, then generates all their schemas in one pass.
 
@@ -145,10 +162,13 @@ class SchemaRegistry:
     """
 
     def __init__(self) -> None:
-        self._pending: list[tuple[TypeAdapter[Any], dict[str, Any]]] = []
+        self._pending: list[tuple[JsonSchemaMode, TypeAdapter[Any], dict[str, Any]]] = []
 
-    def schema_for(self, tp: Any) -> dict[str, Any]:
-        """Return the schema of a type or raw schema dict; ``resolve()`` fills in the types."""
+    def schema_for(self, tp: Any, mode: JsonSchemaMode = "validation") -> dict[str, Any]:
+        """Return the schema of a type or raw schema dict; ``resolve()`` fills in the types.
+
+        Use the ``serialization`` mode for responses, whose shape can differ from the input.
+        """
         if isinstance(tp, Mapping):
             return dict(tp)
         if tp is None:
@@ -161,21 +181,21 @@ class SchemaRegistry:
             adapter = TypeAdapter(tp)
         except (PydanticSchemaGenerationError, PydanticUndefinedAnnotation):
             return schema  # Pydantic can't describe it, so the document allows anything
-        self._pending.append((adapter, schema))
+        self._pending.append((mode, adapter, schema))
         return schema
 
     def resolve(self) -> dict[str, dict[str, Any]]:
         """Fill in every schema handed out by ``schema_for`` and return the shared components."""
         inputs: list[tuple[int, JsonSchemaMode, TypeAdapter[Any]]] = [
-            (index, "validation", adapter) for index, (adapter, _) in enumerate(self._pending)
+            (index, mode, adapter) for index, (mode, adapter, _) in enumerate(self._pending)
         ]
         schemas, shared = TypeAdapter.json_schemas(
             inputs,
             ref_template="#/components/schemas/{model}",
             schema_generator=_KaruJsonSchemaGenerator,
         )
-        for index, (_, schema) in enumerate(self._pending):
-            schema.update(schemas[index, "validation"])
+        for index, (mode, _, schema) in enumerate(self._pending):
+            schema.update(schemas[index, mode])
         return dict(sorted(shared.get("$defs", {}).items()))
 
     def query_parameters_for(self, query_spec: Any) -> list[dict[str, Any]]:
@@ -183,24 +203,20 @@ class SchemaRegistry:
         if query_spec is None:
             return []
         params: list[dict[str, Any]] = []
-        if isinstance(query_spec, type) and issubclass(query_spec, BaseModel):
-            for field_name, info in query_spec.model_fields.items():
-                param_name = info.alias or field_name
-                field_type: Any = (
-                    Annotated[(info.annotation, *info.metadata)]
-                    if info.metadata
-                    else info.annotation
-                )
-                param: dict[str, Any] = {
-                    "name": param_name,
-                    "in": "query",
-                    "required": info.is_required(),
-                    "schema": self.schema_for(field_type),
-                }
-                if info.description:
-                    param["description"] = info.description
-                params.append(param)
-            return params
+        infos = getattr(query_spec, "__pydantic_fields__", {})
+        for field_name, annotation in declared_fields(query_spec).items():
+            info = infos.get(field_name)
+            # A nested alias path has no query-string form, so the field's own name stands in.
+            keys = (key for key in field_input_keys(query_spec, field_name) if len(key) == 1)
+            param: dict[str, Any] = {
+                "name": str(next(keys, (field_name,))[0]),
+                "in": "query",
+                "required": _is_required(query_spec, field_name),
+                "schema": self.schema_for(annotation),
+            }
+            if info is not None and info.description:
+                param["description"] = info.description
+            params.append(param)
         if isinstance(query_spec, Mapping):
             for name, spec in query_spec.items():
                 params.append(

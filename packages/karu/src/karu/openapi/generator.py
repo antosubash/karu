@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import inspect
 import re
+import warnings
 from collections.abc import Mapping
 from typing import Any, get_type_hints
+
+from starlette.datastructures import UploadFile
 
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, merge_meta
 from karu.openapi.decorator import get_handler_openapi
 from karu.openapi.introspect import (
+    BEARER_SCHEME,
     InferredValidation,
     infer_handler_validation,
     inspect_route_middleware,
 )
 from karu.openapi.schema import SchemaRegistry, is_schema_candidate, path_param_schema
+from karu.validation._typed import declared_fields, iter_types
 from karu.web.request import Request
 from karu.web.response import Response, status_phrase
 
-__all__ = ["generate_openapi"]
+__all__ = ["generate_openapi", "resolve_config"]
 
 _IGNORED_METHODS = frozenset({"HEAD", "OPTIONS", WEBSOCKET_METHOD})
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
@@ -145,7 +150,9 @@ def _build_responses(
             else:
                 responses[code] = {
                     "description": desc,
-                    "content": {"application/json": {"schema": registry.schema_for(spec)}},
+                    "content": {
+                        "application/json": {"schema": registry.schema_for(spec, "serialization")}
+                    },
                 }
 
     primary_model = meta.response if meta.response is not None else inferred_return
@@ -154,7 +161,9 @@ def _build_responses(
         desc = status_phrase(int(primary_code)) if primary_code.isdigit() else "Successful Response"
         responses[primary_code] = {
             "description": desc,
-            "content": {"application/json": {"schema": registry.schema_for(primary_model)}},
+            "content": {
+                "application/json": {"schema": registry.schema_for(primary_model, "serialization")}
+            },
         }
     elif meta.response_status is not None and primary_code not in responses:
         desc = status_phrase(int(primary_code)) if primary_code.isdigit() else "Successful Response"
@@ -176,13 +185,28 @@ def _excluded_paths(app: Any) -> set[str]:
     return excluded
 
 
-def _resolve_config(app: Any, config: OpenAPIConfig | None) -> OpenAPIConfig:
+def resolve_config(app: Any, config: OpenAPIConfig | None) -> OpenAPIConfig:
     if config is not None:
         return config
-    opts_cfg = getattr(getattr(app, "options", None), "openapi", None)
-    if isinstance(opts_cfg, OpenAPIConfig):
-        return opts_cfg
-    return OpenAPIConfig()
+    from karu._boot_v020 import resolve_openapi_config
+
+    options, env = getattr(app, "options", None), getattr(app, "config", None)
+    resolved = resolve_openapi_config(options, env) if options and env else None
+    return resolved or OpenAPIConfig()
+
+
+def _is_multipart(body: Any) -> bool:
+    return any(
+        part is UploadFile
+        for annotation in declared_fields(body).values()
+        for part in iter_types(annotation)
+    )
+
+
+def _security_scheme(app: Any, name: str) -> dict[str, Any]:
+    if name == BEARER_SCHEME:
+        return {"type": "http", "scheme": "bearer"}
+    return {"type": "apiKey", "in": "cookie", "name": app.config.session.cookie}
 
 
 def _format_servers(cfg: OpenAPIConfig) -> list[dict[str, Any]]:
@@ -197,11 +221,11 @@ def _format_servers(cfg: OpenAPIConfig) -> list[dict[str, Any]]:
 
 def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str, Any]:
     """Generate a deterministic OpenAPI 3.1.0 document dict from a Karu App."""
-    cfg = _resolve_config(app, config)
+    cfg = resolve_config(app, config)
     registry = SchemaRegistry()
     excluded = _excluded_paths(app)
     used_op_ids: set[str] = set()
-    used_bearer_auth = False
+    used_schemes: set[str] = set()
     paths_map: dict[str, dict[str, dict[str, Any]]] = {}
 
     router = getattr(app, "_router", None)
@@ -252,7 +276,7 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
 
         inferred_return = _infer_return_type(hints)
         responses = _build_responses(meta, inferred_return, registry)
-        if mw_hints.requires_auth and "401" not in responses:
+        if mw_hints.auth_scheme and "401" not in responses:
             responses["401"] = {"description": status_phrase(401)}
         if mw_hints.throttled and "429" not in responses:
             responses["429"] = {"description": status_phrase(429)}
@@ -283,6 +307,14 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
             path_item = paths_map.setdefault(oa_path, {})
             for method in methods:
                 m_lower = method.lower()
+                if m_lower in path_item:
+                    warnings.warn(
+                        f"OpenAPI describes only the first of several routes for {method} "
+                        f"{oa_path}. They differ by domain or constraint, which OpenAPI paths "
+                        "can't express; hide the others with .openapi(include_in_schema=False).",
+                        stacklevel=2,
+                    )
+                    continue
                 op: dict[str, Any] = {
                     "operationId": _build_operation_id(
                         method,
@@ -307,9 +339,9 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                     op["security"] = [
                         {k: list(v) for k, v in item.items()} for item in meta.security
                     ]
-                elif mw_hints.requires_auth:
-                    op["security"] = [{"bearerAuth": []}]
-                    used_bearer_auth = True
+                elif mw_hints.auth_scheme:
+                    op["security"] = [{mw_hints.auth_scheme: []}]
+                    used_schemes.add(mw_hints.auth_scheme)
                 if all_params:
                     op["parameters"] = [dict(p) for p in all_params]
 
@@ -317,7 +349,9 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
                 if body_spec is None and method in _BODY_METHODS:
                     body_spec = inferred_body
                 if body_spec is not None:
-                    content_type = meta.request_content_type or "application/json"
+                    content_type = meta.request_content_type or (
+                        "multipart/form-data" if _is_multipart(body_spec) else "application/json"
+                    )
                     op["requestBody"] = {
                         "required": True,
                         "content": {content_type: {"schema": registry.schema_for(body_spec)}},
@@ -370,8 +404,8 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         if cfg.security_schemes
         else {}
     )
-    if used_bearer_auth and "bearerAuth" not in security_schemes:
-        security_schemes["bearerAuth"] = {"type": "http", "scheme": "bearer"}
+    for name in used_schemes:
+        security_schemes.setdefault(name, _security_scheme(app, name))
     if security_schemes:
         components["securitySchemes"] = {
             name: security_schemes[name] for name in sorted(security_schemes)

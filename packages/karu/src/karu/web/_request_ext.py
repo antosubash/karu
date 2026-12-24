@@ -79,17 +79,26 @@ class RequestExtMixin:
 
         return scope_user(cls)
 
-    async def validate[T](self, cls: type[T], *inline_rules: Any, bag: str = "default") -> T:
-        """Validate request body/input against cls (two-phase Pydantic v2 + async rules)."""
+    async def validate[T](
+        self, cls: type[T], *inline_rules: Any, bag: str = "default", final: bool = True
+    ) -> T:
+        """Validate request body/input against cls (two-phase Pydantic v2 + async rules).
+
+        Pass ``final=False`` when a Precognition handler validates something else afterwards.
+        """
         from karu.validation.validator import validate_request
 
-        return await validate_request(self, cls, *inline_rules, bag=bag, query_only=False)
+        return await validate_request(self, cls, *inline_rules, bag=bag, final=final)
 
-    async def validate_query[T](self, cls: type[T], *inline_rules: Any, bag: str = "default") -> T:
-        """Validate only URL query parameters against cls."""
+    async def validate_query[T](
+        self, cls: type[T], *inline_rules: Any, bag: str = "default", final: bool = True
+    ) -> T:
+        """Validate only URL query parameters against cls (``final`` as in ``validate``)."""
         from karu.validation.validator import validate_request
 
-        return await validate_request(self, cls, *inline_rules, bag=bag, query_only=True)
+        return await validate_request(
+            self, cls, *inline_rules, bag=bag, query_only=True, final=final
+        )
 
     async def close(self) -> None:
         """Close cached multipart form data and release temporary upload files."""

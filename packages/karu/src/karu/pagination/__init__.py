@@ -3,6 +3,7 @@
 from karu.pagination.cursor import (
     Cursor,
     CursorPaginator,
+    InvalidCursorError,
     ScrollMetadata,
     cursor_paginate_query,
 )
@@ -16,6 +17,7 @@ from karu.pagination.paginator import (
 __all__ = [
     "Cursor",
     "CursorPaginator",
+    "InvalidCursorError",
     "Paginator",
     "ScrollMetadata",
     "SimplePaginator",

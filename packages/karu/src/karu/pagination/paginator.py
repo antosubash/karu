@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 __all__ = [
     "Paginator",
@@ -15,6 +15,17 @@ __all__ = [
 ]
 
 
+_MAX_OFFSET = 2**63 - 1  # the largest OFFSET that SQLite and PostgreSQL accept
+
+
+async def _fetch_page(query: Any, page: int, per_page: int, limit: int) -> list[dict[str, Any]]:
+    """Return up to ``limit`` rows from the start of a page; none past the largest offset."""
+    offset = (page - 1) * per_page
+    if offset > _MAX_OFFSET:
+        return []
+    return list(await query.limit(limit).offset(offset).get())
+
+
 def _validate_page_args(page: int, per_page: int) -> None:
     if isinstance(page, bool) or page < 1:
         raise ValueError(f"page must be an integer >= 1, got {page!r}.")
@@ -22,18 +33,20 @@ def _validate_page_args(page: int, per_page: int) -> None:
         raise ValueError(f"per_page must be an integer >= 1, got {per_page!r}.")
 
 
-@dataclass(slots=True)
-class Paginator[T]:
-    """Length-aware offset paginator backed by a total row count."""
+class _OffsetPage:
+    """Page numbers and row positions shared by the offset paginators."""
 
-    items: list[T]
-    total: int
-    per_page: int
-    current_page: int
+    __slots__ = ()
 
-    @property
-    def last_page(self) -> int:
-        return max(1, math.ceil(self.total / self.per_page))
+    if TYPE_CHECKING:
+        items: list[Any]
+        per_page: int
+        current_page: int
+
+        @property
+        def has_more_pages(self) -> bool: ...
+
+        def to_dict(self) -> dict[str, Any]: ...
 
     @property
     def from_(self) -> int | None:
@@ -49,10 +62,6 @@ class Paginator[T]:
         return start + len(self.items) - 1
 
     @property
-    def has_more_pages(self) -> bool:
-        return self.current_page < self.last_page
-
-    @property
     def has_previous_page(self) -> bool:
         return self.current_page > 1
 
@@ -64,6 +73,27 @@ class Paginator[T]:
     def previous_page(self) -> int | None:
         return self.current_page - 1 if self.has_previous_page else None
 
+    def __karu_json__(self) -> dict[str, Any]:
+        return self.to_dict()
+
+
+@dataclass(slots=True)
+class Paginator[T](_OffsetPage):
+    """Length-aware offset paginator backed by a total row count."""
+
+    items: list[T]
+    total: int
+    per_page: int
+    current_page: int
+
+    @property
+    def last_page(self) -> int:
+        return max(1, math.ceil(self.total / self.per_page))
+
+    @property
+    def has_more_pages(self) -> bool:
+        return self.current_page < self.last_page
+
     def map[U](self, fn: Callable[[T], U]) -> Paginator[U]:
         return Paginator(
             items=[fn(item) for item in self.items],
@@ -71,9 +101,6 @@ class Paginator[T]:
             per_page=self.per_page,
             current_page=self.current_page,
         )
-
-    def __karu_json__(self) -> dict[str, Any]:
-        return self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -91,7 +118,7 @@ class Paginator[T]:
 
 
 @dataclass(slots=True)
-class SimplePaginator[T]:
+class SimplePaginator[T](_OffsetPage):
     """Offset paginator that fetches per_page + 1 rows and skips the COUNT query."""
 
     items: list[T]
@@ -100,33 +127,8 @@ class SimplePaginator[T]:
     has_more: bool
 
     @property
-    def from_(self) -> int | None:
-        if not self.items:
-            return None
-        return (self.current_page - 1) * self.per_page + 1
-
-    @property
-    def to(self) -> int | None:
-        start = self.from_
-        if start is None:
-            return None
-        return start + len(self.items) - 1
-
-    @property
     def has_more_pages(self) -> bool:
         return self.has_more
-
-    @property
-    def has_previous_page(self) -> bool:
-        return self.current_page > 1
-
-    @property
-    def next_page(self) -> int | None:
-        return self.current_page + 1 if self.has_more else None
-
-    @property
-    def previous_page(self) -> int | None:
-        return self.current_page - 1 if self.has_previous_page else None
 
     def map[U](self, fn: Callable[[T], U]) -> SimplePaginator[U]:
         return SimplePaginator(
@@ -135,9 +137,6 @@ class SimplePaginator[T]:
             current_page=self.current_page,
             has_more=self.has_more,
         )
-
-    def __karu_json__(self) -> dict[str, Any]:
-        return self.to_dict()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -162,9 +161,8 @@ async def paginate_query[T](
     """Run COUNT(*) and a paged SELECT against query and return a Paginator."""
     _validate_page_args(page, per_page)
     total = int(await query.count())
-    offset = (page - 1) * per_page
-    rows = await query.limit(per_page).offset(offset).get()
-    items = [mapper(row) for row in rows] if mapper is not None else list(rows)
+    rows = await _fetch_page(query, page, per_page, per_page)
+    items = [mapper(row) for row in rows] if mapper is not None else rows
     return Paginator(items=items, total=total, per_page=per_page, current_page=page)
 
 
@@ -177,11 +175,10 @@ async def simple_paginate_query[T](
 ) -> SimplePaginator[Any]:
     """Fetch per_page + 1 rows without issuing a COUNT query."""
     _validate_page_args(page, per_page)
-    offset = (page - 1) * per_page
-    rows = await query.limit(per_page + 1).offset(offset).get()
+    rows = await _fetch_page(query, page, per_page, per_page + 1)
     has_more = len(rows) > per_page
     page_rows = rows[:per_page]
-    items = [mapper(row) for row in page_rows] if mapper is not None else list(page_rows)
+    items = [mapper(row) for row in page_rows] if mapper is not None else page_rows
     return SimplePaginator(
         items=items,
         per_page=per_page,

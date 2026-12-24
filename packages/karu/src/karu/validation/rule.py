@@ -8,20 +8,25 @@ from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
+from karu.validation._typed import (
+    UNRESOLVED,
+    FieldTarget,
+    locate_one,
+    parse_as,
+    read_validated,
+)
+
 __all__ = [
     "FieldError",
     "FieldRule",
     "Rule",
     "ValidationContext",
     "call_rule_fn",
-    "expand_field_paths",
     "field",
-    "get_dot_value",
     "normalize_rule_result",
+    "request_user",
     "run_rule",
 ]
-
-_MISSING: Any = object()
 
 
 @dataclass(slots=True)
@@ -36,20 +41,60 @@ class ValidationContext:
     data: Mapping[str, Any] = _dc_field(default_factory=dict)
     field_path: str = ""
     model: Any = None
+    target: FieldTarget | None = _dc_field(default=None, repr=False)
+    validated: Any = _dc_field(default=UNRESOLVED, repr=False)
 
-    def parsed(self, value: Any, default: Any = _MISSING) -> Any:
+    def _own_target(self) -> FieldTarget:
+        return self.target or locate_one(self.model, UNRESOLVED, self.field_path)
+
+    @property
+    def field_name(self) -> str:
+        """The field's own name in the model, also when the client uses an alias."""
+        return self._own_target().names[-1]
+
+    def parsed(self, value: Any, default: Any = UNRESOLVED) -> Any:
         """Return value parsed against the validated model's declared type at field_path.
 
         Rules receive the **raw** submitted value (form strings, JSON floats); use this to get
         e.g. ``int`` / ``Decimal`` / nested models. Returns ``default`` (or the raw value) when
         the path has no declared type or the value does not validate.
         """
-        from karu.validation._typed import UNRESOLVED, parse_at_path
-
-        out = parse_at_path(self.model, self.field_path, value)
+        out = parse_as(self._own_target().annotation, value)
         if out is UNRESOLVED:
-            return value if default is _MISSING else default
+            return value if default is UNRESOLVED else default
         return out
+
+    def final(self, value: Any) -> Any:
+        """Return the value the handler will receive for this rule's submitted ``value``.
+
+        Unlike ``parsed()``, this includes what the model's own validators did to it. It falls
+        back to ``parsed()`` when the model did not validate.
+        """
+        if self.target is not None and value is self.target.value:
+            return self._final_of(self.target)
+        return self.parsed(value)
+
+    def _final_of(self, target: FieldTarget) -> Any:
+        out = read_validated(self.validated, target.names)
+        if out is UNRESOLVED:
+            out = parse_as(target.annotation, target.value)
+        if out is UNRESOLVED:
+            out = target.value
+        return None if out is UNRESOLVED else out
+
+    def other(self, path: str) -> tuple[Any, Any]:
+        """Return another field's submitted and final values, or ``None`` when it is absent.
+
+        Each ``*`` in ``path`` stands for the same item as in this rule's own path.
+        """
+        own = self._own_target().names
+        segments = [
+            own[idx] if segment == "*" and idx < len(own) else segment
+            for idx, segment in enumerate(path.split("."))
+        ]
+        target = locate_one(self.model, self.data, ".".join(segments))
+        final = self._final_of(target)
+        return (final if target.value is UNRESOLVED else target.value), final
 
 
 class FieldError(ValueError):
@@ -89,60 +134,6 @@ def field(name: str, *rules: Any) -> FieldRule:
     return FieldRule(name=name, rules=tuple(rules))
 
 
-def get_dot_value(data: Mapping[str, Any], path: str, default: Any = _MISSING) -> Any:
-    """Traverse a nested mapping/list using a dot-separated path."""
-    if path in data:
-        return data[path]
-    current: Any = data
-    for segment in path.split("."):
-        if isinstance(current, Mapping) and segment in current:
-            current = current[segment]
-        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
-            if not segment.isdigit():
-                return default
-            idx = int(segment)
-            if 0 <= idx < len(current):
-                current = current[idx]
-            else:
-                return default
-        else:
-            return default
-    return current
-
-
-def expand_field_paths(pattern: str, data: Mapping[str, Any]) -> list[tuple[str, Any]]:
-    """Expand a field path pattern with optional '*' segments into concrete (path, value) pairs."""
-    if "*" not in pattern:
-        val = get_dot_value(data, pattern)
-        return [] if val is _MISSING else [(pattern, val)]
-
-    parts = pattern.split(".")
-    results: list[tuple[str, Any]] = []
-
-    def _walk(node: Any, idx: int, prefix: list[str]) -> None:
-        if idx == len(parts):
-            results.append((".".join(prefix), node))
-            return
-        seg = parts[idx]
-        if seg == "*":
-            if isinstance(node, list):
-                for pos, item in enumerate(node):
-                    _walk(item, idx + 1, [*prefix, str(pos)])
-            elif isinstance(node, Mapping):
-                for key, item in node.items():
-                    _walk(item, idx + 1, [*prefix, str(key)])
-            return
-        if isinstance(node, Mapping) and seg in node:
-            _walk(node[seg], idx + 1, [*prefix, seg])
-        elif isinstance(node, list) and seg.isdigit():
-            pos = int(seg)
-            if 0 <= pos < len(node):
-                _walk(node[pos], idx + 1, [*prefix, seg])
-
-    _walk(data, 0, [])
-    return results
-
-
 def normalize_rule_result(result: Any) -> list[str]:
     """Normalize a rule return value into a list of error message strings."""
     if result is None or result is True:
@@ -174,6 +165,12 @@ def _accepts_ctx(fn: Any) -> bool:
 def call_rule_fn(fn: Any, value: Any, ctx: ValidationContext) -> Any:
     """Call a plain rule callable as fn(value, ctx) or fn(value), chosen by its signature."""
     return fn(value, ctx) if _accepts_ctx(fn) else fn(value)
+
+
+def request_user(request: Any) -> Any:
+    """Return the user signed in on a request, if any."""
+    user = getattr(request, "user", None)
+    return user() if callable(user) else user
 
 
 async def run_rule(rule: Any, value: Any, ctx: ValidationContext) -> list[str]:

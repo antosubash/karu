@@ -6,7 +6,7 @@ from typing import Any
 
 from karu._internal.errors import KaruError
 
-__all__ = ["HttpClientError", "HttpConnectionError"]
+__all__ = ["HttpClientError", "HttpConnectionError", "HttpRetryWarning"]
 
 
 class HttpClientError(KaruError):
@@ -22,3 +22,7 @@ class HttpClientError(KaruError):
 
 class HttpConnectionError(KaruError):
     """Raised when an outbound HTTP request fails due to a transport or network error."""
+
+
+class HttpRetryWarning(UserWarning):
+    """``retry()`` was asked for, but a ``POST`` or ``PATCH`` is only sent once."""

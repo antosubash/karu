@@ -7,7 +7,7 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any, cast
 
-from karu.console._args import NEGATIVE_NUMBER_RE
+from karu.console._args import is_value
 
 __all__ = [
     "GLOBAL_OPTIONS",
@@ -41,13 +41,11 @@ def accepted_options(command: Any) -> frozenset[str] | None:
     if declared is None:
         return None
     if declared is not _MISSING:
-        return frozenset(str(name).lstrip("-") for name in cast("Iterable[Any]", declared))
-    usage = getattr(command, "usage", None)
-    if not usage:
+        names = frozenset(str(name).lstrip("-") for name in cast("Iterable[Any]", declared))
+        return names | value_options(command)
+    if not getattr(command, "usage", None):
         return None
-    lines: Iterable[str] = (usage,) if isinstance(usage, str) else usage
-    in_usage = {m.group(1) for line in lines for m in _USAGE_OPTION_RE.finditer(str(line))}
-    return value_options(command) | in_usage
+    return value_options(command) | _names_in_usage(command, _USAGE_OPTION_RE)
 
 
 def value_options(command: Any) -> frozenset[str]:
@@ -55,16 +53,20 @@ def value_options(command: Any) -> frozenset[str]:
     declared = getattr(command, "value_options", None)
     if declared is not None:
         return frozenset(str(name).lstrip("-") for name in declared)
+    return _names_in_usage(command, _USAGE_VALUE_RE)
+
+
+def _names_in_usage(command: Any, pattern: re.Pattern[str]) -> frozenset[str]:
     usage = getattr(command, "usage", None) or ()
     lines: Iterable[str] = (usage,) if isinstance(usage, str) else usage
-    return frozenset(m.group(1) for line in lines for m in _USAGE_VALUE_RE.finditer(str(line)))
+    return frozenset(m.group(1) for line in lines for m in pattern.finditer(str(line)))
 
 
 def _option_tokens(args: Sequence[str]) -> Iterable[tuple[str, str]]:
     for arg in args:
         if arg == "--":
             return
-        if not arg.startswith("-") or arg == "-" or NEGATIVE_NUMBER_RE.match(arg):
+        if is_value(arg):
             continue
         name = arg.lstrip("-").partition("=")[0]
         if name:

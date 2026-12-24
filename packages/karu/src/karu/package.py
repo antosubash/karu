@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,15 @@ from karu.log.logger import LogHandler
 from karu.web.errors import Errors
 
 __all__ = ["Package", "Registrar", "builder"]
+
+
+@dataclass(frozen=True, slots=True)
+class Hook:
+    """A startup or shutdown hook and the package type that registered it."""
+
+    fn: Callable[[], Any]
+    owner: type[Any] | None = None  # None: Options.register
+    framework: bool = False  # Karu's own, which runs even when a command skips the app's hooks
 
 
 class Registrar:
@@ -50,11 +60,8 @@ class Registrar:
         self.rate_limiter_items: dict[str, Callable[..., Any]] = {}
         self.feature_items: dict[str, Any] = {}
         self.channel_items: list[tuple[str, Callable[..., Any]]] = []
-        self.startup_hooks: list[Callable[[], Any]] = []
-        self.shutdown_hooks: list[Callable[[], Any]] = []
-        # Who registered each hook: a package type, or None for Options.register.
-        self.startup_hook_owners: list[type[Any] | None] = []
-        self.shutdown_hook_owners: list[type[Any] | None] = []
+        self.startup_hooks: list[Hook] = []
+        self.shutdown_hooks: list[Hook] = []
         self._hook_owner: type[Any] | None = None
         self.builders: dict[type[Any], Any] = {}
         self.problems: list[Exception] = []
@@ -315,8 +322,7 @@ class Registrar:
         if not callable(fn):
             self.problems.append(TypeError(f"on_startup hook must be callable, got {fn!r}."))
             return
-        self.startup_hooks.append(fn)
-        self.startup_hook_owners.append(self._hook_owner)
+        self.startup_hooks.append(Hook(fn, self._hook_owner))
 
     def on_shutdown(self, fn: Callable[[], Any]) -> None:
         """Register a hook run in LIFO order inside an app UnitScope when the App stops.
@@ -327,8 +333,7 @@ class Registrar:
         if not callable(fn):
             self.problems.append(TypeError(f"on_shutdown hook must be callable, got {fn!r}."))
             return
-        self.shutdown_hooks.append(fn)
-        self.shutdown_hook_owners.append(self._hook_owner)
+        self.shutdown_hooks.append(Hook(fn, self._hook_owner))
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

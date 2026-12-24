@@ -131,11 +131,9 @@ class InertiaManager:
 
     def flash(self, key: str, value: Any, *, request: Request | None = None) -> None:
         """Flash a single key/value pair into the active session under _inertia_flash."""
-        req = request
-        if req is None:
-            unit = require_unit("inertia.flash")
-            req = unit.request
-        sess = getattr(req, "session", None)
+        if request is None:
+            request = require_unit("inertia.flash").request
+        sess = getattr(request, "session", None)
         if sess is None or not callable(getattr(sess, "flash", None)):
             raise RuntimeError("inertia.flash() requires an active session on the request.")
         current = sess.get(INERTIA_FLASH_KEY) if callable(getattr(sess, "get", None)) else None
@@ -146,12 +144,11 @@ class InertiaManager:
     def location(self, url: str, *, request: Request | None = None) -> Response:
         """Return 409 X-Inertia-Location for XHR visits or 303 redirect for full visits."""
         safe_url = validate_inertia_location(url)
-        req = request
-        if req is None:
+        if request is None:
             unit = current_unit()
-            req = unit.request if unit is not None else None
-        if req is not None and req.headers.get("x-inertia", "").lower() == "true":
-            req.set_reason("inertia-location")
+            request = unit.request if unit is not None else None
+        if request is not None and request.headers.get("x-inertia", "").lower() == "true":
+            request.set_reason("inertia-location")
             return (
                 Response(status=409, body=b"")
                 .with_header("X-Inertia-Location", safe_url)

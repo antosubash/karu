@@ -183,6 +183,7 @@ class App(
         _boot_phase5.init_phase5_state(self, registrar, jobs, ticks, queue_conns)
         _boot_phase6.init_phase6_state(self, registrar)
         _boot_broadcast.init_broadcast_state(self, registrar)
+        self._hooks_to_stop = self._shutdown_hooks
         self._services: dict[type[Any], Any] = services_map
         self._router: CompiledRouter = compiled_router
         self._middleware: MiddlewareStacks = stacks

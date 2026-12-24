@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.sql.elements import ColumnElement
 
+from karu.config._paths import DB_URL_SCHEMES, db_url_problem
 from karu.db.errors import DialectCapabilityError, InvalidIdentifierError
 
 __all__ = [
@@ -60,24 +61,11 @@ def _validate_json_path(path: str) -> tuple[str, ...]:
 
 def normalize_db_url(raw_url: str) -> tuple[str, str]:
     """Normalize a database URL to an async SQLAlchemy URL and dialect name."""
-    url = raw_url.strip()
-    if url.startswith("postgresql+psycopg://"):
-        return url, "postgresql"
-    if url.startswith("postgres://"):
-        return "postgresql+psycopg://" + url.removeprefix("postgres://"), "postgresql"
-    if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url.removeprefix("postgresql://"), "postgresql"
-    if url.startswith("sqlite+aiosqlite://"):
-        return url, "sqlite"
-    if url.startswith("sqlite://"):
-        return "sqlite+aiosqlite://" + url.removeprefix("sqlite://"), "sqlite"
-    scheme = url.split("://", 1)[0] if "://" in url else url
-    if scheme in {"postgresql+asyncpg", "postgres+asyncpg"}:
-        raise DialectCapabilityError(
-            f"Unsupported database URL scheme: {scheme!r}. "
-            "Karu's postgres extra uses psycopg: use 'postgresql://' or 'postgresql+psycopg://'."
-        )
-    raise DialectCapabilityError(f"Unsupported database URL scheme: {scheme!r}")
+    scheme, sep, rest = raw_url.strip().partition("://")
+    if sep and scheme in DB_URL_SCHEMES:
+        driver, dialect = DB_URL_SCHEMES[scheme]
+        return f"{driver}://{rest}", dialect
+    raise DialectCapabilityError(f"Unsupported database URL {db_url_problem(raw_url) or 'value'}")
 
 
 def _infer_pg_array_type(vals: Sequence[Any]) -> sa.types.TypeEngine[Any]:

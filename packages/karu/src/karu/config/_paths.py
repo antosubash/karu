@@ -6,11 +6,17 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-__all__ = ["DB_URL_SCHEMES", "anchor_sqlite_url", "display_db_url", "unsupported_db_scheme"]
+__all__ = ["DB_URL_SCHEMES", "anchor_sqlite_url", "db_url_problem", "display_db_url"]
 
-DB_URL_SCHEMES = frozenset(
-    {"postgresql", "postgres", "postgresql+psycopg", "sqlite", "sqlite+aiosqlite"}
-)
+# URL scheme -> (async SQLAlchemy driver scheme, dialect name). Kept here, away from karu.db,
+# so that startup can check a URL without importing SQLAlchemy.
+DB_URL_SCHEMES = {
+    "postgresql": ("postgresql+psycopg", "postgresql"),
+    "postgres": ("postgresql+psycopg", "postgresql"),
+    "postgresql+psycopg": ("postgresql+psycopg", "postgresql"),
+    "sqlite": ("sqlite+aiosqlite", "sqlite"),
+    "sqlite+aiosqlite": ("sqlite+aiosqlite", "sqlite"),
+}
 
 _SQLITE_URL_RE = re.compile(r"^(sqlite(?:\+\w+)?:///)([^?]*)(\?.*)?$")
 
@@ -33,10 +39,19 @@ def anchor_sqlite_url(url: str, root: Path | None) -> str:
     return f"{prefix}{(root / path).as_posix()}{query}"
 
 
-def unsupported_db_scheme(url: str) -> str | None:
-    """The scheme of ``url`` when no Karu dialect handles it (checked without SQLAlchemy)."""
+def db_url_problem(url: str) -> str | None:
+    """What is wrong with ``url``, safe to print, or ``None`` when it is supported or blank."""
     scheme, sep, _ = url.strip().partition("://")
-    return None if not scheme or (sep and scheme in DB_URL_SCHEMES) else scheme
+    if not scheme or (sep and scheme in DB_URL_SCHEMES):
+        return None
+    if not sep:
+        return "value (not a URL)"  # it may hold a password: don't show it
+    hint = (
+        ". Karu's postgres extra uses psycopg: use 'postgresql://' or 'postgresql+psycopg://'"
+        if scheme in {"postgresql+asyncpg", "postgres+asyncpg"}
+        else ""
+    )
+    return f"scheme: {scheme!r}{hint}"
 
 
 def display_db_url(url: str) -> str:

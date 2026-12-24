@@ -14,10 +14,10 @@ import pytest
 
 from karu import App, Options, Registrar, StartupError
 from karu.config import read_testing_env
-from karu.config._paths import DB_URL_SCHEMES, unsupported_db_scheme
+from karu.config._paths import DB_URL_SCHEMES, db_url_problem
 from karu.db import DialectCapabilityError, normalize_db_url
 from karu.log import create_logger
-from karu.log.stdlib import ALREADY_LOGGED, forward_stdlib_logs
+from karu.log.stdlib import forward_stdlib_logs
 from karu.queue import job
 from karu.testing import run_lifespan
 
@@ -97,7 +97,6 @@ async def test_stdlib_records_reach_the_app_logger_while_it_serves() -> None:
             logging.getLogger("app.billing").debug("hidden: below LOG_LEVEL")
             logging.getLogger("some_library").info("hidden: libraries stay at WARNING")
             logging.getLogger("some_library").warning("careful")
-            logging.getLogger("karu.runtime").warning("sent twice", extra=ALREADY_LOGGED)
             try:
                 raise ValueError("bad amount")
             except ValueError:
@@ -144,7 +143,7 @@ def test_logging_configured_by_the_process_is_left_alone() -> None:
 
 @pytest.mark.parametrize("name", ["DB_URL", "DB_READ_URLS"])
 def test_unsupported_database_url_fails_startup(name: str) -> None:
-    with pytest.raises(StartupError, match=f"Unsupported {name} scheme 'mysql'") as ei:
+    with pytest.raises(StartupError, match=f"Unsupported {name} scheme: 'mysql'") as ei:
         App(Options(env=read_testing_env({name: "mysql://root:hunter2@db/app"})))
     assert "hunter2" not in str(ei.value)
     with pytest.raises(StartupError, match=f"Unsupported {name} value") as ei:
@@ -155,10 +154,10 @@ def test_unsupported_database_url_fails_startup(name: str) -> None:
 def test_startup_and_engine_accept_the_same_schemes(tmp_path: Path) -> None:
     for scheme in DB_URL_SCHEMES:
         normalize_db_url(f"{scheme}://localhost/app")
-        assert unsupported_db_scheme(f"{scheme}://localhost/app") is None
-        assert unsupported_db_scheme(scheme) == scheme
+        assert db_url_problem(f"{scheme}://localhost/app") is None
+        assert db_url_problem(scheme) == "value (not a URL)"
     for scheme in ("mysql", "postgresql+asyncpg", "sqlite+pysqlite"):
-        assert unsupported_db_scheme(f"{scheme}://x") == scheme
+        assert repr(scheme) in (db_url_problem(f"{scheme}://x") or "")
         with pytest.raises(DialectCapabilityError):
             normalize_db_url(f"{scheme}://x")
 

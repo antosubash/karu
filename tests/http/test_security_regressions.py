@@ -770,6 +770,7 @@ async def test_bounded_close_and_exception_safe_shutdown_order() -> None:
             "_hasher": _SyncBoom(),
             "_db": _Boom("db", fail=False),
             "_owns_db": True,
+            "_hooks_to_stop": (),
         },
     )()
     await shutdown_runtime(fake_app)

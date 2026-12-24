@@ -8,12 +8,12 @@ from collections.abc import Collection, Sequence
 __all__ = ["flag_value", "has_flag", "parse_options", "positional_args"]
 
 
-NEGATIVE_NUMBER_RE = re.compile(r"-\.?\d")
+_NEGATIVE_NUMBER_RE = re.compile(r"-\.?\d")
 
 
 def is_value(arg: str) -> bool:
     """Whether ``arg`` can be an option's value: not another option, but ``-5`` and ``-`` are."""
-    return not arg.startswith("-") or arg == "-" or NEGATIVE_NUMBER_RE.match(arg) is not None
+    return not arg.startswith("-") or arg == "-" or _NEGATIVE_NUMBER_RE.match(arg) is not None
 
 
 def flag_value(args: Sequence[str], name: str, default: str | None = None) -> str | None:

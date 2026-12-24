@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 import re
 from pathlib import Path
@@ -210,20 +209,20 @@ class ServeCommand:
                 return 1
         else:
             port = cfg.server.port
-        if cfg.server.workers > 1:
-            c.warning(
-                f"SERVER_WORKERS={cfg.server.workers} is ignored by in-process 'serve' "
-                "(runs a single worker). For several, run 'uvicorn app.bootstrap:create_app "
-                f"--factory --no-proxy-headers --workers {cfg.server.workers} --host {host} "
-                f"--port {port} --timeout-graceful-shutdown "
-                f"{max(0, math.ceil(cfg.server.shutdown_timeout))}'."
-            )
         uv_config = build_uvicorn_config(
             c.app,
             host=host,
             port=port,
             shutdown_timeout=cfg.server.shutdown_timeout,
         )
+        if cfg.server.workers > 1:
+            c.warning(
+                f"SERVER_WORKERS={cfg.server.workers} is ignored by in-process 'serve' "
+                "(runs a single worker). For several, run 'uvicorn app.bootstrap:create_app "
+                f"--factory --no-proxy-headers --workers {cfg.server.workers} --host {host} "
+                f"--port {port} --timeout-graceful-shutdown "
+                f"{uv_config.timeout_graceful_shutdown}'."
+            )
         server = GracefulServer(uv_config)
         if hasattr(server, "on_exit"):
             server.on_exit = c.app.stop_event.set

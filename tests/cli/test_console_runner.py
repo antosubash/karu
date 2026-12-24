@@ -367,3 +367,13 @@ async def test_space_separated_option_values_reach_c_options() -> None:
         {"times": True, "loud": True},
         {"times": "3"},
     ]
+
+
+def test_value_options_are_accepted_without_listing_them_twice() -> None:
+    from karu.console._validate import unknown_option, value_options
+    from karu.seed.commands import DbSeedCommand
+
+    command = DbSeedCommand()
+    assert unknown_option(command, ["--class", "UserSeeder", "--force"]) is None
+    assert unknown_option(command, ["--clas", "UserSeeder"]) is not None
+    assert "class" in value_options(command)

@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 import inspect
-import logging
 from typing import Any
 
 from karu._internal.errors import StartupError
 from karu.config.env import is_production_env
-from karu.log.stdlib import ALREADY_LOGGED
-
-_logger = logging.getLogger("karu.runtime")
 
 __all__ = ["log_app_warning", "run_startup_hooks", "run_tick", "start_app", "warn_wildcard_proxies"]
 
@@ -27,16 +23,23 @@ def log_app_warning(app_logger: Any, event: str, detail: str) -> None:
 
 async def run_startup_hooks(app: Any) -> None:
     """Run on_startup hooks in registration order inside one app UnitScope."""
-    hooks = tuple(getattr(app, "_startup_hooks", ()))
+    hooks = app._startup_hooks
     if not hooks:
         return
-    owners = app._startup_hook_owners
     async with app.scope():
         for index, hook in enumerate(hooks):
-            app._unreached_owners = frozenset(owners[index + 1 :]) - frozenset(owners[: index + 1])
-            outcome = hook()
-            if inspect.isawaitable(outcome):
-                await outcome
+            try:
+                outcome = hook.fn()
+                if inspect.isawaitable(outcome):
+                    await outcome
+            except BaseException:
+                # Packages whose first hook was never reached have nothing to shut down.
+                reached = {h.owner for h in hooks[: index + 1]}
+                skipped = {h.owner for h in hooks[index + 1 :]} - reached
+                app._hooks_to_stop = tuple(
+                    h for h in app._hooks_to_stop if h.framework or h.owner not in skipped
+                )
+                raise
 
 
 def warn_wildcard_proxies(app: Any) -> None:
@@ -48,7 +51,6 @@ def warn_wildcard_proxies(app: Any) -> None:
             "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
             "X-Forwarded-For spoofing."
         )
-        _logger.warning(msg, extra=ALREADY_LOGGED)
         log_app_warning(getattr(app, "logger", None), "security.trusted_proxies_wildcard", msg)
 
 
@@ -61,12 +63,10 @@ async def start_app(app: Any, *, hooks: bool = True) -> None:
 
     app.stop_event.clear()
     app._background.reopen()
-    app._shutdown_hooks_armed = True
     app._exit_stack = AsyncExitStack()
     await app._exit_stack.__aenter__()
     app._started = True
-    app._startup_hooks_ran = hooks
-    app._unreached_owners = frozenset()
+    app._hooks_to_stop = tuple(h for h in app._shutdown_hooks if hooks or h.framework)
     try:
         if hooks:
             await run_startup_hooks(app)

@@ -8,11 +8,9 @@ from collections.abc import Callable
 from typing import Any
 
 from karu._internal.scope import current_unit
+from karu.log.logger import level_number
 
-__all__ = ["ALREADY_LOGGED", "StdlibLogHandler", "forward_stdlib_logs"]
-
-# ``extra=ALREADY_LOGGED`` marks a record whose message also went straight to the App logger.
-ALREADY_LOGGED = {"karu_already_logged": True}
+__all__ = ["StdlibLogHandler", "forward_stdlib_logs"]
 
 # Loggers that follow LOG_LEVEL. Libraries keep the stdlib default (WARNING): some of them
 # write full URLs, tokens included, at INFO.
@@ -37,12 +35,12 @@ class StdlibLogHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         # A custom log handler may itself write to stdlib logging: never loop.
-        if getattr(record, "karu_already_logged", False) or getattr(self._active, "on", False):
+        if getattr(self._active, "on", False):
             return
         self._active.on = True
         try:
             unit = current_unit()
-            target = getattr(unit.app if unit is not None else self.apps[-1], "logger", None)
+            target = (unit.app if unit is not None else self.apps[-1]).logger
             method = next((m for lvl, m in _LEVEL_METHODS if record.levelno >= lvl), "debug")
             fields: dict[str, Any] = {"logger": record.name}
             if record.exc_info:
@@ -65,19 +63,17 @@ def forward_stdlib_logs(app: Any) -> Callable[[], None]:
     handler = next((h for h in root.handlers if isinstance(h, StdlibLogHandler)), None)
     if app.options.logger is not None or (root.handlers and handler is None):
         return lambda: None
+    is_new = handler is None
     if handler is None:
         handler = StdlibLogHandler()
-        level = logging.getLevelNamesMapping().get(
-            app.config.log.level.strip().upper(), logging.INFO
-        )
+        level = level_number(app.config.log.level)
         for log in map(logging.getLogger, _APP_LOGGERS):
             if log.level == logging.NOTSET:
                 log.setLevel(level)
                 handler.leveled.append(log)
-        handler.apps.append(app)
+    handler.apps.append(app)  # before attaching: ``emit`` needs an app
+    if is_new:
         root.addHandler(handler)
-    else:
-        handler.apps.append(app)
 
     def undo() -> None:
         handler.apps.remove(app)

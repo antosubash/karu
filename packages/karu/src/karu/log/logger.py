@@ -121,6 +121,11 @@ def _build_sink(
     return structlog.PrintLogger(file=stream if stream is not None else sys.stderr)
 
 
+def level_number(name: str) -> int:
+    """The stdlib number for a ``LOG_LEVEL`` name; ``INFO`` when it is unknown."""
+    return _LEVEL_MAP.get(name.strip().upper(), logging.INFO)
+
+
 def create_logger(
     config: LogConfig | None = None,
     *,
@@ -133,7 +138,7 @@ def create_logger(
 ) -> Any:
     """Create an isolated per-App logger via structlog.wrap_logger (no global config)."""
     cfg = LogConfig() if config is None else config
-    min_level = _LEVEL_MAP.get(cfg.level.strip().upper(), logging.INFO)
+    min_level = level_number(cfg.level)
     fmt = cfg.format.strip().lower()
     if fmt == "json":
         renderer: structlog.typing.Processor = structlog.processors.JSONRenderer()

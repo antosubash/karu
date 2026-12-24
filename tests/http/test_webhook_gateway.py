@@ -216,7 +216,9 @@ async def test_wildcard_trusted_proxies_warns_in_production_only(
     assert prod_cfg.server.trusted_proxies == ("*",)
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
-        async with run_lifespan(App(Options(config=prod_cfg))):
+        async with run_lifespan(
+            App(Options(config=prod_cfg, logger=logging.getLogger("karu.runtime")))
+        ):
             pass
     assert any(
         "security.trusted_proxies_wildcard" in rec.message and rec.levelno == logging.WARNING
@@ -226,14 +228,18 @@ async def test_wildcard_trusted_proxies_warns_in_production_only(
     explicit_cfg = from_env(Env({"APP_ENV": "production", "TRUSTED_PROXIES": "127.0.0.1,::1"}))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
-        async with run_lifespan(App(Options(config=explicit_cfg))):
+        async with run_lifespan(
+            App(Options(config=explicit_cfg, logger=logging.getLogger("karu.runtime")))
+        ):
             pass
     assert not any("security.trusted_proxies_wildcard" in rec.message for rec in caplog.records)
 
     local_cfg = from_env(Env({"APP_ENV": "local", "TRUSTED_PROXIES": "*"}))
     with caplog.at_level(logging.WARNING, logger="karu.runtime"):
         caplog.clear()
-        async with run_lifespan(App(Options(config=local_cfg))):
+        async with run_lifespan(
+            App(Options(config=local_cfg, logger=logging.getLogger("karu.runtime")))
+        ):
             pass
     assert not any("security.trusted_proxies_wildcard" in rec.message for rec in caplog.records)
 

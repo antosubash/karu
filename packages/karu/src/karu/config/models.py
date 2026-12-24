@@ -25,15 +25,11 @@ from karu.config._models_v020 import (
     MetricsEnvConfig,
     OpenAPIEnvConfig,
     SearchConfig,
-    SlackConfig,
-    SMSConfig,
     WorkflowConfig,
     features_from_env,
     metrics_from_env,
     openapi_from_env,
     search_from_env,
-    slack_from_env,
-    sms_from_env,
     tracing_headers_from_env,
     workflow_from_env,
 )
@@ -57,11 +53,9 @@ __all__ = [
     "OpenAPIEnvConfig",
     "QueueConfig",
     "RedisConfig",
-    "SMSConfig",
     "SearchConfig",
     "ServerConfig",
     "SessionConfig",
-    "SlackConfig",
     "TracingConfig",
     "ViewsConfig",
     "WorkflowConfig",
@@ -206,8 +200,6 @@ class Config:
     mail: MailConfig = field(default_factory=MailConfig)
     broadcast: BroadcastConfig = field(default_factory=BroadcastConfig)
     features: FeaturesConfig = field(default_factory=FeaturesConfig)
-    sms: SMSConfig = field(default_factory=SMSConfig)
-    slack: SlackConfig = field(default_factory=SlackConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
     metrics: MetricsEnvConfig = field(default_factory=MetricsEnvConfig)
@@ -325,8 +317,6 @@ def from_env(env: Env) -> Config:
         mail=mail_from_env(env),
         broadcast=broadcast_from_env(env, base.broadcast),
         features=features_from_env(env, base.features),
-        sms=sms_from_env(env, base.sms),
-        slack=slack_from_env(env, base.slack),
         search=search_from_env(env, base.search),
         workflow=workflow_from_env(env, base.workflow),
         metrics=metrics_from_env(env, base.metrics),

@@ -11,16 +11,12 @@ __all__ = [
     "FeaturesConfig",
     "MetricsEnvConfig",
     "OpenAPIEnvConfig",
-    "SMSConfig",
     "SearchConfig",
-    "SlackConfig",
     "WorkflowConfig",
     "features_from_env",
     "metrics_from_env",
     "openapi_from_env",
     "search_from_env",
-    "slack_from_env",
-    "sms_from_env",
     "tracing_headers_from_env",
     "workflow_from_env",
 ]
@@ -34,43 +30,11 @@ class FeaturesConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class SMSConfig:
-    """Configuration for outbound SMS delivery drivers."""
-
-    driver: str = "log"
-    from_number: str = ""
-    twilio_account_sid: str = ""
-    twilio_auth_token: SecretStr = field(default_factory=lambda: SecretStr(""))
-    vonage_api_key: str = ""
-    vonage_api_secret: SecretStr = field(default_factory=lambda: SecretStr(""))
-    telnyx_api_key: SecretStr = field(default_factory=lambda: SecretStr(""))
-    telnyx_messaging_profile_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class SlackConfig:
-    """Configuration for outbound Slack delivery drivers and webhook verification."""
-
-    driver: str = "log"
-    webhook_url: SecretStr = field(default_factory=lambda: SecretStr(""))
-    bot_token: SecretStr = field(default_factory=lambda: SecretStr(""))
-    default_channel: str = ""
-    signing_secret: SecretStr = field(default_factory=lambda: SecretStr(""))
-
-
-@dataclass(frozen=True, slots=True)
 class SearchConfig:
     """Configuration for search engines and optional queued model indexing."""
 
     driver: str = "null"
     queue: str = ""
-    meilisearch_host: str = ""
-    meilisearch_key: SecretStr = field(default_factory=lambda: SecretStr(""))
-    typesense_host: str = ""
-    typesense_key: SecretStr = field(default_factory=lambda: SecretStr(""))
-    turbopuffer_api_key: SecretStr = field(default_factory=lambda: SecretStr(""))
-    turbopuffer_region: str = "gcp-us-central1"
-    allow_http: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,45 +73,11 @@ def features_from_env(env: Env, base: FeaturesConfig) -> FeaturesConfig:
     )
 
 
-def sms_from_env(env: Env, base: SMSConfig) -> SMSConfig:
-    """Load SMSConfig from SMS_*, TWILIO_*, VONAGE_*, and TELNYX_* env vars."""
-    return SMSConfig(
-        driver=env.string("SMS_DRIVER", base.driver),
-        from_number=env.string("SMS_FROM", base.from_number),
-        twilio_account_sid=env.string("TWILIO_ACCOUNT_SID", base.twilio_account_sid),
-        twilio_auth_token=env.secret("TWILIO_AUTH_TOKEN", ""),
-        vonage_api_key=env.string("VONAGE_API_KEY", base.vonage_api_key),
-        vonage_api_secret=env.secret("VONAGE_API_SECRET", ""),
-        telnyx_api_key=env.secret("TELNYX_API_KEY", ""),
-        telnyx_messaging_profile_id=env.string(
-            "TELNYX_MESSAGING_PROFILE_ID", base.telnyx_messaging_profile_id
-        ),
-    )
-
-
-def slack_from_env(env: Env, base: SlackConfig) -> SlackConfig:
-    """Load SlackConfig from SLACK_* env vars."""
-    return SlackConfig(
-        driver=env.string("SLACK_DRIVER", base.driver),
-        webhook_url=env.secret("SLACK_WEBHOOK_URL", ""),
-        bot_token=env.secret("SLACK_BOT_TOKEN", ""),
-        default_channel=env.string("SLACK_DEFAULT_CHANNEL", base.default_channel),
-        signing_secret=env.secret("SLACK_SIGNING_SECRET", ""),
-    )
-
-
 def search_from_env(env: Env, base: SearchConfig) -> SearchConfig:
-    """Load SearchConfig from SEARCH_*, MEILISEARCH_*, TYPESENSE_*, and TURBOPUFFER_* env vars."""
+    """Load SearchConfig from SEARCH_DRIVER and SEARCH_QUEUE."""
     return SearchConfig(
         driver=env.string("SEARCH_DRIVER", base.driver),
         queue=env.string("SEARCH_QUEUE", base.queue),
-        meilisearch_host=env.string("MEILISEARCH_HOST", base.meilisearch_host),
-        meilisearch_key=env.secret("MEILISEARCH_KEY", ""),
-        typesense_host=env.string("TYPESENSE_HOST", base.typesense_host),
-        typesense_key=env.secret("TYPESENSE_KEY", ""),
-        turbopuffer_api_key=env.secret("TURBOPUFFER_API_KEY", ""),
-        turbopuffer_region=env.string("TURBOPUFFER_REGION", base.turbopuffer_region),
-        allow_http=env.bool_("SEARCH_ALLOW_HTTP", base.allow_http),
     )
 
 

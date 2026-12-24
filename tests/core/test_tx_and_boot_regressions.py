@@ -217,7 +217,6 @@ async def test_session_store_isolation_falsey_store_and_clock_proxy(tmp_path: Pa
     ("extra_env", "expected"),
     [
         ({"FILESYSTEM_DISK": "s3"}, "S3_BUCKET"),
-        ({"MAIL_MAILER": "resend"}, "RESEND_API_KEY"),
         ({"SESSION_DRIVER": "redis"}, "REDIS_URL"),
     ],
 )
@@ -232,9 +231,9 @@ async def test_boot_validation_allows_mixed_case_custom_backends() -> None:
     custom_disk, custom_mailer = object(), object()
     app = App(
         Options(
-            env=read_testing_env({"FILESYSTEM_DISK": "S3", "MAIL_MAILER": "Resend"}),
+            env=read_testing_env({"FILESYSTEM_DISK": "S3", "MAIL_MAILER": "SMTP"}),
             disks={"S3": custom_disk},
-            mailers={"Resend": custom_mailer},
+            mailers={"SMTP": custom_mailer},
         )
     )
     try:
@@ -285,7 +284,7 @@ async def test_previous_url_preserves_percent_encoding() -> None:
 
 
 def test_dataclass_positional_field_order_preserved() -> None:
-    assert [f.name for f in dataclasses.fields(Options)][-14:] == [
+    assert [f.name for f in dataclasses.fields(Options)][-12:] == [
         "log_secret_keys",
         "log_extra_processors",
         "configure_views",
@@ -293,8 +292,6 @@ def test_dataclass_positional_field_order_preserved() -> None:
         "metrics",
         "features",
         "feature_store",
-        "sms_driver",
-        "slack_driver",
         "notification_channels",
         "search_engine",
         "searchable_models",

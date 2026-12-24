@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-import karu
 from karu import App, Options, notification
 from karu.config.env import read_testing_env
 from karu.mail import Email, MemoryTransport
@@ -21,14 +21,10 @@ from karu.notification import (
     NotificationError,
     SendNotificationJob,
     ShouldQueue,
-    SlackNotificationChannel,
-    SmsNotificationChannel,
     notifications_migration,
     resolve_route,
 )
 from karu.queue import MemoryDriver, Worker
-from karu.slack import MemorySlackDriver, SlackMessage
-from karu.sms import MemorySmsDriver
 from karu.testing import TestClient
 from karu.testing.contracts import contract_notification_channel
 
@@ -38,7 +34,6 @@ class _User:
     id: int
     email: str
     phone: str
-    slack_channel: str
 
 
 class _CustomRoutedUser:
@@ -62,13 +57,29 @@ class _CustomWebhookChannel:
         self.delivered.append((notifiable, notification))
 
 
+class _QueueableTextChannel:
+    """An app's own channel that also supports queued delivery."""
+
+    def __init__(self) -> None:
+        self.delivered: list[dict[str, Any]] = []
+
+    def prepare_queued(self, notifiable: Any, notification: Any) -> dict[str, Any]:
+        return {"to": notifiable.phone, "body": notification.to_text(notifiable)}
+
+    async def send(self, notifiable: Any, notification: Any) -> None:
+        await self.send_queued(self.prepare_queued(notifiable, notification))
+
+    async def send_queued(self, payload: Mapping[str, Any]) -> None:
+        self.delivered.append(dict(payload))
+
+
 class _OrderAlert(Notification):
     def __init__(self, order_id: int) -> None:
         self.order_id = order_id
 
     def via(self, notifiable: Any) -> tuple[str, ...]:
         _ = notifiable
-        return ("mail", "database", "broadcast", "sms", "slack", "webhook")
+        return ("mail", "database", "broadcast", "text", "webhook")
 
     def to_mail(self, notifiable: Any) -> Email:
         _ = notifiable
@@ -82,13 +93,9 @@ class _OrderAlert(Notification):
         _ = notifiable
         return {"order_id": self.order_id}
 
-    def to_sms(self, notifiable: Any) -> str:
+    def to_text(self, notifiable: Any) -> str:
         _ = notifiable
         return f"Order #{self.order_id} ready!"
-
-    def to_slack(self, notifiable: Any) -> SlackMessage:
-        _ = notifiable
-        return SlackMessage(text=f"Order #{self.order_id} shipped")
 
 
 class _QueuedReceiptNotification(Notification, ShouldQueue):
@@ -102,13 +109,13 @@ class _QueuedReceiptNotification(Notification, ShouldQueue):
 
     def via(self, notifiable: Any) -> tuple[str, ...]:
         _ = notifiable
-        return ("mail", "sms")
+        return ("mail", "text")
 
     def to_mail(self, notifiable: Any) -> Email:
         _ = notifiable
         return Email().subject(f"Invoice #{self.invoice_id}").text("Paid")
 
-    def to_sms(self, notifiable: Any) -> str:
+    def to_text(self, notifiable: Any) -> str:
         _ = notifiable
         return f"Invoice #{self.invoice_id} paid"
 
@@ -132,8 +139,7 @@ def test_resolve_route_precedence_and_database_table_validation() -> None:
 async def test_notification_multi_channel_delivery_and_contract(tmp_path: Path) -> None:
     db_path = tmp_path / "notifications.db"
     mail_mem = MemoryTransport()
-    sms_mem = MemorySmsDriver()
-    slack_mem = MemorySlackDriver()
+    text_ch = _QueueableTextChannel()
     custom_ch = _CustomWebhookChannel()
 
     app = App(
@@ -146,12 +152,11 @@ async def test_notification_multi_channel_delivery_and_contract(tmp_path: Path) 
             ),
             migrations=(notifications_migration(),),
             mailers={"memory": mail_mem},
-            sms_driver=sms_mem,
-            slack_driver=slack_mem,
+            notification_channels={"text": text_ch},
             register=lambda r: r.notification_channel("webhook", custom_ch),
         )
     )
-    user = _User(id=42, email="alice@example.com", phone="+15551234567", slack_channel="#orders")
+    user = _User(id=42, email="alice@example.com", phone="+15551234567")
     try:
         async with TestClient(app) as client:
             await app.migrator().run()
@@ -171,22 +176,18 @@ async def test_notification_multi_channel_delivery_and_contract(tmp_path: Path) 
 
                 b_fake.assert_broadcast("_OrderAlert", on="private-users.42")
 
-                assert len(sms_mem.messages) == 1
-                assert sms_mem.messages[0].to == "+15551234567"
-                assert sms_mem.messages[0].body == "Order #101 ready!"
-
-                assert len(slack_mem.messages) == 1
-                assert slack_mem.messages[0].channel == "#orders"
-                assert slack_mem.messages[0].text == "Order #101 shipped"
+                assert len(text_ch.delivered) == 1
+                assert text_ch.delivered[0]["to"] == "+15551234567"
+                assert text_ch.delivered[0]["body"] == "Order #101 ready!"
 
                 assert len(custom_ch.delivered) == 1
                 assert custom_ch.delivered[0][0] is user
 
-            # Bare string channels="sms" works as a single channel
+            # Bare string channels="text" works as a single channel
             async with app.scope():
-                await notification.send_now(user, _OrderAlert(102), channels="sms")
-            assert len(sms_mem.messages) == 2
-            assert sms_mem.messages[1].body == "Order #102 ready!"
+                await notification.send_now(user, _OrderAlert(102), channels="text")
+            assert len(text_ch.delivered) == 2
+            assert text_ch.delivered[1]["body"] == "Order #102 ready!"
 
             # Unregistered channel raises NotificationError
             async with app.scope():
@@ -205,7 +206,7 @@ async def test_notification_multi_channel_delivery_and_contract(tmp_path: Path) 
 
 async def test_notification_should_queue_options_and_worker_execution() -> None:
     mail_mem = MemoryTransport()
-    sms_mem = MemorySmsDriver()
+    text_ch = _QueueableTextChannel()
     queue_drv = MemoryDriver()
     custom_ch = _CustomWebhookChannel()
 
@@ -213,12 +214,11 @@ async def test_notification_should_queue_options_and_worker_execution() -> None:
         Options(
             env=read_testing_env({"MAIL_MAILER": "memory", "QUEUE_DRIVER": "memory"}),
             mailers={"memory": mail_mem},
-            sms_driver=sms_mem,
             queue_connections={"memory": queue_drv},
-            notification_channels={"webhook": custom_ch},
+            notification_channels={"webhook": custom_ch, "text": text_ch},
         )
     )
-    user = _User(id=7, email="bob@example.com", phone="+15557654321", slack_channel="#billing")
+    user = _User(id=7, email="bob@example.com", phone="+15557654321")
     try:
         async with TestClient(app) as client:
             # 1. QueueFake sees SendNotificationJob pushed for each channel
@@ -233,7 +233,7 @@ async def test_notification_should_queue_options_and_worker_execution() -> None:
                 await notification.send(user, _QueuedReceiptNotification(88))
             assert await queue_drv.size("urgent") == 2
             assert len(mail_mem.messages) == 0
-            assert len(sms_mem.messages) == 0
+            assert len(text_ch.delivered) == 0
 
             # Inspect envelope options (tries, backoff, timeout, queue)
             envelopes = [item.envelope for item in queue_drv._queues["urgent"]]
@@ -251,8 +251,8 @@ async def test_notification_should_queue_options_and_worker_execution() -> None:
             assert processed == 2
             assert len(mail_mem.messages) == 1
             assert mail_mem.messages[0].subject == "Invoice #88"
-            assert len(sms_mem.messages) == 1
-            assert sms_mem.messages[0].body == "Invoice #88 paid"
+            assert len(text_ch.delivered) == 1
+            assert text_ch.delivered[0]["body"] == "Invoice #88 paid"
 
             # 3. Custom channel without prepare_queued() fails loudly under ShouldQueue
             async with app.scope():
@@ -263,15 +263,15 @@ async def test_notification_should_queue_options_and_worker_execution() -> None:
             async with app.scope():
                 await notification.send_now(user, _QueuedReceiptNotification(99))
             assert len(mail_mem.messages) == 2
-            assert len(sms_mem.messages) == 2
+            assert len(text_ch.delivered) == 2
     finally:
         await app.close()
 
 
 async def test_notification_fake_assertions() -> None:
     app = App(Options())
-    alice = _User(id=1, email="alice@example.com", phone="+15550001", slack_channel="#a")
-    bob = _User(id=2, email="bob@example.com", phone="+15550002", slack_channel="#b")
+    alice = _User(id=1, email="alice@example.com", phone="+15550001")
+    bob = _User(id=2, email="bob@example.com", phone="+15550002")
     try:
         async with TestClient(app) as client:
             with client.fake_notifications() as fake:
@@ -280,7 +280,7 @@ async def test_notification_fake_assertions() -> None:
                     await notification.send(alice, _OrderAlert(10))
                 fake.assert_count(1)
                 fake.assert_count(1, _OrderAlert)
-                fake.assert_sent_to(alice, _OrderAlert, channel="sms")
+                fake.assert_sent_to(alice, _OrderAlert, channel="text")
                 fake.assert_not_sent_to(bob, _OrderAlert)
                 with pytest.raises(AssertionError):
                     fake.assert_sent_to(bob, _OrderAlert)
@@ -290,17 +290,9 @@ async def test_notification_fake_assertions() -> None:
         await app.close()
 
 
-def test_top_level_exports_present() -> None:
-    assert hasattr(karu, "sms")
-    assert hasattr(karu, "slack")
-    assert hasattr(karu, "notification")
-
-
 async def test_builtin_notification_channels_satisfy_contract(tmp_path: Path) -> None:
     db_path = tmp_path / "builtin_channels.db"
     mail_mem = MemoryTransport()
-    sms_mem = MemorySmsDriver()
-    slack_mem = MemorySlackDriver()
 
     app = App(
         Options(
@@ -312,11 +304,9 @@ async def test_builtin_notification_channels_satisfy_contract(tmp_path: Path) ->
             ),
             migrations=(notifications_migration(),),
             mailers={"memory": mail_mem},
-            sms_driver=sms_mem,
-            slack_driver=slack_mem,
         )
     )
-    user = _User(id=55, email="dana@example.com", phone="+15559990000", slack_channel="#alerts")
+    user = _User(id=55, email="dana@example.com", phone="+15559990000")
     alert = _OrderAlert(303)
     try:
         async with TestClient(app) as client:
@@ -348,20 +338,6 @@ async def test_builtin_notification_channels_satisfy_contract(tmp_path: Path) ->
                         notification=alert,
                         verify_delivered=lambda: len(b_fake.messages) == 1,
                     )
-
-                await contract_notification_channel(
-                    SmsNotificationChannel(app),
-                    notifiable=user,
-                    notification=alert,
-                    verify_delivered=lambda: len(sms_mem.messages) == 1,
-                )
-
-                await contract_notification_channel(
-                    SlackNotificationChannel(app),
-                    notifiable=user,
-                    notification=alert,
-                    verify_delivered=lambda: len(slack_mem.messages) == 1,
-                )
     finally:
         await app.close()
 
@@ -374,7 +350,7 @@ async def test_database_notification_channel_postgres(pg_schema_url: str) -> Non
             migrations=(notifications_migration(),),
         )
     )
-    user = _User(id=77, email="pg@example.com", phone="+15550007777", slack_channel="#pg")
+    user = _User(id=77, email="pg@example.com", phone="+15550007777")
     try:
         async with app.scope():
             await app.migrator().run()

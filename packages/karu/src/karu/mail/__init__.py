@@ -14,8 +14,6 @@ from karu.mail.transports import (
     DiscardTransport,
     LogTransport,
     MemoryTransport,
-    ResendTransport,
-    SESTransport,
     SmtpTransport,
     Transport,
 )
@@ -33,8 +31,6 @@ __all__ = [
     "MemoryTransport",
     "Message",
     "PendingMail",
-    "ResendTransport",
-    "SESTransport",
     "SendMailJob",
     "SmtpTransport",
     "Transport",

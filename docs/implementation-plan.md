@@ -21,7 +21,7 @@ Karu is a learning experiment. It carries over the reference framework's design,
 | **Out of scope** | SMS, Slack, Amazon SQS, Amazon SES, Resend, Meilisearch, Typesense, Turbopuffer, MySQL, an AI SDK, compatibility with the Echo client |
 | **Not planned, could fit later** | Localization, pausing and restarting queue workers, debounced search updates, markdown mail, request-only channel authorization (`private_request`, `presence_request`), `attach_to` / `detach_from`. Add one when an app needs it |
 
-"Out of scope" describes the target. Every item in that row except MySQL, the AI SDK, and Echo compatibility has code on `main` today; [step 1](#step-1-remove-the-outside-service-integrations) removes it.
+The integrations in the "out of scope" row that existed were removed in [step 1](#step-1-remove-the-outside-service-integrations-done). An app can still add its own through the mail `Transport`, queue `Driver`, `SearchEngine`, and `NotificationChannel` protocols.
 
 ---
 
@@ -234,7 +234,7 @@ Every package and subpackage in the reference framework maps cleanly to a module
 
 Six steps, in order, each one its own pull request. Each step ends with its fakes, contract suites, bundled guides, both copies of `.agents/skills/`, and `CHANGELOG.md` updated, and with every check in CI passing.
 
-### Step 1: Remove the outside-service integrations
+### Step 1: Remove the outside-service integrations *(Done)*
 
 First, because it makes every later step smaller, and because everything here except Resend is unreleased, so removing it now breaks no published version.
 

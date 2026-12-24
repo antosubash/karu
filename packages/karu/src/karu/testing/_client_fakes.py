@@ -1,5 +1,5 @@
 """TestClient mixin: per-App fakes (events, queue, disks, HTTP, processes, mail, broadcasts,
-features, SMS, Slack, notifications) and the in-process WebSocket driver."""
+features, notifications) and the in-process WebSocket driver."""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ from karu.testing.notification import NotificationFake
 from karu.testing.process import ProcessFake
 from karu.testing.queue import QueueFake
 from karu.testing.search import SearchFake
-from karu.testing.slack import SlackFake
-from karu.testing.sms import SmsFake
 from karu.testing.storage import StorageFake
 from karu.testing.websocket import WebSocketSession
 from karu.testing.workflow import WorkflowFake
@@ -59,14 +57,6 @@ class ClientFakesMixin:
     def fake_features(self) -> FeatureFake:
         """Alias for ``client.features()``."""
         return self.features()
-
-    def fake_sms(self) -> SmsFake:
-        """Swap this App's SmsManager for a recording fake (``with``/``async with``)."""
-        return SmsFake(self._app)
-
-    def fake_slack(self) -> SlackFake:
-        """Swap this App's SlackManager for a recording fake (``with``/``async with``)."""
-        return SlackFake(self._app)
 
     def fake_notifications(self) -> NotificationFake:
         """Record this App's notifications instead of delivering them (``with``/``async with``)."""

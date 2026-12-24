@@ -65,13 +65,11 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` | `assert_broadcast`, `assert_broadcast_on`, `assert_not_broadcast`, `assert_nothing_broadcast` |
 | `MailFake` | `with client.fake_mail() as fake:` | `assert_sent`, `assert_sent_times`, `assert_not_sent`, `assert_nothing_sent`, `assert_queued`, `assert_sent_to`; read mails back with `sent(Cls)` / `queued(Cls)` |
 | `FeatureFake` | `with client.features() as fake:` (or `client.fake_features()`) | `define`, `activate`, `deactivate`, `set_value`, `forget`, `assert_checked`, `assert_not_checked`, `assert_active`, `assert_inactive` |
-| `SmsFake` | `with client.fake_sms() as fake:` | `sent()`, `assert_sent`, `assert_sent_to`, `assert_nothing_sent`, `assert_count` |
-| `SlackFake` | `with client.fake_slack() as fake:` | `sent()`, `assert_sent`, `assert_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `NotificationFake` | `with client.fake_notifications() as fake:` | `sent(Cls=None)`, `assert_sent_to`, `assert_not_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `SearchFake` | `with client.fake_search() as fake:` | `indexed`, `deleted`, `flushed`, `searched`, `assert_indexed`, `assert_deleted`, `assert_flushed`, `assert_searched` |
 | `WorkflowFake` | `with client.fake_workflows() as fake:` | `started`, `signaled`, `cancelled`, `assert_started`, `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_sms()`, `fake_slack()`, `fake_notifications()`, `fake_search()`, and `fake_workflows()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, and `fake_workflows()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
 
 ## Contract Suites (`karu.testing.contracts`)
 
@@ -82,5 +80,5 @@ Verify parity across SQLite, PostgreSQL, Redis, storage, mail, queue, auth, and 
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`
 - Cache, session & rate: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_atomic_window_counter`
 - Queue & batches: `contract_queue_driver`, `contract_batch_repository`
-- Storage, mail, SMS, Slack, notification, hash, auth, features, search & workflows: `contract_disk_operations`, `contract_mail_transport`, `contract_sms_driver`, `contract_slack_driver`, `contract_notification_channel`, `contract_hasher`, `contract_users_provider`, `contract_feature_store`, `contract_search_engine`, `contract_workflow_store`
+- Storage, mail, notification, hash, auth, features, search & workflows: `contract_disk_operations`, `contract_mail_transport`, `contract_notification_channel`, `contract_hasher`, `contract_users_provider`, `contract_feature_store`, `contract_search_engine`, `contract_workflow_store`
 - Broadcast & multi-node: `contract_broadcast_driver`, `contract_broadcast_presence`, `contract_broadcast_history`, `contract_cross_node_shared_state`

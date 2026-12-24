@@ -134,8 +134,8 @@ Transports exported by `karu.mail`:
 - `DiscardTransport`
 - `MemoryTransport`
 - `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`)
-- `ResendTransport` (`RESEND_API_KEY`)
-- `SESTransport` (AWS SES v2 `/v2/email/outbound-emails` signed with pure-stdlib AWS SigV4; `MAIL_MAILER=ses`, `AWS_SES_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`)
+
+To deliver through a provider that has no SMTP endpoint, implement `Transport` (one async `send(message)` method) and register it with `Options(mailers={...})` or `Registrar.mailer(name, transport)`.
 
 Queued mail & auth bridge:
 
@@ -170,45 +170,6 @@ variant = await feature.for_scope(current_user).value("pricing-tier")
 - **Scopes:** accepts `None` (`__global__`), `FeatureScope` (`feature_scope_id()`), `str`, `int` (not `bool`), or `RouteKeyable`/model objects with `route_key()` or `.id`.
 - **Operations:** `active`, `inactive`, `all_active`, `some_active`, `value`, `values`, `when`, `for_scope`, `activate`, `deactivate`, `forget`, `purge`, `flush_cache`, plus the built-in `feature:purge [names...]` console command and `Registrar.feature(name, resolver)` for packages.
 
-## SMS (`karu.sms`)
-
-Per-`App` SMS manager (`app.sms` / `karu.sms.send(...)`) configured via `Options(sms_driver=...)`:
-
-```python
-from karu import sms
-
-phone = sms.normalize("(555) 123-4567", default_country_code="1")
-await sms.send(phone, "Your verification code is 123456")
-```
-
-- **Types & helpers:** `SmsMessage(to, body, *, from_=None, metadata=...)`, `PendingSms`, `SmsReceipt`, `SmsDriver`, `SmsError`, `SmsManager` (with fluent `app.sms.to(phone).send(body)` and driver switching via `app.sms.use(driver)`), and E.164 normalization via `karu.sms.normalize(phone, *, default_country_code=None)`.
-- **Drivers:** `LogSmsDriver` (default), `MemorySmsDriver`, `TwilioSmsDriver(account_sid, auth_token, from_number, ...)`, `VonageSmsDriver(api_key, api_secret, from_number, ...)`, `TelnyxSmsDriver(api_key, from_number="", *, messaging_profile_id=None, ...)` (`SMS_DRIVER=telnyx`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`).
-
-## Slack (`karu.slack`)
-
-Per-`App` JSON-only Slack messaging (`app.slack` / `karu.slack.send(...)`) configured via `Options(slack_driver=...)`:
-
-```python
-from karu import slack
-from karu.slack import SlackMessage, divider_block, header_block, section_block
-
-await slack.send(
-    SlackMessage(
-        text="Deploy finished",
-        channel="#ops",
-        blocks=(
-            header_block("Release v1.2"),
-            section_block("*All checks passed*"),
-            divider_block(),
-        ),
-    )
-)
-```
-
-- **Drivers:** `LogSlackDriver` (default), `MemorySlackDriver`, `WebhookSlackDriver(webhook_url, ...)`, `ApiSlackDriver(bot_token, default_channel=None, ...)`.
-- **OAuth v2:** Build install URLs with `authorize_url(client_id, *, scopes, redirect_uri, state, user_scopes=None)` and exchange callback codes with `await install(client_id, client_secret, code, *, redirect_uri=None) -> SlackOAuthInstall`.
-- **Interactive actions & webhook verification:** Route Block Kit actions with `SlackInteractionRouter` (`register(action_id, handler)`, `dispatch(interaction)`), `SlackInteraction`, `SlackAction`, and `SlackInteractionJob`. `VerifySlackSignature(signing_secret=None, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, falling back to `app.config.slack.signing_secret` (`SLACK_SIGNING_SECRET`) when `signing_secret` is omitted, and failing closed with `401`.
-
 ## Notifications (`karu.notification`)
 
 Multi-channel notifications (`app.notifications` / `karu.notification.send(...)`, `send_now(...)`):
@@ -224,20 +185,17 @@ class OrderShipped(Notification, ShouldQueue):
         self.order_id = order_id
 
     def via(self, notifiable: object) -> tuple[str, ...]:
-        return ("mail", "database", "sms")
+        return ("mail", "database")
 
     def to_mail(self, notifiable: object) -> Email:
         return Email().subject(f"Order #{self.order_id} shipped").text("On its way!")
 
     def to_database(self, notifiable: object) -> dict[str, object]:
         return {"order_id": self.order_id}
-
-    def to_sms(self, notifiable: object) -> str:
-        return f"Order #{self.order_id} has shipped."
 ```
 
-- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`, `sms`, `slack`.
-- **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`.
+- **Built-in channels:** `mail`, `database` (lazy `karu.db`; pair with `notifications_migration()` or `create_notifications_table()`), `broadcast`.
+- **Custom channels:** register via `Options(notification_channels={...})`, `Registrar.notification_channel(name, channel)`, or `app.notifications.register_channel(name, channel)`. A channel needs an async `send(notifiable, notification)`; add `prepare_queued(notifiable, notification)`, returning a JSON-safe dict, and `send_queued(payload)` to support `ShouldQueue`. Use this for text messages, chat, and other services.
 - **Queuing:** notifications inheriting `ShouldQueue` dispatch an allowlisted JSON `SendNotificationJob` via `karu.queue`; call `send_now()` to bypass queuing.
 
 ## Search (`karu.search`)
@@ -259,5 +217,5 @@ result = await app.search.query("articles", "python").where("tag", "guide").face
 - **What gets indexed:** a model's document is what its `to_searchable_array()` returns, minus `model.hidden()` and `model.encrypted()` fields, which are dropped on every path (automatic sync, `search.index()` and `search:import`). Only the document's own keys are filtered, so choose fields explicitly when you nest related records. To index something derived from a private field, put it under another key. Plain mappings passed to `search.index()` are indexed as given.
 - **What `search:import` loads:** the model's `all_searchable()` (or `all()`) classmethod if it has one, otherwise every row that is not soft-deleted, hydrated through `karu.model`. A registered class that does not implement `Searchable` and has no loader is refused.
 - **Local & DB Engines:** `NullSearchEngine` (default), `MemorySearchEngine` (full-text token scoring, exact filters, sorting, pagination, facets, cosine vector similarity), `DatabaseSearchEngine` (lazy `karu.db`, `search_documents_migration()`, uses `Query.where_full_text()`), `PgVectorSearchEngine` (lazy `karu.db`, `pgvector_documents_migration()`, pluggable `embedder`, uses `Query.order_by_vector_distance()`).
-- **External HTTP Engines:** `MeilisearchEngine(host, api_key=None, ...)`, `TypesenseEngine(host, api_key, ...)`, `TurbopufferEngine(api_key, region="gcp-us-central1", ...)` — all built on `karu.httpclient` with HTTPS enforcement and redacted `api_key`.
+- **Your own engine:** implement `SearchEngine` and pass it as `Options(search_engine=...)`.
 - **Sync suppression & CLI:** `with search.without_syncing_to_search():` (or `async with`) suppresses indexing in the active `UnitScope` only (zero global state). Built-in CLI commands: `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`.

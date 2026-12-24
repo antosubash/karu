@@ -10,8 +10,6 @@ from karu.notification.channels import (
     BroadcastNotificationChannel,
     DatabaseNotificationChannel,
     MailNotificationChannel,
-    SlackNotificationChannel,
-    SmsNotificationChannel,
     create_notifications_table,
     notifications_migration,
 )
@@ -43,8 +41,6 @@ __all__ = [
     "SendNotificationJob",
     "SentNotification",
     "ShouldQueue",
-    "SlackNotificationChannel",
-    "SmsNotificationChannel",
     "create_notifications_table",
     "notifications_migration",
     "resolve_route",

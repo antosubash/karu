@@ -35,7 +35,7 @@ def resolve_route(notifiable: Any, channel: str) -> Any:
 
     Calls ``notifiable.route_notification_for(channel)`` when present; if that is
     absent or returns ``None``, falls back to conventional attributes (``email``,
-    ``phone``, ``slack_channel``, ``id``).
+    ``id``).
     """
     router = getattr(notifiable, "route_notification_for", None)
     if callable(router):
@@ -46,10 +46,6 @@ def resolve_route(notifiable: Any, channel: str) -> Any:
     if isinstance(notifiable, Mapping):
         if channel == "mail":
             return notifiable.get("email")
-        if channel == "sms":
-            return notifiable.get("phone")
-        if channel == "slack":
-            return notifiable.get("slack_channel")
         if channel == "database":
             return notifiable.get("id")
         if channel == "broadcast":
@@ -59,10 +55,6 @@ def resolve_route(notifiable: Any, channel: str) -> Any:
 
     if channel == "mail":
         return getattr(notifiable, "email", None)
-    if channel == "sms":
-        return getattr(notifiable, "phone", None)
-    if channel == "slack":
-        return getattr(notifiable, "slack_channel", None)
     if channel == "database":
         route_key = getattr(notifiable, "route_key", None)
         if callable(route_key):
@@ -91,12 +83,6 @@ class Notification:
 
     def to_broadcast(self, notifiable: Any) -> dict[str, Any]:
         raise NotImplementedError(f"{type(self).__qualname__} does not implement to_broadcast().")
-
-    def to_sms(self, notifiable: Any) -> Any:
-        raise NotImplementedError(f"{type(self).__qualname__} does not implement to_sms().")
-
-    def to_slack(self, notifiable: Any) -> Any:
-        raise NotImplementedError(f"{type(self).__qualname__} does not implement to_slack().")
 
     def broadcast_as(self) -> str:
         """Return the broadcast event name for this notification."""

@@ -24,6 +24,7 @@ from karu.routing import Router
 from karu.seed.commands import DbSeedCommand
 from karu.testing import TestClient
 from karu.web import Request, Response, text
+from karu.workflow.commands import WorkflowPruneCommand
 
 
 def _capture() -> tuple[RichConsole, io.StringIO]:
@@ -164,19 +165,18 @@ async def test_declared_params_are_enforced() -> None:
 
 
 @pytest.mark.parametrize(
-    ("command", "option", "default"),
+    ("command", "option"),
     [
-        (KeyGenerateCommand(), "--env-file", None),
-        (QueueClearCommand(), "--queue", "default"),
-        (ReverbStartCommand(), "--path", "/ws"),
-        (DbSeedCommand(), "--seeder", None),
+        (KeyGenerateCommand(), "--env-file"),
+        (QueueClearCommand(), "--queue"),
+        (ReverbStartCommand(), "--path"),
+        (WorkflowPruneCommand(), "--hours"),
     ],
 )
-def test_an_empty_value_means_the_default(command: Any, option: str, default: Any) -> None:
-    name = option.strip("-").replace("-", "_")
-    assert parse_params(command, [f"{option}="])[name] == default
-    assert parse_params(command, [option, ""])[name] == default
-    assert str(parse_params(command, [option, "a"])[name]) == "a"
+def test_builtin_options_refuse_an_empty_value(command: Any, option: str) -> None:
+    for args in ([f"{option}="], [option, ""]):
+        with pytest.raises(click.BadParameter, match="empty"):
+            parse_params(command, args)
 
 
 async def test_option_values_after_double_dash_are_not_validated() -> None:
@@ -376,7 +376,6 @@ def test_option_values_are_converted_and_checked() -> None:
 
 
 def test_db_seed_accepts_both_names_of_the_seeder_option() -> None:
-    from karu.seed.commands import DbSeedCommand
 
     for flag in ("--seeder", "--class"):
         assert parse_params(DbSeedCommand(), [flag, "UserSeeder"])["seeder"] == "UserSeeder"

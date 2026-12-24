@@ -80,7 +80,13 @@ class SigningKeys:
         # These are public, so the person's access token stays out of the request.
         resp = await client.get(self._url, auth=None)
         resp.raise_for_status()
-        return KeySet.import_key_set(resp.json())
+        # joserfc can't read every curve, and one such key would fail the whole set.
+        keys = [key for key in resp.json()["keys"] if _fits_algorithms(key)]
+        return KeySet.import_key_set({"keys": keys})
+
+
+def _fits_algorithms(key: Mapping[str, Any]) -> bool:
+    return key["kty"] == "RSA" or (key["kty"], key.get("crv")) == ("EC", "P-256")
 
 
 def check_claims(

@@ -37,14 +37,15 @@ checkout, it points `[tool.uv.sources]` at that checkout (override with `--karu-
 `--karu-source=<path>`, or `--karu-source=git+<url>[@<rev>]`). Pick extras with
 `--db=sqlite|postgres` and `--redis`; `--api` / `--ssr` scaffold pure-Python apps.
 
-Inspect the version-matched documentation bundled inside `karu.docs`:
+Inspect and search the version-matched documentation bundled inside `karu.docs`:
 
 ```python
-from karu.docs import docs_dir, list_docs, read_doc
+from karu.docs import docs_dir, list_docs, read_doc, search_docs
 
 print(docs_dir())
 print(list_docs())
 print(read_doc("documentation.md"))
+print(search_docs("workflow"))
 ```
 
 Standalone CLI utilities (no app instance required):
@@ -54,6 +55,7 @@ uv run karu --version
 uv run karu list
 uv run karu info
 uv run karu key:generate --show
+uv run karu docs:search workflow
 ```
 
 ## Workspace Commands
@@ -76,7 +78,7 @@ uv run pytest
 
 ## Status
 
-**Experimental — `v0.2.0`** — Full-stack core spine, pure ASGI 3.0 HTTP/WebSocket kernel with `/up` liveness and `/ready` readiness probes, `openapi` 3.1 generation (`openapi:export` + Swagger/Scalar UI), per-`App` Prometheus `metrics` (`/metrics`), `tracing` (`RecordingTracer`, per-`App` `OTelTracer`, W3C `traceparent` propagation, `TRACING_SAMPLE_RATIO`/`TRACING_HEADERS`), SQLAlchemy Core DB (`sqlite`/`postgres`, replicas, sticky writes, `where_full_text()`, `order_by_vector_distance()`), migrations with concurrency lock, stateless `@model.dataclass` ORM, Pydantic v2 validation + Precognition, auth/sessions/cache/rate limiting, Jinja2 + Vite + Inertia v3 (+ SSR + `karu.inertia.live()`/`broadcast_live()` + `useLiveProps.ts`), events/queues (including `SQSDriver`)/durable `karu.workflow` (`workflow:*` CLI)/scheduler/tasks, storage/httpclient/process/mail (including `SESTransport`), `karu.sms`, `karu.slack` (`VerifySlackSignature`), `karu.notification`, `karu.feature` scoped feature flags (`RequireFeature`, `feature:purge`), `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, model auto-sync, `search:*` CLI), `karu.reverb` (`ChannelHub`, `reverb:start`) + `karu.broadcast`, full `.env`/`Config` wiring, 13 test fakes + full `karu.testing.contracts` suites, bundled `karu.docs`, and starter `.agents/skills/`.
+**Experimental — `v0.2.0`** — Full-stack core spine, pure ASGI 3.0 HTTP/WebSocket kernel with `/up` liveness and `/ready` readiness probes, `openapi` 3.1 generation (automatic AST introspection of in-body `r.validate()`/`r.validate_query()` and middleware, `openapi:export`, Swagger/Scalar UI), per-`App` Prometheus `metrics` (`/metrics`), `tracing` (`RecordingTracer`, per-`App` `OTelTracer`, W3C `traceparent` propagation, `TRACING_SAMPLE_RATIO`/`TRACING_HEADERS`), SQLAlchemy Core DB (`sqlite`/`postgres`, replicas, sticky writes, `where_full_text()`, `order_by_vector_distance()`), migrations with concurrency lock, stateless `@model.dataclass` ORM, Pydantic v2 validation + Precognition, auth/sessions/cache/rate limiting, Jinja2 + Vite + Inertia v3 (+ SSR + `karu.inertia.live()`/`broadcast_live()` + `useLiveProps.ts`), events/queues (including `SQSDriver`)/durable `karu.workflow` (`step` retries/timeout/`fatal`, `parallel`, typed `Inbox`, HMAC `claim_token`, `runs()`, `workflow:*` CLI)/scheduler/tasks, storage/httpclient/process/mail (including `SESTransport`), `karu.sms` (`Twilio`/`Vonage`/`Telnyx`, E.164 `normalize()`, fluent `.to()`/`.use()`), `karu.slack` (`VerifySlackSignature`, OAuth `authorize_url()`/`install()`, `SlackInteractionRouter`), `karu.notification`, `karu.feature` scoped feature flags (`RequireFeature`, `feature:purge`), `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, model auto-sync, `search:*` CLI), `karu.reverb` (`ChannelHub`, `reverb:start`) + `karu.broadcast`, `make:*` generators (`model`, `migration`, `handler`, `test`, `listener`, `command`, `seeder`, `job`, `notification`, `workflow`, `mail`, `policy`), `docs:search` (`karu.docs.search_docs()`), full `.env`/`Config` wiring, 13 test fakes + full `karu.testing.contracts` suites + Playwright browser E2E (`tests/e2e/`), bundled `karu.docs`, and starter `.agents/skills/`.
 
 ## License
 

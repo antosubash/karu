@@ -4,10 +4,10 @@ Baseline audit of the Karu repository updated for `v0.2.0`.
 
 ## 1. Current Inventory
 
-- **`packages/karu/src/karu/`:** 492 `.py` files, 72,637 LOC (+ 43 template files in `_starter_template/`, 10 bundled `.md` guides in `docs/`, `py.typed`)
-- **`starter/`:** 17 `.py` files, 487 LOC
-- **`tests/`:** 139 `test_*.py` files (+ `conftest.py`), 47,495 LOC
-- **File size limit:** Raised to **600 LOC** (`MAX_FILE_LINES = 600` in `tests/quality/test_maintainability_invariants.py`, `AGENTS.md`).
+- **`packages/karu/src/karu/`:** 506 `.py` files (+ template files in `_starter_template/`, 10 bundled `.md` guides in `docs/`, `py.typed`)
+- **`starter/`:** 17 `.py` files
+- **`tests/`:** 147 `test_*.py` files (+ `conftest.py`, including Playwright browser E2E under `tests/e2e/`)
+- **File size limit:** **600 LOC** (`MAX_FILE_LINES = 600` in `tests/quality/test_maintainability_invariants.py`, `AGENTS.md`).
 
 ### Shipped Subsystems
 
@@ -19,9 +19,9 @@ Baseline audit of the Karu repository updated for `v0.2.0`.
 | Realtime | `reverb` (`ChannelHub`, bounded outboxes, resume), `broadcast` (`local`/`redis`/`log`/`null`) | Shipped (single-node + Redis pub/sub) |
 | Data & ORM | `db` (`sqlite`, `postgres`, replicas, sticky writes), `schema`, `migrate`, `model` (10 relation types), `pagination`, `factory`, `seed` | Shipped |
 | Security & State | `validation` (Pydantic v2, Precognition), `session` (5 stores, CSRF), `cache` (6 stores, `flexible`, `memo`, locks), `redis`, `rate`, `hash`, `auth` (`SessionGuard`, `ViaGuard`, `Ability`, `auth.social`) | Shipped |
-| Frontend & CLI | `view`, `vite`, `head`, `inertia` v3 (+ SSR), `scaffold` (`karu new`, `make:*`), `console`, `cli` | Shipped |
-| Async & I/O | `event`, `task`/`Tick`, `queue` (6 drivers including `SQSDriver`, unique jobs, chains/batches, `Worker`), `workflow` (durable replayable workflows, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, `workflow:*` CLI), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (6 transports including `SESTransport`), `feature` (scoped feature flags), `sms` (`Memory`/`Log`/`Twilio`/`Vonage`), `slack` (`Memory`/`Log`/`Webhook`/`Api`, `VerifySlackSignature`), `notification` (`mail`/`database`/`broadcast`/`sms`/`slack`, `ShouldQueue`), `search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) | Shipped |
-| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 13 fakes, 22 contract modules), `docs` (10 guides) | Shipped |
+| Frontend & CLI | `view`, `vite`, `head`, `inertia` v3 (+ SSR + `live()`), `scaffold` (`karu new`, `make:*` including `notification`/`workflow`/`mail`/`policy`), `console` (`docs:search`), `cli` | Shipped |
+| Async & I/O | `event`, `task`/`Tick`, `queue` (6 drivers including `SQSDriver`, unique jobs, chains/batches, `Worker`), `workflow` (durable replayable workflows with v2 primitives: `tries`/`backoff`/`timeout`/`fatal`, `parallel`, typed `Inbox`, HMAC `claim_token`, `runs()`, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, `workflow:*` CLI), `schedule`, `storage` (`Local`/`Memory`/`S3`), `httpclient`, `process`, `mail` (6 transports including `SESTransport`), `feature` (scoped feature flags), `sms` (`Memory`/`Log`/`Twilio`/`Vonage`/`Telnyx`, `normalize()`, `.to()`/`.use()`), `slack` (`Memory`/`Log`/`Webhook`/`Api`, OAuth, `SlackInteractionRouter`, `VerifySlackSignature`), `notification` (`mail`/`database`/`broadcast`/`sms`/`slack`, `ShouldQueue`), `search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) | Shipped |
+| Testing & Docs | `testing` (`TestClient`, `call_asgi`, `live_server`, `RefreshDatabase`, `two_apps`, 13 fakes, full driver contract suites), Playwright browser E2E (`tests/e2e/`), `docs` (10 guides + `search_docs()`) | Shipped |
 
 ---
 
@@ -73,4 +73,4 @@ All planned `v0.2.0` packages from `docs/implementation-plan.md` are now impleme
 - [x] `karu.search` (`Null`/`Memory`/`Database`/`PgVector`/`Meilisearch`/`Typesense`/`Turbopuffer`, `search:*` CLI) + `Query.where_full_text` / `Query.order_by_vector_distance`
 - [x] `karu.inertia.live()` / `broadcast_live()` + `useLiveProps`
 - [x] `SQSDriver` (`karu.queue.SQSDriver`, AWS SQS JSON 1.0 + SigV4 over `karu.httpclient`) and durable `karu.workflow` (`Workflow`, `WorkflowContext`, `WorkflowManager`, `MemoryWorkflowStore`/`DatabaseWorkflowStore`, `workflow:*` CLI, `WorkflowFake`, `contract_workflow_store`)
-- [x] Full `.env`/`Config` wiring & `Callable[[App], ...]` store/engine factories (`FeaturesConfig`, `SMSConfig`, `SlackConfig`, `SearchConfig`, `WorkflowConfig`, `SQS_*`, `AWS_SES_*`, `S3_FORCE_PATH_STYLE`, `LOG_FORMAT`, `LOG_ACCESS_LEVEL`, `TRACING_SAMPLE_RATIO`, `TRACING_HEADERS`), `RequireFeature`, `workflow.run`/`workflow.step` tracing spans, and CI/release hardening (`pgvector/pgvector:pg17`, live Postgres/pgvector coverage, optional-extra isolation tests, `release.yml` pytest gate)
+- [x] Full `.env`/`Config` wiring & `Callable[[App], ...]` store/engine factories (`FeaturesConfig`, `SMSConfig` including `TELNYX_*`, `SlackConfig`, `SearchConfig`, `WorkflowConfig`, `MetricsEnvConfig`, `OpenAPIEnvConfig`, `SQS_*`, `AWS_SES_*`, `SQS_ALLOW_HTTP`, `AWS_SES_ALLOW_HTTP`, `SEARCH_ALLOW_HTTP`, `S3_FORCE_PATH_STYLE`, `LOG_FORMAT`, `LOG_ACCESS_LEVEL`, `TRACING_SAMPLE_RATIO`, `TRACING_HEADERS`), `RequireFeature`, `workflow.run`/`workflow.step` tracing spans, OpenAPI AST introspection (`r.validate()`/`r.validate_query()` & middleware), `TelnyxSmsDriver`/`karu.sms.normalize()`, Slack OAuth & `SlackInteractionRouter`, `make:notification`/`make:workflow`/`make:mail`/`make:policy`, `docs:search`, and CI/release hardening (`pgvector/pgvector:pg17`, live Postgres/pgvector & driver contract coverage, Playwright browser E2E, `--cov=karu`, optional-extra isolation tests, `release.yml` bare-wheel & `_starter_template` gates)

@@ -136,8 +136,7 @@ class S3Disk:
 
     async def _starts_past_end(self, norm: str, start: int, exc: Exception) -> bool:
         """Whether a ranged read failed only because ``start`` is at or past the object's end."""
-        # Stores differ in how they refuse a range of an empty object, so that is always checked.
-        if start > 0 and not is_range_out_of_bounds(exc):
+        if not is_range_out_of_bounds(exc):
             return False
         try:
             return start >= (await self.stat(norm)).size
@@ -162,8 +161,14 @@ class S3Disk:
         if start == end:
             await self.stat(norm)
             return
-        # One long request would run into the timeout when the reader is slow, so the object is
-        # read in parts. ``if_match`` keeps every part on the version the first one came from.
+        if start == 0 and end is None:
+            with s3_not_found(obstore, "get_stream", norm):
+                result = await obstore.get_async(store, full)
+                async for chunk in result.stream(min_chunk_size=chunk_size):
+                    yield bytes(chunk)
+            return
+        # A long range would run into the timeout when the reader is slow, so it is read in
+        # parts. ``if_match`` makes it fail, not mix versions, if the object is replaced.
         options: dict[str, Any] = {}
         pos = start
         while end is None or pos < end:

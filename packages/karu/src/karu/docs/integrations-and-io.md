@@ -56,6 +56,8 @@ s3 = S3Disk(
 >
 > **S3 presigned uploads:** S3 accepts any `Content-Type` on a URL from `temporary_upload_url(content_type=...)`, because `obstore.sign()` doesn't sign headers. `LocalDisk` and `MemoryDisk` do refuse another type. When the type matters, check `(await disk.stat(path)).content_type` after the upload.
 >
+> **S3 ranges:** a `Range` download is read in 4 MiB parts. If the object is replaced in the meantime, the download breaks off instead of mixing two versions, and the client can start again.
+>
 > **S3 credentials:** With `access_key_id` and `secret_access_key` set, only those are used, plus `session_token` for temporary keys. Without them, `obstore` looks for credentials in the environment or the machine's role. Signing a URL can then make a network request, so use `await asyncio.to_thread(disk.temporary_url, path, expires_in)`.
 >
 > **Private `S3Disk` and `mount_storage_routes()`:** `mount_storage_routes()` requires `verify_signed_request()` for private disks (implemented by `LocalDisk` and `MemoryDisk`). Passing a private `S3Disk` (`public=False`) fails fast with `TypeError`; serve private S3 objects through explicit routes calling `disk_file()` / `disk_download()` or generate presigned URLs via `S3Disk.temporary_url()`.

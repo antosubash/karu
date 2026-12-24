@@ -53,7 +53,7 @@ def _app(routes: Callable[[Router], object], tmp_path: Path, **env: str) -> App:
 class Wrapper:
     """A disk around another one, as an app would write for logging or metrics."""
 
-    def __init__(self, disk: LocalDisk) -> None:
+    def __init__(self, disk: Disk) -> None:
         self._disk = disk
 
     def __getattr__(self, name: str) -> Any:
@@ -148,6 +148,15 @@ async def test_a_disk_without_a_key_refuses_signed_requests(tmp_path: Path) -> N
         assert (await client.put("/storage/a.txt", content=b"y")).status_code == 403
         assert (await client.get("/storage/a.txt?signature=1&expires=1")).status_code == 403
         assert (await client.get("/storage/a.txt")).content == b"x"
+
+
+async def test_a_filename_can_not_be_added_to_a_signed_url() -> None:
+    disk = MemoryDisk(encrypter=Encrypter(generate_key()))
+    query = urlsplit(disk.temporary_url("a.txt", _MINUTE).url).query
+    assert disk.verify_signed_request("GET", "a.txt", query).filename is None
+    for extra in ("&filename=", "&content_type="):
+        with pytest.raises(InvalidSignatureError):
+            disk.verify_signed_request("GET", "a.txt", query + extra)
 
 
 async def test_only_a_signature_parameter_asks_for_a_signed_url(tmp_path: Path) -> None:
@@ -435,7 +444,7 @@ async def test_s3_stream_stays_on_one_version(monkeypatch: pytest.MonkeyPatch) -
     assert [c async for c in disk.get_stream("empty.bin")] == []
 
     with pytest.raises(StorageError):
-        async for _ in disk.get_stream("a.bin"):
+        async for _ in disk.get_stream("a.bin", start=1):
             await disk.put("a.bin", b"new content, long enough for another part")
 
 
@@ -443,29 +452,6 @@ async def test_s3_stream_stays_on_one_version(monkeypatch: pytest.MonkeyPatch) -
 def test_incomplete_s3_keys_stop_startup(tmp_path: Path, name: str) -> None:
     with pytest.raises(StartupError, match="S3 keys are incomplete"):
         _app(_public_routes, tmp_path, S3_BUCKET="b", **{name: "x"})
-
-
-async def test_s3_stream_of_an_empty_file_when_the_store_ignores_the_range(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    obstore = pytest.importorskip("obstore")
-    from obstore.store import MemoryStore
-
-    real_get = obstore.get_async
-
-    async def get_async(store: Any, path: str, *, options: Any = None) -> Any:
-        if options and "range" in options:
-            raise obstore.exceptions.GenericError("Received non-partial response")
-        return await real_get(store, path, options=options)
-
-    monkeypatch.setattr(obstore, "get_async", get_async)
-    disk = S3Disk(S3Config(bucket="b"))
-    disk._store = MemoryStore()
-    await disk.put("empty.bin", b"")
-    await disk.put("full.bin", b"x")
-    assert [c async for c in disk.get_stream("empty.bin")] == []
-    with pytest.raises(StorageError, match="non-partial"):
-        assert [c async for c in disk.get_stream("full.bin")]
 
 
 # --- Fakes -------------------------------------------------------------------------------------

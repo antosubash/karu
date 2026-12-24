@@ -90,8 +90,8 @@ def _canonical_payload(
         normalize_url_prefix(url_prefix),
         path,
         str(expires_ts),
-        "" if filename is None else filename,
-        "" if content_type is None else content_type.strip().lower(),
+        filename,
+        None if content_type is None else content_type.strip().lower(),
     ]
     return json.dumps(parts, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 

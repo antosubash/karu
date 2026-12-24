@@ -22,6 +22,7 @@ __all__ = [
     "InvalidClaimTokenError",
     "RunFilter",
     "RunSummary",
+    "StepFailedError",
     "Workflow",
     "WorkflowCancelledError",
     "WorkflowError",
@@ -31,6 +32,9 @@ __all__ = [
     "WorkflowRun",
     "WorkflowStatus",
     "WorkflowTimeoutError",
+    "clean_name",
+    "clean_signal_name",
+    "error_text",
     "fatal",
     "workflow_name_of",
 ]
@@ -48,6 +52,8 @@ ACTIVE_STATUSES: frozenset[str] = frozenset({"pending", "running", "waiting"})
 TERMINAL_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
 #: How long a claimed run belongs to one worker unless that worker renews its lease.
 DEFAULT_LEASE_SECONDS = 60.0
+#: The longest signal name and history key that fit their database columns.
+MAX_KEY_LENGTH = 255
 _UNSET: Any = object()
 
 
@@ -69,11 +75,15 @@ def validate_workflow_class(
             f"{context} expects a Workflow class implementing async def run(), "
             f"got {workflow_cls!r}."
         )
+    clean_queue_name(getattr(workflow_cls, "queue", None))
     return workflow_cls
 
 
 class WorkflowError(KaruError):
     """Base exception for Karu durable workflow errors."""
+
+    #: The ``(kind, key)`` of each history event that ``retry()`` undoes if this ends the run.
+    _undoes: tuple[tuple[str, str], ...] = ()
 
 
 class WorkflowCancelledError(WorkflowError):
@@ -92,8 +102,63 @@ class FatalStepError(WorkflowError):
     """Raised inside a workflow step to abort immediately without retrying remaining tries."""
 
 
+class StepFailedError(WorkflowError):
+    """Raised by a step or parallel branch that failed for good.
+
+    Every later turn raises it again without running the step, so a workflow that handles it takes
+    the same path each time. ``__cause__`` is the original exception, but only in the turn in which
+    the step failed: decide on ``step``, ``error`` and ``fatal`` instead.
+    """
+
+    def __init__(self, step: str, error: str, *, fatal: bool = False) -> None:
+        self.step = step
+        self.error = error
+        self.fatal = fatal
+        super().__init__(f"Workflow step {step!r} failed: {error}")
+
+
 class InvalidClaimTokenError(WorkflowError):
     """Raised when a workflow resume claim token is malformed, tampered, or expired."""
+
+
+def _storable(text: str) -> str:
+    """Replace what a database can't store: PostgreSQL refuses NUL, and UTF-8 lone surrogates."""
+    return text.encode("utf-8", "replace").decode("utf-8").replace("\x00", "?")
+
+
+def clean_name(name: str, *, label: str, limit: int | None = None) -> str:
+    """Return ``name`` without surrounding spaces, refusing an empty or unstorable one.
+
+    ``limit`` is the length of its database column: SQLite would accept a longer one.
+    """
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValueError(f"Workflow {label} must be a non-empty string.")
+    if _storable(cleaned) != cleaned:
+        raise ValueError(f"Workflow {label} {cleaned!r} holds a character that can't be stored.")
+    if limit is not None and len(cleaned) > limit:
+        raise ValueError(f"Workflow {label} is longer than {limit} characters.")
+    return cleaned
+
+
+def clean_signal_name(name: str) -> str:
+    return clean_name(name, label="signal name", limit=MAX_KEY_LENGTH)
+
+
+def clean_queue_name(queue: str | None) -> str | None:
+    if queue is None or not queue.strip():
+        return None
+    return clean_name(queue, label="queue name", limit=128)
+
+
+def error_text(exc: BaseException) -> str:
+    """Describe ``exc`` in text that every database can store."""
+    named = isinstance(exc, (StepFailedError, WorkflowCancelledError, _ScopeClosedError))
+    text = str(exc) if named else f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, BaseExceptionGroup):
+        inner = [error_text(e) for e in exc.exceptions if not isinstance(e, _TurnEndedError)]
+        text = f"{text}: {'; '.join(inner)}"
+    return _storable(text)
 
 
 def fatal(message: str) -> NoReturn:
@@ -105,16 +170,33 @@ class WorkflowLeaseLostError(WorkflowError):
     """Raised when a worker writes to a run that another worker has taken over."""
 
 
-class _TurnLostError(BaseException):
-    """Internal control-flow signal ending a turn whose run another worker has taken over.
+class _TurnEndedError(BaseException):
+    """Internal control flow that ends a turn before its workflow has returned.
 
     A ``BaseException``, like ``asyncio.CancelledError``, so a workflow's own error handling does
-    not mistake it for a failed step or child.
+    not mistake it for a failed step, wait or child.
     """
 
 
-class _SuspendWorkflowError(Exception):
-    """Internal control-flow signal suspending a workflow turn until a timer, signal, or child."""
+class _ScopeClosedError(_TurnEndedError):
+    """An operation started in a workflow or step that is over, by a task nobody awaited."""
+
+
+class _TurnLostError(_TurnEndedError):
+    """The run was cancelled, or another worker has taken it over."""
+
+
+class _BackendFailedError(_TurnEndedError):
+    """The store refused a call (``is_permanent``), or it or the queue is down at the moment."""
+
+    def __init__(self, error: Exception, *, is_permanent: bool) -> None:
+        self.error = error
+        self.is_permanent = is_permanent
+        super().__init__(str(error))
+
+
+class _SuspendWorkflowError(_TurnEndedError):
+    """The run waits for a timer, signal, or child."""
 
     def __init__(
         self,
@@ -151,7 +233,11 @@ class WorkflowRun:
 
     def is_abandoned(self, now: datetime) -> bool:
         """Whether the run is still marked running although its worker stopped renewing it."""
-        return self.status == "running" and (self.leased_until is None or self.leased_until <= now)
+        return self.status == "running" and not self.is_held(now)
+
+    def is_held(self, now: datetime) -> bool:
+        """Whether a worker is busy with the run, or was until a moment ago."""
+        return self.leased_until is not None and self.leased_until > now
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +297,7 @@ class Workflow:
     """Base class for deterministic, replayable Karu workflows."""
 
     name: ClassVar[str] = ""
-    queue: ClassVar[str] = "default"
+    queue: ClassVar[str | None] = None  # WORKFLOW_QUEUE, or else QUEUE_DEFAULT
 
     async def run(self, ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         raise NotImplementedError(f"{type(self).__qualname__} must implement async def run().")

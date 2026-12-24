@@ -85,7 +85,7 @@ def _build_driver(app: Any, hub: ChannelHub) -> Any:
         return LogDriver(app.logger)
     if bcfg.driver == "null":
         return NullDriver()
-    return LocalDriver(hub, history=bcfg.history)
+    return LocalDriver(hub, history=bcfg.history, history_ttl=bcfg.history_ttl)
 
 
 def init_broadcast_state(app: Any, registrar: Any) -> None:

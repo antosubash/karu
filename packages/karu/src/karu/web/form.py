@@ -14,7 +14,7 @@ from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLarg
 from karu._internal.hostpattern import matches_wildcard
 from karu._internal.json import decode_json
 from karu.web.body import BoundedReceive, Limits
-from karu.web.input import InputTransform, apply_transforms
+from karu.web.input import InputTransform, apply_transforms, is_json_media_type
 
 _RAW_PATH_SAFE = "/:@!$&'()*+,;=-._~"
 
@@ -197,7 +197,7 @@ async def merge_request_input(
 ) -> dict[str, Any]:
     """Merge transformed query params with JSON or form request input."""
     merged = multidict_to_dict(list(query_params.multi_items()), transforms)
-    if content_type == "application/json" or content_type.endswith("+json"):
+    if is_json_media_type(content_type):
         payload = await load_json()
         if isinstance(payload, Mapping):
             merged.update(payload)

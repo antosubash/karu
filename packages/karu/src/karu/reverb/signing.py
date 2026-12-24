@@ -37,7 +37,7 @@ class ChannelAuthSigner:
     def verify(
         self, token: object, socket_id: str, channel: str, channel_data: str | None = None
     ) -> bool:
-        if not isinstance(token, str) or not token:
+        if not isinstance(token, str) or not token.isascii():  # compare_digest refuses the rest
             return False
         msg = self._message(socket_id, channel, channel_data)
         return any(

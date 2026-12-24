@@ -18,15 +18,11 @@ from karu.reverb import (
     generate_socket_id,
     is_valid_socket_id,
 )
+from karu.testing.contracts._helpers import FrameRecorder
 
 
-class _Fast:
-    def __init__(self) -> None:
-        self.frames: list[Any] = []
-        self.closed_with: int | None = None
-
-    async def send_json(self, payload: Any) -> None:
-        self.frames.append(payload)
+class _Fast(FrameRecorder):
+    closed_with: int | None = None
 
     async def close(self, code: int = 1000) -> None:
         self.closed_with = code

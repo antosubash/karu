@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-import base64
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from email.errors import MessageError, NonASCIILocalPartDefect
+from email.headerregistry import Address as ParsedAddress
 from email.message import EmailMessage
-from email.utils import formataddr, parseaddr
-from typing import Any
+from email.utils import make_msgid, parseaddr, quote
+from functools import cache
+from typing import Annotated, Any
 
+from pydantic import Base64Encoder, EncodedBytes, TypeAdapter
+
+from karu import dates as karu_date
 from karu._internal.errors import KaruError
 
 __all__ = [
@@ -17,10 +23,14 @@ __all__ = [
     "MailError",
     "Message",
     "coerce_address",
+    "guard_custom_header",
     "guard_header",
 ]
 
 _FORBIDDEN_HEADER_CHARS = ("\r", "\n", "\x00")
+_HEADER_NAME_RE = re.compile(r"[!-9;-~]+")  # RFC 5322 field name: printable ASCII except ":"
+_ADDRESS_SPECIALS_RE = re.compile(r'[\s()<>\[\]:;,\\"]')
+_BUILT_HEADERS = frozenset({"from", "to", "cc", "bcc", "reply-to", "subject", "mime-version"})
 
 
 class MailError(KaruError):
@@ -37,6 +47,16 @@ def guard_header(value: str, field_name: str = "header") -> str:
     return value
 
 
+def guard_custom_header(name: str, value: str) -> tuple[str, str]:
+    """Validate a custom header; those built from the message's own fields are refused."""
+    cleaned = guard_header(name, "header name").strip()
+    if not _HEADER_NAME_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid mail header name: {name!r}.")
+    if cleaned.lower() in _BUILT_HEADERS or cleaned.lower().startswith("content-"):
+        raise ValueError(f"Mail header {cleaned!r} is set from the message itself.")
+    return cleaned, guard_header(value, f"header value ({cleaned})")
+
+
 @dataclass(frozen=True, slots=True)
 class Address:
     """Validated email address with optional display name."""
@@ -45,41 +65,28 @@ class Address:
     name: str = ""
 
     def __post_init__(self) -> None:
-        raw_email = guard_header(self.email, "address")
-        cleaned = raw_email.strip()
-        if not cleaned or "@" not in cleaned:
-            raise ValueError(f"Invalid email address: {self.email!r}.")
-        local, _, domain = cleaned.partition("@")
-        if not local or not domain or "@" in domain:
-            raise ValueError(f"Invalid email address: {self.email!r}.")
+        cleaned = guard_header(self.email, "address").strip()
+        try:
+            cleaned = ParsedAddress(addr_spec=cleaned).addr_spec  # without any comments
+        except NonASCIILocalPartDefect as exc:  # valid for servers that support SMTPUTF8
+            if _ADDRESS_SPECIALS_RE.search(cleaned):
+                raise ValueError(f"Invalid email address: {self.email!r}.") from exc
+        except (MessageError, ValueError, IndexError) as exc:
+            raise ValueError(f"Invalid email address: {self.email!r}.") from exc
         object.__setattr__(self, "email", cleaned)
         raw_name = guard_header(self.name, "display name")
         object.__setattr__(self, "name", raw_name.strip())
 
     def format(self) -> str:
-        return formataddr((self.name, self.email)) if self.name else self.email
-
-    def to_json_dict(self) -> dict[str, str]:
-        return {"email": self.email, "name": self.name}
-
-    @classmethod
-    def from_json_dict(cls, data: Mapping[str, Any]) -> Address:
-        return cls(email=str(data.get("email", "")), name=str(data.get("name", "")))
+        return f'"{quote(self.name)}" <{self.email}>' if self.name else self.email
 
 
 def coerce_address(value: Address | str, name: str = "") -> Address:
     """Convert a string or Address into a validated Address instance."""
     if isinstance(value, Address):
-        if name:
-            return Address(email=value.email, name=name)
-        return value
-    guard_header(value, "address")
-    if name:
-        return Address(email=value, name=name)
-    parsed_name, parsed_email = parseaddr(value)
-    if parsed_email and "@" in parsed_email:
-        return Address(email=parsed_email, name=parsed_name)
-    return Address(email=value, name="")
+        return Address(email=value.email, name=name) if name else value
+    parsed_name, parsed_email = parseaddr(guard_header(value, "address"))
+    return Address(email=parsed_email or value, name=name or parsed_name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +94,7 @@ class Attachment:
     """Validated email attachment (regular or inline CID)."""
 
     filename: str
-    content: bytes
+    content: Annotated[bytes, EncodedBytes(encoder=Base64Encoder)]
     content_type: str = "application/octet-stream"
     inline: bool = False
     content_id: str | None = None
@@ -108,34 +115,31 @@ class Attachment:
             cid = guard_header(self.content_id, "attachment content_id").strip()
             object.__setattr__(self, "content_id", cid or None)
 
-    def to_json_dict(self) -> dict[str, Any]:
+    def mime_options(self) -> dict[str, Any]:
+        """Keyword arguments for ``EmailMessage.add_attachment`` / ``add_related``."""
+        maintype, subtype, params = _parse_content_type(self.content_type)
         return {
+            "maintype": maintype,
+            "subtype": subtype,
+            "params": params,
             "filename": self.filename,
-            "content_b64": base64.b64encode(self.content).decode("ascii"),
-            "content_type": self.content_type,
-            "inline": self.inline,
-            "content_id": self.content_id,
+            "disposition": "inline" if self.inline else "attachment",
+            "cid": _format_cid(self.content_id) if self.inline and self.content_id else None,
         }
 
-    @classmethod
-    def from_json_dict(cls, data: Mapping[str, Any]) -> Attachment:
-        raw_b64 = str(data.get("content_b64", ""))
-        content = base64.b64decode(raw_b64.encode("ascii"), validate=True)
-        cid_raw = data.get("content_id")
-        return cls(
-            filename=str(data.get("filename", "")),
-            content=content,
-            content_type=str(data.get("content_type", "application/octet-stream")),
-            inline=bool(data.get("inline", False)),
-            content_id=str(cid_raw) if cid_raw is not None else None,
-        )
+
+_BINARY: tuple[str, str, dict[str, str]] = ("application", "octet-stream", {})
 
 
-def _split_mime(content_type: str) -> tuple[str, str]:
-    main, sep, sub = content_type.partition("/")
-    if not sep or not main or not sub:
-        return "application", "octet-stream"
-    return main.strip(), sub.strip().split(";", 1)[0].strip()
+def _parse_content_type(content_type: str) -> tuple[str, str, dict[str, str]]:
+    """Split a content type into main type, subtype and parameters (such as ``charset``)."""
+    holder = EmailMessage()
+    holder["Content-Type"] = content_type
+    parsed = holder["Content-Type"]
+    if parsed.defects:
+        bare = content_type.partition(";")[0]  # keep a valid type whose parameters are malformed
+        return _parse_content_type(bare) if bare != content_type else _BINARY
+    return parsed.maintype, parsed.subtype, dict(parsed.params)
 
 
 def _format_cid(cid: str) -> str:
@@ -162,13 +166,9 @@ class Message:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "subject", guard_header(self.subject, "subject"))
-        clean_headers: dict[str, str] = {}
-        for k, v in self.headers.items():
-            gk = guard_header(k, "header name").strip()
-            if not gk:
-                raise ValueError("Mail header name must be non-empty.")
-            gv = guard_header(v, f"header value ({gk})")
-            clean_headers[gk] = gv
+        for name in ("to", "cc", "bcc", "attachments"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        clean_headers = dict(guard_custom_header(k, v) for k, v in self.headers.items())
         object.__setattr__(self, "headers", clean_headers)
 
     def all_recipients(self) -> tuple[str, ...]:
@@ -188,73 +188,39 @@ class Message:
         msg["Subject"] = self.subject
         for name, value in self.headers.items():
             msg[name] = value
+        if "Date" not in msg:
+            msg["Date"] = karu_date.now()
+        if "Message-ID" not in msg:
+            domain = self.from_address.email.rpartition("@")[2]
+            msg["Message-ID"] = make_msgid(domain=domain if domain.isascii() else "localhost")
 
-        html_part: EmailMessage | None = None
         if self.text is not None and self.html is not None:
             msg.set_content(self.text)
             msg.add_alternative(self.html, subtype="html")
-            payload = msg.get_payload()
-            if isinstance(payload, list) and payload and isinstance(payload[-1], EmailMessage):
-                html_part = payload[-1]
         elif self.html is not None:
             msg.set_content(self.html, subtype="html")
-            html_part = msg
         else:
             msg.set_content(self.text if self.text is not None else "")
+        html_part = msg.get_body(("html",))
 
-        for att in self.attachments:
-            maintype, subtype = _split_mime(att.content_type)
-            if att.inline and att.content_id and html_part is not None:
-                html_part.add_related(
-                    att.content,
-                    maintype=maintype,
-                    subtype=subtype,
-                    cid=_format_cid(att.content_id),
-                    filename=att.filename,
-                    disposition="inline",
-                )
+        # Inline parts go first: a body that already has attachments can't become "related".
+        for att in sorted(self.attachments, key=lambda a: not (a.inline and a.content_id)):
+            if html_part is not None and att.inline and att.content_id:
+                html_part.add_related(att.content, **att.mime_options())
             else:
-                kwargs: dict[str, Any] = {
-                    "maintype": maintype,
-                    "subtype": subtype,
-                    "filename": att.filename,
-                }
-                if att.inline:
-                    kwargs["disposition"] = "inline"
-                    if att.content_id:
-                        kwargs["cid"] = _format_cid(att.content_id)
-                msg.add_attachment(att.content, **kwargs)
+                msg.add_attachment(att.content, **att.mime_options())
         return msg
 
     def to_json_dict(self) -> dict[str, Any]:
         """Serialize this message to a strict JSON-compatible dict (base64 attachments)."""
-        return {
-            "from_address": self.from_address.to_json_dict(),
-            "to": [a.to_json_dict() for a in self.to],
-            "cc": [a.to_json_dict() for a in self.cc],
-            "bcc": [a.to_json_dict() for a in self.bcc],
-            "reply_to": self.reply_to.to_json_dict() if self.reply_to is not None else None,
-            "subject": self.subject,
-            "text": self.text,
-            "html": self.html,
-            "attachments": [a.to_json_dict() for a in self.attachments],
-            "headers": dict(self.headers),
-        }
+        return _message_adapter().dump_python(self, mode="json")
 
     @classmethod
     def from_json_dict(cls, data: Mapping[str, Any]) -> Message:
         """Reconstruct a validated Message from a JSON dict produced by to_json_dict()."""
-        reply_raw = data.get("reply_to")
-        headers_raw = data.get("headers") or {}
-        return cls(
-            from_address=Address.from_json_dict(data["from_address"]),
-            to=tuple(Address.from_json_dict(x) for x in data.get("to", ())),
-            cc=tuple(Address.from_json_dict(x) for x in data.get("cc", ())),
-            bcc=tuple(Address.from_json_dict(x) for x in data.get("bcc", ())),
-            reply_to=Address.from_json_dict(reply_raw) if reply_raw is not None else None,
-            subject=str(data.get("subject", "")),
-            text=data.get("text"),
-            html=data.get("html"),
-            attachments=tuple(Attachment.from_json_dict(x) for x in data.get("attachments", ())),
-            headers={str(k): str(v) for k, v in headers_raw.items()},
-        )
+        return _message_adapter().validate_python(dict(data))
+
+
+@cache
+def _message_adapter() -> TypeAdapter[Message]:
+    return TypeAdapter(Message)

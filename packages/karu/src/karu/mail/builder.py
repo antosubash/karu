@@ -11,6 +11,7 @@ from karu.mail.message import (
     MailError,
     Message,
     coerce_address,
+    guard_custom_header,
     guard_header,
 )
 
@@ -103,10 +104,8 @@ class Email:
         return self
 
     def header(self, name: str, value: str) -> Self:
-        clean_name = guard_header(name, "header name").strip()
-        if not clean_name:
-            raise ValueError("Mail header name must be non-empty.")
-        self._headers[clean_name] = guard_header(value, f"header value ({clean_name})")
+        clean_name, clean_value = guard_custom_header(name, value)
+        self._headers[clean_name] = clean_value
         return self
 
     def _render_body(

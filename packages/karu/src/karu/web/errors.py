@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from karu._internal.errors import HttpError, ValidationError
+from karu._internal.errors import ClientDisconnectedError, HttpError, ValidationError
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
@@ -38,7 +38,9 @@ __all__ = [
     "SECRET_HEADERS",
     "Errors",
     "handle_error",
+    "is_server_error",
     "render_error",
+    "report_error",
     "scrub_headers",
 ]
 
@@ -56,6 +58,11 @@ class Errors:
     ignore: tuple[type[BaseException], ...] = ()
     report: ErrorReportHook | None = None
     render: ErrorRenderHook | None = None
+
+
+def is_server_error(exc: BaseException) -> bool:
+    """True for unexpected exceptions and ``HttpError``s with a 5xx status."""
+    return not isinstance(exc, HttpError) or exc.status_code >= 500
 
 
 def scrub_headers(headers: Any) -> list[tuple[str, str]]:
@@ -128,10 +135,8 @@ def render_error(
     exc: BaseException,
     *,
     debug: bool = False,
-    errors_cfg: Errors | None = None,
 ) -> Response:
     """Render an exception into a JSON or HTML Response without leaking secrets."""
-    del errors_cfg
     if isinstance(exc, HttpError):
         status = exc.status_code
         detail = exc.detail
@@ -145,7 +150,7 @@ def render_error(
     is_precog = bool(isinstance(exc, ValidationError) and getattr(exc, "precognitive", False))
     sess = request.session
     has_flash_session = sess is not None and callable(getattr(sess, "flash_errors", None))
-    is_json_only = bool(getattr(request, "_json_only", False))
+    is_json_only = request._json_only
     if (
         isinstance(exc, ValidationError)
         and has_flash_session
@@ -190,6 +195,29 @@ def render_error(
     return resp
 
 
+async def report_error(
+    request: Request, exc: BaseException, errors_cfg: Errors | None = None
+) -> None:
+    """Report a server error through ``Errors.report`` or the App's reporter, unless ignored."""
+    if not is_server_error(exc) or (errors_cfg is not None and isinstance(exc, errors_cfg.ignore)):
+        return
+    if errors_cfg is None or errors_cfg.report is None:
+        await request.report(exc, phase="http", method=request.method, path=request.path)
+        return
+    try:
+        res = errors_cfg.report(exc, request)
+        if inspect.isawaitable(res):
+            await res
+    except Exception as report_exc:
+        await request.report(report_exc, phase="errors.report")
+
+
+async def _note_and_report(request: Request, exc: BaseException, errors_cfg: Errors | None) -> None:
+    if isinstance(exc, HttpError) and exc.reason:
+        request.set_reason(exc.reason)
+    await report_error(request, exc, errors_cfg)
+
+
 async def handle_error(
     request: Request,
     exc: BaseException,
@@ -197,28 +225,27 @@ async def handle_error(
     debug: bool = False,
     errors_cfg: Errors | None = None,
 ) -> Response:
-    """Invoke optional ignore/report/render hooks before falling back to render_error."""
-    if isinstance(exc, HttpError) and exc.reason:
-        request.set_reason(exc.reason)
-    should_ignore = errors_cfg is not None and isinstance(exc, errors_cfg.ignore)
-    should_report = not should_ignore and (not isinstance(exc, HttpError) or exc.status_code >= 500)
+    """Report ``exc``, then answer with ``Errors.render`` or, without one, ``render_error``.
 
-    if should_report:
-        if errors_cfg is not None and errors_cfg.report is not None:
-            try:
-                res = errors_cfg.report(exc, request)
-                if inspect.isawaitable(res):
-                    await res
-            except Exception as report_exc:
-                await request.report(report_exc, phase="errors.report")
-        else:
-            await request.report(exc, phase="http", method=request.method, path=request.path)
+    A render hook may raise an ``HttpError``, e.g. with ``abort(404)``, to answer with that error.
+    """
+    await _note_and_report(request, exc, errors_cfg)
 
     if errors_cfg is not None and errors_cfg.render is not None:
-        rendered = errors_cfg.render(request, exc)
-        if inspect.isawaitable(rendered):
-            rendered = await rendered
-        if isinstance(rendered, Response):
-            return rendered
+        try:
+            rendered = errors_cfg.render(request, exc)
+            if inspect.isawaitable(rendered):
+                rendered = await rendered
+        except ClientDisconnectedError:
+            raise
+        except HttpError as raised:
+            if raised is not exc:
+                exc = raised
+                await _note_and_report(request, exc, errors_cfg)
+        except Exception as render_exc:  # a broken hook must not replace the error response
+            await request.report(render_exc, phase="errors.render")
+        else:
+            if isinstance(rendered, Response):
+                return rendered
 
-    return render_error(request, exc, debug=debug, errors_cfg=errors_cfg)
+    return render_error(request, exc, debug=debug)

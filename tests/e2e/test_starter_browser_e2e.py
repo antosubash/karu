@@ -267,6 +267,15 @@ async def test_live_props_reload_on_broadcast_and_after_a_lost_connection(
         while app.reverb.connection_count():
             await asyncio.sleep(0.02)
 
+    # Coming back loads the page once: a socket closed on purpose is not a lost connection.
+    requests: list[str] = []
+    page.on("request", lambda request: requests.append(request.url))
+    await page.go_back()
+    await page.get_by_role("heading", name="Second live note").wait_for()
+    await subscribed()
+    await page.wait_for_timeout(300)
+    assert not [url for url in requests if "/live-notes/" in url]
+
     assert await page.evaluate("window.__karuSpaSentinel") == "intact"
     assert console_errors == []
     assert page_errors == []

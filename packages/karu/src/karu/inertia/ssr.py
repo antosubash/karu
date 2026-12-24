@@ -17,6 +17,8 @@ from karu.httpclient.errors import HttpConnectionError
 __all__ = ["SSRClient", "SSRResponse"]
 
 _logger = logging.getLogger("karu.inertia.ssr")
+# Node closes a connection after 5 idle seconds, so drop it first instead of racing it.
+_KEEPALIVE_SECONDS = 2.0
 _APP_ROOT_RE = re.compile(r'<div\b[^>]*\bid=(["\'])app\1', re.IGNORECASE)
 
 
@@ -45,6 +47,9 @@ class SSRClient:
         logger: Any = None,
     ) -> None:
         self._url = url
+        if transport is None:
+            limits = httpx.Limits(keepalive_expiry=_KEEPALIVE_SECONDS)
+            transport = httpx.AsyncHTTPTransport(limits=limits)
         self._http = Client().timeout(timeout).connect_timeout(timeout).with_transport(transport)
         self._logger = logger
 

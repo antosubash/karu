@@ -117,11 +117,10 @@ export function karuLive({
     }
   };
 
-  const disconnected = (): void => {
+  const forgetSocket = (): void => {
     socket = null;
     socketId = null;
     unconfirmed.clear();
-    reportStatus(false);
   };
 
   const connect = (): void => {
@@ -138,7 +137,8 @@ export function karuLive({
       if (current !== socket) {
         return;
       }
-      disconnected();
+      forgetSocket();
+      reportStatus(false);
       const delay = Math.min(RECONNECT_BASE_MS * 2 ** failedAttempts, RECONNECT_MAX_MS);
       failedAttempts += 1;
       reconnectTimer = window.setTimeout(() => {
@@ -148,12 +148,14 @@ export function karuLive({
     });
   };
 
+  // Closing on purpose is not a lost connection. Reporting it as one would make Inertia load the
+  // live props of the next page twice.
   const close = (): void => {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
     failedAttempts = 0;
     const current = socket;
-    disconnected();
+    forgetSocket();
     current?.close();
   };
 

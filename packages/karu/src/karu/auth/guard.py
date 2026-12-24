@@ -362,6 +362,7 @@ class SessionGuard[U: Authenticatable]:
         remember: bool = False,
         max_attempts: int = 5,
         decay_seconds: float = 60.0,
+        field: str = "email",
     ) -> U | None:
         """Check and increment SHA-256 IPv6-/64 throttle key BEFORE any hashing work."""
         limiter = self._get_limiter(request)
@@ -372,7 +373,7 @@ class SessionGuard[U: Authenticatable]:
                 request, LoginThrottled(email=email, retry_after=quota.retry_after)
             )
             raise TooManyAttemptsError(
-                retry_after=max(1, math.ceil(quota.retry_after)), field="email"
+                retry_after=max(1, math.ceil(quota.retry_after)), field=field
             )
         found = await self.attempt(request, email, password, remember=remember)
         if found is not None:

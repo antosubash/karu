@@ -162,13 +162,16 @@ class Router:
         """Register a GET/HEAD-only fallback handler invoked when no route matches.
 
         Inside a group, it runs behind the group's stack and middleware, so it has the session,
-        the user and the language. API paths and asset requests skip them.
+        the user and the language. API paths and asset requests then get a plain 404 without
+        calling the handler, so that nothing runs without the group's access checks.
         """
         require_async_callable(handler, kind="fallback handler", where="fallback")
         stack: str | None = None
         mw: tuple[Any, ...] = ()
         without: list[Any] = []
         for scope in self._scopes:
+            if scope.implicit:
+                continue
             unusable = (
                 scope.prefix, scope.domain, scope.constraints, scope.limits,
                 scope.timeout is not None, scope.json_only is not None,

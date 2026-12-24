@@ -158,7 +158,7 @@ def register_and_validate_routes(
     api_prefix = options.routes.api_prefix.strip()
     for hook in api_hooks:
         try:
-            group = router.stack("api").json_only(True)
+            group = router.stack("api")._implicit().json_only(True)
             if api_prefix and api_prefix != "/":
                 group = group.prefix(api_prefix)
             group.group(lambda r, _h=hook: call_with_accepted(_h, r, cfg))
@@ -166,7 +166,8 @@ def register_and_validate_routes(
             errors.append(exc)
     for hook in bare_hooks:
         try:
-            router.stack("bare").group(lambda r, _h=hook: call_with_accepted(_h, r, cfg))
+            bare = router.stack("bare")._implicit()
+            bare.group(lambda r, _h=hook: call_with_accepted(_h, r, cfg))
         except Exception as exc:
             errors.append(exc)
 

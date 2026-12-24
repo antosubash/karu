@@ -100,14 +100,15 @@ class Kernel:
 
     async def _run_fallback(self, request: Request, fallback: Fallback) -> Response:
         chain = guard_handler(fallback.handler)
-        # Only pages: an unknown API address must not start a session, and a missing image must
-        # not use up the messages flashed for the next page.
-        accept = request.headers.get("accept", "").lower()
-        page = request.is_inertia or "text/html" in accept or accept in ("", "*/*")
-        if page and not is_api_path(request.path, self._api_prefix):
-            base: tuple[Any, ...] = ()
-            if fallback.stack is not None:
-                base = self._middleware.for_name(fallback.stack).without(fallback.without)
+        if fallback.stack is not None:
+            # Only pages run the group: an unknown API address must not start a session, and a
+            # missing image must not use up the messages flashed for the next page. The others
+            # don't reach the handler either, which would then lack the group's access checks.
+            accept = request.headers.get("accept", "").lower()
+            page = request.is_inertia or "text/html" in accept or accept in ("", "*/*")
+            if not page or is_api_path(request.path, self._api_prefix):
+                raise NotFoundError()
+            base = self._middleware.for_name(fallback.stack).without(fallback.without)
             chain = compose((*base, *fallback.middleware), chain)
         resp = await chain(request)
         check_unawaited(request)

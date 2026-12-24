@@ -167,8 +167,10 @@ async def test_a_fallback_in_a_group_has_the_group_middleware() -> None:
     async with TestClient(_options(routes)) as client:
         page = await client.get("/nope", headers=_HTML)
         page.assert_status(404).assert_see("session")
-        api = await client.get("/api/nope", headers=_HTML)
-        api.assert_status(404).assert_see("none")
+        for path, accept in (("/api/nope", _HTML), ("/logo.png", {"Accept": "image/*"})):
+            other = await client.get(path, headers=accept)
+            other.assert_status(404)
+            assert "session" not in other.text
 
 
 def test_a_fallback_cannot_be_under_a_prefix() -> None:
@@ -211,3 +213,12 @@ async def test_a_themed_page_never_sees_the_database_message(tmp_path: Path) -> 
         page = await client.get("/duplicate", headers=_HTML)
     page.assert_status(409).assert_see("themed: Conflict")
     assert "secret_column" not in page.text
+
+
+async def test_an_api_fallback_still_registers() -> None:
+    async def not_found(request: Request) -> Response:
+        return json_response({"by": "api"}, status=404)
+
+    options = Options(env=read_testing_env({}), routes=Routes(api=lambda r: r.fallback(not_found)))
+    async with TestClient(options) as client:
+        (await client.get("/nope", headers=_JSON)).assert_json({"by": "api"})

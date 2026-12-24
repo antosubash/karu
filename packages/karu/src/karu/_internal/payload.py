@@ -53,6 +53,7 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
         fields = (f for f in dataclasses.fields(obj) if computed or f.init)
         raw = {f.name: getattr(obj, f.name) for f in fields if f.name not in hidden}
     elif isinstance(obj, BaseModel) and computed:
+        _plain(obj, excluded)  # Pydantic would send hidden columns as well
         raw = obj.model_dump(mode="json")
     elif isinstance(obj, BaseModel | Mapping):
         raw = obj
@@ -78,7 +79,7 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
     ``in_model`` is True inside a Pydantic model, which validation rebuilds as a whole.
     """
     if isinstance(value, Secret | SecretStr | SecretBytes):
-        raise TypeError("JSON would mask a secret: pass an id, and read the secret in the worker.")
+        raise TypeError("JSON would mask a secret: pass an id, and look the secret up from it.")
     if isinstance(value, RootModel):
         return _plain(value.root, excluded, True)
     if isinstance(value, BaseModel):
@@ -106,7 +107,7 @@ def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
 def _refuse_hidden_columns(value: Any) -> None:
     if getattr(value, "_karu_hidden_fields", ()):
         raise TypeError(
-            f"{type(value).__qualname__} has hidden columns, which a queue doesn't store, and "
+            f"{type(value).__qualname__} has hidden columns, which must not leave the app, and "
             "saving a copy without them would erase them: pass its id."
         )
 
@@ -117,17 +118,22 @@ def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
     That is what Pydantic dumps, except in a job: there ``@field_serializer`` is taken to be for
     display, and excluded fields are kept.
     """
+    declared = type(model).model_fields
     custom = model.__pydantic_decorators__
+    kept = {
+        name: value
+        for name, value in model
+        if excluded or name not in declared or not declared[name].exclude
+    }
     if custom.model_serializers and not excluded:
+        _plain(kept, excluded, True)  # to refuse what it must
         dumped: dict[str, Any] = model.model_dump(mode="json", by_alias=False, round_trip=True)
         return dumped
     decorated = {n for d in custom.field_serializers.values() for n in d.info.fields}
     state: dict[str, Any] = {}
-    for name, value in model:
-        field = type(model).model_fields.get(name)
-        if field is not None and field.exclude and not excluded:
-            continue
-        typed = field is not None and any(isinstance(m, _SERIALIZERS) for m in field.metadata)
+    for name, value in kept.items():
+        metadata = declared[name].metadata if name in declared else ()
+        typed = any(isinstance(item, _SERIALIZERS) for item in metadata)
         if typed or (name in decorated and not excluded):
             state[name] = _dump_field(model, name, value)
             continue
@@ -156,8 +162,10 @@ def _holds_model(value: Any) -> bool:
         return any(map(_holds_model, value.values()))
     if isinstance(value, list | tuple | set | frozenset | deque):
         return any(map(_holds_model, value))
+    if hasattr(value, "_karu_hidden_fields"):  # reading a relation that isn't loaded raises
+        return False
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return any(_holds_model(item) for item in getattr(value, "__dict__", {}).values())
+        return any(_holds_model(getattr(value, f.name)) for f in dataclasses.fields(value))
     return isinstance(value, BaseModel)
 
 

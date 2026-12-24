@@ -155,6 +155,24 @@ async def test_a_cancelled_run_keeps_the_lock_while_a_sync_task_runs_on() -> Non
     assert [o.status for o in report.outcomes] == ["skipped"]
 
 
+async def test_a_cancelled_coroutine_from_a_lambda_releases_the_lock() -> None:
+    started = asyncio.Event()
+
+    async def work() -> None:
+        started.set()
+        await asyncio.sleep(5)
+
+    app = _app(lambda s: s.call(lambda: work()).every_minute().without_overlapping())
+    async with app:
+        for minute in range(2):
+            now = NOW + timedelta(minutes=minute)
+            run = asyncio.create_task(app.schedule.run_due(app, now=now))
+            await asyncio.wait_for(started.wait(), 5)
+            started.clear()
+            run.cancel()
+            await asyncio.wait([run])
+
+
 async def test_a_sync_task_does_not_block_the_event_loop() -> None:
     finish = threading.Event()
 

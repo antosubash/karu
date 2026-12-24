@@ -24,6 +24,7 @@ from pydantic import (
     SecretStr,
     computed_field,
     field_serializer,
+    model_serializer,
 )
 
 from karu import App, Options, StartupError, model
@@ -431,6 +432,35 @@ def test_models_with_hidden_columns_are_refused_where_a_copy_would_replace_them(
             with pytest.raises(TypeError, match="Patient has hidden columns"):
                 to_payload(state, excluded=excluded)
     assert to_payload(patient, computed=True) == {"id": 1, "name": "a"}
+    with pytest.raises(TypeError, match="Patient has hidden columns"):
+        to_payload(Admitted(patient=patient), computed=True)
+
+
+def test_a_model_serializer_does_not_hide_a_secret() -> None:
+    class Login(BaseModel):
+        token: SecretStr
+
+        @model_serializer(mode="wrap")
+        def _dump(self, handler: Any) -> Any:
+            return handler(self)
+
+    with pytest.raises(TypeError, match="mask a secret"):
+        to_payload(Login(token=SecretStr("s3cret")))
+
+
+def test_a_job_keeps_excluded_fields_of_a_model_in_a_slotted_dataclass() -> None:
+    class Inner(BaseModel):
+        number: int = Field(exclude=True)
+
+    @dataclass(slots=True)
+    class Item:
+        inner: Inner
+
+    class Order(BaseModel):
+        item: Item
+
+    order = Order(item=Item(Inner(number=7)))
+    assert to_payload(order, excluded=True) == {"item": {"inner": {"number": 7}}}
 
 
 class Encoded(BaseModel):

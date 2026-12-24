@@ -35,17 +35,19 @@ def _log(app: Any, level: str, event: str, **fields: Any) -> None:
             log_fn(event, **fields)
 
 
-def _runs_in_thread(task: ScheduledTask) -> bool:
-    """Whether the task is a sync function, which would hold up the other minutes."""
-    return task.kind == "call" and not inspect.iscoroutinefunction(task.target)
+class _ThreadLeftRunning(asyncio.CancelledError):
+    """The run was cancelled while its sync function was running in a thread."""
 
 
 async def invoke_task(app: Any, task: ScheduledTask) -> None:
     if task.kind == "call":
-        if _runs_in_thread(task):
-            result = await asyncio.to_thread(task.target, *task.args, **task.kwargs)
-        else:
+        if inspect.iscoroutinefunction(task.target):
             result = task.target(*task.args, **task.kwargs)
+        else:  # in a thread, so that it doesn't hold up the other minutes
+            try:
+                result = await asyncio.to_thread(task.target, *task.args, **task.kwargs)
+            except asyncio.CancelledError as exc:
+                raise (_ThreadLeftRunning() if being_cancelled() else exc) from None
         await await_if_needed(result)
         return
     if task.kind == "job":
@@ -132,9 +134,8 @@ async def _run_if_due(
     task._running = True
     try:
         return await _run_one(app, task, label)
-    except asyncio.CancelledError:
-        if _runs_in_thread(task):
-            lock = None  # the thread can't be stopped, so the lock has to expire
+    except _ThreadLeftRunning:
+        lock = None  # the thread can't be stopped, so the lock has to expire
         raise
     finally:
         task._running = False

@@ -12,7 +12,7 @@ from starlette.responses import FileResponse
 
 from karu.cookie import Cookie
 from karu.web._file_send import FileSendContext, open_regular_file, send_opened_file
-from karu.web.body import ASGIReceive
+from karu.web.body import ASGIReceive, BoundedReceive
 from karu.web.response import Response
 
 type ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
@@ -184,17 +184,17 @@ async def _cancel_task(task: asyncio.Task[Any]) -> None:
 
 async def send_stream(
     send: ASGISend,
-    raw_receive: ASGIReceive,
+    receive: BoundedReceive,
     resp: Response,
     *,
     head_request: bool,
-    disconnect_event: asyncio.Event,
     stop_event: asyncio.Event | None = None,
 ) -> tuple[int, bool]:
     """Stream response chunks in one producer task with prompt disconnect/shutdown cleanup."""
     factory = resp.stream_factory
     if factory is None:
         raise ValueError("send_stream requires response.stream_factory to be set.")
+    disconnect_event = receive.disconnected
 
     raw_headers = build_raw_headers(
         resp.headers,
@@ -210,7 +210,7 @@ async def send_stream(
 
     queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=1)
     producer = asyncio.create_task(_produce_stream(factory, queue))
-    watch_task = asyncio.create_task(_watch_disconnect(raw_receive, disconnect_event))
+    watch_task = asyncio.create_task(receive.watch_disconnect())
     disconnect_wait = asyncio.create_task(disconnect_event.wait())
     stop_wait: asyncio.Task[Any] | None = (
         asyncio.create_task(stop_event.wait()) if stop_event is not None else None

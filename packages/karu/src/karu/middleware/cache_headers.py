@@ -12,8 +12,15 @@ from karu.web.response import Response
 __all__ = ["CacheHeaders", "if_none_match_hits"]
 
 
+_CACHEABLE_STATUSES = frozenset({200, 203, 206, 304})
+
+
 class CacheHeaders:
-    """Attach Cache-Control and ETag headers, responding 304 on matching If-None-Match."""
+    """Attach Cache-Control and ETag headers, responding 304 on matching If-None-Match.
+
+    A ``cache_control`` that allows storing is only added to successful GET and HEAD responses, so
+    redirects and errors are never cached. ``no-store`` and ``no-cache`` go on every response.
+    """
 
     def __init__(
         self,
@@ -23,15 +30,19 @@ class CacheHeaders:
     ) -> None:
         self._cache_control = cache_control
         self._etag = etag
+        lowered = cache_control.lower()
+        self._forbids_reuse = "no-store" in lowered or "no-cache" in lowered
 
     async def handle(self, request: Request, next: Next) -> Response:
         resp = await next(request)
-        if self._cache_control and "cache-control" not in resp.headers:
+        is_read = request.method in ("GET", "HEAD")
+        applies = self._forbids_reuse or (is_read and resp.status in _CACHEABLE_STATUSES)
+        if self._cache_control and applies and "cache-control" not in resp.headers:
             resp = resp.with_header("Cache-Control", self._cache_control)
 
         if (
             self._etag
-            and request.method in ("GET", "HEAD")
+            and is_read
             and resp.status == 200
             and resp.stream_factory is None
             and resp.file_path is None

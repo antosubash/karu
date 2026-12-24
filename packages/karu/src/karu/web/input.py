@@ -6,19 +6,20 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from starlette.datastructures import QueryParams
+from starlette.datastructures import Headers, QueryParams
 
 type InputTransform = Callable[[str, Any], Any]
 
 __all__ = [
     "InputTransform",
     "apply_transforms",
-    "apply_transforms_to_mapping",
     "build_full_url_with_query",
     "expects_json_request",
     "extract_bearer_token",
     "format_full_url",
     "format_request_root",
+    "is_json_media_type",
+    "media_type_of",
     "negotiate_media_type",
     "parse_accept",
     "parse_cookies",
@@ -39,6 +40,16 @@ def expects_json_request(
         or (not is_inertia and x_requested_with.lower() == "xmlhttprequest")
         or wants_json_accept(accept)
     )
+
+
+def media_type_of(headers: Headers) -> str:
+    """Return the lowercase Content-Type without its parameters, or '' when absent."""
+    return headers.get("content-type", "").split(";", 1)[0].strip().lower()
+
+
+def is_json_media_type(media_type: str) -> bool:
+    """Return True for ``application/json`` and structured ``+json`` media types."""
+    return media_type == "application/json" or media_type.endswith("+json")
 
 
 def format_request_root(is_secure: bool, host: str) -> str:
@@ -91,20 +102,6 @@ def apply_transforms(
     for fn in transforms:
         current = fn(prefix, current)
     return current
-
-
-def apply_transforms_to_mapping(
-    data: Mapping[str, Any],
-    transforms: Sequence[InputTransform],
-) -> dict[str, Any]:
-    """Apply transforms to a top-level mapping."""
-    if not transforms:
-        return dict(data)
-    result: dict[str, Any] = {}
-    for k, v in data.items():
-        key = str(k)
-        result[key] = apply_transforms(v, transforms, key)
-    return result
 
 
 def parse_cookies(header_values: Sequence[str]) -> dict[str, str]:

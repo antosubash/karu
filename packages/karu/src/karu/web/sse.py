@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterable, Mapping
+from collections.abc import AsyncIterable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +30,15 @@ class SSEEvent:
     retry: int | None = None
     comment: str | None = None
 
+    @property
+    def is_message(self) -> bool:
+        """False for a bare comment, id or retry, which the browser must not dispatch."""
+        return (
+            self.data != ""
+            or self.event is not None
+            or (self.comment is None and self.id is None and self.retry is None)
+        )
+
 
 def _encode_data(data: Any) -> str:
     if isinstance(data, bytes):
@@ -52,6 +61,8 @@ def format_sse_item(item: Any) -> bytes:
             lines.append(f"event: {_strip_crlf(item.event, 'event')}")
         if item.retry is not None:
             lines.append(f"retry: {int(item.retry)}")
+        if not item.is_message:
+            return ("\n".join(lines) + "\n\n").encode("utf-8")
         payload = _encode_data(item.data)
     else:
         payload = _encode_data(item)
@@ -62,6 +73,34 @@ def format_sse_item(item: Any) -> bytes:
     return ("\n".join(lines) + "\n\n").encode("utf-8")
 
 
+def _stream_response(
+    gen: AsyncIterable[Any],
+    encode: Callable[[Any], bytes],
+    *,
+    status: int,
+    media_type: str,
+    headers: Mapping[str, str] | None,
+) -> Response:
+    from karu.web.response import Response, _make_headers
+    from karu.web.send import aclosing_if_supported
+
+    async def _factory() -> AsyncIterable[bytes]:
+        async with aclosing_if_supported(gen) as managed:
+            async for item in managed:
+                yield encode(item)
+
+    return Response(
+        status=status,
+        headers=_make_headers(headers),
+        stream_factory=_factory,
+        media_type=media_type,
+    )
+
+
+def _encode_chunk(chunk: bytes | str) -> bytes:
+    return chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+
+
 def stream(
     gen: AsyncIterable[bytes | str],
     *,
@@ -70,19 +109,8 @@ def stream(
     headers: Mapping[str, str] | None = None,
 ) -> Response:
     """Stream raw bytes or UTF-8 string chunks lazily."""
-    from karu.web.response import Response, _make_headers
-    from karu.web.send import aclosing_if_supported
-
-    async def _factory() -> AsyncIterable[bytes]:
-        async with aclosing_if_supported(gen) as managed:
-            async for chunk in managed:
-                yield chunk.encode("utf-8") if isinstance(chunk, str) else chunk
-
-    return Response(
-        status=status,
-        headers=_make_headers(headers),
-        stream_factory=_factory,
-        media_type=media_type,
+    return _stream_response(
+        gen, _encode_chunk, status=status, media_type=media_type, headers=headers
     )
 
 
@@ -93,19 +121,12 @@ def json_stream(
     headers: Mapping[str, str] | None = None,
 ) -> Response:
     """Stream newline-delimited JSON (NDJSON) items."""
-    from karu.web.response import Response, _make_headers
-    from karu.web.send import aclosing_if_supported
-
-    async def _factory() -> AsyncIterable[bytes]:
-        async with aclosing_if_supported(gen) as managed:
-            async for item in managed:
-                yield encode_json(item) + b"\n"
-
-    return Response(
+    return _stream_response(
+        gen,
+        lambda item: encode_json(item) + b"\n",
         status=status,
-        headers=_make_headers(headers),
-        stream_factory=_factory,
         media_type="application/x-ndjson",
+        headers=headers,
     )
 
 
@@ -116,21 +137,13 @@ def event_stream(
     headers: Mapping[str, str] | None = None,
 ) -> Response:
     """Stream Server-Sent Events with anti-buffering headers."""
-    from karu.web.response import Response, _make_headers
-    from karu.web.send import aclosing_if_supported
-
-    hdrs = _make_headers(headers)
-    hdrs.setdefault("Cache-Control", "no-cache")
-    hdrs.setdefault("X-Accel-Buffering", "no")
-
-    async def _factory() -> AsyncIterable[bytes]:
-        async with aclosing_if_supported(gen) as managed:
-            async for item in managed:
-                yield format_sse_item(item)
-
-    return Response(
+    resp = _stream_response(
+        gen,
+        format_sse_item,
         status=status,
-        headers=hdrs,
-        stream_factory=_factory,
         media_type="text/event-stream; charset=utf-8",
+        headers=headers,
     )
+    resp.headers.setdefault("Cache-Control", "no-cache")
+    resp.headers.setdefault("X-Accel-Buffering", "no")
+    return resp

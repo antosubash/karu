@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterable, Callable, Mapping
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, NoReturn
@@ -13,7 +13,7 @@ from starlette.datastructures import MutableHeaders
 from karu._internal.errors import HttpError
 from karu._internal.json import encode_json
 from karu.cookie import Cookie, forget
-from karu.web.redirect import back, is_safe_redirect, redirect, redirect_route
+from karu.web.redirect import back, encode_location, is_safe_redirect, redirect, redirect_route
 from karu.web.sse import SSEEvent, event_stream, json_stream, stream
 
 type StreamFactory = Callable[[], AsyncIterable[bytes]]
@@ -78,19 +78,9 @@ class Response:
             self.headers = _make_headers(self.headers)
 
     def _clone(self, **changes: Any) -> Response:
-        return Response(
-            status=changes.get("status", self.status),
-            headers=_make_headers(changes.get("headers", self.headers)),
-            body=changes.get("body", self.body),
-            cookies=list(changes.get("cookies", self.cookies)),
-            stream_factory=changes.get("stream_factory", self.stream_factory),
-            file_path=changes.get("file_path", self.file_path),
-            filename=changes.get("filename", self.filename),
-            content_disposition_type=changes.get(
-                "content_disposition_type", self.content_disposition_type
-            ),
-            media_type=changes.get("media_type", self.media_type),
-        )
+        changes.setdefault("headers", self.headers.mutablecopy())
+        changes.setdefault("cookies", list(self.cookies))
+        return replace(self, **changes)
 
     def with_status(self, status: int) -> Response:
         return self._clone(status=status)
@@ -175,7 +165,7 @@ def created(
 ) -> Response:
     hdrs = _make_headers(headers)
     if location is not None:
-        hdrs["Location"] = location
+        hdrs["Location"] = encode_location(location)
     if data is None:
         return Response(status=201, headers=hdrs, body=b"")
     return Response(
@@ -251,10 +241,3 @@ def abort(status: int, detail: str | None = None, *, reason: str | None = None) 
     message = status_phrase(status) if detail is None else detail
     code = reason if reason is not None else _ABORT_REASONS.get(status)
     raise HttpError(message, status_code=status, reason=code)
-
-
-def ensure_response_cookies(resp: Response, cookies: Sequence[Cookie]) -> Response:
-    updated = resp
-    for item in cookies:
-        updated = updated.with_cookie(item)
-    return updated

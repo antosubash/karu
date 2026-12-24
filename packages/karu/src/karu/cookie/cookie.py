@@ -132,11 +132,9 @@ def session(
     samesite: SameSite = "lax",
 ) -> Cookie:
     """Create a browser-session cookie (no Max-Age or Expires)."""
-    return Cookie(
-        name=name,
-        value=value,
-        max_age=None,
-        expires=None,
+    return new(
+        name,
+        value,
         path=path,
         domain=domain,
         secure=secure,
@@ -156,11 +154,10 @@ def forever(
     samesite: SameSite = "lax",
 ) -> Cookie:
     """Create a persistent cookie capped at the 400-day browser maximum."""
-    return Cookie(
-        name=name,
-        value=value,
+    return new(
+        name,
+        value,
         max_age=FOREVER_MAX_AGE,
-        expires=None,
         path=path,
         domain=domain,
         secure=secure,
@@ -179,9 +176,9 @@ def forget(
     samesite: SameSite = "lax",
 ) -> Cookie:
     """Create an expired empty cookie that instructs clients to delete it."""
-    return Cookie(
-        name=name,
-        value="",
+    return new(
+        name,
+        "",
         max_age=0,
         expires=datetime(1970, 1, 1, tzinfo=UTC),
         path=path,

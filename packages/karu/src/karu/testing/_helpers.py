@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from karu.web.redirect import _normalize_origin
+from karu._internal.hostpattern import parse_origin
 
 if TYPE_CHECKING:
     from karu.testing.client import TestClient
@@ -67,8 +67,8 @@ def redirect_location_matches(
     if parts.username is not None or parts.password is not None:
         return False
     req_netloc = request_url.netloc.decode("ascii")
-    target_origin = _normalize_origin(parts.scheme, parts.netloc)
-    req_origin = _normalize_origin(request_url.scheme, req_netloc)
+    target_origin = parse_origin(f"{parts.scheme}://{parts.netloc}")
+    req_origin = parse_origin(f"{request_url.scheme}://{req_netloc}")
     if target_origin is None or target_origin != req_origin:
         return False
     actual_rel = parts.path

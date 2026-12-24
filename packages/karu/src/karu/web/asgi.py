@@ -24,6 +24,7 @@ __all__ = [
     "ensure_security_headers",
     "handle_lifespan",
     "is_api_path",
+    "keep_cookies_private",
     "log_access",
     "parse_content_length",
     "resolve_proxy_context",
@@ -69,6 +70,25 @@ def ensure_security_headers(resp: Response) -> Response:
     return resp
 
 
+def keep_cookies_private(resp: Response) -> Response:
+    """Mark a cacheable response that sets cookies ``private``.
+
+    A shared cache may store ``Set-Cookie`` with the response, and would then hand one visitor's
+    session to the next.
+    """
+    header = resp.headers.get("cache-control", "")
+    directives = [part.strip() for part in header.split(",") if part.strip()]
+    names = {part.partition("=")[0].lower() for part in directives}
+    if (
+        not resp.cookies
+        or names & {"private", "no-store"}
+        or not names & {"public", "max-age", "s-maxage"}
+    ):
+        return resp
+    kept = [d for d in directives if d.partition("=")[0].lower() not in ("public", "s-maxage")]
+    return resp.with_header("Cache-Control", ", ".join(["private", *kept]))
+
+
 def log_access(
     app: Any,
     env: str,
@@ -112,7 +132,7 @@ def resolve_request_id(headers: Headers) -> str:
 def parse_content_length(headers: Headers) -> int | None:
     """Parse a non-negative integer Content-Length header if present."""
     raw = headers.get("content-length", "").strip()
-    return int(raw) if raw and raw.isdigit() else None
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 19 else None
 
 
 def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:

@@ -46,8 +46,6 @@ async def create_documents_table(
     lang = validate_sql_identifier(language, label="text search language")
     if await schema.has_table(tbl):
         return
-    if dimensions is not None:
-        await schema.ensure_vector_extension()
 
     def _bp(bp: Any) -> None:
         bp.string("index_name", 191)
@@ -59,16 +57,20 @@ async def create_documents_table(
         bp.timestamp_tz("updated_at")
         bp.primary("index_name", "doc_id")
 
-    await schema.create(tbl, _bp)
-    if schema.db.dialect.name == "postgresql":
-        # Stored, because ranking would otherwise parse the text of every match again.
-        await schema.db.exec(
-            f'ALTER TABLE "{tbl}" ADD COLUMN body_words tsvector '
-            f"GENERATED ALWAYS AS (to_tsvector('{lang}', body_text)) STORED"
-        )
-        await schema.db.exec(
-            f'CREATE INDEX "{tbl}_body_words_index" ON "{tbl}" USING gin (body_words)'
-        )
+    # All or nothing: has_table() would hide a table that is only half set up.
+    async with schema.db.transaction():
+        if dimensions is not None:
+            await schema.ensure_vector_extension()
+        await schema.create(tbl, _bp)
+        if schema.db.dialect.name == "postgresql":
+            # Stored, because ranking would otherwise parse the text of every match again.
+            await schema.db.exec(
+                f'ALTER TABLE "{tbl}" ADD COLUMN body_words tsvector '
+                f"GENERATED ALWAYS AS (to_tsvector('{lang}', body_text)) STORED"
+            )
+            await schema.db.exec(
+                f'CREATE INDEX "{tbl}_body_words_index" ON "{tbl}" USING gin (body_words)'
+            )
 
 
 async def create_search_documents_table(

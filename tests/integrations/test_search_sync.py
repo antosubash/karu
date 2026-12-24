@@ -12,7 +12,7 @@ from typing import Annotated, Any, cast
 
 import pytest
 
-from karu import App, Options, SecretStr, StartupError, model
+from karu import App, Options, ScopeError, SecretStr, StartupError, model
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import open_db
@@ -117,7 +117,7 @@ def test_startup_refuses_models_it_cannot_index() -> None:
     assert "_Note" in messages[1] and "OtherNotes" in messages[1]
 
 
-async def test_overlapping_suppression_blocks_do_not_leak() -> None:
+async def test_overlapping_suppression_blocks_do_not_leak(app: App) -> None:
     first_is_open, second_is_open = asyncio.Event(), asyncio.Event()
 
     async def _first() -> None:
@@ -234,16 +234,9 @@ async def test_suppression_does_not_reach_work_started_inside_the_block(app: App
     assert await _titles(app) == {"From the background", "From another unit of work"}
 
 
-async def test_suppression_outside_any_unit_covers_the_units_inside(tmp_path: Path) -> None:
-    app = _app(tmp_path)
-    try:
-        with without_syncing_to_search():
-            async with app.scope():
-                await app.migrator().run()
-                await _create("Skipped")
-                assert await _titles(app) == set()
-    finally:
-        await app.close()
+async def test_suppression_needs_a_unit_of_work() -> None:
+    with pytest.raises(ScopeError, match="without_syncing_to_search"), without_syncing_to_search():
+        pass
 
 
 async def test_a_job_compares_documents_with_array_embeddings(

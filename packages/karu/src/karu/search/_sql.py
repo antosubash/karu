@@ -79,6 +79,7 @@ def field_order(
 ) -> list[tuple[RawExpr, str]]:
     """Order documents by a field, with those that lack it last in either direction."""
     key = f"order_name_{position}"
+    lower = "lower" if dialect == "postgresql" else "karu_lower"
     if dialect == "postgresql":
         kind = f"jsonb_typeof({_field(key)})"
         text = f"({_field(key)} #>> '{{}}')"
@@ -97,7 +98,7 @@ def field_order(
         (raw(f"CASE WHEN coalesce({kind}, 'null') = 'null' THEN 1 ELSE 0 END", params), "asc"),
         (raw(f"CASE WHEN {kind} IN ({numeric_kinds}) THEN 0 ELSE 1 END", params), direction),
         (raw(number, params), direction),
-        (raw(f"lower({text})", params), direction),
+        (raw(f"{lower}({text})", params), direction),
     ]
 
 
@@ -135,7 +136,7 @@ def text_match(dialect: str, query: str, language: str) -> RawExpr:
     words, params = _each_word(query)
     return raw(
         f"NOT EXISTS (SELECT 1 FROM {words} "  # noqa: S608
-        "WHERE instr(lower(body_text), lower(word.value)) = 0)",
+        "WHERE instr(karu_lower(body_text), karu_lower(word.value)) = 0)",
         params,
     )
 
@@ -146,8 +147,9 @@ def text_score(dialect: str, query: str, language: str) -> RawExpr:
         score = f"ts_rank(body_words, {_words_query(language, 'score_query')}) AS score"
         return raw(score, {"score_query": query})
     words, params = _each_word(query)
-    found = "length(body_text) - length(replace(lower(body_text), lower(word.value), ''))"
-    return raw(f"(SELECT sum(({found}) / length(word.value)) FROM {words}) AS score", params)  # noqa: S608
+    text, word = "karu_lower(body_text)", "karu_lower(word.value)"
+    found = f"length({text}) - length(replace({text}, {word}, ''))"
+    return raw(f"(SELECT sum(({found}) / length({word})) FROM {words}) AS score", params)  # noqa: S608
 
 
 def vector_score(vector: Sequence[float], metric: str) -> RawExpr:

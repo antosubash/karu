@@ -15,7 +15,7 @@ import pytest
 from karu import SecretStr
 from karu._internal.json import Sometimes
 from karu.config.models import DatabaseConfig
-from karu.db import DB, Vector, open_db
+from karu.db import DB, DBError, Vector, open_db
 from karu.schema import Schema
 from karu.search import (
     DatabaseSearchEngine,
@@ -208,6 +208,13 @@ class _EngineCases:
         assert await _ids(engine, query="10.50") == ["2"]
         assert await _ids(engine, query="2026") == []
 
+    async def test_case_of_letters_beyond_a_to_z(self, engine: SearchEngine) -> None:
+        await engine.upsert(
+            "items", [{"id": str(n), "title": t} for n, t in enumerate(["Éc", "éb", "Éa"])]
+        )
+        assert await _ids(engine, order_by=(("title", "asc"),)) == ["2", "1", "0"]
+        assert await _ids(engine, query="ÉB") == ["1"]
+
     async def test_very_long_search_texts(self, engine: SearchEngine) -> None:
         words = " ".join(f"w{n:x}" for n in range(3_000))
         await engine.upsert("items", [{"id": "1", "body": words}, {"id": "2", "body": "w1 w2"}])
@@ -295,6 +302,20 @@ async def test_status_reports_a_missing_table(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+async def test_a_failed_table_setup_can_be_repeated(pg_schema_url: str) -> None:
+    db = _open(pg_schema_url)
+    try:
+        with pytest.raises(DBError):
+            await create_search_documents_table(Schema(db), language="englsh")
+        await create_search_documents_table(Schema(db))
+        engine = DatabaseSearchEngine(db)
+        await engine.upsert("items", [{"id": "1", "title": "python"}])
+        assert await _ids(engine, query="python") == ["1"]
+    finally:
+        await db.close()
+
+
+@pytest.mark.integration
 async def test_postgres_text_search_can_use_its_index(pg_schema_url: str) -> None:
     db = _open(pg_schema_url)
     plans: list[str] = []
@@ -330,6 +351,11 @@ class _SchemaCalls:
     async def create(self, table: str, blueprint: Any) -> None:
         self.calls.append(f"create {table}")
 
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[None]:
+        self.calls.append("begin")
+        yield
+
     async def exec(self, sql: str) -> None:
         self.calls.append("sql")
 
@@ -337,7 +363,7 @@ class _SchemaCalls:
 async def test_pgvector_table_enables_the_extension_first() -> None:
     schema = _SchemaCalls()
     await create_pgvector_documents_table(schema)
-    assert schema.calls == ["extension", "create search_vectors", "sql", "sql"]
+    assert schema.calls == ["begin", "extension", "create search_vectors", "sql", "sql"]
 
 
 @pytest.mark.integration

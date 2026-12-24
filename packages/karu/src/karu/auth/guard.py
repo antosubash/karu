@@ -327,16 +327,18 @@ class SessionGuard[U: Authenticatable]:
             return None
         if not isinstance(candidate, Authenticatable):
             raise authenticatable_type_error(candidate)
-        verified = await hasher.check(password, candidate.auth_password())
-        if verified:
-            checked = candidate.auth_password()
-            candidate = await self._load_current(candidate)
-            if candidate.auth_password() != checked:  # replaced during the slow check
-                verified = await hasher.check(password, candidate.auth_password())
-        if not verified:
-            await self._dispatch(request, LoginFailed(email=email, user=candidate))
-            return None
-        return candidate
+        checked = candidate.auth_password()
+        if await hasher.check(password, checked):
+            with reading_from_primary():
+                current = await self._load_user(candidate.auth_id())
+            # The password can have been replaced during the slow check.
+            if isinstance(current, Authenticatable) and (
+                current.auth_password() == checked
+                or await hasher.check(password, current.auth_password())
+            ):
+                return current
+        await self._dispatch(request, LoginFailed(email=email, user=candidate))
+        return None
 
     async def attempt(
         self, request: Request, email: str, password: str, *, remember: bool = False
@@ -395,9 +397,11 @@ class SessionGuard[U: Authenticatable]:
         set_current_user(u, remember=False)
         try:
             await self._dispatch(request, LoggedIn(user=u, remember=remember))
-        except Exception:  # a listener refused the login: an error response still saves the session
-            if request.session is not None:
-                request.session.invalidate()
+        except BaseException:  # a listener refused the login, or ran out of time
+            if (sess := request.session) is not None:  # an error response still saves it
+                sess.user_id = None
+                sess.forget(_LOGIN_KEY)
+                sess.regenerate()
             set_current_user(None)
             self._queue_forget_cookie(request)
             raise

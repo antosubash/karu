@@ -646,9 +646,16 @@ async def test_listener_can_refuse_a_login() -> None:
     def suspended(_event: LoggedIn) -> None:
         abort(403, "Suspended.")
 
-    async with _site(listeners=[(LoggedIn, suspended)]) as site:
+    async def cart(request: Request) -> Response:
+        items = request.session.get("cart")
+        request.session.put("cart", "tea")
+        return json_response(items)
+
+    async with _site(listeners=[(LoggedIn, suspended)], handlers={"/cart": cart}) as site:
+        await site.client.get("/cart")
         body = {"email": "ada@example.com", "password": PASSWORD, "remember": True}
         (await site.client.post("/login", json=body)).assert_status(403)
+        assert (await site.client.get("/cart")).json() == "tea"
         assert await site.status("/me") == 401
         assert await site.status("/me", site.cookies("remember")) == 401
 

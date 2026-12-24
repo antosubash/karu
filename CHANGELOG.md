@@ -7,32 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+Feature-complete `v0.2.0` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
+
+### Upgrading from 0.1.0
+
+**Everyone should upgrade:** `0.2.0` fixes login security. The main steps are here; also read every entry below that is marked **Breaking**.
+
+1. **Models:** `karu.model` is gone. Rewrite your models with SQLAlchemy as the [upgrading guide](packages/karu/src/karu/docs/upgrading.md) shows. The rewrite itself changes no tables or data.
+2. **Logins:** everyone has to log in once more, and setting `session.user_id` no longer logs a user in. Use `SessionGuard.login()`.
+3. **Names:** `karu.str`, `karu.json` and `karu.date` are now `karu.strings`, `karu.jsonlib` and `karu.dates`; `karu.web.json()` is now `json_response()`; wildcard routes are `{path:path}`; `abortf()` is gone; and the request is passed as `request=`, not `r=`.
+4. **Frontend:** add `serverHead: true` to `createInertiaApp` if you use `head=Head(...)`.
+5. **Queues:** let the queue drain before you upgrade. If you set `QUEUE_DEFAULT`, it now takes effect.
+6. **Packages:** use `httpx2` where you passed `httpx` objects to Karu, install `karu[social]` for social login, and replace `Sometimes` and `UNSET` with Pydantic's `MISSING`.
+7. **Commands:** declare options with Click's `params`.
+8. **Storage:** signed URLs made before the upgrade stop working, as do password reset links and signed links to routes with a domain of their own.
+9. **Custom drivers, stores and providers:** run Karu's contract tests again. Several interfaces changed.
+10. **Removed settings and services:** `DB_IDLE_PING`, `LOG_ACCESS_LEVEL=none`, the Resend mailer and the `mysql` and `websockets` extras are gone. A misspelled value of a log, session `SameSite` or hash driver setting now stops startup.
+11. **Guessed names:** plurals changed for some words, such as `hero` to `heroes`. Check the tables named by `constrained()` and factories, and resource route parameters.
+12. **SQLite dates:** dates are now stored in UTC. Rewrite columns that hold rows with another offset, or they no longer match.
+13. **Stricter rules:** bulk writes refuse queries with clauses such as `limit()`, rules on list items check at most 1,000 items, and some cache, feature flag and validation rules are stricter.
+
 ### Added
 
 - **Localization (`karu.i18n`):** Translate an app with gettext `.po` files (`Options(locales_path=...)` and the `karu[i18n]` extra, which installs Babel). `SetLocale` picks the language from the user's `preferred_locale`, the session, or the browser. Python code, Jinja templates, React pages (`useI18n`), validation and error messages, notifications, auth emails and queued jobs all follow it. `i18n:extract` collects the text, `i18n:check` and `assert_translations_complete()` find what is missing, and packages can bring their own translations. The starter app is in English and Spanish.
 - **AI agents (`karu.ai`, optional extra `karu[ai]`):** Pydantic AI agents get the app's model (`AI_MODEL`, `Options(ai_model=...)`), its API keys from `.env`, and its tracer through the `ai.Karu()` capability. `ai.chat()` streams answers in the Vercel AI SDK's format and saves the conversation, also when the client leaves halfway. Conversations are kept in SQLite or PostgreSQL (`ai.conversations_migration()`, `ai:prune`) and belong to one user. Tests use `client.fake_ai()` and `contract_conversation_store`. The starter app has a chat page.
 - **SQLAlchemy sessions (`db.session()`):** Use classes mapped with SQLAlchemy's ORM in Karu's transactions, together with the query builder. `db.session(read_only=True)` can read from a replica. `karu.orm.UtcDateTime` is a column type that stores dates as the query builder does.
 - **Models with SQLAlchemy (`karu.orm`):** A base class for SQLAlchemy models, with mixins for timestamps, UUIDv7 and ULID keys and soft deletes, column types that store the same values as before, hidden and encrypted columns that stay out of JSON, logs and queues, events and hook methods, pages of a `select()`, and factories, search indexes, `ModelUsers` and `Unique` and `Exists` rules that take these models. The starter, new apps, `make:model` (which also writes `app/models/base.py`) and the guides use them. They replace `karu.model`; the new [upgrading guide](packages/karu/src/karu/docs/upgrading.md) shows how to rewrite one.
-
-### Changed
-- **Concurrent requests in tests:** Under `refresh_database()`, requests that open transactions or sessions at the same time now wait for each other instead of failing with `TransactionConcurrencyError`.
-
-- **Breaking:** `karu.model` is replaced by SQLAlchemy models (`karu.orm`). The [upgrading guide](packages/karu/src/karu/docs/upgrading.md) shows how to rewrite them. Tables and stored data don't change.
-- The database extras need `sqlalchemy>=2.1`.
-- Database errors no longer list the parameters of a statement, which can hold secrets.
-- Karu's own validation rules use the names from a model's `labels()`, as Pydantic's messages already did.
-- The app doesn't start when `APP_LOCALE` is not a language name such as `es` or `pt_BR`.
-
-### Removed
-
-- `karu.model`, `Options(morphs=...)`, `registrar.morphs()`, `App.morphs` and the `contract_model_*` contract tests. There is no replacement for relations to several kinds of model. `Factory.create()` no longer saves a class that SQLAlchemy does not map.
-
-## [0.2.0] - 2026-12-24
-
-Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
-
-### Added
-
 - **Scoped Feature Flags (`karu.feature`):** Per-`App` `FeatureManager` with `UnitScope`-isolated memoization, `MemoryFeatureStore`, `DatabaseFeatureStore` (`features_migration()`), `feature.for_everyone()` to activate, deactivate or forget a flag for every stored scope, `RequireFeature` route middleware, `feature:purge` CLI command, `FeatureFake`, and `contract_feature_store`.
 - **Notifications (`karu.notification`):** Multi-channel `NotificationManager` (`mail`, `database` with `notifications_migration()`, `broadcast`, `ShouldQueue`), custom channels, `NotificationFake`, and `contract_notification_channel`.
 - **Full-Text & Vector Search (`karu.search`, `karu.db`):** `SearchManager` with 4 engines (`Null`, `Memory`, `Database` with `search_documents_migration()`, `PgVector` with `pgvector_documents_migration()`), model lifecycle auto-sync, `without_syncing_to_search()`, `search:import` / `search:flush` / `search:status` CLI commands, `SearchFake`, `contract_search_engine`, and `Query.where_full_text()` / `Query.order_by_vector_distance()`.
@@ -41,11 +43,21 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Workflow v2 Primitives (`karu.workflow`):** Per-step `tries`/`backoff`/`timeout` and `ctx.fatal()` (`FatalStepError`), deterministic `ctx.parallel()`, typed `Inbox[T]` (`receive()`/`drain()`), HMAC-signed `ctx.claim_token()` / `verify_claim_token()` / `resume_with_token()`, and `RunSummary` / `RunFilter` / `WorkflowManager.runs()`.
 - **Workflow operations (`karu.workflow`):** `ctx.resume_url()` and `resume_routes()` for signed links that resume a run (`GET` asks for confirmation, only `POST` resumes; the link carries its token in the query, which Karu does not log, so links sent by an earlier unreleased version stop working), the events `RunCompleted`, `RunFailed` and `RunCancelled`, `workflow:recover` to queue runs again that lost their queue job, and `workflow:prune` to delete old finished runs. A custom `WorkflowStore` needs the new `list_stranded` and `prune_runs`.
 - **Debounced jobs (`karu.queue`):** `@job(debounce_for=..., max_wait=...)` with an optional `debounce_id()` runs only the latest of several dispatches. The state is kept in the cache, so shared queues need a shared cache store.
-- **OpenAPI AST Introspection & CLI Generators (`karu.openapi`, `karu.scaffold`, `karu.docs`):** Automatic OpenAPI introspection for in-body `r.validate()` / `r.validate_query()` calls and route/stack middleware (`Authenticate`, `Throttle`, `HandlePrecognition`); `make:notification`, `make:workflow`, `make:mail`, and `make:policy` generators; and standalone/app `docs:search` (`karu.docs.search_docs()`).
-- **Config Wiring, Middleware & Helpers:** Full `.env`/`Config` wiring (`FeaturesConfig`, `SearchConfig`, `WorkflowConfig`, `MetricsEnvConfig` with `METRICS_*` & `SecretStr` auth token, `OpenAPIEnvConfig` with `OPENAPI_*`, `S3_FORCE_PATH_STYLE`, `LOG_FORMAT`, `LOG_ACCESS_LEVEL`, `TRACING_SAMPLE_RATIO`, `TRACING_HEADERS`, `TRACING_IGNORE_INCOMING_HEADERS`) and `Callable[[App], ...]` store/engine factories on `Options`; `PreventStaleDatabaseReads`, `MiddlewareStacks.reverb`, and `karu.str.plural()` / `karu.str.singular()`.
+- **OpenAPI AST Introspection & CLI Generators (`karu.openapi`, `karu.scaffold`, `karu.docs`):** Automatic OpenAPI introspection for in-body `request.validate()` / `request.validate_query()` calls and route/stack middleware (`Authenticate`, `Throttle`, `HandlePrecognition`); `make:notification`, `make:workflow`, `make:mail`, and `make:policy` generators; and standalone/app `docs:search` (`karu.docs.search_docs()`).
+- **Config Wiring, Middleware & Helpers:** Full `.env`/`Config` wiring (`FeaturesConfig`, `SearchConfig`, `WorkflowConfig`, `MetricsEnvConfig` with `METRICS_*` & `SecretStr` auth token, `OpenAPIEnvConfig` with `OPENAPI_*`, `S3_FORCE_PATH_STYLE`, `LOG_FORMAT`, `LOG_ACCESS_LEVEL`, `TRACING_SAMPLE_RATIO`, `TRACING_HEADERS`, `TRACING_IGNORE_INCOMING_HEADERS`) and `Callable[[App], ...]` store/engine factories on `Options`; `PreventStaleDatabaseReads`, `MiddlewareStacks.reverb`, and `karu.strings.plural()` / `karu.strings.singular()`.
 - **Contract Coverage & Playwright Browser E2E:** Expanded driver contract suites (`FailoverStore`, `PgVectorSearchEngine`), Playwright browser E2E suite (`tests/e2e/`) with a CI `e2e` job, and expanded utility module unit tests.
 
-### Changed & Hardened
+### Changed
+
+- **Concurrent requests in tests:** Under `refresh_database()`, requests that open transactions or sessions at the same time now wait for each other instead of failing with `TransactionConcurrencyError`.
+
+- **Breaking:** `karu.model` is replaced by SQLAlchemy models (`karu.orm`). The [upgrading guide](packages/karu/src/karu/docs/upgrading.md) shows how to rewrite them. Tables and stored data don't change.
+- The database extras need `sqlalchemy>=2.1`.
+- Database errors no longer list the parameters of a statement, which can hold secrets.
+- Karu's own validation rules use the names from a model's `labels()`, as Pydantic's messages already did.
+- The app doesn't start when `APP_LOCALE` is not a language name such as `es` or `pt_BR`.
+
+### Fixed, changed and hardened
 
 - **Workflows survive dead workers:** A worker now leases the run it is working on (`lease_token` / `leased_until` on `workflow_runs`), so a run whose worker died continues when the queue redelivers its job, and `workflow:retry` accepts any run that hasn't completed and that no live worker holds. A worker that dies can no longer lose a signal it was reading or start a child workflow twice. Using a step name or an explicit `key=` twice in one run fails the run instead of silently replaying the first result. `WORKFLOW_STORE` defaults to `database` (add `workflows_migration()`), and to `memory` in tests.
 - **Workflows take the same path on every replay:** A step or `parallel` branch that failed for good now raises `StepFailedError` in every turn instead of running again, so a handled failure stays handled; catch that instead of the step's own exception. `except Exception` around a sleep, wait or child no longer swallows the wait. Names inside a step no longer clash with, or shift, names outside it. `cancel()` starts no further steps, and the run can't be retried while the active one is still going. A queue that is briefly down no longer fails a run that starts a child, awaiting a cancelled task fails the step instead of stopping the worker, tries are counted across turns, and a long backoff frees the worker. A short database error no longer fails the run. `workflow:retry` tries only what ended the run again, including a failed child or a timed-out wait, and keeps failures that the workflow handled. Also, a signal sent inside a transaction can't leave its run waiting, and `workflow:inspect` hides resume links and claim tokens. A custom `WorkflowStore` no longer needs `update_status`; its `consume_signal` and `drain_signals` must return the already recorded event when called again with the same `event_key`, `renew_lease` must return the run's status, or `None` when the lease is lost, and a cancelled run must keep its `leased_until`. Runs started by an earlier unreleased version should finish or be deleted before upgrading.
@@ -73,7 +85,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Console fixes:** `APP_ENV=prod` asks for confirmation like `production`, `key:generate` asks before it replaces a production key, `--isolated` refuses a cache that other processes can't see, text such as `:key:` is no longer printed as an emoji, and an error in a startup hook prints a clean message instead of a traceback.
 - **Restarts and cancelled startups:** A cancelled startup runs the shutdown hooks. A tracer built from a config works again after a restart. The app no longer closes an `Options.http_client` or shuts down an `Options.tracer` that you passed. Sampling follows the caller's decision, so traces are no longer recorded in part.
 - **Helper fixes:** `NaN` and infinity, also as `Decimal`, are `null` in JSON that is sent to clients. JSON writes enum, `None`, boolean, date and `Decimal` keys like values. `dates.start_of_day("2026-07-01")` is the local day. Numbers of any size can be formatted, and HTTP client headers that differ only in case are sent once.
-- **Breaking: plurals:** Words such as `movie`, `cache`, `hero` and `radius` now have the right plural and singular. This changes two inferred names: the table of a model such as `Hero` (`heroes`, was `heros`), and a resource's route parameter (`{movie}`, was `{movy}`). Polymorphic rows store the table name as their type, so add the old name to `morphs` or update those rows. Set `__table__` or rename the table, and rename the handler's parameter.
+- **Breaking: plurals:** Words such as `movie`, `cache`, `hero` and `radius` now have the right plural and singular. This changes inferred names, such as the table that `constrained()` references (`heroes`, was `heros`) and a resource's route parameter (`{movie}`, was `{movy}`). Name the table or rename it, and rename the handler's parameter.
 - **Database fixes (`karu.db`, `karu.schema`):**
   - SQLite schema changes no longer lose data: adding a column with a default inside a migration deleted the rows that reference the table, and a rebuild dropped expression indexes, triggers and unnamed checks. Foreign key columns can be added to an existing table, indexed columns can be dropped (not while a view or trigger uses them), foreign keys on columns are named `fk_<table>_<column>` (`drop_foreign()` finds older ones by that name too), and `t.primary()` works in `alter()`. Migrations can change tables that others reference: they run with foreign keys off, check them before the commit, and so don't cascade deletes. `schema.transaction()` does the same in your own code.
   - `count()` and the other aggregates are right for distinct, grouped and union queries, and unions are ordered and limited as a whole. `where_raw()` fragments get parentheses and can use the same parameter names, `order_by()` and `having()` accept raw expressions and aliases (an alias comes before a table column with the same name; write `table.column` for that), and `db.table(...).chunk()` respects `limit()`.
@@ -82,7 +94,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - Every after-commit callback runs even when one fails.
   - `schema:dump` covers views, triggers and expression indexes on SQLite, and vector columns on PostgreSQL. PostgreSQL dumps made by `0.1.0` wrote `%` as `%%`; run `schema:dump` again if yours contains one.
   - Reads and bulk inserts through `db.table(...)` do less work per query and per row.
-  - `without_foreign_key_constraints()` runs its block in one transaction, as it already did on PostgreSQL. The database extras need `alembic>=1.18.5` and `sqlalchemy>=2.0.45`.
+  - `without_foreign_key_constraints()` runs its block in one transaction, as it already did on PostgreSQL. The database extras need `alembic>=1.18.5`.
 - **Breaking: `db.use_write_pdo()` is now `db.use_writer()`**, and the column modifier `unsigned()`, which did nothing, is gone. So is the unused `lock=` argument of `Migrator()`; pass it to `run()` or `fresh()`.
 - **Breaking: guessed table names use real plurals:** `t.foreign_id("status_id").constrained()` references `statuses`, `person_id` references `people`, and `hero_id` references `heroes`. Factories for tables guess in the same way, so `media` gives `medium_id`. Pass the table name, or `foreign_key=`, if yours differs.
 - **Breaking: bulk writes refuse what they can't apply:** `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` when the query has `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. They used to ignore it and change every matching row.
@@ -165,7 +177,6 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Pagination:** Cursor pages include rows with no value in the sort column, and work on joins and on time, interval, binary and enum columns. A bad cursor is a `400` (`InvalidCursorError`), and a very large page number gives an empty page, instead of a server error. Later pages use an index on the sort columns where the database can.
 - **PostgreSQL comparisons with strings:** `where()`, `where_in()` and `where_between()` compare a string with a column of any type, such as `where("id", "5")` on a `bigint`, instead of failing.
 - **OpenAPI matches the app:** The document now covers `validate_request()` and dataclass forms, documents file uploads as `multipart/form-data`, describes responses by the keys that are sent, and gives routes behind `Authenticate` the session cookie scheme instead of a bearer token. `openapi:export` uses the `OPENAPI_*` settings. The docs pages load pinned scripts with an integrity hash.
-- **Pydantic 2.11:** Karu now needs `pydantic>=2.11`.
 - **Cache stores are safe under concurrent use:** `FileStore` no longer loses increments or gives one lock or `add()` to several processes. `DatabaseStore` on SQLite waits instead of failing with "database is locked". Redis `touch()`, `increment()` and `compare_and_swap()` keep empty lists and large integers exact. Reading an expired key no longer deletes a newer value, `pull()` gives a value to one caller, and `MemoryStore` drops expired entries as it is written.
 - **Cache fixes:** Unreadable entries are a miss on every store, keys longer than 255 characters work on PostgreSQL, `remember()` uses the store's `default_ttl`, and `memo()` returns copies. `karu[redis]` needs `redis>=5.3`.
 - **Feature flags:** A first check no longer overwrites an `activate()` that ran at the same time, and concurrent first checks agree.
@@ -177,6 +188,10 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `when()` and `RequireFeature(on_inactive=...)` no longer fill callback parameters that have a default.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.
+
+### Removed
+
+- `karu.model`, `Options(morphs=...)`, `registrar.morphs()`, `App.morphs` and the `contract_model_*` contract tests. There is no replacement for relations to several kinds of model. `Factory.create()` no longer saves a class that SQLAlchemy does not map.
 
 ## [0.1.0] - 2026-12-23
 

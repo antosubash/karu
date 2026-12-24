@@ -79,7 +79,7 @@ To scaffold a full-stack Inertia + React + Vite + Tailwind app:
 ```bash
 karu new my-app            # --api / --ssr, --db=postgres, --redis, --karu-source=...
 cd my-app
-uv sync                    # karu is installed from the checkout `karu new` ran from
+uv sync                    # installs karu from PyPI, or from the checkout `karu new` ran from
 pnpm install && pnpm run build
 uv run python main.py migrate
 uv run python main.py serve

@@ -1,6 +1,6 @@
 [project]
 name = "karu-workspace"
-version = "0.1.0"
+version = "0.2.0"
 description = "Workspace for the Karu full-stack Python web framework"
 requires-python = ">=3.12"
 dependencies = []

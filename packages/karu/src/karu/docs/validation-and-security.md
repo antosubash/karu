@@ -246,6 +246,7 @@ Guards and helpers:
 **Policies.** `Ability(fn, *, user_type=None, allow_guest=False, name=None)` wraps `fn(user, *args)` (sync or async) returning `Decision | bool` (anything else is a `TypeError`); `*args` are the extra arguments given to `authorize()`. Guests (`user()` is `None`) are denied before `fn` runs unless the ability is a `GuestAbility` (then `fn` gets `None`); a `user_type` mismatch is denied too. Pass `user=` to check someone other than the current user. Every check is async, so **always `await` it**:
 
 ```python
+from karu import db
 from karu.auth import Ability, Decision, authorize, deny_as_not_found
 
 
@@ -257,7 +258,8 @@ update_post = Ability(_update_post, user_type=User)
 
 
 async def update(request: Request) -> Response:
-    post = await Post.find_or_fail(request.path_int("id"))
+    async with db.session() as session:
+        post = await session.get_one(Post, request.path_int("id"))
     await authorize(update_post, post)  # 403 / 404 per the Decision
     if await allows(update_post, post):  # bool checks: await allows()/denies()
         ...

@@ -312,7 +312,7 @@ def build_select_stmt(
                 )
             else:
                 c = col_ref(registry, table_name, o.col)
-                order_exprs.append(c.desc() if o.direction == "desc" else c.asc())
+                order_exprs.append(sa.desc(c) if o.direction == "desc" else sa.asc(c))
         stmt = stmt.order_by(*order_exprs)
 
     if limit is not None:

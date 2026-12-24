@@ -8,7 +8,6 @@ from starlette.datastructures import Headers
 
 from karu.storage.contracts import Disk, Metadata
 from karu.web._file_ranges import (
-    DEFAULT_FILE_CHUNK_SIZE,
     build_range_error_headers,
     if_range_allows_range,
     parse_byte_ranges,
@@ -18,6 +17,7 @@ from karu.web._file_ranges import (
 from karu.web.conditional import build_not_modified_response, if_none_match_hits
 from karu.web.request import Request
 from karu.web.response import Response, stream, text
+from karu.web.send import aclosing_if_supported
 
 __all__ = ["format_etag", "maybe_conditional_or_range", "validate_media_type"]
 
@@ -34,21 +34,14 @@ def format_etag(raw: str | None) -> str | None:
     return f'"{cleaned}"'
 
 
-async def _iter_range(
-    disk: Disk,
-    norm: str,
-    start: int,
-    end: int,
-    *,
-    chunk_size: int = DEFAULT_FILE_CHUNK_SIZE,
-) -> AsyncIterator[bytes]:
+async def _iter_range(disk: Disk, norm: str, start: int, end: int) -> AsyncIterator[bytes]:
     pos = start
-    while pos < end:
-        chunk = await disk.get_range(norm, pos, min(pos + chunk_size, end))
-        if not chunk:
-            raise RuntimeError("File is shorter than expected.")
-        pos += len(chunk)
-        yield chunk
+    async with aclosing_if_supported(disk.get_stream(norm, start=start, end=end)) as chunks:
+        async for chunk in chunks:
+            pos += len(chunk)
+            yield chunk
+    if pos != end:
+        raise RuntimeError("File is shorter than expected.")
 
 
 def _stream_single_range(
@@ -82,7 +75,9 @@ def _stream_multipart_ranges(
     hdrs["Content-Length"] = str(total_len)
 
     async def _body() -> AsyncIterator[bytes]:
-        for s, e in ranges:
+        for index, (s, e) in enumerate(ranges):
+            if index and (await disk.stat(norm)).etag != meta.etag:
+                raise RuntimeError("File changed while its ranges were being sent.")
             yield hdr_gen(s, e)
             async for chunk in _iter_range(disk, norm, s, e):
                 yield chunk

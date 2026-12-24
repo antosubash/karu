@@ -2,21 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import math
-import os
-import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-if sys.platform == "win32":  # pragma: no cover
-    import msvcrt
-else:
-    import fcntl
-
-from karu._internal.fs import atomic_write, read_nofollow
+from karu._internal.fs import atomic_write, file_lock, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu.cache.store import (
@@ -45,28 +37,6 @@ def _live_lock_owner(raw: bytes | None, now: float) -> str | None:
         return None
 
 
-@contextlib.contextmanager
-def _flock(path: Path) -> Generator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)  # it may have been deleted while the app runs
-    try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    except PermissionError:  # another user, such as root, made the file: reading is enough
-        fd = os.open(path, os.O_RDONLY)
-    try:
-        if sys.platform == "win32":  # pragma: no cover
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-        else:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-    finally:
-        os.close(fd)  # also releases the flock
-
-
 class FileStore(BaseEnvelopeStore):
     """Filesystem cache store using SHA-256 filenames, atomic replaces, and O_NOFOLLOW.
 
@@ -86,7 +56,7 @@ class FileStore(BaseEnvelopeStore):
 
     def _guard(self) -> AbstractContextManager[None]:
         """Exclude other processes from a read-then-write. Hold it only in code without awaits."""
-        return _flock(self._root / ".lock")
+        return file_lock(self._root / ".lock")
 
     def _read(self, key: str) -> Envelope | None:
         return live_envelope(read_nofollow(self._path(key)), self._now())

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from typing import Any
 
 import click
 
 from karu._internal.scope import get_attr_without_masking
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
+from karu.search._models import is_model, model_batches
 from karu.search.types import Searchable, SearchError, without_private_fields
 
 __all__ = [
@@ -19,54 +21,81 @@ __all__ = [
 ]
 
 
-_LOADER_NAMES = ("all_searchable", "all")
-
-
-def _is_model(model_cls: type[Any]) -> bool:
-    return getattr(model_cls, "__karu_model_spec__", None) is not None
+def _loader(model_cls: type[Any]) -> Callable[[], Any] | None:
+    """Return the class's own way to load the records to import, if it has one."""
+    for name in ("all_searchable", "all"):
+        loader = getattr(model_cls, name, None)
+        if callable(loader):
+            return loader
+    return None
 
 
 def _is_importable(model_cls: type[Any]) -> bool:
     """Return True if records can be loaded as objects that build their own search document."""
-    if any(callable(getattr(model_cls, name, None)) for name in _LOADER_NAMES):
+    if _loader(model_cls) is not None:
         return True
     return issubclass(model_cls, Searchable) and (
-        _is_model(model_cls) or callable(getattr(model_cls, "from_row", None))
+        is_model(model_cls) or callable(getattr(model_cls, "from_row", None))
     )
 
 
-def _check_loaded(model_cls: type[Any], loader_name: str, record: Any) -> Any:
+def _check_loaded(model_cls: type[Any], record: Any) -> Any:
     """Accept a loader's ``Searchable`` or mapping, dropping private columns from the latter."""
     if isinstance(record, Searchable):
         return record
     if isinstance(record, Mapping):
         return without_private_fields(model_cls, record)
     raise SearchError(
-        f"{model_cls.__qualname__}.{loader_name}() must return Searchable objects or mappings, "
-        f"got {type(record).__qualname__}."
+        f"The search loader of {model_cls.__qualname__} must return Searchable objects or "
+        f"mappings, got {type(record).__qualname__}."
     )
 
 
-async def _load_model_records(app: Any, model_cls: type[Any], index_name: str) -> Sequence[Any]:
-    """Load ``model_cls`` instances from an explicit loader, ``karu.model``, or ``from_row()``.
+async def _records(
+    app: Any, model_cls: type[Any], index_name: str, batch_size: int
+) -> AsyncIterator[Any]:
+    """Yield the records to import, reading a model's table ``batch_size`` rows at a time.
 
     Rows are always hydrated: indexing them raw would bypass ``to_searchable_array()`` and put
     every column, hidden ones included, in the index.
     """
-    for loader_name in _LOADER_NAMES:
-        loader = getattr(model_cls, loader_name, None)
-        if callable(loader):
-            res = loader()
-            if inspect.isawaitable(res):
-                res = await res
-            return [_check_loaded(model_cls, loader_name, record) for record in res]
-    if _is_model(model_cls):
-        from karu.model import query
+    loader = _loader(model_cls)
+    if loader is not None:
+        loaded = loader()
+        if inspect.isawaitable(loaded):
+            loaded = await loaded
+        if isinstance(loaded, AsyncIterable):
+            async for record in loaded:
+                yield _check_loaded(model_cls, record)
+        else:
+            for record in loaded:
+                yield _check_loaded(model_cls, record)
+    elif is_model(model_cls):
+        async for batch in model_batches(app, model_cls, batch_size):
+            for record in batch:
+                yield record
+    else:
+        table = getattr(model_cls, "__table__", None) or index_name
+        for row in await app.db.table(table).get():
+            yield model_cls.from_row(row)
 
-        return await query(model_cls, db=app.db, encrypter=app.encrypter).get()
-    table = getattr(model_cls, "__table__", None) or index_name
-    rows = await app.db.table(table).get()
-    return [model_cls.from_row(row) for row in rows]
+
+async def _batches(records: AsyncIterator[Any], size: int) -> AsyncIterator[list[Any]]:
+    batch: list[Any] = []
+    async for record in records:
+        batch.append(record)
+        if len(batch) == size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+
+
+def _get_manager(c: ConsoleContext) -> Any:
+    manager = get_attr_without_masking(c.app, "search") if c.app is not None else None
+    if manager is None:
+        c.error("Search manager is not configured on this app.")
+    return manager
 
 
 class SearchImportCommand:
@@ -76,7 +105,7 @@ class SearchImportCommand:
     description = "Import registered searchable models into the configured search engine."
     params = (
         click.Argument(["index"], required=False),
-        click.Option(
+        ValueOption(
             ["--chunk"],
             type=click.IntRange(min=1),
             default=500,
@@ -86,9 +115,8 @@ class SearchImportCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        search_mgr = get_attr_without_masking(c.app, "search") if c.app is not None else None
+        search_mgr = _get_manager(c)
         if search_mgr is None:
-            c.error("Search manager is not configured on this app.")
             return 1
         chunk_size: int = c.params["chunk"]
         registered = search_mgr.registered_indexes()
@@ -118,15 +146,14 @@ class SearchImportCommand:
 
         total_imported = 0
         for idx_name, model_cls in targets.items():
+            count = 0
             try:
-                records = await _load_model_records(c.app, model_cls, idx_name)
+                records = _records(c.app, model_cls, idx_name, chunk_size)
+                async for batch in _batches(records, chunk_size):
+                    count += await search_mgr.index(batch, index=idx_name)
             except SearchError as exc:
                 c.error(str(exc))
                 return 1
-            count = 0
-            for start in range(0, len(records), chunk_size):
-                batch = records[start : start + chunk_size]
-                count += await search_mgr.index(batch, index=idx_name)
             total_imported += count
             c.info(f"Imported {count} record(s) into index {idx_name!r}.")
         c.info(f"Search import complete ({total_imported} total record(s)).")
@@ -141,9 +168,8 @@ class SearchFlushCommand:
     params = (click.Argument(["index"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        search_mgr = get_attr_without_masking(c.app, "search") if c.app is not None else None
+        search_mgr = _get_manager(c)
         if search_mgr is None:
-            c.error("Search manager is not configured on this app.")
             return 1
         target: str | None = c.params["index"]
         if target is not None:
@@ -167,14 +193,15 @@ class SearchStatusCommand:
     description = "Display active search engine status and registered searchable models."
 
     async def handle(self, c: ConsoleContext) -> int:
-        search_mgr = get_attr_without_masking(c.app, "search") if c.app is not None else None
+        search_mgr = _get_manager(c)
         if search_mgr is None:
-            c.error("Search manager is not configured on this app.")
             return 1
         info = await search_mgr.status()
         engine_name = str(info.get("engine", type(search_mgr.engine).__name__))
         healthy = "healthy" if info.get("healthy", True) else "unhealthy"
         c.info(f"Search engine: {engine_name} ({healthy})")
+        if info.get("error"):
+            c.error(str(info["error"]))
         registered = search_mgr.registered_indexes()
         if registered:
             rows = [(idx, cls.__qualname__) for idx, cls in sorted(registered.items())]

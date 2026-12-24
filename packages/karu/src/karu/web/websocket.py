@@ -14,7 +14,11 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu._internal.scope import enter_unit
 from karu.middleware.security import TrustHosts
-from karu.reverb.handshake import WS_MIDDLEWARE_SCOPE_KEY, HandshakeRejectedError
+from karu.reverb.handshake import (
+    WS_MIDDLEWARE_SCOPE_KEY,
+    WS_ROUTE_SCOPE_KEY,
+    HandshakeRejectedError,
+)
 from karu.web._ws_origin import WS_ORIGIN_REASON, ws_origin_allowed
 from karu.web.asgi import resolve_proxy_context, resolve_reporter
 from karu.web.body import ASGIReceive
@@ -182,6 +186,7 @@ async def handle_websocket(
     if match.kind != "match" or match.route is None:
         await send({"type": "websocket.close", "code": 1000})
         return
+    scope = {**scope, WS_ROUTE_SCOPE_KEY: match.route}
     route_stack = kernel._stack_for(match.route)
     if not check_websocket_hosts(route_stack, hostname):
         await send({"type": "websocket.close", "code": 1008})

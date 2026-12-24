@@ -242,7 +242,7 @@ async def test_authenticatable_error_lists_missing_methods() -> None:
     try:
         hasher = Hasher(HashingConfig(time_cost=1, memory_cost=16384, parallelism=1))
         users = ModelUsers(_MissingSetRemember, db=db)
-        guard = SessionGuard(users, hasher=hasher)
+        guard = SessionGuard(cast(Any, users), hasher=hasher)
 
         async with TestClient(Options(env=read_testing_env({}), db=db)) as c, c.scope():
             fake_req = cast(Request, None)

@@ -9,6 +9,7 @@ import click
 
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.scaffold._make_migration import MakeMigrationCommand
 from karu.schema.dump import dump_schema
@@ -136,7 +137,7 @@ class SchemaDumpCommand:
     description = "Dump database schema DDL to a file."
     params = (
         click.Option(["--stdout"], is_flag=True, help="Print the schema."),
-        click.Option(
+        ValueOption(
             ["--output"],
             type=click.Path(dir_okay=False, path_type=Path),
             help="File to write, instead of the app's schema.sql.",

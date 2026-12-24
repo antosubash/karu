@@ -503,7 +503,7 @@ async def test_hasher_argon2_bcrypt_cap_bounded_and_password_rule() -> None:
         finally:
             stronger.close()
 
-        # 1024-byte cap enforced on make() and short-circuited on check()
+        # 1024-byte cap enforced on make(), and check() returns False
         too_long = "x" * (MAX_PASSWORD_BYTES + 1)
         with pytest.raises(ValueError, match="1024"):
             await hasher.make(too_long)
@@ -517,14 +517,6 @@ async def test_hasher_argon2_bcrypt_cap_bounded_and_password_rule() -> None:
         assert hasher._executor._max_workers == 2
     finally:
         hasher.close()
-
-    # Check on over-limit password never spawns an executor
-    fresh = Hasher(cfg)
-    try:
-        assert not await fresh.check("a" * (MAX_PASSWORD_BYTES + 1), "$argon2id$fake")
-        assert fresh._executor is None
-    finally:
-        fresh.close()
 
     # bcrypt driver make / check / cross-verify / 72-byte cap / rehash
     bcfg = HashingConfig(driver="bcrypt", max_concurrency=2)

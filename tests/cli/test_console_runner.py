@@ -16,9 +16,12 @@ from karu import App, Options, Routes, StartupError
 from karu.config import read_testing_env
 from karu.console import Console, ConsoleContext, help_text, parse_params
 from karu.console._click import parse, split_params
-from karu.console.builtin import default_commands
+from karu.console.builtin import KeyGenerateCommand, default_commands
 from karu.middleware import Next
+from karu.queue.commands import QueueClearCommand
+from karu.reverb.commands import ReverbStartCommand
 from karu.routing import Router
+from karu.seed.commands import DbSeedCommand
 from karu.testing import TestClient
 from karu.web import Request, Response, text
 
@@ -158,6 +161,22 @@ async def test_declared_params_are_enforced() -> None:
     assert await runner.arun(["declared", "--limit=3", "--dry-run"]) == 0
     assert await runner.arun(["declared", "--dryrun"]) == 2
     assert "--dry-run" in buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("command", "option", "default"),
+    [
+        (KeyGenerateCommand(), "--env-file", None),
+        (QueueClearCommand(), "--queue", "default"),
+        (ReverbStartCommand(), "--path", "/ws"),
+        (DbSeedCommand(), "--seeder", None),
+    ],
+)
+def test_an_empty_value_means_the_default(command: Any, option: str, default: Any) -> None:
+    name = option.strip("-").replace("-", "_")
+    assert parse_params(command, [f"{option}="])[name] == default
+    assert parse_params(command, [option, ""])[name] == default
+    assert str(parse_params(command, [option, "a"])[name]) == "a"
 
 
 async def test_option_values_after_double_dash_are_not_validated() -> None:

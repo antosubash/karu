@@ -14,6 +14,7 @@ from karu.console.command import Command
 
 __all__ = [
     "Duration",
+    "ValueOption",
     "build_command",
     "check_params",
     "help_text",
@@ -51,6 +52,16 @@ class Duration(click.ParamType):
         if duration < timedelta(0):
             self.fail(f"{value!r} is not a valid number of {self.unit}.", param, ctx)
         return duration
+
+
+class ValueOption(click.Option):
+    """An option with a value; an empty one, as from an unset shell variable, is not given."""
+
+    def handle_parse_result(
+        self, ctx: click.Context, opts: Mapping[str, Any], args: list[str]
+    ) -> tuple[Any, list[str]]:
+        given = {name: value for name, value in opts.items() if value != ""}
+        return super().handle_parse_result(ctx, given, args)
 
 
 _COMMON_OPTIONS = frozenset({"force", "isolated", "--force", "--isolated", "-h", "--help"})

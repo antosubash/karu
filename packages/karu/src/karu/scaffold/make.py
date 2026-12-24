@@ -8,6 +8,7 @@ from typing import Any
 import click
 
 from karu._internal.fs import resolve_app_root
+from karu.console._click import ValueOption
 from karu.console.command import Command, ConsoleContext
 from karu.dates import now as date_now
 from karu.scaffold import _stubs
@@ -55,7 +56,7 @@ class MakeModelCommand:
     params = make_params(
         click.Option(["-m", "--migration"], is_flag=True, help="Also create its migration."),
         click.Option(["-f", "--factory"], is_flag=True, help="Also create its factory."),
-        click.Option(["--table"], help="Table name, instead of the plural of the model's."),
+        ValueOption(["--table"], help="Table name, instead of the plural of the model's."),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -130,7 +131,7 @@ class MakeListenerCommand(SimpleMake):
     name = "make:listener"
     description = "Create an async event listener function under app/listeners."
     params = make_params(
-        click.Option(["--event"], default="SomeEvent", help="Event class to listen for.")
+        ValueOption(["--event"], default="SomeEvent", help="Event class to listen for.")
     )
     directory = "app/listeners"
 
@@ -147,7 +148,7 @@ class MakeCommandCommand(SimpleMake):
 
     name = "make:command"
     description = "Create a console command class under app/commands."
-    params = make_params(click.Option(["--command"], help="Console name, instead of app:<name>."))
+    params = make_params(ValueOption(["--command"], help="Console name, instead of app:<name>."))
     directory = "app/commands"
     registry = "COMMANDS"
     registers_instance = True

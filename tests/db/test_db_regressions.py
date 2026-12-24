@@ -600,6 +600,7 @@ async def test_optional_filters_skip_a_field_left_out_of_the_form(tmp_path: Path
         for skipped in (
             query.where_contains_if("title", MISSING),
             query.where_eq_if("title", MISSING),
+            query.when(MISSING, lambda q: q.where("title", MISSING)),
         ):
             assert len(await skipped.get()) == 1
     finally:

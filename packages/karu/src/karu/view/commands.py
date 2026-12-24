@@ -6,10 +6,9 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
-import click
-
 from karu._internal.fs import resolve_app_root
 from karu._internal.scope import get_attr_without_masking
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.view.engine import validate_namespace
 
@@ -46,7 +45,7 @@ class VendorPublishCommand:
     name = "vendor:publish"
     with_startup_hooks = False
     description = "Publish package views and vendor assets to the application."
-    params = (click.Option(["--namespace"], help="Publish only this package's files."),)
+    params = (ValueOption(["--namespace"], help="Publish only this package's files."),)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

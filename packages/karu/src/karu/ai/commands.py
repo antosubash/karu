@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import click
-
-from karu.console._click import Duration
+from karu.console._click import Duration, ValueOption
 from karu.console.command import ConsoleContext
 
 __all__ = ["AIPruneCommand"]
@@ -16,7 +14,7 @@ class AIPruneCommand:
     name = "ai:prune"
     description = "Delete saved AI conversations that have not changed for a number of days."
     params = (
-        click.Option(
+        ValueOption(
             ["--days", "older_than"],
             type=Duration("days"),
             required=True,

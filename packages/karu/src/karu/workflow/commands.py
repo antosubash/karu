@@ -8,7 +8,7 @@ import click
 
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
-from karu.console._click import Duration
+from karu.console._click import Duration, ValueOption
 from karu.console.command import ConsoleContext
 from karu.workflow.types import (
     ACTIVE_STATUSES,
@@ -42,12 +42,12 @@ class WorkflowListCommand:
     name = "workflow:list"
     description = "List durable workflow runs, optionally filtered by status."
     params = (
-        click.Option(
+        ValueOption(
             ["--status"],
             type=click.Choice(sorted(_VALID_STATUSES), case_sensitive=False),
             help="Only runs with this status.",
         ),
-        click.Option(
+        ValueOption(
             ["--limit"],
             type=click.IntRange(min=1),
             default=50,
@@ -182,7 +182,7 @@ class WorkflowPruneCommand:
     name = "workflow:prune"
     description = "Delete workflow runs that finished more than 24 hours ago."
     params = (
-        click.Option(
+        ValueOption(
             ["--hours", "older_than"],
             type=Duration("hours"),
             default="24",

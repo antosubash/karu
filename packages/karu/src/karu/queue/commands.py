@@ -11,6 +11,7 @@ from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
 from karu._internal.signals import stop_on_signals
 from karu.config.env import parse_duration
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.queue._failed_fmt import format_failed_records, format_failed_table_rows
 from karu.queue._make_job import camel_to_snake, scaffold_job_file
@@ -30,7 +31,7 @@ __all__ = [
 ]
 
 
-_CONNECTION = click.Option(["--connection"], help="Queue connection, if not the default.")
+_CONNECTION = ValueOption(["--connection"], help="Queue connection, if not the default.")
 
 
 def _get_queue(c: ConsoleContext) -> Any | None:
@@ -47,18 +48,18 @@ class QueueWorkCommand:
     name = "queue:work"
     description = "Process jobs from the queue."
     params = (
-        click.Option(
+        ValueOption(
             ["--queue"],
             default="default",
             show_default=True,
             help="Queue names, separated by commas, most important first.",
         ),
         _CONNECTION,
-        click.Option(["--max-jobs"], type=int, help="Stop after this many jobs."),
-        click.Option(
+        ValueOption(["--max-jobs"], type=int, help="Stop after this many jobs."),
+        ValueOption(
             ["--concurrency"], type=int, default=1, show_default=True, help="Jobs run at once."
         ),
-        click.Option(
+        ValueOption(
             ["--shutdown-timeout"],
             type=parse_duration,
             metavar="DURATION",
@@ -239,7 +240,7 @@ class QueueClearCommand:
     name = "queue:clear"
     description = "Delete all jobs from the specified queue."
     params = (
-        click.Option(["--queue"], default="default", show_default=True, help="Queue name."),
+        ValueOption(["--queue"], default="default", show_default=True, help="Queue name."),
         _CONNECTION,
     )
 

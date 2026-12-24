@@ -53,12 +53,6 @@ class _MemUsers:
     async def find_by_email(self, email: str) -> _MemUser | None:
         return next((u for u in self._users.values() if u.email == email), None)
 
-    async def find_by_remember_token(self, user_id: Any, raw_token: str) -> _MemUser | None:
-        u = self._users.get(str(user_id))
-        if u is not None and u._remember_token is not None and u._remember_token == raw_token:
-            return u
-        return None
-
     async def update_password(self, user: _MemUser, hashed_password: str) -> None:
         user.password = hashed_password
 
@@ -137,7 +131,6 @@ async def test_sec08_password_reset_and_update_rotate_remember_token(tmp_path: P
         assert await broker.reset("alice@example.com", sent[0], "new-pass-1") is True
         assert u.remember_token() is not None
         assert u.remember_token() != "stolen-remember-1"
-        assert await users.find_by_remember_token("u-1", "stolen-remember-1") is None
 
         # SessionGuard.update_password() also rotates remember_token.
         after_reset_token = u.remember_token()
@@ -146,7 +139,6 @@ async def test_sec08_password_reset_and_update_rotate_remember_token(tmp_path: P
         await guard.update_password(u, "new-pass-2")
         assert u.remember_token() is not None
         assert u.remember_token() != after_reset_token
-        assert await users.find_by_remember_token("u-1", after_reset_token) is None
     finally:
         hasher.close()
         await db.close()

@@ -16,7 +16,7 @@ disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 
 - **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, also behind a CDN.
 - **Nested roots:** by default `storage/app/public`, the root of `public`, is inside `storage/app`, the root of `local`. Keys under `public/` on the `local` disk are therefore the files of the `public` disk. Don't use them for private files, or set `STORAGE_LOCAL_ROOT` to a folder of its own.
-- **Your own disks:** pass `encrypter=` so the disk can sign URLs. The name you register it under (or `name=`) is part of the signature, so a URL signed for one disk is refused by the other.
+- **Your own disks:** pass `encrypter=` so the disk can sign URLs. The name you register it under (or `name=`) is part of the signature, so a URL signed for one disk is refused by the other. A disk that you mount or sign with but don't register needs `name=` for this.
 - **Content types:** a local disk has nowhere to keep the `content_type` given to `put()`, `put_stream()` or a signed upload, so it serves files by their extension. Use a key with the right extension.
 - **Files and folders:** a key can't be both. Writing `docs` while `docs/a.txt` exists, or the other way around, raises `PathConflictError` (409). Deleting files leaves their folders behind, so a name that was a folder can't become a file.
 

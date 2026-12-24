@@ -57,7 +57,7 @@ The reference keeps one kind of code in each package at the root of the applicat
 | `tests/tests.go`, `tests/feature/` | `tests/conftest.py`, `tests/feature/` | Shared test setup and feature tests |
 | `AGENTS.md`, `.agents/skills/` | `AGENTS.md`, `.agents/skills/` | Guidance for coding agents |
 
-Added when an app needs them: `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, `policies/`, and `rules/`.
+Added when an app needs them: `agents/`, `actions/`, `workflows/`, `mails/`, `notifications/`, `features/`, `policies/`, and `rules/`.
 
 `starter/` and every `karu new` template follow this layout, and the `make:*` commands write to it. `app/database/schema/` appears when `schema:dump` first runs. `karu new` also writes `AGENTS.md` for the full-stack template; `starter/` relies on the one at the root of this repository.
 
@@ -72,6 +72,7 @@ One known exception: the `auth` handler in `starter/` uses `register`, `login`, 
 | Errors | Returned values | Typed exceptions | Idiomatic Python |
 | Databases | PostgreSQL, MySQL, MariaDB, SQLite | PostgreSQL and SQLite | Smaller scope for an experiment |
 | Outside services | Drivers for hosted queues, search, mail, SMS, and Slack | None planned; everything runs on one machine with SQLite or PostgreSQL | Smaller scope for an experiment. See [Scope](implementation-plan.md#scope) |
+| AI agents | An SDK of its own | Pydantic AI agents, connected to the app by `ai.Karu()` | An established Python library already does the model side well |
 | Lost connections | Retries reads and writes once | Retries safe reads, and writes only when marked idempotent | A retried write can be applied twice |
 | File size | Split by responsibility, not line count | Split by responsibility, with a tested limit of about 600 lines | Keeps modules reviewable |
 

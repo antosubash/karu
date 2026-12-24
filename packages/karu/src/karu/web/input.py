@@ -19,6 +19,7 @@ __all__ = [
     "extract_bearer_token",
     "format_full_url",
     "format_request_root",
+    "media_type",
     "negotiate_media_type",
     "parse_accept",
     "parse_cookies",
@@ -241,3 +242,8 @@ def build_full_url_with_query(
             merged.append((k, str(v)))
     query = urlencode(merged)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+def media_type(headers: Mapping[str, str]) -> str:
+    """The media type in ``Content-Type``, in lower case and without its parameters."""
+    return headers.get("content-type", "").split(";", 1)[0].strip().lower()

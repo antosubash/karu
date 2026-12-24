@@ -206,17 +206,8 @@ class OrderWorkflow(Workflow):
 
 - Register workflows via `Options(workflows=[OrderWorkflow], workflow_store=...)` or `registrar.workflow(OrderWorkflow)`.
 - `WorkflowContext` primitives: `await ctx.step(name, fn, tries=1, backoff=None, timeout=None)` (saves the result and replays it as JSON on later turns, with optional retries/backoff/timeout), `ctx.fatal(message)` / `karu.workflow.fatal(message)` (aborts the step without trying again), `await ctx.parallel(*branches)` (concurrent leaf branches cached per branch for deterministic replay), `ctx.inbox(signal_name, schema=...)` (`Inbox[T]` typed channel with `receive()` and `drain()`), `await ctx.claim_token(signal_name, ttl=...)` (HMAC-SHA256 signed resume token verified via `verify_claim_token()` / `resume_with_token()`), `await ctx.sleep(duration)` (suspends and schedules a delayed `RunWorkflowJob`), `await ctx.wait_for_signal(name, timeout=...)` (suspends until `karu.workflow.signal(...)` or raises `WorkflowTimeoutError`), `await ctx.child(ChildWorkflow, payload)` (durable child workflow with automatic parent wakeup), and deterministic `await ctx.now()` / `await ctx.uuid()`.
-- **Give each step its own name.** A result is saved under its step's name, so using a name twice in one run fails the run; in a loop, include the index (`f"remind:{day}"`). The same goes for an explicit `key=` on `sleep`, `wait_for_signal`, `receive`, `drain`, `claim_token`, `resume_url`, `child`, `now` and `uuid`. A step that raised may be tried again under the same name. Names used inside another step or a `parallel` branch are separate: they only have to be unique there.
-- **A failure is part of the history.** Once a step has failed all its `tries`, or called `fatal()`, it raises `StepFailedError` (with `step`, `error` and `fatal`), in this turn and in every later one, without running again. So a workflow that handles the failure takes the same path each time:
-
-  ```python
-  try:
-      paid = await ctx.step("charge", charge_card, tries=3, backoff=[10, 60])
-  except StepFailedError:
-      paid = await ctx.step("invoice", send_invoice)
-  ```
-
-  Catch `StepFailedError`, not the exception that the step itself raised. A failed branch makes `parallel` raise it too, and a failed child workflow raises `WorkflowError`. `workflow:retry` on a failed run tries only the step, branch, child or timed-out wait that ended the run again; failures that the workflow handled stay as they were. If a handler raises an error of its own, raise it `from` the `StepFailedError` to have `workflow:retry` try that step again, and without it if the handler has already undone earlier steps. An invalid signal that failed `receive()` or `drain()` is dropped by `workflow:retry`, and another try of a step also tries the child workflow in it again. In a loop around `except StepFailedError`, give a `sleep` or `child` that runs only after a failure its own `key=`.
+- **Give each step its own name.** A result is saved under its step's name, so using a name twice in one run fails the run; in a loop, include the index (`f"remind:{day}"`). The same goes for an explicit `key=` on `sleep`, `wait_for_signal`, `receive`, `drain`, `claim_token`, `resume_url`, `child`, `now` and `uuid`. A step that raised `StepFailedError` may be tried again under the same name. To limit how long a step takes, pass it `timeout=`; `asyncio.timeout()` around it leaves no trace in the history, so later turns would run the step again. Names used inside another step or a `parallel` branch are separate: they only have to be unique there.
+- **A failure is part of the history.** Once a step has failed all its `tries`, or called `fatal()`, it raises `StepFailedError` (with `step`, `error` and `fatal`), in this turn and in every later one, without running again. So a workflow that handles the failure takes the same path each time (see "Handling a failed step" below). Catch `StepFailedError`, not the exception that the step itself raised. A failed branch makes `parallel` raise it too, and a failed child workflow raises `WorkflowError`. `workflow:retry` on a failed run tries only the step, branch, child or timed-out wait that ended the run again; failures that the workflow handled stay as they were. If a handler raises an error of its own, raise it `from` the `StepFailedError` to have `workflow:retry` try that step again, and without it if the handler has already undone earlier steps. An invalid signal that failed `receive()` or `drain()` is dropped by `workflow:retry`, and another try of a step also tries the child workflow in it again. In a loop around `except StepFailedError`, give a `sleep` or `child` that runs only after a failure its own `key=`.
 - **Backoff.** A wait of 5 seconds or more between tries frees the worker, and the queue wakes the run up again. Inside another step or a `parallel` branch, and with a queue driver that can't delay jobs, the worker waits instead. Tries are counted across turns and worker crashes.
 - **Cancelling** lets the active step finish and starts nothing after it. The run can be retried once that step has finished.
 - **Make steps safe to repeat.** If a worker dies after a step's work but before its result is saved, or the database stays unreachable at that moment, the step runs again. A result that the database refuses to save, while it saves other things, fails the run. Await slow I/O instead of blocking the event loop, so the worker can keep its hold on the run.
@@ -224,6 +215,15 @@ class OrderWorkflow(Workflow):
 - **Queue driver.** Sleeps and timeouts are delayed jobs, so use `QUEUE_DRIVER=database` or `redis`. The default `sync` driver can't delay a job: a run that sleeps there logs a warning and stays `waiting` until `workflow:recover` runs.
 - Module-level helpers (delegating to `app.workflows` via `current_unit()`): `start`, `signal`, `cancel`, `retry`, `status`, `list_runs`, `runs` (returns `RunSummary` items filtered by `RunFilter`), `history`, `verify_claim_token`, `resume_with_token`, `resume_with_link`, `resume_routes`, `fatal`.
 - CLI commands: `workflow:list [--status=<status>] [--limit=50]`, `workflow:inspect <run_id>`, `workflow:cancel <run_id>`, `workflow:retry <run_id>`, `workflow:recover`, `workflow:prune [--hours=24]`.
+
+**Handling a failed step.**
+
+```python
+try:
+    paid = await ctx.step("charge", charge_card, tries=3, backoff=[10, 60])
+except StepFailedError:
+    paid = await ctx.step("invoice", send_invoice)
+```
 
 **Resume links.** `ctx.resume_url()` makes a signed link that sends a fixed value to a waiting run, such as the "Approve" button in an email:
 

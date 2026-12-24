@@ -75,6 +75,7 @@ async def _execute(
         if ctx.ended is None and status == "failed":
             span.record_exception(exc)
 
+    await ctx.settle()  # steps may go on after asyncio.gather() raised for another one
     # Decides also when the workflow caught the exception and went on.
     if isinstance(ctx.ended, _TurnLostError):
         return await manager.store.get_run(run.id)
@@ -96,10 +97,7 @@ async def _execute(
 async def _save_undoes(
     manager: WorkflowManager, run: WorkflowRun, undoes: tuple[tuple[str, str], ...]
 ) -> None:
-    """Note which failures end the run, for ``retry()``.
-
-    If the worker dies before the run is saved as failed, they are only tried once more.
-    """
+    """Note which failures end the run, for ``retry()``."""
     with contextlib.suppress(WorkflowLeaseLostError, WorkflowNotFoundError):
         await manager.store.record_event(
             run.id,

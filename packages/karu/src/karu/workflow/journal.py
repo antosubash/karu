@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+import contextlib
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 
 from karu._internal.json import encode_json_str
 from karu.workflow.replay import Scope, active_scope, stored_key
@@ -50,15 +51,19 @@ class Journal:
         self._history: dict[tuple[str, str], WorkflowEvent] = {
             (ev.kind, ev.key): ev for ev in events
         }
-        # A run only gets another turn after it failed when it is retried.
+        retried = {ev.key for ev in events if ev.kind == "retried"}
         self._undone = {
             (kind, key)
             for ev in events
-            if ev.kind == "run_failed"
+            if ev.kind == "run_failed" and ev.key in retried
             for kind, key in ev.decode_payload()["undoes"]
         }
         self._root = Scope(self)
         self._ended: _TurnEndedError | None = None
+        self._stopping = asyncio.Event()  # set together with _ended
+        self._active: set[Scope] = set()  # step attempts at work
+        self._idle = asyncio.Event()  # set while _active is empty
+        self._idle.set()
         self._write_lock = asyncio.Lock()
 
     # --- Names and history ---
@@ -68,7 +73,7 @@ class Journal:
         scope = active_scope.get()
         return scope if scope is not None and scope.ctx is self else self._root
 
-    def _enter(
+    async def _enter(
         self, kind: str, auto: str, explicit: str | None
     ) -> tuple[str, str, WorkflowEvent | None]:
         """Return an operation's name and history key, and its event if one was saved before.
@@ -76,7 +81,7 @@ class Journal:
         A second operation under the same name is refused: it would silently replay the first.
         """
         if self._ended is not None:
-            raise self._ended
+            await self._stop(self._ended)
         scope = self._scope()
         if scope.in_branch and kind in _WAITS:
             raise WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
@@ -88,7 +93,8 @@ class Journal:
         if (kind, name) in scope.used:
             raise WorkflowError(
                 f"Workflow {kind} {name!r} is used twice in {self._run.name!r}: give each {kind} "
-                "its own name (in a loop, include the index)."
+                "its own name (in a loop, include the index), and limit a step with its own "
+                "timeout=, not with asyncio.timeout() around it."
             )
         scope.used.add((kind, name))
         key, attempt = stored_key(scope.key(name)), 1
@@ -139,7 +145,8 @@ class Journal:
                 payload,
                 lease_token=self._run.lease_token,
                 now=self._now(),
-            )
+            ),
+            may_refuse=True,
         )
         self._history[(kind, key)] = event
         return event
@@ -159,7 +166,7 @@ class Journal:
         self, kind: str, auto: str, explicit: str | None, make: Callable[[], Any]
     ) -> Any:
         """Return the value that ``make`` gave the first time the workflow got here."""
-        _, key, saved = self._enter(kind, auto, explicit)
+        _, key, saved = await self._enter(kind, auto, explicit)
         return (saved or await self._record(kind, key, make())).decode_payload()
 
     # --- Ending the turn ---
@@ -169,48 +176,88 @@ class Journal:
         """Why this turn has to end, even if the workflow caught the exception saying so."""
         return self._ended
 
-    def _end(self, reason: _TurnEndedError) -> _TurnEndedError:
-        """Note why the turn ends, and return the exception to raise."""
+    async def _stop(self, reason: _TurnEndedError, cause: Exception | None = None) -> NoReturn:
+        """End the turn, once the steps that run next to this operation are done.
+
+        Ending it at once would cut them off halfway, and lose results they could still save.
+        """
         scope: Scope | None = self._scope()
         while scope is not None:
             scope.ended = True
+            self._set_active(scope, False)
             scope = scope.outer
-        if self._ended is None:
+        ended = self._ended
+        if not isinstance(ended, _SuspendWorkflowError):
+            self._ended = ended or reason
+        elif not isinstance(reason, _SuspendWorkflowError):
             self._ended = reason
-        return reason
+        elif reason.wake_at is not None:  # two waits side by side: wake up for the earlier one
+            ended.wake_at = min(reason.wake_at, ended.wake_at or reason.wake_at)
+        self._stopping.set()
+        await self.settle()
+        raise reason from cause
 
-    def _suspension(
+    async def settle(self) -> None:
+        """Wait until no step is at work any more, except those that wait here themselves."""
+        while self._active:
+            await self._idle.wait()
+
+    def _set_active(self, scope: Scope, is_active: bool) -> None:
+        if is_active:
+            self._active.add(scope)
+            self._idle.clear()
+        else:
+            self._active.discard(scope)
+            if not self._active:
+                self._idle.set()
+
+    @contextlib.contextmanager
+    def _working(self, scope: Scope) -> Generator[None]:
+        """Run a step attempt in ``scope``, up to and including saving its outcome."""
+        token = active_scope.set(scope)
+        self._set_active(scope, True)
+        try:
+            yield
+        finally:
+            self._set_active(scope, False)
+            active_scope.reset(token)
+
+    async def _suspend(
         self,
         *,
         wake_at: datetime | None = None,
         waiting_signal: str | None = None,
         waiting_child_id: str | None = None,
-    ) -> _TurnEndedError:
-        """Return the exception that suspends the run until one of these arrives."""
-        return self._end(
+    ) -> NoReturn:
+        """Suspend the run until one of these arrives."""
+        await self._stop(
             _SuspendWorkflowError(
                 wake_at=wake_at, waiting_signal=waiting_signal, waiting_child_id=waiting_child_id
             )
         )
 
-    async def _store_call[T](self, call: Callable[[], Awaitable[T]]) -> T:
+    async def _store_call[T](
+        self, call: Callable[[], Awaitable[T]], *, may_refuse: bool = False
+    ) -> T:
         """Await a store call, which must be safe to repeat, and end the turn if it can't be done.
 
-        A store that is down makes the queue repeat the turn later. One that still saves other
-        things refuses this call for good, and repeating the turn would only repeat its steps.
+        The queue then repeats the turn later. But a store that ``may_refuse`` what this call
+        saves, while it saves another event, would refuse it again after repeating the steps: that
+        fails the run.
         """
         for delay in _STORE_RETRY_DELAYS:
             try:
                 return await self._try_store(call)
             except Exception:
                 await asyncio.sleep(delay)
-        is_up = False
+        is_refused = False
         try:
-            self._check_held(await self._try_store(lambda: self._manager._renew_lease(self._run)))
-            is_up = True
+            if may_refuse:
+                await self._try_store(self._save_probe)
+                is_refused = True
             return await self._try_store(call)
         except Exception as exc:
-            raise self._end(_BackendFailedError(exc, is_permanent=is_up)) from exc
+            await self._stop(_BackendFailedError(exc, is_permanent=is_refused), exc)
 
     async def _try_store[T](self, call: Callable[[], Awaitable[T]]) -> T:
         try:
@@ -218,19 +265,22 @@ class Journal:
             async with self._write_lock:
                 return await call()
         except (WorkflowLeaseLostError, WorkflowNotFoundError) as exc:
-            raise self._end(_TurnLostError(str(exc))) from exc
+            await self._stop(_TurnLostError(str(exc)), exc)
+
+    async def _save_probe(self) -> None:
+        await self._manager.store.record_event(
+            self._run.id, "store_probe", "", None, lease_token=self._run.lease_token
+        )
 
     async def _queue_call(self, call: Callable[[], Awaitable[Any]]) -> None:
         """Await a call that queues a job, and have the turn repeated later if that fails."""
         try:
             await call()
         except Exception as exc:
-            raise self._end(_BackendFailedError(exc, is_permanent=False)) from exc
-
-    def _check_held(self, status: str | None) -> None:
-        if status != "running":
-            raise self._end(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))
+            await self._stop(_BackendFailedError(exc, is_permanent=False), exc)
 
     async def _begin_work(self) -> None:
         """Start nothing new for a run that was cancelled or that another worker took over."""
-        self._check_held(await self._store_call(lambda: self._manager._renew_lease(self._run)))
+        status = await self._store_call(lambda: self._manager._renew_lease(self._run))
+        if status != "running":
+            await self._stop(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))

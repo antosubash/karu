@@ -272,19 +272,27 @@ class WorkflowManager:
         is tried again. Failures that the workflow handled stay as they are.
         """
         existing = await self.status(run_id)
-        if existing.status == "cancelled" and existing.is_held(self._now()):
+        if existing.is_held(self._now()):
+            busy = "running it" if existing.status == "running" else "finishing its active step"
             raise WorkflowError(
-                f"Workflow run {run_id!r} can't be retried while a worker is finishing its active "
-                "step."
+                f"Workflow run {run_id!r} can't be retried while a worker is {busy}."
             )
-        abandoned = existing.is_abandoned(self._now())
+        if existing.status == "completed":
+            raise WorkflowError(f"Workflow run {run_id!r} is 'completed' and can't be retried.")
+        if existing.status in ("failed", "cancelled") and existing.lease_token is not None:
+            # Makes the next turn undo the failures that ended the turn under this lease.
+            await self._store.record_event(
+                run_id, "retried", existing.lease_token, None, now=self._now()
+            )
         updated = await self._store.transition_status(
             run_id,
             "pending",
             expected_statuses=(
-                ("running",) if abandoned else ("failed", "cancelled", "pending", "waiting")
+                ("pending", "waiting")
+                if existing.status in ("pending", "waiting")
+                else (existing.status,)
             ),
-            lease_token=existing.lease_token if abandoned else None,
+            lease_token=existing.lease_token,
             error=None,
             wake_at=None,
             waiting_signal=None,
@@ -292,13 +300,8 @@ class WorkflowManager:
             now=self._now(),
         )
         if updated is None:
-            current = await self.status(run_id)
-            if current.status == "running":
-                raise WorkflowError(
-                    f"Workflow run {run_id!r} can't be retried while another worker is running it."
-                )
             raise WorkflowError(
-                f"Workflow run {run_id!r} is {current.status!r} and can't be retried."
+                f"Workflow run {run_id!r} changed while it was being retried. Try again."
             )
         await self._enqueue(run_id, workflow_name=updated.name, queue=updated.queue)
         return updated

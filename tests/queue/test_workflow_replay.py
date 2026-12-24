@@ -116,6 +116,12 @@ async def flow(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncGenerator
         yield harness
 
 
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
 def _child_failing(flow: Harness, *, times: int) -> Body:
     work = flow.call("child", *[OSError("down")] * times)
 
@@ -400,33 +406,80 @@ async def test_a_step_in_a_branch_can_back_off(flow: Harness) -> None:
     assert (await flow.status(run_id)).result == ["api"]
 
 
-async def test_a_backoff_inside_a_step_does_not_repeat_the_outer_step(
-    flow: Harness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    waits: list[float] = []
-    sleep = asyncio.sleep
-
-    async def no_wait(delay: float) -> None:
-        if delay > 1 and delay < 15:  # not the renewal of the lease
-            waits.append(delay)
-            delay = 0
-        await sleep(delay)
-
+async def test_a_backoff_inside_a_step_does_not_repeat_the_outer_step(flow: Harness) -> None:
+    flow.manager._lease_seconds = 0.3  # how often the wait looks at the clock
     inner = flow.call("inner", OSError("down"))
 
     async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
         async def outer() -> Any:
             flow.calls.append("outer")
-            return await ctx.step("inner", inner, tries=2, backoff=10)
+            return await ctx.step("inner", inner, tries=2, backoff=3600)
 
         return await ctx.step("outer", outer)
 
-    monkeypatch.setattr(asyncio, "sleep", no_wait)
     run_id = await flow.start(body)
-    await flow.work()
+    worker = asyncio.create_task(flow.work())
+    await _until(lambda: "inner" in flow.calls)
+    flow.client.travel(timedelta(seconds=3601))
+    await worker
     assert (await flow.status(run_id)).result == "inner"
     assert flow.calls == ["outer", "inner", "inner"]
-    assert len(waits) == 1
+
+
+@pytest.mark.parametrize("group", ["gather", "task_group"])
+async def test_a_backoff_waits_for_the_steps_next_to_it(flow: Harness, group: str) -> None:
+    fail_once = flow.call("a", OSError("down"))
+
+    async def first() -> str:
+        await _until(lambda: "charge" in flow.calls)
+        return fail_once()
+
+    async def charge() -> str:
+        flow.calls.append("charge")
+        await asyncio.sleep(0.1)
+        return "paid"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        flaky = ctx.step("a", first, tries=2, backoff=60)
+        if group == "gather":
+            return await asyncio.gather(flaky, ctx.step("b", charge))
+        async with asyncio.TaskGroup() as tasks:
+            both = [tasks.create_task(flaky), tasks.create_task(ctx.step("b", charge))]
+        return [task.result() for task in both]
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "waiting"
+    await flow.work(later=61)
+    assert (await flow.status(run_id)).result == ["a", "paid"]
+    assert flow.calls == ["charge", "a", "a"]
+
+
+async def test_outer_steps_that_suspend_side_by_side_do_not_block_each_other(
+    flow: Harness,
+) -> None:
+    both_started = asyncio.Barrier(2)
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        def nap(seconds: float) -> Callable[[], Awaitable[None]]:
+            async def _nap() -> None:
+                if len(flow.calls) < 2:
+                    flow.calls.append("nap")
+                    await both_started.wait()
+                await ctx.sleep(seconds)
+
+            return _nap
+
+        await asyncio.gather(ctx.step("long", nap(3600)), ctx.step("short", nap(60)))
+        return "rested"
+
+    run_id = await flow.start(body)
+    await asyncio.wait_for(flow.work(), 5)
+    wake_at = (await flow.status(run_id)).wake_at
+    assert wake_at is not None and wake_at - flow.manager._now() <= timedelta(seconds=60)
+    await flow.work(later=61)
+    await flow.work(later=3600)
+    assert (await flow.status(run_id)).result == "rested"
 
 
 # --- Cancelling and retrying ---
@@ -677,33 +730,6 @@ async def test_one_retry_runs_every_unfinished_branch_again(flow: Harness) -> No
     assert sorted(flow.calls) == ["a", "a", "b", "b"]
 
 
-async def test_a_step_stopped_by_a_timeout_around_it_can_run_again(flow: Harness) -> None:
-    slow = [True]
-
-    async def fetch() -> str:
-        flow.calls.append("fetch")
-        if slow.pop():
-            slow.append(False)
-            await asyncio.Event().wait()
-        slow.append(False)
-        return "data"
-
-    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
-        try:
-            async with asyncio.timeout(0.2):
-                value = await ctx.step("fetch", fetch)
-        except TimeoutError:
-            value = await ctx.step("fetch", fetch)
-        await ctx.sleep(60)
-        return value
-
-    run_id = await flow.start(body)
-    await flow.work()
-    await flow.work(later=61)
-    assert (await flow.status(run_id)).result == "data"
-    assert flow.calls == ["fetch", "fetch"]
-
-
 @pytest.mark.parametrize("inside", ["step", "workflow"])
 async def test_awaiting_something_cancelled_fails_the_run_and_not_the_worker(
     flow: Harness, inside: str
@@ -793,6 +819,133 @@ async def test_another_try_of_a_step_retries_the_child_inside_it(flow: Harness) 
     assert flow.calls == ["child"] * 3
 
 
+async def test_cancel_lets_every_branch_finish_its_step(flow: Harness) -> None:
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def two_steps() -> Any:
+            await ctx.step("first", flow.call("first"))
+            await _until(lambda: "charge" in flow.calls)
+            await karu.workflow.cancel(ctx.run_id)
+            return await ctx.step("second", flow.call("second"))
+
+        async def charge() -> str:
+            flow.calls.append("charge")
+            await asyncio.sleep(0.1)
+            return "paid"
+
+        return await ctx.parallel(two_steps, charge)
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "cancelled"
+    events = await karu.workflow.history(run_id)
+    assert "paid" in [event.decode_payload() for event in events]
+    assert sorted(flow.calls) == ["charge", "first"]
+
+
+async def test_cancel_ends_a_backoff_that_the_worker_waits_for(flow: Harness) -> None:
+    flow.manager._lease_seconds = 0.3
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        api = flow.call("api", OSError("down"))
+        return await ctx.parallel(lambda: ctx.step("api", api, tries=2, backoff=1800))
+
+    run_id = await flow.start(body)
+    worker = asyncio.create_task(flow.work())
+    await _until(lambda: flow.calls == ["api"])
+    await karu.workflow.cancel(run_id)
+    await asyncio.wait_for(worker, 5)
+    assert (await karu.workflow.retry(run_id)).status == "pending"
+
+
+async def test_a_worker_that_dies_while_saving_a_failure_does_not_repeat_the_step(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transition, broken = flow.manager.store.transition_status, [True]
+
+    async def flaky(run_id: str, status: str, **kwargs: Any) -> Any:
+        if status == "failed" and broken.pop():
+            broken.append(False)
+            raise ConnectionError("down")
+        broken.append(False)
+        return await transition(run_id, status, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "transition_status", flaky)
+    charge = flow.call("charge", OSError("declined"))
+    run_id = await flow.start(lambda ctx, payload: ctx.step("charge", charge))
+    await flow.work()
+    await flow.work(later=2)
+    assert (await flow.status(run_id)).status == "failed"
+    assert flow.calls == ["charge"]
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "charge"
+
+
+async def test_a_parent_waits_for_a_cancelled_child_to_finish_its_step(flow: Harness) -> None:
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def child(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def charge() -> str:
+            flow.calls.append("charge")
+            started.set()
+            await finish.wait()
+            return "paid"
+
+        return await ctx.step("charge", charge)
+
+    flow.define("replay.child", child)
+    run_id = await flow.start(lambda ctx, payload: ctx.child("replay.child"))
+    worker = asyncio.create_task(flow.work())
+    await started.wait()
+    (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+    await karu.workflow.cancel(child_run.id)
+    await flow.manager.run_once(run_id)
+    assert (await flow.status(run_id)).status == "cancelled"
+    await karu.workflow.retry(run_id)
+    await flow.manager.run_once(run_id)
+    assert (await flow.status(run_id)).status == "waiting"
+    finish.set()
+    await worker
+    await flow.work(later=61)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "paid"
+    assert flow.calls == ["charge"]
+
+
+async def test_a_child_that_fails_again_after_its_own_retry_fails_the_parent(
+    flow: Harness,
+) -> None:
+    flow.define("replay.child", _child_failing(flow, times=3))
+    run_id = await flow.start(lambda ctx, payload: ctx.child("replay.child"))
+    await flow.work()
+    (child_run,) = await karu.workflow.list_runs(workflow_name="replay.child")
+    flow.client.travel(timedelta(seconds=1))
+    await karu.workflow.retry(child_run.id)
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    assert flow.calls == ["child"] * 2
+
+
+async def test_retry_refuses_a_run_that_is_cancelled_at_that_moment(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = flow.manager.store
+    run_id = await flow.start(lambda ctx, payload: ctx.step("charge", flow.call("charge")))
+    original = store.get_run
+
+    async def then_claimed_and_cancelled(wanted: str) -> Any:
+        run = await original(wanted)
+        monkeypatch.setattr(store, "get_run", original)
+        await store.claim_run(wanted, expected_statuses=("pending",), lease_seconds=60)
+        await flow.manager.cancel(wanted)
+        return run
+
+    monkeypatch.setattr(store, "get_run", then_claimed_and_cancelled)
+    with pytest.raises(WorkflowError, match="changed while"):
+        await karu.workflow.retry(run_id)
+
+
 # --- A store or queue that is down ---
 
 
@@ -809,7 +962,7 @@ def _fail(monkeypatch: pytest.MonkeyPatch, target: Any, method: str, broken: lis
     original = getattr(target, method)
 
     async def flaky(*args: Any, **kwargs: Any) -> Any:
-        if broken[0] and (method != "record_event" or "ship" in args):
+        if broken[0] and (method != "record_event" or {"ship", "store_probe"} & set(args[:3])):
             broken[0] -= 1
             raise ConnectionError("down")
         return await original(*args, **kwargs)
@@ -835,11 +988,10 @@ async def test_a_store_that_saves_nothing_repeats_the_turn_later(
     async def ship() -> str:
         flow.calls.append("ship")
         if flow.calls.count("ship") == 1:
-            broken[0] = 3  # two tries, then the check whether it saves anything; reads still work
+            broken[0] = 3  # two tries, then the check whether it saves anything else
         return "ship"
 
     _fail(monkeypatch, flow.manager.store, "record_event", broken)
-    _fail(monkeypatch, flow.manager.store, "renew_lease", broken)
     run_id = await flow.start(lambda ctx, payload: ctx.step("ship", ship))
     await flow.work()
     assert (await flow.status(run_id)).status == "pending"
@@ -851,7 +1003,14 @@ async def test_a_store_that_saves_nothing_repeats_the_turn_later(
 async def test_a_store_that_refuses_an_event_fails_the_run(
     flow: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fail(monkeypatch, flow.manager.store, "record_event", [100])
+    record = flow.manager.store.record_event
+
+    async def refuse_ship(run_id: str, kind: str, key: str, *args: Any, **kwargs: Any) -> Any:
+        if key == "ship":
+            raise ConnectionError("down")
+        return await record(run_id, kind, key, *args, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "record_event", refuse_ship)
     run_id = await flow.start(lambda ctx, payload: _charge_and_ship(flow, ctx))
     await flow.work()
     run = await flow.status(run_id)

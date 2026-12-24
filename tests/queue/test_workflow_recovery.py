@@ -128,7 +128,7 @@ async def test_retry_restarts_a_run_whose_worker_and_job_are_gone(
     async with _running_app(tmp_path, store_kind, ChargeAndShip) as (client, queue):
         run = await _start_on_worker_that_dies(client, queue)
         await queue.clear()
-        with pytest.raises(WorkflowError, match="another worker is running it"):
+        with pytest.raises(WorkflowError, match="a worker is running it"):
             await karu.workflow.retry(run.id)
 
         client.travel(timedelta(seconds=61))

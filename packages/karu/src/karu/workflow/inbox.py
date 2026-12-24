@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 
 from karu.workflow.types import WorkflowError, clean_signal_name
 
@@ -51,12 +51,12 @@ class Inbox[T]:
         if self._adapter is None:
             return [payload for payload, _ in items]
         valid: list[T] = []
-        error: ValidationError | None = None
+        error: Exception | None = None
         invalid = WorkflowError(f"Workflow signal {self._name!r} has an invalid payload.")
         for payload, events in items:
             try:
                 valid.append(self._adapter.validate_python(payload))
-            except ValidationError as exc:
+            except Exception as exc:
                 error = error or exc
                 invalid._undoes += events
         if error is not None:

@@ -13,6 +13,7 @@ from typing import Any
 __all__ = [
     "DEFAULT_OUTBOX_SIZE",
     "SLOW_CONSUMER_CLOSE",
+    "SOCKET_ID_KEY",
     "ChannelMember",
     "Connection",
     "generate_socket_id",
@@ -22,6 +23,7 @@ __all__ = [
 
 SLOW_CONSUMER_CLOSE = 4008
 DEFAULT_OUTBOX_SIZE = 1024
+SOCKET_ID_KEY = "karu.broadcast.socket_id"  # where the unit scope keeps the current socket id
 _SOCKET_ID_RE = re.compile(r"[0-9]{1,20}\.[0-9]{1,20}")
 
 
@@ -77,9 +79,11 @@ class Connection:
         "_on_dead",
         "_on_overflow",
         "_outbox",
+        "_progress",
         "_writer",
         "channels",
         "closed",
+        "closing",
         "presence_events",
         "socket_id",
         "state",
@@ -104,6 +108,8 @@ class Connection:
         self._outbox: asyncio.Queue[tuple[str | None, Any]] = asyncio.Queue(
             maxsize=max(1, int(outbox_size))
         )
+        self.closing: asyncio.Task[None] | None = None  # set when the hub closes a slow socket
+        self._progress = asyncio.Event()
         self._writer: asyncio.Task[None] | None = None
         self._held: dict[str, list[Any]] = {}
         self._on_overflow = on_overflow
@@ -173,6 +179,20 @@ class Connection:
                 return
             finally:
                 self._outbox.task_done()
+                self._progress.set()
+
+    async def wait_for_room(self, *, stall: float) -> bool:
+        """Wait until the outbox is less than half full.
+
+        Returns False when the socket accepted no frame for ``stall`` seconds.
+        """
+        while not self.closed and self.pending * 2 >= self._outbox.maxsize:
+            self._progress.clear()
+            try:
+                await asyncio.wait_for(self._progress.wait(), stall)
+            except TimeoutError:
+                return False
+        return True
 
     async def flush(self) -> None:
         """Wait until every queued frame was written (or discarded on close)."""
@@ -185,6 +205,7 @@ class Connection:
         """Stop the writer and discard pending frames (idempotent)."""
         self.closed = True
         self._held.clear()
+        self._progress.set()
         writer, self._writer = self._writer, None
         if writer is not None and writer is not _current_task():
             writer.cancel()

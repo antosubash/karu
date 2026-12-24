@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any, Self
+from functools import partial
+from typing import Any
 
 from karu._internal.callables import callable_name
 from karu.event.queued import QueuedEventJob
 from karu.queue.chains import Batch
 from karu.queue.contracts import JobEnvelope
 from karu.queue.job import job_name_of
-from karu.queue.manager import QueueInterceptorFn, QueueManager
+from karu.queue.manager import QueueManager
+from karu.testing._fakes import InstalledFake, swap_interceptor
 
 __all__ = ["QueueFake"]
 
@@ -21,28 +23,14 @@ def _matches_job(job_obj: Any, job_cls: type[Any]) -> bool:
     return job_name_of(job_obj) == job_name_of(job_cls)
 
 
-class QueueFake:
+class QueueFake(InstalledFake):
     """Record jobs, chains, and batches dispatched on a QueueManager without executing them."""
 
     def __init__(self, manager: QueueManager) -> None:
-        self._manager = manager
-        self._previous: QueueInterceptorFn | None = None
+        super().__init__(partial(swap_interceptor, manager), self._intercept)
         self._pushed: list[tuple[Any, JobEnvelope, str]] = []
         self._chains: list[list[Any]] = []
         self._batches: list[tuple[Batch, list[Any]]] = []
-        self._active = False
-
-    def __enter__(self) -> Self:
-        self._previous = self._manager.interceptor
-        self._manager.set_interceptor(self._intercept)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            self._manager.set_interceptor(self._previous)
-            self._previous = None
-            self._active = False
 
     def _intercept(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "push":

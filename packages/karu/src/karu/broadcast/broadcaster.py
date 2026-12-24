@@ -51,18 +51,16 @@ class Broadcaster:
     # -- lifecycle -------------------------------------------------------------------------
     async def start(self) -> None:
         """Start the driver's listener when it has one (redis); no-op otherwise."""
-        start = getattr(self.driver, "start", None)
-        if callable(start):
-            outcome = start()
-            if inspect.isawaitable(outcome):
-                await outcome
+        await self._call_driver("start")
 
     async def stop(self) -> None:
-        stop = getattr(self.driver, "stop", None)
-        if callable(stop):
-            outcome = stop()
-            if inspect.isawaitable(outcome):
-                await outcome
+        await self._call_driver("stop")
+
+    async def _call_driver(self, method: str) -> None:
+        fn = getattr(self.driver, method, None)
+        outcome = fn() if callable(fn) else None
+        if inspect.isawaitable(outcome):
+            await outcome
 
     async def members(self, channel: str | Channel) -> list[ChannelMember]:
         """Presence roster of ``channel`` across every node (redis driver) or this process."""

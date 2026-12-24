@@ -17,6 +17,7 @@ from karu.web.form import (
     coerce_raw_path,
     decode_request_json,
     extract_hostname,
+    form_uploads,
     is_blank_file,
     lookup_dot,
     match_path_patterns,
@@ -301,15 +302,20 @@ class Request(RequestExtMixin):
 
     async def file(self, name: str) -> UploadFile | None:
         """Return an uploaded file, or ``None`` when there is none or its input was left empty."""
-        item = (await self.form()).get(name)
-        return item if isinstance(item, UploadFile) and not is_blank_file(item) else None
+        uploads = form_uploads(await self.form(), name)
+        return next((item for item in uploads if not is_blank_file(item)), None)
 
     async def files(self, name: str) -> list[UploadFile]:
-        return [item for item in (await self.form()).getlist(name) if isinstance(item, UploadFile)]
+        return form_uploads(await self.form(), name)
 
     async def all_input(self) -> dict[str, Any]:
         return await merge_request_input(
-            self.query_params, self.content_type, self._transforms, self._json_input, self.form
+            self.query_params,
+            self.content_type,
+            self._transforms,
+            self._json_input,
+            self.form,
+            self._limits,
         )
 
     async def _json_input(self) -> Any:

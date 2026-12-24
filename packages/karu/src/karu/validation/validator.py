@@ -220,7 +220,7 @@ class _Input:
             and err["loc"]
             and err["loc"][0] in self.repeatable
             and err["input"] == self.content[err["loc"][0]]  # and not something inside it
-            and not isinstance(err["input"], (list, NoneType))
+            and not isinstance(err["input"], (list, dict, NoneType))  # brackets made these
         }
         return replace(self, content={**self.content, **lone}) if lone else None
 
@@ -405,7 +405,9 @@ async def validate_request[T](
         from karu.web.form import multidict_to_dict
 
         query = list(request.query_params.multi_items())
-        payload = multidict_to_dict(query, getattr(request, "_transforms", ()))
+        payload = multidict_to_dict(
+            query, getattr(request, "_transforms", ()), getattr(request, "limits", None)
+        )
         repeatable = payload.keys()
     elif is_json:
         raw = await request.body()

@@ -55,19 +55,13 @@ async def _read_upload(value: Any, *, max_bytes: int | None = None) -> tuple[byt
     if not callable(read):
         raise TypeError(f"Expected uploaded file or bytes, got {type(value).__name__}.")
     reported_size = getattr(value, "size", None)
-    has_reported = (
-        isinstance(reported_size, int)
-        and not isinstance(reported_size, bool)
-        and reported_size >= 0
-    )
-    if max_bytes is not None and has_reported and reported_size > max_bytes:
+    if isinstance(reported_size, int) and not isinstance(reported_size, bool):
+        # Multipart uploads know their size, so only the bytes that show the type are read.
         data = await _read_bounded(read, SNIFF_BYTES)
         total_size = reported_size
-    elif max_bytes is not None:
-        data = await _read_bounded(read, max(max_bytes + 1, SNIFF_BYTES))
-        total_size = len(data)
     else:
-        data = await _read_bounded(read, None)
+        limit = None if max_bytes is None else max(max_bytes + 1, SNIFF_BYTES)
+        data = await _read_bounded(read, limit)
         total_size = len(data)
     seek = getattr(value, "seek", None)
     if callable(seek):

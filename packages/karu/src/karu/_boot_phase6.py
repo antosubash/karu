@@ -10,11 +10,13 @@ from karu._internal.fs import resolve_app_dir
 
 if TYPE_CHECKING:
     from karu.ai.manager import AIManager
+    from karu.config._models_phase6 import FilesystemsConfig
     from karu.httpclient.client import Client
     from karu.mail.manager import Mailer
     from karu.notification.manager import NotificationManager
     from karu.search.manager import SearchManager
     from karu.storage.manager import StorageManager
+    from karu.storage.s3 import S3Config
 
 _logger = logging.getLogger("karu.runtime")
 _BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "redis"})
@@ -38,6 +40,23 @@ __all__ = [
 def _resolve_backend_name(raw: str, custom: set[str], builtins: frozenset[str]) -> str:
     name = raw.strip()
     return name if name in custom or name.lower() not in builtins else name.lower()
+
+
+def _s3_config(cfg: FilesystemsConfig) -> S3Config:
+    from karu.storage.s3 import S3Config
+
+    return S3Config(
+        bucket=cfg.s3_bucket.strip(),
+        endpoint=cfg.s3_endpoint.strip() or None,
+        region=cfg.s3_region.strip() or "us-east-1",
+        access_key_id=cfg.s3_access_key.strip(),
+        secret_access_key=cfg.s3_secret_key,
+        session_token=cfg.s3_session_token,
+        allow_http=cfg.s3_allow_http,
+        force_path_style=cfg.s3_force_path_style,
+        connect_timeout=cfg.s3_connect_timeout,
+        timeout=cfg.s3_timeout,
+    )
 
 
 def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
@@ -70,6 +89,11 @@ def validate_phase6_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exc
         errors.append(ValueError(f"Unsupported FILESYSTEM_DISK: {disk!r}."))
     elif disk == "s3" and "s3" not in custom_disks and not cfg.filesystems.s3_bucket.strip():
         errors.append(ValueError("FILESYSTEM_DISK is 's3' but S3_BUCKET is not configured."))
+    if cfg.filesystems.s3_bucket.strip() and "s3" not in custom_disks:
+        try:
+            _s3_config(cfg.filesystems)
+        except ValueError as exc:
+            errors.append(exc)
 
     from karu._boot_v020 import validate_v020_config
 
@@ -90,6 +114,11 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     searchable_models: list[type[Any]] = list(registrar.searchable_items)
     if app.options.searchable_models:
         searchable_models.extend(app.options.searchable_models)
+    if disks:
+        from karu.storage._served_disk import name_disk
+
+        for name, disk in disks.items():
+            name_disk(disk, name)
     app._disks = disks
     app._mailers = mailers
     app._notification_channels = notif_channels
@@ -123,45 +152,45 @@ def build_storage(app: Any) -> Any:
     from karu.storage.local import LocalDisk
     from karu.storage.manager import StorageManager
     from karu.storage.memory import MemoryDisk
-    from karu.storage.s3 import S3Config, S3Disk
+    from karu.storage.s3 import S3Disk
+    from karu.storage.signing import split_storage_url
 
     cfg = app.config.filesystems
     clock_proxy = AppClockProxy(app)
     disks: dict[str, Any] = {}
 
     if "local" not in app._disks:
+        base_url, url_prefix = split_storage_url(cfg.local_url)
         disks["local"] = LocalDisk(
             resolve_app_dir(app, cfg.local_root),
+            name="local",
             public=False,
+            url_prefix=url_prefix,
+            base_url=base_url,
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
     if "public" not in app._disks:
+        base_url, url_prefix = split_storage_url(cfg.public_url)
         disks["public"] = LocalDisk(
             resolve_app_dir(app, cfg.public_root),
+            name="public",
             public=True,
+            url_prefix=url_prefix,
+            base_url=base_url,
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
     if "memory" not in app._disks:
         disks["memory"] = MemoryDisk(
+            name="memory",
             public=False,
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
     if cfg.s3_bucket.strip() and "s3" not in app._disks:
         disks["s3"] = S3Disk(
-            S3Config(
-                bucket=cfg.s3_bucket.strip(),
-                endpoint=cfg.s3_endpoint.strip() or None,
-                region=cfg.s3_region.strip() or "us-east-1",
-                access_key_id=cfg.s3_access_key.strip(),
-                secret_access_key=cfg.s3_secret_key,
-                allow_http=cfg.s3_allow_http,
-                force_path_style=cfg.s3_force_path_style,
-                connect_timeout=cfg.s3_connect_timeout,
-                timeout=cfg.s3_timeout,
-            ),
+            _s3_config(cfg),
             clock=clock_proxy,
         )
     disks.update(app._disks)

@@ -26,7 +26,7 @@ from karu.pagination.cursor import (
     keyset_condition,
     read_cursor,
 )
-from karu.pagination.paginator import MAX_OFFSET, Paginator, SimplePaginator, check_page_args
+from karu.pagination.paginator import Paginator, SimplePaginator, check_page_args
 from karu.strings import snake
 
 __all__ = ["cursor_paginate", "from_route", "paginate", "simple_paginate"]
@@ -73,7 +73,7 @@ async def cursor_paginate[T](
     """
     check_per_page(per_page)
     columns: list[Any] = _sort_columns(query, order_by)
-    parsed = read_cursor(cursor, len(columns))
+    parsed = read_cursor(cursor, len(columns), keys=len(_primary_key(query)))
     sort_dir = cursor_direction(direction, parsed)
     dialect = session.get_bind().dialect.name
     if dialect == "sqlite":
@@ -140,8 +140,6 @@ async def _offset_page[T](
     session: AsyncSession, query: sa.Select[T], page: int, per_page: int, limit: int
 ) -> list[T]:
     offset = (page - 1) * per_page
-    if offset > MAX_OFFSET:
-        return []
     return [row[0] for row in await _fetch(session, query.limit(limit).offset(offset))]
 
 

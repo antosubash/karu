@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, overload
 
 from starlette.datastructures import FormData, Headers, QueryParams, UploadFile
 from starlette.requests import cookie_parser
@@ -24,6 +24,7 @@ from karu.web.form import (
     merge_request_input,
     parse_form_data,
     parse_path_int,
+    parse_query_int,
     report_request_error,
     route_body_limit,
 )
@@ -243,6 +244,15 @@ class Request(RequestExtMixin):
 
     def path_int(self, name: str) -> int:
         return parse_path_int(self._path_params, name)
+
+    @overload
+    def query_int(self, name: str, default: int) -> int: ...
+    @overload
+    def query_int(self, name: str, default: None = None) -> int | None: ...
+
+    def query_int(self, name: str, default: int | None = None) -> int | None:
+        """Return ``?name=`` as an integer; anything else than a whole number is a ``400``."""
+        return parse_query_int(self.query_params, name, default)
 
     def is_(self, *patterns: str) -> bool:
         return match_path_patterns(self._path, patterns)

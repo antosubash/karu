@@ -14,6 +14,7 @@ from karu.i18n._translate import current_locale, tr, translate_detail
 from karu.log.scrubber import REDACTED, is_refused_secret, is_secret_key, scrub_value
 from karu.web._error_views import render_error_view
 from karu.web.redirect import back as redirect_back
+from karu.web.redirect import is_safe_redirect
 from karu.web.request import Request
 from karu.web.response import Response, json_response
 from karu.web.response import html as html_response
@@ -131,6 +132,19 @@ def _render_debug_html(
     return html_response(body, status=status)
 
 
+def _is_bad_address(request: Request, exc: ValidationError) -> bool:
+    """Return True for a typed or linked ``GET``, which has no form to go back to.
+
+    A redirect would then lead to a page that doesn't show what was wrong.
+    """
+    if not getattr(exc, "of_query", False) or request.is_inertia:
+        return False
+    referer = request.headers.get("referer", "")
+    scheme = "https" if request.is_secure else "http"
+    safe = is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme)
+    return not safe or referer == request.full_url
+
+
 def render_error(
     request: Request,
     exc: BaseException,
@@ -157,6 +171,7 @@ def render_error(
         and has_flash_session
         and not is_precog
         and ((is_inertia and not is_json_only) or not request.expects_json())
+        and not _is_bad_address(request, exc)
     ):
         bag = exc.bag
         if bag == "default":

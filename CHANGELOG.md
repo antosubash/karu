@@ -11,9 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
+- `request.query_int(name, default)` reads a whole number from the query.
+
+### Changed
+
+- **Breaking:** a field that is missing or empty now says `The {field} field is required.` instead of `Field required` or `Input should be a valid string`. Translate the new sentence, and update tests that expect the old ones.
+- **Breaking:** `request.validate()` refuses a body that is neither JSON nor a form with a `415`, instead of ignoring it. Broken JSON is a `400` instead of an error under `__root__`.
+- **Breaking:** a page number below 1 or past the database's largest offset raises `InvalidPageError` (a `400`). Before, the first was a `500` and the second an empty page.
+- A `GET` with a bad query and no page to go back to shows a `422` page, instead of redirecting to a page without the error.
 
 ### Fixed
 
+- `Exists(Model)` on a field that is no column of the model says to pass `column=`.
+- A route parameter or `path_int()` past 64 bits is a `404` instead of a `500`.
+- A cursor with no value for the key column is a `400` instead of an empty page.
 - **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
 
 ## [0.2.1] - 2026-12-24

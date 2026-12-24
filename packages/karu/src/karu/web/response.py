@@ -11,7 +11,7 @@ from typing import Any, NoReturn
 from starlette.datastructures import MutableHeaders
 
 from karu._internal.errors import HttpError
-from karu._internal.json import encode_json
+from karu._internal.json import encode_client_json
 from karu.cookie import Cookie, forget
 from karu.web.redirect import back, encode_location, is_safe_redirect, redirect, redirect_route
 from karu.web.sse import SSEEvent, event_stream, json_stream, stream
@@ -154,7 +154,7 @@ def json_response(
     return Response(
         status=status,
         headers=_make_headers(headers),
-        body=encode_json(data),
+        body=encode_client_json(data),
         media_type="application/json",
     )
 
@@ -173,7 +173,7 @@ def created(
     return Response(
         status=201,
         headers=hdrs,
-        body=encode_json(data),
+        body=encode_client_json(data),
         media_type="application/json",
     )
 

@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from karu._internal.fakes import resolve_http_transport
-from karu._internal.json import decode_json, encode_json
+from karu._internal.json import decode_json, encode_client_json
 
 __all__ = ["SSRClient", "SSRResponse"]
 
@@ -70,7 +70,7 @@ class SSRClient:
     async def render(self, page_dict: Mapping[str, Any]) -> SSRResponse | None:
         """Render page_dict via SSR; return None on any network, status, or payload error."""
         try:
-            body_bytes = encode_json(dict(page_dict))
+            body_bytes = encode_client_json(dict(page_dict))
             transport = resolve_http_transport(self._transport)
             async with httpx.AsyncClient(
                 timeout=self._timeout,

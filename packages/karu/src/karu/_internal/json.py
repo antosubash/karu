@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import math
-import sys
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
@@ -165,7 +163,7 @@ def _json_key(key: Any) -> str:
 
 def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if convert is None and (obj is None or type(obj) in (bool, int, str)):
+    if convert is None and (obj is None or type(obj) in (bool, int, float, str)):
         return obj
     prepare = partial(_prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
@@ -176,10 +174,6 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
         converted = convert(obj)
         if converted is not obj:
             return prepare(converted)
-    if isinstance(obj, float):
-        if not math.isfinite(obj):
-            raise ValueError(f"Cannot serialize non-finite float {obj!r} to JSON.")
-        return obj
     if isinstance(obj, Sometimes):
         if not obj.is_set:
             return UNSET
@@ -259,28 +253,21 @@ def encode_json_str(obj: Any) -> str:
     return encode_json(obj).decode("utf-8")
 
 
+def encode_client_json(obj: Any) -> bytes:
+    """Encode ``obj`` for browsers and other programs: ``NaN`` and infinity become ``null``.
+
+    JSON has no such numbers, and ``JSON.stringify`` does the same. ``encode_json`` keeps them, for
+    values that Karu itself reads back.
+    """
+    prepared = _prepare_for_json(obj)
+    if prepared is UNSET:
+        return b"null"
+    return pydantic_core.to_json(prepared, inf_nan_mode="null", fallback=_json_fallback)
+
+
 def decode_json(data: bytes | str) -> Any:
     """Decode UTF-8 JSON bytes or string using pydantic_core."""
     return pydantic_core.from_json(data)
-
-
-def _is_finite_json(value: Any) -> bool:
-    if isinstance(value, (int, float)):  # a longer whole number is infinity in a float field
-        return abs(value) <= sys.float_info.max
-    if isinstance(value, dict):
-        return all(map(_is_finite_json, value.values()))
-    return not isinstance(value, list) or all(map(_is_finite_json, value))
-
-
-def decode_client_json(data: bytes | str) -> Any:
-    """Decode JSON from a request; ``ValueError`` also for numbers that JSON can't hold.
-
-    ``NaN``, ``Infinity`` and ``1e999`` would otherwise fail later, in ``encode_json``.
-    """
-    value = decode_json(data)
-    if not _is_finite_json(value):
-        raise ValueError("JSON numbers must be finite.")
-    return value
 
 
 def json_value(obj: Any) -> Any:
@@ -303,7 +290,7 @@ def html_safe_json_dumps(obj: Any) -> str:
     Escapes '<', '>', '&', U+2028, and U+2029 so untrusted data cannot break out
     of a <script> block or trigger JS parser issues.
     """
-    raw = encode_json_str(obj)
+    raw = encode_client_json(obj).decode()
     return (
         raw.replace("&", "\\u0026")
         .replace("<", "\\u003c")

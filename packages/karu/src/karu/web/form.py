@@ -12,7 +12,7 @@ from starlette.formparsers import FormParser, MultiPartException, MultiPartParse
 
 from karu._internal.errors import BadRequestError, NotFoundError, PayloadTooLargeError
 from karu._internal.hostpattern import matches_wildcard
-from karu._internal.json import decode_client_json
+from karu._internal.json import decode_json
 from karu.web.body import BoundedReceive, Limits
 from karu.web.input import InputTransform, apply_transforms, is_json_media_type
 
@@ -183,7 +183,7 @@ async def decode_request_json(
     if not raw:
         raise BadRequestError("Request body is empty.")
     try:
-        parsed = decode_client_json(raw)
+        parsed = decode_json(raw)
     except ValueError as exc:
         raise BadRequestError("Invalid JSON request body.") from exc
     return apply_transforms(parsed, transforms)

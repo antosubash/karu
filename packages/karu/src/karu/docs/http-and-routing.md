@@ -10,7 +10,7 @@ Response builders exported by `karu.web`:
 
 - `text(content, *, status=200, headers=None)`
 - `html(content, *, status=200, headers=None)`
-- `json_response(data, *, status=200, headers=None)`: raises `ValueError` for `NaN` and infinity, which JSON can't hold. Declare numbers that you send back as `pydantic.FiniteFloat`, because a `float` field also accepts the text `"nan"`.
+- `json_response(data, *, status=200, headers=None)`
 - `created(data=None, *, location=None, headers=None)`
 - `no_content(*, headers=None)`
 - `file(path, *, media_type=None, headers=None)`

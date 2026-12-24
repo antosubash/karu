@@ -78,7 +78,7 @@ class _DailyFileSink:
         self._path = path
         self._days = days
         self._clock = SystemClock()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # garbage collection can log in the middle of a write
         self._day: date | None = None
         self._file: FileIO | None = None
         self._open(self._clock.now().date())  # fail at startup when the file can't be written

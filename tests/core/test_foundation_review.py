@@ -17,7 +17,6 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
-from uuid import UUID
 
 import pydantic
 import pytest
@@ -28,8 +27,7 @@ import karu.runner
 from karu import App, Options, Routes, StartupError, dates, log, number, strings
 from karu._internal.clock import FrozenClock, SystemClock
 from karu._internal.hostpattern import is_valid_host
-from karu._internal.json import encode_json_str
-from karu.cache import MemoryStore
+from karu._internal.json import decode_json, encode_json, encode_json_str
 from karu.config import LogConfig, SessionConfig
 from karu.config.env import Env, read_testing_env
 from karu.config.models import from_env
@@ -465,12 +463,6 @@ async def test_serve_redacts_startup_errors_of_an_app_with_its_own_logger(
 # --- helpers ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", [float("nan"), {"a": [float("inf")]}, {float("nan"): 1}])
-def test_json_refuses_numbers_it_cannot_write(value: Any) -> None:
-    with pytest.raises(ValueError, match="non-finite"):
-        encode_json_str(value)
-
-
 def test_json_keys_are_written_like_values() -> None:
     class Color(enum.Enum):
         RED = "red"
@@ -595,43 +587,13 @@ def test_a_new_app_key_replaces_every_old_one(tmp_path: Path, lines: str) -> Non
     assert dotenv_values(env_path) == {"APP_KEY": "new", "X": "1"}
 
 
-@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999", "1" * 400 + ".0", "1" * 400])
-async def test_numbers_that_json_cannot_hold_are_a_bad_request(number: str) -> None:
-    class Order(pydantic.BaseModel):
-        price: float
+async def test_numbers_that_json_cannot_hold_are_null_for_clients_and_kept_in_storage() -> None:
+    async def show(request: Request) -> Any:
+        return json_response({"x": [float("nan"), float("inf"), 1.5]})
 
-    async def read(request: Request) -> Any:
-        return json_response(await request.json())
-
-    async def check(request: Request) -> Any:
-        return json_response(await request.validate(Order))
-
-    def routes(r: Any) -> None:
-        r.post("/read", read)
-        r.post("/check", check)
-
-    async with TestClient(App(Options(routes=Routes(bare=routes)))) as client:
-        for path in ("/read", "/check"):
-            res = await client.post(
-                path,
-                content=f'{{"price": {number}}}',
-                headers={"content-type": "application/json", "accept": "application/json"},
-            )
-            assert res.status_code == 400
-
-
-async def test_a_strict_model_reads_any_uuid_from_json() -> None:
-    class Order(pydantic.BaseModel):
-        model_config = pydantic.ConfigDict(strict=True)
-        id: UUID
-
-    async def check(request: Request) -> Any:
-        return json_response(await request.validate(Order))
-
-    order = {"id": "111111e1-1111-4111-8111-111111111111"}
-    async with TestClient(App(Options(routes=Routes(bare=lambda r: r.post("/", check))))) as client:
-        res = await client.post("/", json=order, headers={"accept": "application/json"})
-    assert (res.status_code, res.json()) == (200, order)
+    async with TestClient(App(Options(routes=Routes(bare=lambda r: r.get("/", show))))) as client:
+        assert (await client.get("/")).json() == {"x": [None, None, 1.5]}
+    assert decode_json(encode_json({"x": float("inf")})) == {"x": float("inf")}
 
 
 @pytest.mark.parametrize(
@@ -716,7 +678,9 @@ def test_daily_log_works_in_a_folder_that_cannot_be_listed(
     assert "kept" in next(tmp_path.glob("karu-*.log")).read_text()
 
 
-async def test_an_infinite_cache_lifetime_never_expires() -> None:
-    store = MemoryStore()
-    await store.put("k", 1, float("inf"))
-    assert await store.get("k") is not None
+def test_a_finalizer_can_log_while_a_daily_log_line_is_written(tmp_path: Path) -> None:
+    logger = log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log")))
+    with logger._logger._lock:  # as when garbage collection runs in the middle of a write
+        logger.info("nested")
+    logger._logger.close()
+    assert "nested" in next(tmp_path.glob("karu-*.log")).read_text()

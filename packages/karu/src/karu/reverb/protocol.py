@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
-from karu._internal.json import decode_client_json
+from karu._internal.json import decode_json
 from karu._internal.scope import current_unit
 from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
 from karu.reverb.connection import SOCKET_ID_KEY, ChannelMember, Connection
@@ -60,7 +60,7 @@ async def _authorize(
         if not presence:
             return True, None
         try:
-            parsed = decode_client_json(channel_data or "")
+            parsed = decode_json(channel_data or "")
         except ValueError:
             return False, None
         member = member_from_auth(parsed)
@@ -179,7 +179,7 @@ async def serve(
                 await ws.close(code=1009)
                 return
             try:
-                message = decode_client_json(raw)
+                message = decode_json(raw)
             except ValueError:
                 message = None
             if not isinstance(message, dict):

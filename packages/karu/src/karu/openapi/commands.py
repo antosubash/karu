@@ -6,7 +6,7 @@ import json as stdlib_json
 from dataclasses import replace
 from pathlib import Path
 
-from karu._internal.json import decode_json, encode_json_str
+from karu._internal.json import decode_json, encode_client_json
 from karu.console._args import flag_value
 from karu.console.command import ConsoleContext
 from karu.openapi.config import OpenAPIConfig
@@ -41,7 +41,7 @@ class OpenAPIExportCommand:
         spec = generate_openapi(c.app, config=cfg)
         # Round-trip through Karu's encoder for fail-closed secret refusal and
         # Decimal/datetime/UUID normalization before pretty-printing with indent=2.
-        normalized = decode_json(encode_json_str(spec))
+        normalized = decode_json(encode_client_json(spec))
         rendered = stdlib_json.dumps(normalized, indent=2) + "\n"
 
         output = flag_value(c.args, "--output") or flag_value(c.args, "-o")

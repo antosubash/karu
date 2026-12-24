@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -74,7 +73,7 @@ now_ts = clock_timestamp
 
 def resolve_ttl_expiry(ttl: float | None, now: float) -> float | None:
     """Convert an optional relative TTL (seconds) to an absolute epoch expiry."""
-    if ttl is None or ttl == math.inf:
+    if ttl is None:
         return None
     return now + max(0.0, float(ttl))
 

@@ -294,9 +294,7 @@ def from_env(env: Env) -> Config:
         ),
         database=DatabaseConfig(
             url=SecretStr(
-                anchor_sqlite_url(
-                    env.string("DB_URL", base.database.url.get_secret_value()), env.root
-                )
+                anchor_sqlite_url(env.get("DB_URL", base.database.url.get_secret_value()), env.root)
             ),
             read_urls=tuple(
                 SecretStr(anchor_sqlite_url(u, env.root)) for u in env.list_("DB_READ_URLS")

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from karu._internal.json import UNSET, Sometimes, decode_client_json
+from karu._internal.json import UNSET, Sometimes, decode_json
 from karu._internal.scope import get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
@@ -28,8 +27,6 @@ from karu.validation.precognition import (
     precognition_field_selected,
 )
 from karu.validation.rule import FieldRule, ValidationContext, expand_field_paths, run_rule
-
-_MAYBE_NOT_FINITE_RE = re.compile(rb"NaN|Infinity|\d[eE]\+?\d|(?<!\d)\d{300}")
 
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
@@ -142,7 +139,7 @@ async def validate[T](
         if submitted_mapping is None and isinstance(data, (bytes, bytearray, str)):
             try:
                 raw_payload: bytes | str = bytes(data) if isinstance(data, bytearray) else data
-                decoded = decode_client_json(raw_payload)
+                decoded = decode_json(raw_payload)
             except ValueError:
                 decoded = None
             if isinstance(decoded, Mapping):
@@ -266,8 +263,6 @@ async def validate_request[T](
     if request.is_json and not request.query_params:
         raw_bytes = await request.body()
         if raw_bytes and can_use_raw_json_fast_path(request, raw_bytes):
-            if _MAYBE_NOT_FINITE_RE.search(raw_bytes):
-                await request.json()  # a bad request for NaN, Infinity and 1e999
             return await validate(
                 cls,
                 raw_bytes,

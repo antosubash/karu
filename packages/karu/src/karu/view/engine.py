@@ -29,16 +29,8 @@ _NAMESPACE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 _TEXT_EXTENSIONS: tuple[str, ...] = (".txt.jinja2", ".txt.jinja", ".txt")
 _HTML_EXTENSIONS: tuple[str, ...] = (".html.jinja2", ".html.jinja", ".html", ".jinja2", ".jinja")
 _LOOKUP_EXTENSIONS: tuple[str, ...] = (*_HTML_EXTENSIONS, *_TEXT_EXTENSIONS)
-_MATCH_EXTENSIONS: tuple[str, ...] = (
-    ".txt.jinja2",
-    ".txt.jinja",
-    ".html.jinja2",
-    ".html.jinja",
-    ".html",
-    ".jinja2",
-    ".jinja",
-    ".txt",
-)
+# Longest first, so that "a.txt.jinja" is a text template and not a ".jinja" one.
+_MATCH_EXTENSIONS: tuple[str, ...] = (*_TEXT_EXTENSIONS, *_HTML_EXTENSIONS)
 
 
 class ViewNotFoundError(KaruError):

@@ -24,10 +24,14 @@ Every `ViewEngine` registers request-scoped SSR globals backed by active `UnitSc
 Configure custom Jinja2 filters or globals once at boot with `Options(configure_views=...)`, and serve plain static files from `public/` using `public_asset_handler()` from `karu.web`:
 
 ```python
+from pathlib import Path
+
 from karu import Options, Routes
 from karu.routing import Router
 from karu.view import ViewEngine
 from karu.web import public_asset_handler
+
+PUBLIC_ROOT = Path(__file__).resolve().parent / "public"  # works from any working directory
 
 
 def configure_views(engine: ViewEngine) -> None:
@@ -35,7 +39,7 @@ def configure_views(engine: ViewEngine) -> None:
 
 
 def web_routes(r: Router) -> None:
-    r.get("/static/{path:path}", public_asset_handler("public"))
+    r.get("/static/{path:path}", public_asset_handler(PUBLIC_ROOT))
 
 
 options = Options(routes=Routes(web=web_routes), configure_views=configure_views)
@@ -167,7 +171,7 @@ async def notify_orders_updated() -> None:
 - `broadcast_live(channel, *, event=LIVE_EVENT_NAME, except_socket_id=None)` tells every page with a live prop on the channel to reload it. It goes through `karu.broadcast.broadcast()`, so `BroadcastFake`, the Reverb drivers, `to_others()` and database `after_commit` work as usual. The event carries no data: each client loads the prop itself, with its own permissions.
 - To reload on your own broadcast events, pass the event's name: `live("private-orders", load_orders, event="order.shipped")`.
 
-On the client, live props are part of Inertia. `resources/js/lib/karuLive.ts` in the starter template connects them to Reverb, and `app.tsx` turns it on:
+On the client, live props are part of Inertia. `resources/js/lib/karuLive.ts` in the starter template connects them to Reverb, and `resources/js/app.tsx` turns it on:
 
 ```tsx
 createInertiaApp({

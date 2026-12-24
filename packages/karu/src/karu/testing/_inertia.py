@@ -116,12 +116,8 @@ class AssertableInertia:
         return self
 
     def has(self, path: JsonPath, count: int | None = None) -> Self:
-        value = _resolve_path(self.props, path)
-        if count is not None:
-            self.count(path, count)
-        elif value is _MISSING:
-            raise AssertionError(f"Inertia prop {path!r} is missing.")
-        return self
+        _resolve_path(self.props, path)  # raises when it is missing
+        return self if count is None else self.count(path, count)
 
     def missing(self, path: JsonPath) -> Self:
         if _has_path(self.props, path):

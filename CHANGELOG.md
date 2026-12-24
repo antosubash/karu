@@ -42,6 +42,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `preserve_big_integers` covers integers inside models, dataclasses and paginators.
   - The SSR client keeps its connections open between pages, and closes them on shutdown.
 - **Package assets:** Files copied with `vendor:publish` now replace the package's own, and follow `VIEWS_PATH` and `PUBLIC_PATH`. Asset URLs without the current content hash are no longer cached for a year.
+- **`karu new --ssr`:** The generated app and its tests find `public/` and the views when they are started from another folder.
 - **`vite build` on a running server:** Pages keep using the last good manifest while a build replaces it, instead of failing.
 - **`Head.render()`** no longer takes `skip_title`. `Head.tags()` returns the elements one by one.
 - **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.

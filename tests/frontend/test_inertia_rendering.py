@@ -83,6 +83,16 @@ async def test_a_dotted_path_asks_for_the_prop_that_holds_it(tmp_path: Path) -> 
     assert "other" not in props
 
 
+async def test_reloading_part_of_a_list_prop_does_not_repeat_its_items(tmp_path: Path) -> None:
+    pages = Paginator(items=[1, 2], total=2, per_page=2, current_page=1)
+    props = {"feed": inertia.scroll(pages), "log": inertia.merge({"rows": [1]})}
+    async with TestClient(_page_app(tmp_path, props)) as client:
+        nested = await _visit(client, **_partial(only="feed.meta,log.rows"))
+        whole = await _visit(client, **_partial(only="feed,log"))
+    assert "mergeProps" not in nested
+    assert whole["mergeProps"] == ["feed.data", "log"]
+
+
 async def test_a_partial_reload_with_only_exclusions_gets_all_other_props(tmp_path: Path) -> None:
     props = {"slow": inertia.defer(lambda: "ready"), "plain": 1, "skipped": 2}
     async with TestClient(_page_app(tmp_path, props)) as client:
@@ -135,7 +145,9 @@ async def test_page_url_stays_encoded(tmp_path: Path) -> None:
     app = _app(tmp_path, lambda router: router.get("/tags/{name}", show))
     async with TestClient(app) as client:
         page = await _visit(client, "/tags/caf%C3%A9%3F?q=a%20b")
+        doubled = await _visit(client, "http://localhost//tags/a")
     assert page["url"] == "/tags/caf%C3%A9%3F?q=a%20b"
+    assert doubled["url"] == "/tags/a"  # "//tags/a" would name another host
 
 
 async def test_a_flash_is_shown_on_one_page_only(tmp_path: Path) -> None:
@@ -258,3 +270,13 @@ async def test_ssr_does_not_repeat_the_head_and_reuses_its_connections(tmp_path:
             assert '<meta name="extra"' in html
         assert transport.closed == 0
     assert transport.closed == 1
+
+
+async def test_an_undecodable_ssr_response_falls_back_to_the_client() -> None:
+    def garbled(_request: httpx.Request) -> httpx.Response:
+        stream = httpx.ByteStream(b"not gzip")
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=stream)
+
+    ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(garbled))
+    assert await ssr.render({"component": "Show"}) is None
+    await ssr.close()

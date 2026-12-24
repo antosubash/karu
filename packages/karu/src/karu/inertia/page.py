@@ -76,7 +76,8 @@ def _take_session_flash(request: Request) -> dict[str, Any]:
 
 
 def _format_request_url(request: Request) -> str:
-    path = request.raw_path.decode("latin-1")  # percent-encoded, as the browser sent it
+    # Percent-encoded, as the browser sent it. Two leading slashes would name another host.
+    path = "/" + request.raw_path.decode("latin-1").lstrip("/")
     return f"{path}?{request.query_string}" if request.query_string else path
 
 
@@ -156,6 +157,14 @@ class _PropResolver:
         )
         return asked and key not in self.excluded
 
+    def _extends(self, key: str) -> bool:
+        """Whether the client should add ``key`` to the items it has, rather than replace them.
+
+        Not when it asked for a path inside the prop: the items sent along are the ones it has.
+        """
+        whole = not self.partial or not self.only or key in self.only
+        return whole and key not in self.reset
+
     async def add(self, key: str, raw: Any) -> None:
         """Resolve one prop into ``props`` and the metadata the client needs for it."""
         if isinstance(raw, LiveProp):
@@ -176,7 +185,7 @@ class _PropResolver:
                 await self._add_once(key, raw)
             case MergeProp():
                 self.props[key] = await eval_prop_value(raw.value)
-                if key not in self.reset:
+                if self._extends(key):
                     (self.deep_merge_props if raw.deep else self.merge_props).append(key)
             case ScrollProp():
                 await self._add_scroll(key, raw)
@@ -218,7 +227,7 @@ class _PropResolver:
         }
         items = list(page.items)
         self.props[key] = {prop.wrapper: items} if prop.wrapper else items
-        if key not in self.reset:
+        if self._extends(key):
             target = f"{key}.{prop.wrapper}" if prop.wrapper else key
             (self.prepend_props if self.prepend else self.merge_props).append(target)
 

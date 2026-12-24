@@ -105,6 +105,7 @@ export function karuLive({
         settle(channel);
         break;
       case "karu:subscription_error":
+      case "karu:error": // such as too many channels on one connection
         reject(channel, frame.data);
         break;
       default:

@@ -138,10 +138,16 @@ class Vite:
         self._loaded = None
 
     def version(self) -> str:
-        """Return 'hmr' in local HMR mode, short SHA-256 of manifest.json, or '' if absent."""
+        """Return 'hmr' in local HMR mode, else a short SHA-256 of manifest.json.
+
+        It is '' when there is no readable manifest, such as during the first build.
+        """
         if self.is_hmr():
             return "hmr"
-        loaded = self._load()
+        try:
+            loaded = self._load()
+        except ValueError:
+            return ""
         return loaded.version if loaded is not None else ""
 
     def _nonce_attr(self) -> str:

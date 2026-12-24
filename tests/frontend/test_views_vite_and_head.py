@@ -455,6 +455,11 @@ class TestVite:
         assert vite.version() != version
         assert "assets/second.js" in vite.tags("src/app.ts")
 
+    @pytest.mark.parametrize("app_env", ["local", "production"])
+    def test_version_is_empty_during_the_first_build(self, tmp_path: Path, app_env: str) -> None:
+        _write(tmp_path / "build" / "manifest.json", '{"src/app')
+        assert Vite(tmp_path, app_env=app_env).version() == ""
+
 
 class TestHeadAndJsonLd:
     def test_head_builder_immutability_and_tags(self) -> None:

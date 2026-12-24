@@ -70,7 +70,7 @@ class SSRClient:
                 content=encode_json(page_dict),
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
             )
-        except (HttpConnectionError, ValueError, TypeError) as exc:
+        except (HttpConnectionError, httpx.HTTPError, ValueError, TypeError) as exc:
             self._warn(f"SSR request failed for {self._url}: {exc}", error=str(exc))
             return None
 

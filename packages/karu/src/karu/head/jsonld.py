@@ -23,6 +23,21 @@ def _set_if(target: dict[str, Any], key: str, value: Any) -> None:
         target[key] = value
 
 
+def _set_image(target: dict[str, Any], image: str | Sequence[str] | None) -> None:
+    if image is not None:
+        target["image"] = image if isinstance(image, str) else list(image)
+
+
+def _set_named(
+    target: dict[str, Any], key: str, value: str | Mapping[str, Any] | None, schema_type: str
+) -> None:
+    """Set a nested object, building a ``schema_type`` one from a plain name."""
+    if isinstance(value, str):
+        target[key] = {"@type": schema_type, "name": value}
+    elif value is not None:
+        target[key] = dict(value)
+
+
 def organization(
     name: str,
     *,
@@ -87,18 +102,11 @@ def article(
     }
     _set_if(data, "url", url)
     _set_if(data, "description", description)
-    if isinstance(image, str):
-        data["image"] = image
-    elif image is not None:
-        data["image"] = list(image)
+    _set_image(data, image)
     _set_if(data, "datePublished", date_published)
     _set_if(data, "dateModified", date_modified)
-    if isinstance(author, str):
-        data["author"] = {"@type": "Person", "name": author}
-    elif author is not None:
-        data["author"] = dict(author)
-    if publisher is not None:
-        data["publisher"] = dict(publisher)
+    _set_named(data, "author", author, "Person")
+    _set_named(data, "publisher", publisher, "Organization")
     return data
 
 
@@ -141,10 +149,7 @@ def product(
     """Build a Schema.org Product JSON-LD object with optional Offer details."""
     data: dict[str, Any] = {"@context": _CONTEXT, "@type": "Product", "name": name}
     _set_if(data, "description", description)
-    if isinstance(image, str):
-        data["image"] = image
-    elif image is not None:
-        data["image"] = list(image)
+    _set_image(data, image)
     _set_if(data, "sku", sku)
     if brand is not None:
         data["brand"] = {"@type": "Brand", "name": brand}
@@ -202,16 +207,7 @@ def event(
     _set_if(data, "endDate", end_date)
     _set_if(data, "description", description)
     _set_if(data, "url", url)
-    if isinstance(image, str):
-        data["image"] = image
-    elif image is not None:
-        data["image"] = list(image)
-    if isinstance(location, str):
-        data["location"] = {"@type": "Place", "name": location}
-    elif location is not None:
-        data["location"] = dict(location)
-    if isinstance(organizer, str):
-        data["organizer"] = {"@type": "Organization", "name": organizer}
-    elif organizer is not None:
-        data["organizer"] = dict(organizer)
+    _set_image(data, image)
+    _set_named(data, "location", location, "Place")
+    _set_named(data, "organizer", organizer, "Organization")
     return data

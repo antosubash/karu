@@ -158,6 +158,7 @@ def register_and_validate_routes(
             return request.app.vendor_assets.serve_response(
                 request.path_value("ns"),
                 request.path_value("path"),
+                version=request.query_params.get("v", ""),
             )
 
         router.stack("bare").group(lambda r: r.get("/vendor/{ns}/{path:path}", _serve_vendor_asset))

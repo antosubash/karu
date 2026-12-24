@@ -7,12 +7,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from karu.pagination.cursor import ScrollMetadata
+
 __all__ = [
     "Paginator",
     "SimplePaginator",
     "paginate_query",
     "simple_paginate_query",
 ]
+
+
+def _scroll_metadata(page: Paginator[Any] | SimplePaginator[Any], name: str) -> ScrollMetadata:
+    return ScrollMetadata(name, page.previous_page, page.next_page, page.current_page)
 
 
 def _validate_page_args(page: int, per_page: int) -> None:
@@ -63,6 +69,10 @@ class Paginator[T]:
     @property
     def previous_page(self) -> int | None:
         return self.current_page - 1 if self.has_previous_page else None
+
+    def scroll_metadata(self, page_name: str = "page") -> ScrollMetadata:
+        """Describe this page for ``inertia.scroll()``."""
+        return _scroll_metadata(self, page_name)
 
     def map[U](self, fn: Callable[[T], U]) -> Paginator[U]:
         return Paginator(
@@ -127,6 +137,10 @@ class SimplePaginator[T]:
     @property
     def previous_page(self) -> int | None:
         return self.current_page - 1 if self.has_previous_page else None
+
+    def scroll_metadata(self, page_name: str = "page") -> ScrollMetadata:
+        """Describe this page for ``inertia.scroll()``."""
+        return _scroll_metadata(self, page_name)
 
     def map[U](self, fn: Callable[[T], U]) -> SimplePaginator[U]:
         return SimplePaginator(

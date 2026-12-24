@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from karu._internal.errors import HttpError
+import inspect
+from dataclasses import replace
+from typing import Any
+
+from karu._internal.errors import ClientDisconnectedError, HttpError
 from karu._internal.scope import get_attr_without_masking
 from karu.i18n._translate import translate_detail
-from karu.inertia.render import InertiaManager, validate_inertia_location
+from karu.inertia.page import relative_url
+from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
+from karu.web.errors import Errors, handle_error
 from karu.web.request import Request
 from karu.web.response import Response
 
@@ -14,10 +20,6 @@ __all__ = ["InertiaMiddleware"]
 
 _INERTIA_ERROR_STATUSES: frozenset[int] = frozenset({403, 404, 419, 500, 503})
 _REDIRECT_303_METHODS: frozenset[str] = frozenset({"PUT", "PATCH", "DELETE"})
-
-
-def _ensure_vary_inertia(resp: Response) -> Response:
-    return resp.with_vary("X-Inertia")
 
 
 class InertiaMiddleware:
@@ -40,50 +42,86 @@ class InertiaMiddleware:
 
     async def handle(self, request: Request, next: Next) -> Response:
         mgr = self._resolve_manager(request)
-        is_inertia = request.headers.get("x-inertia", "").lower() == "true"
 
-        if is_inertia and request.method == "GET" and mgr is not None:
-            current_version = mgr.version()
-            req_version = request.headers.get("x-inertia-version", "")
-            if current_version and req_version != current_version:
-                sess = getattr(request, "session", None)
-                if sess is not None and callable(getattr(sess, "reflash", None)):
-                    sess.reflash()
-                request.set_reason("inertia-version-mismatch")
-                target = validate_inertia_location(request.full_url)
-                return _ensure_vary_inertia(
-                    Response(status=409, body=b"").with_header("X-Inertia-Location", target)
-                )
+        if request.is_inertia and request.method == "GET" and mgr is not None:
+            version = mgr.version()
+            if version and request.headers.get("x-inertia-version", "") != version:
+                return self._reload_for(version, request)
 
         try:
             resp = await next(request)
         except HttpError as exc:
             if (
-                self._render_errors
-                and mgr is not None
-                and exc.status_code in _INERTIA_ERROR_STATUSES
-                and (is_inertia or not request.expects_json())
+                not self._render_errors
+                or mgr is None
+                or exc.status_code not in _INERTIA_ERROR_STATUSES
+                or (request.expects_json() and not request.is_inertia)
             ):
-                if exc.reason and request.reason is None:
-                    request.set_reason(exc.reason)
-                resp = await mgr.render(
-                    request,
-                    mgr.error_component,
-                    {"status": exc.status_code, "message": translate_detail(exc)},
-                    status=exc.status_code,
-                )
-                for key, val in exc.headers.items():
-                    resp = resp.with_header(key, val)
-                return _ensure_vary_inertia(resp)
-            raise
+                raise
+            resp = (await self._error_response(mgr, request, exc)).with_vary("X-Inertia")
 
-        if is_inertia and request.method in _REDIRECT_303_METHODS and resp.status == 302:
+        if request.is_inertia and request.method in _REDIRECT_303_METHODS and resp.status == 302:
             resp = resp.with_status(303)
 
         if (
-            is_inertia
+            request.is_inertia
             or resp.headers.get("x-inertia", "").lower() == "true"
             or 300 <= resp.status < 400
         ):
-            resp = _ensure_vary_inertia(resp)
+            resp = resp.with_vary("X-Inertia")
         return resp
+
+    @staticmethod
+    def _reload_for(version: str, request: Request) -> Response:
+        """Make the client load the page in full, which picks up the new assets."""
+        sess = request.session
+        if sess is not None:
+            sess.reflash()
+        request.set_reason("inertia-version-mismatch")
+        resp = location_response(request.root + relative_url(request), request)
+        # The version tells the client why, so a background reload can skip the full page load.
+        return resp.with_header("X-Inertia-Version", version)
+
+    @classmethod
+    async def _error_response(
+        cls, mgr: InertiaManager, request: Request, exc: HttpError, *, use_hook: bool = True
+    ) -> Response:
+        """Report and render ``exc`` as usual, with the Error page in place of the default one."""
+        app = request.app
+        errors = getattr(app, "_errors", None) or Errors()
+        hook = errors.render if use_hook else None
+
+        async def render(request: Request, error: BaseException) -> Response:
+            if hook is not None:
+                custom: Any = None
+                try:
+                    custom = hook(request, error)
+                    if inspect.isawaitable(custom):
+                        custom = await custom
+                except ClientDisconnectedError:
+                    raise
+                except HttpError as raised:  # the hook answers with another error
+                    if raised is not exc:
+                        if raised.status_code not in _INERTIA_ERROR_STATUSES:
+                            raise
+                        return await cls._error_response(mgr, request, raised, use_hook=False)
+                except Exception as broken:  # a broken hook must not replace the Error page
+                    await request.report(broken, phase="errors.render")
+                if isinstance(custom, Response):
+                    return custom
+            resp = await mgr.render(
+                request,
+                mgr.error_component,
+                {"status": exc.status_code, "message": translate_detail(exc)},
+                status=exc.status_code,
+            )
+            for key, val in exc.headers.items():
+                resp = resp.with_header(key, val)
+            return resp
+
+        return await handle_error(
+            request,
+            exc,
+            debug=app is not None and app.config.app.debug,
+            errors_cfg=replace(errors, render=render),
+        )

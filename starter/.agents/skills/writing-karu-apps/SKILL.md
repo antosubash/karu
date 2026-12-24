@@ -45,7 +45,7 @@ resources/
   views/app.html           # Jinja2 root shell
   js/app.tsx, pages/       # React + Inertia v3 frontend
   js/global.d.ts           # Inertia TypeScript type augmentations
-  js/hooks/useLiveProps.ts # Realtime Inertia live-prop hook
+  js/lib/karuLive.ts       # Connects Inertia live props to Reverb
   css/app.css              # Tailwind CSS entry
 public/build/              # Vite build manifest & assets
 tests/                     # conftest.py (client fixture) and feature/ (scaffolded apps)

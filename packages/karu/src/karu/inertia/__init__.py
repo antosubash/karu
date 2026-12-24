@@ -34,6 +34,7 @@ from karu.inertia.props import (
 from karu.inertia.render import (
     INERTIA_SHARED_EXTRA_KEY,
     InertiaManager,
+    location_response,
     validate_inertia_location,
 )
 from karu.inertia.ssr import SSRClient, SSRResponse
@@ -82,8 +83,9 @@ __all__ = [
 ]
 
 
-def _require_manager(caller: str) -> InertiaManager:
-    app = require_app(caller)
+def _manager_for(request: Request | None, caller: str) -> InertiaManager:
+    """The manager of the request's own App, else of the active one."""
+    app = request.app if request is not None and request.app is not None else require_app(caller)
     mgr = get_attr_without_masking(app, "inertia")
     if not isinstance(mgr, InertiaManager):
         raise KaruError("Application does not have a configured InertiaManager.")
@@ -114,58 +116,33 @@ async def render(
 ) -> Response:
     """Render an Inertia component using the active App's InertiaManager."""
     req = _resolve_request("inertia.render", request)
-    mgr = get_attr_without_masking(req.app, "inertia") if req.app is not None else None
-    if not isinstance(mgr, InertiaManager):
-        mgr = _require_manager("inertia.render")
-    return await mgr.render(req, component, props, status=status, head=head, view_data=view_data)
+    return await _manager_for(req, "inertia.render").render(
+        req, component, props, status=status, head=head, view_data=view_data
+    )
 
 
 async def render_page(page: Page, *, request: Request | None = None) -> Response:
     """Render an Inertia Page descriptor using the active App's InertiaManager."""
     req = _resolve_request("inertia.render_page", request)
-    mgr = get_attr_without_masking(req.app, "inertia") if req.app is not None else None
-    if not isinstance(mgr, InertiaManager):
-        mgr = _require_manager("inertia.render_page")
-    return await mgr.render_page(req, page)
+    return await _manager_for(req, "inertia.render_page").render_page(req, page)
 
 
 def share(key: str, value: Any) -> None:
     """Register an app-scoped shared prop on the active App's InertiaManager."""
-    _require_manager("inertia.share").share(key, value)
+    _manager_for(None, "inertia.share").share(key, value)
 
 
 def share_request(key: str, value: Any) -> None:
     """Register a request-scoped shared prop on the active UnitScope."""
-    _require_manager("inertia.share_request").share_request(key, value)
+    _manager_for(None, "inertia.share_request").share_request(key, value)
 
 
 def flash(key: str, value: Any, *, request: Request | None = None) -> None:
     """Flash an Inertia flash prop onto the active request's session."""
     req = _resolve_request("inertia.flash", request)
-    mgr = get_attr_without_masking(req.app, "inertia") if req.app is not None else None
-    if not isinstance(mgr, InertiaManager):
-        mgr = _require_manager("inertia.flash")
-    mgr.flash(key, value, request=req)
+    _manager_for(req, "inertia.flash").flash(key, value, request=req)
 
 
 def location(url: str, *, request: Request | None = None) -> Response:
     """Return a 409 X-Inertia-Location response (XHR) or 303 redirect (full visit)."""
-    unit = current_unit()
-    req = request if request is not None else (unit.request if unit is not None else None)
-    mgr = (
-        get_attr_without_masking(req.app, "inertia")
-        if req is not None and req.app is not None
-        else None
-    )
-    if isinstance(mgr, InertiaManager):
-        return mgr.location(url, request=req)
-    safe_url = validate_inertia_location(url)
-    if req is not None and req.headers.get("x-inertia", "").lower() == "true":
-        return (
-            Response(status=409, body=b"")
-            .with_header("X-Inertia-Location", safe_url)
-            .with_vary("X-Inertia")
-        )
-    from karu.web.response import redirect
-
-    return redirect(safe_url, status=303).with_vary("X-Inertia")
+    return location_response(url, request)

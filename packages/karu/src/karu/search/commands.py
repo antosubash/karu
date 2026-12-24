@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from karu._internal.scope import get_attr_without_masking
 from karu.console._args import flag_value, positional_args
 from karu.console.command import ConsoleContext
+from karu.search.types import Searchable, SearchError, without_private_fields
 
 __all__ = [
     "SearchFlushCommand",
@@ -17,21 +18,54 @@ __all__ = [
 ]
 
 
+_LOADER_NAMES = ("all_searchable", "all")
+
+
+def _is_model(model_cls: type[Any]) -> bool:
+    return getattr(model_cls, "__karu_model_spec__", None) is not None
+
+
+def _is_importable(model_cls: type[Any]) -> bool:
+    """Return True if records can be loaded as objects that build their own search document."""
+    if any(callable(getattr(model_cls, name, None)) for name in _LOADER_NAMES):
+        return True
+    return issubclass(model_cls, Searchable) and (
+        _is_model(model_cls) or callable(getattr(model_cls, "from_row", None))
+    )
+
+
+def _check_loaded(model_cls: type[Any], loader_name: str, record: Any) -> Any:
+    """Accept a loader's ``Searchable`` or mapping, dropping private columns from the latter."""
+    if isinstance(record, Searchable):
+        return record
+    if isinstance(record, Mapping):
+        return without_private_fields(model_cls, record)
+    raise SearchError(
+        f"{model_cls.__qualname__}.{loader_name}() must return Searchable objects or mappings, "
+        f"got {type(record).__qualname__}."
+    )
+
+
 async def _load_model_records(app: Any, model_cls: type[Any], index_name: str) -> Sequence[Any]:
-    """Load records for ``model_cls`` from an explicit loader, Model.all(), or app.db."""
-    for loader_name in ("all_searchable", "all"):
+    """Load ``model_cls`` instances from an explicit loader, ``karu.model``, or ``from_row()``.
+
+    Rows are always hydrated: indexing them raw would bypass ``to_searchable_array()`` and put
+    every column, hidden ones included, in the index.
+    """
+    for loader_name in _LOADER_NAMES:
         loader = getattr(model_cls, loader_name, None)
         if callable(loader):
             res = loader()
             if inspect.isawaitable(res):
                 res = await res
-            return list(res)
+            return [_check_loaded(model_cls, loader_name, record) for record in res]
+    if _is_model(model_cls):
+        from karu.model import query
+
+        return await query(model_cls, db=app.db, encrypter=app.encrypter).get()
     table = getattr(model_cls, "__table__", None) or index_name
     rows = await app.db.table(table).get()
-    from_row = getattr(model_cls, "from_row", None)
-    if callable(from_row):
-        return [from_row(row) for row in rows]
-    return rows
+    return [model_cls.from_row(row) for row in rows]
 
 
 class SearchImportCommand:
@@ -72,9 +106,24 @@ class SearchImportCommand:
             c.info("No searchable models registered.")
             return 0
 
+        unimportable = sorted(
+            cls.__qualname__ for cls in targets.values() if not _is_importable(cls)
+        )
+        if unimportable:
+            c.error(
+                f"Cannot import {', '.join(unimportable)}: define searchable_as(), search_key() "
+                "and to_searchable_array() on a karu.model class (or a class with from_row()), or "
+                "provide an all_searchable() loader returning mappings."
+            )
+            return 1
+
         total_imported = 0
         for idx_name, model_cls in targets.items():
-            records = await _load_model_records(c.app, model_cls, idx_name)
+            try:
+                records = await _load_model_records(c.app, model_cls, idx_name)
+            except SearchError as exc:
+                c.error(str(exc))
+                return 1
             count = 0
             for start in range(0, len(records), chunk_size):
                 batch = records[start : start + chunk_size]

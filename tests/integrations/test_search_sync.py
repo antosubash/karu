@@ -261,6 +261,32 @@ async def test_records_of_a_subclass(tmp_path: Path, queue: str) -> None:
         await app.close()
 
 
+@pytest.mark.parametrize(
+    ("name", "method", "message"),
+    [
+        ("search_key", lambda self: "other", "isn't indexed"),
+        ("searchable_as", classmethod(lambda cls: ""), "empty index name"),
+    ],
+)
+async def test_models_that_cannot_be_indexed_are_reported(
+    app: App, monkeypatch: pytest.MonkeyPatch, name: str, method: Any, message: str
+) -> None:
+    reported: list[str] = []
+
+    class _Reporter:
+        async def report(self, exc: BaseException, **context: Any) -> None:
+            reported.append(str(exc))
+
+    monkeypatch.setattr(app, "error_reporter", _Reporter())
+    if name == "searchable_as":
+        monkeypatch.setattr(_Note, name, method)
+    else:
+        monkeypatch.setattr(_PinnedNote, name, method, raising=False)
+    await model.create(_PinnedNote, {"title": "Saved"})
+    assert await app.db.table("notes").count() == 1
+    assert len(reported) == 1 and message in reported[0]
+
+
 async def test_suppression_needs_a_unit_of_work() -> None:
     with pytest.raises(ScopeError, match="without_syncing_to_search"), without_syncing_to_search():
         pass

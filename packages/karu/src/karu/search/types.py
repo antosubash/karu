@@ -196,7 +196,7 @@ def _comparable(value: Any) -> Any:
         return int(value) if value.is_integer() else value
     if isinstance(value, datetime) and value.tzinfo is not None:
         return value.astimezone(UTC)
-    return dict(value) if isinstance(value, Mapping) else value
+    return value
 
 
 def _with_sorted_keys(value: Any) -> Any:

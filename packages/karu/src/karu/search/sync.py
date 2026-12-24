@@ -6,6 +6,7 @@ import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
+from inspect import getattr_static
 from typing import Any
 
 from karu._internal.scope import after_commit, require_app
@@ -82,7 +83,16 @@ def wire_searchable_models(app: Any) -> None:
                 exc, phase="search.sync", model=type(record).__qualname__
             )
 
-    async def _sync(record: Any, index_name: str, *, deleted: bool) -> None:
+    async def _sync(record: Any, model_cls: type[Any], *, deleted: bool) -> None:
+        if any(
+            getattr_static(type(record), name) is not getattr_static(model_cls, name)
+            for name in ("searchable_as", "search_key", "to_searchable_array")
+        ):
+            raise SearchError(
+                f"{type(record).__qualname__} isn't indexed, because it changes how "
+                f"{model_cls.__qualname__} is. Register it, with a searchable_as() name of its own."
+            )
+        index_name = resolve_index_name(model_cls)
         doc_id = str(record.search_key()).strip()
         queue = app.config.search.queue.strip()
         # Documents are built now, before anything else changes the record. Jobs reread records
@@ -105,8 +115,8 @@ def wire_searchable_models(app: Any) -> None:
             return
         model_cls = registered_class(app, record)
         if model_cls is not None:
-            index_name, deleted = resolve_index_name(model_cls), isinstance(event, Deleted)
-            await _reported(record, lambda: _sync(record, index_name, deleted=deleted))
+            deleted = isinstance(event, Deleted)
+            await _reported(record, lambda: _sync(record, model_cls, deleted=deleted))
 
     # after_commit=False runs the listeners at once, while without_syncing_to_search() still
     # applies. The engine write itself waits for the commit.

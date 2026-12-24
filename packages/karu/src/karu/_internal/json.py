@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from functools import partial
@@ -150,15 +150,15 @@ def _format_decimal(obj: Decimal) -> str:
 
 def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if convert is not None:
-        obj = convert(obj)
-    if obj is None or type(obj) in (bool, int, float, str):
+    if convert is None and (obj is None or type(obj) in (bool, int, float, str)):
         return obj
     prepare = partial(_prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
         raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
     if bool(getattr(type(obj), "__karu_hidden__", False)):
         return UNSET
+    if convert is not None:
+        obj = convert(obj)
     if isinstance(obj, Sometimes):
         if not obj.is_set:
             return UNSET
@@ -206,6 +206,8 @@ def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> 
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare(obj.model_dump(mode="python"))
+    if isinstance(obj, Mapping):
+        return prepare(dict(obj))
     return obj
 
 
@@ -224,7 +226,8 @@ def _json_fallback(obj: Any) -> Any:
 def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> bytes:
     """Encode obj to UTF-8 JSON bytes using pydantic_core with secret protection.
 
-    ``convert`` may replace any value, at every depth, before its default encoding applies.
+    ``convert`` may replace any value, at every depth, before its default encoding applies. It
+    never gets secret or hidden values.
     """
     prepared = _prepare_for_json(obj, convert)
     if prepared is UNSET:

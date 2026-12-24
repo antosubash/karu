@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from karu.search import (
     SearchQuery,
     create_pgvector_documents_table,
     create_search_documents_table,
+    to_json_document,
 )
 
 _OWNER = UUID("0190a5a0-0000-7000-8000-000000000001")
@@ -299,6 +301,19 @@ async def test_database_engine_refuses_a_vector(tmp_path: Path) -> None:
     async with _database_engine(f"sqlite+aiosqlite:///{tmp_path / 'search.db'}") as engine:
         with pytest.raises(SearchError, match="PgVectorSearchEngine"):
             await _ids(engine, vector=(1.0, 0.0))
+
+
+def test_documents_keep_secret_and_hidden_mappings_out() -> None:
+    class Hidden(dict[str, Any]):
+        __karu_hidden__ = True
+
+    class Secret(dict[str, Any]):
+        __karu_refuse_json__ = True
+
+    document = {"a": Hidden(x=1), "b": MappingProxyType({"n": Decimal("1.0")})}
+    assert to_json_document(document) == {"b": {"n": 1}}
+    with pytest.raises(TypeError, match="secret"):
+        to_json_document({"nested": [Secret(x=1)]})
 
 
 async def test_status_reports_a_missing_table(tmp_path: Path) -> None:

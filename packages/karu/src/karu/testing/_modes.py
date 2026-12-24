@@ -7,8 +7,12 @@ from datetime import datetime, timedelta
 from typing import Any, Self
 
 from karu._internal.clock import FrozenClock
+from karu.auth.contracts import user_type_name
 from karu.session._csrf import CSRF_SKIP_SCOPE_KEY
-from karu.session.session import SESSION_ACT_AS_SCOPE_KEY
+from karu.session.session import (
+    SESSION_ACT_AS_SCOPE_KEY,
+    SESSION_ACT_AS_TYPE_SCOPE_KEY,
+)
 
 __all__ = ["ClientModes", "Restore", "coerce_travel"]
 
@@ -56,6 +60,7 @@ class ClientModes:
     """Mixin giving ``TestClient`` per-request ASGI scope flags (testing-only, never server-set)."""
 
     _acting_as_id: int | str | None = None
+    _acting_as_type: str | None = None
     _csrf_disabled: bool = False
     _clock: FrozenClock
 
@@ -73,13 +78,15 @@ class ClientModes:
         guard (``Authenticate(guard)``, ``SessionGuard.authenticate_request``) resolves the user
         with no login round trip. Applies immediately (until ``acting_as(None)``) and works as a
         context manager restoring the previous identity. Accepts an ``Authenticatable``, a raw
-        user id, or ``None`` to clear. Needs ``StartSession`` in the route's middleware stack.
+        user id, or ``None`` to clear. A raw id passes any guard; a user object only passes guards
+        for its own type. Needs ``StartSession`` in the route's middleware stack.
         """
-        previous = self._acting_as_id
+        previous = self._acting_as_id, self._acting_as_type
         self._acting_as_id = None if user is None else _auth_id(user)
+        self._acting_as_type = None if isinstance(user, int | str | None) else user_type_name(user)
 
         def _restore() -> None:
-            self._acting_as_id = previous
+            self._acting_as_id, self._acting_as_type = previous
 
         return Restore(_restore)
 
@@ -99,5 +106,6 @@ class ClientModes:
     def _apply_request_modes(self, scope: MutableMapping[str, Any]) -> None:
         if self._acting_as_id is not None:
             scope[SESSION_ACT_AS_SCOPE_KEY] = self._acting_as_id
+            scope[SESSION_ACT_AS_TYPE_SCOPE_KEY] = self._acting_as_type
         if self._csrf_disabled:
             scope[CSRF_SKIP_SCOPE_KEY] = True

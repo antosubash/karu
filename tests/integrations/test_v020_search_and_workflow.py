@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
+from pydantic import MISSING
 
 from karu import App, Options, model
 from karu import search as karu_search
@@ -191,9 +192,10 @@ async def test_search_model_auto_sync_direct_and_without_syncing(tmp_path: Path)
             assert res.total == 1
             assert res.hits[0].id == str(p.id)
 
-            # where_eq_if ignores None and applies non-None (including 0)
-            res_none = await karu_search.query(_Product).where_eq_if("category", None).get()
-            assert res_none.total == 1
+            # where_eq_if ignores None and omitted form fields, and applies the rest (including 0)
+            for skipped in (None, MISSING):
+                res_skip = await karu_search.query(_Product).where_eq_if("category", skipped).get()
+                assert res_skip.total == 1
             res_zero = await karu_search.query(_Product).where_eq_if("price", 0).get()
             assert res_zero.total == 0
 

@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Self
 
+from pydantic import MISSING
+
 from karu._internal.scope import current_unit, require_app, require_unit
 from karu.search.engines import NullSearchEngine
 from karu.search.types import (
@@ -89,8 +91,8 @@ class SearchQueryBuilder:
         return replace(self, _filters=merged)
 
     def where_eq_if(self, field_name: str, value: Any) -> SearchQueryBuilder:
-        """Add an exact-equality filter condition when ``value`` is not ``None``."""
-        return self if value is None else self.where(field_name, value)
+        """Filter by ``value``, unless it is None or a form field left out of the request."""
+        return self if value is None or value is MISSING else self.where(field_name, value)
 
     def limit(self, n: int) -> SearchQueryBuilder:
         """Set the maximum number of hits per page."""

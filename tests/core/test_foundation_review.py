@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
+from uuid import UUID
 
 import pydantic
 import pytest
@@ -599,3 +600,17 @@ async def test_numbers_that_json_cannot_hold_are_a_bad_request(number: str) -> N
                 headers={"content-type": "application/json", "accept": "application/json"},
             )
             assert res.status_code == 400
+
+
+async def test_a_strict_model_reads_any_uuid_from_json() -> None:
+    class Order(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(strict=True)
+        id: UUID
+
+    async def check(request: Request) -> Any:
+        return json_response(await request.validate(Order))
+
+    order = {"id": "111111e1-1111-4111-8111-111111111111"}
+    async with TestClient(App(Options(routes=Routes(bare=lambda r: r.post("/", check))))) as client:
+        res = await client.post("/", json=order, headers={"accept": "application/json"})
+    assert (res.status_code, res.json()) == (200, order)

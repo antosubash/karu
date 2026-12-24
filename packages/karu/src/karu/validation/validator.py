@@ -29,15 +29,13 @@ from karu.validation.precognition import (
 )
 from karu.validation.rule import FieldRule, ValidationContext, expand_field_paths, run_rule
 
-_MAYBE_NOT_FINITE_RE = re.compile(rb"NaN|Infinity|\d[eE]\+?\d|\d{300}")
+_MAYBE_NOT_FINITE_RE = re.compile(rb"NaN|Infinity|\d[eE]\+?\d|(?<!\d)\d{300}")
 
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     """Return True when raw JSON bytes can go directly into pydantic-core validate_json()."""
-    if _MAYBE_NOT_FINITE_RE.search(raw_bytes):
-        return False  # the usual path refuses NaN, Infinity and 1e999
     transforms = getattr(request, "_transforms", ())
     for fn in transforms:
         owner = getattr(fn, "__self__", None)
@@ -268,6 +266,8 @@ async def validate_request[T](
     if request.is_json and not request.query_params:
         raw_bytes = await request.body()
         if raw_bytes and can_use_raw_json_fast_path(request, raw_bytes):
+            if _MAYBE_NOT_FINITE_RE.search(raw_bytes):
+                await request.json()  # a bad request for NaN, Infinity and 1e999
             return await validate(
                 cls,
                 raw_bytes,

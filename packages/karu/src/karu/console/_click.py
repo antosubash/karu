@@ -12,6 +12,7 @@ from karu.console.command import Command
 
 __all__ = [
     "build_command",
+    "check_params",
     "help_text",
     "parse",
     "parse_params",
@@ -28,6 +29,9 @@ _REMOVED_HINTS = {
     "migrate:reset": "Karu migrations are forward-only; use migrate:fresh in development.",
     "migrate:refresh": "Karu migrations are forward-only; use migrate:fresh in development.",
 }
+
+
+_COMMON_OPTIONS = frozenset({"force", "isolated", "--force", "--isolated", "-h", "--help"})
 
 
 class _KaruCommand(click.Command):
@@ -79,6 +83,17 @@ def build_command(
             ),
         ],
     )
+
+
+def check_params(command: Command) -> None:
+    """Refuse a parameter that clashes with the options every command has."""
+    for param in getattr(command, "params", ()):
+        taken = _COMMON_OPTIONS & {param.name, *param.opts, *param.secondary_opts}
+        if taken:
+            raise ValueError(
+                f"Command {command.name!r} can't declare {', '.join(sorted(taken))}: "
+                "every command already has --force, --isolated and -h/--help."
+            )
 
 
 def parse(

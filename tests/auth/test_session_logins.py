@@ -26,7 +26,9 @@ from karu.auth import (
     user,
     verify_email_request,
     via_remember,
+    with_user,
 )
+from karu.auth import id as auth_id
 from karu.auth.social import OAuthError
 from karu.auth.social._security import consume_pending_atomic
 from karu.config import DatabaseConfig, read_testing_env
@@ -151,7 +153,7 @@ async def _site(
 
     async def me(request: Request) -> Response:
         del request
-        return json_response({"type": type(user()).__name__})
+        return json_response({"type": type(user()).__name__, "id": auth_id()})
 
     async def logout(request: Request) -> Response:
         await request.app.session_guard.logout(request)
@@ -632,25 +634,43 @@ async def test_password_update_right_after_login_respects_remember_me(remember: 
         assert await site.status("/me", cookie) == (200 if remember else 401)
 
 
-async def test_login_with_a_subclass_of_the_provider_class_lasts() -> None:
-    @model.dataclass(kw_only=True, table="customers")
-    class Staff(Customer):
-        pass
-
-    async def login_staff(request: Request) -> Response:
-        staff = await model.find_or_fail(Staff, 1, db=request.app.db)
-        await request.app.session_guard.login(request, staff, remember=True)
+async def test_guard_only_logs_in_the_class_its_provider_loads() -> None:
+    async def login_admin(request: Request) -> Response:
+        admin = await ModelUsers(Admin).find_by_id(1)
+        with pytest.raises(TypeError, match="loads Customer, not Admin"):
+            await request.app.session_guard.login(request, admin)
         return no_content()
 
-    async with _site(handlers={"/login-staff": login_staff}) as site:
-        assert await site.status("/login-staff") == 204
-        assert await site.status("/me") == 200
-        assert await site.status("/me", site.cookies("remember")) == 200
+    async with _site(handlers={"/login-admin": login_admin}) as site:
+        assert await site.status("/login-admin") == 204
+        assert await site.status("/me") == 401
+
+
+async def test_remember_cookie_is_not_issued_for_a_user_who_did_not_log_in() -> None:
+    async def change_other(request: Request) -> Response:
+        guard, users = request.app.session_guard, request.app.users
+        other = await model.create(
+            Customer, {"email": "bob@example.com", "password": "x"}, db=request.app.db
+        )
+        await guard.login(request, await users.find_by_id(1), remember=True)
+        with with_user(other):
+            await guard.update_password(other, "new-password")
+        return no_content()
+
+    async with _site(handlers={"/change-other": change_other}) as site:
+        assert await site.status("/change-other") == 204
+        cookie = site.cookies("remember")
+        site.client.clear_cookies()
+        response = await site.client.get("/me", headers={**JSON, "Cookie": cookie})
+        assert response.json()["id"] == 1
 
 
 async def test_id_of_another_key_type_is_not_found() -> None:
     async with _site() as site:
         assert await site.users.find_by_id("0b9e5c1e-uuid") is None
+        system = {"id": -1, "email": "system@example.com", "password": "x"}
+        await model.create(Customer, system, db=site.app.db)
+        assert await site.users.find_by_id(-1) is not None
 
 
 async def test_provider_refuses_a_subclass_with_its_own_table() -> None:

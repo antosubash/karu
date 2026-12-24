@@ -44,6 +44,10 @@ def _normalize_path(path: str) -> str:
     return quote("/" + path.removeprefix("/"), safe="/%")
 
 
+def _normalize_host(host: str) -> str:
+    return host.strip().lower().rstrip(".")
+
+
 def _split_url(url: str) -> tuple[str, str, str]:
     """Split a URL or path into what precedes the query, the query, and the ``#fragment``."""
     rest, hash_, fragment = url.partition("#")
@@ -166,12 +170,12 @@ class Generator:
     @staticmethod
     def _fixed_domain(domain: str | None) -> str:
         """Return the one host ``domain`` stands for, or "" for any host or a wildcard."""
-        return domain.strip().lower().rstrip(".") if domain and "*" not in domain else ""
+        return _normalize_host(domain) if domain and "*" not in domain else ""
 
     def _signed_domain(self, domain: str | None) -> str:
         """Return the domain a signature covers; links on the app's own host need none."""
         fixed = self._fixed_domain(domain)
-        return "" if fixed == urlsplit(self.root).hostname else fixed
+        return "" if fixed == _normalize_host(urlsplit(self.root).hostname or "") else fixed
 
     def _build_url(self, raw_path: str, raw_query: str, *, domain: str | None = None) -> str:
         root = self._root_for(domain)

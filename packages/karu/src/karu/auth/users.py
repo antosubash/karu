@@ -56,9 +56,14 @@ class ModelUsers[U]:
         """Convert an id to the key's type; None if it can't be one, such as another table's."""
         pk_type = self._spec.field_types.get(self._spec.pk_field)
         types = get_args(pk_type) or (pk_type,)
-        if int in types:
-            return int(user_id) if str(user_id).isdecimal() else None
-        return str(user_id) if str in types else user_id
+        if str in types:
+            return user_id if type(user_id) in types else str(user_id)
+        if int in types and isinstance(user_id, str):
+            try:
+                return int(user_id)
+            except ValueError:
+                return None
+        return user_id
 
     async def find_by_id(self, user_id: int | str) -> U | None:
         pk = self._coerce_id(user_id)
@@ -86,8 +91,7 @@ class ModelUsers[U]:
         if not isinstance(user, Authenticatable):
             raise authenticatable_type_error(user)
         # The id of a user from another table would name someone else's row here.
-        is_own = isinstance(user, self._model_cls)
-        if not is_own or model.model_spec(type(user)).table != self._spec.table:
+        if type(user) is not self._model_cls:
             stores = self._model_cls.__name__
             raise TypeError(
                 f"This ModelUsers stores {stores}, not {type(user).__name__}: use the provider "

@@ -6,7 +6,7 @@ import hashlib
 import math
 import secrets
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import Any
 
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
@@ -39,7 +39,7 @@ from karu.web.response import Response
 __all__ = ["SessionGuard", "hash_throttle_key", "redirect_intended"]
 
 _DECRYPTED_COOKIES_KEY = "karu.decrypted_cookies"
-_REMEMBERED_KEY = "karu_auth_remembered:"
+_QUEUED_KEY = "karu_auth_remember_cookie:"
 _LOGIN_DOMAIN = "session-login"
 _LOGIN_KEY = (
     "_login"  # session key: {"type": user type, "proofs": [signature]}, next to the user id
@@ -117,8 +117,14 @@ def _is_login_of(sess: Session, u: object) -> bool:
     return isinstance(login, dict) and login.get("type") == user_type_name(u)
 
 
-def _is_same_user(a: Any, b: Any) -> bool:
-    return type(a) is type(b) and a.auth_id() == b.auth_id()
+def _identity(u: Authenticatable) -> tuple[str, str]:
+    return user_type_name(u), str(u.auth_id())
+
+
+def _is_same_user(a: object, b: object) -> bool:
+    if not isinstance(a, Authenticatable) or not isinstance(b, Authenticatable):
+        return False
+    return _identity(a) == _identity(b)
 
 
 class SessionGuard[U]:
@@ -230,11 +236,7 @@ class SessionGuard[U]:
         return sent
 
     def _is_remembered(self, request: Request, u: Authenticatable) -> bool:
-        """Return True if the browser holds, or is about to get, a remember cookie for ``u``."""
-        unit = current_unit()
-        queued = unit.get_extra(f"{_REMEMBERED_KEY}{self._cookie_name}") if unit else None
-        if queued is not None:
-            return bool(queued) and _is_same_user(user(), u)
+        """Return True if the request's remember cookie was issued to ``u`` and still counts."""
         sent = self._read_remember_cookie(request)
         if sent is None or not u.remember_token():
             return False
@@ -259,19 +261,30 @@ class SessionGuard[U]:
             httponly=True,
             samesite="lax",
         )
-        self._queue_cookie(cookie, is_remembered=True)
+        self._queue_cookie(cookie, owner=_identity(u))
         return cookie
 
     def _queue_forget_cookie(self, request: Request) -> Cookie:
         secure, domain, path = _cookie_security(request)
         cookie = forget_cookie(self._cookie_name, path=path, domain=domain, secure=secure)
-        self._queue_cookie(cookie, is_remembered=False)
+        self._queue_cookie(cookie, owner=None)
         return cookie
 
-    def _queue_cookie(self, cookie: Cookie, *, is_remembered: bool) -> None:
+    def _queue_cookie(self, cookie: Cookie, *, owner: tuple[str, str] | None) -> None:
         queue_auth_cookie(cookie)
         if (unit := current_unit()) is not None:  # from now on it decides, not the request's cookie
-            unit.set_extra(f"{_REMEMBERED_KEY}{self._cookie_name}", is_remembered)
+            unit.set_extra(f"{_QUEUED_KEY}{self._cookie_name}", (owner,))
+
+    def _queued_for(self) -> tuple[tuple[str, str] | None] | None:
+        """Return whose remember cookie this request sends: ``(None,)`` if it forgets one."""
+        unit = current_unit()
+        return unit.get_extra(f"{_QUEUED_KEY}{self._cookie_name}") if unit is not None else None
+
+    def _will_be_remembered(self, request: Request, u: Authenticatable) -> bool:
+        queued = self._queued_for()
+        if queued is not None:
+            return queued == (_identity(u),)
+        return self._is_remembered(request, u)
 
     async def authenticate_request(self, request: Request) -> U | None:
         """Resolve the authenticated user from the session or the encrypted remember cookie."""
@@ -348,19 +361,21 @@ class SessionGuard[U]:
             raise authenticatable_type_error(u)
         with reading_from_primary():
             stored = await self._load_user(u.auth_id())
-        # Later requests load the provider's class, which ``u`` can be a subclass of.
-        signed: Authenticatable = u
-        if isinstance(stored, Authenticatable) and stored.auth_password() == u.auth_password():
-            signed = stored
+        if stored is not None and type(stored) is not type(u):
+            raise TypeError(
+                f"This guard loads {type(stored).__name__}, not {type(u).__name__}: use the guard "
+                f"for {type(u).__name__}."
+            )
         cookie: Cookie | None = None
         if remember:
-            if not signed.remember_token():  # keep an existing one: other devices rely on it
-                await self._users.update_remember_token(cast(U, signed), secrets.token_urlsafe(32))
-            u.set_remember_token(signed.remember_token())
-            cookie = self._queue_remember_cookie(request, signed)
-        elif self._cookie_name in request.cookies:  # it would log its user in again later
-            self._queue_forget_cookie(request)
-        self._start_session(request, signed)
+            if isinstance(stored, Authenticatable) and (token := stored.remember_token()):
+                u.set_remember_token(token)  # keep it: other devices rely on it
+            else:
+                await self._users.update_remember_token(u, secrets.token_urlsafe(32))
+            cookie = self._queue_remember_cookie(request, u)
+        elif self._cookie_name in request.cookies or self._queued_for() is not None:
+            self._queue_forget_cookie(request)  # it would log its user in again later
+        self._start_session(request, u)
         if request.session is not None:
             request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         set_current_user(u, remember=False)
@@ -461,7 +476,7 @@ class SessionGuard[U]:
         if request is not None and isinstance(stored, Authenticatable):
             if sess is not None and self._holds_login(request, sess, stored):
                 renewed = [_sign_login(request, stored, _SESSION)]
-            if self._is_remembered(request, stored):
+            if self._will_be_remembered(request, stored):
                 remembered = [_sign_login(request, stored, _REMEMBER)]
         await self._users.update_password(u, hashed)
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))

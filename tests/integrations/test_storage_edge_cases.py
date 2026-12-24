@@ -281,6 +281,24 @@ async def test_writes_that_collide_with_a_file_or_folder(tmp_path: Path) -> None
     assert await disk.list() == ["docs/a.txt"]
 
 
+async def test_the_local_disk_keeps_the_folder_of_the_public_disk(tmp_path: Path) -> None:
+    app = _app(
+        _public_routes,
+        tmp_path,
+        STORAGE_LOCAL_ROOT=str(tmp_path / "app"),
+        STORAGE_PUBLIC_ROOT=str(tmp_path / "app" / "files" / "public"),
+    )
+    async with app:
+        local, public = app.storage.disk("local"), app.storage.disk("public")
+        await local.put("a.txt", b"a")
+        for key in ("files", "files/public"):
+            for write in (local.put(key, b"x"), local.copy("a.txt", key), local.move("a.txt", key)):
+                with pytest.raises(PathConflictError):
+                    await write
+        await public.put("b.txt", b"b")
+        assert await public.list() == ["b.txt"]
+
+
 async def test_a_folder_removed_during_a_write_is_a_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -426,6 +444,29 @@ def test_incomplete_s3_keys_are_an_error(config: S3Config) -> None:
     pytest.importorskip("obstore")
     with pytest.raises(StorageError, match="incomplete"):
         S3Disk(config).temporary_url("a.txt", _MINUTE)
+
+
+async def test_s3_stream_of_an_empty_file_when_the_store_ignores_the_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    obstore = pytest.importorskip("obstore")
+    from obstore.store import MemoryStore
+
+    real_get = obstore.get_async
+
+    async def get_async(store: Any, path: str, *, options: Any = None) -> Any:
+        if options and "range" in options:
+            raise obstore.exceptions.GenericError("Received non-partial response")
+        return await real_get(store, path, options=options)
+
+    monkeypatch.setattr(obstore, "get_async", get_async)
+    disk = S3Disk(S3Config(bucket="b"))
+    disk._store = MemoryStore()
+    await disk.put("empty.bin", b"")
+    await disk.put("full.bin", b"x")
+    assert [c async for c in disk.get_stream("empty.bin")] == []
+    with pytest.raises(StorageError, match="non-partial"):
+        assert [c async for c in disk.get_stream("full.bin")]
 
 
 # --- Fakes -------------------------------------------------------------------------------------

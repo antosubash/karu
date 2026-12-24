@@ -127,7 +127,8 @@ class S3Disk:
 
     async def _starts_past_end(self, norm: str, start: int, exc: Exception) -> bool:
         """Whether a ranged read failed only because ``start`` is at or past the object's end."""
-        if not is_range_out_of_bounds(exc):
+        # Stores differ in how they refuse a range of an empty object, so that is always checked.
+        if start > 0 and not is_range_out_of_bounds(exc):
             return False
         try:
             return start >= (await self.stat(norm)).size

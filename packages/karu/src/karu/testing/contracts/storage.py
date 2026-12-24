@@ -124,6 +124,14 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
                 part == expected, f"get_stream(start={start}, end={end}) mismatch: {part!r}"
             )
 
+        k_empty = _key("bin/empty.bin")
+        created.append(k_empty)
+        await disk.put(k_empty, b"")
+        require_capability(await disk.get(k_empty) == b"", "empty file mismatch")
+        require_capability(
+            [p async for p in disk.get_stream(k_empty)] == [], "stream of an empty file mismatch"
+        )
+
         # A key below an existing file is a missing key
         below = f"{k_txt}/nested.txt"
         require_capability(not await disk.exists(below), "exists() below a file must be False")

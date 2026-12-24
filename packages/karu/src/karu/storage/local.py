@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import os
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from karu.storage._stream_ops import (
 from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,
+    PathConflictError,
     guess_content_type,
     validate_byte_range,
 )
@@ -40,7 +41,10 @@ __all__ = ["LocalDisk"]
 
 
 class LocalDisk(ServedDisk):
-    """Local filesystem disk strictly confined to ``root`` via ``dir_fd`` + ``O_NOFOLLOW``."""
+    """Local filesystem disk strictly confined to ``root`` via ``dir_fd`` + ``O_NOFOLLOW``.
+
+    ``nested_roots`` are the roots of other disks inside this one, whose folders must stay.
+    """
 
     def __init__(
         self,
@@ -52,6 +56,7 @@ class LocalDisk(ServedDisk):
         base_url: str = "",
         encrypter: EncrypterProtocol | None = None,
         clock: Clock | None = None,
+        nested_roots: Sequence[Path] = (),
     ) -> None:
         super().__init__(
             name=name,
@@ -62,6 +67,7 @@ class LocalDisk(ServedDisk):
             clock=clock,
         )
         self._root = Path(root)
+        self._nested_roots = tuple(nested_roots)
 
     @property
     def root(self) -> Path:
@@ -71,6 +77,14 @@ class LocalDisk(ServedDisk):
         """Return the normalized filesystem path under root (does not follow symlinks)."""
         norm = normalize_storage_path(rel_path)
         return self._root / norm
+
+    def _write_key(self, path: str) -> str:
+        """Normalize a key to write, refusing one that needs a file where another root is."""
+        norm = normalize_storage_path(path)
+        target = self._root / norm
+        if any(target == nested or target in nested.parents for nested in self._nested_roots):
+            raise PathConflictError(f"The folder of another disk is in the way of {norm!r}.")
+        return norm
 
     async def get(self, path: str) -> bytes:
         norm = normalize_storage_path(path)
@@ -118,7 +132,7 @@ class LocalDisk(ServedDisk):
         content_type: str | None = None,
     ) -> None:
         del content_type  # Local POSIX disk infers MIME type from key extension on stat/serve.
-        norm = normalize_storage_path(path)
+        norm = self._write_key(path)
         payload = data.encode("utf-8") if isinstance(data, str) else bytes(data)
         await asyncio.to_thread(write_bytes_atomic_safe, self._root, norm, payload)
 
@@ -130,7 +144,7 @@ class LocalDisk(ServedDisk):
         content_type: str | None = None,
     ) -> None:
         del content_type
-        norm = normalize_storage_path(path)
+        norm = self._write_key(path)
         parent_fd, leaf, tmp_fd, tmp_name = await open_temp_shielded(self._root, norm)
         tmp_open = True
         replaced = False
@@ -174,12 +188,12 @@ class LocalDisk(ServedDisk):
 
     async def copy(self, src: str, dst: str) -> None:
         src_norm = normalize_storage_path(src)
-        dst_norm = normalize_storage_path(dst)
+        dst_norm = self._write_key(dst)
         await asyncio.to_thread(copy_file_safe, self._root, src_norm, dst_norm)
 
     async def move(self, src: str, dst: str) -> None:
         src_norm = normalize_storage_path(src)
-        dst_norm = normalize_storage_path(dst)
+        dst_norm = self._write_key(dst)
         await asyncio.to_thread(move_file_safe, self._root, src_norm, dst_norm)
 
     async def stat(self, path: str) -> Metadata:

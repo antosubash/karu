@@ -128,11 +128,13 @@ def build_storage(app: Any) -> Any:
     clock_proxy = AppClockProxy(app)
     disks: dict[str, Any] = {}
 
+    public_root = resolve_app_dir(app, cfg.public_root)
     if "local" not in app._disks:
         base_url, url_prefix = split_storage_url(cfg.local_url)
         disks["local"] = LocalDisk(
             resolve_app_dir(app, cfg.local_root),
             name="local",
+            nested_roots=(public_root,),
             public=False,
             url_prefix=url_prefix,
             base_url=base_url,
@@ -142,7 +144,7 @@ def build_storage(app: Any) -> Any:
     if "public" not in app._disks:
         base_url, url_prefix = split_storage_url(cfg.public_url)
         disks["public"] = LocalDisk(
-            resolve_app_dir(app, cfg.public_root),
+            public_root,
             name="public",
             public=True,
             url_prefix=url_prefix,

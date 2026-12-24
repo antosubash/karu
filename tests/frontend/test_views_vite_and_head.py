@@ -45,6 +45,7 @@ from karu.view import (
     view,
 )
 from karu.vite import Vite
+from karu.web import Response
 
 
 def _write(path: Path, content: str | bytes) -> Path:
@@ -234,7 +235,8 @@ class TestVendorAssetsAndPublish:
         assets.register("ui", pkg_dir)
 
         for safe in ("app.css", "app.js", "icon.png", "font.woff2"):
-            resp = assets.serve_response("ui", safe)
+            version = assets.asset_url("ui", safe).rpartition("?v=")[2]
+            resp = assets.serve_response("ui", safe, version=version)
             assert resp.status == 200
             assert resp.headers["Cache-Control"] == "public, max-age=31536000, immutable"
             assert resp.headers["X-Content-Type-Options"] == "nosniff"
@@ -261,7 +263,7 @@ class TestVendorAssetsAndPublish:
         engine = ViewEngine(app_root / "resources" / "views")
         engine.register_namespace("alpha", pkg_a_views)
         engine.register_namespace("beta", pkg_b_views)
-        assets = VendorAssets()
+        assets = VendorAssets(app_root / "public")
         assets.register("alpha", pkg_a_assets)
         app = SimpleNamespace(root_path=app_root, views=engine, vendor_assets=assets)
 
@@ -293,6 +295,32 @@ class TestVendorAssetsAndPublish:
         )
         assert await cmd.handle(ctx_force) == 0
         assert published_view.read_text(encoding="utf-8") == "<div>v1</div>"
+
+    def test_only_current_urls_are_cached_for_good(self, tmp_path: Path) -> None:
+        _write(tmp_path / "pkg" / "app.js", "one")
+        assets = VendorAssets()
+        assets.register("ui", tmp_path / "pkg")
+        old = assets.asset_url("ui", "app.js").rpartition("?v=")[2]
+        assert "immutable" in _cache_control(assets.serve_response("ui", "app.js", version=old))
+
+        _write(tmp_path / "pkg" / "app.js", "changed")
+        for version in (old, ""):
+            resp = assets.serve_response("ui", "app.js", version=version)
+            assert _cache_control(resp) == "no-cache"
+
+    def test_published_files_replace_the_packages(self, tmp_path: Path) -> None:
+        _write(tmp_path / "pkg" / "app.js", "package")
+        _write(tmp_path / "pkg" / "other.js", "other")
+        published = _write(tmp_path / "public" / "vendor" / "ui" / "app.js", "ours")
+        assets = VendorAssets(tmp_path / "public")
+        assets.register("ui", tmp_path / "pkg")
+        assert assets.resolve_file("ui", "app.js") == published
+        assert assets.resolve_file("ui", "other.js") == tmp_path / "pkg" / "other.js"
+        assert assets.resolve_file("unknown", "app.js") is None
+
+
+def _cache_control(resp: Response) -> str:
+    return resp.headers["cache-control"]
 
 
 class TestVite:
@@ -407,6 +435,26 @@ class TestVite:
         with pytest.raises(FileNotFoundError):
             vite.tags("src/app.ts")
 
+    @pytest.mark.parametrize("half_written", [None, '{"src/app'])
+    def test_pages_keep_working_while_a_build_replaces_the_manifest(
+        self, tmp_path: Path, half_written: str | None
+    ) -> None:
+        manifest = tmp_path / "build" / "manifest.json"
+        _write(manifest, json.dumps({"src/app.ts": {"file": "assets/one.js"}}))
+        vite = Vite(tmp_path, app_env="production")
+        version = vite.version()
+
+        if half_written is None:
+            manifest.unlink()
+        else:
+            _write(manifest, half_written)
+        assert vite.version() == version
+        assert "assets/one.js" in vite.tags("src/app.ts")
+
+        _write(manifest, json.dumps({"src/app.ts": {"file": "assets/second.js"}}))
+        assert vite.version() != version
+        assert "assets/second.js" in vite.tags("src/app.ts")
+
 
 class TestHeadAndJsonLd:
     def test_head_builder_immutability_and_tags(self) -> None:
@@ -461,10 +509,7 @@ class TestHeadAndJsonLd:
         assert '<meta name="twitter:creator" content="@author">' in rendered
         assert '<meta name="twitter:card" content="summary_large_image">' in rendered
 
-        # skip_title=True omits <title>
-        no_title = str(page.render(skip_title=True))
-        assert "<title>" not in no_title
-        assert 'property="og:title"' in no_title
+        assert "\n".join(page.tags()) == rendered
 
         # Feed / Icon raw constructor strings
         minimal = str(Head().feed(Feed("/f.xml")).title("Solo", raw=True).render())

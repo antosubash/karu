@@ -10,7 +10,7 @@ from karu.web._mime import SANDBOX_CSP, STATIC_MIME_TYPES, UNSANDBOXED_STATIC_EX
 from karu.web.request import Request
 from karu.web.response import Response, file, text
 
-__all__ = ["public_asset_handler"]
+__all__ = ["public_asset_handler", "resolve_static_file", "static_file_response"]
 
 _DEFAULT_ALLOW_PREFIXES: tuple[str, ...] = ("css/", "js/", "images/", "fonts/")
 
@@ -34,7 +34,7 @@ def _mount_dir(pattern: str) -> str | None:
     return f"{literal.rsplit('/', 1)[-1]}/"
 
 
-def _safe_static_path(
+def resolve_static_file(
     root: Path,
     rel_path: str,
     *,
@@ -73,7 +73,8 @@ def _safe_static_path(
     return candidate
 
 
-def _serve_static_file(target: Path, *, cache_control: str) -> Response:
+def static_file_response(target: Path, *, cache_control: str) -> Response:
+    """Serve a static file with its media type, sandboxing types that can run scripts."""
     ext = target.suffix.lower()
     media_type = (
         STATIC_MIME_TYPES.get(ext)
@@ -122,12 +123,12 @@ def public_asset_handler(
                 request.set_reason("asset-prefix-not-allowed")
                 return text("Not Found", status=404)
             rel = f"{mount}{rel}"  # "/js/{path:path}" serves public/js/<path>
-        target = _safe_static_path(
+        target = resolve_static_file(
             root, rel, allow_prefixes=prefixes, block_dotfiles=block_dotfiles
         )
         if target is None:
             request.set_reason("asset-not-found")
             return text("Not Found", status=404)
-        return _serve_static_file(target, cache_control=cache_control)
+        return static_file_response(target, cache_control=cache_control)
 
     return _serve_public_asset

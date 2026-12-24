@@ -54,7 +54,15 @@ async def test_starter_routes_models_factories_and_seeders(tmp_path: Path) -> No
         assert made.id is None and made.title == "Unsaved"
         await NoteSeeder.run(client.app.db)
 
-        for bad_note in ([], {"title": ""}, {"title": None}, {"title": False}, {"title": 0}):
+        for bad_note in (
+            [],
+            {"title": ""},
+            {"title": None},
+            {"title": False},
+            {"title": 0},
+            {"title": "x" * 121},
+            {"title": "x", "body": {"a": 1}},
+        ):
             (await client.post("/api/notes", json=bad_note)).assert_status(422)
         created = await client.post("/api/notes", json={"title": "Hello", "body": "World"})
         created.assert_status(201)

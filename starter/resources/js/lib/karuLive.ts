@@ -1,0 +1,192 @@
+import { http, type LiveChannel, type LiveEventHandler, type LiveTransport } from "@inertiajs/core";
+
+export interface KaruLiveOptions {
+  /** WebSocket path or absolute ws(s):// URL. */
+  url?: string;
+  /** Authorization endpoint for private and presence channels. */
+  authEndpoint?: string;
+}
+
+interface Listener {
+  channel: string;
+  event: string;
+  handler: LiveEventHandler;
+}
+
+interface Frame {
+  event?: string;
+  channel?: string;
+  data?: { socket_id?: string };
+}
+
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
+
+function wireName({ type, name }: LiveChannel): string {
+  return type === "public" ? name : `${type}-${name}`;
+}
+
+/**
+ * Connects Inertia's live props to Karu Reverb: `createInertiaApp({ live: karuLive() })`.
+ *
+ * Inertia decides which props to reload and when. This only carries the events, over one socket
+ * that is open while the page has live props.
+ */
+export function karuLive({
+  url = "/ws",
+  authEndpoint = "/broadcasting/auth",
+}: KaruLiveOptions = {}): LiveTransport {
+  const listeners = new Set<Listener>();
+  const unconfirmed = new Set<string>();
+  let socket: WebSocket | null = null;
+  let socketId: string | null = null;
+  let reconnectTimer: number | undefined;
+  let failedAttempts = 0;
+  let reportStatus: (connected: boolean) => void = () => {};
+
+  const isListening = (channel: string): boolean =>
+    [...listeners].some((listener) => listener.channel === channel);
+
+  const send = (event: string, data: Record<string, unknown>): void => {
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ event, data }));
+    }
+  };
+
+  // Inertia reloads the live props when a lost connection is back. Waiting for the server to
+  // confirm every channel first means no event can fall between that reload and the subscription.
+  const settle = (channel: string): void => {
+    if (unconfirmed.delete(channel) && unconfirmed.size === 0) {
+      reportStatus(true);
+    }
+  };
+
+  const reject = (channel: string, reason: unknown): void => {
+    console.warn(`Could not subscribe to the live channel "${channel}".`, reason);
+    settle(channel);
+  };
+
+  const subscribe = async (channel: string): Promise<void> => {
+    unconfirmed.add(channel);
+    if (!/^(private|presence)-/.test(channel)) {
+      send("karu:subscribe", { channel });
+      return;
+    }
+    const usedSocketId = socketId;
+    try {
+      // Inertia's own client adds the XSRF token.
+      const response = await http.getClient().request({
+        method: "post",
+        url: authEndpoint,
+        data: { socket_id: usedSocketId, channel_name: channel },
+        headers: { Accept: "application/json" },
+      });
+      if (usedSocketId === socketId && isListening(channel)) {
+        send("karu:subscribe", { channel, ...JSON.parse(response.data) });
+      }
+    } catch (error) {
+      if (usedSocketId === socketId) {
+        reject(channel, error);
+      }
+    }
+  };
+
+  const receive = (frame: Frame): void => {
+    const channel = frame.channel ?? "";
+    switch (frame.event) {
+      case "karu:connection_established":
+        socketId = frame.data?.socket_id ?? null;
+        failedAttempts = 0;
+        for (const name of new Set([...listeners].map((listener) => listener.channel))) {
+          void subscribe(name);
+        }
+        break;
+      case "karu_internal:subscription_succeeded":
+        settle(channel);
+        break;
+      case "karu:subscription_error":
+        reject(channel, frame.data);
+        break;
+      default:
+        for (const listener of [...listeners]) {
+          if (listener.channel === channel && listener.event === frame.event) {
+            listener.handler(frame.data);
+          }
+        }
+    }
+  };
+
+  const disconnected = (): void => {
+    socket = null;
+    socketId = null;
+    unconfirmed.clear();
+    reportStatus(false);
+  };
+
+  const connect = (): void => {
+    const target = new URL(url, window.location.href);
+    target.protocol = target.protocol.replace("http", "ws");
+    const current = new WebSocket(target);
+    socket = current;
+    current.addEventListener("message", (message: MessageEvent<string>) => {
+      if (current === socket) {
+        receive(JSON.parse(message.data) as Frame);
+      }
+    });
+    current.addEventListener("close", () => {
+      if (current !== socket) {
+        return;
+      }
+      disconnected();
+      const delay = Math.min(RECONNECT_BASE_MS * 2 ** failedAttempts, RECONNECT_MAX_MS);
+      failedAttempts += 1;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect();
+      }, delay);
+    });
+  };
+
+  const close = (): void => {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    failedAttempts = 0;
+    const current = socket;
+    disconnected();
+    current?.close();
+  };
+
+  return {
+    subscribe(channel, event, handler) {
+      const listener = { channel: wireName(channel), event, handler };
+      const isNewChannel = !isListening(listener.channel);
+      listeners.add(listener);
+      if (socketId !== null) {
+        if (isNewChannel) {
+          void subscribe(listener.channel);
+        }
+      } else if (socket === null && reconnectTimer === undefined) {
+        connect();
+      }
+
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          close();
+        } else if (!isListening(listener.channel)) {
+          send("karu:unsubscribe", { channel: listener.channel });
+          settle(listener.channel);
+        }
+      };
+    },
+
+    socketId: () => socketId,
+
+    onStatusChange(callback) {
+      reportStatus = callback;
+      return () => {
+        reportStatus = () => {};
+      };
+    },
+  };
+}

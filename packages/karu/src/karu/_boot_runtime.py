@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+from pathlib import Path
 from typing import Any
 
 from karu._boot_cache import build_cache
@@ -161,6 +162,10 @@ def init_phase4_state(app: Any, registrar: Any) -> None:
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
 
 
+def _public_dir(app: Any) -> Path:
+    return resolve_app_dir(app, app.options.public_path or app.config.views.public_path)
+
+
 def _build_phase4(app: Any, attr: str) -> Any:
     if attr == "head_config":
         from karu.head.models import HeadConfig
@@ -172,15 +177,14 @@ def _build_phase4(app: Any, attr: str) -> Any:
     if attr == "vendor_assets":
         from karu.view.assets import VendorAssets
 
-        assets = VendorAssets()
+        assets = VendorAssets(_public_dir(app))
         for ns, path in app._vendor_asset_dirs.items():
             assets.register(ns, path)
         return assets
     if attr == "vite":
         from karu.vite.vite import Vite
 
-        raw = app.options.public_path or app.config.views.public_path
-        return Vite(resolve_app_dir(app, raw), app_env=app.config.app.env)
+        return Vite(_public_dir(app), app_env=app.config.app.env)
     if attr == "views":
         from karu.head.head import Head
         from karu.view._head_global import HeadGlobal
@@ -272,6 +276,7 @@ async def shutdown_runtime(app: Any) -> None:
                     errors.append(("shutdown_hook", exc))
     await shutdown_phase5(app)
     await shutdown_phase6(app)
+    ssr_client = getattr(getattr(app, "_inertia", None), "ssr_client", None)
     for attr in (
         "_features",
         "_storage",
@@ -287,6 +292,8 @@ async def shutdown_runtime(app: Any) -> None:
         ("redis", app._redis, True),
         ("hasher", app._hasher, False),
     ]
+    if ssr_client is not None:
+        targets.append(("inertia", ssr_client, True))
     for name, _, _ in targets:
         setattr(app, f"_{name}", None)
     if getattr(app, "_owns_db", False) and getattr(app, "_db", None) is not None:

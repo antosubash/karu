@@ -1,4 +1,4 @@
-"""Async Inertia SSR HTTP client with <title> deduplication and safe fallback."""
+"""Async Inertia SSR HTTP client with safe fallback."""
 
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ from typing import Any
 
 import httpx
 
-from karu._internal.fakes import resolve_http_transport
-from karu._internal.json import decode_json, encode_json
+from karu._internal.json import encode_json
+from karu.httpclient.client import Client
+from karu.httpclient.errors import HttpConnectionError
 
 __all__ = ["SSRClient", "SSRResponse"]
 
@@ -25,11 +26,6 @@ class SSRResponse:
 
     head: tuple[str, ...]
     body: str
-
-    @property
-    def has_title(self) -> bool:
-        """Return True when the SSR head includes a <title> tag."""
-        return any("<title" in tag.lower() for tag in self.head)
 
     @property
     def is_full_root(self) -> bool:
@@ -49,8 +45,7 @@ class SSRClient:
         logger: Any = None,
     ) -> None:
         self._url = url
-        self._timeout = timeout
-        self._transport = transport
+        self._http = Client().timeout(timeout).connect_timeout(timeout).with_transport(transport)
         self._logger = logger
 
     @property
@@ -70,31 +65,24 @@ class SSRClient:
     async def render(self, page_dict: Mapping[str, Any]) -> SSRResponse | None:
         """Render page_dict via SSR; return None on any network, status, or payload error."""
         try:
-            body_bytes = encode_json(dict(page_dict))
-            transport = resolve_http_transport(self._transport)
-            async with httpx.AsyncClient(
-                timeout=self._timeout,
-                transport=transport,
-                follow_redirects=False,
-            ) as client:
-                resp = await client.post(
-                    self._url,
-                    content=body_bytes,
-                    headers={"Content-Type": "application/json", "Accept": "application/json"},
-                )
-        except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
+            resp = await self._http.post(
+                self._url,
+                content=encode_json(page_dict),
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+        except (HttpConnectionError, ValueError, TypeError) as exc:
             self._warn(f"SSR request failed for {self._url}: {exc}", error=str(exc))
             return None
 
-        if resp.status_code != 200:
+        if resp.status != 200:
             self._warn(
-                f"SSR endpoint returned HTTP {resp.status_code} for {self._url}.",
-                status=resp.status_code,
+                f"SSR endpoint returned HTTP {resp.status} for {self._url}.",
+                status=resp.status,
             )
             return None
 
         try:
-            data = decode_json(resp.content)
+            data = resp.json()
         except (ValueError, TypeError) as exc:
             self._warn(f"SSR endpoint returned invalid JSON: {exc}", error=str(exc))
             return None
@@ -112,3 +100,7 @@ class SSRClient:
             self._warn("SSR payload 'head' entries must be strings.")
             return None
         return SSRResponse(head=tuple(raw_head), body=raw_body)
+
+    async def close(self) -> None:
+        """Close the connections kept open between pages."""
+        await self._http.close()

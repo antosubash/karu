@@ -34,9 +34,9 @@ async def ping(request: Request) -> Response:
 
 async def not_found(request: Request) -> Response:
     """Render JSON 404 for API requests and the Inertia Error page for web routes."""
-    is_inertia = request.headers.get("x-inertia", "").lower() == "true"
     accept = request.headers.get("accept", "").lower()
-    if request.path.startswith("/api/") or (not is_inertia and "application/json" in accept):
+    wants_json = "application/json" in accept and not request.is_inertia
+    if request.path.startswith("/api/") or wants_json:
         return json_response({"message": "Not Found"}, status=404)
     return await inertia.render(
         "Error",

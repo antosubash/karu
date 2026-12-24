@@ -204,14 +204,13 @@ class StartSession:
             resp = await handle_error(request, exc, debug=debug, errors_cfg=errors_cfg)
         if seeded and sess.user_id == acting_as:
             sess.user_id = original_uid  # acting_as() identity is never persisted to the store
-        is_inertia = request.headers.get("x-inertia", "").lower() == "true"
-        is_inertia_partial = is_inertia and bool(
+        is_inertia_partial = request.is_inertia and bool(
             request.headers.get("x-inertia-partial-component", "")
             or request.headers.get("x-inertia-partial-data", "")
         )
         if (
             request.method == "GET" and resp.status < 400 and not is_inertia_partial
-            and (is_inertia or not request.expects_json())
+            and (request.is_inertia or not request.expects_json())
         ):  # fmt: skip
             sess.set_previous_url(
                 format_full_url(

@@ -6,12 +6,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models import Note
 from karu import inertia, model
-from karu.validation import ValidationError, validate_request
-from karu.web import Request, Response, back, redirect
+from karu.validation import validate_request
+from karu.web import Request, Response, redirect
 
 
 class NoteForm(BaseModel):
-    """Validation schema for creating a note through the web Inertia form."""
+    """Validation schema for creating a note through the web form or the JSON API."""
 
     title: str = Field(default="", min_length=1, max_length=120, validate_default=True)
     body: str | None = None
@@ -30,26 +30,14 @@ class NoteForm(BaseModel):
 
 
 async def index(request: Request) -> Response:
-    """Render the Inertia Notes page with persisted notes and CSRF token."""
+    """Render the Inertia Notes page with persisted notes."""
     paginator = await model.query(Note).order_by("id", "desc").paginate(page=1, per_page=50)
-    csrf_token = request.session.token() if request.session is not None else ""
-    return await inertia.render(
-        "Notes",
-        {"notes": list(paginator.items), "csrf_token": csrf_token},
-        request=request,
-    )
+    return await inertia.render("Notes", {"notes": paginator.items}, request=request)
 
 
 async def store(request: Request) -> Response:
     """Validate and persist a note submitted via the Inertia web form."""
-    try:
-        form = await validate_request(request, NoteForm)
-    except ValidationError as exc:
-        if request.session is not None:
-            request.session.flash_errors(exc.errors, bag=exc.bag)
-            if exc.old_input:
-                request.session.flash_input(exc.old_input)
-        return back(request, fallback="/notes").with_status(303)
-    await model.create(Note, {"title": form.title.strip(), "body": form.body})
+    form = await validate_request(request, NoteForm)
+    await model.create(Note, form.model_dump())
     inertia.flash("status", "Note saved.", request=request)
     return redirect("/notes", status=303)

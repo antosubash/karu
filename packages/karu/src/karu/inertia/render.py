@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -31,6 +32,9 @@ __all__ = [
 ]
 
 INERTIA_SHARED_EXTRA_KEY = "karu_inertia_shared"
+_HEAD_PROP = "head"  # what the client's `serverHead: true` option reads
+_ELEMENT_NAME_RE = re.compile(r"^<([a-z]+)")
+_HEAD_KEY_RE = re.compile(r"""^<[^>]*?\sdata-inertia=["']([^"']*)["']""")
 
 
 class _RenderableMarkup(Markup):
@@ -64,6 +68,53 @@ def validate_inertia_location(url: str) -> str:
     if parsed.netloc or not stripped.startswith("/"):
         raise ValueError(f"Relative Inertia location must start with '/': {url!r}.")
     return stripped
+
+
+def _keyed_head_tags(head: Head) -> list[str]:
+    """Render ``head`` with the keys Inertia's client uses to replace the tags on later visits."""
+    return [
+        _ELEMENT_NAME_RE.sub(rf'<\1 data-inertia="server-head-{index}"', tag)
+        for index, tag in enumerate(head.tags())
+    ]
+
+
+def _head_key(tag: str) -> str | None:
+    match = _HEAD_KEY_RE.match(tag)
+    return match[1] if match is not None else None
+
+
+def _merge_head(tags: list[str], ssr_tags: tuple[str, ...]) -> Markup:
+    """Join the page's head with what SSR added: SSR repeats ours, and its own title wins."""
+    ours = {_head_key(tag) for tag in tags}
+    added = [tag for tag in ssr_tags if _head_key(tag) is None or _head_key(tag) not in ours]
+    if any(tag.lower().startswith("<title") for tag in added):
+        tags = [tag for tag in tags if not tag.startswith("<title")]
+    return _RenderableMarkup("\n".join([*tags, *added]))
+
+
+def _reject_head_prop(props: Mapping[str, Any]) -> None:
+    # The client adds this prop's strings to the document as markup, so it must stay Karu's.
+    if _HEAD_PROP in props:
+        raise ValueError(
+            f"The Inertia prop {_HEAD_PROP!r} is reserved for the page's head tags: rename yours, "
+            "or pass head=Head(...) to set the tags."
+        )
+
+
+def location_response(url: str, request: Request | None = None) -> Response:
+    """Return 409 X-Inertia-Location for XHR visits or 303 redirect for full visits."""
+    safe_url = validate_inertia_location(url)
+    if request is None:
+        unit = current_unit()
+        request = unit.request if unit is not None else None
+    if request is None or not request.is_inertia:
+        return redirect(safe_url, status=303).with_vary("X-Inertia")
+    request.set_reason("inertia-location")
+    return (
+        Response(status=409, body=b"")
+        .with_header("X-Inertia-Location", safe_url)
+        .with_vary("X-Inertia")
+    )
 
 
 class InertiaManager:
@@ -143,18 +194,7 @@ class InertiaManager:
 
     def location(self, url: str, *, request: Request | None = None) -> Response:
         """Return 409 X-Inertia-Location for XHR visits or 303 redirect for full visits."""
-        safe_url = validate_inertia_location(url)
-        if request is None:
-            unit = current_unit()
-            request = unit.request if unit is not None else None
-        if request is not None and request.headers.get("x-inertia", "").lower() == "true":
-            request.set_reason("inertia-location")
-            return (
-                Response(status=409, body=b"")
-                .with_header("X-Inertia-Location", safe_url)
-                .with_vary("X-Inertia")
-            )
-        return redirect(safe_url, status=303).with_vary("X-Inertia")
+        return location_response(url, request)
 
     async def render(
         self,
@@ -178,26 +218,20 @@ class InertiaManager:
 
     async def render_page(self, request: Request, page: Page) -> Response:
         """Render a Page descriptor as an Inertia v3 XHR JSON payload or initial HTML view."""
+        head_obj = page.head if page.head is not None else Head(self.head_config)
+        head_tags = _keyed_head_tags(head_obj)
+        shared = self._merged_shared()
+        _reject_head_prop(shared)
+        _reject_head_prop(page.props)
         page_dict = await resolve_page_dict(
             page,
             request,
-            shared_props=self._merged_shared(),
+            shared_props={**shared, _HEAD_PROP: head_tags},
             default_version=self.version(),
             default_encrypt_history=self.cfg.encrypt_history,
         )
-        is_xhr = request.headers.get("x-inertia", "").lower() == "true"
-        props_keys = tuple(page_dict["props"].keys())
-        if is_xhr:
-            self.devtools.record(
-                host=request.host,
-                method=request.method,
-                url=page_dict["url"],
-                component=page.component,
-                status=page.status,
-                is_xhr=True,
-                props_keys=props_keys,
-                ssr_used=False,
-            )
+        if request.is_inertia:
+            self._record_visit(request, page, page_dict)
             return (
                 json_response(page_dict, status=page.status)
                 .with_header("X-Inertia", "true")
@@ -218,12 +252,6 @@ class InertiaManager:
             ssr_body = ssr_res.body if ssr_res is not None else ""
             inertia_body = _RenderableMarkup(f'{page_script}<div id="app">{ssr_body}</div>')
 
-        head_obj = page.head if page.head is not None else Head(self.head_config)
-        skip_title = ssr_res.has_title if ssr_res is not None else False
-        rendered_head = str(head_obj.render(skip_title=skip_title))
-        head_parts = [part for part in (rendered_head, *(ssr_res.head if ssr_res else ())) if part]
-        inertia_head = _RenderableMarkup("\n".join(head_parts))
-
         vendor_fn = (
             self.vendor_assets.asset_url
             if self.vendor_assets is not None
@@ -233,7 +261,7 @@ class InertiaManager:
         context.update(
             {
                 "page": page_dict,
-                "inertia_head": inertia_head,
+                "inertia_head": _merge_head(head_tags, ssr_res.head if ssr_res is not None else ()),
                 "inertia_body": inertia_body,
                 "inertia_page_script": page_script,
                 "head": head_obj,
@@ -244,17 +272,22 @@ class InertiaManager:
         )
         root_view = page.root_view or self.cfg.root_view
         rendered_html = self.views.render(root_view, context)
+        self._record_visit(request, page, page_dict, ssr_used=ssr_res is not None)
+        return html_response(rendered_html, status=page.status).with_vary("X-Inertia")
+
+    def _record_visit(
+        self, request: Request, page: Page, page_dict: Mapping[str, Any], *, ssr_used: bool = False
+    ) -> None:
         self.devtools.record(
             host=request.host,
             method=request.method,
             url=page_dict["url"],
             component=page.component,
             status=page.status,
-            is_xhr=False,
-            props_keys=props_keys,
-            ssr_used=ssr_res is not None,
+            is_xhr=request.is_inertia,
+            props_keys=tuple(page_dict["props"]),
+            ssr_used=ssr_used,
         )
-        return html_response(rendered_html, status=page.status).with_vary("X-Inertia")
 
 
 def _missing_vendor_asset(ns: str, rel_path: str) -> str:

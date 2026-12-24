@@ -125,6 +125,11 @@ class Request(RequestExtMixin):
         return format_full_url(self.root, self._path, self.query_string)
 
     @property
+    def is_inertia(self) -> bool:
+        """Whether Inertia's client sent this request (``X-Inertia: true``)."""
+        return self._headers.get("x-inertia", "").lower() == "true"
+
+    @property
     def host(self) -> str:
         return self._host
 
@@ -232,7 +237,7 @@ class Request(RequestExtMixin):
             self._json_only,
             self._headers.get("x-requested-with", ""),
             self._headers.get("accept", ""),
-            is_inertia=self._headers.get("x-inertia", "").lower() == "true",
+            is_inertia=self.is_inertia,
         )
 
     def transform(self, fn: InputTransform) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import importlib
 import os
@@ -15,13 +16,15 @@ import pytest
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note
 from app.routes import api, web
-from karu import App, Routes, model
+from karu import App, Routes, broadcast, inertia, model
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
-from karu.inertia import broadcast_live
+from karu.inertia import broadcast_live, live
 from karu.reverb import serve as reverb_serve
 from karu.routing import Router
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
 from karu.testing import live_server
+from karu.web import Request, Response
 from karu.web.websocket import WebSocket
 
 
@@ -70,6 +73,23 @@ def _import_playwright_async() -> Any:
         pytest.skip(f"playwright not installed: {exc}")
 
 
+async def _live_notes(request: Request) -> Response:
+    """The starter's Notes page, with ``notes`` as a live prop on the channel in the URL."""
+
+    async def titles() -> list[dict[str, Any]]:
+        return [
+            {"id": n.id, "title": n.title, "body": n.body} for n in await model.query(Note).get()
+        ]
+
+    notes = live(request.path_params["channel"], titles, throttle_ms=0)
+    return await inertia.render("Notes", {"notes": notes}, request=request)
+
+
+def _live_routes(router: Router) -> None:
+    broadcast.routes(router)
+    router.get("/live-notes/{channel}", _live_notes)
+
+
 @pytest.fixture
 async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
     """Boot the starter app + Reverb /ws endpoint on an ephemeral localhost port."""
@@ -93,6 +113,7 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
             await reverb_serve(ws)
 
         router.websocket("/ws", ws_endpoint)
+        router.middleware(EncryptCookies(), StartSession(), ValidateCSRFToken()).group(_live_routes)
         web.register(router, cfg)
 
     opts = dataclasses.replace(
@@ -195,90 +216,55 @@ async def test_starter_notes_csrf_validation_and_flash_round_trip(
     assert page_errors == []
 
 
+async def _add_note_and_broadcast(app: App, title: str, channel: str) -> None:
+    async with app.scope():
+        await model.create(Note, {"title": title, "body": None})
+        await broadcast_live(channel)
+
+
 @pytest.mark.e2e
-async def test_starter_reverb_ws_live_event_triggers_client_reload(
+@pytest.mark.parametrize("channel", ["notes", "private-notes"])
+async def test_live_props_reload_on_broadcast_and_after_a_lost_connection(
     starter_server: tuple[str, App],
     browser_page: tuple[Any, list[str], list[str]],
+    channel: str,
 ) -> None:
     base_url, app = starter_server
     page, console_errors, page_errors = browser_page
+    app.reverb.authorize("private-notes", lambda _requester: True)
 
-    await page.goto(f"{base_url}/notes", wait_until="networkidle")
-    await page.get_by_role("heading", name="Notes", exact=True).wait_for()
+    async def subscribed() -> None:
+        async with asyncio.timeout(10):
+            while channel not in app.reverb.channels():
+                await asyncio.sleep(0.02)
 
-    # Open a real browser WebSocket to Reverb /ws, subscribe to "notes", and trigger
-    # an Inertia partial reload when an `inertia:live` broadcast arrives.
-    subscribed = await page.evaluate(
-        """async () => {
-            window.__liveFrames = [];
-            window.__liveReloadedTitles = null;
-            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-            window.__karuWs = ws;
-            return await new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error('WS subscribe timeout')), 5000);
-                ws.addEventListener('message', async (ev) => {
-                    const frame = JSON.parse(ev.data);
-                    if (frame.event === 'karu:connection_established') {
-                        ws.send(JSON.stringify({
-                            event: 'karu:subscribe',
-                            data: { channel: 'notes' },
-                        }));
-                    } else if (frame.event === 'karu_internal:subscription_succeeded') {
-                        clearTimeout(timer);
-                        resolve(frame.channel);
-                    } else if (frame.event === 'inertia:live') {
-                        window.__liveFrames.push(frame);
-                        const scriptEl = document.querySelector('script[data-page]');
-                        const pageData = scriptEl
-                            ? JSON.parse(scriptEl.textContent || '{}')
-                            : (window.history.state && window.history.state.page) || {};
-                        const version =
-                            (window.history.state &&
-                                window.history.state.page &&
-                                window.history.state.page.version) ||
-                            pageData.version ||
-                            '';
-                        const resp = await fetch('/notes', {
-                            headers: {
-                                'X-Inertia': 'true',
-                                'X-Inertia-Version': version,
-                                'X-Inertia-Partial-Component': 'Notes',
-                                'X-Inertia-Partial-Data': 'notes',
-                                'Accept': 'application/json',
-                            },
-                        });
-                        const payload = await resp.json();
-                        window.__liveReloadedTitles = (payload.props.notes || []).map(
-                            (n) => n.title
-                        );
-                    }
-                });
-                ws.addEventListener('error', () => {
-                    clearTimeout(timer);
-                    reject(new Error('WebSocket error'));
-                });
-            });
-        }"""
-    )
-    assert subscribed == "notes"
+    await page.goto(f"{base_url}/live-notes/{channel}", wait_until="networkidle")
+    await subscribed()
+    await page.evaluate("window.__karuSpaSentinel = 'intact'")
 
-    # Insert a note server-side and broadcast an `inertia:live` invalidation event.
+    await _add_note_and_broadcast(app, "First live note", channel)
+    await page.get_by_role("heading", name="First live note").wait_for()
+
+    # Drop the socket, and add a note that no broadcast announces: only the reload that follows
+    # the new connection can bring it in.
     async with app.scope():
-        await model.create(Note, {"title": "Live Broadcast Note", "body": "Pushed via Reverb"})
-        await broadcast_live("notes", props=["notes"])
+        await model.create(Note, {"title": "Added while offline", "body": None})
+    for conn in list(app.reverb._by_socket.values()):
+        await conn.ws.close()
+    await page.get_by_role("heading", name="Added while offline").wait_for()
 
-    await page.wait_for_function("() => window.__liveReloadedTitles !== null", timeout=5000)
-    frames = await page.evaluate("window.__liveFrames")
-    reloaded_titles = await page.evaluate("window.__liveReloadedTitles")
+    await subscribed()
+    await _add_note_and_broadcast(app, "Second live note", channel)
+    await page.get_by_role("heading", name="Second live note").wait_for()
 
-    assert len(frames) == 1
-    assert frames[0]["event"] == "inertia:live"
-    assert frames[0]["channel"] == "notes"
-    assert frames[0]["data"]["props"] == ["notes"]
-    assert "Live Broadcast Note" in reloaded_titles
+    # Leaving the page closes the socket.
+    await page.get_by_role("link", name="Back to Welcome").click()
+    await page.wait_for_url(f"{base_url}/")
+    async with asyncio.timeout(10):
+        while app.reverb.connection_count():
+            await asyncio.sleep(0.02)
 
-    await page.evaluate("window.__karuWs && window.__karuWs.close()")
+    assert await page.evaluate("window.__karuSpaSentinel") == "intact"
     assert console_errors == []
     assert page_errors == []
 

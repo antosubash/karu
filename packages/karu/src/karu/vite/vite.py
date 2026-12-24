@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -39,6 +40,13 @@ def _validate_asset_path(rel: str) -> str:
     return "/".join(parts)
 
 
+@dataclass(frozen=True, slots=True)
+class _Manifest:
+    entries: dict[str, Any]
+    version: str
+    stamp: tuple[int, int]  # (mtime, size) of the file it was read from
+
+
 class Vite:
     """Render Vite script/style tags with strict local-only HMR and CSP nonce support."""
 
@@ -58,9 +66,7 @@ class Vite:
         self._hot_file = hot_file
         self._app_env = app_env
         self._nonce_fn = nonce_fn
-        self._manifest_cache: dict[str, Any] | None = None
-        self._version_cache: str | None = None
-        self._cache_stamp: tuple[int, int] | None = None
+        self._loaded: _Manifest | None = None
 
     def is_hmr(self) -> bool:
         """Return True ONLY when app_env == 'local' and public/hot exists as a regular file."""
@@ -90,59 +96,53 @@ class Vite:
             return self._public_dir / self._build_dir / self._manifest_name
         return self._public_dir / self._manifest_name
 
-    def _fresh_cache(self) -> bool:
-        """Outside local, keep the cache while manifest.json's (mtime, size) is unchanged.
+    def _load(self) -> _Manifest | None:
+        """Read manifest.json, or return None when it was never there.
 
-        One ``stat()`` per call, so ``vite build`` on a running server is picked up without a
-        restart (and the Inertia version changes, so open pages reload).
+        Outside local it is read again only when its (mtime, size) changes, so ``vite build`` on
+        a running server is picked up without a restart (and the Inertia version changes, so open
+        pages reload). While a build has emptied the directory or is still writing the file, the
+        last good manifest stays in use.
         """
-        if self._app_env == "local":
-            return False
+        path = self._manifest_path()
+        last = self._loaded
         try:
-            st = self._manifest_path().stat()
+            st = path.stat()
+            stamp = (st.st_mtime_ns, st.st_size)
+            if last is not None and last.stamp == stamp:
+                return last
+            raw = path.read_bytes()
+            entries = decode_json(raw)
+            if not isinstance(entries, dict):
+                raise ValueError(f"Vite manifest must be a JSON object: {path}")
         except OSError:
-            self.clear_cache()
-            return False
-        stamp = (st.st_mtime_ns, st.st_size)
-        if stamp != self._cache_stamp:
-            self.clear_cache()
-            self._cache_stamp = stamp
-            return False
-        return True
+            return last
+        except ValueError:
+            if last is None:
+                raise
+            return last
+        loaded = _Manifest(entries, hashlib.sha256(raw).hexdigest()[:12], stamp)
+        if self._app_env != "local":
+            self._loaded = loaded
+        return loaded
 
     def manifest(self) -> dict[str, Any]:
-        """Load Vite manifest.json (cached outside APP_ENV='local' until the file changes)."""
-        if self._fresh_cache() and self._manifest_cache is not None:
-            return self._manifest_cache
-        path = self._manifest_path()
-        if not path.is_file():
-            raise FileNotFoundError(f"Vite manifest not found: {path}")
-        data = decode_json(path.read_bytes())
-        if not isinstance(data, dict):
-            raise ValueError(f"Vite manifest must be a JSON object: {path}")
-        if self._app_env != "local":
-            self._manifest_cache = data
-        return data
+        """Return the entries of Vite's manifest.json."""
+        loaded = self._load()
+        if loaded is None:
+            raise FileNotFoundError(f"Vite manifest not found: {self._manifest_path()}")
+        return loaded.entries
 
     def clear_cache(self) -> None:
-        """Clear cached manifest and version digest on this instance."""
-        self._manifest_cache = None
-        self._version_cache = None
-        self._cache_stamp = None
+        """Forget the loaded manifest, so the next call reads the file again."""
+        self._loaded = None
 
     def version(self) -> str:
         """Return 'hmr' in local HMR mode, short SHA-256 of manifest.json, or '' if absent."""
         if self.is_hmr():
             return "hmr"
-        if self._fresh_cache() and self._version_cache is not None:
-            return self._version_cache
-        path = self._manifest_path()
-        if not path.is_file():
-            return ""
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
-        if self._app_env != "local":
-            self._version_cache = digest
-        return digest
+        loaded = self._load()
+        return loaded.version if loaded is not None else ""
 
     def _nonce_attr(self) -> str:
         if self._nonce_fn is None:
@@ -235,7 +235,7 @@ class Vite:
                 lines.append(f'<script type="module" src="{hot}/{escape(clean)}"{nonce}></script>')
             return Markup("\n".join(lines))  # noqa: S704
 
-        if self._app_env in ("local", "testing") and not self._manifest_path().is_file():
+        if self._app_env in ("local", "testing") and self._load() is None:
             return Markup("")
 
         manifest = self.manifest()

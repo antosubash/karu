@@ -35,6 +35,11 @@ def _has_path(data: Any, path: JsonPath) -> bool:
         return False
 
 
+def _live_channel_name(channel: Mapping[str, str]) -> str:
+    kind, name = channel["type"], channel["name"]
+    return name if kind == "public" else f"{kind}-{name}"
+
+
 def extract_inertia_page(response: httpx.Response) -> dict[str, Any]:
     """Extract the Inertia page dict from either an X-Inertia JSON or initial HTML response."""
     ctype = response.headers.get("content-type", "").lower()
@@ -187,25 +192,19 @@ class AssertableInertia:
         channel: str | None = None,
         event: str | None = None,
     ) -> Self:
-        live = self._page.get("liveProps")
-        if not isinstance(live, Mapping) or key not in live:
+        """Assert that ``key`` is a live prop, listening on ``channel`` (wire name)."""
+        live = self._page.get("liveProps", {})
+        if key not in live:
             raise AssertionError(f"Expected live prop {key!r} in liveProps; got {live!r}.")
-        entry = live[key]
-        if not isinstance(entry, Mapping):
-            raise AssertionError(f"Expected mapping for liveProps[{key!r}]; got {entry!r}.")
-        if channel is not None:
-            channels = entry.get("channels", ())
-            if (
-                isinstance(channels, (str, bytes, bytearray))
-                or not isinstance(channels, Sequence)
-                or channel not in channels
-            ):
-                raise AssertionError(
-                    f"Expected live prop {key!r} on channel {channel!r}; got {channels!r}."
-                )
-        if event is not None and entry.get("event") != event:
+        heard = {
+            (_live_channel_name(listener["channel"]), name)
+            for listener in live[key]["listeners"]
+            for name in listener["events"]
+        }
+        if not any(channel in (None, ch) and event in (None, name) for ch, name in heard):
             raise AssertionError(
-                f"Expected live prop {key!r} event {event!r}; got {entry.get('event')!r}."
+                f"Expected live prop {key!r} on channel {channel!r} for event {event!r}; "
+                f"it listens for {sorted(heard)!r}."
             )
         return self
 

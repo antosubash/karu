@@ -10,7 +10,6 @@ from karu.inertia.live import LiveProp
 from karu.inertia.props import (
     AlwaysProp,
     DeferProp,
-    LazyProp,
     MergeProp,
     OnceProp,
     OptionalProp,
@@ -29,16 +28,8 @@ __all__ = ["INERTIA_FLASH_KEY", "Page", "resolve_page_dict"]
 INERTIA_FLASH_KEY = "_inertia_flash"
 
 
-def _split_csv_header(raw: str) -> set[str]:
-    if not raw:
-        return set()
-    return {item.strip() for item in raw.split(",") if item.strip()}
-
-
-def _is_included_on_partial(key: str, only: set[str], excluded: set[str]) -> bool:
-    if only and key not in only:
-        return False
-    return key not in excluded
+def _csv_header(request: Request, name: str) -> set[str]:
+    return {item.strip() for item in request.headers.get(name, "").split(",") if item.strip()}
 
 
 def _extract_session_errors(request: Request, bag: str) -> dict[str, list[str]]:
@@ -75,19 +66,18 @@ def _extract_default_and_named_errors(request: Request) -> dict[str, Any]:
     return {**default_errors, **named_bags}
 
 
-def _extract_session_flash(request: Request) -> dict[str, Any]:
-    sess = getattr(request, "session", None)
+def _take_session_flash(request: Request) -> dict[str, Any]:
+    """Return the flashed values and forget them, because this page is the one that shows them."""
+    sess = request.session
     if sess is None:
         return {}
-    raw = sess.get(INERTIA_FLASH_KEY) if callable(getattr(sess, "get", None)) else None
-    if isinstance(raw, Mapping):
-        return dict(raw)
-    return {}
+    flashed = sess.pull(INERTIA_FLASH_KEY)
+    return dict(flashed) if isinstance(flashed, Mapping) else {}
 
 
 def _format_request_url(request: Request) -> str:
-    qs = request.query_string
-    return f"{request.path}?{qs}" if qs else request.path
+    path = request.raw_path.decode("latin-1")  # percent-encoded, as the browser sent it
+    return f"{path}?{request.query_string}" if request.query_string else path
 
 
 @dataclass(slots=True)
@@ -131,8 +121,119 @@ class Page:
         return replace(self, status=status)
 
 
-def _is_cursor_paginator(val: Any) -> bool:
-    return callable(getattr(val, "scroll_metadata", None)) and hasattr(val, "items")
+class _PropResolver:
+    """Evaluates the props one request needs and collects what the client must know about them."""
+
+    def __init__(self, request: Request, component: str) -> None:
+        headers = request.headers
+        self.partial = headers.get("x-inertia-partial-component", "") == component
+        self.only = _csv_header(request, "x-inertia-partial-data")
+        self.excluded = _csv_header(request, "x-inertia-partial-except")
+        self.reset = _csv_header(request, "x-inertia-reset")
+        self.held_once_keys = _csv_header(request, "x-inertia-except-once-props")
+        intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
+        self.prepend = intent == "prepend"
+
+        self.props: dict[str, Any] = {}
+        self.deferred_props: dict[str, list[str]] = {}
+        self.merge_props: list[str] = []
+        self.prepend_props: list[str] = []
+        self.deep_merge_props: list[str] = []
+        self.scroll_props: dict[str, dict[str, Any]] = {}
+        self.once_props: dict[str, dict[str, Any]] = {}
+        self.live_props: dict[str, dict[str, Any]] = {}
+
+    def _wants(self, key: str) -> bool:
+        """Whether this visit asks for ``key``: a full visit does, unless the prop itself opts out.
+
+        A dotted path such as ``auth.notes`` asks for the whole ``auth`` prop, which the client
+        merges into the one it has.
+        """
+        if not self.partial:
+            return True
+        asked = not self.only or any(
+            path == key or path.startswith(f"{key}.") for path in self.only
+        )
+        return asked and key not in self.excluded
+
+    async def add(self, key: str, raw: Any) -> None:
+        """Resolve one prop into ``props`` and the metadata the client needs for it."""
+        if isinstance(raw, LiveProp):
+            self.live_props[key] = raw.metadata()
+        if not isinstance(raw, AlwaysProp) and not self._wants(key):
+            return
+
+        match raw:
+            case OptionalProp():
+                if self.partial:
+                    self.props[key] = await eval_prop_value(raw.fn)
+            case DeferProp():
+                if self.partial:
+                    self.props[key] = await eval_prop_value(raw.fn)
+                else:
+                    self.deferred_props.setdefault(raw.group, []).append(key)
+            case OnceProp():
+                await self._add_once(key, raw)
+            case MergeProp():
+                self.props[key] = await eval_prop_value(raw.value)
+                if key not in self.reset:
+                    (self.deep_merge_props if raw.deep else self.merge_props).append(key)
+            case ScrollProp():
+                await self._add_scroll(key, raw)
+            case AlwaysProp() | LiveProp():
+                self.props[key] = await eval_prop_value(raw.value)
+            case _:
+                self.props[key] = await eval_prop_value(raw)
+
+    async def _add_once(self, key: str, prop: OnceProp) -> None:
+        once_key = prop.key or key
+        entry: dict[str, Any] = {"prop": key}
+        self.once_props[once_key] = entry
+        if once_key in self.held_once_keys and not self.partial:
+            return  # the client fills in the value and expiry it already has
+        self.props[key] = await eval_prop_value(prop.fn)
+        expires_ms = resolve_expires_ms(prop.expires)
+        if expires_ms is not None:
+            entry["expiresAt"] = expires_ms
+
+    async def _add_scroll(self, key: str, prop: ScrollProp) -> None:
+        page = await eval_prop_value(prop.value)
+        if not callable(getattr(page, "scroll_metadata", None)):
+            raise TypeError(
+                f"inertia.scroll() prop {key!r} is a {type(page).__name__}, which has no pages: "
+                "pass a paginator, such as the result of a query's cursor_paginate()."
+            )
+        options: dict[str, str] = {}
+        if prop.page_name is not None:
+            options["page_name"] = prop.page_name
+        if prop.current_cursor is not None:
+            options["current_cursor"] = prop.current_cursor
+        meta = page.scroll_metadata(**options)
+        self.scroll_props[key] = {
+            "pageName": meta.page_name,
+            "previousPage": meta.previous_page,
+            "nextPage": meta.next_page,
+            "currentPage": meta.current_page,
+            "reset": key in self.reset,
+        }
+        items = list(page.items)
+        self.props[key] = {prop.wrapper: items} if prop.wrapper else items
+        if key not in self.reset:
+            target = f"{key}.{prop.wrapper}" if prop.wrapper else key
+            (self.prepend_props if self.prepend else self.merge_props).append(target)
+
+    def metadata(self) -> dict[str, Any]:
+        """The page object's non-empty prop metadata, under the names the client reads."""
+        fields = {
+            "deferredProps": self.deferred_props,
+            "mergeProps": self.merge_props,
+            "prependProps": self.prepend_props,
+            "deepMergeProps": self.deep_merge_props,
+            "scrollProps": self.scroll_props,
+            "onceProps": self.once_props,
+            "liveProps": self.live_props,
+        }
+        return {name: value for name, value in fields.items() if value}
 
 
 async def resolve_page_dict(
@@ -144,159 +245,31 @@ async def resolve_page_dict(
     default_encrypt_history: bool = False,
 ) -> dict[str, Any]:
     """Resolve an Inertia v3 page object honoring partial, deferred, merge, scroll, and once."""
-    headers = request.headers
-    partial_comp = headers.get("x-inertia-partial-component", "")
-    is_partial = bool(partial_comp and partial_comp == page.component)
-    only = _split_csv_header(headers.get("x-inertia-partial-data", ""))
-    excluded = _split_csv_header(headers.get("x-inertia-partial-except", ""))
-    reset = _split_csv_header(headers.get("x-inertia-reset", ""))
-    except_once = _split_csv_header(headers.get("x-inertia-except-once-props", ""))
-    error_bag = headers.get("x-inertia-error-bag", "").strip() or "default"
-    merge_intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
+    resolver = _PropResolver(request, page.component)
+    for key, raw in {**shared_props, **page.props}.items():
+        await resolver.add(key, raw)
 
-    merged_raw: dict[str, Any] = dict(shared_props)
-    merged_raw.update(page.props)
-
-    resolved_props: dict[str, Any] = {}
-    deferred_props: dict[str, list[str]] = {}
-    merge_props: list[str] = []
-    prepend_props: list[str] = []
-    deep_merge_props: list[str] = []
-    scroll_props: dict[str, dict[str, Any]] = {}
-    once_props: dict[str, dict[str, Any]] = {}
-    live_props: dict[str, dict[str, Any]] = {}
-
-    for key, raw_val in merged_raw.items():
-        if isinstance(raw_val, AlwaysProp):
-            resolved_props[key] = await eval_prop_value(raw_val.value)
-            continue
-
-        if isinstance(raw_val, (LazyProp, OptionalProp)):
-            if is_partial and key in only and key not in excluded:
-                resolved_props[key] = await eval_prop_value(raw_val.fn)
-            continue
-
-        if isinstance(raw_val, DeferProp):
-            if is_partial:
-                if key in only and key not in excluded:
-                    resolved_props[key] = await eval_prop_value(raw_val.fn)
-            else:
-                deferred_props.setdefault(raw_val.group, []).append(key)
-            continue
-
-        if isinstance(raw_val, OnceProp):
-            once_key = raw_val.key or key
-            explicitly_requested = is_partial and key in only and key not in excluded
-            if is_partial and not _is_included_on_partial(key, only, excluded):
-                continue
-            if once_key in except_once and not explicitly_requested:
-                once_props[once_key] = {"prop": key}
-                continue
-            resolved_props[key] = await eval_prop_value(raw_val.fn)
-            entry: dict[str, Any] = {"prop": key}
-            expires_ms = resolve_expires_ms(raw_val.expires)
-            if expires_ms is not None:
-                entry["expiresAt"] = expires_ms
-            once_props[once_key] = entry
-            continue
-
-        if isinstance(raw_val, LiveProp):
-            live_props[key] = {
-                "channels": list(raw_val.channels),
-                "event": raw_val.event,
-                "throttleMs": raw_val.throttle_ms,
-            }
-            if not is_partial or _is_included_on_partial(key, only, excluded):
-                resolved_props[key] = await eval_prop_value(raw_val.value)
-            continue
-
-        if is_partial and not _is_included_on_partial(key, only, excluded):
-            continue
-
-        if isinstance(raw_val, MergeProp):
-            resolved_props[key] = await eval_prop_value(raw_val.value)
-            if key not in reset:
-                if raw_val.deep:
-                    deep_merge_props.append(key)
-                else:
-                    merge_props.append(key)
-            continue
-
-        if isinstance(raw_val, ScrollProp):
-            evaluated = await eval_prop_value(raw_val.value)
-            is_paginator = _is_cursor_paginator(evaluated)
-            if is_paginator:
-                meta = evaluated.scroll_metadata(
-                    raw_val.page_name,
-                    current_cursor=raw_val.current_cursor,
-                )
-                scroll_props[key] = {
-                    "pageName": meta.page_name,
-                    "previousPage": meta.previous_page,
-                    "nextPage": meta.next_page,
-                    "currentPage": meta.current_page,
-                    "reset": key in reset,
-                }
-                items = list(evaluated.items)
-                resolved_props[key] = {raw_val.wrapper: items} if raw_val.wrapper else items
-            else:
-                resolved_props[key] = evaluated
-                scroll_props[key] = {
-                    "pageName": raw_val.page_name,
-                    "previousPage": None,
-                    "nextPage": None,
-                    "currentPage": raw_val.current_cursor,
-                    "reset": key in reset,
-                }
-            if key not in reset:
-                has_wrapper = bool(raw_val.wrapper) and (
-                    is_paginator
-                    or (isinstance(evaluated, Mapping) and raw_val.wrapper in evaluated)
-                )
-                merge_target = f"{key}.{raw_val.wrapper}" if has_wrapper else key
-                if merge_intent == "prepend":
-                    prepend_props.append(merge_target)
-                else:
-                    merge_props.append(merge_target)
-            continue
-
-        # Explicitly preserve None -> JSON null.
-        resolved_props[key] = await eval_prop_value(raw_val)
-
-    if "errors" not in resolved_props:
+    props = resolver.props
+    if "errors" not in props:
+        error_bag = request.headers.get("x-inertia-error-bag", "").strip() or "default"
         if error_bag != "default":
             bag_errors = _extract_session_errors(request, error_bag)
-            resolved_props["errors"] = {error_bag: bag_errors} if bag_errors else {}
+            props["errors"] = {error_bag: bag_errors} if bag_errors else {}
         else:
-            resolved_props["errors"] = _extract_default_and_named_errors(request)
+            props["errors"] = _extract_default_and_named_errors(request)
 
+    flash_data = {**_take_session_flash(request), **page.flash}
     if page.preserve_big_integers:
-        resolved_props = _stringify_big_ints(resolved_props)
-
-    flash_data = _extract_session_flash(request)
-    if page.flash:
-        flash_data.update(page.flash)
+        props = _stringify_big_ints(props)
+        flash_data = _stringify_big_ints(flash_data)
 
     payload: dict[str, Any] = {
         "component": page.component,
-        "props": resolved_props,
+        "props": props,
         "url": page.url if page.url is not None else _format_request_url(request),
         "version": page.version if page.version is not None else default_version,
+        **resolver.metadata(),
     }
-    if deferred_props:
-        payload["deferredProps"] = deferred_props
-    if merge_props:
-        payload["mergeProps"] = merge_props
-    if prepend_props:
-        payload["prependProps"] = prepend_props
-    if deep_merge_props:
-        payload["deepMergeProps"] = deep_merge_props
-    if scroll_props:
-        payload["scrollProps"] = scroll_props
-    if once_props:
-        payload["onceProps"] = once_props
-    if live_props:
-        payload["liveProps"] = live_props
     if flash_data:
         payload["flash"] = flash_data
 

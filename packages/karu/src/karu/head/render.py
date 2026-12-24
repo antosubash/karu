@@ -140,10 +140,10 @@ def render_head_social(st: Any, full_title: str | None, desc: str | None) -> lis
     return tags
 
 
-def render_head_tags(st: Any, full_title: str | None, *, skip_title: bool = False) -> Markup:
-    """Serialize all configured head state into safe HTML Markup."""
+def render_head_tags(st: Any, full_title: str | None) -> list[Markup]:
+    """Render the configured head state as safe HTML, one element per item."""
     tags: list[str] = []
-    if full_title is not None and not skip_title:
+    if full_title is not None:
         tags.append(f"<title>{escape(guard_text(full_title))}</title>")
     default_desc = st.config.default_description or None
     desc = st.description if st.description is not None else default_desc
@@ -165,4 +165,4 @@ def render_head_tags(st: Any, full_title: str | None, *, skip_title: bool = Fals
     for schema in st.json_ld:
         safe_json = html_safe_json_dumps(schema)
         tags.append(f'<script type="application/ld+json"{nonce_attr}>{safe_json}</script>')
-    return Markup("\n".join(tags))  # noqa: S704
+    return [Markup(tag) for tag in tags]  # noqa: S704

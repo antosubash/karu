@@ -725,6 +725,30 @@ async def test_other_devices_are_not_logged_out_with_a_password_that_was_replace
         assert await site.app.hasher.check("brand-new-password", stored)
 
 
+async def test_password_reset_just_before_the_write_is_not_undone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def logout_others(request: Request) -> Response:
+        guard = request.app.session_guard
+        await guard.authenticate_request(request)
+        update_password = site.users.update_password
+
+        async def reset_first(customer: Customer, hashed: str, **options: Any) -> bool:
+            new_hash = await request.app.hasher.make("brand-new-password")
+            await update_password(await site.customer(), new_hash)
+            return await update_password(customer, hashed, **options)
+
+        monkeypatch.setattr(site.users, "update_password", reset_first)
+        await guard.logout_other_devices(request, PASSWORD)
+        return no_content()
+
+    async with _site(handlers={"/others": logout_others}) as site:
+        await site.login()
+        assert await site.status("/others") == 401
+        stored = (await site.customer()).password
+        assert await site.app.hasher.check("brand-new-password", stored)
+
+
 @pytest.mark.parametrize("remember", [True, False])
 async def test_password_update_right_after_login_respects_remember_me(remember: bool) -> None:
     async def login_and_rehash(request: Request) -> Response:

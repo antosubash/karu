@@ -15,6 +15,7 @@ from karu.auth.contracts import (
 )
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
+from karu.db.query import Query
 
 __all__ = ["ModelUsers", "Users", "hash_remember_token"]
 
@@ -99,19 +100,25 @@ class ModelUsers[U]:
             )
         return user
 
-    async def _update(self, user: U, column: str, value: Any) -> None:
+    def _row(self, user: U) -> Query:
         user_id = self._require_own(user).auth_id()
-        rows = self._resolve_db().table(self._spec.table)
-        await rows.where(self._spec.pk_column, user_id).update({column: value})
+        return self._resolve_db().table(self._spec.table).where(self._spec.pk_column, user_id)
 
     async def update_remember_token(self, user: U, raw_token: str | None) -> None:
         hashed = hash_remember_token(raw_token) if raw_token is not None else None
-        await self._update(user, self._remember_token_col, hashed)
+        await self._row(user).update({self._remember_token_col: hashed})
         cast(Authenticatable, user).set_remember_token(hashed)
 
-    async def update_password(self, user: U, hashed_password: str) -> None:
-        await self._update(user, self._password_col, hashed_password)
+    async def update_password(
+        self, user: U, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        row = self._row(user)
+        if verified is not None:
+            row = row.where(self._password_col, verified)
+        if not await row.update({self._password_col: hashed_password}):
+            return False
         setattr(user, self._password_field, hashed_password)
+        return True
 
     async def mark_email_as_verified(self, user: U) -> None:
         if not isinstance(user, MustVerifyEmail):

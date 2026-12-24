@@ -50,8 +50,11 @@ class _Users:
     async def update_remember_token(self, user: _User, raw_token: str | None) -> None:
         return None
 
-    async def update_password(self, user: _User, hashed_password: str) -> None:
-        return None
+    async def update_password(
+        self, user: _User, hashed_password: str, *, verified: str | None = None
+    ) -> bool:
+        del user, hashed_password, verified
+        return True
 
 
 def _make_app(users: _Users) -> App:

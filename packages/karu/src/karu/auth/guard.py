@@ -494,8 +494,6 @@ class SessionGuard[U: Authenticatable]:
         sess = request.session if request is not None else None
         hashed = await hasher.make(password)
         stored = await self._load_current(u)
-        if verified not in (None, stored.auth_password()):
-            raise UnauthorizedError("The password was changed by another request.")
         renewed: list[str] = []
         remembered: list[str] = []
         if request is not None:
@@ -503,7 +501,8 @@ class SessionGuard[U: Authenticatable]:
                 renewed = [_sign_login(request, stored, _SESSION)]
             if self._is_remembered(request, stored):
                 remembered = [_sign_login(request, stored, _REMEMBER)]
-        await self._users.update_password(u, hashed)
+        if not await self._users.update_password(u, hashed, verified=verified):
+            raise UnauthorizedError("The password was changed by another request.")
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
         # The old proofs count again if a transaction around this is rolled back.
         if request is not None and renewed:

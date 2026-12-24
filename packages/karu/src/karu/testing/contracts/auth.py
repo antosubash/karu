@@ -89,7 +89,10 @@ async def contract_users_provider[U: Authenticatable](
         if existing_user.auth_password() == _CONTRACT_PASSWORD_HASH
         else _CONTRACT_PASSWORD_HASH
     )
-    await users.update_password(existing_user, new_hash)
+    check(
+        await users.update_password(existing_user, new_hash) is True,
+        "update_password() must return True once the hash is stored",
+    )
     check(
         existing_user.auth_password() == new_hash,
         "update_password() must update auth_password() on the user instance",
@@ -98,4 +101,17 @@ async def contract_users_provider[U: Authenticatable](
     check(
         reloaded is not None and reloaded.auth_password() == new_hash,
         "update_password() must persist the new password hash for subsequent lookups",
+    )
+    replaced = await users.update_password(existing_user, "$never-stored", verified="$other-hash")
+    reloaded = await users.find_by_id(uid)
+    check(
+        replaced is False
+        and existing_user.auth_password() == new_hash
+        and reloaded is not None
+        and reloaded.auth_password() == new_hash,
+        "update_password(verified=...) must change nothing when another hash is stored",
+    )
+    check(
+        await users.update_password(existing_user, f"{new_hash}_3", verified=new_hash) is True,
+        "update_password(verified=...) must replace the hash it names",
     )

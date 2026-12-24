@@ -79,6 +79,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - Setting `session.user_id` no longer logs a user in. Use `SessionGuard.login()`.
   - `SessionGuard.logout_other_devices()` returns nothing, and `SessionGuard(session_store=...)` and `Users.find_by_remember_token()` are gone.
   - `SessionStore.write()` takes `existing=` and returns whether it stored the session, so a request that ends after a logout can't bring the session back. Custom stores need the change; `contract_session_store` checks it.
+  - `Users.update_password()` takes `verified=`, the only hash it may replace, and returns whether it stored the new one, so `logout_other_devices()` can't undo a password reset that happens at the same moment. Custom providers need the change; `contract_users_provider` checks it.
   - `hash_reset_token()` takes the user's id as well, and reset links sent before the upgrade stop working.
   - `verify_email_request()` stores the verification through `Options.users`. For a user that lives in another provider, pass `users=`.
 - **Breaking: signed links are tied to their domain:** A link to a route with a fixed domain other than that of `APP_URL` only works there, `expires` can't be listed in `ignore=`, and repeated query parameters must keep their order. Links to such routes that were signed before stop working.

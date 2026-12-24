@@ -698,3 +698,16 @@ def test_a_finalizer_can_log_while_a_daily_log_line_is_written(tmp_path: Path) -
 )
 def test_secrets_shown_in_messages_are_redacted(text: str) -> None:
     assert "hunter2" not in scrub_value(f"failed: {text}")
+
+
+@pytest.mark.parametrize("value", ["hash(str(pw))", "'cut off", "\\'cut off", "[f(1), {"])
+def test_the_rest_of_a_traceback_stays_readable(value: str) -> None:
+    shown = scrub_value(f"  login(password={value}\nValueError: bad salt length")
+    assert shown == f"  login(password={log.REDACTED}\nValueError: bad salt length"
+
+
+def test_a_tuple_with_field_names_and_no_own_repr_can_be_logged() -> None:
+    class Point(tuple[int, ...]):
+        _fields = ("x", "y")
+
+    assert scrub_value(Point((1, 2))) == "(1, 2)"

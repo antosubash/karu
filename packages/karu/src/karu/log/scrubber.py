@@ -80,11 +80,12 @@ _FIELD_NAME_RE = re.compile(
     r"""\b(\w{1,64})=|(['"])([\w-]{1,64})\2:\s?|\(b?(['"])([\w-]{1,64})\4,\s"""
 )
 # A quoted string (escaped when it is inside another one), a call or collection, or a bare word.
-# A string that was cut off runs to the end of the text, and so does a nested collection.
+# A string that was cut off and a nested collection run to the end of the line, so that the rest
+# of a traceback stays readable.
 _FIELD_VALUE_RE = re.compile(
-    r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))"""
-    r"""|b?\\++(['"]).*?(?:(?<!\\)\\++\1|\Z)"""
-    r"""|[\w.]*[(\[{](?:[^()\[\]{}]*[)\]}]|.*)"""
+    r"""b?(?:'(?:[^'\\]|\\.)*+'|"(?:[^"\\]|\\.)*+"|\\++(['"]).*?(?<!\\)\\++\1|['"][^\n]*)"""
+    r"""|b?\\++['"][^\n]*"""
+    r"""|[\w.]*[(\[{](?:[^()\[\]{}]*[)\]}]|[^\n]*)"""
     r"""|[^\s,)\]}&'"]+""",
     re.DOTALL,
 )
@@ -158,7 +159,7 @@ def _object_fields(value: Any) -> dict[str, Any] | None:
     """
     own_repr = type(value).__repr__
     if isinstance(value, tuple):  # a named tuple
-        if own_repr.__module__ != "collections":
+        if getattr(own_repr, "__module__", None) != "collections":
             return None
         return dict(zip(getattr(value, "_fields", ()), value, strict=False))
     if isinstance(value, BaseModel):

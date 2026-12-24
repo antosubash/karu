@@ -6,9 +6,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from karu._boot import resolve_option_or_factory
+from karu._internal.callables import resolve_option_or_factory
+from karu._internal.clock import AppClockProxy
 from karu._internal.fs import resolve_app_dir
-from karu._internal.redis_config import configured_urls, connection_for
+from karu._internal.redis_config import check_connection
 
 if TYPE_CHECKING:
     from karu.ai.manager import AIManager
@@ -26,14 +27,12 @@ _BUILTIN_SESSION_DRIVERS = frozenset({"cookie", "database", "memory", "file", "r
 _BUILTIN_MAILERS = frozenset({"log", "discard", "memory", "smtp"})
 _BUILTIN_FILESYSTEM_DISKS = frozenset({"local", "public", "memory", "s3"})
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
-_BUILTIN_WORKFLOW_STORES = frozenset({"memory", "database"})
 _BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
 _BUILTIN_AI_STORES = frozenset({"memory", "database"})
 
 __all__ = [
     "ServicesAppMixin",
     "build_feature_manager",
-    "build_http_client",
     "build_mail",
     "build_notifications",
     "build_search",
@@ -99,16 +98,13 @@ def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
 
 
 def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
-    """Validate SESSION_DRIVER, MAIL_MAILER, and FILESYSTEM_DISK loudly at boot."""
+    """Validate the session, mail, storage, feature, search and AI settings at boot."""
     if opts.session_store is None:
         session_driver = cfg.session.driver
         if session_driver not in _BUILTIN_SESSION_DRIVERS:
             errors.append(ValueError(f"Unsupported SESSION_DRIVER: {session_driver!r}."))
         elif session_driver == "redis":
-            try:
-                connection_for("session", configured_urls(opts, cfg), setting="SESSION_DRIVER")
-            except ValueError as exc:
-                errors.append(exc)
+            check_connection("session", opts, cfg, errors)
 
     custom_mailers = set(registrar.mailer_items) | set(opts.mailers or ())
     mailer = _resolve_backend_name(str(cfg.mail.mailer), custom_mailers, _BUILTIN_MAILERS)
@@ -133,10 +129,6 @@ def validate_services_config(opts: Any, cfg: Any, registrar: Any, errors: list[E
         feature_store = cfg.features.store
         if feature_store not in _BUILTIN_FEATURE_STORES:
             errors.append(ValueError(f"Unsupported FEATURE_STORE: {feature_store!r}."))
-    if opts.workflow_store is None:
-        wf_store = cfg.workflow.store
-        if wf_store not in _BUILTIN_WORKFLOW_STORES:
-            errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {wf_store!r}."))
     _validate_search_config(opts, cfg, registrar, errors)
     _validate_ai_config(opts, cfg, errors)
 
@@ -179,7 +171,6 @@ def init_services_state(app: Any, registrar: Any) -> None:
 
 def build_storage(app: Any) -> Any:
     """Create the per-App StorageManager lazily from FilesystemsConfig and overrides."""
-    from karu._boot_runtime import AppClockProxy
     from karu.storage.local import LocalDisk
     from karu.storage.manager import StorageManager
     from karu.storage.memory import MemoryDisk
@@ -229,14 +220,6 @@ def build_storage(app: Any) -> Any:
         str(cfg.default), set(app._disks), _BUILTIN_FILESYSTEM_DISKS
     )
     return StorageManager(default=default_disk, disks=disks)
-
-
-def build_http_client(app: Any) -> Any:
-    """Create the per-App outbound HTTP Client lazily."""
-    from karu.httpclient.client import Client
-
-    _ = app
-    return Client()
 
 
 def build_mail(app: Any) -> Any:
@@ -326,7 +309,6 @@ def build_search(app: Any) -> Any:
 
 def build_feature_manager(app: Any) -> Any:
     """Create the per-App FeatureManager lazily from Options or FeaturesConfig."""
-    from karu._boot_runtime import AppClockProxy
     from karu.feature.manager import FeatureManager
     from karu.feature.store import DatabaseFeatureStore, MemoryFeatureStore
 
@@ -360,6 +342,7 @@ async def shutdown_services(app: Any) -> None:
                 await close_fn()
             except Exception:
                 _logger.exception("Error closing app.http during shutdown.")
+    app._features = app._storage = None
 
 
 class ServicesAppMixin:
@@ -384,7 +367,11 @@ class ServicesAppMixin:
     def http(self) -> Client:
         if self._http is None:
             given = self.options.http_client
-            self._http = given if given is not None else build_http_client(self)
+            if given is None:
+                from karu.httpclient.client import Client
+
+                given = Client()
+            self._http = given
         return self._http
 
     @property

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import click
 
 from karu._internal.json import encode_json_str
@@ -26,10 +24,6 @@ __all__ = [
 
 
 _CONNECTION = ValueOption(["--connection"], help="Queue connection, if not the default.")
-
-
-def _get_queue(c: ConsoleContext) -> Any:
-    return c.require_service("queue", "Queue manager")
 
 
 class QueueWorkCommand:
@@ -65,7 +59,7 @@ class QueueWorkCommand:
         return not (c.params["once"] or c.params["stop_when_empty"])
 
     async def handle(self, c: ConsoleContext) -> int:
-        manager = _get_queue(c)
+        manager = c.require_service("queue", "Queue manager")
         queues = tuple(q.strip() for q in (c.params["queue"] or "").split(",") if q.strip()) or (
             manager.default_queue,
         )
@@ -113,7 +107,7 @@ class QueueFailedCommand:
     params = (_CONNECTION, click.Option(["--json"], is_flag=True, help="Print JSON."))
 
     async def handle(self, c: ConsoleContext) -> int:
-        manager = _get_queue(c)
+        manager = c.require_service("queue", "Queue manager")
         connection = c.params["connection"]
         as_json = c.params["json"]
         drv = manager.use(connection)
@@ -147,7 +141,7 @@ class QueueRetryCommand:
     params = (click.Argument(["uuid"], metavar="UUID|all"), _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:
-        manager = _get_queue(c)
+        manager = c.require_service("queue", "Queue manager")
         target: str = c.params["uuid"]
         connection = c.params["connection"]
         drv = manager.use(connection)
@@ -180,7 +174,7 @@ class QueueForgetCommand:
     params = (click.Argument(["uuid"]), _CONNECTION)
 
     async def handle(self, c: ConsoleContext) -> int:
-        manager = _get_queue(c)
+        manager = c.require_service("queue", "Queue manager")
         fail_uuid: str = c.params["uuid"]
         connection = c.params["connection"]
         drv = manager.use(connection)
@@ -203,7 +197,7 @@ class QueueFlushCommand:
     params = (_CONNECTION,)
 
     async def handle(self, c: ConsoleContext) -> int:
-        manager = _get_queue(c)
+        manager = c.require_service("queue", "Queue manager")
         connection = c.params["connection"]
         drv = manager.use(connection)
         if not isinstance(drv, Failer):
@@ -225,7 +219,7 @@ class QueueClearCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        manager = _get_queue(c)
+        manager = c.require_service("queue", "Queue manager")
         if not c.confirm_to_proceed(
             "Application is in production. Really clear all jobs from the queue?"
         ):

@@ -27,18 +27,12 @@ __all__ = [
     "register_and_validate_routes",
     "resolve_metrics_config",
     "resolve_openapi_config",
-    "resolve_option_or_factory",
     "validate_commands_and_services",
     "validate_features",
     "validate_jobs_and_schedule",
     "validate_migrations_and_listeners",
     "validate_seeders_and_morphs",
 ]
-
-
-def resolve_option_or_factory(opt: Any, app: Any) -> Any:
-    """Resolve an Options backend value that may be an instance or ``Callable[[App], T]``."""
-    return opt(app) if callable(opt) else opt
 
 
 def normalize_log_handlers(

@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 from weakref import WeakValueDictionary
 
-from karu._boot import resolve_option_or_factory
+from karu._internal.callables import resolve_option_or_factory
 from karu.ai._support import AIError, require_ai_extra
 
 if TYPE_CHECKING:

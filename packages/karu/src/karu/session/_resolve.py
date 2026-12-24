@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from karu._boot_runtime import AppClockProxy
+from karu._internal.clock import AppClockProxy
+from karu._internal.redis_config import connection_for
 from karu.session.stores import (
     CookieSessionStore,
     FileSessionStore,
@@ -92,10 +93,9 @@ def resolve_session_store(request: Request, scfg: Any, cookie_name: str) -> Sess
             request, _cache_resolved(app, key, lambda: FileSessionStore(sessions_dir, clock=clock))
         )
     if driver == "redis":
-        from karu._internal.redis_config import connection_for
         from karu.redis.stores import RedisSessionStore
 
-        conn_name = connection_for("session", app.redis.names(), setting="SESSION_DRIVER")
+        conn_name = connection_for("session", app.redis.names())
         prefix = str(getattr(scfg, "prefix", "") or "karu_sess:")
         key = ("redis", conn_name, prefix)
         return _record_scope_store(

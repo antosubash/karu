@@ -19,7 +19,7 @@ from karu import (
     _boot_tools,
     _boot_tracing,
 )
-from karu._internal.clock import SystemClock
+from karu._internal.clock import AppClockProxy, SystemClock
 from karu._internal.errors import KaruError, StartupError
 from karu._internal.protocols import Clock, TelemetryTracer
 from karu._internal.scope import UnitScope, enter_unit, require_app
@@ -175,7 +175,7 @@ class App(
             self.config.app.url,
             route_resolver=compiled_router.resolve_named,
             encrypter=encrypter,
-            clock=_boot_runtime.AppClockProxy(self),
+            clock=AppClockProxy(self),
         )
         self._proxies: Any = proxies
         self.stop_event: asyncio.Event = asyncio.Event()

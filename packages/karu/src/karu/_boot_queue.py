@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from collections.abc import Mapping
 from typing import Any
 
-from karu._boot import resolve_option_or_factory
 from karu._boot_queue_checks import validate_cache_backed_jobs, validate_redis_queue_connections
-from karu._internal.callables import call_with_accepted
-from karu._internal.redis_config import configured_urls, connection_for
+from karu._internal.callables import call_with_accepted, resolve_option_or_factory
+from karu._internal.clock import AppClockProxy
+from karu._internal.redis_config import check_connection, connection_for
 from karu.event.queued import (
     QueuedEventJob,
     validate_queued_listeners,
     wire_queued_events,
 )
-from karu.queue.connections import BUILTIN_QUEUE_CONNECTIONS, QUEUE_PREFIX_RE
+from karu.queue.connections import (
+    BUILTIN_QUEUE_CONNECTIONS,
+    QUEUE_PREFIX_RE,
+    resolve_queue_connections,
+)
 
+_BUILTIN_WORKFLOW_STORES = frozenset({"memory", "database"})
 _logger = logging.getLogger("karu.runtime")
 
 __all__ = [
@@ -41,7 +45,7 @@ def validate_queue_config(
     errors: list[Exception],
     jobs: tuple[Any, ...] = (),
 ) -> None:
-    """Validate QUEUE_DRIVER and required Redis configuration loudly at boot."""
+    """Validate the queue, time zone and WORKFLOW_STORE settings loudly at boot."""
     from karu.dates._tz import resolve_timezone
 
     try:
@@ -62,6 +66,8 @@ def validate_queue_config(
                 "letters, digits and _ - . : { } (e.g. 'myapp_q:')."
             )
         )
+    if opts.workflow_store is None and cfg.workflow.store not in _BUILTIN_WORKFLOW_STORES:
+        errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {cfg.workflow.store!r}."))
     validate_redis_queue_connections(opts, cfg, queue_connections, errors)
     validate_cache_backed_jobs(opts, cfg, jobs, queue_connections, errors)
     driver = cfg.queue.driver
@@ -69,10 +75,7 @@ def validate_queue_config(
         errors.append(ValueError(f"Unsupported QUEUE_DRIVER: {driver!r}."))
         return
     if driver == "redis" and "redis" not in queue_connections:
-        try:
-            connection_for("queue", configured_urls(opts, cfg), setting="QUEUE_DRIVER")
-        except ValueError as exc:
-            errors.append(exc)
+        check_connection("queue", opts, cfg, errors)
 
 
 def init_queue_state(
@@ -114,7 +117,6 @@ def register_framework_jobs(registry: Any) -> None:
 
 def build_queue_manager(app: Any) -> Any:
     """Build the per-App QueueManager with allowlisted jobs and configured drivers."""
-    from karu._boot_runtime import AppClockProxy
     from karu.broadcast.job import BroadcastJob
     from karu.queue.drivers_local import DiscardDriver, MemoryDriver, SyncDriver
     from karu.queue.job import JobRegistry
@@ -131,8 +133,6 @@ def build_queue_manager(app: Any) -> Any:
     registry.register(QueuedEventJob)
     registry.register(BroadcastJob)
     registry.register(RunWorkflowJob)
-
-    from karu.queue.connections import resolve_queue_connections
 
     drivers: dict[str, Any] = resolve_queue_connections(app, app._queue_connections, clock_proxy)
     drivers.setdefault("discard", DiscardDriver())
@@ -166,7 +166,7 @@ def build_queue_manager(app: Any) -> Any:
     elif driver_name == "redis" and "redis" not in drivers:
         from karu.queue.redis_driver import RedisDriver
 
-        conn_name = connection_for("queue", app.redis.names(), setting="QUEUE_DRIVER")
+        conn_name = connection_for("queue", app.redis.names())
         manager.register_driver(
             "redis",
             RedisDriver(
@@ -215,7 +215,6 @@ def build_workflow_store(app: Any) -> Any:
     if opt is not None:
         return resolve_option_or_factory(opt, app)
     if app.config.workflow.store == "database":
-        from karu._boot_runtime import AppClockProxy
         from karu.workflow.store_db import DatabaseWorkflowStore
 
         return DatabaseWorkflowStore(app, clock=AppClockProxy(app))
@@ -224,7 +223,6 @@ def build_workflow_store(app: Any) -> Any:
 
 def build_workflows(app: Any) -> Any:
     """Create the per-App WorkflowManager lazily from Options, WorkflowConfig, and registrations."""
-    from karu._boot_runtime import AppClockProxy
     from karu.workflow.manager import WorkflowManager
 
     return WorkflowManager(
@@ -258,10 +256,7 @@ async def shutdown_queue(app: Any) -> None:
             await runner.stop()
         except Exception:
             _logger.exception("Error stopping TickRunner during shutdown.")
-    with contextlib.suppress(Exception):
-        app._queue = None
-    with contextlib.suppress(Exception):
-        app._workflows = None
+    app._queue = app._workflows = None
 
 
 class QueueAppMixin:

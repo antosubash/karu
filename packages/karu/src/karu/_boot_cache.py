@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from karu._internal.callables import call_with_accepted
+from karu._internal.clock import AppClockProxy
 from karu._internal.fs import resolve_app_dir
-from karu._internal.redis_config import configured_urls, connection_for
+from karu._internal.redis_config import check_connection, connection_for
 
 _logger = logging.getLogger("karu.runtime")
 
@@ -46,21 +47,13 @@ def validate_cache_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     if driver in ("memory", "database", "file", "failover", "discard"):
         return
     if driver == "redis":
-        try:
-            connection_for("cache", configured_urls(opts, cfg), setting="CACHE_DRIVER")
-        except ValueError as exc:
-            errors.append(exc)
+        check_connection("cache", opts, cfg, errors)
         return
     errors.append(ValueError(f"Unsupported CACHE_DRIVER: {driver!r}."))
 
 
-def _build_redis_cache_store(app: Any, clock: Any, *, required: bool = True) -> Any | None:
-    try:
-        conn_name = connection_for("cache", app.redis.names(), setting="CACHE_DRIVER")
-    except ValueError:
-        if required:
-            raise
-        return None
+def _build_redis_cache_store(app: Any, clock: Any) -> Any:
+    conn_name = connection_for("cache", app.redis.names())
     from karu.redis.stores import RedisCacheStore
 
     prefix = app.config.cache.prefix.rstrip(":") + ":"
@@ -71,7 +64,8 @@ def _build_failover_store(app: Any, clock_proxy: Any, memory_cls: Any) -> Any:
     from karu.cache.file_store import FileStore
     from karu.cache.stores_extra import FailoverStore
 
-    redis_store = _build_redis_cache_store(app, clock_proxy, required=False)
+    has_redis = not {"cache", "default"}.isdisjoint(app.redis.names())
+    redis_store = _build_redis_cache_store(app, clock_proxy) if has_redis else None
     cache_dir = _resolve_cache_dir(app)
     file_store: Any | None = None
     try:
@@ -121,7 +115,6 @@ def _resolve_cache_stores(app: Any) -> dict[str, Any] | None:
 
 def build_cache(app: Any) -> Any:
     """Create the per-App CacheManager honoring options.cache_stores and CACHE_DRIVER."""
-    from karu._boot_runtime import AppClockProxy
     from karu.cache.manager import CacheManager
     from karu.cache.stores_local import MemoryStore
 
@@ -130,7 +123,7 @@ def build_cache(app: Any) -> Any:
     if stores is None:
         driver = app.config.cache.driver
         if driver == "redis":
-            stores = {"default": _build_redis_cache_store(app, clock_proxy, required=True)}
+            stores = {"default": _build_redis_cache_store(app, clock_proxy)}
         elif driver == "database":
             from karu.cache.database import DatabaseStore
 

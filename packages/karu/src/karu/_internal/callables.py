@@ -6,7 +6,13 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["await_if_needed", "call_with_accepted", "callable_name", "takes_positional"]
+__all__ = [
+    "await_if_needed",
+    "call_with_accepted",
+    "callable_name",
+    "resolve_option_or_factory",
+    "takes_positional",
+]
 
 
 async def await_if_needed(result: Any) -> Any:
@@ -20,16 +26,29 @@ def callable_name(fn: Any) -> str:
     return str(name or type(fn).__qualname__)
 
 
+def _positional(fn: Callable[..., Any]) -> list[inspect.Parameter] | None:
+    """The positional parameters of ``fn``; ``None`` if it takes ``*args``.
+
+    Raises ``TypeError`` or ``ValueError`` for a callable without a readable signature.
+    """
+    params = inspect.signature(fn).parameters.values()
+    if any(p.kind is p.VAR_POSITIONAL for p in params):
+        return None
+    return [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+
+
 def call_with_accepted(fn: Callable[..., Any], *args: Any) -> Any:
     """Call ``fn`` with as many of ``args`` as it has positional parameters for."""
     try:
-        params = inspect.signature(fn).parameters.values()
+        positional = _positional(fn)
     except (TypeError, ValueError):
-        return fn(*args)
-    if any(p.kind is p.VAR_POSITIONAL for p in params):
-        return fn(*args)
-    positional = [p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
-    return fn(*args[: len(positional)])
+        positional = None
+    return fn(*args) if positional is None else fn(*args[: len(positional)])
+
+
+def resolve_option_or_factory(opt: Any, app: Any) -> Any:
+    """Resolve an Options backend value that may be an instance or ``Callable[[App], T]``."""
+    return opt(app) if callable(opt) else opt
 
 
 def takes_positional(
@@ -41,15 +60,9 @@ def takes_positional(
     never filled in. ``default`` is the answer for a callable without a readable signature.
     """
     try:
-        params = inspect.signature(fn).parameters.values()
+        positional = _positional(fn)
     except (TypeError, ValueError):
         return default
-    if any(p.kind is p.VAR_POSITIONAL for p in params):
+    if positional is None:
         return True
-    wanted = [
-        p
-        for p in params
-        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
-        and (optional or p.default is p.empty)
-    ]
-    return len(wanted) >= count
+    return sum(optional or p.default is p.empty for p in positional) >= count

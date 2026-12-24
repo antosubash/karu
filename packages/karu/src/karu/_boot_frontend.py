@@ -7,13 +7,18 @@ from typing import Any
 
 from karu._internal.fs import resolve_app_dir
 
-__all__ = ["FrontendAppMixin", "build_translations", "init_frontend_state"]
+__all__ = ["FrontendAppMixin", "build_translations", "init_frontend_state", "reset_frontend_state"]
 
 
 def init_frontend_state(app: Any, registrar: Any) -> None:
     """Attach the packages' views and assets, and the lazy state, onto App."""
     app._view_namespaces = dict(registrar.view_namespaces)
     app._vendor_asset_dirs = dict(registrar.vendor_asset_dirs)
+    reset_frontend_state(app)
+
+
+def reset_frontend_state(app: Any) -> None:
+    """Drop what the lazy properties built."""
     app._views = app._vendor_assets = app._vite = app._head_config = app._inertia = None
 
 

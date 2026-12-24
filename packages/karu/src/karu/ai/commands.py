@@ -24,9 +24,7 @@ class AIPruneCommand:
     )
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.app is None:
-            c.error("ai:prune needs an application.")
-            return 1
+        c.require_app()
         count = await c.app.ai.prune(older_than=c.params["older_than"])
         c.info(f"Deleted {count} conversation(s).")
         return 0

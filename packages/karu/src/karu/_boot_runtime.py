@@ -6,15 +6,15 @@ import inspect
 import logging
 from typing import Any
 
-from karu._boot_cache import build_cache
-from karu._boot_cache import validate_cache_config as _validate_cache_config
+from karu._boot_cache import build_cache, validate_cache_config
 from karu._boot_reporter import AppErrorReporter
+from karu._internal.clock import AppClockProxy
+from karu._internal.redis_config import configured_urls
 from karu.config._paths import db_url_problem
 
 _logger = logging.getLogger("karu.runtime")
 
 __all__ = [
-    "AppClockProxy",
     "AppErrorReporter",
     "build_cache",
     "build_hasher",
@@ -97,26 +97,13 @@ def init_core_services(
         proxies = parse_proxies(*cfg.server.trusted_proxies)
     except ValueError as exc:
         errors.append(exc)
-    _validate_cache_config(opts, cfg, errors)
+    validate_cache_config(opts, cfg, errors)
     _validate_db_urls(opts, cfg, errors)
     return app_logger, encrypter, proxies
 
 
-class AppClockProxy:
-    """Delegates clock lookups to the owning App so TestClient travel/freeze applies."""
-
-    __slots__ = ("_app",)
-
-    def __init__(self, app: Any) -> None:
-        self._app = app
-
-    def now(self) -> Any:
-        return self._app.clock.now()
-
-
 def build_redis(app: Any) -> Any:
     """Create the per-App Connections registry from REDIS_URL, CACHE_URL and options.redis_urls."""
-    from karu._internal.redis_config import configured_urls
     from karu.redis.connections import Connections
 
     return Connections(
@@ -161,6 +148,7 @@ def init_core_state(app: Any, registrar: Any) -> None:
 
 async def shutdown_runtime(app: Any) -> None:
     """Close hooks and lazy resources: hooks -> ticks -> http -> cache -> redis -> hasher -> db."""
+    from karu._boot_frontend import reset_frontend_state
     from karu._boot_queue import shutdown_queue
     from karu._boot_services import shutdown_services
 
@@ -178,14 +166,10 @@ async def shutdown_runtime(app: Any) -> None:
                     errors.append(("shutdown_hook", exc))
     await shutdown_queue(app)
     await shutdown_services(app)
+    reset_frontend_state(app)
     for attr in (
-        "_features",
-        "_storage",
         "_rate_limiter",
         "_social",
-        "_views",
-        "_vite",
-        "_inertia",
         "_session_guard",  # it holds the hasher that is closed below
     ):
         setattr(app, attr, None)

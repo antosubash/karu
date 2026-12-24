@@ -65,10 +65,12 @@ def test_redis_urls_come_from_the_environment_and_the_options() -> None:
 
 
 def test_a_service_uses_its_own_redis_connection_before_the_default_one() -> None:
-    assert connection_for("queue", ("default", "queue"), setting="QUEUE_DRIVER") == "queue"
-    assert connection_for("queue", ("default", "cache"), setting="QUEUE_DRIVER") == "default"
+    assert connection_for("queue", ("default", "queue")) == "queue"
+    assert connection_for("queue", ("default", "cache")) == "default"
     with pytest.raises(ValueError, match="QUEUE_DRIVER is 'redis' but no Redis connection"):
-        connection_for("queue", ("cache",), setting="QUEUE_DRIVER")
+        connection_for("queue", ("cache",))
+    with pytest.raises(ValueError, match=r"CACHE_DRIVER is 'redis'.*CACHE_URL or REDIS_URL"):
+        connection_for("cache", ())
 
 
 def test_hooks_get_only_the_arguments_they_ask_for() -> None:

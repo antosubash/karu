@@ -13,6 +13,7 @@ from karu.web.response import Response
 
 DEFAULT_FILE_CHUNK_SIZE = 64 * 1024
 _MAX_RANGES = 100
+_MAX_POSITION_DIGITS = 20  # any file size fits, and int() raises on very long input
 _REPRESENTATION_HEADERS = frozenset(
     {
         "content-length",
@@ -101,6 +102,8 @@ def parse_byte_ranges(http_range: str, file_size: int) -> tuple[list[tuple[int, 
         if (start_s and not (start_s.isascii() and start_s.isdigit())) or (
             end_s and not (end_s.isascii() and end_s.isdigit())
         ):
+            return None, 400
+        if max(len(start_s), len(end_s)) > _MAX_POSITION_DIGITS:
             return None, 400
         if start_s and end_s and int(end_s) < int(start_s):
             return None, 400

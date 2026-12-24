@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
+from functools import partial
 from typing import Any, ClassVar, Final
 from uuid import UUID
 
@@ -160,20 +162,27 @@ def _json_key(key: Any) -> str:
     return str(key)
 
 
-def _prepare_for_json(obj: Any) -> Any:
+def _prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if isinstance(obj, float) and not math.isfinite(obj):
-        raise ValueError(f"Cannot serialize non-finite float {obj!r} to JSON.")
-    if obj is None or type(obj) in (bool, int, float, str):
+    if convert is None and (obj is None or type(obj) in (bool, int, str)):
         return obj
+    prepare = partial(_prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
         raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
     if bool(getattr(type(obj), "__karu_hidden__", False)):
         return UNSET
+    if convert is not None:
+        converted = convert(obj)
+        if converted is not obj:
+            return prepare(converted)
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise ValueError(f"Cannot serialize non-finite float {obj!r} to JSON.")
+        return obj
     if isinstance(obj, Sometimes):
         if not obj.is_set:
             return UNSET
-        return _prepare_for_json(obj.value)
+        return prepare(obj.value)
     if isinstance(obj, Decimal):
         return _format_decimal(obj)
     if isinstance(obj, (datetime, date)):
@@ -191,15 +200,15 @@ def _prepare_for_json(obj: Any) -> Any:
                 raise TypeError(
                     f"Refusing to serialize hidden dict key of type {type(k).__name__} to JSON."
                 )
-            prepared = _prepare_for_json(v)
+            prepared = prepare(v)
             if prepared is not UNSET:
                 out[_json_key(k)] = prepared
         return out
-    if isinstance(obj, (list, tuple)):
-        return [item for item in (_prepare_for_json(v) for v in obj) if item is not UNSET]
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return [item for item in (prepare(v) for v in obj) if item is not UNSET]
     to_json = getattr(type(obj), "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
-        return _prepare_for_json(to_json(obj))
+        return prepare(to_json(obj))
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         hidden: frozenset[str] = frozenset(getattr(obj, "_karu_hidden_fields", ()))
         loaded: frozenset[str] | None = getattr(obj, "_karu_loaded_relations", None)
@@ -211,12 +220,12 @@ def _prepare_for_json(obj: Any) -> Any:
             if loaded is not None and field.name in relations and field.name not in loaded:
                 continue
             val = getattr(obj, field.name)
-            prepared = _prepare_for_json(val)
+            prepared = prepare(val)
             if prepared is not UNSET:
                 out[field.name] = prepared
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
-        return _prepare_for_json(obj.model_dump(mode="python"))
+        return prepare(obj.model_dump(mode="python"))
     return obj
 
 
@@ -232,9 +241,13 @@ def _json_fallback(obj: Any) -> Any:
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
-def encode_json(obj: Any) -> bytes:
-    """Encode obj to UTF-8 JSON bytes using pydantic_core with secret protection."""
-    prepared = _prepare_for_json(obj)
+def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> bytes:
+    """Encode obj to UTF-8 JSON bytes using pydantic_core with secret protection.
+
+    ``convert`` may replace any value, at every depth, before its default encoding applies. It
+    never gets secret or hidden values, and must return a value it already converted unchanged.
+    """
+    prepared = _prepare_for_json(obj, convert)
     if prepared is UNSET:
         return b"null"
     return pydantic_core.to_json(prepared, fallback=_json_fallback)

@@ -5,15 +5,19 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import quote, unquote_to_bytes, urlencode
+from urllib.parse import quote, unquote_plus, unquote_to_bytes, urlencode, urlsplit
 
 from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.crypt.types import MissingKeyError
 from karu.dates import now as date_now
-from karu.storage.contracts import ExpiredSignatureError, InvalidSignatureError, SignedRequest
+from karu.storage.contracts import (
+    ExpiredSignatureError,
+    InvalidSignatureError,
+    SignedRequest,
+    VerifiedStorageSignature,
+)
 from karu.storage.path_safety import normalize_storage_path
 
 STORAGE_URL_DOMAIN = "storage-url"
@@ -22,24 +26,14 @@ _RESERVED_PARAMS = frozenset({b"signature", b"expires", b"filename", b"content_t
 
 __all__ = [
     "STORAGE_URL_DOMAIN",
-    "VerifiedStorageSignature",
     "build_storage_url",
+    "has_signature",
     "normalize_url_prefix",
     "safe_content_disposition",
     "sign_storage_request",
+    "split_storage_url",
     "verify_storage_request",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class VerifiedStorageSignature:
-    """Validated metadata extracted from a signed storage URL."""
-
-    path: str
-    method: str
-    expires_at: datetime
-    filename: str | None = None
-    content_type: str | None = None
 
 
 def safe_content_disposition(filename: str, *, disposition: str = "attachment") -> str:
@@ -65,13 +59,17 @@ def normalize_url_prefix(prefix: str) -> str:
     return f"/{stripped}" if stripped else ""
 
 
-_normalize_prefix = normalize_url_prefix
+def split_storage_url(url: str) -> tuple[str, str]:
+    """Split ``/files`` or ``https://example.com/files`` into a base URL and a route prefix."""
+    parts = urlsplit(url)
+    base = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
+    return base, normalize_url_prefix(parts.path)
 
 
 def build_storage_url(base_url: str, url_prefix: str, path: str) -> str:
     """Join base URL, route prefix, and normalized storage key with safe URL quoting."""
     norm = normalize_storage_path(path)
-    prefix = _normalize_prefix(url_prefix)
+    prefix = normalize_url_prefix(url_prefix)
     base = base_url.rstrip("/")
     return f"{base}{prefix}/{quote(norm, safe='/')}"
 
@@ -83,15 +81,17 @@ def _canonical_payload(
     filename: str | None,
     content_type: str | None,
     *,
-    url_prefix: str = "",
+    url_prefix: str,
+    disk_name: str,
 ) -> bytes:
     parts = [
+        disk_name,
         method.upper(),
-        _normalize_prefix(url_prefix),
+        normalize_url_prefix(url_prefix),
         path,
         str(expires_ts),
-        "" if filename is None else filename,
-        "" if content_type is None else content_type.strip().lower(),
+        filename,
+        None if content_type is None else content_type.strip().lower(),
     ]
     return json.dumps(parts, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 
@@ -116,6 +116,7 @@ def sign_storage_request(
     base_url: str = "",
     filename: str | None = None,
     content_type: str | None = None,
+    disk_name: str = "",
 ) -> SignedRequest:
     """Create an HMAC-SHA256 signed GET or PUT storage request."""
     norm = normalize_storage_path(path)
@@ -127,7 +128,13 @@ def sign_storage_request(
 
     normalized_ct = content_type.strip() if content_type is not None else None
     message = _canonical_payload(
-        verb, norm, expires_ts, filename, normalized_ct, url_prefix=url_prefix
+        verb,
+        norm,
+        expires_ts,
+        filename,
+        normalized_ct,
+        url_prefix=url_prefix,
+        disk_name=disk_name,
     )
     sig = hmac.new(keys[0], message, hashlib.sha256).hexdigest()
 
@@ -144,6 +151,14 @@ def sign_storage_request(
     if normalized_ct is not None:
         headers["Content-Type"] = normalized_ct
     return SignedRequest(method=verb, url=url, headers=headers, expires_at=expires_at)
+
+
+def has_signature(raw_query: bytes) -> bool:
+    """Return whether the query has a ``signature`` parameter, however it is spelled."""
+    return any(
+        unquote_to_bytes(chunk.partition(b"=")[0]).lower() == b"signature"
+        for chunk in raw_query.split(b"&")
+    )
 
 
 def _extract_signed_params(raw_query: bytes) -> dict[bytes, bytes]:
@@ -165,8 +180,6 @@ def _extract_signed_params(raw_query: bytes) -> dict[bytes, bytes]:
 
 
 def _decode_param(raw_val: bytes, label: str) -> str:
-    from urllib.parse import unquote_plus
-
     try:
         return unquote_plus(raw_val.decode("ascii"))
     except UnicodeDecodeError as exc:
@@ -184,6 +197,7 @@ def verify_storage_request(
     clock: Clock | None = None,
     url_prefix: str = "/storage",
     content_type: str | None = None,
+    disk_name: str = "",
 ) -> VerifiedStorageSignature:
     """Strictly verify HMAC-SHA256 signature, expiry, method, and signed Content-Type."""
     norm = normalize_storage_path(path)
@@ -211,7 +225,9 @@ def verify_storage_request(
         else None
     )
 
-    message = _canonical_payload(verb, norm, expires_ts, filename, signed_ct, url_prefix=url_prefix)
+    message = _canonical_payload(
+        verb, norm, expires_ts, filename, signed_ct, url_prefix=url_prefix, disk_name=disk_name
+    )
     matched = any(
         hmac.compare_digest(provided_sig, hmac.new(key, message, hashlib.sha256).hexdigest())
         for key in keys

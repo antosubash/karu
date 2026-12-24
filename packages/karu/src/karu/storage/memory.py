@@ -5,46 +5,44 @@ from __future__ import annotations
 import builtins
 import hashlib
 from collections.abc import AsyncIterable, AsyncIterator
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.dates import now as date_now
+from karu.storage._served_disk import ServedDisk
 from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,
-    SignedRequest,
     guess_content_type,
     validate_byte_range,
 )
 from karu.storage.path_safety import filter_listed_keys, normalize_storage_path
-from karu.storage.signing import (
-    VerifiedStorageSignature,
-    build_storage_url,
-    sign_storage_request,
-    verify_storage_request,
-)
 
 __all__ = ["MemoryDisk"]
 
 
-class MemoryDisk:
+class MemoryDisk(ServedDisk):
     """Thread-safe-in-loop in-memory ``Disk`` for unit tests and ``StorageFake``."""
 
     def __init__(
         self,
         *,
+        name: str = "",
         public: bool = False,
         url_prefix: str = "/storage",
         base_url: str = "",
         encrypter: EncrypterProtocol | None = None,
         clock: Clock | None = None,
     ) -> None:
+        super().__init__(
+            name=name,
+            public=public,
+            url_prefix=url_prefix,
+            base_url=base_url,
+            encrypter=encrypter,
+            clock=clock,
+        )
         self._files: dict[str, tuple[bytes, str, datetime, str]] = {}
-        self.public = public
-        self._url_prefix = url_prefix
-        self._base_url = base_url
-        self._encrypter = encrypter
-        self._clock = clock
 
     def _now(self) -> datetime:
         return self._clock.now() if self._clock is not None else date_now()
@@ -66,12 +64,18 @@ class MemoryDisk:
         data = await self.get(path)
         return data[start:end]
 
-    async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
+    async def get_stream(
+        self,
+        path: str,
+        *,
+        start: int = 0,
+        end: int | None = None,
+        chunk_size: int = 65536,
+    ) -> AsyncIterator[bytes]:
+        validate_byte_range(start, end)
         if chunk_size <= 0:
             raise ValueError("chunk_size must be positive.")
-        data = await self.get(path)
-        if not data:
-            return
+        data = (await self.get(path))[start:end]
         for offset in range(0, len(data), chunk_size):
             yield data[offset : offset + chunk_size]
 
@@ -143,61 +147,3 @@ class MemoryDisk:
 
     async def list(self, prefix: str = "") -> builtins.list[str]:
         return filter_listed_keys(self._files, prefix)
-
-    def url(self, path: str) -> str:
-        return build_storage_url(self._base_url, self._url_prefix, path)
-
-    def temporary_url(
-        self,
-        path: str,
-        expires_in: timedelta,
-        *,
-        filename: str | None = None,
-    ) -> SignedRequest:
-        return sign_storage_request(
-            method="GET",
-            path=path,
-            expires_in=expires_in,
-            encrypter=self._encrypter,
-            clock=self._clock,
-            url_prefix=self._url_prefix,
-            base_url=self._base_url,
-            filename=filename,
-        )
-
-    def temporary_upload_url(
-        self,
-        path: str,
-        expires_in: timedelta,
-        *,
-        content_type: str | None = None,
-    ) -> SignedRequest:
-        return sign_storage_request(
-            method="PUT",
-            path=path,
-            expires_in=expires_in,
-            encrypter=self._encrypter,
-            clock=self._clock,
-            url_prefix=self._url_prefix,
-            base_url=self._base_url,
-            content_type=content_type,
-        )
-
-    def verify_signed_request(
-        self,
-        method: str,
-        path: str,
-        raw_query: str | bytes,
-        *,
-        content_type: str | None = None,
-        url_prefix: str | None = None,
-    ) -> VerifiedStorageSignature:
-        return verify_storage_request(
-            method=method,
-            path=path,
-            raw_query=raw_query,
-            encrypter=self._encrypter,
-            clock=self._clock,
-            url_prefix=self._url_prefix if url_prefix is None else url_prefix,
-            content_type=content_type,
-        )

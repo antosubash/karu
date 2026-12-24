@@ -14,12 +14,20 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
+- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, also behind a CDN.
+- **Nested roots:** by default `storage/app/public`, the root of `public`, is inside `storage/app`, the root of `local`. Keys under `public/` on the `local` disk are therefore the files of the `public` disk. Don't use them for private files, or set `STORAGE_LOCAL_ROOT` to a folder of its own.
+- **Your own disks:** pass `encrypter=` so the disk can sign URLs. The name you register it under (or `name=`) is part of the signature, so a URL signed for one disk is refused by the other. A disk that you mount or sign with but don't register needs `name=` for this.
+- **Content types:** a local disk has nowhere to keep the `content_type` given to `put()`, `put_stream()` or a signed upload, so it serves files by their extension. Use a key with the right extension.
+- **Files and folders:** a key can't be both. Writing `docs` while `docs/a.txt` exists, or the other way around, raises `PathConflictError` (409). Deleting files leaves their folders behind, so a name that was a folder can't become a file.
+
 Use `mount_storage_routes()` or `return await disk_file(..., request=request)` / `return await disk_download(..., request=request)` (both are async) to serve files safely. Every streamed file response sets:
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
 - `Accept-Ranges: bytes` (when size is known), quoted `ETag` (when metadata provides one), and `Last-Modified` (when metadata provides one).
-- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_range(path, start, end)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
+- `Cache-Control: private, no-cache` for a disk that isn't public, so a CDN or proxy can't keep serving a file after its signed URL expired.
+- `charset=utf-8` for `text/*` types that don't name a charset.
+- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_stream(path, start=..., end=...)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
 - Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
 
 ### S3 Disk (`S3Disk`)
@@ -46,11 +54,17 @@ s3 = S3Disk(
 
 > **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
 >
+> **S3 presigned uploads:** S3 accepts any `Content-Type` on a URL from `temporary_upload_url(content_type=...)`, because `obstore.sign()` doesn't sign headers. `LocalDisk` and `MemoryDisk` do refuse another type. When the type matters, check `(await disk.stat(path)).content_type` after the upload.
+>
+> **S3 ranges:** a `Range` download is read in 4 MiB parts. If the object is replaced in the meantime, the download breaks off instead of mixing two versions, and the client can start again.
+>
+> **S3 credentials:** With `access_key_id` and `secret_access_key` set, only those are used, plus `session_token` for temporary keys. Without them, `obstore` looks for credentials in the environment or the machine's role. Signing a URL can then make a network request, so use `await asyncio.to_thread(disk.temporary_url, path, expires_in)`.
+>
 > **Private `S3Disk` and `mount_storage_routes()`:** `mount_storage_routes()` requires `verify_signed_request()` for private disks (implemented by `LocalDisk` and `MemoryDisk`). Passing a private `S3Disk` (`public=False`) fails fast with `TypeError`; serve private S3 objects through explicit routes calling `disk_file()` / `disk_download()` or generate presigned URLs via `S3Disk.temporary_url()`.
 
 ### Signed Requests & Helpers
 
-`karu.storage` also exports `MemoryDisk`, `Disk`, `Metadata`, `SignedRequest`, `VerifiedStorageSignature`, `STORAGE_URL_DOMAIN`, `DEFAULT_MAX_UPLOAD_BYTES`, `guess_content_type`, `normalize_prefix`, `normalize_storage_path`, and errors `StorageError`, `StorageForbiddenError`, `FileNotFoundOnDiskError`, `InvalidSignatureError`, `PathTraversalError`.
+`karu.storage` also exports `MemoryDisk`, `Disk`, `Metadata`, `SignedRequest`, `VerifiedStorageSignature`, `STORAGE_URL_DOMAIN`, `DEFAULT_MAX_UPLOAD_BYTES`, `guess_content_type`, `normalize_prefix`, `normalize_storage_path`, and errors `StorageError`, `StorageForbiddenError`, `FileNotFoundOnDiskError`, `PathConflictError`, `InvalidSignatureError`, `PathTraversalError`.
 
 ## HTTP Client (`karu.httpclient`)
 
@@ -220,8 +234,15 @@ result = await app.search.query("articles", "python").where("tag", "guide").face
 ```
 
 - **Protocol & Types:** `Searchable` (`searchable_as()`, `search_key()`, `to_searchable_array()`), `SearchEngine`, `SearchQuery`, `SearchHit`, `SearchResult`, `SearchError`, `SearchManager`, `SearchQueryBuilder`.
-- **What gets indexed:** a model's document is what its `to_searchable_array()` returns, minus `model.hidden()` and `model.encrypted()` fields, which are dropped on every path (automatic sync, `search.index()` and `search:import`). Only the document's own keys are filtered, so choose fields explicitly when you nest related records. To index something derived from a private field, put it under another key. Plain mappings passed to `search.index()` are indexed as given.
-- **What `search:import` loads:** the model's `all_searchable()` (or `all()`) classmethod if it has one, otherwise every row that is not soft-deleted, hydrated through `karu.model`. A registered class that does not implement `Searchable` and has no loader is refused.
-- **Local & DB Engines:** `NullSearchEngine` (default), `MemorySearchEngine` (full-text token scoring, exact filters, sorting, pagination, facets, cosine vector similarity), `DatabaseSearchEngine` (lazy `karu.db`, `search_documents_migration()`, uses `Query.where_full_text()`), `PgVectorSearchEngine` (lazy `karu.db`, `pgvector_documents_migration()`, pluggable `embedder`, uses `Query.order_by_vector_distance()`).
-- **Your own engine:** implement `SearchEngine` and pass it as `Options(search_engine=...)`.
-- **Sync suppression & CLI:** `with search.without_syncing_to_search():` (or `async with`) suppresses indexing in the active `UnitScope` only (zero global state). Built-in CLI commands: `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`.
+- **Making a model searchable:** list it in `searchable_models` and give it the three `Searchable` methods. `searchable_as()` is a classmethod that names the index, and each index holds one model; startup refuses anything else. `search_key()` is the id a document is stored and removed under, and it replaces an `id` in the document. It must never change, or the old document stays behind; the primary key is the usual choice. Sorting by `id` compares text, so sort by another field for numeric order.
+- **What gets indexed:** a model's document is what its `to_searchable_array()` returns, minus `model.hidden()` and `model.encrypted()` fields, which are dropped on every path (automatic sync, `search.index()` and `search:import`). Only the document's own keys are filtered, so choose fields explicitly when you nest related records. To index something derived from a private field, put it under another key. Plain mappings passed to `search.index()` keep all their fields. Documents and filters are stored and compared as JSON: a `Decimal` becomes a number (a fraction keeps about 15 digits), and a `UUID` or `datetime` becomes text (in UTC if it has a time zone), so you can filter with the Python value. NaN and infinity become null, and are refused in filters.
+- **What `search:import` loads:** the model's `all_searchable()` (or `all()`) classmethod if it has one, otherwise every row that is not soft-deleted, hydrated through `karu.model` and read `--chunk` rows at a time. A loader can be an async generator, to avoid holding all records in memory. A registered class that does not implement `Searchable` and has no loader is refused.
+- **Automatic sync:** creating, updating, deleting or restoring a registered model updates its index after the transaction commits. The row is saved by then, so an engine error is reported to the error reporter and doesn't fail the write. With `SEARCH_QUEUE=<queue name>`, a job reads the row again from the app's default database and indexes what it finds, so late or repeated jobs can't bring back old data. Records saved in another database are indexed right away, without the queue. Register every model class you want synced. A subclass on the same table is indexed as the registered class, without the subclass's own search methods, so mark private fields as `model.hidden()` on the registered class. Register a subclass that has its own table.
+- **Engines** (`SEARCH_DRIVER`, or `Options(search_engine=...)` to pass arguments):
+  - `NullSearchEngine` (`null`, the default) stores and finds nothing.
+  - `MemorySearchEngine` (`memory`) keeps documents in the process, for tests and development.
+  - `DatabaseSearchEngine` (`database`) uses your own database. Add `search_documents_migration()` to your migrations. Text search uses PostgreSQL's full-text search with an index, or `LIKE` on SQLite. For another language pass the same `language="german"` to the migration and the engine. Only the first 200,000 characters of a document are searched.
+  - `PgVectorSearchEngine` (`pgvector`) ranks by similarity on PostgreSQL. Add `pgvector_documents_migration(dimensions=...)`, which also enables the `vector` extension; the database user needs permission for that if it isn't enabled yet. Each document needs an `embedding`, or pass an `embedder` function that turns text into one. A query with only text is embedded too. A query with both text and a `vector` returns the documents that contain the text, closest first. Hits don't include the embedding. The migration creates no HNSW or IVFFlat index; one that you add needs PostgreSQL 17 or later, because equally close documents are also sorted by id.
+- **Order of results:** best match first, with its `score` (higher is better), unless the query has an `order_by`. Scores of different engines can't be compared.
+- **Your own engine:** implement `SearchEngine`, store documents as `to_json_document()` returns them so that filters match, and pass it as `Options(search_engine=...)`.
+- **Sync suppression & CLI:** `with search.without_syncing_to_search():` (or `async with`) suppresses indexing in the current unit of work, such as a request or job. Queue jobs and background work started inside the block still sync. Built-in CLI commands: `search:import [index] [--chunk=<size>]`, `search:flush [index]`, `search:status`.

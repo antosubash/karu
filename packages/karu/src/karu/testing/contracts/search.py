@@ -123,6 +123,22 @@ async def contract_search_engine(
         updated = await engine.search(SearchQuery(index=index, query="updated"))
         check(updated.total == 1 and updated.hits[0].id == "2", "upsert update failed")
 
+    # A repeated id in one batch keeps the last document, and a filter matches an item of a list
+    def tagged(title: str, tags: list[str]) -> dict[str, Any]:
+        embedding = {"embedding": [1.0, 0.0, 0.0]} if vector_only else {}
+        return {"id": "1", "title": title, "category": "python", "tags": tags, **embedding}
+
+    await engine.upsert(index, [tagged("First", ["old"]), tagged("Second", ["new", "guide"])])
+    by_tag = await engine.search(SearchQuery(index=index, vector=probe, filters={"tags": "guide"}))
+    check(
+        [h.document["title"] for h in by_tag.hits] == ["Second"],
+        f"expected the last document with id '1', got {by_tag.hits!r}",
+    )
+
+    if vector_only:
+        narrowed = await engine.search(SearchQuery(index=index, query="rust", vector=probe))
+        check([h.id for h in narrowed.hits] == ["3"], "text beside a vector must narrow the hits")
+
     # Delete
     await engine.delete(index, ["1"])
     after_del = await engine.search(SearchQuery(index=index, vector=probe))

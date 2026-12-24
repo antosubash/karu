@@ -24,6 +24,7 @@ __all__ = [
     "decode_request_json",
     "encode_raw_path",
     "extract_hostname",
+    "is_blank_file",
     "lookup_dot",
     "match_path_patterns",
     "merge_request_input",
@@ -188,6 +189,11 @@ async def decode_request_json(
     return apply_transforms(parsed, transforms)
 
 
+def is_blank_file(value: str | UploadFile) -> bool:
+    """Whether a value is a file input left empty: browsers send a part without name or content."""
+    return isinstance(value, UploadFile) and not value.filename and not value.size
+
+
 async def merge_request_input(
     query_params: QueryParams,
     content_type: str,
@@ -202,7 +208,11 @@ async def merge_request_input(
         if isinstance(payload, Mapping):
             merged.update(payload)
     elif content_type in ("multipart/form-data", "application/x-www-form-urlencoded"):
-        merged.update(multidict_to_dict(list((await load_form()).multi_items()), ()))
+        form = await load_form()
+        for key in form:
+            merged.pop(key, None)  # the form wins over the query, also with an empty file input
+        items = [(key, val) for key, val in form.multi_items() if not is_blank_file(val)]
+        merged.update(multidict_to_dict(items, ()))
     return merged
 
 

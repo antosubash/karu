@@ -32,6 +32,7 @@ from karu.validation import (
     Distinct,
     FieldRule,
     In,
+    MinLen,
     NotIn,
     RequiredIf,
     RequiredWithout,
@@ -554,3 +555,32 @@ async def test_text_that_is_a_json_string_is_decoded_once() -> None:
         res = await client.post_json("/api/x?q=1", '{"a": 1}')
         res.assert_status(422)
         assert list(res.json()["errors"]) == ["__root__"]
+
+
+async def test_live_validation_answers_under_the_name_that_was_asked_for() -> None:
+    class _Company(BaseModel):
+        model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+        kind: str
+        vat_id: str | None = None
+        full_name: str
+
+    rule = field("vat_id", RequiredIf("kind", "company"))
+    for asked in ("vat_id", "vatId", "full_name", "fullName"):
+        with pytest.raises(ValidationError) as caught:
+            await validate(
+                _Company, {"kind": "company"}, rule, validate_only=[asked], precognitive=True
+            )
+        assert list(caught.value.errors) == [asked]
+
+
+async def test_messages_use_the_label_of_an_aliased_field() -> None:
+    class _Named(BaseModel):
+        first_name: str = Field(alias="firstName")
+
+        @classmethod
+        def labels(cls) -> dict[str, str]:
+            return {"first_name": "First name"}
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Named, {"firstName": "a"}, field("first_name", MinLen(3)))
+    assert caught.value.errors == {"firstName": ["The First name must be at least 3."]}

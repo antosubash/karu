@@ -186,6 +186,19 @@ def _rule_data(cls: Any, submitted: Mapping[str, Any], validated: Any) -> dict[s
     return data
 
 
+def _under_requested_names(
+    cls: Any, submitted: Any, errors: Mapping[str, list[str]], validate_only: Sequence[str]
+) -> dict[str, list[str]]:
+    """Move an error from a field's alias to its own name, if the client asked for that one."""
+    selection = FieldSelection(validate_only)
+    out: dict[str, list[str]] = {}
+    for path, messages in errors.items():
+        name = ".".join(locate_one(cls, submitted, path.split(".")).names)
+        key = name if selection.includes(name) and not selection.includes(path) else path
+        out.setdefault(key, []).extend(messages)
+    return out
+
+
 async def validate[T](
     cls: type[T],
     data: Any,
@@ -242,6 +255,8 @@ async def validate[T](
         await _run_phase_2(rules, submitted, errors, base=base, validate_only=validate_only)
 
     if precognitive:
+        if validate_only is not None:
+            errors = _under_requested_names(cls, submitted, errors, validate_only)
         requested = filter_precognition_errors(errors, validate_only, unchecked=unchecked)
         # With an error elsewhere there is no model, so the handler can't go on to a later call.
         if not requested and (final or errors):

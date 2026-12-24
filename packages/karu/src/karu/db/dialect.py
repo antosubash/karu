@@ -68,8 +68,10 @@ def normalize_db_url(raw_url: str) -> tuple[str, str]:
 
 def _infer_pg_array_type(vals: Sequence[Any]) -> sa.types.TypeEngine[Any]:
     sample = vals[0]
-    # A later integer may need more room than the first.
-    return sa.BigInteger() if type(sample) is int else sa.literal(sample).type
+    if isinstance(sample, int) and not isinstance(sample, bool):
+        return sa.BigInteger()  # a later one may need more room than the first
+    inferred = sa.literal(sample).type
+    return sa.Text() if isinstance(inferred, sa.types.NullType) else inferred
 
 
 @dataclass(frozen=True, slots=True)

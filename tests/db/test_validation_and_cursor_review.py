@@ -8,6 +8,7 @@ import re
 from collections.abc import AsyncGenerator
 from datetime import date, time, timedelta
 from decimal import Decimal
+from enum import IntEnum
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -144,6 +145,18 @@ async def test_typed_fields_match_columns_of_any_type(db: DB) -> None:
     await validate(_Refs, data, *rules, db=db)
     assert await db.table("refs").where("n", "5").exists()
     assert await db.table("refs").where_in("n", ["5", "6"]).exists()
+
+
+class _Level(IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+async def test_where_in_accepts_integer_enums(db: DB) -> None:
+    await db.exec("CREATE TABLE levels (n INTEGER)")
+    await db.table("levels").insert({"n": 1})
+    assert await db.table("levels").where_in("n", [_Level.LOW, _Level.HIGH]).pluck("n") == [1]
+    assert await db.table("levels").exists_each("n", list(_Level)) == [True, False]
 
 
 async def test_wildcard_rules_accept_mixed_numbers(db: DB) -> None:

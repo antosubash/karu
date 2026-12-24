@@ -44,7 +44,12 @@ class ValidationContext:
     @property
     def label(self) -> str:
         """The field's name for messages: its entry in the model's ``labels()``, or its path."""
-        return self.label_for(self.field_path)
+        label = self.label_for(self.field_path)
+        if label == self.field_path:  # perhaps an alias, which labels() doesn't list
+            names = ".".join(self.field_names)
+            label = self.label_for(names)
+            return self.field_path if label == names else label
+        return label
 
     def label_for(self, path: str) -> str:
         """Return the model's label for another field, or its path."""

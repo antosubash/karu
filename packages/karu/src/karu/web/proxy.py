@@ -67,8 +67,8 @@ def _parse_forwarded_header(raw: str) -> list[dict[str, str]]:
 def _parse_x_forwarded(headers: MutableHeaders) -> list[dict[str, str]]:
     """Read the ``X-Forwarded-*`` lists as one entry per hop, like ``Forwarded``.
 
-    Proxies append, so the lists are lined up from the right. A list with fewer values than hops
-    was overwritten on the way, and its first value goes for the hops further out.
+    Proxies append, so the lists are lined up from the right. A single value goes for every hop,
+    because a proxy that overwrites the header leaves only one.
     """
     lists = {
         key: values
@@ -85,7 +85,11 @@ def _parse_x_forwarded(headers: MutableHeaders) -> list[dict[str, str]]:
         return []
     hops = len(lists.get("for", ("",)))
     return [
-        {key: values[max(len(values) - distance, 0)] for key, values in lists.items()}
+        {
+            key: values[-distance] if distance <= len(values) else values[0]
+            for key, values in lists.items()
+            if distance <= len(values) or len(values) == 1
+        }
         for distance in range(hops, 0, -1)
     ]
 

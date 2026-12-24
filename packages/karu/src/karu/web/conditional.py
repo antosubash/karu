@@ -29,9 +29,9 @@ NOT_MODIFIED_HEADERS: tuple[str, ...] = (
 
 
 def cache_directives(value: str) -> dict[str, str]:
-    """Parse a ``Cache-Control`` value into lowercase directive names and their arguments."""
-    pairs = (part.partition("=") for part in value.split(","))
-    return {name.strip().lower(): arg.strip().strip('"') for name, _, arg in pairs if name.strip()}
+    """Parse a ``Cache-Control`` value into lowercase directive names and their raw arguments."""
+    pairs = (part.partition("=") for part in _split_quoted_list(value))
+    return {name.strip().lower(): arg.strip() for name, _, arg in pairs}
 
 
 def _normalize_etag(tag: str) -> str:
@@ -41,8 +41,9 @@ def _normalize_etag(tag: str) -> str:
     return cleaned
 
 
-def _split_etag_list(raw: str) -> list[str]:
-    tags: list[str] = []
+def _split_quoted_list(raw: str) -> list[str]:
+    """Split a header on the commas outside double quotes."""
+    items: list[str] = []
     start = 0
     in_quotes = False
     for idx, ch in enumerate(raw):
@@ -51,12 +52,12 @@ def _split_etag_list(raw: str) -> list[str]:
         elif ch == "," and not in_quotes:
             part = raw[start:idx].strip()
             if part:
-                tags.append(part)
+                items.append(part)
             start = idx + 1
     tail = raw[start:].strip()
     if tail:
-        tags.append(tail)
-    return tags
+        items.append(tail)
+    return items
 
 
 def if_none_match_hits(header: str | Sequence[str], etag: str) -> bool:
@@ -66,7 +67,7 @@ def if_none_match_hits(header: str | Sequence[str], etag: str) -> bool:
     for raw in values:
         if not raw.strip():
             continue
-        for candidate in _split_etag_list(raw):
+        for candidate in _split_quoted_list(raw):
             if candidate == "*" or (target and _normalize_etag(candidate) == target):
                 return True
     return False

@@ -131,6 +131,13 @@ def test_x_forwarded_values_follow_the_client_through_two_proxies() -> None:
     assert resolve({**hops, "x-forwarded-proto": "https, http"}) == ("5.5.5.5", True, "app.com")
     # The inner proxy overwrote the value, so it goes for every hop.
     assert resolve({**hops, "x-forwarded-proto": "https"}) == ("5.5.5.5", True, "app.com")
+    three = {"x-forwarded-for": "5.5.5.5, 10.0.0.3, 10.0.0.2"}
+    assert resolve({**three, "x-forwarded-host": "evil.com, inner"})[2] == "app.com"
+
+
+def test_a_wildcard_proxy_believes_only_the_nearest_hop() -> None:
+    headers = {"x-forwarded-for": "6.6.6.6, 5.5.5.5", "x-forwarded-host": "evil.com, app.com"}
+    assert resolve(headers, "*") == ("5.5.5.5", False, "app.com")
 
 
 @pytest.mark.parametrize("extra", ["x-forwarded-prefix", "x-forwarded-port", "x-forwarded-ssl"])
@@ -252,9 +259,15 @@ async def test_watcher_does_not_outrun_an_active_reader() -> None:
 
 
 async def test_a_disconnect_is_noticed_behind_a_large_unread_body() -> None:
-    bounded = BoundedReceive(body_messages(*[b"x" * READ_AHEAD] * 3), max_bytes=10 * READ_AHEAD)
-    await asyncio.wait_for(bounded.watch_disconnect(), 1)
+    receive = body_messages(*[b"x" * READ_AHEAD] * 3)
+    bounded = BoundedReceive(receive, max_bytes=10 * READ_AHEAD, body_timeout=0.05)
+    watcher = asyncio.create_task(bounded.watch_disconnect())
+    await asyncio.sleep(0.01)
+    assert len(receive.left) == 2  # not the whole upload is held in memory
+    await asyncio.wait_for(watcher, 1)
     assert bounded.disconnected.is_set()
+    with pytest.raises(RequestTimeoutError):
+        await bounded.read_all()
 
 
 async def test_a_disconnect_is_noticed_after_the_reader_stopped_early() -> None:
@@ -498,6 +511,7 @@ async def test_throttles_with_different_limits_do_not_share_a_window() -> None:
         ("max-age=600", "private, max-age=600"),
         ("private, max-age=5", "private, max-age=5"),
         ("no-cache", "no-cache"),
+        ('public, no-cache="A, B", max-age=5', 'private, no-cache="A, B", max-age=5'),
     ],
 )
 async def test_responses_that_set_cookies_are_never_shared(
@@ -540,6 +554,13 @@ async def test_cache_headers_only_mark_successful_reads_as_cacheable() -> None:
     for prefix, value in restrictive.items():
         assert await header("GET", f"{prefix}/redirect") == value
         assert await header("POST", f"{prefix}/form") == value
+
+
+@pytest.mark.parametrize("value", ["max-age=0, stale-while-revalidate=60", "s-maxage=5"])
+async def test_stale_or_shared_lifetimes_count_as_reuse(value: str) -> None:
+    mw = CacheHeaders(cache_control=value)
+    app = make_app(lambda r: r.middleware(mw).post("/form", ok))
+    assert (await fetch(app, "POST", "/form")).header("cache-control") is None
 
 
 async def test_a_raw_set_cookie_header_is_kept_private_too() -> None:

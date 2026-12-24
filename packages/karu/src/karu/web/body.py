@@ -38,6 +38,7 @@ class BoundedReceive:
     """
 
     __slots__ = (
+        "_abandoned",
         "_body_timeout",
         "_buffer",
         "_buffered",
@@ -77,6 +78,7 @@ class BoundedReceive:
         self._cached_body: bytes | None = None
         self._eof: bool = False
         self._truncated: bool = False
+        self._abandoned: bool = False
         self._stream_started: bool = False
 
     @property
@@ -172,6 +174,8 @@ class BoundedReceive:
         if self._stream_started:
             raise RuntimeError("Request body stream has already been consumed.")
         self.check_content_length()
+        if self._abandoned:
+            raise RequestTimeoutError("Request body was not read in time.")
         self._stream_started = self._reading = True
         try:
             while True:
@@ -185,24 +189,36 @@ class BoundedReceive:
             self._reading = False
             self._reader_moved.set()
 
+    def _drop_unreadable(self) -> None:
+        """Empty the buffer once no reader can get at it any more."""
+        finished = self._abandoned or (self._stream_started and not self._reading)
+        if finished or self._bytes_read > self._max_bytes:
+            self._take_buffer()
+
+    async def _wait_for_reader(self) -> None:
+        self._reader_moved.clear()
+        try:
+            async with asyncio.timeout(self._body_timeout if self._body_timeout > 0 else None):
+                await self._reader_moved.wait()
+        except TimeoutError:
+            self._abandoned = not self._stream_started
+        self._drop_unreadable()
+
     async def watch_disconnect(self) -> None:
         """Set ``disconnected`` when the client goes away, while the response is streaming.
 
         Body chunks that arrive meanwhile stay in the buffer for a handler that still reads the
-        request, and an active reader is never outrun by more than ``READ_AHEAD``. Chunks that
-        nobody can read any more are dropped. There is no timeout: a slow upload is only an error
-        for the code that waits for it.
+        request, but never much more than ``READ_AHEAD``. When nobody starts to read a longer body
+        within the body timeout, it is dropped, because the disconnect only arrives behind it.
+        A slow upload is no error here, only for the code that waits for it.
         """
         try:
             while not self._eof:
-                if self._reading and self._buffered >= READ_AHEAD:
-                    self._reader_moved.clear()
-                    await self._reader_moved.wait()
+                if self._buffered >= READ_AHEAD:
+                    await self._wait_for_reader()
                     continue
                 await self._receive_message(self._buffered + 1)
-                finished = self._stream_started and not self._reading
-                if finished or self._bytes_read > self._max_bytes:
-                    self._take_buffer()
+                self._drop_unreadable()
             if not self._truncated:
                 message = await self._raw_receive()
                 if message.get("type") == "http.disconnect":

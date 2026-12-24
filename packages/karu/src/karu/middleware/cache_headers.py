@@ -17,14 +17,16 @@ __all__ = ["CacheHeaders", "if_none_match_hits"]
 
 
 _CACHEABLE_STATUSES = frozenset({200, 203, 206, 304})
+_LIFETIMES = ("max-age", "s-maxage", "stale-while-revalidate", "stale-if-error")
 
 
 def _allows_reuse(cache_control: str) -> bool:
     directives = cache_directives(cache_control)
     if directives.keys() & {"no-store", "no-cache"}:
         return False
-    lifetimes = {directives.get("max-age", "0"), directives.get("s-maxage", "0")}
-    return "public" in directives or lifetimes != {"0"}
+    return "public" in directives or any(
+        directives.get(name, "0").strip('"') != "0" for name in _LIFETIMES
+    )
 
 
 class CacheHeaders:

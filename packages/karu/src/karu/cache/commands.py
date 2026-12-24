@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 from karu._internal.scope import get_attr_without_masking
+from karu.cache.repository import Repository
 from karu.console.command import ConsoleContext
 
 __all__ = ["CacheClearCommand", "CachePruneCommand"]
+
+
+def _selected_store(c: ConsoleContext) -> tuple[str, Repository] | None:
+    """Return the store named on the command line (or the default), or report why there is none."""
+    cache = get_attr_without_masking(c.app, "cache") if c.app is not None else None
+    if cache is None:
+        c.error("Cache manager is not configured on this app.")
+        return None
+    name = c.args[0] if c.args else None
+    if name is not None and name not in cache.stores():
+        c.error(f"Unknown cache store: {name!r}. Available: {', '.join(cache.stores())}.")
+        return None
+    return name or "default", cache.use(name)
 
 
 class CacheClearCommand:
@@ -16,14 +30,11 @@ class CacheClearCommand:
     usage = "cache:clear [store]"
 
     async def handle(self, c: ConsoleContext) -> int:
-        cache = get_attr_without_masking(c.app, "cache") if c.app is not None else None
-        if cache is None:
-            c.error("Cache manager is not configured on this app.")
+        selected = _selected_store(c)
+        if selected is None:
             return 1
-        store_name = c.args[0] if c.args else None
-        count = await cache.use(store_name).flush()
-        label = store_name or "default"
-        c.info(f"Cleared {count} cache entries from '{label}'.")
+        label, store = selected
+        c.info(f"Cleared {await store.flush()} cache entries from '{label}'.")
         return 0
 
 
@@ -35,12 +46,9 @@ class CachePruneCommand:
     usage = "cache:prune [store]"
 
     async def handle(self, c: ConsoleContext) -> int:
-        cache = get_attr_without_masking(c.app, "cache") if c.app is not None else None
-        if cache is None:
-            c.error("Cache manager is not configured on this app.")
+        selected = _selected_store(c)
+        if selected is None:
             return 1
-        store_name = c.args[0] if c.args else None
-        count = await cache.use(store_name).prune()
-        label = store_name or "default"
-        c.info(f"Pruned {count} expired entries from '{label}'.")
+        label, store = selected
+        c.info(f"Pruned {await store.prune()} expired entries from '{label}'.")
         return 0

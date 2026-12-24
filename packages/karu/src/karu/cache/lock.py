@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 import time
 from types import TracebackType
@@ -26,7 +27,9 @@ class AtomicLock:
     ) -> None:
         self._store = store
         self._name = name
-        self._seconds = max(0.0, float(seconds))
+        self._seconds = float(seconds)
+        if not 0 < self._seconds < math.inf:
+            raise ValueError(f"Lock seconds must be positive and finite, got {seconds!r}.")
         self._owner = owner if owner is not None else secrets.token_hex(16)
 
     @property

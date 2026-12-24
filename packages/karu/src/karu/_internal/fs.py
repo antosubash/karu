@@ -28,7 +28,7 @@ def atomic_write(
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
-            if mode is not None:
+            if mode is not None and hasattr(os, "fchmod"):  # Windows has it from Python 3.13
                 os.fchmod(handle.fileno(), mode)
             handle.write(data)
         tmp_path.replace(target)

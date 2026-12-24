@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import types
 from collections.abc import Hashable, Iterator, Mapping
+from copy import copy
 from functools import lru_cache
 from typing import (
     Annotated,
@@ -13,6 +14,7 @@ from typing import (
     NotRequired,
     Required,
     TypeAliasType,
+    TypeVar,
     Union,
     get_args,
     get_origin,
@@ -39,12 +41,14 @@ type InputKeys = tuple[str | int, ...]
 
 def _fill_alias(alias: TypeAliasType, args: tuple[Any, ...]) -> Any:
     """Put the arguments of ``Alias[...]`` in place of the alias's own type parameters."""
-    value = alias.__value__
-    given = dict(zip(alias.__type_params__, args, strict=False))
-    if value in given:
-        return given[value]
-    params = getattr(value, "__parameters__", ())
-    return value[tuple(given.get(param, Any) for param in params)] if params else value
+    return _substitute(alias.__value__, dict(zip(alias.__type_params__, args, strict=False)))
+
+
+def _substitute(tp: Any, given: Mapping[Any, Any]) -> Any:
+    if isinstance(tp, TypeVar):
+        return given.get(tp, Any)
+    params = getattr(tp, "__parameters__", ()) if get_origin(tp) is not None else ()
+    return tp[tuple(given.get(param, Any) for param in params)] if params else tp
 
 
 def expand_alias(tp: Any) -> Any:
@@ -126,6 +130,12 @@ def _read_fields(tp: type[Any]) -> Mapping[str, FieldInfo]:
 
 def field_infos(tp: Any) -> Mapping[str, FieldInfo]:
     """Return the fields of a Pydantic model, dataclass or TypedDict, else ``{}``."""
+    if isinstance(origin := get_origin(tp), type):  # a generic one, such as Page[int]
+        given = dict(zip(getattr(origin, "__parameters__", ()), get_args(tp), strict=False))
+        infos = {name: copy(info) for name, info in field_infos(origin).items()}
+        for info in infos.values():
+            info.annotation = _substitute(info.annotation, given)
+        return infos
     if not isinstance(tp, type):
         return {}
     if fields := tp.__dict__.get("__pydantic_fields__"):  # a plain subclass has its parent's

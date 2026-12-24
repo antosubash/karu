@@ -11,6 +11,7 @@ from pydantic import MISSING, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
+from karu._internal.annotations import field_infos
 from karu._internal.json import decode_json
 from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
@@ -21,7 +22,7 @@ from karu.validation._format import (
     run_phase_0,
     to_plain_mapping,
 )
-from karu.validation._typed import UNRESOLVED, adapter_for, locate
+from karu.validation._typed import UNRESOLVED, adapter_for, locate, locate_one
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
@@ -49,7 +50,9 @@ _MAY_NEED_TRIMMING_RE = re.compile(
 )
 
 
-_LIST_ERRORS = frozenset({"list_type", "set_type", "frozen_set_type", "tuple_type"})
+_LIST_ERRORS = frozenset(
+    {"deque_type", "list_type", "sequence_str", "set_type", "frozen_set_type", "tuple_type"}
+)
 
 
 def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
@@ -77,7 +80,7 @@ async def _run_phase_2(
     for entry in rules:
         values: list[Any] = []
         contexts: list[ValidationContext] = []
-        for target in locate(base.model, submitted, entry.name):
+        for target in locate(base.model, submitted, entry.name, base.branches):
             if selection is not None and not selection.includes(target.path):
                 continue
             if path_has_failed(target.path, failed_paths):
@@ -155,6 +158,18 @@ def _run_phase_1(
         return data.content, UNRESOLVED, exc
 
 
+def _rule_data(cls: Any, submitted: Mapping[str, Any], validated: Any) -> dict[str, Any]:
+    """Return the submitted input, with the model's values for the fields left out of it."""
+    defaults = {k: v for k, v in to_plain_mapping(validated).items() if v is not MISSING}
+    data = {**defaults, **submitted}
+    for name in field_infos(cls).keys() & submitted.keys():
+        used = locate_one(cls, submitted, (name,)).value
+        if used is UNRESOLVED:  # the model reads the field from an alias only
+            used = defaults.get(name)
+        data[name] = used
+    return data
+
+
 async def validate[T](
     cls: type[T],
     data: Any,
@@ -207,18 +222,15 @@ async def validate[T](
             validated=validated,
             submitted=submitted,
         )
-        defaults = to_plain_mapping(validated)
-        base.data = {
-            **{name: value for name, value in defaults.items() if value is not MISSING},
-            **old_input,
-        }
+        base.data = _rule_data(cls, old_input, validated)
         await _run_phase_2(rules, submitted, errors, base=base, validate_only=validate_only)
 
     if precognitive:
         requested = filter_precognition_errors(errors, validate_only, unchecked=unchecked)
-        if final and not requested:
+        # With an error elsewhere there is no model, so the handler can't go on to a later call.
+        if not requested and (final or errors):
             raise PrecognitionShortCircuit()
-        errors = requested or errors  # without a validated model the handler can't go on
+        errors = requested
     if errors:
         raise ValidationError(
             errors,

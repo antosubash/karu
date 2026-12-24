@@ -7,11 +7,12 @@ from collections.abc import Callable, Collection, Mapping, MutableMapping
 from typing import Any
 
 from karu._internal.json import is_secret_type
+from karu._internal.passwords import PASSWORD_FIELDS
 
 REDACTED = "[REDACTED]"
 _MAX_DEPTH = 16
 
-SECRET_KEYS: frozenset[str] = frozenset(
+SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
     {
         "api_key",
         "apikey",
@@ -22,12 +23,8 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "cookie",
         "credentials",
         "csrf_token",
-        "current_password",
         "database_url",
         "db_url",
-        "new_password",
-        "password",
-        "password_confirmation",
         "private_key",
         "proxy_authorization",
         "redis_url",

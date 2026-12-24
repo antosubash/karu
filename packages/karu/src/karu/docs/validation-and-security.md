@@ -111,7 +111,7 @@ Inside a nested model the field is prefixed with that model's location (`items.1
 
 ### Precognition
 
-Mark a route `.precognitive()` and add `HandlePrecognition()` to validate a form while the user fills it in. When validation passes, the handler stops there and the client gets a `204`. This holds for `request.validate()`, `validate_request()` and plain `validate()`. If the handler validates twice, pass `final=False` to every call but the last, or the later ones never run:
+Mark a route `.precognitive()` and add `HandlePrecognition()` to validate a form while the user fills it in. When validation passes, the handler stops there and the client gets a `204`. This holds for `request.validate()`, `validate_request()` and plain `validate()`. If the handler validates twice, pass `final=False` to every call but the last, or the later ones never run. The later fields are checked once the earlier call passes:
 
 ```python
 filters = await request.validate_query(Filters, final=False)

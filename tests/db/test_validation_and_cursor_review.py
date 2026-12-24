@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, BeforeValidator, StringConstraints
 
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
@@ -143,6 +143,19 @@ async def test_typed_fields_match_columns_of_any_type(db: DB) -> None:
     await validate(_Refs, data, *rules, db=db)
     assert await db.table("refs").where("n", "5").exists()
     assert await db.table("refs").where_in("n", ["5", "6"]).exists()
+
+
+async def test_a_value_that_becomes_none_is_not_looked_up(db: DB) -> None:
+    class _Choice(BaseModel):
+        cat: Annotated[int | None, BeforeValidator(lambda value: value or None)]
+
+    class _Choices(BaseModel):
+        cats: list[_Choice]
+
+    await db.exec("CREATE TABLE cats (id BIGINT)")
+    await validate(_Choice, {"cat": ""}, field("cat", Exists("cats", "id")), db=db)
+    data = {"cats": [{"cat": ""}, {"cat": ""}]}
+    await validate(_Choices, data, field("cats.*.cat", Exists("cats", "id")), db=db)
 
 
 async def test_unique_ignores_a_uuid_in_any_spelling(db: DB) -> None:

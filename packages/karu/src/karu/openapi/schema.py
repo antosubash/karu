@@ -111,8 +111,8 @@ def path_param_schema(
 
 def _is_required(owner: Any, name: str) -> bool:
     """Return whether a model, dataclass or TypedDict needs a value for the field."""
-    if is_typeddict(owner):
-        return name in owner.__required_keys__
+    if is_typeddict(origin := get_origin(owner) or owner):
+        return name in origin.__required_keys__
     return field_infos(owner)[name].is_required()
 
 

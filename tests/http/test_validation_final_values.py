@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
 
 import pytest
@@ -13,12 +16,14 @@ from pydantic import (
     ConfigDict,
     Field,
     Json,
+    RootModel,
     SecretStr,
     field_validator,
 )
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import Options, Routes
+from karu.log.scrubber import scrub_value
 from karu.testing import TestClient
 from karu.validation import (
     Confirmed,
@@ -33,6 +38,7 @@ from karu.validation import (
     field,
     validate,
 )
+from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web import Request, Response, json_response
 
 
@@ -319,3 +325,109 @@ async def test_secrets_of_a_plain_subclass_stay_out_of_old_input() -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Form, {"child": {"name": "a", "key": "hush"}, "n": "x"})
     assert caught.value.old_input == {"child": {"name": "a"}, "n": "x"}
+
+
+class _KindA(BaseModel):
+    kind: Literal["a"] = "a"
+    code: str = Field(alias="c")
+
+
+class _KindB(BaseModel):
+    kind: Literal["b"]
+    code: str
+
+
+class _Roots(RootModel[list[_KindA]]):
+    pass
+
+
+@dataclass
+class _Box[T]:
+    item: T
+    code: Annotated[str, Field(alias="c")] = ""
+
+
+class _Nested(BaseModel):
+    items: list[_KindA | _KindB] = []
+    tagged: Annotated[_KindA | _KindB, Field(discriminator="kind")] | None = None
+    roots: _Roots | None = None
+    box: _Box[int] | None = None
+
+
+@pytest.mark.parametrize(
+    ("data", "path"),
+    [
+        ({"items": [{"c": "evil", "code": "ok"}]}, "items.*.code"),
+        ({"tagged": {"kind": "a", "c": "evil", "code": "ok"}}, "tagged.code"),
+        ({"roots": [{"c": "evil", "code": "ok"}]}, "roots.*.code"),
+        ({"box": {"item": "1", "c": "evil", "code": "ok"}}, "box.code"),
+    ],
+)
+async def test_decoy_keys_are_ignored_in_unions_roots_and_generics(data: Any, path: str) -> None:
+    (error,) = await _errors(_Nested, data, field(path, In(["ok"])))
+    assert error.endswith(".c")
+
+
+async def test_generic_dataclass_fields_have_their_filled_in_type() -> None:
+    rule = field("box.item", NotIn([1]))
+    assert await _errors(_Nested, {"box": {"item": "1"}}, rule) == ["box.item"]
+
+
+async def test_rule_data_holds_what_the_model_read() -> None:
+    seen: list[Any] = []
+
+    class _Member(BaseModel):
+        role: str = Field(alias="r")
+        team: str = Field("none", alias="t")
+
+    def _look(_value: Any, ctx: ValidationContext) -> None:
+        seen.append((ctx.data["role"], ctx.data["team"]))
+
+    await validate(_Member, {"r": "user", "role": "admin", "team": "x"}, field("role", _look))
+    assert seen == [("user", "none")]
+
+
+async def test_items_of_a_strict_json_body_keep_their_validators() -> None:
+    class _Strict(BaseModel):
+        model_config = ConfigDict(strict=True)
+        day: date
+        email: str
+
+        @field_validator("email")
+        @classmethod
+        def _lower(cls, value: str) -> str:
+            return value.lower()
+
+    class _Body(BaseModel):
+        items: list[_Strict]
+
+    body = b'{"items": [{"day": "2026-01-02", "email": "A@X"}]}'
+    assert await _errors(_Body, body, field("items.*.email", NotIn(["a@x"]))) == ["items.0.email"]
+
+
+async def test_live_validation_never_reports_a_field_that_was_not_asked_for() -> None:
+    class _First(BaseModel):
+        other: str
+
+    with pytest.raises(PrecognitionShortCircuit):
+        await validate(_First, {}, validate_only=["name"], precognitive=True, final=False)
+
+
+async def test_every_kind_of_list_field_accepts_one_value() -> None:
+    class _Query(BaseModel):
+        seq: Sequence[str]
+        queue: deque[int]
+
+    async def handler(request: Request) -> Response:
+        query = await request.validate_query(_Query)
+        return json_response([list(query.seq), list(query.queue)])
+
+    routes = Routes(api=lambda router: cast(None, router.get("/x", handler)))
+    async with TestClient(Options(routes=routes)) as client:
+        assert (await client.get("/api/x?seq=a&queue=1")).json() == [["a"], [1]]
+
+
+def test_every_password_field_is_scrubbed_from_logs() -> None:
+    assert scrub_value({"new_password_confirmation": "x"}) == {
+        "new_password_confirmation": "[REDACTED]"
+    }

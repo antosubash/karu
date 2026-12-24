@@ -36,14 +36,14 @@ def _resolve_db(ctx: ValidationContext) -> Any:
 
 
 def _bind_value(value: Any, ctx: ValidationContext, dialect: str) -> Any:
-    """Return what the handler will store, in its declared type, when SQL can compare it.
+    """Return what the handler will store, or the submitted value if SQL can't compare that.
 
     Postgres refuses to compare a ``bigint`` or ``uuid`` column with a form's string.
     """
     final = ctx.final(value)
     if dialect == "postgresql" and isinstance(final, (UUID, date, time)):
         return str(final)  # a string fits a text column too
-    return final if isinstance(final, _SCALARS) else value
+    return final if final is None or isinstance(final, _SCALARS) else value
 
 
 def _resolve_target(
@@ -100,8 +100,10 @@ class _RowRule:
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if value is None:
             return None
-        query, col = self._query(ctx)
         bound = _bind_value(value, ctx, _resolve_db(ctx).dialect.name)
+        if bound is None:
+            return None
+        query, col = self._query(ctx)
         return self._outcome(await query.where(col, bound).exists(), ctx)
 
     async def check_many(
@@ -118,14 +120,12 @@ class _RowRule:
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
         found: dict[Any, bool] = {}
-        wanted = dict.fromkeys(
-            bind for value, bind in zip(values, bound, strict=True) if value is not None
-        )
+        wanted = dict.fromkeys(bind for bind in bound if bind is not None)
         for batch in batched(wanted, _BATCH_SIZE):
             found.update(zip(batch, await query.exists_each(col, batch), strict=True))
         return [
-            None if value is None else self._outcome(found[bind], ctx)
-            for (value, ctx), bind in zip(pairs, bound, strict=True)
+            None if bind is None else self._outcome(found[bind], ctx)
+            for bind, ctx in zip(bound, contexts, strict=True)
         ]
 
 

@@ -7,12 +7,14 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, Literal, get_args, get_origin
 
-from pydantic import MISSING, TypeAdapter
+from pydantic import MISSING, RootModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
+from pydantic_core import to_json
 
 from karu._internal.annotations import (
     InputKeys,
     declared_fields,
+    field_infos,
     field_input_keys,
     union_choices,
     unwrap,
@@ -111,14 +113,40 @@ def _read(node: Any, keys: InputKeys) -> Any:
     return node
 
 
-def locate(cls: Any, data: Any, pattern: str | Sequence[str]) -> Iterator[FieldTarget]:
+def _branch_of(tp: Any, node: Any) -> Any:
+    """Return the member of a union that Pydantic picks for a value, else the union itself."""
+    parsed = parse_as(tp, node)
+    if parsed is not UNRESOLVED:
+        for choice in union_choices(unwrap(tp)):
+            candidate = parse_as(choice, node)
+            if type(candidate) is type(parsed) and candidate == parsed:
+                return _structure(choice)
+    return tp
+
+
+def _structure(tp: Any) -> Any:
+    """Return the type whose fields or items a dotted path goes into."""
+    tp = unwrap(tp)
+    while isinstance(tp, type) and issubclass(tp, RootModel):
+        tp = unwrap(field_infos(tp)["root"].annotation)
+    return tp
+
+
+def locate(
+    cls: Any,
+    data: Any,
+    pattern: str | Sequence[str],
+    branches: dict[tuple[str, ...], Any] | None = None,
+) -> Iterator[FieldTarget]:
     """Yield each field that ``pattern`` names, with ``*`` standing for every item.
 
     A sequence of names is taken literally, also where a client's key contains ``.`` or ``*``.
 
     A field the client left out is still yielded, with ``UNRESOLVED`` as its value, so that
-    rules such as ``RequiredIf`` can report it.
+    rules such as ``RequiredIf`` can report it. ``branches`` remembers which member of a union
+    each value belongs to, for the next call with the same data.
     """
+    branches = {} if branches is None else branches
 
     def _walk(
         node: Any,
@@ -131,7 +159,11 @@ def locate(cls: Any, data: Any, pattern: str | Sequence[str]) -> Iterator[FieldT
         if not segments:
             yield FieldTarget(".".join(map(str, path)), names, tp, node, item)
             return
-        tp = unwrap(tp)
+        declared, tp = tp, _structure(tp)
+        if union_choices(tp) and node is not UNRESOLVED:
+            if names not in branches:
+                branches[names] = _branch_of(declared if tp is unwrap(declared) else tp, node)
+            tp = branches[names]
         segment, rest = segments[0], segments[1:]
         if segment is _EVERY:
             items = (
@@ -171,17 +203,24 @@ def locate(cls: Any, data: Any, pattern: str | Sequence[str]) -> Iterator[FieldT
     return _walk(data, cls, list(pattern), (), (), None)
 
 
-def locate_one(cls: Any, data: Any, path: str | Sequence[str]) -> FieldTarget:
+def locate_one(
+    cls: Any,
+    data: Any,
+    path: str | Sequence[str],
+    branches: dict[tuple[str, ...], Any] | None = None,
+) -> FieldTarget:
     """Return the single field at a path without ``*``; it is absent when its parent is."""
     names = tuple(path.split(".") if isinstance(path, str) else path)
     absent = FieldTarget(".".join(names), names, UNRESOLVED, UNRESOLVED)
-    return next(locate(cls, data, path), absent)
+    return next(locate(cls, data, path, branches), absent)
 
 
 def read_validated(validated: Any, names: Sequence[str]) -> Any:
     """Read a field from the validated model by its field names, else ``UNRESOLVED``."""
     node = validated
     for name in names:
+        while isinstance(node, RootModel):
+            node = node.root
         if isinstance(node, Mapping) or _is_list(node):
             node = _read(node, (name,))
         else:
@@ -215,13 +254,17 @@ def parse_as(annotation: Any, value: Any) -> Any:
     try:
         return adapter.validate_python(value)
     except (PydanticValidationError, TypeError, ValueError):
+        pass
+    try:  # a strict type takes a date or UUID as a string, but only from JSON
+        return adapter.validate_json(to_json(value, inf_nan_mode="constants"))
+    except (PydanticValidationError, TypeError, ValueError):
         return UNRESOLVED
 
 
 def _choose_branch(choices: list[Any], label: str) -> Any:
     """Return the union member that Pydantic's error label names, else UNRESOLVED."""
     for choice in choices:
-        tp = unwrap(choice)
+        tp = _structure(choice)
         if getattr(tp, "__name__", None) == label:
             return tp
         tags = (unwrap(field) for field in declared_fields(tp).values())
@@ -237,7 +280,7 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
     """
     tp, out = cls, []
     for segment in loc:
-        tp = unwrap(tp)
+        tp = _structure(tp)
         choices = union_choices(tp)
         if choices and isinstance(segment, str):
             tp = _choose_branch(choices, segment)

@@ -31,7 +31,7 @@ class ValidateCSRFToken:
         xsrf_tok = request.headers.get("x-xsrf-token")
         if xsrf_tok:
             return unquote(xsrf_tok.strip())
-        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        content_type = request.content_type
         if content_type in ("application/x-www-form-urlencoded", "multipart/form-data"):
             form = await request.form()
             raw = form.get("_token")

@@ -144,7 +144,7 @@ Use `Email.view(template, data)` to render an HTML body from `app.views` and `Em
 
 Transports exported by `karu.mail`:
 
-- `LogTransport` (default; `MAIL_MAILER=log`)
+- `LogTransport` (default; `MAIL_MAILER=log`) sends nothing. It logs the sender, recipients and subject. With `APP_ENV=local` it also prints the message body to stderr, so that you can open verification and password reset links while you develop. Under any other environment the body is never written. For queued mail, look at the output of `queue:work`.
 - `DiscardTransport`
 - `MemoryTransport`
 - `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`). It upgrades with STARTTLS by default; `MAIL_USE_TLS=true` connects with TLS from the start instead (usually port 465).

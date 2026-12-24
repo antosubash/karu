@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from datetime import datetime
 from typing import Annotated, Any
 
 import pytest
+from argon2.exceptions import VerificationError
 
 from karu import Options, Routes, model
 from karu.auth import (
@@ -20,6 +21,7 @@ from karu.auth import (
     SessionGuard,
     create_password_reset_tokens_table,
     redirect_intended,
+    set_current_user,
     signed_verification_url,
     user,
     verify_email_request,
@@ -39,7 +41,7 @@ from karu.session import (
     create_sessions_table,
 )
 from karu.testing import TestClient
-from karu.web import Request, Response, json_response, no_content
+from karu.web import Request, Response, abort, json_response, no_content
 
 JSON = {"Accept": "application/json"}
 HTML = {"Accept": "text/html"}
@@ -122,7 +124,7 @@ async def _site(
     *,
     listeners: Sequence[Any] = (),
     handlers: dict[str, Handler] | None = None,
-) -> AsyncIterator[_Site]:
+) -> AsyncGenerator[_Site]:
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     schema = Schema(db)
     for table in ("customers", "admins"):
@@ -394,6 +396,51 @@ async def test_social_login_callback_does_not_undo_logout() -> None:
         assert await site.status("/me", old) == 401
 
 
+async def test_logout_cancels_remember_cookies_of_a_user_bound_by_other_means() -> None:
+    async def api_logout(request: Request) -> Response:
+        set_current_user(await request.app.users.find_by_id(1))
+        await request.app.session_guard.logout(request)
+        return no_content()
+
+    async with _site(handlers={"/api-logout": api_logout}) as site:
+        await site.login(remember=True)
+        laptop = site.cookies("remember")
+        site.client.clear_cookies()
+        assert await site.status("/api-logout") == 204
+        assert await site.status("/me", laptop) == 401
+
+
+async def test_password_change_that_is_rolled_back_keeps_the_login() -> None:
+    async def change(request: Request) -> Response:
+        guard = request.app.session_guard
+        async with request.app.db.transaction():
+            await guard.update_password(await guard.authenticate_request(request), "new-password")
+            abort(422)
+
+    async with _site(handlers={"/change": change}) as site:
+        await site.login(remember=True)
+        assert await site.status("/change") == 422
+        assert await site.status("/me") == 200
+        assert await site.status("/me", site.cookies("remember")) == 200
+
+
+async def test_remember_me_keeps_the_token_that_the_primary_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _site() as site:
+        stale = await site.customer()
+        await site.login(remember=True)
+        laptop = site.cookies("remember")
+
+        async def from_replica(_email: str) -> Customer:
+            return stale
+
+        monkeypatch.setattr(site.users, "find_by_email", from_replica)
+        await site.login(remember=True)
+        assert await site.status("/me", site.cookies("remember")) == 200
+        assert await site.status("/me", laptop) == 200
+
+
 async def test_failing_logout_listener_is_reported_and_the_user_is_logged_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -492,6 +539,8 @@ async def test_impossible_passwords_cost_as_much_as_a_wrong_one(
             return await original(fn, *args)
 
         monkeypatch.setattr(hasher, "_run", spy)
+        assert await hasher.check(PASSWORD, "$argon2id$v=19$m=65536") is False
+        assert len(runs) == 2  # the damaged hash fails at once, then the dummy check
         for password, stored in (("wrong", hashed), ("x" * 1100, hashed), (PASSWORD, "")):
             runs.clear()
             assert await hasher.check(password, stored) is False
@@ -509,6 +558,20 @@ async def test_damaged_argon2_hash_is_a_failed_login() -> None:
             hashed[:-1] + "é",
         ):
             assert await site.app.hasher.check(PASSWORD, damaged) is False
+
+
+async def test_argon2_without_memory_is_an_error_not_a_wrong_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _site() as site:
+        hashed = await site.app.hasher.make(PASSWORD)
+
+        def fail(*_args: Any) -> bool:
+            raise VerificationError("Memory allocation error")
+
+        monkeypatch.setattr("argon2.PasswordHasher.verify", fail)
+        with pytest.raises(VerificationError):
+            await site.app.hasher.check(PASSWORD, hashed)
 
 
 async def test_requesting_a_reset_link_twice_at_once_keeps_one_token(tmp_path: Any) -> None:

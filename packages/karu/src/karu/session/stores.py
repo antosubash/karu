@@ -135,7 +135,7 @@ class FileSessionStore:
             return None
         envelope = self._live_envelope(raw)
         if envelope is None:
-            self._unlink(path)
+            self._remove_if(path, lambda current: current is None)
             return None
         return envelope["d"]
 
@@ -181,7 +181,7 @@ class FileSessionStore:
         return True
 
     def _guard(self, path: Path) -> AbstractContextManager[None]:
-        """Keep a logout from deleting a file between the check and the write in ``_write``.
+        """Keep other requests from changing the file between a check and what depends on it.
 
         One lock for each first character of the ids, so that few requests wait for another.
         """
@@ -211,9 +211,12 @@ class FileSessionStore:
 
     def _remove_where(self, matches: Callable[[dict[str, Any] | None], bool]) -> int:
         """Delete the session files whose live envelope (None if damaged or expired) matches."""
-        removed = 0
-        for path in list(self._root.glob("*.json")):
+        return sum(self._remove_if(path, matches) for path in list(self._root.glob("*.json")))
+
+    def _remove_if(self, path: Path, matches: Callable[[dict[str, Any] | None], bool]) -> bool:
+        with self._guard(path):  # another request can renew the session until the lock is held
             raw = read_nofollow(path)
-            if raw is not None and matches(self._live_envelope(raw)):
-                removed += self._unlink(path)
-        return removed
+            if raw is None or not matches(self._live_envelope(raw)):
+                return False
+            path.unlink(missing_ok=True)
+            return True

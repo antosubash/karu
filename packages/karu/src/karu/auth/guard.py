@@ -11,7 +11,7 @@ from typing import Any
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.json import decode_json, encode_json, encode_json_str
-from karu._internal.scope import current_unit, reading_from_primary, require_app
+from karu._internal.scope import after_commit, current_unit, reading_from_primary, require_app
 from karu._internal.signing import sign_message, verify_message
 from karu.auth.contracts import (
     Authenticatable,
@@ -323,7 +323,11 @@ class SessionGuard[U]:
             raise authenticatable_type_error(u)
         cookie: Cookie | None = None
         if remember:
-            if not u.remember_token():  # keep an existing one: other devices rely on it
+            with reading_from_primary():
+                stored = await self._load_user(u.auth_id())
+            if isinstance(stored, Authenticatable) and (token := stored.remember_token()):
+                u.set_remember_token(token)  # keep it: other devices rely on it
+            else:
                 await self._users.update_remember_token(u, secrets.token_urlsafe(32))
             cookie = self._queue_remember_cookie(request, u)
         self._start_session(request, u)
@@ -336,14 +340,23 @@ class SessionGuard[U]:
 
         Emits LoggedOut. A listener that fails is reported and doesn't undo the logout.
         """
-        current = await self.authenticate_request(request)
+        current = await self._logged_in_user(request)
         if current is not None:
             await self._users.update_remember_token(current, None)
         return await self._end_session(request, current)
 
     async def logout_current_device(self, request: Request) -> Cookie:
         """Log out here only: remember cookies on the user's other devices keep working."""
-        return await self._end_session(request, await self.authenticate_request(request))
+        return await self._end_session(request, await self._logged_in_user(request))
+
+    async def _logged_in_user(self, request: Request) -> U | None:
+        """Return who is logged in here, or was bound by ``via()`` or ``set_current_user()``."""
+        bound = user()
+        found = await self.authenticate_request(request)
+        if found is None and isinstance(bound, Authenticatable):
+            stored = await self._load_user(bound.auth_id())
+            return stored if _is_same_user(stored, bound) else None
+        return found
 
     async def _end_session(self, request: Request, current: U | None) -> Cookie:
         if request.session is not None:
@@ -402,7 +415,11 @@ class SessionGuard[U]:
         is_remembered = request is not None and self._is_remembered(request, u)
         await self._users.update_password(u, await hasher.make(password))
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
-        if request is not None and is_here:
-            self._start_session(request, u)
-        if request is not None and is_remembered:
-            self._queue_remember_cookie(request, u)
+
+        def renew_login() -> None:
+            if request is not None and is_here:
+                self._start_session(request, u)
+            if request is not None and is_remembered:
+                self._queue_remember_cookie(request, u)
+
+        after_commit(renew_login)  # after a rollback, the login made with the old password counts

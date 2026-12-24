@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pytest
 import redis.asyncio as aioredis
 from pydantic import BaseModel
 
@@ -39,6 +40,23 @@ async def test_file_store_gc_removes_damaged_and_expired_files(tmp_path: Path) -
     (tmp_path / f"{damaged}.json").write_text("{")
     assert await store.gc() == 2
     assert await store.read(live) == {"a": 1}
+
+
+async def test_file_store_keeps_a_session_that_is_renewed_while_it_expires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FileSessionStore(tmp_path)
+    sid = generate_session_id()
+    await store.write(sid, {"a": 1}, 0)
+    remove_if = store._remove_if
+
+    def renew_first(path: Path, matches: Any) -> bool:
+        asyncio.run(store.write(sid, {"a": 2}, 60, existing=True))
+        return remove_if(path, matches)
+
+    monkeypatch.setattr(store, "_remove_if", renew_first)
+    assert await store.read(sid) is None
+    assert await store.read(sid) == {"a": 2}
 
 
 async def test_file_store_never_brings_back_a_session_destroyed_during_a_write(

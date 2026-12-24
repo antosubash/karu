@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from argon2 import PasswordHasher, Type
-from argon2.exceptions import InvalidHashError, VerificationError
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from argon2.low_level import error_to_str, lib
 
 from karu.config.models import HashingConfig
 
@@ -19,6 +20,10 @@ MAX_BCRYPT_BYTES = 72
 MIN_BCRYPT_ROUNDS = 4
 MAX_BCRYPT_ROUNDS = 31
 _BCRYPT_PREFIXES = ("$2a$", "$2b$", "$2y$")
+_ARGON2_OUT_OF_RESOURCES = {
+    error_to_str(lib.ARGON2_MEMORY_ALLOCATION_ERROR),
+    error_to_str(lib.ARGON2_THREAD_FAIL),
+}
 _DUMMY_PASSWORD = "__karu_dummy_password__"  # noqa: S105
 
 
@@ -32,11 +37,18 @@ def _import_bcrypt() -> Any:
     return bcrypt
 
 
-def _verify_argon2(hasher: PasswordHasher, hashed: str, password: str) -> bool:
+def _verify_argon2(hasher: PasswordHasher, hashed: str, password: str) -> bool | None:
+    """Return whether the password matches, or None if the hash is damaged."""
     try:
         return bool(hasher.verify(hashed, password))
-    except (VerificationError, ValueError):  # ValueError: the hash is malformed
+    except VerifyMismatchError:
         return False
+    except VerificationError as exc:
+        if str(exc) in _ARGON2_OUT_OF_RESOURCES:
+            raise  # says nothing about the password
+        return None
+    except ValueError:
+        return None
 
 
 def _hash_bcrypt(pw_bytes: bytes, rounds: int) -> str:
@@ -44,12 +56,13 @@ def _hash_bcrypt(pw_bytes: bytes, rounds: int) -> str:
     return str(bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=rounds)).decode("ascii"))
 
 
-def _verify_bcrypt(pw_bytes: bytes, hashed: str) -> bool:
+def _verify_bcrypt(pw_bytes: bytes, hashed: str) -> bool | None:
+    """Return whether the password matches, or None if the hash is damaged."""
     bcrypt = _import_bcrypt()
     try:
         return bool(bcrypt.checkpw(pw_bytes, hashed.encode("ascii")))
     except ValueError:
-        return False
+        return None
 
 
 def _bcrypt_cost(hashed: str) -> int | None:
@@ -149,11 +162,14 @@ class Hasher:
         pw_bytes = password.encode("utf-8")
         hashed = hashed or ""
         if hashed.startswith("$argon2") and len(pw_bytes) <= MAX_PASSWORD_BYTES:
-            return await self._run(_verify_argon2, self._argon2_hasher(), hashed, password)
-        if hashed.startswith(_BCRYPT_PREFIXES) and len(pw_bytes) <= MAX_BCRYPT_BYTES:
-            return await self._run(_verify_bcrypt, pw_bytes, hashed)
-        await self.dummy_check()
-        return False
+            matches = await self._run(_verify_argon2, self._argon2_hasher(), hashed, password)
+        elif hashed.startswith(_BCRYPT_PREFIXES) and len(pw_bytes) <= MAX_BCRYPT_BYTES:
+            matches = await self._run(_verify_bcrypt, pw_bytes, hashed)
+        else:
+            matches = None
+        if matches is None:
+            await self.dummy_check()
+        return bool(matches)
 
     def needs_rehash(self, hashed: str) -> bool:
         """Return True if hashed uses a different algorithm or outdated parameters."""

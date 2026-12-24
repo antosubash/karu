@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import datetime
 from typing import Annotated, Any
@@ -22,10 +23,14 @@ from karu.auth import (
     signed_verification_url,
     user,
     verify_email_request,
+    via_remember,
 )
+from karu.auth.social import OAuthError
+from karu.auth.social._security import consume_pending_atomic
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr, generate_key
 from karu.db import open_db
+from karu.db.tx import is_writer_forced
 from karu.routing import Router
 from karu.schema import Schema
 from karu.session import (
@@ -268,6 +273,65 @@ async def test_other_devices_are_logged_out_and_this_one_is_not(driver: str, act
         assert await site.status("/me", remembered_here) == 200
 
 
+async def test_replica_that_lags_behind_does_not_end_a_new_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _site("memory") as site:
+        await site.login(remember=True)
+        stale = await site.customer()
+        (await site.client.post("/change-password")).assert_status(204)
+        find_by_id = site.users.find_by_id
+
+        async def from_replica(user_id: int | str) -> Customer | None:
+            if is_writer_forced(site.app.db.identity):
+                return await find_by_id(user_id)
+            return stale
+
+        monkeypatch.setattr(site.users, "find_by_id", from_replica)
+        assert await site.status("/me") == 200
+        assert await site.status("/me", site.cookies("remember")) == 200
+
+
+async def test_request_overlapping_a_password_change_does_not_replace_the_new_cookie() -> None:
+    async with _site("memory") as site:
+        await site.login()
+        old = site.cookies()
+        started, finish = asyncio.Event(), asyncio.Event()
+        find_by_id = site.users.find_by_id
+
+        async def slow(user_id: int | str) -> Customer | None:
+            started.set()
+            await finish.wait()
+            return await find_by_id(user_id)
+
+        site.users.find_by_id = slow
+        poll = asyncio.create_task(site.client.get("/me", headers={**JSON, "Cookie": old}))
+        await started.wait()
+        site.users.find_by_id = find_by_id
+        (await site.client.post("/change-password")).assert_status(204)
+        finish.set()
+        late = await poll
+        assert late.status_code == 401
+        assert "set-cookie" not in late.headers
+        assert await site.status("/me") == 200
+
+
+async def test_via_remember_stays_true_when_a_second_guard_checks_the_user() -> None:
+    async def remembered(request: Request) -> Response:
+        guard = SessionGuard(request.app.users)
+        for _ in range(2):
+            assert await guard.authenticate_request(request) is not None
+        return json_response(via_remember())
+
+    async with _site(handlers={"/remembered": remembered}) as site:
+        await site.login(remember=True)
+        cookie = site.cookies("remember")
+        site.jar.clear()
+        response = await site.client.get("/remembered", headers={"Cookie": cookie})
+        assert response.json() is True
+        assert (await site.client.get("/remembered")).json() is False
+
+
 @pytest.mark.parametrize("driver", ["cookie", "memory", "database"])
 async def test_password_reset_ends_every_login(driver: str) -> None:
     async with _site(driver) as site:
@@ -312,6 +376,24 @@ async def test_request_still_running_does_not_undo_logout(
 
         assert "set-cookie" not in late.headers
         assert await site.status("/me") == 401
+        assert await site.status("/me", old) == 401
+
+
+async def test_social_login_callback_does_not_undo_logout() -> None:
+    async def callback(request: Request) -> Response:
+        request.session.put(
+            "pending",
+            {"provider": "p", "client_id": "c", "state": "s", "expires_at": time.time() + 60},
+        )
+        await request.app.db.table("sessions").delete()  # a logout in another tab
+        with pytest.raises(OAuthError, match="has ended"):
+            await consume_pending_atomic(request, "pending", "p", "c", time.time(), OAuthError)
+        return no_content()
+
+    async with _site("database", handlers={"/callback": callback}) as site:
+        await site.login()
+        old = site.cookies()
+        assert await site.status("/callback?state=s") == 204
         assert await site.status("/me", old) == 401
 
 
@@ -422,7 +504,13 @@ async def test_impossible_passwords_cost_as_much_as_a_wrong_one(
 async def test_damaged_argon2_hash_is_a_failed_login() -> None:
     async with _site() as site:
         hashed = await site.app.hasher.make(PASSWORD)
-        for damaged in (hashed[:-20], hashed[:30], "$argon2id$", "$argon2id$v=19$m=1$x$y"):
+        for damaged in (
+            hashed[:-20],
+            hashed[:30],
+            "$argon2id$",
+            "$argon2id$v=19$m=1$x$y",
+            hashed[:-1] + "é",
+        ):
             assert await site.app.hasher.check(PASSWORD, damaged) is False
 
 
@@ -452,6 +540,55 @@ async def test_verifying_an_email_is_stored() -> None:
         (await site.client.get(url)).assert_ok().assert_json({"changed": True})
         assert (await site.customer()).has_verified_email()
         (await site.client.get(url)).assert_ok().assert_json({"changed": False})
+
+
+async def test_reset_token_only_works_for_the_account_it_was_sent_to() -> None:
+    async with _site() as site:
+        for email in ("Bob@example.com", "bob@example.com"):
+            await model.create(Customer, {"email": email, "password": "x"}, db=site.app.db)
+        tokens: list[str] = []
+        broker = PasswordBroker(
+            site.app.db,
+            site.users,
+            site.app.hasher,
+            on_send_reset=lambda _user, token, _url: tokens.append(token),
+        )
+        await broker.send_reset_link("Bob@example.com")
+        assert not await broker.reset("bob@example.com", tokens[0], "brand-new-password")
+        assert await broker.reset("Bob@example.com", tokens[0], "brand-new-password")
+
+
+async def test_account_without_a_password_is_a_failed_login() -> None:
+    async with _site() as site:
+        assert await site.app.hasher.check(PASSWORD, None) is False
+
+
+async def test_password_field_can_be_named_differently_from_its_column() -> None:
+    @model.dataclass(kw_only=True, table="customers")
+    class Account(model.Model):
+        id: Annotated[int | None, model.pk()] = None
+        email: str
+        password_hash: Annotated[str, model.hidden(name="password")]
+        remember_token_hash: str | None = None
+
+        def auth_id(self) -> int:
+            return self.id or 0
+
+        def auth_password(self) -> str:
+            return self.password_hash
+
+        def remember_token(self) -> str | None:
+            return self.remember_token_hash
+
+        def set_remember_token(self, token: str | None) -> None:
+            self.remember_token_hash = token
+
+    async with _site() as site:
+        accounts = ModelUsers(Account, remember_token_col="remember_token_hash", db=site.app.db)
+        account = await accounts.find_by_id(1)
+        assert account is not None
+        await accounts.update_password(account, "new-hash")
+        assert account.auth_password() == "new-hash"
 
 
 # --- coming back after login ------------------------------------------------------------------

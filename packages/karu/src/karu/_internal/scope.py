@@ -21,8 +21,10 @@ type LogAttrs = tuple[tuple[str, Any], ...]
 
 DB_STICKY_PREFIX = "karu_db_sticky:"
 DB_STICKY_ALL_KEY = "*"
+DB_STICKY_ALL_EXTRA = f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}"
 
 __all__ = [
+    "DB_STICKY_ALL_EXTRA",
     "DB_STICKY_ALL_KEY",
     "DB_STICKY_PREFIX",
     "FinishCallback",
@@ -46,6 +48,7 @@ __all__ = [
     "is_tx_suppressed",
     "iter_loaded_tx_map_vars",
     "merge_cow_attrs",
+    "read_from_primary",
     "require_app",
     "require_unit",
     "reset_tx",
@@ -122,6 +125,13 @@ def require_unit(fn_name: str, *, hint: str | None = None) -> UnitScope:
             f"`async with app.scope(): ...` (`client.scope()` in tests){extra}."
         )
     return unit
+
+
+def read_from_primary() -> None:
+    """Send the rest of this unit's reads to the primary database instead of a replica."""
+    unit = current_unit()
+    if unit is not None:
+        unit.set_extra(DB_STICKY_ALL_EXTRA, True)
 
 
 def current_app() -> App | None:

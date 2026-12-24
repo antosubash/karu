@@ -11,6 +11,7 @@ from karu._internal.scope import current_unit
 
 __all__ = [
     "WS_MIDDLEWARE_SCOPE_KEY",
+    "WS_ROUTE_SCOPE_KEY",
     "HandshakeRejectedError",
     "HandshakeResult",
     "authenticate_websocket",
@@ -19,6 +20,7 @@ __all__ = [
 ]
 
 WS_MIDDLEWARE_SCOPE_KEY = "karu.ws_middleware"
+WS_ROUTE_SCOPE_KEY = "karu.ws_route"
 _logger = logging.getLogger("karu.reverb")
 
 
@@ -49,7 +51,7 @@ def _handshake_request(ws: Any) -> Any:
     scope = dict(ws.scope)
     scope.update(type="http", method="GET", scheme="https" if ws.is_secure else "http")
     bounded = BoundedReceive(_empty_receive, max_bytes=0, content_length=0)
-    return Request(
+    request = Request(
         scope,
         bounded,
         headers=ws.headers,
@@ -59,6 +61,14 @@ def _handshake_request(ws: Any) -> Any:
         app=ws.app,
         path=str(scope.get("path", "/")),
     )
+    if (route := scope.get(WS_ROUTE_SCOPE_KEY)) is not None:
+        request.set_route_info(
+            name=route.name,
+            pattern=route.pattern.raw,
+            domain=route.domain,
+            path_params=ws.path_params,
+        )
+    return request
 
 
 async def resolve_session_user(request: Any) -> Any | None:

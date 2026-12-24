@@ -41,6 +41,18 @@ async def test_file_store_gc_removes_damaged_and_expired_files(tmp_path: Path) -
     assert await store.read(live) == {"a": 1}
 
 
+async def test_file_store_never_brings_back_a_session_destroyed_during_a_write(
+    tmp_path: Path,
+) -> None:
+    store = FileSessionStore(tmp_path)
+    for _ in range(100):
+        sid = generate_session_id()
+        await store.write(sid, {"a": 1}, 60)
+        saves = (store.write(sid, {"a": 2}, 60, existing=True) for _ in range(4))
+        await asyncio.gather(*saves, store.destroy(sid))
+        assert await store.read(sid) is None
+
+
 async def test_saving_a_session_does_not_pin_reads_to_the_primary() -> None:
     db = open_db(DatabaseConfig(url=SecretStr("sqlite+aiosqlite:///:memory:")))
     pinned: list[bool] = []

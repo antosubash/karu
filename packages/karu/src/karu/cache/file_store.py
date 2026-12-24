@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
-from collections.abc import Generator
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover
-    fcntl = None  # type: ignore[assignment]
-
-from karu._internal.fs import atomic_write, read_nofollow
+from karu._internal.fs import atomic_write, file_lock, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu.cache.store import (
@@ -36,19 +29,6 @@ _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 def _sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-@contextlib.contextmanager
-def _flock(path: Path) -> Generator[None]:
-    if fcntl is None:  # pragma: no cover - non-POSIX platforms rely on the in-process lock
-        yield
-        return
-    with path.open("ab") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class FileStore(BaseEnvelopeStore):
@@ -103,7 +83,7 @@ class FileStore(BaseEnvelopeStore):
     async def compare_and_swap(
         self, key: str, expected: Any, new_value: Any, ttl: float | None = None
     ) -> bool:
-        with _flock(self._root / ".cas.lock"):
+        with file_lock(self._root / ".cas.lock"):
             env = await self.get_envelope(key)
             if not values_equal(None if env is None else env.value, expected):
                 return False
@@ -125,7 +105,7 @@ class FileStore(BaseEnvelopeStore):
         return val
 
     def _window_guard(self) -> AbstractContextManager[None]:
-        return _flock(self._root / ".window.lock")
+        return file_lock(self._root / ".window.lock")
 
     async def forget(self, key: str) -> bool:
         path = self._path(key)

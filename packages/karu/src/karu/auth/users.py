@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 from typing import Any, cast, get_args
 
@@ -42,9 +41,10 @@ class ModelUsers[U]:
         self._model_cls = model_cls
         self._spec = model.model_spec(model_cls)
         self._email_col = validate_identifier(email_col)
+        self._password_col = validate_identifier(password_col)
         fields = {column: field for field, column in self._spec.field_to_column.items()}
         self._email_field = fields.get(self._email_col, self._email_col)
-        self._password_col = validate_identifier(password_col)
+        self._password_field = fields.get(self._password_col, self._password_col)
         self._remember_token_col = validate_identifier(remember_token_col)
         self._email_verified_at_col = validate_identifier(email_verified_at_col)
         self._db = db
@@ -87,7 +87,10 @@ class ModelUsers[U]:
             raise authenticatable_type_error(user)
         if not isinstance(user, self._model_cls):  # its id would name someone else's row here
             stores = self._model_cls.__name__
-            raise TypeError(f"This ModelUsers stores {stores}, not {type(user).__name__}.")
+            raise TypeError(
+                f"This ModelUsers stores {stores}, not {type(user).__name__}: use the provider "
+                f"for {type(user).__name__}."
+            )
         await (
             self._resolve_db()
             .table(self._spec.table)
@@ -102,10 +105,7 @@ class ModelUsers[U]:
 
     async def update_password(self, user: U, hashed_password: str) -> None:
         await self._update(user, self._password_col, hashed_password)
-        target: Any = user
-        if hasattr(target, self._password_col):
-            with contextlib.suppress(AttributeError):
-                setattr(target, self._password_col, hashed_password)
+        setattr(user, self._password_field, hashed_password)
 
     async def mark_email_as_verified(self, user: U) -> None:
         if not isinstance(user, MustVerifyEmail):

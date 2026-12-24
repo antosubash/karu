@@ -5,16 +5,17 @@ from __future__ import annotations
 import hashlib
 import math
 import secrets
+from collections.abc import Callable
 from typing import Any
 
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
 from karu._internal.json import decode_json, encode_json, encode_json_str
-from karu._internal.scope import current_unit, require_app
+from karu._internal.scope import current_unit, read_from_primary, require_app
 from karu._internal.signing import sign_message, verify_message
 from karu.auth.contracts import Authenticatable, Users, authenticatable_type_error
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
-from karu.auth.via import queue_auth_cookie, set_current_user, user
+from karu.auth.via import queue_auth_cookie, set_current_user, user, via_remember
 from karu.cookie import Cookie
 from karu.cookie import forget as forget_cookie
 from karu.crypt.types import MissingKeyError
@@ -82,6 +83,24 @@ def _login_message(u: Authenticatable, purpose: str, *extra: str) -> bytes:
     return encode_json([purpose, user_type_name(u), str(u.auth_id()), u.auth_password(), *extra])
 
 
+def _is_acting_as(request: Request, sess: Session) -> bool:
+    """Return True if ``TestClient.acting_as()`` chose the session's user."""
+    acting_as = request.scope.get(SESSION_ACT_AS_SCOPE_KEY)
+    return acting_as is not None and acting_as == sess.user_id
+
+
+def _is_login_of(sess: Session, u: Authenticatable) -> bool:
+    """Return True if a user of ``u``'s type logged in to this session, now or long ago."""
+    login = sess.get(_LOGIN_KEY)
+    return isinstance(login, dict) and login.get("type") == user_type_name(u)
+
+
+def _is_same_user(a: object, b: object) -> bool:
+    if type(a) is not type(b) or not isinstance(a, Authenticatable):
+        return False
+    return isinstance(b, Authenticatable) and a.auth_id() == b.auth_id()
+
+
 class SessionGuard[U]:
     """Logs users of one provider in and out of the session, with optional remember-me cookies.
 
@@ -137,29 +156,48 @@ class SessionGuard[U]:
         sess.put(_LOGIN_KEY, {"type": user_type_name(u), "proof": proof})
 
     def _holds_login(self, request: Request, sess: Session, u: Authenticatable) -> bool:
-        """Return True if the session is logged in as ``u``; end it if the password changed."""
-        acting_as = request.scope.get(SESSION_ACT_AS_SCOPE_KEY)
-        if acting_as is not None and acting_as == sess.user_id:  # TestClient.acting_as()
+        """Return True if the session is logged in as ``u``, with the password ``u`` has now."""
+        if _is_acting_as(request, sess):
             return request.scope.get(SESSION_ACT_AS_TYPE_SCOPE_KEY) in (None, user_type_name(u))
-        login = sess.get(_LOGIN_KEY)
-        if not isinstance(login, dict) or login.get("type") != user_type_name(u):
-            return False  # logged in through a guard for another type of user, or not at all
-        proof = str(login.get("proof", ""))
-        if verify_message(_sign_keys(request), _login_message(u, "session"), proof):
-            return True
-        sess.invalidate()
-        return False
+        if not _is_login_of(sess, u):
+            return False
+        proof = str(sess.get(_LOGIN_KEY).get("proof", ""))
+        return verify_message(_sign_keys(request), _login_message(u, "session"), proof)
+
+    async def _find_user(self, user_id: int | str, accepts: Callable[[U], bool]) -> U | None:
+        """Return the user if ``accepts`` agrees, or else as the primary database has it.
+
+        A replica that lags behind still has the old password hash just after a change.
+        """
+        found = await self._users.find_by_id(user_id)
+        if found is None or not accepts(found):
+            read_from_primary()
+            found = await self._users.find_by_id(user_id)
+        if found is not None and not isinstance(found, Authenticatable):
+            raise authenticatable_type_error(found)
+        return found
 
     async def _session_user(self, request: Request) -> U | None:
         sess = request.session
         if sess is None or sess.user_id is None:
             return None
-        found = await self._users.find_by_id(sess.user_id)
-        if found is None:
-            return None
+
+        def is_settled(u: U) -> bool:
+            """No need to ask the primary: a login of another type of user stays refused."""
+            return isinstance(u, Authenticatable) and (
+                self._holds_login(request, sess, u) or not _is_login_of(sess, u)
+            )
+
+        found = await self._find_user(sess.user_id, is_settled)
         if not isinstance(found, Authenticatable):
-            raise authenticatable_type_error(found)
-        return found if self._holds_login(request, sess, found) else None
+            return None
+        if self._holds_login(request, sess, found):
+            return found
+        if _is_login_of(sess, found):
+            # The password has changed. Keep the session's id: a new one would replace the cookie
+            # that a password change running at the same moment is about to send.
+            sess.flush()
+        return None
 
     def _read_remember_cookie(self, request: Request) -> dict[str, Any] | None:
         """Return the cookie's contents if ``EncryptCookies`` decrypted it and it is current."""
@@ -213,11 +251,16 @@ class SessionGuard[U]:
         """Resolve the authenticated user from the session or the encrypted remember cookie."""
         found = await self._session_user(request)
         if found is not None:
-            set_current_user(found, remember=False)
+            # An earlier guard of this request may have used the cookie to start the session.
+            set_current_user(found, remember=via_remember() and _is_same_user(user(), found))
             return found
 
         sent = self._read_remember_cookie(request)
-        found = await self._users.find_by_id(sent["id"]) if sent is not None else None
+        if sent is None:
+            return None
+        found = await self._find_user(
+            sent["id"], lambda u: isinstance(u, Authenticatable) and self._is_remembered(request, u)
+        )
         if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
             return None
         self._start_session(request, found)

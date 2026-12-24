@@ -13,7 +13,12 @@ from typing import Any, Protocol
 from karu._internal.clock import ensure_utc
 from karu._internal.errors import InvalidSignatureError
 from karu._internal.protocols import Clock
-from karu.auth.contracts import Authenticatable, EmailVerifier, MustVerifyEmail
+from karu.auth.contracts import (
+    Authenticatable,
+    EmailVerifier,
+    MustVerifyEmail,
+    authenticatable_type_error,
+)
 from karu.auth.events import PasswordReset, Verified
 from karu.auth.users import Users
 from karu.dates import now as date_now
@@ -45,9 +50,9 @@ __all__ = [
 ]
 
 
-def hash_reset_token(raw_token: str) -> str:
-    """Return the SHA-256 hex digest of a raw password reset token."""
-    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+def hash_reset_token(raw_token: str, user_id: int | str) -> str:
+    """Return the SHA-256 hex digest that is stored for a user's raw password reset token."""
+    return hashlib.sha256(f"{user_id}:{raw_token}".encode()).hexdigest()
 
 
 def hash_email(email: str) -> str:
@@ -114,8 +119,10 @@ class PasswordBroker[U]:
         found = await self._users.find_by_email(email)
         if found is None:
             return False
+        if not isinstance(found, Authenticatable):
+            raise authenticatable_type_error(found)
         raw_token = secrets.token_urlsafe(32)
-        hashed = hash_reset_token(raw_token)
+        hashed = hash_reset_token(raw_token, found.auth_id())
         await self._db.table(self._table).upsert(
             [{"email": normalized, "token": hashed, "created_at": self._now()}],
             conflict_cols=["email"],
@@ -133,7 +140,6 @@ class PasswordBroker[U]:
         normalized = email.strip().lower()
         if not normalized or not raw_token:
             return False
-        expected_hash = hash_reset_token(raw_token)
         row = await self._db.table(self._table).where("email", normalized).use_writer().first()
         if row is None:
             return False
@@ -141,17 +147,12 @@ class PasswordBroker[U]:
         if parse_date(row["created_at"]) < cutoff:
             await self._db.table(self._table).where("email", normalized).delete()
             return False
-        stored_hash = str(row.get("token", ""))
-        if not hmac.compare_digest(stored_hash.encode("utf-8"), expected_hash.encode("utf-8")):
-            return False
         found = await self._users.find_by_email(email)
-        if found is None or not isinstance(found, Authenticatable):
-            await (
-                self._db.table(self._table)
-                .where("email", normalized)
-                .where("token", expected_hash)
-                .delete()
-            )
+        if not isinstance(found, Authenticatable):
+            return False
+        stored_hash = str(row.get("token", ""))
+        expected_hash = hash_reset_token(raw_token, found.auth_id())
+        if not hmac.compare_digest(stored_hash.encode("utf-8"), expected_hash.encode("utf-8")):
             return False
         # Hash password BEFORE consuming the token so hashing failures never burn a valid token.
         hashed_pw = await self._hasher.make(new_password)

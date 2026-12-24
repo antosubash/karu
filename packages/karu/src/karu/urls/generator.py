@@ -48,7 +48,7 @@ def _split_url(url: str) -> tuple[str, str, str]:
     """Split a URL or path into what precedes the query, the query, and the ``#fragment``."""
     rest, hash_, fragment = url.partition("#")
     base, _, query = rest.partition("?")
-    return base, quote(query, safe="=&%+/:,;@!$'()*~?"), hash_ + quote(fragment, safe="=&%+/:?!")
+    return base, quote(query, safe="=&%+/:,;@!$()*~?"), hash_ + quote(fragment, safe="=&%+/:?!")
 
 
 def _join_query(*parts: str) -> str:

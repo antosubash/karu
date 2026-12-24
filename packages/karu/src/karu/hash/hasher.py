@@ -35,7 +35,7 @@ def _import_bcrypt() -> Any:
 def _verify_argon2(hasher: PasswordHasher, hashed: str, password: str) -> bool:
     try:
         return bool(hasher.verify(hashed, password))
-    except (VerificationError, InvalidHashError):
+    except (VerificationError, ValueError):  # ValueError: the hash is malformed
         return False
 
 
@@ -139,13 +139,15 @@ class Hasher:
             raise ValueError(f"bcrypt passwords cannot exceed {MAX_BCRYPT_BYTES} UTF-8 bytes.")
         return await self._run(_hash_bcrypt, pw_bytes, self._bcrypt_rounds)
 
-    async def check(self, password: str, hashed: str) -> bool:
+    async def check(self, password: str, hashed: str | None) -> bool:
         """Verify password against an Argon2id or bcrypt hash (auto-detected by prefix).
 
-        A password or hash that can't match still costs one dummy check, so the response time
-        doesn't tell a caller that the account exists.
+        A password or hash that can't match, such as the missing hash of an account that only
+        uses social login, still costs one dummy check. Otherwise the response time would tell
+        a caller that the account exists.
         """
         pw_bytes = password.encode("utf-8")
+        hashed = hashed or ""
         if hashed.startswith("$argon2") and len(pw_bytes) <= MAX_PASSWORD_BYTES:
             return await self._run(_verify_argon2, self._argon2_hasher(), hashed, password)
         if hashed.startswith(_BCRYPT_PREFIXES) and len(pw_bytes) <= MAX_BCRYPT_BYTES:

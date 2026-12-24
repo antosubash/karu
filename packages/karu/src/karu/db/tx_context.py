@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from karu._internal.scope import (
+    DB_STICKY_ALL_EXTRA,
     DB_STICKY_ALL_KEY,
     DB_STICKY_PREFIX,
     bind_tx,
@@ -152,7 +153,7 @@ def is_writer_forced(db_identity: str) -> bool:
     if unit is None:
         return False
     return bool(
-        unit.get_extra(f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}", False)
+        unit.get_extra(DB_STICKY_ALL_EXTRA, False)
         or unit.get_extra(f"{DB_STICKY_PREFIX}{db_identity}", False)
     )
 

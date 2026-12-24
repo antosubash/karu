@@ -456,7 +456,7 @@ async def test_password_reset_and_sha256_email_verification() -> None:
             assert await broker.send_reset_link("eve@example.com", lambda t: f"/reset/{t}") is True
             _, raw_tok, _ = sent[0]
             row = await db.table("password_reset_tokens").where("email", "eve@example.com").first()
-            assert row is not None and row["token"] == hash_reset_token(raw_tok)
+            assert row is not None and row["token"] == hash_reset_token(raw_tok, sent[0][0].id)
             assert len(row["token"]) == 64
 
             # Wrong token fails; valid token works once; replay fails.

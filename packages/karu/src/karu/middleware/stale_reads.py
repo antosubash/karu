@@ -5,7 +5,13 @@ from __future__ import annotations
 import math
 
 from karu import cookie, dates
-from karu._internal.scope import DB_STICKY_ALL_KEY, DB_STICKY_PREFIX, UnitScope, current_unit
+from karu._internal.scope import (
+    DB_STICKY_ALL_EXTRA,
+    DB_STICKY_PREFIX,
+    UnitScope,
+    current_unit,
+    read_from_primary,
+)
 from karu.cookie import SameSite
 from karu.middleware.base import Next
 from karu.web.request import Request
@@ -15,7 +21,6 @@ __all__ = ["DEFAULT_STICKY_COOKIE", "DEFAULT_STICKY_WINDOW", "PreventStaleDataba
 
 DEFAULT_STICKY_COOKIE = "karu_db_sticky"
 DEFAULT_STICKY_WINDOW = 5.0
-_STICKY_ALL_EXTRA_KEY = f"{DB_STICKY_PREFIX}{DB_STICKY_ALL_KEY}"
 _DEFAULT_WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
 
 
@@ -33,7 +38,7 @@ def _unit_recorded_db_write(unit: UnitScope | None) -> bool:
     if unit is None or not unit.extras:
         return False
     return any(
-        k.startswith(DB_STICKY_PREFIX) and k != _STICKY_ALL_EXTRA_KEY and bool(v)
+        k.startswith(DB_STICKY_PREFIX) and k != DB_STICKY_ALL_EXTRA and bool(v)
         for k, v in unit.extras.items()
     )
 
@@ -77,7 +82,7 @@ class PreventStaleDatabaseReads:
             and recorded_ts is not None
             and 0.0 <= (now_ts - recorded_ts) <= self._window
         ):
-            unit.set_extra(_STICKY_ALL_EXTRA_KEY, True)
+            read_from_primary()
 
         resp = await next(request)
 

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from karu._internal.clock import clock_timestamp
-from karu._internal.fs import atomic_write, read_nofollow
+from karu._internal.fs import atomic_write, file_lock, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu.session._cookie_store import MAX_COOKIE_HEADER_BYTES, CookieSessionStore
@@ -134,7 +135,7 @@ class FileSessionStore:
             return None
         envelope = self._live_envelope(raw)
         if envelope is None:
-            path.unlink(missing_ok=True)
+            self._unlink(path)
             return None
         return envelope["d"]
 
@@ -173,22 +174,27 @@ class FileSessionStore:
         return await asyncio.to_thread(self._write, path, encoded, existing)
 
     def _write(self, path: Path, encoded: bytes, existing: bool) -> bool:
-        if existing and not path.exists():
-            return False
-        atomic_write(self._root, path, encoded, prefix=".sess_", suffix=".tmp")
+        with self._guard():
+            if existing and not path.exists():
+                return False
+            atomic_write(self._root, path, encoded, prefix=".sess_", suffix=".tmp")
         return True
+
+    def _guard(self) -> AbstractContextManager[None]:
+        """Keep a logout from deleting a file between the check and the write in ``_write``."""
+        return file_lock(self._root / ".lock")
 
     async def destroy(self, session_id: str) -> bool:
         if not is_valid_session_id(session_id):
             return False
         return await asyncio.to_thread(self._unlink, self._path(session_id))
 
-    @staticmethod
-    def _unlink(path: Path) -> bool:
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            return False
+    def _unlink(self, path: Path) -> bool:
+        with self._guard():
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return False
         return True
 
     async def gc(self) -> int:

@@ -137,7 +137,10 @@ async def consume_pending_atomic(
         ):
             app_cfg = getattr(app, "config", None)
             lifetime = float(getattr(getattr(app_cfg, "session", None), "lifetime", 7200.0))
-            await store.write(sess.id, sess.all(), lifetime, user_id=sess.user_id)
+            if not await store.write(
+                sess.id, sess.all(), lifetime, existing=sess.is_stored, user_id=sess.user_id
+            ):
+                raise error_cls("The session of this OAuth login has ended.")
 
         cache = get_attr_without_masking(app, "cache")
         if cache is not None and callable(getattr(cache, "add", None)):

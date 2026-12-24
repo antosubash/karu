@@ -14,11 +14,14 @@ from karu._internal.routepattern import parse_pattern
 from karu.config import read_testing_env
 from karu.crypt import Encrypter, generate_key
 from karu.middleware import ValidateSignature
+from karu.reverb import authenticate_websocket
 from karu.routing import Router
 from karu.testing import TestClient
+from karu.testing.websocket import WebSocketClosed
 from karu.urls import Generator
 from karu.urls.generator import ResolvedRoute
 from karu.web import Request, Response, json_response
+from karu.web.websocket import KaruWebSocket
 
 
 def _generator(root: str = "https://example.com", **domains: str) -> Generator:
@@ -69,6 +72,28 @@ async def test_middleware_checks_the_domain_of_the_matched_route() -> None:
         (await client.get(url.replace("shop.", "admin."))).assert_status(403)
 
 
+async def test_middleware_checks_the_domain_of_a_websocket_route() -> None:
+    async def hello(ws: KaruWebSocket) -> None:
+        await authenticate_websocket(ws)
+        await ws.accept()
+        await ws.send_text("hi")
+
+    def web(router: Router) -> None:
+        for name in ("live", "admin"):
+            group = router.domain(f"{name}.example.com").middleware(ValidateSignature())
+            group.group(lambda g, name=name: g.websocket("/ws/{id}", hello).name(name))
+
+    env = read_testing_env({"APP_KEY": generate_key(), "APP_URL": "http://example.com"})
+    async with TestClient(Options(env=env, routes=Routes(web=web))) as client:
+        url = client.app.urls.signed_route("live", 1)
+        path = url.removeprefix("http://live.example.com")
+        async with client.websocket(path, headers={"host": "live.example.com"}) as ws:
+            assert await ws.receive_text() == "hi"
+        with pytest.raises(WebSocketClosed):
+            async with client.websocket(path, headers={"host": "admin.example.com"}) as ws:
+                await ws.receive_text()
+
+
 def test_expires_stays_signed_and_repeated_keys_keep_their_order() -> None:
     gen = _generator()
     url = gen.temporary_signed_url("/x", 60, {"role": ["user", "admin"]})
@@ -85,6 +110,7 @@ def test_urls_accept_a_path_with_query_and_fragment() -> None:
     assert gen.to("/x?y=1#top", {"z": "2"}) == "http://localhost:8000/x?y=1&z=2#top"
     assert gen.to("https://cdn.test/a#top", {"v": "1"}) == "https://cdn.test/a?v=1#top"
     assert gen.route("api", 1) == "http://api.localhost:8000/verify/1"
+    assert "name=O%27Brien" in gen.to("/x?name=O'Brien")  # as browsers send it
     signed = gen.temporary_signed_url("/x?y=1", 60)
     assert signed.startswith("http://localhost:8000/x?y=1&expires=")
     _verify(gen, signed)

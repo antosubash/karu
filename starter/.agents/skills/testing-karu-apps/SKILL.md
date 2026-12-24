@@ -3,7 +3,7 @@ name: testing-karu-apps
 description: Test Karu apps across 3 HTTP tiers, assert Inertia pages, isolate DB tests with RefreshDatabase, use all 12 fakes, and run contract suites.
 ---
 
-# Testing Karu Apps (`v0.2.0`)
+# Testing Karu Apps (`v0.2.1`)
 
 Locate the bundled guide for complete reference:
 

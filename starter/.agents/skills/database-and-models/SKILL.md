@@ -3,7 +3,7 @@ name: database-and-models
 description: Use karu.db, karu.schema, forward-only karu.migrate, SQLAlchemy models with karu.orm, relations, pagination, factories, seeders, and RefreshDatabase.
 ---
 
-# Database and Models (`v0.2.0`)
+# Database and Models (`v0.2.1`)
 
 Locate the bundled guides for full details:
 

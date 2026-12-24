@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-24
+## [0.2.1] - 2026-12-24
 
-Feature-complete `v0.2.0` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
+Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
+
+There is no `0.2.0` release: `0.2.1` is the first release after `0.1.0`.
 
 ### Upgrading from 0.1.0
 
-**Everyone should upgrade:** `0.2.0` fixes login security. The main steps are here; also read every entry below that is marked **Breaking**.
+**Everyone should upgrade:** `0.2.1` fixes login security. The main steps are here; also read every entry below that is marked **Breaking**.
 
 1. **Models:** `karu.model` is gone. Rewrite your models with SQLAlchemy as the [upgrading guide](packages/karu/src/karu/docs/upgrading.md) shows. The rewrite itself changes no tables or data.
 2. **Logins:** everyone has to log in once more, and setting `session.user_id` no longer logs a user in. Use `SessionGuard.login()`.
@@ -229,6 +231,6 @@ Initial experimental release of **Karu** *(கரு)* — a full-stack, async-f
 - **Integrations & I/O:** `storage` (`LocalDisk`, `MemoryDisk`, `S3Disk` via `obstore`, `/storage` sandbox CSP + HTTP `Range`), `httpclient` (`httpx`), `process` (`pipe`/`pool`), and `mail` (`log`, `discard`, `memory`, `smtp`, `resend`).
 - **Testing & Documentation:** `TestClient`, `call_asgi`, `RefreshDatabase`, `TestResponse.assert_inertia()`, test fakes (`MailFake`, `QueueFake`, `EventFake`, `StorageFake`, `HttpFake`, `ProcessFake`, `BroadcastFake`), reusable `karu.testing.contracts`, bundled version-matched `karu.docs` guides, and starter `.agents/skills/`.
 
-[0.2.0]: https://github.com/antosubash/karu/releases/tag/v0.2.0
+[0.2.1]: https://github.com/antosubash/karu/releases/tag/v0.2.1
 [0.1.0]: https://github.com/antosubash/karu/releases/tag/v0.1.0
 [0.0.1]: https://github.com/antosubash/karu/releases/tag/v0.0.1

@@ -2,7 +2,7 @@
 
 ## Models from 0.1.0
 
-Version 0.2.0 removes the `model` package of 0.1.0. Models are now SQLAlchemy classes, with a small package, `karu.orm`, on top. Your tables, migrations and stored data stay as they are, including encrypted columns. Move every model at once, as the two kinds can't be mixed.
+Version 0.2.1 removes the `model` package of 0.1.0. Models are now SQLAlchemy classes, with a small package, `karu.orm`, on top. Your tables, migrations and stored data stay as they are, including encrypted columns. Move every model at once, as the two kinds can't be mixed.
 
 | In 0.1.0 | Now |
 | --- | --- |

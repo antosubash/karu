@@ -8,6 +8,7 @@ from typing import Any
 
 import click
 
+from karu._internal.models import is_mapped
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.search._models import is_model, model_batches
@@ -41,6 +42,8 @@ def _is_importable(model_cls: type[Any]) -> bool:
 def _check_loaded(model_cls: type[Any], record: Any) -> Any:
     """Accept a loader's ``Searchable`` or mapping, dropping private columns from the latter."""
     if isinstance(record, Searchable):
+        if is_mapped(type(record)) and isinstance(record, model_cls):
+            return extract_document(record, model_cls=model_cls)  # as a sync does
         return record
     if isinstance(record, Mapping):
         return without_private_fields(model_cls, record)

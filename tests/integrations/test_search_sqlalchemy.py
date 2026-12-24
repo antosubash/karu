@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import date
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -75,15 +76,23 @@ class Memo(Note):
         return {"title": "from the subclass"}
 
 
+class Side(Enum):
+    LEFT = 1
+    RIGHT = 2
+
+
 class Line(Base):
     __tablename__ = "found_lines"
     __table_args__ = (
-        sa.ForeignKeyConstraint(["book", "day"], ["found_pages.book", "found_pages.day"]),
+        sa.ForeignKeyConstraint(
+            ["book", "day", "side"], ["found_pages.book", "found_pages.day", "found_pages.side"]
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, init=False)
     book: Mapped[UUID]
     day: Mapped[date]
+    side: Mapped[Side] = mapped_column(sa.Enum(Side, native_enum=False), default=Side.LEFT)
 
 
 class Page(Base):
@@ -91,6 +100,9 @@ class Page(Base):
 
     book: Mapped[UUID] = mapped_column(primary_key=True)
     day: Mapped[date] = mapped_column(primary_key=True, info=orm.HIDDEN)
+    side: Mapped[Side] = mapped_column(
+        sa.Enum(Side, native_enum=False), primary_key=True, default=Side.LEFT
+    )
     number: Mapped[int]
     lines: Mapped[list[Line]] = relationship(init=False, lazy="joined")
 
@@ -122,9 +134,17 @@ async def _create_tables(schema: Schema) -> None:
     )
     await schema.create(
         "found_pages",
-        lambda t: (t.uuid("book"), t.date("day"), t.integer("number"), t.primary(["book", "day"])),
+        lambda t: (
+            t.uuid("book"),
+            t.date("day"),
+            t.string("side"),
+            t.integer("number"),
+            t.primary(["book", "day", "side"]),
+        ),
     )
-    await schema.create("found_lines", lambda t: (t.id(), t.uuid("book"), t.date("day")))
+    await schema.create(
+        "found_lines", lambda t: (t.id(), t.uuid("book"), t.date("day"), t.string("side"))
+    )
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -227,6 +247,18 @@ async def test_subclasses_and_composite_keys(app: App) -> None:
     assert await _found(app) == await _found(app, Memo) == {}
     pages = {f"{book}-{n}": {"number": n} for n in range(3)}
     assert await _found(app, Page) == pages
+
+
+async def test_a_loaders_subclass_is_imported_as_the_registered_class(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        Note, "all", staticmethod(lambda: [Memo(title="Memo", body="")]), raising=False
+    )
+    monkeypatch.setattr(Note, "to_searchable_array", lambda self: {"title": self.title})
+    result = await CommandTester(app).run("search:import", "notes")
+    assert result.exit_code == 0, result.output
+    assert [doc["title"] for doc in (await _found(app)).values()] == ["Memo"]
 
 
 async def test_a_column_that_is_not_loaded_does_not_undo_the_change(app: App) -> None:

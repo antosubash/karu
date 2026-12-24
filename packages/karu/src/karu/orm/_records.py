@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from enum import Enum
 from typing import Any
 
 import sqlalchemy as sa
@@ -22,7 +23,8 @@ def database_of(record: object) -> Any:
 def key_of(record: Any) -> str:
     """Return a record's primary key as text that a queue can hold."""
     key = type(record).__mapper__.primary_key_from_instance(record)
-    return Cursor(values=tuple(key)).encode()
+    # SQLAlchemy's Enum takes a member's name too.
+    return Cursor(values=tuple(v.name if isinstance(v, Enum) else v for v in key)).encode()
 
 
 async def find_by_key(db: Any, model_cls: type[Any], key: str) -> Any:

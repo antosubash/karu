@@ -30,8 +30,17 @@ __all__ = ["Model", "SoftDeletes", "Timestamps", "UlidKey", "Uuid7Key"]
     eq_default=False,
     field_specifiers=(mapped_column, relationship, column_property, synonym),
 )
-class _KeywordDataclass(MappedAsDataclass, kw_only=True, eq=False, repr=False):
-    """Tells type checkers that the generated ``__init__`` takes keywords only."""
+class _KeywordOnly(type(MappedAsDataclass)):
+    """Tells type checkers that the generated ``__init__`` takes keywords only.
+
+    SQLAlchemy's metaclass says otherwise, and some checkers prefer it to a decorated class.
+    """
+
+
+class _KeywordDataclass(
+    MappedAsDataclass, metaclass=_KeywordOnly, kw_only=True, eq=False, repr=False
+):
+    pass
 
 
 class Model(Output, _KeywordDataclass, kw_only=True, eq=False, repr=False):

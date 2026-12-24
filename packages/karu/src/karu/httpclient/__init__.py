@@ -1,7 +1,12 @@
 """Karu outbound async HTTP client."""
 
 from karu.httpclient.client import Client, JsonValue
-from karu.httpclient.errors import HttpClientError, HttpConnectionError, HttpRetryWarning
+from karu.httpclient.errors import (
+    BlockedAddressError,
+    HttpClientError,
+    HttpConnectionError,
+    HttpRetryWarning,
+)
 from karu.httpclient.facade import (
     accept_json,
     as_form,
@@ -20,6 +25,7 @@ from karu.httpclient.facade import (
     patch_json,
     post,
     post_json,
+    public_only,
     put,
     put_json,
     retry,
@@ -37,6 +43,7 @@ from karu.httpclient.facade import (
 from karu.httpclient.response import HttpResponse
 
 __all__ = [
+    "BlockedAddressError",
     "Client",
     "HttpClientError",
     "HttpConnectionError",
@@ -60,6 +67,7 @@ __all__ = [
     "patch_json",
     "post",
     "post_json",
+    "public_only",
     "put",
     "put_json",
     "retry",

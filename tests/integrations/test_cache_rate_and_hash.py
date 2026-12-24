@@ -32,6 +32,7 @@ from karu.cache import (
     create_cache_tables,
 )
 from karu.config.models import DatabaseConfig, HashingConfig
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.console.runner import Console
 from karu.db import DBError, open_db
@@ -369,7 +370,11 @@ async def test_cache_commands() -> None:
         cache = mgr
 
     buf = io.StringIO()
-    ctx = ConsoleContext(app=_App(), console=RichConsole(file=buf, no_color=True))
+    ctx = ConsoleContext(
+        app=_App(),
+        console=RichConsole(file=buf, no_color=True),
+        params=parse_params(CachePruneCommand()),
+    )
     assert await CachePruneCommand().handle(ctx) == 0
     assert await mgr.get("live") == "v"
     assert await CacheClearCommand().handle(ctx) == 0
@@ -467,7 +472,7 @@ async def test_console_isolated_flag_and_protocol() -> None:
     first = asyncio.create_task(cli.arun(["sync:data", "--isolated"], enter_app=False))
     await started.wait()
     assert await cli.arun(["sync:data", "--isolated"], enter_app=False) == 0
-    assert await cli.arun(["--isolated=42", "sync:data"], enter_app=False) == 42
+    assert await cli.arun(["sync:data", "--isolated=42"], enter_app=False) == 42
     release.set()
     assert await first == 0
     assert runs == 1

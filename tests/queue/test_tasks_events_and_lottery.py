@@ -22,6 +22,7 @@ from karu._internal.scope import (
     merge_cow_attrs,
     set_log_attrs,
 )
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.db import get_dialect
 from karu.db.connection import DB
@@ -537,6 +538,7 @@ async def test_event_list_command_renders_rich_table() -> None:
     ctx = ConsoleContext(
         app=_FakeApp(),
         console=RichConsole(file=buf, force_terminal=False, width=120),
+        params=parse_params(cmd),
     )
     code = await cmd.handle(ctx)
     assert code == 0
@@ -551,5 +553,6 @@ async def test_event_list_command_renders_rich_table() -> None:
     missing_ctx = ConsoleContext(
         app=None,
         console=RichConsole(file=missing_buf, force_terminal=False, width=120),
+        params=parse_params(cmd),
     )
     assert await cmd.handle(missing_ctx) == 1

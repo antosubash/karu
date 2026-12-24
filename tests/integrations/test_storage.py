@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import httpx
+import httpx2
 import pytest
 
 from karu import App, Options, Routes
@@ -351,7 +351,7 @@ async def test_s3_disk_live_rustfs_contract_and_presigned_urls() -> None:
             timedelta(minutes=5),
             content_type="text/plain",
         )
-        async with httpx.AsyncClient(timeout=15.0) as http:
+        async with httpx2.AsyncClient(timeout=15.0) as http:
             put_res = await http.put(
                 upload_req.url,
                 content=b"presigned-rustfs-payload",

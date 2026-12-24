@@ -186,6 +186,7 @@ COMMAND = '''"""The `{command}` console command."""
 
 from __future__ import annotations
 
+import click
 from karu.console import ConsoleContext
 
 
@@ -194,10 +195,10 @@ class {name}:
 
     name = "{command}"
     description = "Describe what {command} does."
-    usage = "{command} [--dry-run]"
+    params = (click.Option(["--dry-run"], is_flag=True, help="Show what would change."),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.options.get("dry-run"):
+        if c.params["dry_run"]:
             c.info("Dry run: nothing changed.")
             return 0
         c.info("{command} finished.")

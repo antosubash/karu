@@ -29,7 +29,6 @@ class MakeJobCommand(SimpleMake):
 
     name = "make:job"
     description = "Create a new queue job class."
-    usage = "make:job <Name> [--dir=<path>]"
     directory = "app/jobs"
     registry = "JOBS"
 

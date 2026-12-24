@@ -629,11 +629,11 @@ def test_locations_are_percent_encoded_once() -> None:
 
 
 def test_redirect_assertions_accept_the_unencoded_path() -> None:
-    import httpx
+    import httpx2
 
     from karu.testing._helpers import redirect_location_matches
 
-    url = httpx.URL("http://app.test/form")
+    url = httpx2.URL("http://app.test/form")
     for actual in ("/tags/%C3%A9", "http://app.test/tags/%C3%A9"):
         assert redirect_location_matches("/tags/é", actual, url)
         assert redirect_location_matches("/tags/%C3%A9", actual, url)

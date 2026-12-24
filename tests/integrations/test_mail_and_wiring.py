@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from karu.app import App
@@ -104,9 +104,9 @@ class _FakeUser:
 
 def _mailpit_available() -> bool:
     try:
-        resp = httpx.get(f"{MAILPIT_API}/api/v1/messages", timeout=2.0)
+        resp = httpx2.get(f"{MAILPIT_API}/api/v1/messages", timeout=2.0)
         return resp.status_code == 200
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         return False
 
 
@@ -258,7 +258,7 @@ async def test_live_mailpit_smtp_delivery_with_attachment() -> None:
     )
     await smtp.send(msg)
 
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    async with httpx2.AsyncClient(timeout=5.0) as client:
         list_resp = await client.get(f"{MAILPIT_API}/api/v1/messages", params={"limit": 50})
         list_resp.raise_for_status()
         messages = list_resp.json()["messages"]
@@ -308,7 +308,7 @@ async def test_queued_mailable_through_worker_to_live_mailpit(tmp_path: Path) ->
         processed = await worker.run()
         assert processed == 1
 
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    async with httpx2.AsyncClient(timeout=5.0) as client:
         list_resp = await client.get(f"{MAILPIT_API}/api/v1/messages", params={"limit": 50})
         list_resp.raise_for_status()
         messages = list_resp.json()["messages"]

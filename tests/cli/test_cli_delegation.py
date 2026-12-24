@@ -60,31 +60,29 @@ def test_karu_binary_outside_a_project_still_reports_unknown_command(tmp_path: P
     assert "No such command" in res.stderr
 
 
-def test_command_flags_are_available_on_context_options() -> None:
-    """Round-1 pulse #12: custom commands read their own flags from ``c.options``."""
+def test_params_are_parsed_by_click_and_available_on_the_context() -> None:
     import asyncio
 
-    from karu.console import Command, Console, ConsoleContext, parse_options
+    import click
 
-    assert parse_options(["--sync", "--limit=5", "pos", "-v", "--", "--after"]) == {
-        "sync": True,
-        "limit": "5",
-        "v": True,
-    }
+    from karu.console import Command, Console, ConsoleContext
 
     seen: dict[str, object] = {}
 
     class Flags(Command):
         name = "demo:flags"
         description = "echo options"
+        params = (
+            click.Argument(["target"]),
+            click.Option(["--sync"], is_flag=True),
+            click.Option(["--limit"], type=int, default=10),
+        )
 
         async def handle(self, c: ConsoleContext) -> int:
-            seen.update(c.options)
-            seen["args"] = c.args
+            seen.update(c.params, forced=c.force)
             return 0
 
     runner = Console(commands=[Flags()], defaults=[])
-    assert asyncio.run(runner.arun(["demo:flags", "--sync", "--limit=5", "pos"])) == 0
-    assert seen["sync"] is True and seen["limit"] == "5"
-    assert seen["args"] == ("--sync", "--limit=5", "pos")  # args unchanged (back-compat)
-    assert seen["show"] is False and seen["isolated"] is False  # framework keys still present
+    assert asyncio.run(runner.arun(["demo:flags", "--sync", "--limit=5", "pos", "--force"])) == 0
+    assert seen["sync"] is True and seen["limit"] == 5 and seen["target"] == "pos"
+    assert seen["forced"] is True and "force" not in seen

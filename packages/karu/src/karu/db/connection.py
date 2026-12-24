@@ -15,12 +15,12 @@ from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
     coerce_sql,
-    connect_with_retry,
     exec_stmt,
     execute_standalone,
     fetch_all,
     fetch_scalar,
     is_db_exc,
+    open_connection,
 )
 from karu.db.errors import DBError, MultipleRowsError, NotFoundError, translate_db_error
 from karu.db.registry import TableRegistry
@@ -123,7 +123,7 @@ class DB:
             async with open_savepoint(existing, self._raise_mapped) as tx:
                 yield tx
             return
-        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        conn = await open_connection(self.primary_engine, self.dialect.name)
         async with open_root_tx(
             self, conn, tuple(self._observers), self._raise_mapped, translate_db_error
         ) as tx:

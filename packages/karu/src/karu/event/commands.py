@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import click
+
 from karu._internal.callables import callable_name
 from karu._internal.json import encode_json_str
 from karu.console.command import ConsoleContext
@@ -15,14 +17,14 @@ class EventListCommand:
     name = "event:list"
     with_startup_hooks = False
     description = "List all registered event listeners."
-    usage = "event:list [--json]"
+    params = (click.Option(["--json"], is_flag=True, help="Print JSON."),)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("event:list requires an application instance.")
             return 1
         registrations = c.app.events.registrations()
-        if c.options.get("json") or "--json" in c.args:
+        if c.params["json"]:
             items = [
                 {
                     "event": reg.event_type.__qualname__,

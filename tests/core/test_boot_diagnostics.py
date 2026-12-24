@@ -16,7 +16,6 @@ from karu import App, Options, Package, Registrar, StartupError, model
 from karu._internal.errors import ScopeError
 from karu.cache.manager import CacheManager
 from karu.config import Env, read_testing_env
-from karu.console import flag_value, has_flag, positional_args
 from karu.db import DB
 from karu.factory import Factory
 from karu.model.query import ModelQuery
@@ -98,14 +97,6 @@ def test_cli_boot_error_is_clean_without_traceback(tmp_path: Path) -> None:
     assert "Traceback" in verbose.stderr
     envd = _run_main(tmp_path, {"KARU_TRACEBACK": "1"}, "list")
     assert "Traceback" in envd.stderr
-
-
-def test_public_flag_parser() -> None:
-    args = ("--name=x", "--out", "f", "pos", "--verbose")
-    assert flag_value(args, "--name") == "x"
-    assert flag_value(args, "--out") == "f"
-    assert has_flag(args, "--verbose")
-    assert positional_args(args, value_flags=["--out"]) == ["pos"]
 
 
 def test_public_error_and_secret_paths() -> None:

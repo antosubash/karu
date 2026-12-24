@@ -19,10 +19,10 @@ async def test_health() -> None:
 ```
 
 2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text` property, `header(name)`). Pair with `run_lifespan` for low-level streaming/header/lifespan assertions.
-3. **Tier 3 — Live server (real TCP socket):** `async with live_server(options_or_app, env=None, host="127.0.0.1", port=0, startup_timeout=10.0) as server:` runs the app under uvicorn in the test's event loop on a free port (same `read_testing_env(env)` defaults as `TestClient`, full ASGI lifespan), waits until it accepts connections, and shuts it down gracefully on exit. `LiveServer` exposes `.url` (`http://127.0.0.1:<port>`), `.ws_url`, `.url_for(path)`, `.port` and `.app`. Hit it with `httpx.AsyncClient`, `websockets` or Playwright. It never touches signal handlers. For a separately-deployed process (`karu serve` in a subprocess), poll `/up` yourself.
+3. **Tier 3 — Live server (real TCP socket):** `async with live_server(options_or_app, env=None, host="127.0.0.1", port=0, startup_timeout=10.0) as server:` runs the app under uvicorn in the test's event loop on a free port (same `read_testing_env(env)` defaults as `TestClient`, full ASGI lifespan), waits until it accepts connections, and shuts it down gracefully on exit. `LiveServer` exposes `.url` (`http://127.0.0.1:<port>`), `.ws_url`, `.url_for(path)`, `.port` and `.app`. Hit it with `httpx2.AsyncClient`, `websockets` or Playwright. It never touches signal handlers. For a separately-deployed process (`karu serve` in a subprocess), poll `/up` yourself.
 
 ```python
-import httpx
+import httpx2
 
 from karu.testing import live_server
 
@@ -30,7 +30,7 @@ from karu.testing import live_server
 async def test_over_tcp() -> None:
     async with (
         live_server(create_options()) as server,
-        httpx.AsyncClient(base_url=server.url) as http,
+        httpx2.AsyncClient(base_url=server.url) as http,
     ):
         assert (await http.get("/up")).status_code == 200
 ```
@@ -58,7 +58,7 @@ async def test_over_tcp() -> None:
 
 > Note: `assert_inertia()` is a method on `TestResponse` (backed by `karu.testing._inertia.AssertableInertia`), not a top-level function in `karu.testing`. `TestResponse` exposes raw bytes on `.content` (not `.body`). On `TestClient`, `client.app` is a property (`client.app.config`, `client.app.env`), whereas `client.config()` and `client.env()` are methods. `read_testing_env()` (used when `Options.env` is unset) provides a fixed, non-secret `APP_KEY`, so encrypted cookies, sessions and signed URLs work as-is; pass `env={"APP_KEY": generate_key()}` only when a test needs its own key. Use `client.set_cookie(name, value, *, domain="", path="/")` and `client.clear_cookies()` to manage the client cookie jar (or pass per-request `cookies={...}`).
 >
-> **HTML / SSR assertions with `TestClient`:** `httpx` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
+> **HTML / SSR assertions with `TestClient`:** `httpx2` sends `Accept: */*` by default, and `wants_json_accept("*/*")` returns `True`. Pass `headers={"Accept": "text/html"}` when asserting classic HTML browser behavior: `Authenticate` redirects to `/login` (instead of `401` JSON), validation errors flash + `303` redirect (instead of `422` JSON), and errors render HTML pages (instead of JSON).
 >
 > **`TestClient` `base_url` and `TrustHosts`:** `TestClient` defaults to `base_url="http://localhost"`. When testing with `APP_ENV=production` and a non-localhost `APP_URL` (for example `APP_URL=http://testserver`), `TrustHosts` returns `400 Untrusted host header.` unless you pass `TestClient(app, base_url="http://testserver")` or an explicit `Host: testserver` header.
 >

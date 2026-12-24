@@ -16,11 +16,10 @@ from rich.console import Console as RichConsole
 
 from karu import App, Options, Routes
 from karu import model as kmodel
-from karu._internal.json import UNSET as INTERNAL_UNSET
-from karu._internal.json import Sometimes as InternalSometimes
 from karu._internal.scope import current_unit, without_transaction
 from karu.cache.database import DatabaseStore, create_cache_tables
 from karu.config.env import read_testing_env
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.crypt import generate_key
 from karu.migrate import Migration
@@ -47,7 +46,6 @@ from karu.session import (
     create_sessions_table,
 )
 from karu.testing import RefreshDatabase, TestClient
-from karu.validation import UNSET, Sometimes
 from karu.web import Request
 from karu.web.response import json_response
 
@@ -107,20 +105,6 @@ async def test_cache_driver_database(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# DX-008: Re-export Sometimes and UNSET from karu.validation
-# ---------------------------------------------------------------------------
-
-
-def test_validation_exports_sometimes_and_unset() -> None:
-    import karu.validation as kv
-
-    assert Sometimes is InternalSometimes
-    assert UNSET is INTERNAL_UNSET
-    assert "Sometimes" in kv.__all__
-    assert "UNSET" in kv.__all__
-
-
-# ---------------------------------------------------------------------------
 # DX-009: QueueManager inspection helpers & queue:failed exit 0
 # ---------------------------------------------------------------------------
 
@@ -166,14 +150,17 @@ async def test_queue_counts_and_failed_command() -> None:
     out = io.StringIO()
     cons = RichConsole(file=out, force_terminal=False, no_color=True)
     for conn in ("sync", "discard"):
-        ctx = ConsoleContext(app=_FakeApp(), options={"connection": conn}, console=cons)
+        ctx = ConsoleContext(
+            app=_FakeApp(),
+            console=cons,
+            params=parse_params(QueueFailedCommand(), ("--connection", conn)),
+        )
         assert await QueueFailedCommand().handle(ctx) == 0
     assert "does not store failed jobs" in out.getvalue()
 
     retry_ctx = ConsoleContext(
         app=_FakeApp(),
-        args=("some-uuid",),
-        options={"connection": "sync"},
+        params=parse_params(QueueRetryCommand(), ("some-uuid", "--connection=sync")),
         console=cons,
     )
     assert await QueueRetryCommand().handle(retry_ctx) == 1

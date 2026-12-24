@@ -14,7 +14,7 @@ from rich.console import Console as RichConsole
 
 from karu import Options, Routes
 from karu.config import read_testing_env
-from karu.console import Console, ConsoleContext, ServeCommand
+from karu.console import Console, ConsoleContext, ServeCommand, parse_params
 from karu.console.builtin import default_commands
 from karu.crypt import generate_key
 from karu.routing import Router
@@ -32,7 +32,7 @@ def _make_runner() -> tuple[Console, io.StringIO]:
 class _ExplodingServe:
     name = "serve"
     description = "Run the HTTP application with Uvicorn."
-    usage = "serve [--host=127.0.0.1] [--port=8000]"
+    params = ServeCommand.params
 
     def __init__(self) -> None:
         self.called = False
@@ -73,7 +73,7 @@ async def test_help_serve_shows_usage_and_serve_prints_banner(
     runner, buf = _make_runner()
     assert await runner.arun(["help", "serve"]) == 0
     out = buf.getvalue()
-    assert "serve [--host=<host>] [--port=<port>]" in out
+    assert "Usage: serve [OPTIONS]" in out and "--host" in out and "--port" in out
 
     served: list[tuple[str, int]] = []
 
@@ -92,7 +92,7 @@ async def test_help_serve_shows_usage_and_serve_prints_banner(
         ctx = ConsoleContext(
             app=client.app,
             console=RichConsole(file=cmd_buf, force_terminal=False, no_color=True),
-            args=("--host=127.0.0.1", "--port=9123"),
+            params=parse_params(ServeCommand(), ("--host=127.0.0.1", "--port=9123")),
         )
         assert await ServeCommand().handle(ctx) == 0
         assert "Listening on http://127.0.0.1:9123" in cmd_buf.getvalue()
@@ -101,7 +101,7 @@ async def test_help_serve_shows_usage_and_serve_prints_banner(
         v6_ctx = ConsoleContext(
             app=client.app,
             console=RichConsole(file=v6_buf, force_terminal=False, no_color=True),
-            args=("--host=::1", "--port=9124"),
+            params=parse_params(ServeCommand(), ("--host=::1", "--port=9124")),
         )
         assert await ServeCommand().handle(v6_ctx) == 0
         assert "Listening on http://[::1]:9124" in v6_buf.getvalue()

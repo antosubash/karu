@@ -1,11 +1,11 @@
-"""Immutable wrapper around httpx.Response with ergonomic status and body helpers."""
+"""Immutable wrapper around httpx2.Response with ergonomic status and body helpers."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu.httpclient.errors import HttpClientError
 
@@ -13,17 +13,17 @@ __all__ = ["HttpResponse"]
 
 
 class HttpResponse:
-    """Ergonomic wrapper over an ``httpx.Response``."""
+    """Ergonomic wrapper over an ``httpx2.Response``."""
 
     __slots__ = ("_max_bytes", "_raw")
 
-    def __init__(self, raw: httpx.Response, *, max_bytes: int | None = None) -> None:
+    def __init__(self, raw: httpx2.Response, *, max_bytes: int | None = None) -> None:
         self._raw = raw
         self._max_bytes = max_bytes
 
     @property
-    def raw(self) -> httpx.Response:
-        """Return the underlying ``httpx.Response``."""
+    def raw(self) -> httpx2.Response:
+        """Return the underlying ``httpx2.Response``."""
         return self._raw
 
     @property
@@ -62,7 +62,7 @@ class HttpResponse:
         return 500 <= self._raw.status_code < 600
 
     @property
-    def headers(self) -> httpx.Headers:
+    def headers(self) -> httpx2.Headers:
         """Response headers."""
         return self._raw.headers
 

@@ -217,8 +217,15 @@ def _check_unique_names(items: Sequence[Any], label: str, errors: list[Exception
 def validate_commands_and_services(
     options: Options, registrar: Registrar, errors: list[Exception]
 ) -> tuple[tuple[Any, ...], dict[type[Any], Any]]:
+    from karu.console._click import check_params
+
     all_commands = (*registrar.command_items, *options.commands)
     _check_unique_names(all_commands, "CLI command", errors)
+    for command in all_commands:
+        try:
+            check_params(command)
+        except ValueError as exc:
+            errors.append(exc)
     services_map: dict[type[Any], Any] = {}
     for svc in (*registrar.service_items, *options.services):
         svc_type = type(svc)

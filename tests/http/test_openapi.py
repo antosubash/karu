@@ -7,7 +7,7 @@ import json
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import MISSING, BaseModel, ConfigDict, Field
 from rich.console import Console as RichConsole
 
 from karu import App, OpenAPIConfig, Options, Routes, SecretStr
@@ -16,7 +16,6 @@ from karu.crypt.types import Encrypted, Hidden
 from karu.openapi import generate_openapi, openapi, render_scalar_ui, render_swagger_ui
 from karu.routing import Router
 from karu.testing import TestClient
-from karu.validation import Sometimes
 from karu.web import Request, Response, json_response, text
 
 
@@ -29,7 +28,7 @@ class UserCreate(BaseModel):
     email: str
     password: SecretStr
     address: Address
-    nickname: Sometimes[str] = Sometimes()
+    nickname: str | MISSING = MISSING
 
 
 class UserOut(BaseModel):

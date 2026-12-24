@@ -8,15 +8,15 @@ from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar, Token
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu.httpclient.response import HttpResponse
 from karu.testing._predicates import call_predicate
 
 __all__ = ["HttpFake", "current_http_fake"]
 
-type HttpPredicate = str | Callable[[httpx.Request, Any], bool] | Callable[[httpx.Request], bool]
-type HttpResponder = httpx.Response | Callable[[httpx.Request], Any]
+type HttpPredicate = str | Callable[[httpx2.Request, Any], bool] | Callable[[httpx2.Request], bool]
+type HttpResponder = httpx2.Response | Callable[[httpx2.Request], Any]
 
 _active_http_fake: ContextVar[HttpFake | None] = ContextVar("karu_http_fake", default=None)
 
@@ -26,9 +26,9 @@ def current_http_fake() -> HttpFake | None:
     return _active_http_fake.get()
 
 
-def _clone_response(resp: httpx.Response) -> httpx.Response:
+def _clone_response(resp: httpx2.Response) -> httpx2.Response:
     if getattr(resp, "_content", None) is not None:
-        return httpx.Response(
+        return httpx2.Response(
             status_code=resp.status_code,
             headers=resp.headers,
             content=resp.content,
@@ -42,7 +42,7 @@ class HttpFake:
     def __init__(self) -> None:
         self._rules: list[tuple[str, HttpResponder]] = []
         self._prevent_stray = False
-        self._recorded: list[tuple[httpx.Request, HttpResponse | None]] = []
+        self._recorded: list[tuple[httpx2.Request, HttpResponse | None]] = []
         self._tokens: list[Token[HttpFake | None]] = []
 
     def __enter__(self) -> Self:
@@ -79,23 +79,23 @@ class HttpFake:
         headers: Mapping[str, str] | None = None,
         json: Any = None,
         text: str | None = None,
-    ) -> httpx.Response:
-        """Build an ``httpx.Response``; a ``dict``/``list`` first argument is sent as JSON."""
+    ) -> httpx2.Response:
+        """Build an ``httpx2.Response``; a ``dict``/``list`` first argument is sent as JSON."""
         if isinstance(body, (dict, list)) and json is None:
             json, body = body, ""
         if json is not None:
-            return httpx.Response(status_code=status, headers=headers, json=json)
+            return httpx2.Response(status_code=status, headers=headers, json=json)
         if text is not None:
             if body:
                 raise ValueError("Pass either 'body' or 'text' to HttpFake.response(), not both.")
-            return httpx.Response(status_code=status, headers=headers, text=text)
+            return httpx2.Response(status_code=status, headers=headers, text=text)
         if isinstance(body, bytes):
-            return httpx.Response(status_code=status, headers=headers, content=body)
-        return httpx.Response(status_code=status, headers=headers, text=str(body))
+            return httpx2.Response(status_code=status, headers=headers, content=body)
+        return httpx2.Response(status_code=status, headers=headers, text=str(body))
 
     def sequence(
         self,
-        responses: Sequence[httpx.Response],
+        responses: Sequence[httpx2.Response],
         *,
         pattern: str = "*",
         repeat_last: bool = False,
@@ -106,7 +106,7 @@ class HttpFake:
             raise ValueError("HttpFake.sequence() requires at least one response.")
         index = 0
 
-        def _next(_request: httpx.Request) -> httpx.Response:
+        def _next(_request: httpx2.Request) -> httpx2.Response:
             nonlocal index
             if index < len(items):
                 chosen = items[index]
@@ -123,11 +123,11 @@ class HttpFake:
         self._prevent_stray = flag
         return self
 
-    def transport(self) -> httpx.MockTransport:
-        """Return an ``httpx.MockTransport`` bound to this fake."""
-        return httpx.MockTransport(self._handle)
+    def transport(self) -> httpx2.MockTransport:
+        """Return an ``httpx2.MockTransport`` bound to this fake."""
+        return httpx2.MockTransport(self._handle)
 
-    async def _handle(self, request: httpx.Request) -> httpx.Response:
+    async def _handle(self, request: httpx2.Request) -> httpx2.Response:
         url = str(request.url)
         matched_responder: HttpResponder | None = None
         for pattern, responder in self._rules:
@@ -138,8 +138,8 @@ class HttpFake:
         if matched_responder is None:
             if self._prevent_stray:
                 raise AssertionError(f"Stray HTTP request prevented: {request.method} {url}")
-            raw_resp = httpx.Response(status_code=200, text="")
-        elif isinstance(matched_responder, httpx.Response):
+            raw_resp = httpx2.Response(status_code=200, text="")
+        elif isinstance(matched_responder, httpx2.Response):
             raw_resp = _clone_response(matched_responder)
         else:
             try:
@@ -147,7 +147,7 @@ class HttpFake:
                 if inspect.isawaitable(result):
                     result = await result
                 raw_resp = result
-            except httpx.TransportError:
+            except httpx2.TransportError:
                 self._recorded.append((request, None))
                 raise
 
@@ -155,14 +155,14 @@ class HttpFake:
         self._recorded.append((request, recorded_resp))
         return raw_resp
 
-    def recorded(self) -> list[tuple[httpx.Request, HttpResponse | None]]:
+    def recorded(self) -> list[tuple[httpx2.Request, HttpResponse | None]]:
         """Return a snapshot list of ``(request, response)`` pairs (response is None on error)."""
         return list(self._recorded)
 
     @staticmethod
     def _matches(
         predicate: HttpPredicate,
-        request: httpx.Request,
+        request: httpx2.Request,
         response: HttpResponse | None,
         *,
         include_errors: bool = False,

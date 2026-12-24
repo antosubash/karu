@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu.testing._json_paths import (
     JsonPath,
@@ -21,7 +21,7 @@ __all__ = ["JsonAssertions"]
 class JsonAssertions:
     """``assert_json*`` and ``assert_validation_errors`` for ``TestResponse``."""
 
-    _response: httpx.Response
+    _response: httpx2.Response
     _session_data: dict[str, Any] | None
 
     def json(self) -> Any:

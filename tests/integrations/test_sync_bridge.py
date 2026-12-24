@@ -14,13 +14,14 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from rich.console import Console as RichConsole
 
 from karu import App, Options, Routes, httpclient, log
 from karu.config.env import Env, read_testing_env
 from karu.config.models import LogConfig
+from karu.console import parse_params
 from karu.console.builtin import RouteListCommand
 from karu.console.command import ConsoleContext
 from karu.event.commands import EventListCommand
@@ -40,17 +41,19 @@ from karu.web import SECRET_HEADERS, Request, Response, scrub_headers
 from karu.web.response import json_response
 
 
-def _console_ctx(app: Any, args: tuple[str, ...] = ()) -> tuple[ConsoleContext, io.StringIO]:
+def _console_ctx(
+    app: Any, args: tuple[str, ...] = (), *, command: Any
+) -> tuple[ConsoleContext, io.StringIO]:
     buf = io.StringIO()
     ctx = ConsoleContext(
         app=app,
-        args=args,
+        params=parse_params(command, args),
         console=RichConsole(file=buf, width=120, force_terminal=False, no_color=True),
     )
     return ctx, buf
 
 
-class _TrackingStream(httpx.AsyncByteStream):
+class _TrackingStream(httpx2.AsyncByteStream):
     def __init__(self, chunks: list[bytes], label: str, closed: list[str]) -> None:
         self._chunks = chunks
         self._label = label
@@ -227,19 +230,21 @@ async def test_stream_retries_on_503_and_transport_error_and_closes_attempts() -
     closed: list[str] = []
     attempts = 0
 
-    def _handler(request: httpx.Request) -> httpx.Response:
+    def _handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal attempts
         attempts += 1
         assert request.headers.get("authorization", "").startswith("Basic ")
         if attempts == 1:
-            raise httpx.ConnectError("transient", request=request)
+            raise httpx2.ConnectError("transient", request=request)
         if attempts == 2:
-            return httpx.Response(503, stream=_TrackingStream([b"retry"], "attempt-2", closed))
-        return httpx.Response(200, stream=_TrackingStream([b"ok-", b"stream"], "attempt-3", closed))
+            return httpx2.Response(503, stream=_TrackingStream([b"retry"], "attempt-2", closed))
+        return httpx2.Response(
+            200, stream=_TrackingStream([b"ok-", b"stream"], "attempt-3", closed)
+        )
 
     async with (
         Client()
-        .with_transport(httpx.MockTransport(_handler))
+        .with_transport(httpx2.MockTransport(_handler))
         .with_basic_auth("user", "pass")
         .retry(2, backoff=0.001) as client
     ):
@@ -260,10 +265,10 @@ async def test_stream_retries_on_503_and_transport_error_and_closes_attempts() -
 
 
 async def test_transport_error_without_message_formats_type_method_and_url() -> None:
-    def _timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("", request=request)
+    def _timeout(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("", request=request)
 
-    async with Client().with_transport(httpx.MockTransport(_timeout)) as client:
+    async with Client().with_transport(httpx2.MockTransport(_timeout)) as client:
         with pytest.raises(HttpConnectionError) as send_exc:
             await client.get("https://slow.test/api?delay=0.5")
         assert str(send_exc.value) == "ReadTimeout (GET https://slow.test/api?delay=0.5)"
@@ -300,7 +305,7 @@ async def test_route_list_includes_stack_and_global_middleware_counts() -> None:
     opts = Options(routes=Routes(api=_api, health="/up"), middleware=_middleware)
     async with TestClient(opts) as client:
         expected_global = len(client.app._middleware.global_)
-        ctx, buf = _console_ctx(client.app, ("--json",))
+        ctx, buf = _console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx) == 0
         rows = {row["name"]: row for row in json.loads(buf.getvalue())}
 
@@ -343,7 +348,7 @@ async def test_delete_json_handles_204_and_empty_body() -> None:
 
 
 async def test_client_async_context_manager_closes_pooled_clients() -> None:
-    transport = httpx.MockTransport(lambda _req: httpx.Response(200, json={"ok": True}))
+    transport = httpx2.MockTransport(lambda _req: httpx2.Response(200, json={"ok": True}))
     async with Client().with_transport(transport) as client:
         resp = await client.get_json("https://cm.test/ping")
         assert resp == {"ok": True}
@@ -378,7 +383,7 @@ async def test_registrar_listen_accepts_name_for_event_list() -> None:
             r.listen(SyncCompleted, _closure)
 
     async with TestClient(Options(packages=(_SyncMetricsPackage(),))) as client:
-        ctx, buf = _console_ctx(client.app, ("--json",))
+        ctx, buf = _console_ctx(client.app, ("--json",), command=EventListCommand())
         assert await EventListCommand().handle(ctx) == 0
         items = json.loads(buf.getvalue())
         assert [item["listener"] for item in items[:2]] == [

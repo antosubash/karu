@@ -34,7 +34,7 @@ Key exports in `karu.validation`:
 - Secret scrubbing: `DEFAULT_DONT_FLASH`, `model_dont_flash`, `scrub_old_input`.
 - Precognition: `HandlePrecognition`, `PrecognitionShortCircuit`, `is_precognition_request`, `parse_validate_only`, `filter_precognition_errors`, `precognition_success_response`.
 
-> **Omitted vs explicit `null`:** `Sometimes[T]` and `UNSET` are re-exported from `karu.validation` (canonical definition in `karu._internal.json`) so Pydantic models and `db.values()` can distinguish omitted keys from explicit `None`.
+> **Omitted vs explicit `null`:** Declare the field as `nickname: str | None | MISSING = MISSING`, with `MISSING` from `pydantic`. An omitted key leaves `form.nickname is MISSING`, and `model.update()`, `db.values()` and the JSON encoder skip it. Compare with `is`, because `bool(MISSING)` is true.
 >
 > **`pydantic.EmailStr`:** Karu installs `pydantic` without the `[email]` extra. Using `EmailStr` requires adding `email-validator` (`uv add email-validator` or `pydantic[email]`), or validating email format with `Custom(...)`.
 >
@@ -285,14 +285,16 @@ router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only ne
 
 > **`Authenticatable.remember_token()` vs dataclass column name:** Because `Authenticatable` defines a method named `remember_token(self) -> str | None`, a `@model.dataclass` `User` cannot also declare a field named `remember_token`. Name the field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None`, pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
 >
-> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
+> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx2` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
 
 ## Social OAuth2 (`karu.auth.social`)
 
-Register providers on `Options(social_providers={...})` and access via `app.social`:
+Install `karu[social]` (Authlib). Register providers on `Options(social_providers={...})` and access via `app.social`:
 
 - Providers: `GitHubProvider`, `GoogleProvider`, `MicrosoftProvider`.
 - Core types: `SocialManager`, `OAuthConfig`, `OAuthError`, `OAuthProvider`, `SecretStr`, `SocialUser`, `validate_oauth_url`, `PENDING_LOGIN_SESSION_KEY`.
 - `OAuthProvider` automatically routes outbound token/userinfo requests through an active `HttpFake` when `transport=None`.
 - `OAuthError` uses HTTP `400` by contract (including state/replay/binding mismatches); catch `OAuthError` and re-raise `karu.web.ForbiddenError` if you want `403`.
-- When a token response includes `id_token`, `OAuthProvider` fails closed unless `id_token_verifier` is supplied (or `allow_unverified_id_token=True` is explicitly passed for direct-TLS or testing token endpoints).
+- Link accounts by provider name and `SocialUser.id`, not by email. If you do match by email, require `email_verified`: it is `True` only when the provider confirmed the address. It is always `False` for Microsoft, where an organization's administrator can enter any address. `SocialUser.claims["tid"]` tells you which organization the person comes from.
+- A provider's `id_token` is checked every time: its signature against the provider's published keys, then its issuer, audience, expiry and nonce. `GoogleProvider` and `MicrosoftProvider` need no setup for this.
+- Your own `OAuthProvider` subclass sets `authorize_url`, `token_url` and `userinfo_url`. If the provider returns an `id_token`, also set `jwks_url` and `issuers`, or the login is refused. `RS256` and `ES256` signatures are accepted.

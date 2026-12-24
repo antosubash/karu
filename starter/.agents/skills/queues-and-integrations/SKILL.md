@@ -63,7 +63,7 @@ Access disks through `app.storage` (`StorageManager`):
 
 ## HTTP Client (`karu.httpclient`), Process (`karu.process`) & Mail (`karu.mail`)
 
-- **HTTP client (`app.http` / `karu.httpclient`):** Fluent `httpx` wrapper (`base_url`, `with_token`, `with_headers`, `timeout`, `retry`, `with_follow_redirects()` (redirects are off by default), `as_json`, `as_form`, `as_multipart`, `attach`, `get`/`get_json`, `post`/`post_json`, `put`, `patch`, `delete`, `stream`).
+- **HTTP client (`app.http` / `karu.httpclient`):** Fluent `httpx2` wrapper (`base_url`, `with_token`, `with_headers`, `timeout`, `retry`, `with_follow_redirects()` (redirects are off by default), `as_json`, `as_form`, `as_multipart`, `attach`, `get`/`get_json`, `post`/`post_json`, `put`, `patch`, `delete`, `stream`).
 - **Process (`karu.process`):** Fluent async subprocess runner with timeouts and process-group cleanup (`path`, `timeout`, `idle_timeout`, `env`, `input`, `quietly`, `run`, `shell`, `start`, `start_shell`).
 - **Mail (`app.mail` / `karu.mail`):** Build messages with `Email()` or `Mailable`. Transports: `LogTransport` (default), `DiscardTransport`, `MemoryTransport`, `SmtpTransport` (`karu[mail]` / `aiosmtplib`). Queue via `Mailer.queue()` / `PendingMail.queue()`. Plug into auth with `make_password_reset_sender` and `make_verification_sender`.
 - **Notifications (`app.notifications` / `karu.notification`):** Multi-channel `Notification` + `Notifiable` + `ShouldQueue` (`karu.notification.send(...)`, `send_now(...)`). Built-in channels: `mail`, `database` (`notifications_migration()`), `broadcast`, plus custom channels via `Options(notification_channels=...)` or `Registrar.notification_channel(...)`.

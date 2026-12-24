@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import sqlalchemy as sa
+from pydantic import MISSING
 
 from karu.db._search_clauses import (
     coerce_vector_literal,
@@ -92,14 +93,16 @@ class Query(QueryWriteMixin):
         return self._build_where("or", col, op_or_val, val)
 
     def where_eq_if(self, col: str, val: Any) -> Query:
-        return self if val is None else self.where(col, val)
+        """Filter by ``val``, unless it is None or a form field left out of the request."""
+        return self if val is None or val is MISSING else self.where(col, val)
 
     def where_contains(self, col: str, needle: str) -> Query:
         validate_identifier(col)
         return self._add_where("and", "contains", col, needle)
 
-    def where_contains_if(self, col: str, needle: str | None) -> Query:
-        if not needle:
+    def where_contains_if(self, col: str, needle: str | MISSING | None) -> Query:
+        """Search for ``needle``, unless it is empty or a form field left out of the request."""
+        if not needle or needle is MISSING:
             return self
         return self.where_contains(col, needle)
 
@@ -152,7 +155,8 @@ class Query(QueryWriteMixin):
         return self._add_where("and", "raw", raw(sql, params))
 
     def when(self, cond: Any, fn: Callable[[Query], Query]) -> Query:
-        return fn(self) if cond else self
+        """Apply ``fn`` when ``cond`` is truthy and not a form field left out of the request."""
+        return fn(self) if cond and cond is not MISSING else self
 
     def _add_join(self, join_type: str, table: str, left: str, op: str, right: str) -> Query:
         validate_identifier(table)

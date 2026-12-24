@@ -68,6 +68,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from karu import Options, Registrar, Routes\n"
         "from karu.config import Config, Env\n"
         "from karu.head import HeadConfig\n"
+        "from karu.i18n import SetLocale\n"
         "from karu.middleware import MiddlewareStacks\n"
         "from karu.session import EncryptCookies, StartSession, ValidateCSRFToken\n"
         "from karu.view import ViewEngine\n\n"
@@ -82,7 +83,8 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "APP_ROOT = Path(__file__).resolve().parent.parent\n\n\n"
         "def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:\n"
         "    del cfg\n"
-        "    stacks.web.append(EncryptCookies(), StartSession(), ValidateCSRFToken())\n\n\n"
+        "    stacks.web.append("
+        "EncryptCookies(), StartSession(), ValidateCSRFToken(), SetLocale())\n\n\n"
         "def _configure_views(engine: ViewEngine) -> None:\n"
         "    del engine\n\n\n"
         "def register(registrar: Registrar) -> None:\n"
@@ -94,6 +96,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "    return Options(\n"
         "        env=env,\n"
         "        base_path=APP_ROOT,\n"
+        '        locales_path=str(APP_ROOT / "locales"),\n'
         "        migrations=MIGRATIONS,\n"
         "        seeders=SEEDERS,\n"
         "        commands=COMMANDS,\n"
@@ -154,7 +157,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
     ),
     "resources/views/layouts/base.html": (
         "<!doctype html>\n"
-        '<html lang="en">\n'
+        '<html lang="{{ locale() }}">\n'
         "<head>\n"
         '  <meta charset="utf-8">\n'
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'

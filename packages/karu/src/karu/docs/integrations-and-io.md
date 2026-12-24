@@ -140,7 +140,7 @@ To deliver through a provider that has no SMTP endpoint, implement `Transport` (
 Queued mail & auth bridge:
 
 - `PendingMail.queue()` / `Mailer.queue()` dispatches `SendMailJob` onto the app's queue.
-- `make_password_reset_sender(mailer, subject="Reset Password", template=None)` plugs into `PasswordBroker.on_send_reset`.
+- `make_password_reset_sender(mailer, subject=None, template=None)` plugs into `PasswordBroker.on_send_reset`.
 - `make_verification_sender(mailer, ...)` plugs into email verification flows.
 - Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.
 

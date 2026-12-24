@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from karu import __version__, config, inertia
+from karu.i18n import gettext as _
 from karu.vite import build_asset_handler
 from karu.web import Request, Response
 from karu.web import json as json_response
@@ -41,7 +42,7 @@ async def not_found(r: Request) -> Response:
         return json_response({"message": "Not Found"}, status=404)
     return await inertia.render(
         "Error",
-        {"status": 404, "message": "Page not found."},
+        {"status": 404, "message": _("Page not found.")},
         r=r,
         status=404,
     )

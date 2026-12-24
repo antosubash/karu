@@ -70,7 +70,7 @@ async def test_make_notification_workflow_mail_policy_generate_valid_python(
 
 async def test_docs_search_helper_and_cli_command() -> None:
     # Preserve the 10-bundled-doc invariant
-    assert len(list_docs()) == 10
+    assert len(list_docs()) == 11
 
     hits = search_docs("UnitScope", limit=5)
     assert hits

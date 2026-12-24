@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karu.config import Config
+from karu.i18n import SetLocale
 from karu.inertia import InertiaMiddleware
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
@@ -21,6 +22,7 @@ def register(router: Router, cfg: Config) -> None:
         InertiaMiddleware(render_errors=True),  # renders resources/js/pages/Error.tsx
         ValidateCSRFToken(),
         ShareInertiaProps(),
+        SetLocale(),  # after ShareInertiaProps, which signs the user in
     )
     router.middleware(*web_mw).group(_web_routes)
     router.fallback(welcome.not_found)

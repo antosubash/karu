@@ -1,0 +1,167 @@
+# Localization
+
+`karu.i18n` shows your app in the reader's language. Translations live in standard gettext `.po` files, so any translator, editor or translation service can work with them. The English text in your code is the key, and text without a translation stays in English.
+
+## Setup
+
+Install the extra, which adds [Babel](https://babel.pocoo.org) to read and write the files:
+
+```bash
+uv add "karu[i18n]"
+```
+
+Point `Options` at a folder, and add `SetLocale()` after the session and authentication middleware. `karu new` and `karu new --ssr` do both for you.
+
+```python
+from karu import Options
+from karu.i18n import SetLocale
+from karu.routing import Router
+from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
+
+
+def register(router: Router, cfg) -> None:
+    stack = (EncryptCookies(), StartSession(), ValidateCSRFToken(), SetLocale())
+    router.middleware(*stack).group(pages)
+
+
+options = Options(locales_path="locales")
+```
+
+Then mark text, add a language, and translate the files:
+
+```bash
+uv run python main.py i18n:extract es   # finds the text and writes locales/es/
+uv run python main.py i18n:extract      # later: update every language
+uv run python main.py i18n:check        # fails when something is missing; use it in CI
+```
+
+```text
+locales/es/LC_MESSAGES/messages.po   text in Python code and Jinja templates
+locales/es/LC_MESSAGES/frontend.po   text in JavaScript and TypeScript
+locales/es/LC_MESSAGES/karu.po       validation, errors and auth emails from Karu
+```
+
+Folder names can be `pt_BR` or `pt-BR`; code always sees the tag `pt-BR`. A regional language falls back to its parent, so `es_MX` needs only the messages that differ from `es`. The app loads every file when it starts, and doesn't start when it finds one it can't read. In local development, edited files are picked up on the next request that passes `SetLocale`.
+
+`APP_LOCALE` (`"en"`) is the default language, the one used when nothing else matches. If it isn't English and you also want to offer English, add an empty `locales/en/LC_MESSAGES/` folder.
+
+## Translating text
+
+```python
+from karu.i18n import gettext as _
+from karu.i18n import gettext_noop, ngettext, pgettext
+
+STATUSES = {"paid": gettext_noop("Paid"), "open": gettext_noop("Open")}
+
+
+def summary(name: str, count: int, status: str) -> list[str]:
+    return [
+        _("Hello {name}", name=name),
+        ngettext("{n} order", "{n} orders", count),
+        pgettext("door", "Open"),
+        _(STATUSES[status]),
+    ]
+```
+
+- **Placeholders** are `{name}` with the values as keyword arguments. Don't use an f-string: `i18n:extract` needs the text itself, and warns when it can't read it. A placeholder can't reach into its value, so a translation can't read attributes.
+- **`ngettext(singular, plural, n)`** picks the right form for the language, which can have one to six of them (Spanish has three: the extra one is for round millions), and fills in `{n}`.
+- **`pgettext(context, text)`** keeps apart equal texts that need different translations. `npgettext` combines both.
+- **`gettext_noop(text)`** marks a constant. Module-level code runs before there is a language, so translate it where you use it.
+
+Jinja templates have the same functions as globals, plus `locale()`: `<html lang="{{ locale() }}">` and `{{ _("Hello {name}", name=user.name) }}`. The result is escaped as usual.
+
+## Which language is used
+
+`SetLocale` takes the first one the app has:
+
+1. `preferred_locale` on the signed-in user, an attribute or a method
+2. the language saved with `remember_locale(r, "es")`, which the session keeps
+3. the browser's `Accept-Language` header; the response then varies on it
+4. `APP_LOCALE`
+
+A language picker is a small handler:
+
+```python
+from contextlib import suppress
+
+from karu import inertia
+from karu.i18n import remember_locale
+from karu.web import Request, Response, back
+
+
+async def update(r: Request) -> Response:
+    with suppress(ValueError):  # not a language of this app
+        remember_locale(r, str(await r.input("locale", "")))
+    return inertia.location(back(r).headers["location"], r=r)
+```
+
+`inertia.location()` reloads the whole page, so `<html lang>` changes too. If your users have a `preferred_locale`, save the choice there as well, because it comes first.
+
+URLs that match no route skip the web middleware. To translate your 404 page, also add `SetLocale()` to the global stack; it then uses the browser's language there.
+
+`current_locale()` returns the current language, and `set_locale("es")` changes it for the rest of the request, job or command. `use_locale("es")` changes it inside a `with` block only, without affecting other tasks of the same request. It ignores `None` and languages the app doesn't have, so you can pass a saved preference as it is.
+
+## Jobs, emails and notifications
+
+- A queued job runs in the language that was active when it was dispatched. Background work keeps the language of its request.
+- Scheduled tasks and commands start in `APP_LOCALE`.
+- Notifications, password reset and email verification messages use the recipient's `preferred_locale`. For other mail, wrap the send:
+
+```python
+from karu import mail
+from karu.i18n import gettext as _
+from karu.i18n import preferred_locale, use_locale
+
+
+async def send_welcome(user) -> None:
+    with use_locale(preferred_locale(user)):
+        await mail.send(mail.Email().to(user.email).subject(_("Welcome")).view("mail/welcome"))
+```
+
+## Validation and errors
+
+Karu's rules, Pydantic's messages and HTTP error texts are translated from the `karu` file. `i18n:check` only mentions the ones without a translation, because many never appear in a given app.
+
+Translate your own texts as usual: `raise ValueError(_("Title is required."))` in a validator, and `labels()` for field names. Error messages in logs stay in English.
+
+## React
+
+Every page receives the `i18n` prop with the messages of `frontend.po`. The browser keeps it, so it's sent once per language. `useI18n` from `resources/js/hooks/useI18n.ts` reads it:
+
+```tsx
+import { useI18n } from "../hooks/useI18n";
+
+export default function Orders({ count, name }: { count: number; name: string }) {
+  const { _, ngettext, locale } = useI18n();
+  return (
+    <>
+      <h1>{_("Hello {name}", { name })}</h1>
+      <p>{ngettext("{n} order", "{n} orders", count)}</p>
+      <time>{new Intl.DateTimeFormat(locale).format(new Date())}</time>
+    </>
+  );
+}
+```
+
+Use the browser's `Intl` for dates, numbers and currencies. Everything in `frontend.po` is visible to visitors, so don't put private text there.
+
+## Packages
+
+A `Package` can bring its own translations with `registrar.translations(path)`, where `path` is a folder like `locales/` that holds `messages.po` files. The app's own translations win, and a package never adds a language to the app.
+
+## Testing
+
+Send a language like a browser does, and keep translations complete:
+
+```python
+from karu.testing import TestClient, assert_translations_complete
+
+
+async def test_home_in_spanish(client: TestClient) -> None:
+    page = await client.get("/", headers={"Accept-Language": "es"})
+    page.assert_see("Hola")
+
+
+def test_translations_are_complete(client: TestClient) -> None:
+    assert_translations_complete(client.app)
+```

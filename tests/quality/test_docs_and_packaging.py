@@ -43,6 +43,7 @@ EXPECTED_DOCS = (
     "frontend-and-inertia.md",
     "http-and-routing.md",
     "integrations-and-io.md",
+    "localization.md",
     "models-and-factories.md",
     "structure-and-config.md",
     "testing.md",
@@ -259,7 +260,7 @@ def test_bundled_docs_complete_and_linked() -> None:
 
     docs = list_docs()
     assert docs == EXPECTED_DOCS
-    assert len(docs) == 10
+    assert len(docs) == 11
 
     for name in docs:
         content = read_doc(name)

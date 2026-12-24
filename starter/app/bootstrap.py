@@ -40,4 +40,5 @@ def create_options(env: Env | None = None) -> Options:
         users=auth.user_provider(),
         views_path=str(STARTER_ROOT / "resources" / "views"),
         public_path=str(STARTER_ROOT / "public"),
+        locales_path=str(STARTER_ROOT / "locales"),
     )

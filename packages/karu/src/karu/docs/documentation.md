@@ -14,7 +14,8 @@
 6. [Frontend and Inertia](frontend-and-inertia.md) — `view` (Jinja2 sync templates), `vite` (HMR + manifest + `karuHotFilePlugin`), `head` & JSON-LD, `inertia` v3, and `karu new`.
 7. [Async and Operations](async-and-operations.md) — `event`, `task`, `Tick` / `TickRunner`, `lottery`, `inspiring`, `queue`, `workflow` (durable replayable workflows, `workflow:*` CLI), `schedule`, and `console`.
 8. [Integrations and I/O](integrations-and-io.md) — `storage` (`LocalDisk`, `/storage` sandbox CSP, `S3Disk` via `obstore`), `httpclient`, `process`, `mail`, `notification`, `feature` (scoped feature flags, `feature:purge`), and `search` (`Memory`/`Database`/`PgVector`, `search:*` CLI).
-9. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 11 fakes, and `karu.testing.contracts`.
+9. [Localization](localization.md) — `i18n` (gettext `.po` files, `SetLocale`, `use_locale`, `useI18n` for React, `i18n:extract`, `i18n:check`).
+10. [Testing](testing.md) — `TestClient`, `call_asgi`, live-server pattern, `RefreshDatabase`, `TestResponse.assert_inertia()`, all 11 fakes, and `karu.testing.contracts`.
 
 ## Architecture Principles
 
@@ -24,7 +25,7 @@
   - **HTTP / ASGI:** Pure ASGI 3.0 `Kernel` (with lifespan), custom `Router`, `HandleCORS`, `TrustHosts`, and SSE. Starlette is limited strictly to stateless primitives (`Headers`, `MutableHeaders`, `URL`, `UploadFile`, `FormParser`, `MultiPartParser`, `FileResponse`, `WebSocket`) — never `BaseHTTPMiddleware` or `StaticFiles`.
   - **Database:** SQLAlchemy Core + local Alembic `Operations` / `batch_alter_table` — never SQLAlchemy ORM or global `alembic.op`.
   - **Templates & Validation:** Jinja2 with sync rendering (`enable_async=False`), Pydantic v2 (`pydantic-core`), per-`App` `structlog.wrap_logger()`, `cryptography`, and bounded-pool `argon2-cffi`.
-- **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `faker`) are imported lazily when used.
+- **No optional-extra imports at core import time:** Optional integrations (`sqlalchemy`, `redis`, `obstore`, `aiosmtplib`, `croniter`, `bcrypt`, `faker`, `babel`) are imported lazily when used.
 
 ## Installation Extras
 
@@ -39,6 +40,7 @@ Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `py
 | `karu[mail]` | `aiosmtplib>=3.0` | `SmtpTransport` |
 | `karu[schedule]` | `croniter>=5.0` | Cron expressions in `karu.schedule` |
 | `karu[bcrypt]` | `bcrypt>=4.2` | `bcrypt` driver in `karu.hash` |
+| `karu[i18n]` | `babel>=2.16` | Reading and writing the `.po` files of `karu.i18n` |
 | `karu[testing]` | `faker>=33.0` | Faker helpers in `karu.factory` |
 | `karu[db]` | `sqlalchemy[asyncio]`, `alembic` | Driver-agnostic SQLAlchemy Core + Alembic |
 | `karu[otel]` | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` | Per-`App` OpenTelemetry `OTelTracer` and OTLP HTTP exporter |

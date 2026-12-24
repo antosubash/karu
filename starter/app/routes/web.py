@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from app.handlers import notes, welcome
+from app.handlers import locale, notes, welcome
 from karu.config import Config
+from karu.i18n import SetLocale
 from karu.inertia import InertiaMiddleware
 from karu.routing import Router
 from karu.session import EncryptCookies, StartSession, ValidateCSRFToken
@@ -18,6 +19,7 @@ def register(router: Router, cfg: Config) -> None:
         StartSession(),
         InertiaMiddleware(render_errors=True),
         ValidateCSRFToken(),
+        SetLocale(),
     )
     router.middleware(*web_mw).group(_inertia_routes)
     router.fallback(welcome.not_found)
@@ -27,3 +29,4 @@ def _inertia_routes(router: Router) -> None:
     router.get("/", welcome.index).name("home")
     router.get("/notes", notes.index).name("notes.index")
     router.post("/notes", notes.store).name("notes.store")
+    router.post("/locale", locale.update).name("locale.update")

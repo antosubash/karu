@@ -1,0 +1,170 @@
+"""``i18n:extract`` and ``i18n:check``, on a small app and on the starter."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from app.bootstrap import STARTER_ROOT, create_options
+from karu import App, Options
+from karu.config import read_testing_env
+from karu.crypt import generate_key
+from karu.testing import TestClient, assert_translations_complete
+
+HANDLER = """
+from karu.i18n import gettext as _, gettext_noop, ngettext
+
+STATUS = gettext_noop("Paid")
+
+def total(n):
+    return ngettext("{n} order", "{n} orders", n)
+
+def hello(name):
+    return _("Hello {name}", name=name)
+"""
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "handlers.py").write_text(HANDLER)
+    (tmp_path / "views").mkdir()
+    (tmp_path / "views" / "mail.html").write_text('<p>{{ _("Thanks") }}</p>')
+    (tmp_path / "Page.tsx").write_text('export const P = () => <b>{_("Save")}</b>;')
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "lib.js").write_text('_("Ignored")')
+    return tmp_path
+
+
+def _app(root: Path) -> App:
+    return App(
+        Options(
+            env=read_testing_env({"APP_KEY": generate_key()}, root=root),
+            base_path=root,
+            views_path=str(root / "views"),
+            locales_path="locales",
+        )
+    )
+
+
+async def _run(root: Path, *argv: str) -> tuple[int, str]:
+    async with TestClient(_app(root)) as client:
+        result = await client.command().run(*argv)
+        return result.exit_code, " ".join(result.output.split())
+
+
+def _file(root: Path, domain: str = "messages") -> Path:
+    return root / "locales" / "es" / "LC_MESSAGES" / f"{domain}.po"
+
+
+def _translate(path: Path, **strings: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    for msgid, msgstr in strings.items():
+        assert f'msgid "{msgid}"\nmsgstr ""' in text
+        text = text.replace(f'msgid "{msgid}"\nmsgstr ""', f'msgid "{msgid}"\nmsgstr "{msgstr}"')
+    path.write_text(text, encoding="utf-8")
+
+
+def _translate_all(root: Path) -> None:
+    _translate(_file(root), Paid="Pagado", Thanks="Gracias", **{"Hello {name}": "Hola {name}"})
+    path = _file(root)
+    text = path.read_text(encoding="utf-8").replace(
+        'msgstr[0] ""\nmsgstr[1] ""\nmsgstr[2] ""',
+        'msgstr[0] "Un pedido"\nmsgstr[1] "{n} de pedidos"\nmsgstr[2] "{n} pedidos"',
+    )
+    path.write_text(text, encoding="utf-8")
+    _translate(_file(root, "frontend"), Save="Guardar")
+
+
+async def test_extract_then_translate_then_check(root: Path) -> None:
+    code, output = await _run(root, "i18n:extract", "es")
+    assert code == 0, output
+    messages = _file(root).read_text(encoding="utf-8")
+    for text in ("Paid", "Thanks", "{n} order", "Hello {name}"):
+        assert f'msgid "{text}"' in messages
+    assert "#: app/handlers.py\n" in messages
+    assert 'msgid "Save"' in _file(root, "frontend").read_text(encoding="utf-8")
+    assert "Ignored" not in _file(root, "frontend").read_text(encoding="utf-8")
+
+    code, output = await _run(root, "i18n:check")
+    assert code == 1
+    assert "not translated: 'Paid'" in output
+
+    _translate_all(root)
+    code, output = await _run(root, "i18n:check")
+    assert code == 0, output
+    assert "stay in English" in output  # Karu's own messages are only a note
+    assert_translations_complete(_app(root))
+
+
+async def test_extract_keeps_retires_and_revives_translations(root: Path) -> None:
+    await _run(root, "i18n:extract", "es")
+    _translate_all(root)
+    path = _file(root)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('msgid "Paid"', '# Keep it short\nmsgid "Paid"'),
+        encoding="utf-8",
+    )
+    await _run(root, "i18n:extract")
+    before = path.read_text(encoding="utf-8")
+    assert "# Keep it short" in before
+    await _run(root, "i18n:extract")
+    assert path.read_text(encoding="utf-8") == before
+
+    handler = root / "app" / "handlers.py"
+    handler.write_text(HANDLER.replace('gettext_noop("Paid")', '""'))
+    await _run(root, "i18n:extract")
+    assert '#~ msgid "Paid"' in path.read_text(encoding="utf-8")
+    assert _app(root).translations.catalog("es").gettext("Paid") == "Paid"
+
+    handler.write_text(HANDLER)
+    await _run(root, "i18n:extract")
+    assert path.read_text(encoding="utf-8") == before
+
+
+async def test_check_reports_placeholders_and_text_it_cannot_read(root: Path) -> None:
+    await _run(root, "i18n:extract", "es")
+    _translate_all(root)
+    path = _file(root)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("Hola {name}", "Hola {nombre}"), encoding="utf-8")
+    (root / "app" / "bad.py").write_text(
+        'from karu.i18n import gettext as _\nTITLE = _("Paid")\n\n\n'
+        'def f(name):\n    return _(f"Hi {name}")\n'
+    )
+    code, output = await _run(root, "i18n:check")
+    assert code == 1
+    for expected in (
+        "unknown placeholder {nombre}",
+        "missing placeholder {name}",
+        "app/bad.py:2",
+        "app/bad.py:6",
+        "4 problem(s)",
+    ):
+        assert expected in output, output
+    with pytest.raises(AssertionError, match="nombre"):
+        assert_translations_complete(_app(root), "es")
+
+
+async def test_the_commands_explain_what_is_missing(root: Path) -> None:
+    code, output = await _run(root, "i18n:extract")
+    assert (code, "Name a language" in output) == (1, True)
+    code, output = await _run(root, "i18n:extract", "../../etc")
+    assert (code, "Invalid locale" in output) == (1, True)
+    async with TestClient(Options(env=read_testing_env())) as client:
+        result = await client.command().run("i18n:check")
+    assert result.exit_code == 1
+    assert "locales_path" in result.output
+
+
+def test_the_starter_is_fully_translated() -> None:
+    app = App(create_options(read_testing_env({"APP_KEY": generate_key()}, root=STARTER_ROOT)))
+    assert_translations_complete(app)
+    assert app.translations.locales == ("en", "es")
+
+
+def test_the_starter_and_new_apps_share_the_same_hook() -> None:
+    template = STARTER_ROOT.parent / "packages/karu/src/karu/_starter_template"
+    hook = Path("resources/js/hooks/useI18n.ts")
+    assert (template / hook).read_text() == (STARTER_ROOT / hook).read_text()

@@ -42,4 +42,5 @@ def create_options(env: Env | None = None) -> Options:
         users=ModelUsers(User, remember_token_col="remember_token_hash"),  # noqa: S106
         views_path=str(APP_ROOT / "resources" / "views"),
         public_path=str(APP_ROOT / "public"),
+        locales_path=str(APP_ROOT / "locales"),
     )

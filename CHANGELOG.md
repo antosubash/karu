@@ -11,10 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
 - Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
-- **Dates and numbers per language:** the `dateformat`, `datetimeformat`, `timeformat`, `decimalformat`, `currencyformat` and `percentformat` template filters, and `karu.i18n.format_*`. They need `karu[i18n]`.
-- **Rollouts and visitors:** `karu.feature.Rollout(percent)` turns a flag on for a share of scopes without storing anything, and `IdentifyVisitor` with `visitor(request)` gives signed-out visitors a scope.
-- With `APP_ENV=local` or `testing`, or `APP_DEBUG=true`, a template that shows or loops over a missing variable logs a `view.undefined` warning.
-- `set_locale()` with a language the app doesn't have says how to add it.
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
 - With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 - **`drop_unique()`, `Schema.unique_constraints()` and `migrate:check`:** Drop a unique rule by its name, list the unique constraints of a table, and find tables that an earlier version of Karu made wrongly.
@@ -27,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
-- The guides give the signatures of `CacheHeaders` and `ViewEngine.share_request()` correctly.
 - `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
 
 ### Fixed

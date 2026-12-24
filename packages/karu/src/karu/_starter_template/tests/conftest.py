@@ -9,12 +9,13 @@ from karu.config import read_testing_env
 from karu.crypt import generate_key
 from karu.testing import TestClient
 
-from app.bootstrap import create_options
+from app.bootstrap import APP_ROOT, create_options
 
 
 @pytest.fixture
 async def client() -> AsyncGenerator[TestClient]:
     """A client for the real application, configured for testing."""
-    env = read_testing_env({"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"})
+    values = {"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"}
+    env = read_testing_env(values, root=APP_ROOT)
     async with TestClient(create_options(env)) as test_client:
         yield test_client

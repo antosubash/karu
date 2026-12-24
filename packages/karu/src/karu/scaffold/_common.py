@@ -4,6 +4,8 @@ from __future__ import annotations
 
 __all__ = [
     "DB_CHOICES",
+    "GITIGNORE",
+    "MAIN_PY",
     "MIGRATIONS_INIT",
     "TESTS_CONFTEST",
     "env_file_content",
@@ -19,6 +21,28 @@ _DEV_DEPENDENCIES = (
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "ty>=0.0.29",
+)
+
+GITIGNORE = (
+    ".env\n"
+    "__pycache__/\n"
+    "*.pyc\n"
+    ".pytest_cache/\n"
+    ".ruff_cache/\n"
+    ".venv/\n"
+    "storage/*.db*\n"
+    "storage/cache/\n"
+    "storage/logs/\n"
+    "storage/sessions/\n"
+)
+
+MAIN_PY = (
+    '"""Command line entrypoint for {{app_name}}."""\n\n'
+    "from __future__ import annotations\n\n"
+    "import karu\n\n"
+    "from app.bootstrap import create_options\n\n"
+    'if __name__ == "__main__":\n'
+    "    raise SystemExit(karu.run(create_options()))\n"
 )
 
 MIGRATIONS_INIT = (
@@ -40,11 +64,12 @@ TESTS_CONFTEST = (
     "from karu.config import read_testing_env\n"
     "from karu.crypt import generate_key\n"
     "from karu.testing import TestClient\n\n"
-    "from app.bootstrap import create_options\n\n\n"
+    "from app.bootstrap import APP_ROOT, create_options\n\n\n"
     "@pytest.fixture\n"
     "async def client() -> AsyncGenerator[TestClient]:\n"
     '    """A client for the real application, configured for testing."""\n'
-    '    env = read_testing_env({"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"})\n'
+    '    values = {"APP_KEY": generate_key(), "SESSION_SECURE_COOKIE": "false"}\n'
+    "    env = read_testing_env(values, root=APP_ROOT)\n"
     "    async with TestClient(create_options(env)) as test_client:\n"
     "        yield test_client\n"
 )

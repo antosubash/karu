@@ -118,3 +118,20 @@ async def test_a_path_into_a_recursive_union_is_followed() -> None:
     seen: list[Any] = []
     await validate(_Document, {"tree": {"a": [1, "b"]}}, field("tree.a.*", seen.append))
     assert seen == [1, "b"]
+
+
+async def test_an_extra_key_does_not_stand_in_for_a_field() -> None:
+    class _User(BaseModel, extra="allow"):
+        role: str = Field(alias="r")
+
+    class _Users(BaseModel):
+        items: list[_User]
+
+        @model_validator(mode="before")
+        @classmethod
+        def _unpack(cls, value: Any) -> Any:
+            return value["data"]
+
+    data = {"data": {"items": [{"r": "admin", "role": "user"}]}}
+    rule = field("items.*.role", In(["user"]))
+    assert await _paths(_Users, data, rule) == ["items.0.role"]

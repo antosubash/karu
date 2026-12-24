@@ -17,35 +17,16 @@ from karu._internal.annotations import (
 )
 from karu._internal.errors import ValidationError as _BaseValidationError
 from karu._internal.json import is_secret_type
-from karu._internal.passwords import PASSWORD_FIELDS
+from karu._internal.password_fields import PASSWORD_FIELDS, spelling
 
 __all__ = [
     "DEFAULT_DONT_FLASH",
     "ValidationError",
     "model_dont_flash",
     "scrub_old_input",
-    "spelling",
 ]
 
-DEFAULT_DONT_FLASH: frozenset[str] = frozenset(
-    {
-        "_method",
-        "_token",
-        "secret",
-        "token",
-        *PASSWORD_FIELDS,
-    }
-)
-
-
-_NO_SEPARATORS = str.maketrans("", "", "-_")
-
-
-def spelling(name: Any) -> str:
-    """Return what ``new_password``, ``new-password`` and ``newPassword`` have in common."""
-    name = str(name).lower()
-    bare = name.lstrip("_")  # the form's own _method is not a field named method
-    return name[: len(name) - len(bare)] + bare.translate(_NO_SEPARATORS)
+DEFAULT_DONT_FLASH: frozenset[str] = PASSWORD_FIELDS | {"_method", "_token", "secret", "token"}
 
 
 def _excluded_names(names: Iterable[str]) -> frozenset[str]:

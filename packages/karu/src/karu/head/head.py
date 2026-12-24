@@ -215,8 +215,13 @@ class Head:
             return st.title
         return guard_text(st.config.site_name) if st.config.site_name else None
 
-    def render(self, *, skip_title: bool = False) -> Markup:
-        return render_head_tags(self._state, self._resolved_title(), skip_title=skip_title)
+    def tags(self) -> list[Markup]:
+        """Render each element of the head on its own."""
+        return render_head_tags(self._state, self._resolved_title())
+
+    def render(self) -> Markup:
+        """Render the whole head for a template."""
+        return Markup("\n").join(self.tags())
 
 
 def error_page(status: int, title: str | None = None, *, config: HeadConfig | None = None) -> Head:

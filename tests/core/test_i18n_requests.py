@@ -585,8 +585,8 @@ async def test_the_starter_translates_errors_outside_its_handlers(tmp_path: Path
             response = await client.request(method, path, headers=json_headers)
             assert response.json()["message"] == message
             assert "cookie" in response.headers["vary"].lower()
-        invalid = await client.post("/api/notes", json=[], headers=json_headers)
-        assert invalid.json()["error"] == "Se necesita un objeto JSON"
+        invalid = await client.post("/api/notes", json={"title": ""}, headers=json_headers)
+        assert invalid.json()["errors"]["title"] == ["El título es obligatorio."]
         await client.get("/", headers=ES)
         expired = await client.post("/notes", headers={**ES, **client.inertia_headers()})
         assert expired.status_code == 419

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Mapping, MutableMapping
+from functools import lru_cache
 from typing import Any
 
 from karu._internal.json import is_secret_type
-from karu._internal.passwords import PASSWORD_FIELDS
+from karu._internal.password_fields import PASSWORD_FIELDS, spelling
 
 REDACTED = "[REDACTED]"
 _MAX_DEPTH = 16
@@ -40,13 +41,14 @@ SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | frozenset(
     }
 )
 
-_QUERY_SECRET_KEYS: tuple[str, ...] = (
+_SECRET_SPELLINGS = frozenset(map(spelling, SECRET_KEYS))
+
+_QUERY_SECRET_KEYS: frozenset[str] = PASSWORD_FIELDS | {
     "access_token",
     "api_key",
-    "password",
     "secret",
     "token",
-)
+}
 _URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@?#]*):([^/\s@?#]+)@")
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
@@ -78,7 +80,7 @@ def _normalize_extra_keys(extra_secret_keys: Collection[str]) -> frozenset[str]:
 
 def _compile_query_secret_re(extra_keys: frozenset[str]) -> re.Pattern[str]:
     merged = sorted({*_QUERY_SECRET_KEYS, *extra_keys}, key=len, reverse=True)
-    keys_pattern = "|".join(re.escape(k).replace("_", "[-_]") for k in merged)
+    keys_pattern = "|".join(re.escape(k).replace("_", "[-_]?") for k in merged)
     return re.compile(rf"([?&])({keys_pattern})=([^&#\s'\"]+)", re.IGNORECASE)
 
 
@@ -94,12 +96,17 @@ def _scrub_string(value: str, query_re: re.Pattern[str]) -> str:
 
 def is_secret_key(key: str, *, extra_secret_keys: Collection[str] = ()) -> bool:
     """Return True when key matches a known sensitive field name (case-insensitive)."""
-    normalized = _normalize_key(key)
-    if normalized in SECRET_KEYS:
-        return True
-    if not extra_secret_keys:
-        return False
-    return normalized in _normalize_extra_keys(extra_secret_keys)
+    return _is_secret(key, _normalize_extra_keys(extra_secret_keys))
+
+
+@lru_cache(maxsize=16)
+def _spellings(keys: frozenset[str]) -> frozenset[str]:
+    return frozenset(map(spelling, keys))
+
+
+def _is_secret(key: str, extra_keys: frozenset[str]) -> bool:
+    name = spelling(key.strip())
+    return name in _SECRET_SPELLINGS or name in _spellings(extra_keys)
 
 
 def is_refused_secret(value: Any) -> bool:
@@ -115,10 +122,8 @@ def _scrub_recursive(
     query_re: re.Pattern[str],
     depth: int,
 ) -> Any:
-    if key is not None:
-        normalized = _normalize_key(key)
-        if normalized in SECRET_KEYS or (extra_keys and normalized in extra_keys):
-            return REDACTED
+    if key is not None and _is_secret(key, extra_keys):
+        return REDACTED
     if is_refused_secret(value):
         return REDACTED
     if depth >= _MAX_DEPTH:

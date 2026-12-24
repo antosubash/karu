@@ -1,4 +1,4 @@
-"""Async Inertia SSR HTTP client with <title> deduplication and safe fallback."""
+"""Async Inertia SSR HTTP client with safe fallback."""
 
 from __future__ import annotations
 
@@ -25,11 +25,6 @@ class SSRResponse:
 
     head: tuple[str, ...]
     body: str
-
-    @property
-    def has_title(self) -> bool:
-        """Return True when the SSR head includes a <title> tag."""
-        return any("<title" in tag.lower() for tag in self.head)
 
     @property
     def is_full_root(self) -> bool:

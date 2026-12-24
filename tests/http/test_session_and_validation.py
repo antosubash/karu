@@ -785,6 +785,8 @@ async def test_browser_validation_redirect_scrubs_secrets_and_flashes_bag() -> N
             "password": "secret",
             "password_confirmation": "secret",
             "current_password": "old",
+            "new_password": "new",
+            "new_password_confirmation": "new",
             "api_key": "sk-123",
             "pin": "9999",
             "card_cvv": "123",

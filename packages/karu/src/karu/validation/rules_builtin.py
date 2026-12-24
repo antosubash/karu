@@ -126,7 +126,7 @@ class In:
         self._values = tuple(values)
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value is None:
+        if value is None and ctx.final(value) is None:
             return None
         if value not in self._values and ctx.final(value) not in self._values:
             return tr("The selected {field} is invalid.", field=ctx.label)

@@ -21,7 +21,6 @@ from karu.migrate import Migration
 from karu.model import Column, HasOneOfMany
 from karu.model import HasMany as Children
 from karu.queue import DatabaseDriver, MemoryDriver, QueueManager, create_queue_tables, job
-from karu.queue._make_job import camel_to_snake, render_job_source, scaffold_job_file
 from karu.schema import Schema
 from karu.storage.path_safety import filter_listed_keys
 from karu.validation import FieldRule, ValidationError, validate
@@ -257,12 +256,3 @@ def test_fs_read_nofollow_dir_and_atomic_write_mode(tmp_path: Path) -> None:
     target = tmp_path / "secret.bin"
     atomic_write(tmp_path, target, b"ok", mode=0o600)
     assert read_nofollow(target) == b"ok"
-
-
-def test_make_job_validation_and_camel_to_snake(tmp_path: Path) -> None:
-    assert camel_to_snake("My_Job") == "my_job"
-    for bad in ("class", "Foo\n", "A" * 65):
-        with pytest.raises(ValueError, match="Invalid job name"):
-            scaffold_job_file(bad, tmp_path)
-    created = scaffold_job_file("A" * 64, tmp_path)
-    compile(render_job_source("A" * 64), str(created), "exec")

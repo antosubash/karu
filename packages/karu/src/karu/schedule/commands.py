@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections.abc import Callable, Coroutine
+from datetime import datetime, timedelta
 from typing import Any
 
 import click
@@ -11,32 +13,16 @@ from rich.text import Text
 
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
-from karu._internal.signals import stop_on_signals
+from karu._internal.signals import stop_on_signals, wait_for_stop
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
+from karu.schedule._helpers import require_croniter
 
 __all__ = [
     "ScheduleListCommand",
     "ScheduleRunCommand",
     "ScheduleWorkCommand",
 ]
-
-
-def _seconds_until_next_minute(app_clock: Clock) -> float:
-    now = app_clock.now()
-    elapsed = float(now.second) + float(now.microsecond) / 1_000_000.0
-    remaining = 60.0 - elapsed
-    return remaining if remaining > 0.0 else 60.0
-
-
-async def _wait_or_stop(stop_event: asyncio.Event, delay: float) -> bool:
-    if stop_event.is_set():
-        return True
-    try:
-        await asyncio.wait_for(stop_event.wait(), timeout=delay)
-        return True
-    except TimeoutError:
-        return False
 
 
 def _print_report(c: ConsoleContext, report: Any) -> None:
@@ -55,6 +41,29 @@ def _print_report(c: ConsoleContext, report: Any) -> None:
                 f" {o.duration_ms:.0f}ms ({type(o.error).__name__}: {o.error})",
             )  # fmt: skip
         c.console.print(line, soft_wrap=True)
+
+
+async def _run_every_minute(
+    clock: Clock, stop_event: asyncio.Event, run: Callable[[datetime], Coroutine[Any, Any, None]]
+) -> None:
+    """Start ``run`` at each minute until stopped, then wait for the runs still going.
+
+    A run that lasts longer than a minute must not delay or skip the tasks of the next one.
+    """
+    async with asyncio.TaskGroup() as runs:
+        minute = clock.now()
+        while True:
+            now = clock.now()
+            # A timer can fire a moment early, and that minute must not run twice. A larger
+            # difference means that the clock was set back, so follow it.
+            started = minute if timedelta() < minute - now < timedelta(minutes=1) else now
+            minute = started.replace(second=0, microsecond=0) + timedelta(minutes=1)
+            if await wait_for_stop(stop_event, delay=(minute - now).total_seconds()):
+                return
+            now = clock.now()
+            if now - minute >= timedelta(minutes=1):  # the machine was asleep
+                minute = now.replace(second=0, microsecond=0)
+            runs.create_task(run(minute))
 
 
 class ScheduleRunCommand:
@@ -112,22 +121,25 @@ class ScheduleWorkCommand:
             return 1
         interval: float | None = c.params["interval"]
         quiet = c.params["quiet"]
+        try:
+            require_croniter()
+        except RuntimeError as exc:
+            c.error(str(exc))
+            return 1
         stop_event: asyncio.Event = c.app.stop_event
         c.info("Running scheduled tasks. Press Ctrl+C (or send SIGTERM) to stop.")
+
+        async def _run(now: datetime) -> None:
+            report = await c.app.schedule.run_due_report(c.app, now=now)
+            if not quiet:
+                _print_report(c, report)
+
         with stop_on_signals(stop_event):
-            while not stop_event.is_set():
-                delay = (
-                    interval if interval is not None else _seconds_until_next_minute(c.app.clock)
-                )
-                if await _wait_or_stop(stop_event, delay):
-                    break
-                try:
-                    report = await c.app.schedule.run_due_report(c.app)
-                except RuntimeError as exc:
-                    c.error(str(exc))
-                    return 1
-                if not quiet:
-                    _print_report(c, report)
+            if interval is None:
+                await _run_every_minute(c.app.clock, stop_event, _run)
+            else:
+                while not await wait_for_stop(stop_event, delay=interval):
+                    await _run(c.app.clock.now())
         c.info("Scheduler stopped.")
         return 0
 

@@ -99,8 +99,6 @@ class _RowRule:
         raise NotImplementedError
 
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if value is None:
-            return None
         bound = _bind_value(value, ctx, _resolve_db(ctx).dialect.name)
         if bound is None:
             return None
@@ -113,9 +111,7 @@ class _RowRule:
         """Check every item of a wildcard path in batches, not with one query per item."""
         dialect = _resolve_db(contexts[0]).dialect.name
         pairs = list(zip(values, contexts, strict=True))
-        bound = [
-            None if value is None else _bind_value(value, ctx, dialect) for value, ctx in pairs
-        ]
+        bound = [_bind_value(value, ctx, dialect) for value, ctx in pairs]
         overridden = type(self).check is not _RowRule.check  # so a subclass decides item by item
         if overridden or not all(isinstance(bind, Hashable) for bind in bound):
             return [await self.check(value, ctx) for value, ctx in pairs]

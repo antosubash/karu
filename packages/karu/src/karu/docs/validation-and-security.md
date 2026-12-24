@@ -230,7 +230,7 @@ Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", 
 
 Guards and helpers:
 
-- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `EmailVerifier`, `Authenticatable`.
+- Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `EmailVerifier`, `Authenticatable`. In your own `Users` provider, `update_password(user, hash, verified=old_hash)` must compare and write in one statement and return `False` if another hash is stored. Test it with `contract_users_provider`.
 - Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
 - **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`: WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await request.app.session_guard.attempt_throttled(request, email, password)`, `.login(request, user)`, `.logout(request)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
 - **Several kinds of users.** A login belongs to the class of the user that logged in. With `customers` and `admins` tables, give each its own `SessionGuard(ModelUsers(...))`: customer 1 is never accepted where `Authenticate(admin_guard)` asks for an admin. `login()` and `update_password()` raise `TypeError` for a user of another class than the guard's provider loads. `login()` keeps the other data in the session, also when someone else was logged in. Call `logout()` first if it should not reach the new user. A session holds one login at a time, and renaming or moving the user class logs its users out.
@@ -270,6 +270,7 @@ A missing `await` fails closed: `authorize(...)` returns an awaitable that regis
 | `await guard.logout_current_device(request)` | Logs out here only |
 | `await guard.logout_other_devices(request, current_password)` | Logs out everywhere but here; `UnauthorizedError` if the password is wrong |
 | `await guard.update_password(user, new_password)` | Stores the password and logs out everywhere but in the current request |
+| `await guard.change_password(user, current_password, new_password)` | The same for a form that asks for the old password: a wrong one raises `UnauthorizedError`, and a password reset at the same moment isn't undone |
 | `await broker.reset(email, token, new_password)` | Stores the password and logs out everywhere |
 
 Changing `auth_password()` in any other way, such as by saving a new hash on the model, also ends all logins of that user. A `LoggedOut` listener that raises is reported and doesn't stop the logout. Remember cookies expire on the server after `SessionGuard(remember_for=...)` seconds, 30 days by default.

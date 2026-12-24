@@ -23,12 +23,14 @@ from pydantic import (
     RootModel,
     SecretStr,
     field_validator,
+    model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import Options, Routes
 from karu.log.scrubber import scrub_value
+from karu.middleware import TrimStrings
 from karu.testing import TestClient
 from karu.validation import (
     Confirmed,
@@ -439,6 +441,16 @@ def test_every_password_field_is_scrubbed_from_logs() -> None:
     assert scrub_value({"new_password_confirmation": "x"}) == {
         "new_password_confirmation": "[REDACTED]"
     }
+    assert scrub_value({"newPassword": "x"}) == {"newPassword": "[REDACTED]"}
+    assert scrub_value({"x": 1}, extra_secret_keys=["card_no"]) == {"x": 1}
+    assert scrub_value({"cardNo": 1}, extra_secret_keys=["card_no"]) == {"cardNo": "[REDACTED]"}
+    assert scrub_value("/reset?newPassword=x") == "/reset?newPassword=[REDACTED]"
+
+
+def test_no_spelling_of_a_password_is_trimmed() -> None:
+    trim = TrimStrings()._transform
+    assert trim("user.newPassword", " x ") == " x "
+    assert trim("user.name", " x ") == "x"
 
 
 async def test_the_default_of_an_omitted_field_is_not_parsed() -> None:
@@ -785,3 +797,38 @@ async def test_other_names_of_a_password_field_stay_out_of_old_input() -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Change, {"np": "s3", "repeat": "s4", "x": 1}, rule)
     assert caught.value.old_input == {"x": 1}
+
+
+async def test_a_value_that_the_model_fills_in_for_null_is_checked() -> None:
+    class _Plan(BaseModel):
+        plan: str | None = None
+        legacy: str | None = None
+
+        @model_validator(mode="after")
+        def _fill(self) -> _Plan:
+            self.plan = self.plan or self.legacy
+            return self
+
+    rule = field("plan", In(["free"]))
+    assert await _errors(_Plan, {"plan": None, "legacy": "internal"}, rule) == ["plan"]
+    await validate(_Plan, {"plan": None}, rule)
+
+
+async def test_a_union_member_that_fails_in_its_own_way_is_passed_over() -> None:
+    class _Cat(BaseModel):
+        kind: Literal["cat"]
+
+        @model_validator(mode="before")
+        @classmethod
+        def _read(cls, data: Any) -> Any:
+            return {**data, "lives": data["lives"]}
+
+    class _Dog(BaseModel):
+        kind: Literal["dog"]
+        name: str
+
+    class _Owner(BaseModel):
+        pet: Annotated[_Cat | _Dog, Field(discriminator="kind")]
+
+    data = {"pet": {"kind": "dog", "name": "x"}}
+    assert await _errors(_Owner, data, field("pet.name", MinLen(2))) == ["pet.name"]

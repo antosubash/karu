@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from karu.pagination.cursor import ScrollMetadata
+
 __all__ = [
     "Paginator",
     "SimplePaginator",
@@ -72,6 +74,10 @@ class _OffsetPage:
     @property
     def previous_page(self) -> int | None:
         return self.current_page - 1 if self.has_previous_page else None
+
+    def scroll_metadata(self, page_name: str = "page") -> ScrollMetadata:
+        """Describe this page for ``inertia.scroll()``."""
+        return ScrollMetadata(page_name, self.previous_page, self.next_page, self.current_page)
 
     def __karu_json__(self) -> dict[str, Any]:
         return self.to_dict()

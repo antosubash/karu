@@ -1,4 +1,4 @@
-"""Tests for karu.inertia.live(), broadcast_live(), Reverb delivery, and useLiveProps."""
+"""Tests for karu.inertia.live(), broadcast_live(), and Reverb delivery."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from karu.crypt.encrypter import generate_key
 from karu.inertia import (
     LIVE_EVENT_NAME,
     InertiaMiddleware,
-    LiveProp,
     broadcast_live,
     live,
     render,
@@ -27,12 +26,11 @@ from karu.reverb import serve
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
 from karu.testing import TestClient, fake_broadcast
+from karu.testing._inertia import AssertableInertia
 from karu.web import json_response
 from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.websocket import WebSocket
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass
@@ -144,21 +142,24 @@ async def test_live_prop_initial_html_and_xhr_hydration_with_metadata(tmp_path: 
             .has_live("alerts", channel="private-ops.alerts", event="ops.alert")
             .has_live("static_live", channel="status", event=LIVE_EVENT_NAME)
         )
+        # The format of @inertiajs/core's LiveProp type.
         assert page_assert.page["liveProps"] == {
             "metrics": {
-                "channels": ["metrics"],
-                "event": LIVE_EVENT_NAME,
-                "throttleMs": 250,
+                "listeners": [
+                    {"channel": {"name": "metrics", "type": "public"}, "events": [LIVE_EVENT_NAME]}
+                ],
+                "throttle": 250,
             },
             "alerts": {
-                "channels": ["alerts", "private-ops.alerts"],
-                "event": "ops.alert",
-                "throttleMs": 0,
+                "listeners": [
+                    {"channel": {"name": "alerts", "type": "public"}, "events": ["ops.alert"]},
+                    {"channel": {"name": "ops.alerts", "type": "private"}, "events": ["ops.alert"]},
+                ],
             },
             "static_live": {
-                "channels": ["status"],
-                "event": LIVE_EVENT_NAME,
-                "throttleMs": 0,
+                "listeners": [
+                    {"channel": {"name": "status", "type": "public"}, "events": [LIVE_EVENT_NAME]}
+                ],
             },
         }
 
@@ -224,14 +225,14 @@ async def test_live_prop_partial_reload_only_evaluates_requested_props(tmp_path:
             .has_live("metrics", channel="metrics")
             .has_live("orders", channel="orders")
         )
-        assert partial_inertia.page["liveProps"]["orders"]["throttleMs"] == 100
+        assert partial_inertia.page["liveProps"]["orders"]["throttle"] == 100
         assert calls == {"metrics": 2, "orders": 1, "summary": 1}
 
 
 async def test_broadcast_live_with_broadcast_fake(tmp_path: Path) -> None:
     def web(router: Router) -> None:
         async def notify(request: Request) -> Response:
-            await broadcast_live("orders.42", props=["orders", "totals"])
+            await broadcast_live("orders.42")
             with to_others():
                 await broadcast_live(
                     [PrivateChannel("orders.42"), "orders.42"],
@@ -248,18 +249,18 @@ async def test_broadcast_live_with_broadcast_fake(tmp_path: Path) -> None:
         resp.assert_ok()
 
         first = fake.assert_broadcast(LIVE_EVENT_NAME, on="orders.42", times=2)[0]
-        assert first.data == {"props": ["orders", "totals"]}
+        assert first.data == {}
         assert first.except_socket is None
 
         custom = fake.assert_broadcast("orders.updated", on="private-orders.42", times=1)[0]
         assert custom.channels == ("private-orders.42", "orders.42")
-        assert custom.data == {"props": None}
+        assert custom.data == {}
         assert custom.except_socket == "999.111"
 
         excluded = fake.assert_broadcast(
             LIVE_EVENT_NAME, on="orders.42", except_socket="123.456", times=1
         )[0]
-        assert excluded.data == {"props": None}
+        assert excluded.data == {}
 
 
 async def test_broadcast_live_delivers_over_reverb_ws_with_private_auth(tmp_path: Path) -> None:
@@ -274,7 +275,7 @@ async def test_broadcast_live_delivers_over_reverb_ws_with_private_auth(tmp_path
 
             async def push(request: Request) -> Response:
                 channel = request.path_value("channel")
-                await broadcast_live(channel, props=["orders"])
+                await broadcast_live(channel)
                 return json_response({"ok": True})
 
             async def ws_endpoint(ws: WebSocket) -> None:
@@ -332,7 +333,7 @@ async def test_broadcast_live_delivers_over_reverb_ws_with_private_auth(tmp_path
             delivered = await ws.receive_json()
             assert delivered["event"] == LIVE_EVENT_NAME
             assert delivered["channel"] == "private-orders.1"
-            assert delivered["data"] == {"props": ["orders"]}
+            assert delivered["data"] == {}
 
 
 @pytest.mark.parametrize(
@@ -382,10 +383,6 @@ async def test_broadcast_live_rejects_invalid_inputs(tmp_path: Path) -> None:
             await broadcast_live("bad:channel")
         with pytest.raises(ValueError):
             await broadcast_live("")
-        with pytest.raises(TypeError):
-            await broadcast_live("orders", props="orders")  # type: ignore[arg-type]
-        with pytest.raises(ValueError):
-            await broadcast_live("orders", props=[""])
 
 
 async def test_live_props_multi_app_isolation(tmp_path: Path) -> None:
@@ -399,7 +396,7 @@ async def test_live_props_multi_app_isolation(tmp_path: Path) -> None:
                 )
 
             async def trigger(request: Request) -> Response:
-                await broadcast_live(f"feed.{label}", props=["feed"])
+                await broadcast_live(f"feed.{label}")
                 return json_response({"app": label})
 
             router.middleware(InertiaMiddleware()).get("/", page)
@@ -431,7 +428,7 @@ async def test_live_props_multi_app_isolation(tmp_path: Path) -> None:
 async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: Path) -> None:
     def web(router: Router) -> None:
         async def push(_r: Request) -> Response:
-            await broadcast_live("orders", props=["orders"])
+            await broadcast_live("orders")
             return json_response({"ok": True})
 
         async def ws_endpoint(ws: WebSocket) -> None:
@@ -454,7 +451,7 @@ async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: P
             delivered = await ws1.receive_json()
             assert delivered["event"] == LIVE_EVENT_NAME
             assert delivered["channel"] == "orders"
-            assert delivered["data"] == {"props": ["orders"]}
+            assert delivered["data"] == {}
             assert isinstance(delivered.get("seq"), int)
             assert delivered["seq"] >= 1
 
@@ -474,37 +471,15 @@ async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: P
             replayed = await ws2.receive_json()
             assert replayed["event"] == LIVE_EVENT_NAME
             assert replayed["channel"] == "orders"
-            assert replayed["data"] == {"props": ["orders"]}
+            assert replayed["data"] == {}
             assert replayed["seq"] == delivered["seq"]
 
 
-def test_assertable_inertia_has_live_rejects_string_channels() -> None:
-    from karu.testing._inertia import AssertableInertia
-
-    page = {
-        "component": "Orders",
-        "props": {},
-        "liveProps": {"orders": {"channels": "orders.42", "event": LIVE_EVENT_NAME}},
-    }
-    with pytest.raises(AssertionError):
-        AssertableInertia(page).has_live("orders", channel="orders")
-
-
-def test_use_live_props_hook_identical_in_starter_and_template() -> None:
-    starter_hook = REPO_ROOT / "starter" / "resources" / "js" / "hooks" / "useLiveProps.ts"
-    template_hook = (
-        REPO_ROOT
-        / "packages"
-        / "karu"
-        / "src"
-        / "karu"
-        / "_starter_template"
-        / "resources"
-        / "js"
-        / "hooks"
-        / "useLiveProps.ts"
-    )
-    assert starter_hook.is_file()
-    assert template_hook.is_file()
-    assert starter_hook.read_text(encoding="utf-8") == template_hook.read_text(encoding="utf-8")
-    assert isinstance(live("orders", 1), LiveProp)
+def test_has_live_matches_the_channel_and_event_of_one_listener() -> None:
+    page = AssertableInertia({"liveProps": {"orders": live(PrivateChannel("a"), 1).metadata()}})
+    page.has_live("orders", channel="private-a", event=LIVE_EVENT_NAME)
+    for wrong in ({"channel": "a"}, {"channel": "private-a", "event": "other"}):
+        with pytest.raises(AssertionError, match="it listens for"):
+            page.has_live("orders", **wrong)
+    with pytest.raises(AssertionError, match="Expected live prop 'totals'"):
+        page.has_live("totals")

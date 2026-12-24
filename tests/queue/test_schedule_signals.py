@@ -18,6 +18,20 @@ async def test_stop_on_signals_sets_event_on_sigterm_and_restores() -> None:
     assert stop.is_set()
 
 
+async def test_a_nested_stop_on_signals_leaves_the_outer_handlers_in_place() -> None:
+    outer, inner = asyncio.Event(), asyncio.Event()
+    with stop_on_signals(outer):
+        with stop_on_signals(inner):
+            os.kill(os.getpid(), signal.SIGTERM)
+            await asyncio.wait_for(inner.wait(), timeout=2)
+        assert outer.is_set()
+        outer.clear()
+        inner.clear()
+        os.kill(os.getpid(), signal.SIGTERM)  # kills the test run without a handler
+        await asyncio.wait_for(outer.wait(), timeout=2)
+    assert not inner.is_set()
+
+
 async def test_schedule_work_handles_sigterm() -> None:
     from karu.schedule.commands import ScheduleWorkCommand
 

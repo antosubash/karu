@@ -133,12 +133,12 @@ class Cursor:
 
 @dataclass(frozen=True, slots=True)
 class ScrollMetadata:
-    """Cursor metadata formatted for infinite-scroll UI clients."""
+    """Where a page sits among its pages, for infinite-scroll UI clients."""
 
     page_name: str
-    previous_page: str | None
-    next_page: str | None
-    current_page: str | None
+    previous_page: str | int | None
+    next_page: str | int | None
+    current_page: str | int | None
 
 
 @dataclass(slots=True)
@@ -312,10 +312,13 @@ async def cursor_paginate_query[T](
         has_prev = parsed is not None
         has_next = extra
 
-    take = dict.pop if q.columns != query.columns else dict.__getitem__
-    values = [tuple(take(row, key) for key in keys) for row in page_rows]
-    prev_cursor = Cursor(values=values[0], points_to_next=False).encode() if has_prev else None
-    next_cursor = Cursor(values=values[-1], points_to_next=True).encode() if has_next else None
+    def _cursor(row: dict[str, Any], *, forward: bool) -> str:
+        return Cursor(values=tuple(row[key] for key in keys), points_to_next=forward).encode()
+
+    prev_cursor = _cursor(page_rows[0], forward=False) if has_prev else None
+    next_cursor = _cursor(page_rows[-1], forward=True) if has_next else None
+    if q.columns != query.columns:
+        page_rows = [{k: v for k, v in row.items() if k not in keys} for row in page_rows]
     items = [mapper(row) for row in page_rows] if mapper is not None else page_rows
     return CursorPaginator(
         items=items,

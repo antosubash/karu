@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel, BeforeValidator, StringConstraints
+from pydantic import BaseModel, BeforeValidator, StringConstraints, model_validator
 
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
@@ -420,3 +420,26 @@ async def test_cursor_on_a_join_ignores_the_other_tables_id(
         if cursor is None:
             break
     assert titles == [f"t{n}" for n in range(1, 7)]
+
+
+async def test_one_page_needs_no_cursor_columns(db: DB) -> None:
+    await db.exec("CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT)")
+    await db.table("tags").insert({"id": 1, "name": "a"})
+    page = await cursor_paginate_query(db.table("tags").select("name"), order_column="name")
+    assert page.items == [{"name": "a"}]
+
+
+async def test_a_derived_value_is_looked_up_when_null_was_sent(db: DB) -> None:
+    class _Post(BaseModel):
+        title: str
+        slug: str | None = None
+
+        @model_validator(mode="after")
+        def _derive(self) -> _Post:
+            self.slug = self.slug or self.title
+            return self
+
+    await db.exec("CREATE TABLE slugs (slug TEXT)")
+    await db.table("slugs").insert({"slug": "a"})
+    with pytest.raises(ValidationError):
+        await validate(_Post, {"title": "a", "slug": None}, field("slug", Unique("slugs")), db=db)

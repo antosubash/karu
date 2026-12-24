@@ -47,11 +47,11 @@ from karu.workflow import DatabaseWorkflowStore, Workflow, WorkflowContext, work
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-# --- 1. useLiveProps.ts default /ws & byte-identity ---
+# --- 1. karuLive.ts default /ws & byte-identity ---
 
 
-def test_use_live_props_default_ws_and_template_parity() -> None:
-    starter_hook = REPO_ROOT / "starter" / "resources" / "js" / "hooks" / "useLiveProps.ts"
+def test_live_transport_default_ws_and_template_parity() -> None:
+    starter_hook = REPO_ROOT / "starter" / "resources" / "js" / "lib" / "karuLive.ts"
     template_hook = (
         REPO_ROOT
         / "packages"
@@ -61,8 +61,8 @@ def test_use_live_props_default_ws_and_template_parity() -> None:
         / "_starter_template"
         / "resources"
         / "js"
-        / "hooks"
-        / "useLiveProps.ts"
+        / "lib"
+        / "karuLive.ts"
     )
     starter_bytes = starter_hook.read_bytes()
     assert starter_bytes == template_hook.read_bytes()

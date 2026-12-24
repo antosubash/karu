@@ -17,6 +17,7 @@ from pydantic_core import to_json
 from karu._internal.annotations import adapter_for, field_infos
 from karu._internal.hashable import hashable_key
 from karu._internal.json import decode_json
+from karu._internal.password_fields import spelling
 from karu._internal.scope import current_unit, get_attr_without_masking
 from karu.middleware.input import ConvertEmptyStrings, TrimStrings
 from karu.validation._format import (
@@ -26,7 +27,7 @@ from karu.validation._format import (
     run_phase_0,
 )
 from karu.validation._typed import UNRESOLVED, Dumped, FieldTarget, as_plain, locate, locate_one
-from karu.validation.errors import ValidationError, model_dont_flash, spelling
+from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
     PrecognitionShortCircuit,

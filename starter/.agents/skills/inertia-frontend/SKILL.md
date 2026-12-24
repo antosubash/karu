@@ -18,7 +18,7 @@ Read `frontend-and-inertia.md` inside `docs_dir()`.
 Karu uses Jinja2 with **sync rendering (`enable_async=False`)** via `app.views` (`ViewEngine`):
 
 - Methods: `register_namespace(ns, path)`, `register_function(name, fn)`, `share(key, value)`, `share_request(fn)`, `exists(name)`, `render(name, context)`, `view(name, context)`.
-- Publish package views/assets with `vendor:publish [--namespace=<ns>] [--force]`.
+- Publish package views/assets with `vendor:publish [--namespace=<ns>] [--force]`; the published copies replace the package's files.
 - Configured by `VIEWS_PATH` (default `"resources/views"`) and `PUBLIC_PATH` (default `"public"`).
 
 ## Vite Integration (`karu.vite`) & `karuHotFilePlugin`
@@ -42,7 +42,7 @@ export default defineConfig({
 
 ## Head Tags & JSON-LD (`karu.head`)
 
-Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`).
+Use `Head` for escaped `<head>` metadata (`title`, `description`, `canonical`, `robots`, `og`, `twitter`, `theme_color`, `icon`, `preload`, `feed`, `image`, `link`, `paginated`, `json_ld`, `error`, `render`, `tags`). Pass it as `render(..., head=Head(...))`; with `serverHead: true` in `resources/js/app.tsx`, later visits update the document's head too. The prop name `head` is reserved for this.
 
 - Security guards: `guard_head`, `guard_text`, `guard_url`.
 - Structured data (`karu.head.jsonld`): `organization`, `website`, `article`, `breadcrumb_list`, `event`, `faq_page`, `product`.
@@ -61,12 +61,12 @@ async def dashboard(request: Request) -> Response:
 ```
 
 - Initial HTML responses embed the page payload in `<script data-page="app" type="application/json">...</script>` (escaped safely via `html_safe_json_dumps()`).
-- Prop helpers: `lazy`, `optional`, `always`, `defer`, `merge`, `deep_merge`, `once`, `scroll` (pairs with `karu.pagination.ScrollMetadata`), `live` (`LiveProp`, `LIVE_EVENT_NAME`, `broadcast_live`), plus `preserve_big_integers` (`JS_MAX_SAFE_INT`).
+- Prop helpers: `lazy`, `optional`, `always`, `defer`, `merge`, `deep_merge`, `once`, `scroll` (takes a cursor or offset paginator, or a callable returning one), `live` (`LiveProp`, `LIVE_EVENT_NAME`, `broadcast_live`), plus `preserve_big_integers` (`JS_MAX_SAFE_INT`).
 - TypeScript: Karu's `errors` prop is `Record<string, string[]>`; `resources/js/global.d.ts` augments `@inertiajs/core` (`errorValueType: string[]`), so render `form.errors.email?.[0]`. Add `sharedPageProps`/`flashDataType` there.
 - `render_errors=True` renders the `Error` page for HTML/Inertia requests but keeps JSON errors (and `X-Karu-Reason`) for JSON clients.
 - Shared data & errors/flash: `share`, `share_request`, `flash` (`INERTIA_FLASH_KEY`), `location` (`validate_inertia_location`). Ordinary validation errors redirect `303` and flash the `errors` prop when a session is attached and the request does not expect JSON (otherwise JSON/Precognition requests return `422`).
 - SSR & DevTools: Configure via `INERTIA_ROOT_VIEW` (`"app"`), `INERTIA_SSR_ENABLED`, `INERTIA_SSR_URL` (`"http://127.0.0.1:13714/render"`), `INERTIA_SSR_TIMEOUT`, `INERTIA_DEVTOOLS_HOSTS`, and `INERTIA_ENCRYPT_HISTORY`. `SSRClient` renders server-side HTML when enabled.
-- Realtime live props: wrap props with `karu.inertia.live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=0)`, publish invalidations with `await karu.inertia.broadcast_live(channel, *, event=LIVE_EVENT_NAME, props=None, except_socket_id=None)`, and subscribe in React with `useLiveProps()` from `resources/js/hooks/useLiveProps.ts`.
+- Realtime live props: wrap props with `karu.inertia.live(channel, value, *, event=LIVE_EVENT_NAME, throttle_ms=None)` and make open pages reload them with `await karu.inertia.broadcast_live(channel, *, event=LIVE_EVENT_NAME, except_socket_id=None)`. The client needs no code in the page: `createInertiaApp({ live: karuLive() })` in `resources/js/app.tsx` (from `resources/js/lib/karuLive.ts`) listens on Reverb at `/ws`.
 
 ## Localization (`karu.i18n`)
 

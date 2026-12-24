@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, Literal, get_args, get_origin
 
-from pydantic import MISSING, PydanticUserError, RootModel, TypeAdapter
-from pydantic import ValidationError as PydanticValidationError
+from pydantic import MISSING, RootModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, to_json
 
@@ -58,8 +58,8 @@ def as_plain(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {key: as_plain(item) for key, item in value.items()}
     if names := field_infos(type(value)):
-        found = {name: getattr(value, name, MISSING) for name in names}
-        found |= getattr(value, "__pydantic_extra__", None) or {}
+        found = dict(getattr(value, "__pydantic_extra__", None) or {})
+        found |= {name: getattr(value, name, MISSING) for name in names}
         return {name: as_plain(item) for name, item in found.items() if item is not MISSING}
     if _is_list(value) or isinstance(value, (set, frozenset)):
         return [as_plain(item) for item in value]
@@ -326,16 +326,12 @@ def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:
             adapter = TypeAdapter(list[annotation])
         except Exception:
             return UNRESOLVED
-    try:
+    # A validator that expects another member of a union may fail in any way.
+    with contextlib.suppress(Exception):
         return adapter.validate_python([value])[0]
-    except PydanticUserError:  # it names a type that can't be found from here
-        return UNRESOLVED
-    except (PydanticValidationError, TypeError, ValueError):
-        pass
-    try:  # a strict type takes a date or UUID as a string, but only from JSON
+    with contextlib.suppress(Exception):  # strict types take a date or UUID as text only from JSON
         return adapter.validate_json(to_json([value], inf_nan_mode="constants"))[0]
-    except (PydanticValidationError, TypeError, ValueError):
-        return UNRESOLVED
+    return UNRESOLVED
 
 
 def _choose_branch(choices: list[Any], label: str) -> Any:

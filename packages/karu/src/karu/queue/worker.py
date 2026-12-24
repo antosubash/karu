@@ -1,51 +1,22 @@
-"""Bounded async queue Worker and shared envelope execution pipeline."""
+"""Bounded async queue Worker and the entry point for running one envelope."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import math
-import time
-from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from collections.abc import Sequence
 from typing import Any
 
-from karu._internal.protocols import NoOpTracer
-from karu._internal.scope import _find_reporter, enter_unit, set_hidden_log_attrs
-from karu.metrics.collectors import record_queue_job
-from karu.queue._manager_helpers import queue_span_attrs, queue_tracer
-from karu.queue._report import contained
-from karu.queue._worker_exec import (
-    SettleTracker,
-    after_success,
-    backoff_delay,
-    contain_worker_crash,
-    elapsed_ms,
-    execute_job_body,
-    fail_job,
-    handle_deserialize_error,
-    log_job_event,
-    settle_cancelled_batch,
-    settle_debounced,
-)
-from karu.queue.contracts import (
-    JobEnvelope,
-    JobProcessed,
-    JobProcessing,
-    JobReleasedError,
-    JobTimeoutError,
-    UnknownJobError,
-)
+from karu._internal.signals import clear_cancellation
+from karu.queue._job_run import JobRun
+from karu.queue._report import report_queue_error
+from karu.queue.contracts import JobEnvelope
 
-__all__ = ["SettleTracker", "Worker", "execute_envelope"]
+__all__ = ["Worker", "execute_envelope"]
 
-
-def _record_queue_outcome(manager: Any, envelope: JobEnvelope, outcome: str) -> None:
-    if outcome == "succeeded":
-        record_queue_job(manager.app, envelope.queue, "processed")
-    elif outcome == "failed":
-        record_queue_job(manager.app, envelope.queue, "failed")
+_MIN_ERROR_DELAY = 1.0
+_MAX_ERROR_DELAY = 30.0
 
 
 async def execute_envelope(
@@ -56,179 +27,15 @@ async def execute_envelope(
     receipt_id: str | None = None,
     connection: str = "default",
     rethrow: bool = False,
-    executor: ThreadPoolExecutor | None = None,
-    on_outcome: Callable[[str], None] | None = None,
-    tracker: SettleTracker | None = None,
-    log_lifecycle: bool = False,
 ) -> Any:
-    """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains.
-
-    ``log_lifecycle`` adds info-level ``queue.job.processing``/``queue.job.processed`` lines.
-    """
-    state = tracker if tracker is not None else SettleTracker()
-    async with enter_unit(manager.app, clock=manager.clock) as unit:
-        if envelope.locale is not None:
-            unit.locale = manager.app.translations.match(envelope.locale)
-        tracer = queue_tracer(manager)
-        span_cm: Any = (
-            contextlib.nullcontext(None)
-            if isinstance(tracer, NoOpTracer)
-            else tracer.start_span("queue.process", queue_span_attrs(envelope))
-        )
-        async with span_cm as span:
-            return await _execute_envelope_in_unit(
-                manager,
-                envelope,
-                unit,
-                state,
-                driver=driver,
-                receipt_id=receipt_id,
-                connection=connection,
-                rethrow=rethrow,
-                executor=executor,
-                on_outcome=on_outcome,
-                log_lifecycle=log_lifecycle,
-                span=span,
-            )
-
-
-async def _execute_envelope_in_unit(
-    manager: Any,
-    envelope: JobEnvelope,
-    unit: Any,
-    state: SettleTracker,
-    *,
-    driver: Any,
-    receipt_id: str | None,
-    connection: str,
-    rethrow: bool,
-    executor: ThreadPoolExecutor | None,
-    on_outcome: Callable[[str], None] | None,
-    log_lifecycle: bool,
-    span: Any,
-) -> Any:
+    """Execute one dequeued JobEnvelope with UnitScope isolation, hooks, retries, and chains."""
+    run = JobRun(manager, envelope, driver, receipt_id, connection)
     try:
-        job_obj = manager.registry.deserialize(envelope.job_name, envelope.payload)
-    except (UnknownJobError, TypeError, ValueError, KeyError) as exc:
-        if span is not None:
-            span.record_exception(exc)
-        await handle_deserialize_error(
-            manager, envelope, exc, driver=driver, receipt_id=receipt_id,
-            connection=connection, tracker=state,
-        )  # fmt: skip
-        _record_queue_outcome(manager, envelope, "failed")
-        if on_outcome is not None:
-            on_outcome("failed")
-        if rethrow:
-            raise
-        return None
-
-    if await settle_cancelled_batch(
-        manager, envelope, driver, receipt_id, connection, state
-    ) or await settle_debounced(manager, envelope, driver, receipt_id, state):
-        _record_queue_outcome(manager, envelope, "succeeded")
-        if on_outcome is not None:
-            on_outcome("succeeded")
-        return None
-
-    await manager.emit_event(JobProcessing(envelope=envelope, job=job_obj))
-    if log_lifecycle:
-        log_job_event(manager, "info", "queue.job.processing", envelope)
-    t0 = time.perf_counter()
-    can_retry = (
-        driver is not None
-        and receipt_id is not None
-        and bool(getattr(driver, "supports_retry", True))
-    )
-
-    async def _drain_body_finishers() -> None:
-        if unit.finisher is not None:
-            await unit.finisher.drain(_find_reporter(manager.app))
-
-    try:
-        token = set_hidden_log_attrs(envelope.hidden_log_attrs)
-        try:
-            result = await execute_job_body(job_obj, envelope, executor=executor)
-        finally:
-            set_hidden_log_attrs(())
-            del token
-    except JobReleasedError as rel:
-        await _drain_body_finishers()
-        if can_retry:
-            # A release (rate limit, overlap) is not a failed attempt: give the try back.
-            undo = replace(envelope, attempts=max(0, envelope.attempts - 1))
-            await driver.release(receipt_id, undo, delay=rel.delay)
-        else:
-            await manager.release_unique_lock(envelope)
-        state.settled = True
-        log_job_event(
-            manager, "debug", "queue.job.released", envelope,
-            delay=rel.delay, duration_ms=elapsed_ms(t0),
-        )  # fmt: skip
-        await contained(
-            manager, "event.job_processed", envelope,
-            manager.emit_event, JobProcessed(envelope=envelope, job=job_obj, err=rel),
-        )  # fmt: skip
-        if on_outcome is not None:
-            on_outcome("released")
-        return None
-    except BaseException as exc:
-        if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-            raise
-        await _drain_body_finishers()
-        err: BaseException = (
-            JobTimeoutError(f"Job {envelope.job_name!r} timed out after {envelope.timeout}s.")
-            if isinstance(exc, TimeoutError)
-            else exc
-        )
-        if span is not None:
-            span.record_exception(err)
-        if can_retry and envelope.attempts < envelope.max_tries:
-            delay = backoff_delay(envelope)
-            await driver.release(receipt_id, envelope, delay=delay)
-            state.settled = True
-            log_job_event(
-                manager, "warning", "queue.job.retrying", envelope,
-                delay=delay, error=f"{type(err).__name__}: {err}", duration_ms=elapsed_ms(t0),
-            )  # fmt: skip
-            outcome = "released"
-        else:
-            await fail_job(
-                manager, envelope, err, driver=driver, receipt_id=receipt_id,
-                connection=connection, tracker=state,
-            )  # fmt: skip
-            log_job_event(
-                manager, "warning", "queue.job.failed", envelope,
-                error=f"{type(err).__name__}: {err}", duration_ms=elapsed_ms(t0),
-            )  # fmt: skip
-            outcome = "failed"
-        await contained(
-            manager, "event.job_processed", envelope,
-            manager.emit_event, JobProcessed(envelope=envelope, job=job_obj, err=err),
-        )  # fmt: skip
-        _record_queue_outcome(manager, envelope, outcome)
-        if on_outcome is not None:
-            on_outcome(outcome)
-        if rethrow:
-            raise err from exc
-        return None
-
-    await _drain_body_finishers()
-    if driver is not None and receipt_id is not None:
-        await driver.ack(receipt_id)
-    state.settled = True
-    if log_lifecycle:
-        ms = elapsed_ms(t0)
-        log_job_event(manager, "info", "queue.job.processed", envelope, duration_ms=ms)
-    await after_success(manager, envelope, connection=connection, advance=True)
-    await contained(
-        manager, "event.job_processed", envelope,
-        manager.emit_event, JobProcessed(envelope=envelope, job=job_obj, err=None),
-    )  # fmt: skip
-    _record_queue_outcome(manager, envelope, "succeeded")
-    if on_outcome is not None:
-        on_outcome("succeeded")
-    return result
+        return await run.execute(rethrow=rethrow)
+    except Exception as exc:
+        if not run.settled:  # an error outside the job's body
+            await run.recover_from_crash(exc)
+        raise
 
 
 class Worker:
@@ -238,7 +45,7 @@ class Worker:
         self,
         manager: Any,
         *,
-        queues: Sequence[str] = ("default",),
+        queues: Sequence[str] | None = None,
         connection: str | None = None,
         concurrency: int = 1,
         max_jobs: int | None = None,
@@ -253,7 +60,7 @@ class Worker:
         if concurrency < 1:
             raise ValueError("Worker concurrency must be >= 1.")
         self._manager = manager
-        self._queues = tuple(queues)
+        self._queues = (manager.default_queue,) if queues is None else tuple(queues)
         self._connection = connection if connection is not None else manager.default_connection
         self._concurrency = int(concurrency)
         self._max_jobs = max_jobs
@@ -263,6 +70,7 @@ class Worker:
         self._max_sleep = max(self._min_sleep, float(max_sleep))
         self._stop_event = stop_event if stop_event is not None else asyncio.Event()
         self._log_jobs = bool(log_jobs)
+        self._interrupting = False
         if shutdown_timeout is None:
             self._shutdown_timeout: float | None = None
         else:
@@ -274,14 +82,6 @@ class Worker:
         self.failed_count: int = 0
         self.released_count: int = 0
 
-    def _record_outcome(self, outcome: str) -> None:
-        if outcome == "failed":
-            self.failed_count += 1
-        elif outcome == "released":
-            self.released_count += 1
-        else:
-            self.succeeded_count += 1
-
     @property
     def stop_event(self) -> asyncio.Event:
         return self._stop_event
@@ -289,113 +89,109 @@ class Worker:
     def stop(self) -> None:
         self._stop_event.set()
 
-    async def _sleep_or_stop(self, delay: float) -> None:
+    async def _run_one(self, driver: Any, receipt_id: str, envelope: JobEnvelope) -> None:
+        run = JobRun(self._manager, envelope, driver, receipt_id, self._connection, self._log_jobs)
         try:
-            await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
-        except TimeoutError:
-            return
-
-    async def _run_one(
-        self,
-        driver: Any,
-        receipt_id: str,
-        envelope: JobEnvelope,
-        executor: ThreadPoolExecutor,
-    ) -> None:
-        tracker = SettleTracker()
-        try:
-            await execute_envelope(
-                self._manager,
-                envelope,
-                driver=driver,
-                receipt_id=receipt_id,
-                connection=self._connection,
-                rethrow=False,
-                executor=executor,
-                on_outcome=self._record_outcome,
-                tracker=tracker,
-                log_lifecycle=self._log_jobs,
-            )
+            await run.execute()
+        except asyncio.CancelledError as exc:
+            if self._interrupting:
+                await run.give_back_interrupted()
+                raise
+            # The job cancelled its own task, which must not stop the worker.
+            clear_cancellation()
+            await run.recover_from_crash(exc)
         except Exception as exc:
-            outcome = await contain_worker_crash(
-                self._manager, driver, receipt_id, envelope, exc,
-                connection=self._connection, settled=tracker.settled,
-            )  # fmt: skip
-            _record_queue_outcome(self._manager, envelope, outcome)
-            self._record_outcome(outcome)
+            await run.recover_from_crash(exc)
+        if run.outcome == "failed":
+            self.failed_count += 1
+        elif run.outcome == "released":
+            self.released_count += 1
+        else:
+            self.succeeded_count += 1
 
     async def run(self) -> int:
         driver = self._manager.use(self._connection)
         self.succeeded_count, self.failed_count, self.released_count = 0, 0, 0
-        processed, claimed = 0, 0
-        sleep_delay = self._min_sleep
+        self._interrupting = False
+        claimed = 0
+        one_shot = self._once or self._stop_when_empty
+        polled = False
+        delay = self._min_sleep
         in_flight: set[asyncio.Task[None]] = set()
         limit = 1 if self._once else self._max_jobs
-        executor = ThreadPoolExecutor(max_workers=self._concurrency, thread_name_prefix="karu-q")
+
+        def _wants_more() -> bool:
+            return len(in_flight) < self._concurrency and (limit is None or claimed < limit)
+
         try:
             while not self._stop_event.is_set():
-                if limit is not None and claimed >= limit and not in_flight:
-                    break
-                while (
-                    not self._stop_event.is_set()
-                    and len(in_flight) < self._concurrency
-                    and (limit is None or claimed < limit)
-                ):
-                    popped = await driver.pop(self._queues)
+                max_delay = self._max_sleep
+                while _wants_more() and not self._stop_event.is_set():
+                    try:
+                        popped = await driver.pop(self._queues)
+                    except Exception as exc:
+                        if one_shot or not polled:
+                            raise  # a wrong setting, more likely than an outage
+                        await report_queue_error(
+                            self._manager, "queue.worker.poll_failed", exc,
+                            connection=self._connection,
+                        )  # fmt: skip
+                        delay, max_delay = max(delay, _MIN_ERROR_DELAY), _MAX_ERROR_DELAY
+                        break
+                    polled = True
+                    delay = min(delay, self._max_sleep)
                     if popped is None:
                         break
-                    receipt_id, envelope = popped
                     claimed += 1
-                    sleep_delay = self._min_sleep
-                    task = asyncio.create_task(
-                        self._run_one(driver, receipt_id, envelope, executor)
-                    )
-                    in_flight.add(task)
-                if not in_flight:
-                    if self._once or self._stop_when_empty:
-                        break
-                    await self._sleep_or_stop(sleep_delay)
-                    sleep_delay = min(self._max_sleep, sleep_delay * 2.0)
-                    continue
-                done, in_flight = await _wait_in_flight_or_stop(in_flight, self._stop_event)
-                processed += _collect_done(done)
+                    delay = self._min_sleep
+                    in_flight.add(asyncio.create_task(self._run_one(driver, *popped)))
+                if not in_flight and (one_shot or not _wants_more()):
+                    break
+                # With a free slot, look for new jobs again even while others are running.
+                timeout = delay if _wants_more() else None
+                done, in_flight = await _wait_in_flight_or_stop(
+                    in_flight, self._stop_event, timeout
+                )
+                _raise_first_error(done)
+                if not done:
+                    delay = min(max_delay, delay * 2.0)
         finally:
-            try:
-                processed += await _drain_in_flight(in_flight, self._shutdown_timeout)
-            finally:
-                executor.shutdown(wait=False, cancel_futures=True)
-        return processed
+            await self._drain(in_flight)
+        return self.succeeded_count + self.failed_count + self.released_count
+
+    async def _drain(self, in_flight: set[asyncio.Task[None]]) -> None:
+        """Wait up to ``shutdown_timeout`` for the running jobs, then cancel the rest."""
+        if not in_flight:
+            return
+        try:
+            done, _ = await asyncio.wait(in_flight, timeout=self._shutdown_timeout)
+        finally:
+            self._interrupting = True
+            for task in in_flight:
+                task.cancel()
+            await asyncio.gather(*in_flight, return_exceptions=True)
+        _raise_first_error(done)
 
 
-def _collect_done(done: set[asyncio.Task[None]]) -> int:
-    """Retrieve exceptions from every completed task in ``done`` before raising the first."""
-    first_exc: BaseException | None = None
-    processed = 0
-    for task in done:
-        if task.cancelled():
-            if first_exc is None:
-                first_exc = asyncio.CancelledError()
-            continue
-        exc = task.exception()
-        if exc is not None:
-            if first_exc is None:
-                first_exc = exc
-            continue
-        processed += 1
-    if first_exc is not None:
-        raise first_exc
-    return processed
+def _raise_first_error(done: set[asyncio.Task[None]]) -> None:
+    """Raise the first error in ``done``, after retrieving them all."""
+    errors = [asyncio.CancelledError() if t.cancelled() else t.exception() for t in done]
+    for error in errors:
+        if error is not None:
+            raise error
 
 
 async def _wait_in_flight_or_stop(
     in_flight: set[asyncio.Task[None]],
     stop_event: asyncio.Event,
+    timeout: float | None,
 ) -> tuple[set[asyncio.Task[None]], set[asyncio.Task[None]]]:
-    """Wait until at least one in-flight task finishes or ``stop_event`` is set."""
+    """Wait until an in-flight task finishes, ``stop_event`` is set, or ``timeout`` passes."""
     stop_task: asyncio.Task[bool] = asyncio.create_task(stop_event.wait())
     try:
         done, _pending = await asyncio.wait(
             {*in_flight, stop_task},
+            timeout=timeout,
             return_when=asyncio.FIRST_COMPLETED,
         )
     finally:
@@ -406,26 +202,3 @@ async def _wait_in_flight_or_stop(
     done_jobs: set[asyncio.Task[None]] = {t for t in in_flight if t in done}
     remaining: set[asyncio.Task[None]] = in_flight - done_jobs
     return done_jobs, remaining
-
-
-async def _drain_in_flight(
-    in_flight: set[asyncio.Task[None]],
-    shutdown_timeout: float | None,
-) -> int:
-    """Await in-flight worker tasks up to shutdown_timeout, cancelling stragglers."""
-    if not in_flight:
-        return 0
-    timeout = None if shutdown_timeout is None else max(0.0, shutdown_timeout)
-    try:
-        done, pending = await asyncio.wait(in_flight, timeout=timeout)
-        if pending:
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-    except BaseException:
-        for task in in_flight:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*in_flight, return_exceptions=True)
-        raise
-    return _collect_done(done)

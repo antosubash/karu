@@ -17,8 +17,12 @@ async def test_home_renders_welcome_inertia_page(client: TestClient) -> None:
 
 
 async def test_form_post_needs_csrf_and_flashes(client: TestClient) -> None:
-    rejected = await client.post("/greetings")  # no CSRF token
-    assert rejected.status_code in (403, 419)
+    rejected = await client.post(
+        "/greetings",  # no CSRF token
+        headers={"Accept": "text/html"},
+    )
+    rejected.assert_status(419)
+    rejected.assert_inertia("Error").where("auth", {"user": None})
     (await client.get("/")).assert_ok()
     # Like Inertia's axios client: echo the XSRF-TOKEN cookie back as a header.
     token = client.cookies["XSRF-TOKEN"]
@@ -31,7 +35,7 @@ async def test_form_post_needs_csrf_and_flashes(client: TestClient) -> None:
 async def test_unknown_page_renders_the_error_component(client: TestClient) -> None:
     missing = await client.get("/does-not-exist")
     missing.assert_status(404)
-    missing.assert_inertia("Error").where("status", 404)
+    missing.assert_inertia("Error").where("status", 404).where("auth", {"user": None})
 
 
 async def test_inspire_command_prints_a_quote(client: TestClient) -> None:

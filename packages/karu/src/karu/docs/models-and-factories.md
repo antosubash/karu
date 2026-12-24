@@ -139,7 +139,7 @@ Eager loading and relation helpers:
 - `Paginator` (offset pagination with total count)
 - `SimplePaginator` (offset pagination without `COUNT(*)`)
 - `CursorPaginator` and `Cursor` (keyset pagination)
-- `ScrollMetadata` (used with Inertia `scroll()` props)
+- `ScrollMetadata`, returned by `scroll_metadata()` on all three paginators, for Inertia `scroll()` props
 - Query helpers: `paginate_query`, `simple_paginate_query`, `cursor_paginate_query`
 
 Every paginator has `.map(fn)` (e.g. to turn models into API resources, keeping the metadata) and `.to_dict()`, and serializes through `karu.web.json_response(...)` / `karu.jsonlib.dumps(...)` **as its `to_dict()`**. JSON payload shapes (`items` holds the page; there is no `data`/`links`/`meta` envelope — build one from these fields if your clients need it):

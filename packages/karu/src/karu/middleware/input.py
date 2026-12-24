@@ -6,12 +6,13 @@ from collections.abc import Sequence
 from typing import Any
 
 from karu._internal.hostpattern import matches_wildcard
-from karu._internal.passwords import PASSWORD_FIELDS
+from karu._internal.password_fields import PASSWORD_FIELDS, spelling
 from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response
 
 DEFAULT_TRIM_EXCEPT: frozenset[str] = PASSWORD_FIELDS
+_NEVER_TRIMMED = frozenset(map(spelling, DEFAULT_TRIM_EXCEPT))
 
 __all__ = ["DEFAULT_TRIM_EXCEPT", "ConvertEmptyStrings", "TrimStrings"]
 
@@ -35,8 +36,7 @@ class TrimStrings:
     def _transform(self, path: str, value: Any) -> Any:
         if not isinstance(value, str):
             return value
-        leaf = path.rsplit(".", 1)[-1].lower()
-        if leaf in DEFAULT_TRIM_EXCEPT:
+        if spelling(path.rsplit(".", 1)[-1]) in _NEVER_TRIMMED:
             return value
         if _is_excepted(path, self._except):
             return value

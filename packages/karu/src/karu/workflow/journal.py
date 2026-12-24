@@ -77,6 +77,8 @@ class Journal:
         }
         self._root = Scope(self)
         self._ended: _TurnEndedError | None = None
+        # Not taken from Task.cancelling(): a TaskGroup in Python 3.12 can leave that raised.
+        self._is_interrupted = False
         self._stopping = asyncio.Event()  # set together with _ended
         self._active: set[Scope] = set()  # step attempts at work
         self._starting: set[_Start] = set()  # steps that aren't at work yet
@@ -352,6 +354,7 @@ class Journal:
 
     async def interrupt(self, body: asyncio.Task[Any]) -> None:
         """Cancel the workflow's code and its steps, and start nothing more for it."""
+        self._is_interrupted = True
         self._ended = _TurnLostError(f"The turn of run {self._run.id!r} was cancelled.")
         self._stopping.set()
         await self.abandon(also=body)

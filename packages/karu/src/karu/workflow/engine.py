@@ -242,7 +242,7 @@ class WorkflowContext(Journal):
             # The step's timeout goes on while a wait in it lets the steps next to it finish.
             if scope.ended and (is_turn_end(exc) or isinstance(exc, TimeoutError)):
                 raise (self._ended or _ScopeClosedError()) from None
-            if being_cancelled():  # the step's code turned that into another error
+            if self._is_interrupted:  # the step's code turned that into another error
                 raise asyncio.CancelledError from exc
             if isinstance(exc, BaseExceptionGroup):
                 group = without_turn_end(exc)

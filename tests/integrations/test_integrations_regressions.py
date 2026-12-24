@@ -22,7 +22,7 @@ from karu.mail import Email, Mailer, MemoryTransport, SendMailJob
 from karu.options import Options
 from karu.process import ProcessTimeoutError
 from karu.queue.worker import Worker
-from karu.storage.contracts import PathTraversalError
+from karu.storage.contracts import PathConflictError
 from karu.storage.local import LocalDisk
 from karu.testing import HttpFake, MailFake, ProcessFake
 from karu.testing.httpclient import current_http_fake
@@ -160,7 +160,7 @@ async def test_local_disk_failed_copy_does_not_leak_fd(tmp_path: Path) -> None:
     await disk.put("blocker", b"not-a-dir")
     baseline = _fd_count()
     for _ in range(20):
-        with pytest.raises((NotADirectoryError, PathTraversalError)):
+        with pytest.raises(PathConflictError):
             await disk.copy("src.txt", "blocker/dst.txt")
     assert _fd_count() <= baseline
 

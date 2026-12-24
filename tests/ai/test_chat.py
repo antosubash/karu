@@ -22,6 +22,7 @@ from karu import App, Options, Routes, ai, web
 from karu.ai import streaming
 from karu.auth import set_current_user
 from karu.config.env import read_testing_env
+from karu.i18n import set_locale
 from karu.testing import TestClient
 
 agent = Agent(name="support", capabilities=[ai.Karu()], instructions="Be kind.")
@@ -43,7 +44,9 @@ async def _history(request: web.Request) -> web.Response:
     return web.json_response(await ai.messages(request.path_value("id")))
 
 
-def _app(path: Path, env: dict[str, str] | None = None, *, handler: Any = _chat) -> App:
+def _app(
+    path: Path, env: dict[str, str] | None = None, *, handler: Any = _chat, **options: Any
+) -> App:
     def routes(router: Any) -> None:
         router.post("/chat", handler)
         router.get("/chat/{id}", _history)
@@ -54,6 +57,7 @@ def _app(path: Path, env: dict[str, str] | None = None, *, handler: Any = _chat)
             env=read_testing_env({**db, **(env or {})}),
             migrations=(ai.conversations_migration(),),
             routes=Routes(bare=routes),
+            **options,
         )
     )
 
@@ -284,6 +288,21 @@ async def test_a_refused_answer_is_an_error_but_not_reported(
     assert "sk-123" not in refused.text
     assert reported == []
     assert await _saved(client) == []
+
+
+async def test_errors_use_the_language_of_the_request(start: ClientFactory) -> None:
+    async def in_spanish(request: web.Request) -> web.Response:
+        set_locale("es")
+        return await _chat(request)
+
+    locales = Path(__file__).parents[2] / "starter" / "locales"
+    client = await start({"APP_DEBUG": "false"}, handler=in_spanish, locales_path=locales)
+    invalid = await client.post("/chat", json=_body("hi", chat="new"), headers=ADA)
+    assert invalid.json()["errors"] == {"id": ["El identificador de la conversación no es válido."]}
+    with client.fake_ai([]):  # The stream is written after the handler has returned.
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    [error] = [e for e in _events(failed.text) if e["type"] == "error"]
+    assert error["errorText"] == "Algo ha ido mal al responder. Vuelve a intentarlo."
 
 
 @pytest.mark.parametrize("conflict", [False, True])

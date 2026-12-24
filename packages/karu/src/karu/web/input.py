@@ -8,6 +8,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from starlette.datastructures import QueryParams
 
+from karu._internal.quality import split_quality
+
 type InputTransform = Callable[[str, Any], Any]
 
 __all__ = [
@@ -121,28 +123,9 @@ def parse_accept(header: str) -> list[tuple[str, float]]:
     """Parse an HTTP Accept header into (media_range, q_weight) tuples sorted by preference."""
     items: list[tuple[str, float, int]] = []
     for raw_range in header.split(","):
-        part = raw_range.strip()
-        if not part:
-            continue
-        segments = [s.strip() for s in part.split(";")]
-        media = segments[0].lower()
-        if not media or "/" not in media:
-            continue
-        q = 1.0
-        extra_params = 0
-        for param in segments[1:]:
-            if "=" not in param:
-                continue
-            k, v = param.split("=", 1)
-            if k.strip().lower() == "q":
-                try:
-                    q = float(v.strip())
-                except ValueError:
-                    q = 0.0
-            else:
-                extra_params += 1
-        q = max(0.0, min(1.0, q))
-        if q <= 0.0:
+        value, q, extra_params = split_quality(raw_range)
+        media = value.lower()
+        if "/" not in media or q <= 0.0:
             continue
         type_part, subtype_part = media.split("/", 1)
         specificity = (

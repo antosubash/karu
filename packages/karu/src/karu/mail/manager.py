@@ -111,7 +111,6 @@ class Mailer:
         default: str = "log",
         default_from: Address | None = None,
         views: Any = None,
-        queue_manager: Any = None,
         queue_resolver: Callable[[], Any] | None = None,
     ) -> None:
         self._transports: dict[str, Transport] = dict(transports) if transports else {}
@@ -122,20 +121,12 @@ class Mailer:
             else Address(email="noreply@example.com", name="Karu")
         )
         self.views = views
-        self._queue_manager = queue_manager
         self._queue_resolver = queue_resolver
         self.interceptor: MailInterceptorFn | None = None
 
     @property
     def queue_manager(self) -> Any:
-        if self._queue_resolver is not None:
-            return self._queue_resolver()
-        return self._queue_manager
-
-    @queue_manager.setter
-    def queue_manager(self, value: Any) -> None:
-        self._queue_manager = value
-        self._queue_resolver = None
+        return self._queue_resolver() if self._queue_resolver is not None else None
 
     @property
     def default_name(self) -> str:
@@ -254,9 +245,10 @@ class Mailer:
                 },
             )
             return None
-        if self.queue_manager is None:
+        manager = self.queue_manager
+        if manager is None:
             raise MailError("Cannot queue mail because no QueueManager is configured on Mailer.")
-        if not self.queue_manager.registry.is_registered(SendMailJob.__karu_job_name__):
-            self.queue_manager.register_job(SendMailJob)
+        if not manager.registry.is_registered(SendMailJob.__karu_job_name__):
+            manager.register_job(SendMailJob)
         job_obj = SendMailJob(payload=message.to_json_dict(), mailer=target)
-        return await self.queue_manager.dispatch(job_obj, queue=queue)
+        return await manager.dispatch(job_obj, queue=queue)

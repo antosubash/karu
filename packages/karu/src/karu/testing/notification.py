@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Self
+from functools import partial
+from typing import Any
 
-from karu.notification.manager import NotificationInterceptorFn, NotificationManager
 from karu.notification.types import Notification, SentNotification
+from karu.testing._fakes import InstalledFake, swap_interceptor
 
 __all__ = ["NotificationFake", "fake_notifications"]
 
@@ -21,29 +22,13 @@ def _same_notifiable(actual: Any, expected: Any) -> bool:
     return False
 
 
-class NotificationFake:
+class NotificationFake(InstalledFake):
     """Record notifications sent on a single App's NotificationManager without delivering them."""
 
     def __init__(self, app_or_client: Any) -> None:
-        self._app = getattr(app_or_client, "app", app_or_client)
-        self._manager: NotificationManager = self._app.notifications
-        self._previous_stack: list[NotificationInterceptorFn | None] = []
+        app = getattr(app_or_client, "app", app_or_client)
+        super().__init__(partial(swap_interceptor, app.notifications), self._record)
         self._recorded: list[SentNotification] = []
-
-    def __enter__(self) -> Self:
-        self._previous_stack.append(self._manager.interceptor)
-        self._manager.set_interceptor(self._record)
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._previous_stack:
-            self._manager.set_interceptor(self._previous_stack.pop())
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
 
     def _record(self, entry: SentNotification) -> None:
         self._recorded.append(entry)

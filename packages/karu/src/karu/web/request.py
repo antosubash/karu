@@ -90,6 +90,7 @@ class Request(RequestExtMixin):
         self._json_loaded = self._precognitive = False
         self._reason: str | None = None
         self._session: Any = None
+        self._vary: tuple[str, ...] = ()
         self._transforms: list[InputTransform] = []
         self._json_value: Any = None
         self._form_data: FormData | None = None

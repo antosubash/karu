@@ -6,6 +6,7 @@ from html import escape
 from typing import Any
 
 from karu._internal.errors import HttpError, InvalidSignatureError, NotFoundError
+from karu.i18n._translate import current_locale, tr
 from karu.web.request import Request
 from karu.web.response import Response
 from karu.web.response import html as html_response
@@ -27,7 +28,7 @@ _HEADERS = {
 
 def _page(title: str, body: str, *, status: int = 200) -> Response:
     return html_response(
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{current_locale()}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title></head><body><main><h1>{escape(title)}</h1>{body}</main>"
         "</body></html>",
@@ -52,7 +53,10 @@ async def _confirm(request: Request) -> Response:
     csrf = "" if request.session is None else escape(request.session.token())
     hidden = f'<input type="hidden" name="_token" value="{csrf}">' if csrf else ""
     button = f'<button type="submit">{escape(link.label)}</button>'
-    return _page(link.label, f'<p>Please confirm.</p><form method="post">{hidden}{button}</form>')
+    return _page(
+        link.label,
+        f'<p>{escape(tr("Please confirm."))}</p><form method="post">{hidden}{button}</form>',
+    )
 
 
 async def _resume(request: Request) -> Response:
@@ -60,9 +64,10 @@ async def _resume(request: Request) -> Response:
         await request.app.workflows.resume_with_link(request.path_params["token"])
     except (InvalidClaimTokenError, WorkflowNotFoundError) as exc:
         raise _http_error(exc) from exc
+    thanks = tr("Your response was sent. If this was already decided, the first answer counts.")
     return _page(
-        "Thank you",
-        "<p>Your response was sent. If this was already decided, the first answer counts.</p>",
+        tr("Thank you"),
+        f"<p>{escape(thanks)}</p>",
         status=202,
     )
 

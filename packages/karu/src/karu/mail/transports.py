@@ -89,7 +89,8 @@ class SmtpTransport:
         self.username = username.strip() if isinstance(username, str) and username.strip() else None
         self._password = password
         self.use_tls = bool(use_tls)
-        self.start_tls = bool(start_tls)
+        # Implicit TLS already encrypts the connection; the client library refuses both.
+        self.start_tls = bool(start_tls) and not self.use_tls
         self.timeout = float(timeout)
 
     async def send(self, message: Message) -> None:

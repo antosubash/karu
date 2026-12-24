@@ -9,6 +9,7 @@ from karu.testing.command import CommandResult, CommandTester
 from karu.testing.event import EventFake
 from karu.testing.feature import FeatureFake, fake_features
 from karu.testing.httpclient import HttpFake
+from karu.testing.i18n import assert_translations_complete
 from karu.testing.live import LiveServer, live_server
 from karu.testing.mail import MailFake
 from karu.testing.notification import NotificationFake, fake_notifications
@@ -51,6 +52,7 @@ __all__ = [
     "WebSocketClosed",
     "WebSocketSession",
     "WorkflowFake",
+    "assert_translations_complete",
     "call_asgi",
     "fake_ai",
     "fake_broadcast",

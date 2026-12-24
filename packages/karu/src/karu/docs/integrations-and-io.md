@@ -147,14 +147,16 @@ Transports exported by `karu.mail`:
 - `LogTransport` (default; `MAIL_MAILER=log`)
 - `DiscardTransport`
 - `MemoryTransport`
-- `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`)
+- `SmtpTransport` (requires `karu[mail]` / `aiosmtplib`). It upgrades with STARTTLS by default; `MAIL_USE_TLS=true` connects with TLS from the start instead (usually port 465).
+
+Each `Address` holds one valid mailbox, and `Email.header()` refuses headers that the message builds itself (`Subject`, `Bcc`, `Content-Type`, …). `Date` and `Message-ID` are added unless you set them.
 
 To deliver through a provider that has no SMTP endpoint, implement `Transport` (one async `send(message)` method) and register it with `Options(mailers={...})` or `Registrar.mailer(name, transport)`.
 
 Queued mail & auth bridge:
 
 - `PendingMail.queue()` / `Mailer.queue()` dispatches `SendMailJob` onto the app's queue.
-- `make_password_reset_sender(mailer, subject="Reset Password", template=None)` plugs into `PasswordBroker.on_send_reset`.
+- `make_password_reset_sender(mailer, subject=None, template=None)` plugs into `PasswordBroker.on_send_reset`.
 - `make_verification_sender(mailer, ...)` plugs into email verification flows.
 - Other exports: `Address`, `Attachment`, `Message`, `Transport`, `MailError`, `MailInterceptorFn`, `guard_header`.
 

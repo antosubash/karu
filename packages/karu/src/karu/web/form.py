@@ -84,7 +84,7 @@ def parse_path_int(params: Mapping[str, str], name: str) -> int:
     try:
         return int(raw)
     except ValueError as exc:
-        raise NotFoundError(f"Invalid route parameter {name!r}.") from exc
+        raise NotFoundError("Invalid route parameter '{name}'.", values={"name": name}) from exc
 
 
 def extract_hostname(host: str) -> str:

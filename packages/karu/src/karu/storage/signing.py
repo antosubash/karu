@@ -183,7 +183,9 @@ def _decode_param(raw_val: bytes, label: str) -> str:
     try:
         return unquote_plus(raw_val.decode("ascii"))
     except UnicodeDecodeError as exc:
-        raise InvalidSignatureError(f"Invalid {label} parameter encoding.") from exc
+        raise InvalidSignatureError(
+            "Invalid {name} parameter encoding.", values={"name": label}
+        ) from exc
 
 
 def verify_storage_request(

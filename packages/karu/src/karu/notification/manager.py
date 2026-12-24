@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from karu._internal.scope import require_app
+from karu.i18n import preferred_locale, use_locale
 from karu.notification.channels import (
     BroadcastNotificationChannel,
     DatabaseNotificationChannel,
@@ -132,22 +133,29 @@ class NotificationManager:
     ) -> None:
         """Send ``notification`` immediately to every notifiable (ignoring ``ShouldQueue``)."""
         for notifiable in _normalize_notifiables(notifiables):
-            target_channels = self._resolve_channels(notifiable, notification, channels)
-            if not target_channels:
-                continue
-            if self.interceptor is not None:
-                self.interceptor(
-                    SentNotification(
-                        notifiable=notifiable,
-                        notification=notification,
-                        channels=target_channels,
-                        queued=False,
-                    )
+            with use_locale(preferred_locale(notifiable)):
+                await self._send_now_to(notifiable, notification, channels)
+
+    async def _send_now_to(
+        self, notifiable: Any, notification: Notification, channels: Sequence[str] | str | None
+    ) -> None:
+        """Deliver to one recipient, whose language is already active."""
+        target_channels = self._resolve_channels(notifiable, notification, channels)
+        if not target_channels:
+            return
+        if self.interceptor is not None:
+            self.interceptor(
+                SentNotification(
+                    notifiable=notifiable,
+                    notification=notification,
+                    channels=target_channels,
+                    queued=False,
                 )
-                continue
-            for ch_name in target_channels:
-                ch = self.channel(ch_name)
-                await ch.send(notifiable, notification)
+            )
+            return
+        for ch_name in target_channels:
+            ch = self.channel(ch_name)
+            await ch.send(notifiable, notification)
 
     async def send(
         self,
@@ -165,44 +173,52 @@ class NotificationManager:
             queue_mgr.register_job(SendNotificationJob)
 
         for notifiable in _normalize_notifiables(notifiables):
-            target_channels = self._resolve_channels(notifiable, notification, None)
-            if not target_channels:
-                continue
-            if self.interceptor is not None:
-                self.interceptor(
-                    SentNotification(
-                        notifiable=notifiable,
-                        notification=notification,
-                        channels=target_channels,
-                        queued=True,
-                    )
-                )
-                continue
-            for ch_name in target_channels:
-                ch = self.channel(ch_name)
-                prepare_fn = getattr(ch, "prepare_queued", None)
-                if not callable(prepare_fn):
-                    raise NotificationError(
-                        f"Channel {ch_name!r} does not support queued delivery "
-                        "(implement prepare_queued() and send_queued())."
-                    )
-                payload = prepare_fn(notifiable, notification)
-                job_obj = SendNotificationJob(
-                    channel=ch_name,
-                    notification_type=notification.database_type(),
-                    payload=payload,
-                    tries=int(getattr(notification, "tries", 3)),
-                    backoff=getattr(notification, "backoff", (1.0, 5.0, 30.0)),
-                    timeout=float(getattr(notification, "timeout", 60.0)),
+            with use_locale(preferred_locale(notifiable)):
+                await self._queue_to(queue_mgr, notifiable, notification)
+
+    async def _queue_to(self, queue_mgr: Any, notifiable: Any, notification: Any) -> None:
+        """Render and queue one recipient's channels, whose language is already active."""
+        target_channels = self._resolve_channels(notifiable, notification, None)
+        if not target_channels:
+            return
+        if self.interceptor is not None:
+            self.interceptor(
+                SentNotification(
                     notifiable=notifiable,
                     notification=notification,
+                    channels=target_channels,
+                    queued=True,
                 )
-                await queue_mgr.dispatch(
-                    job_obj,
-                    queue=getattr(notification, "queue", None),
-                    connection=getattr(notification, "connection", None),
-                    after_commit=bool(getattr(notification, "after_commit", True)),
-                )
+            )
+            return
+        # Prepare every channel first, so that one that fails leaves nothing half queued.
+        jobs = [self._queued_job(name, notifiable, notification) for name in target_channels]
+        for job_obj in jobs:
+            await queue_mgr.dispatch(
+                job_obj,
+                queue=notification.queue,
+                connection=notification.connection,
+                after_commit=notification.after_commit,
+            )
+
+    def _queued_job(self, ch_name: str, notifiable: Any, notification: Any) -> SendNotificationJob:
+        """Render ``notification`` for one channel into a job with its ``ShouldQueue`` options."""
+        prepare_fn = getattr(self.channel(ch_name), "prepare_queued", None)
+        if not callable(prepare_fn):
+            raise NotificationError(
+                f"Channel {ch_name!r} does not support queued delivery "
+                "(implement prepare_queued() and send_queued())."
+            )
+        return SendNotificationJob(
+            channel=ch_name,
+            notification_type=notification.database_type(),
+            payload=prepare_fn(notifiable, notification),
+            tries=notification.tries,
+            backoff=notification.backoff,
+            timeout=notification.timeout,
+            notifiable=notifiable,
+            notification=notification,
+        )
 
     async def deliver_queued(
         self, channel_name: str, notification_type: str, payload: Mapping[str, Any]

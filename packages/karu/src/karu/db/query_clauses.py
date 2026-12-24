@@ -340,6 +340,11 @@ def _has_star(columns: tuple[str | RawExpr, ...]) -> bool:
     return any(isinstance(col, str) and col.endswith("*") for col in columns)
 
 
+def _may_hold_several(col: str | RawExpr) -> bool:
+    sql = col.sql if isinstance(col, RawExpr) else col
+    return sql.rstrip().endswith("*") or any(mark in sql for mark in (",", "/*", "--"))
+
+
 def _derived(stmt: Any, columns: tuple[Any, ...]) -> Any:
     """Select ``columns`` from a subquery. SQLAlchemy counts them when it combines a union."""
     inner = stmt.subquery()
@@ -363,7 +368,7 @@ def _union_stmt(first: Any, query: Any) -> Any:
     arms = [(first, query.columns, False)]
     for other, _ in query.unions:
         nested = other.unions or other.orders or other._limit is not None or other._offset
-        arms.append((other.to_select(), other.columns, bool(nested)))
+        arms.append((other.to_select(), other.columns, bool(nested or other._for_update)))
     modes = [keep_all for _, keep_all in query.unions]
     if len(set(modes)) > 1 or any(nested for *_, nested in arms):
         # Also those with "*", which _derived() reports as the only column.
@@ -426,9 +431,7 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
         same = [found.ref for found in aliases.values() if found.expr == col]
         if not same and query._distinct and col in query.columns:
             before = query.columns[: query.columns.index(col)]
-            # A fragment with a comma may hold several columns.
-            texts = [c.sql if isinstance(c, RawExpr) else c for c in before]
-            if not any("," in text or text.rstrip().endswith("*") for text in texts):
+            if not any(_may_hold_several(c) for c in before):
                 same = [sa.literal_column(str(len(before) + 1))]
         return same[0] if same else ref(col)
 

@@ -331,7 +331,7 @@ class Query(QueryWriteMixin):
         if col == "*":
             return await exec_aggregate(rows, rows._select_over(lambda _: fn()))
         validate_identifier(col)
-        if self._distinct and not self.columns:
+        if self._distinct and not (self.columns or self._group_by or self.unions):
             rows = rows.select(col)
 
         def expr(inner: Any) -> Any:

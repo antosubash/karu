@@ -516,3 +516,15 @@ async def test_distinct_rows_ordered_by_an_expression_after_another(db: DB) -> N
     down = raw("a * :k", {"k": -1})
     query = (await _numbers(db)).select(raw("a * 2 as n"), down).distinct().order_by(down)
     assert [row["n"] for row in await query.get()] == [10, 8, 6, 4, 2]
+
+
+async def test_aggregates_of_distinct_groups_and_unions(db: DB) -> None:
+    numbers = await _numbers(db)
+    with pytest.raises(ValueError, match="Select 'b'"):
+        await numbers.group_by("a").distinct().sum("b")
+    assert await numbers.distinct().union_all(numbers).sum("a") == 30
+
+
+async def test_locked_union_arms(db: DB) -> None:
+    ids = (await _numbers(db)).select("id")
+    assert len(await ids.union_all(ids.lock_for_update()).get()) == 10

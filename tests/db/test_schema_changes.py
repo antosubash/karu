@@ -839,6 +839,8 @@ async def test_a_cancelled_schema_transaction_turns_foreign_keys_back_on(
     task = asyncio.create_task(change())
     await started.wait()
     task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert (await sqlite_db.select("PRAGMA foreign_keys"))[0]["foreign_keys"] == 1

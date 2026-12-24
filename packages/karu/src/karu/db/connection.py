@@ -145,19 +145,25 @@ class DB:
                 if driver.in_transaction:  # the commit failed, and the pragma needs none
                     await driver.rollback()
                 await driver.execute("PRAGMA foreign_keys = ON")
-            except Exception as exc:  # closed, as after a cancelled statement
+            except BaseException as exc:
                 await conn.invalidate(exc)
+                if not isinstance(exc, Exception):
+                    raise
+                # Otherwise the connection was closed, as after a cancelled statement.
             finally:
                 await conn.close()
 
         async def release() -> None:
-            # Not stopped by a cancellation, or the pool gets a connection without the checks.
-            task = asyncio.create_task(restore())
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                await asyncio.wait({task})
-                raise
+            # Finish even when cancelled, or the pool gets a connection without the checks.
+            task, cancelled = asyncio.create_task(restore()), None
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
+            if cancelled is not None:
+                raise cancelled
+            task.result()
 
         try:
             await driver.execute("PRAGMA foreign_keys = OFF")

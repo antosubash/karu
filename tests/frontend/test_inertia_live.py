@@ -463,7 +463,10 @@ async def test_broadcast_live_is_sequenced_and_replayed_with_history(tmp_path: P
             assert established2["event"] == "karu:connection_established"
 
             await ws2.send_json(
-                {"event": "karu:subscribe", "data": {"channel": "orders", "since_seq": 0}}
+                {
+                    "event": "karu:subscribe",
+                    "data": {"channel": "orders", "since_seq": delivered["seq"] - 1},
+                }
             )
             sub2 = await ws2.receive_json()
             assert sub2["event"] == "karu_internal:subscription_succeeded"

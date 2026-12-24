@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from karu._internal.scope import current_unit, get_attr_without_masking
+from karu.i18n._translate import tr
 from karu.validation._typed import db_bind_value
 from karu.validation.rule import ValidationContext
 
@@ -89,7 +90,7 @@ class Unique:
             ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target)
             query = query.where(ig_col, "!=", ig_val)
         if await query.exists():
-            return self._message or f"The {ctx.field_path} has already been taken."
+            return self._message or tr("The {field} has already been taken.", field=ctx.label)
         return None
 
 
@@ -118,5 +119,5 @@ class Exists:
         for k, v in self._where.items():
             query = query.where(_validate_identifier(k), v)
         if not await query.exists():
-            return self._message or f"The selected {ctx.field_path} is invalid."
+            return self._message or tr("The selected {field} is invalid.", field=ctx.label)
         return None

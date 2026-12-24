@@ -1,0 +1,181 @@
+
+msgid ""
+msgstr ""
+"Project-Id-Version: PROJECT VERSION\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-24 10:43+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: es\n"
+"Language-Team: es <LL@li.org>\n"
+"Plural-Forms: nplurals=3; plural=(n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+#: resources/js/pages/Welcome.tsx
+msgid "API Ping"
+msgstr "Ping de la API"
+
+#: resources/js/pages/Welcome.tsx
+msgid "An async-first, batteries-included Python web framework powered by Inertia v3, React, TypeScript, Tailwind CSS, and Vite."
+msgstr "Un framework web de Python asíncrono y con todo incluido, basado en Inertia v3, React, TypeScript, Tailwind CSS y Vite."
+
+#: resources/js/pages/Chat.tsx
+msgid "Ask something about your notes."
+msgstr "Pregunta algo sobre tus notas."
+
+#: resources/js/pages/Error.tsx
+msgid "Back home"
+msgstr "Volver al inicio"
+
+#: resources/js/pages/Chat.tsx resources/js/pages/Notes.tsx
+msgid "Back to Welcome"
+msgstr "Volver a la bienvenida"
+
+#: resources/js/pages/Welcome.tsx
+msgid "Bare readiness probe served directly by the kernel at"
+msgstr "Comprobación mínima de disponibilidad, servida directamente por el kernel en"
+
+#: resources/js/pages/Notes.tsx
+msgid "Body"
+msgstr "Contenido"
+
+#: resources/js/pages/Chat.tsx resources/js/pages/Welcome.tsx
+msgid "Chat"
+msgstr "Chat"
+
+#: resources/js/pages/Notes.tsx
+msgid "Create a note"
+msgstr "Crear una nota"
+
+#: resources/js/pages/Welcome.tsx
+msgid "Create and browse notes via Inertia forms, CSRF protection, and flash messages."
+msgstr "Crea y consulta notas con formularios de Inertia, protección CSRF y mensajes flash."
+
+#: resources/js/pages/Welcome.tsx
+msgid "Health Check"
+msgstr "Estado del servicio"
+
+#: resources/js/pages/Welcome.tsx
+msgid "Inspect the JSON health endpoint at"
+msgstr "Consulta el estado en formato JSON en"
+
+#: resources/js/components/LanguageSwitcher.tsx
+msgid "Language"
+msgstr "Idioma"
+
+#: resources/js/pages/Chat.tsx
+msgid "Message"
+msgstr "Mensaje"
+
+#: resources/js/pages/Chat.tsx
+msgid "New chat"
+msgstr "Chat nuevo"
+
+#: resources/js/pages/Chat.tsx
+msgid "No AI model is set up yet. Install a provider, for example:"
+msgstr "Aún no hay ningún modelo de IA configurado. Instala un proveedor, por ejemplo:"
+
+#: resources/js/pages/Notes.tsx
+msgid "No notes yet. Create your first note above."
+msgstr "Aún no hay notas. Crea la primera arriba."
+
+#: resources/js/pages/Notes.tsx resources/js/pages/Welcome.tsx
+msgid "Notes"
+msgstr "Notas"
+
+#: resources/js/pages/Notes.tsx
+msgid "Optional details..."
+msgstr "Detalles opcionales..."
+
+#: resources/js/pages/Notes.tsx
+msgid "Save note"
+msgstr "Guardar nota"
+
+#: resources/js/pages/Notes.tsx
+msgid "Saving..."
+msgstr "Guardando..."
+
+#: resources/js/pages/Chat.tsx
+msgid "Send"
+msgstr "Enviar"
+
+#: resources/js/pages/Notes.tsx
+msgid "Ship Karu Inertia v3 starter"
+msgstr "Publicar la app de inicio de Karu"
+
+#: resources/js/pages/Error.tsx
+msgid "Something went wrong"
+msgstr "Algo ha ido mal"
+
+#: resources/js/pages/Chat.tsx
+msgid "Stop"
+msgstr "Detener"
+
+#: resources/js/pages/Welcome.tsx
+msgid "Talk to an AI agent, with streamed answers and saved conversations."
+msgstr "Habla con un agente de IA, con respuestas en directo y conversaciones guardadas."
+
+#: resources/js/hooks/useChat.ts
+msgid "The answer was cut off."
+msgstr "La respuesta se ha cortado."
+
+#: resources/js/hooks/useChat.ts
+msgid "The connection was lost. Reload the page to see what was saved."
+msgstr "Se perdió la conexión. Recarga la página para ver lo que se guardó."
+
+#: resources/js/hooks/useChat.ts
+msgid "The message could not be sent. Please try again."
+msgstr "No se pudo enviar el mensaje. Vuelve a intentarlo."
+
+#: resources/js/pages/Error.tsx
+msgid "The requested page could not be rendered."
+msgstr "No se ha podido mostrar la página solicitada."
+
+#: resources/js/hooks/useChat.ts
+msgid "The server could not be reached. Please try again."
+msgstr "No se pudo conectar con el servidor. Vuelve a intentarlo."
+
+#: resources/js/pages/Chat.tsx
+msgid "Then set AI_MODEL and the provider's API key in .env."
+msgstr "Después, define AI_MODEL y la clave de API del proveedor en .env."
+
+#: resources/js/pages/Chat.tsx
+msgid "Thinking…"
+msgstr "Pensando…"
+
+#: resources/js/hooks/useChat.ts
+msgid "This page has expired. Reload it and try again."
+msgstr "Esta página ha caducado. Recárgala y vuelve a intentarlo."
+
+#: resources/js/pages/Notes.tsx
+msgid "Title"
+msgstr "Título"
+
+#: resources/js/hooks/useChat.ts
+msgid "Too many messages. Wait a minute and try again."
+msgstr "Demasiados mensajes. Espera un minuto y vuelve a intentarlo."
+
+#: resources/js/pages/Chat.tsx
+msgid "Which notes mention shipping?"
+msgstr "¿Qué notas hablan de publicar?"
+
+#: resources/js/hooks/useChat.ts
+msgid "You are signed out. Sign in and try again."
+msgstr "Tu sesión está cerrada. Inicia sesión y vuelve a intentarlo."
+
+#: resources/js/pages/Notes.tsx
+#, python-brace-format
+msgid "{n} note"
+msgid_plural "{n} notes"
+msgstr[0] "{n} nota"
+msgstr[1] "{n} notas"
+msgstr[2] "{n} notas"
+
+#: resources/js/pages/Error.tsx
+#, python-brace-format
+msgid "{status} — Error"
+msgstr "{status} — Error"
+

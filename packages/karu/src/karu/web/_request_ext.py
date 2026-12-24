@@ -16,7 +16,7 @@ class RequestExtMixin:
 
     __slots__ = (
         "_after_response", "_app", "_background_tasks", "_cookies", "_form_data", "_precognitive",
-        "_reason", "_request_id", "_session",
+        "_reason", "_request_id", "_session", "_vary",
     )  # fmt: skip
 
     _app: Any
@@ -28,6 +28,7 @@ class RequestExtMixin:
     _form_data: Any
     _after_response: list[Any]
     _background_tasks: list[Any]
+    _vary: tuple[str, ...]
 
     @property
     def app(self) -> App:
@@ -51,6 +52,20 @@ class RequestExtMixin:
         """Record why a guard short-circuited; the first reason wins."""
         if self._reason is None:
             self._reason = code
+
+    @property
+    def vary(self) -> tuple[str, ...]:
+        """Request headers that decided what this response says."""
+        return self._vary
+
+    def add_vary(self, header: str) -> None:
+        """Name ``header`` in the ``Vary`` header of whatever answers, error pages included."""
+        self._vary = (*self._vary, header)
+
+    def same_for_everyone(self) -> None:
+        """Say that the visitor and their language don't matter, as for a script or an image."""
+        language = ("cookie", "accept-language")
+        self._vary = tuple(h for h in self._vary if h.lower() not in language)
 
     @property
     def precognitive(self) -> bool:

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from karu import Options, Routes
+from karu import App, Options, Routes
 from karu.auth import Authenticate, via
 from karu.config import read_testing_env
 from karu.crypt import generate_key
@@ -235,14 +235,7 @@ async def test_sec01_reverb_standalone_app_fails_closed_without_proxies(
 ) -> None:
     observed: dict[str, Any] = {}
 
-    class _StubApp:
-        reverb = ChannelHub()
-        _proxies = None
-        config = None
-        _middleware = None
-        _broadcaster = None
-
-    asgi_app = build_reverb_asgi_app(_StubApp(), ws_path="/ws")
+    asgi_app = build_reverb_asgi_app(App(Options(env=read_testing_env({}))), ws_path="/ws")
     sent: list[dict[str, Any]] = []
     incoming = [{"type": "websocket.connect"}, {"type": "websocket.disconnect", "code": 1000}]
 

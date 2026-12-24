@@ -12,6 +12,7 @@ from karu.auth import SessionGuard, apply_pending_auth_cookies
 from karu.auth import user as auth_user
 from karu.db import UniqueViolationError
 from karu.hash import PasswordRule
+from karu.i18n import gettext as _
 from karu.validation import Password, Unique, ValidationError, field
 from karu.web import Request, Response, UnauthorizedError, created, json_response, no_content
 
@@ -58,7 +59,7 @@ async def register(request: Request) -> Response:
     try:
         account = await model.create(User, values)
     except UniqueViolationError as exc:  # someone else took the address since the check above
-        raise ValidationError({"email": ["The email has already been taken."]}) from exc
+        raise ValidationError({"email": [_("The email has already been taken.")]}) from exc
     await guard(request).login(request, account, remember=form.remember)
     return apply_pending_auth_cookies(created(account))
 
@@ -70,7 +71,7 @@ async def login(request: Request) -> Response:
         request, form.email, form.password, remember=form.remember
     )
     if account is None:
-        raise UnauthorizedError("Invalid credentials.")
+        raise UnauthorizedError(_("Invalid credentials."))
     return apply_pending_auth_cookies(json_response(account))
 
 

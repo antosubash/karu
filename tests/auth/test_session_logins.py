@@ -393,7 +393,7 @@ async def test_social_login_callback_does_not_undo_logout() -> None:
         )
         await request.app.db.table("sessions").delete()  # a logout in another tab
         with pytest.raises(OAuthError, match="has ended"):
-            await consume_pending_atomic(request, "pending", "p", "c", time.time(), OAuthError)
+            await consume_pending_atomic(request, "pending", "p", "c", time.time())
         return no_content()
 
     async with _site("database", handlers={"/callback": callback}) as site:

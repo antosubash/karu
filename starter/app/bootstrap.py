@@ -14,7 +14,9 @@ from app.routes import api, channels, web
 from app.services import Services
 from karu import App, Options, Registrar, Routes
 from karu.auth import ModelUsers
-from karu.config import Env
+from karu.config import Config, Env
+from karu.i18n import SetLocale
+from karu.middleware import MiddlewareStacks
 
 STARTER_ROOT = Path(__file__).resolve().parent.parent
 
@@ -25,6 +27,13 @@ def register(registrar: Registrar) -> None:
     channels.register(registrar)
 
 
+def _configure_middleware(stacks: MiddlewareStacks, cfg: Config) -> None:
+    del cfg
+    # Every response, also a 404 or 405, gets the browser's language. The web routes add
+    # SetLocale() again after the session, which holds the visitor's own choice.
+    stacks.global_.append(SetLocale())
+
+
 def create_options(env: Env | None = None) -> Options:
     """Construct Options for the starter app without mutating os.environ."""
     return Options(
@@ -32,6 +41,7 @@ def create_options(env: Env | None = None) -> Options:
         base_path=STARTER_ROOT,
         routes=Routes(web=web.register, api=api.register),
         register=register,
+        middleware=_configure_middleware,
         migrations=MIGRATIONS,
         seeders=SEEDERS,
         commands=COMMANDS,
@@ -41,6 +51,7 @@ def create_options(env: Env | None = None) -> Options:
         users=ModelUsers(User, remember_token_col="remember_token_hash"),  # noqa: S106
         views_path=str(STARTER_ROOT / "resources" / "views"),
         public_path=str(STARTER_ROOT / "public"),
+        locales_path=str(STARTER_ROOT / "locales"),
     )
 
 

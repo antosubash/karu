@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from starlette.websockets import WebSocket as StarletteWebSocket
@@ -13,7 +14,11 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
 from karu._internal.scope import enter_unit
 from karu.middleware.security import TrustHosts
-from karu.reverb.handshake import WS_MIDDLEWARE_SCOPE_KEY, WS_ROUTE_SCOPE_KEY
+from karu.reverb.handshake import (
+    WS_MIDDLEWARE_SCOPE_KEY,
+    WS_ROUTE_SCOPE_KEY,
+    HandshakeRejectedError,
+)
 from karu.web._ws_origin import WS_ORIGIN_REASON, ws_origin_allowed
 from karu.web.asgi import resolve_proxy_context, resolve_reporter
 from karu.web.body import ASGIReceive
@@ -33,6 +38,7 @@ __all__ = [
     "check_websocket_origin",
     "handle_websocket",
     "resolve_websocket_proxy_context",
+    "run_websocket",
 ]
 
 _logger = logging.getLogger("karu.web")
@@ -197,6 +203,42 @@ async def handle_websocket(
     ):
         return
 
+    ws_handler: Any = match.route.handler
+    await run_websocket(
+        kernel._app,
+        ws_handler,
+        scope,
+        receive,
+        send,
+        headers=headers,
+        ip=ip,
+        is_secure=is_secure,
+        host=host,
+        path_params=match.params,
+        middleware_stack=route_stack,
+        timeout=match.route.timeout,
+        path=path,
+    )
+
+
+async def run_websocket(
+    app: Any,
+    handler: Callable[[KaruWebSocket], Awaitable[Any]],
+    scope: dict[str, Any],
+    receive: ASGIReceive,
+    send: ASGISend,
+    *,
+    headers: Any,
+    ip: str,
+    is_secure: bool,
+    host: str,
+    path_params: dict[str, str] | None = None,
+    middleware_stack: Any = None,
+    timeout: float | None = None,
+    path: str,
+    phase: str = "websocket",
+) -> None:
+    """Run ``handler`` in a UnitScope, report its errors, and close the socket when it ends."""
     closed = False
 
     async def _tracked_send(message: dict[str, Any]) -> None:
@@ -212,42 +254,38 @@ async def handle_websocket(
         scope,
         receive,
         _tracked_send,
-        app=kernel._app,
+        app=app,
         headers=headers,
         ip=ip,
         is_secure=is_secure,
         host=host,
-        path_params=match.params,
-        middleware_stack=route_stack,
+        path_params=path_params,
+        middleware_stack=middleware_stack,
     )
-    reporter = resolve_reporter(kernel._app)
-    timeout = match.route.timeout
+    reporter = resolve_reporter(app)
     try:
-        async with enter_unit(kernel._app, reporter=reporter):
-            ws_handler: Any = match.route.handler
+        async with enter_unit(app, reporter=reporter):
             if timeout is not None and timeout > 0:
                 cm = asyncio.timeout(timeout)
                 try:
                     async with cm:
-                        await ws_handler(ws)
+                        await handler(ws)
                 except TimeoutError:
                     if not cm.expired():
                         raise
                     await _close_quietly(_tracked_send, _is_closed(), code=1001)
                     return
             else:
-                await ws_handler(ws)
+                await handler(ws)
     except WebSocketDisconnect:
         return
+    except HandshakeRejectedError:
+        await _close_quietly(_tracked_send, _is_closed(), code=1008)
+        return
     except Exception as exc:
-        from karu.reverb.handshake import HandshakeRejectedError
-
-        if isinstance(exc, HandshakeRejectedError):
-            await _close_quietly(_tracked_send, _is_closed(), code=1008)
-            return
         if reporter is not None:
             with contextlib.suppress(Exception):
-                await reporter.report(exc, phase="websocket", path=path)
+                await reporter.report(exc, phase=phase, path=path)
         await _close_quietly(_tracked_send, _is_closed(), code=1011)
         return
     await _close_quietly(_tracked_send, _is_closed(), code=1000)

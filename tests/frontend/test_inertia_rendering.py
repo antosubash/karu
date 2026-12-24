@@ -77,11 +77,11 @@ def _partial(*, only: str = "", exclude: str = "") -> dict[str, str]:
 
 async def test_a_dotted_path_asks_for_that_part_of_the_prop(tmp_path: Path) -> None:
     app = _page_app(
-        tmp_path, {"auth": inertia.optional(lambda: {"notes": [1], "user": 2}), "other": 1}
+        tmp_path, {"auth": inertia.optional(lambda: {"notes": [1], "user": 2, "x": 3}), "other": 1}
     )
     async with TestClient(app) as client:
-        props = (await _visit(client, **_partial(only="auth.notes")))["props"]
-    assert props["auth"] == {"notes": [1]}
+        props = (await _visit(client, **_partial(only="auth.user,auth.notes")))["props"]
+    assert list(props["auth"].items()) == [("notes", [1]), ("user", 2)]  # in the app's order
     assert "other" not in props
 
 
@@ -157,20 +157,15 @@ async def test_scroll_items_and_position_travel_together(tmp_path: Path) -> None
     assert reset["scrollProps"]["feed"]["reset"] is True
 
 
-async def test_reloading_part_of_a_once_prop_does_not_renew_it(tmp_path: Path) -> None:
+async def test_a_once_prop_is_always_sent_whole(tmp_path: Path) -> None:
     value = {"theme": "dark", "plan": "pro"}
-    settings = inertia.once(lambda: value, expires=60)
-    held = {"X_Inertia_Except_Once_Props": "settings"}
+    settings = inertia.once(lambda: value, key="settings:1", expires=60)
+    # The client lists every key it was sent, but holds only the last value, here another team's.
+    held = {"X_Inertia_Except_Once_Props": "settings:1,settings:2"}
     async with TestClient(_page_app(tmp_path, {"settings": settings})) as client:
-        part = await _visit(client, **_partial(only="settings.theme"), **held)
-        renewed = await _visit(client, **_partial(only="settings"), **held)
-        first = await _visit(client, **_partial(only="settings.theme"))
-    assert part["props"]["settings"] == {"theme": "dark"}
-    assert "onceProps" not in part
-    # A value the client doesn't hold yet, such as another language's texts, comes whole.
-    for page in (renewed, first):
-        assert page["props"]["settings"] == value
-        assert "expiresAt" in page["onceProps"]["settings"]
+        page = await _visit(client, **_partial(only="settings.theme"), **held)
+    assert page["props"]["settings"] == value
+    assert "expiresAt" in page["onceProps"]["settings:1"]
 
 
 async def test_an_always_prop_is_always_sent_whole(tmp_path: Path) -> None:

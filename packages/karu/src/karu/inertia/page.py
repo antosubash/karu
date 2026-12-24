@@ -59,8 +59,10 @@ def _at_paths(data: dict[str, Any], paths: list[list[str]]) -> dict[str, Any]:
     """
     found: dict[str, Any] = {}
     groups = _by_first_key(paths)
-    for key in data.keys() & groups.keys():
-        value, below = data[key], groups[key]
+    for key, value in data.items():
+        below = groups.get(key)
+        if below is None:
+            continue
         if [] in below or value == {} or not isinstance(value, dict | list):
             found[key] = value
         elif isinstance(value, dict) and (part := _at_paths(value, below)):
@@ -226,8 +228,10 @@ class _PropResolver:
         await self._resolve(key, raw)
         if not self.partial or key not in self.props:
             return
-        if isinstance(raw, AlwaysProp) or any(e["prop"] == key for e in self.once_props.values()):
-            return  # these are sent whole
+        # Sent whole. The client may hold a once prop's value for another key than the server
+        # thinks, and must not merge a part into it.
+        if isinstance(raw, AlwaysProp | OnceProp):
+            return
         excluded = _inside(key, self.excluded)
         if self._wants_all(key) and not excluded:
             return
@@ -269,15 +273,11 @@ class _PropResolver:
     async def _add_once(self, key: str, prop: OnceProp) -> None:
         once_key = prop.key or key
         entry: dict[str, Any] = {"prop": key}
+        self.once_props[once_key] = entry
         named = self.partial and self.names_props
         if once_key in self.held_once_keys and not (named or prop.fresh):
-            self.once_props[once_key] = entry
             return  # the client fills in the value and expiry it already has
         self.props[key] = await eval_prop_value(prop.fn)
-        part = not self._wants_all(key) or (self.partial and _inside(key, self.excluded))
-        if part and once_key in self.held_once_keys and not prop.fresh:
-            return  # the client keeps its expiry, because the parts left out are not renewed
-        self.once_props[once_key] = entry
         expires_ms = resolve_expires_ms(prop.expires)
         if expires_ms is not None:
             entry["expiresAt"] = expires_ms

@@ -9,13 +9,14 @@ import math
 import signal
 import socket
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from typing import Any
 
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
 from karu.log.logger import shows_errors_on_stderr
+from karu.log.scrubber import scrub_value
 from karu.log.stdlib import StdlibLogHandler
 
 __all__ = ["GracefulServer", "build_uvicorn_config"]
@@ -42,15 +43,28 @@ def build_uvicorn_config(
     )
 
 
+class _ScrubbingFormatter(logging.Formatter):
+    """Redact secrets as the app logger does, in the message and in the traceback."""
+
+    def __init__(self, secret_keys: Collection[str]) -> None:
+        super().__init__()
+        self._secret_keys = secret_keys
+
+    def format(self, record: logging.LogRecord) -> str:
+        return str(scrub_value(super().format(record), extra_secret_keys=self._secret_keys))
+
+
 @contextlib.contextmanager
 def _startup_errors_on_stderr() -> Generator[None]:
     """Show why the server can't start even when the app log goes to a file or nowhere."""
     root = logging.getLogger()
     forwarding = next((h for h in root.handlers if isinstance(h, StdlibLogHandler)), None)
-    if forwarding is None or shows_errors_on_stderr(forwarding.apps[-1].config.log):
+    app = forwarding.apps[-1] if forwarding is not None else None
+    if app is None or shows_errors_on_stderr(app.config.log):
         yield
         return
     handler = logging.StreamHandler()
+    handler.setFormatter(_ScrubbingFormatter(app.options.log_secret_keys))
     handler.setLevel(logging.ERROR)
     log = logging.getLogger("uvicorn.error")
     log.addHandler(handler)

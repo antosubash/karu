@@ -260,7 +260,7 @@ async def test_serve_prints_once_why_it_could_not_start(
     channel: str, level: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fail() -> None:
-        raise RuntimeError("no connection")
+        raise RuntimeError("no connection to redis://user:hunter2@cache")
 
     env = read_testing_env({"LOG_CHANNEL": channel, "LOG_LEVEL": level})
     app = App(Options(env=env, register=lambda r: r.on_startup(fail)))
@@ -272,7 +272,9 @@ async def test_serve_prints_once_why_it_could_not_start(
                 await GracefulServer(config).serve()
         finally:
             undo()
-    assert capsys.readouterr().err.count("no connection") == 1
+    err = capsys.readouterr().err
+    assert err.count("no connection") == 1
+    assert "hunter2" not in err
 
 
 async def test_reverb_server_reports_a_port_in_use(capsys: pytest.CaptureFixture[str]) -> None:

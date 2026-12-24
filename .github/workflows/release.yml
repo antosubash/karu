@@ -193,12 +193,14 @@ jobs:
           /tmp/karu-release-smoke/bin/karu --version
           /tmp/karu-release-smoke/bin/python -c '
           import importlib.metadata, karu
+          from pathlib import Path
           import karu.feature, karu.inertia.live, karu.metrics
           import karu.notification, karu.openapi, karu.reverb
           import karu.search, karu.tracing, karu.workflow
           from karu.docs import list_docs
           assert importlib.metadata.version("karu") == karu.__version__
-          assert len(list_docs()) == 10
+          guides = {p.name for p in Path("packages/karu/src/karu/docs").glob("*.md")}
+          assert guides and set(list_docs()) == guides, guides ^ set(list_docs())
           '
           (cd /tmp/karu-release-smoke && /tmp/karu-release-smoke/bin/karu new smoke_api --api)
           test -f /tmp/karu-release-smoke/smoke_api/main.py

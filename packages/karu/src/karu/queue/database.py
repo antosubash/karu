@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
@@ -16,7 +15,8 @@ from karu.queue._db_schema import create_queue_tables
 from karu.queue._manager_helpers import envelope_to_row
 from karu.queue.contracts import (
     JobEnvelope,
-    format_job_exception,
+    decode_reserved,
+    failed_record,
     make_receipt,
     now_ts,
     split_receipt,
@@ -25,9 +25,8 @@ from karu.queue.contracts import (
 __all__ = ["DatabaseDriver", "create_queue_tables"]
 
 
-def _row_to_envelope(row: dict[str, Any]) -> JobEnvelope:
-    env = JobEnvelope.from_json(str(row["payload"]))
-    return replace(env, attempts=int(row["attempts"]))
+# SQLite gives the ID of a deleted job to the next one, so ``created_at`` tells the two apart.
+_HELD = "id = :id AND attempts = :held AND created_at = :created_at AND reserved_at IS NOT NULL"
 
 
 class DatabaseDriver:
@@ -50,6 +49,11 @@ class DatabaseDriver:
         self._failed_table = validate_identifier(failed_table)
         self._clock = clock
 
+    @property
+    def retry_after(self) -> float:
+        """Seconds until a reservation that isn't renewed lapses."""
+        return self._retry_after
+
     async def push(self, envelope: JobEnvelope) -> str:
         stored, row = envelope_to_row(envelope, now_ts(self._clock))
         res = await self._db.table(self._jobs_table).insert(row, returning=("id",))
@@ -66,105 +70,102 @@ class DatabaseDriver:
             await self._db.table(self._jobs_table).insert_many([row for _, row in pairs])
         return [stored.id for stored, _ in pairs]
 
-    def _queue_in_params(self, queues: Sequence[str]) -> tuple[str, dict[str, Any]]:
-        placeholders: list[str] = []
-        params: dict[str, Any] = {}
-        for idx, name in enumerate(queues):
-            key = f"q_{idx}"
-            placeholders.append(f":{key}")
-            params[key] = name
-        return ", ".join(placeholders), params
-
     @staticmethod
-    def _split_receipt(receipt_id: str) -> tuple[int, int]:
-        id_part, gen_part = split_receipt(receipt_id, 2, label="Database receipt_id")
-        return int(id_part), int(gen_part)
+    def _reservation(receipt_id: str) -> dict[str, Any]:
+        """Return the parameters of ``_HELD`` for a receipt."""
+        job_id, attempts, created_at = split_receipt(receipt_id, 3, label="Database receipt_id")
+        return {"id": int(job_id), "held": int(attempts), "created_at": float(created_at)}
 
-    async def _pop_postgres(
-        self, queues: Sequence[str], now: float, stale: float
-    ) -> tuple[str, JobEnvelope] | None:
-        in_sql, params = self._queue_in_params(queues)
-        params["now"] = now
-        params["stale"] = stale
+    async def _reserve_postgres(
+        self, queue: str, now: float, stale: float
+    ) -> dict[str, Any] | None:
+        """Reserve a job; the caller opens the transaction that holds the row lock."""
         tbl = self._jobs_table
-        async with self._db.transaction():
-            select_sql = (
-                f"SELECT id FROM {tbl} "  # noqa: S608
-                f"WHERE queue IN ({in_sql}) "
-                f"AND ((reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale) "
-                f"ORDER BY available_at ASC, id ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
-            )
-            candidate = await self._db.select_first(select_sql, params, force_writer=True)
-            if candidate is None:
-                return None
-            job_id = int(candidate["id"])
-            update_sql = (
-                f"UPDATE {tbl} "  # noqa: S608
-                f"SET reserved_at = :now, attempts = attempts + 1 "
-                f"WHERE id = :id RETURNING id, queue, payload, attempts, reserved_at, "
-                f"available_at, created_at"
-            )
-            updated = await self._db.select_first(
-                update_sql, {"now": now, "id": job_id}, force_writer=True
-            )
-            if updated is None:
-                return None
-            env = _row_to_envelope(updated)
-            return make_receipt(int(updated["id"]), env.attempts), env
+        select_sql = (
+            f"SELECT id FROM {tbl} "  # noqa: S608
+            f"WHERE queue = :queue "
+            f"AND ((reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale) "
+            f"ORDER BY available_at ASC, id ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
+        )
+        candidate = await self._db.select_first(
+            select_sql, {"queue": queue, "now": now, "stale": stale}, force_writer=True
+        )
+        if candidate is None:
+            return None
+        update_sql = (
+            f"UPDATE {tbl} "  # noqa: S608
+            f"SET reserved_at = :now, attempts = attempts + 1 "
+            f"WHERE id = :id RETURNING id, queue, payload, attempts, created_at"
+        )
+        return await self._db.select_first(
+            update_sql, {"now": now, "id": int(candidate["id"])}, force_writer=True
+        )
 
-    async def _pop_sqlite(
-        self, queues: Sequence[str], now: float, stale: float
-    ) -> tuple[str, JobEnvelope] | None:
-        in_sql, params = self._queue_in_params(queues)
-        params["now"] = now
-        params["stale"] = stale
+    async def _reserve_sqlite(self, queue: str, now: float, stale: float) -> dict[str, Any] | None:
         tbl = self._jobs_table
         update_sql = (
             f"UPDATE {tbl} SET reserved_at = :now, attempts = attempts + 1 "  # noqa: S608
             f"WHERE id = ("
-            f"SELECT id FROM {tbl} WHERE queue IN ({in_sql}) "
+            f"SELECT id FROM {tbl} WHERE queue = :queue "
             f"AND ((reserved_at IS NULL AND available_at <= :now) OR reserved_at <= :stale) "
             f"ORDER BY available_at ASC, id ASC LIMIT 1"
             f") AND (reserved_at IS NULL OR reserved_at <= :stale) "
-            f"RETURNING id, queue, payload, attempts, reserved_at, available_at, created_at"
+            f"RETURNING id, queue, payload, attempts, created_at"
         )
         for attempt in range(8):
             try:
-                res = await self._db.exec(update_sql, params)
+                res = await self._db.exec(update_sql, {"queue": queue, "now": now, "stale": stale})
             except Exception as exc:
                 msg = str(exc).lower()
-                if "locked" in msg or "busy" in msg:
-                    if attempt == 7:
-                        raise
-                    await asyncio.sleep(0.005 * (attempt + 1))
-                    continue
-                raise
-            if not res.rows:
-                return None
-            updated = res.rows[0]
-            env = _row_to_envelope(updated)
-            return make_receipt(int(updated["id"]), env.attempts), env
+                if attempt == 7 or not ("locked" in msg or "busy" in msg):
+                    raise
+                await asyncio.sleep(0.005 * (attempt + 1))
+                continue
+            return res.rows[0] if res.rows else None
         return None
 
     async def pop(self, queues: Sequence[str]) -> tuple[str, JobEnvelope] | None:
-        if not queues:
-            return None
         now = now_ts(self._clock)
         stale = now - self._retry_after
+        row: dict[str, Any] | None = None
+        # One query for each queue, so that an earlier queue always goes first.
         if self._db.dialect.name == "postgresql":
-            return await self._pop_postgres(queues, now, stale)
-        return await self._pop_sqlite(queues, now, stale)
+            async with self._db.transaction():
+                for queue in queues:
+                    if (row := await self._reserve_postgres(queue, now, stale)) is not None:
+                        break
+        else:
+            for queue in queues:
+                if (row := await self._reserve_sqlite(queue, now, stale)) is not None:
+                    break
+        if row is None:
+            return None
+        attempts = int(row["attempts"])
+        envelope = decode_reserved(
+            str(row["payload"]), job_id=str(row["id"]), queue=str(row["queue"]), attempts=attempts
+        )
+        return make_receipt(row["id"], attempts, repr(float(row["created_at"]))), envelope
 
-    async def ack(self, receipt_id: str) -> None:
-        job_id, expected = self._split_receipt(receipt_id)
+    async def renew(self, receipt_id: str) -> bool:
+        held = self._reservation(receipt_id)
+        sql = (
+            f"UPDATE {self._jobs_table} SET reserved_at = :now "  # noqa: S608
+            f"WHERE {_HELD}"
+        )
+        res = await self._db.exec(sql, {"now": now_ts(self._clock), **held})
+        return res.rowcount == 1
+
+    async def ack(self, receipt_id: str) -> bool:
+        held = self._reservation(receipt_id)
         sql = (
             f"DELETE FROM {self._jobs_table} "  # noqa: S608
-            "WHERE id = :id AND attempts = :attempts AND reserved_at IS NOT NULL"
+            f"WHERE {_HELD}"
         )
-        await self._db.exec(sql, {"id": job_id, "attempts": expected})
+        res = await self._db.exec(sql, held)
+        return res.rowcount == 1
 
-    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> None:
-        job_id, expected = self._split_receipt(receipt_id)
+    async def release(self, receipt_id: str, envelope: JobEnvelope, delay: float = 0.0) -> bool:
+        held = self._reservation(receipt_id)
         now = now_ts(self._clock)
         available_at = now + max(0.0, float(delay))
         updated = replace(envelope, available_at=available_at)
@@ -172,18 +173,18 @@ class DatabaseDriver:
             f"UPDATE {self._jobs_table} "  # noqa: S608
             "SET payload = :payload, attempts = :attempts, reserved_at = NULL, "
             "available_at = :available_at "
-            "WHERE id = :id AND attempts = :expected AND reserved_at IS NOT NULL"
+            f"WHERE {_HELD}"
         )
-        await self._db.exec(
+        res = await self._db.exec(
             sql,
             {
                 "payload": updated.to_json(),
                 "attempts": updated.attempts,
                 "available_at": available_at,
-                "id": job_id,
-                "expected": expected,
+                **held,
             },
         )
+        return res.rowcount == 1
 
     async def size(self, queue: str = "default") -> int:
         count = await self._db.table(self._jobs_table).where("queue", queue).count()
@@ -199,8 +200,13 @@ class DatabaseDriver:
         return max(0, int(count))
 
     async def clear(self, queue: str = "default") -> int:
-        deleted = await self._db.table(self._jobs_table).where("queue", queue).delete()
-        return max(0, int(deleted))
+        sql = (
+            f"DELETE FROM {self._jobs_table} "  # noqa: S608
+            "WHERE queue = :queue AND (reserved_at IS NULL OR reserved_at <= :stale)"
+        )
+        stale = now_ts(self._clock) - self._retry_after
+        res = await self._db.exec(sql, {"queue": queue, "stale": stale})
+        return max(0, int(res.rowcount))
 
     async def fail(
         self,
@@ -210,28 +216,12 @@ class DatabaseDriver:
         *,
         connection: str = "database",
     ) -> str:
-        job_id, expected = self._split_receipt(receipt_id)
-        fail_uuid = uuid.uuid4().hex
-        now = now_ts(self._clock)
-        del_sql = (
-            f"DELETE FROM {self._jobs_table} "  # noqa: S608
-            "WHERE id = :id AND attempts = :attempts AND reserved_at IS NOT NULL"
-        )
+        record = failed_record(envelope, exc, connection=connection, failed_at=now_ts(self._clock))
         async with self._db.transaction():
-            res = await self._db.exec(del_sql, {"id": job_id, "attempts": expected})
-            if res.rowcount != 1:
+            if not await self.ack(receipt_id):
                 return ""
-            await self._db.table(self._failed_table).insert(
-                {
-                    "uuid": fail_uuid,
-                    "connection": connection,
-                    "queue": envelope.queue,
-                    "payload": envelope.to_json(),
-                    "exception": format_job_exception(exc),
-                    "failed_at": now,
-                }
-            )
-        return fail_uuid
+            await self._db.table(self._failed_table).insert(record)
+        return str(record["uuid"])
 
     async def failed_jobs(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = await (

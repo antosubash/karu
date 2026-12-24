@@ -32,7 +32,7 @@ __all__ = [
     "write_env_key",
 ]
 
-_APP_KEY_LINE_RE = re.compile(r"^[ \t]*(?:export[ \t]+)?APP_KEY[ \t]*=.*$", re.MULTILINE)
+_APP_KEY_LINE_RE = re.compile(r"^([ \t]*(?:export[ \t]+)?)APP_KEY[ \t]*=.*$", re.MULTILINE)
 
 
 def write_env_key(env_path: Path, key: str) -> None:
@@ -42,7 +42,7 @@ def write_env_key(env_path: Path, key: str) -> None:
     if env_path.is_file():
         content = env_path.read_text(encoding="utf-8")
         # Every line, because the last one is the one that counts.
-        updated, found = _APP_KEY_LINE_RE.subn(lambda _: line, content)
+        updated, found = _APP_KEY_LINE_RE.subn(lambda old: old[1] + line, content)
         if not found:
             sep = "" if not content or content.endswith("\n") else "\n"
             updated = f"{content}{sep}{line}\n"
@@ -313,8 +313,8 @@ def default_commands() -> tuple[Command, ...]:
     from karu.feature.commands import FeaturePurgeCommand
     from karu.i18n.commands import I18nCheckCommand, I18nExtractCommand
     from karu.openapi.commands import OpenAPIExportCommand
+    from karu.queue._make_job import MakeJobCommand
     from karu.queue.commands import (
-        MakeJobCommand,
         QueueClearCommand,
         QueueFailedCommand,
         QueueFlushCommand,

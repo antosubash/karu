@@ -75,11 +75,13 @@ _WHOLE_URL_PASSWORD_RE = re.compile(r"(://[^:/]*):.*@", re.DOTALL)
 _WORD_START_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _QUERY_NAME_RE = re.compile(r"[?&]([^?&=#\s'\"]{1,64})=")
 _QUERY_VALUE_RE = re.compile(r"[^&#\s'\"]+")
-# ``password='x'`` and ``'password': 'x'``, as fields and items are shown.
-_REPR_NAME_RE = re.compile(r"(?:\b(\w{1,64})=|'([\w-]{1,64})': )")
+# ``password='x'``, ``'password': 'x'`` and ``('password', 'x')``, as objects are shown.
+_FIELD_NAME_RE = re.compile(
+    r"""\b(\w{1,64})=|(['"])([\w-]{1,64})\2:\s?|\(b?(['"])([\w-]{1,64})\4,\s"""
+)
 # A quoted string (escaped when it is inside another one), a call or collection, or a bare word.
 # A string that was cut off runs to the end of the text, and so does a nested collection.
-_REPR_VALUE_RE = re.compile(
+_FIELD_VALUE_RE = re.compile(
     r"""b?(?:'(?:[^'\\]|\\.?)*+(?:'|\Z)|"(?:[^"\\]|\\.?)*+(?:"|\Z))"""
     r"""|b?\\++(['"]).*?(?:(?<!\\)\\++\1|\Z)"""
     r"""|[\w.]*[(\[{](?:[^()\[\]{}]*[)\]}]|.*)"""
@@ -209,7 +211,7 @@ class _Scrubber:
             own_form = getattr(type(value), "__structlog__", None)
             fields = own_form(value) if callable(own_form) else _object_fields(value)
         if fields is None:
-            return self._scrub_repr(repr(value))  # what the renderer would write
+            return self._scrub_text(repr(value))  # what the renderer would write
         if not isinstance(fields, Mapping):
             return self.scrub(fields, parents=inside)
         return {
@@ -220,15 +222,13 @@ class _Scrubber:
         }
 
     def _scrub_text(self, text: str) -> str:
-        """Redact credentials in URLs, ``Authorization`` values and query strings."""
+        """Redact credentials in URLs, ``Authorization`` values, query strings and shown objects."""
         cleaned = _DATABASE_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", text)
         cleaned = _URL_USERINFO_RE.sub(rf"\1\2:{REDACTED}@", cleaned)
         cleaned = _INLINE_BEARER_RE.sub(rf"\1 {REDACTED}", cleaned)
         cleaned = _INLINE_BASIC_RE.sub(rf"\1 {REDACTED}", cleaned)
-        return self._skip_secrets(cleaned, _QUERY_NAME_RE, _QUERY_VALUE_RE)
-
-    def _scrub_repr(self, text: str) -> str:
-        return self._scrub_text(self._skip_secrets(text, _REPR_NAME_RE, _REPR_VALUE_RE))
+        cleaned = self._skip_secrets(cleaned, _QUERY_NAME_RE, _QUERY_VALUE_RE)
+        return self._skip_secrets(cleaned, _FIELD_NAME_RE, _FIELD_VALUE_RE)
 
     def _skip_secrets(self, text: str, name_re: re.Pattern[str], value_re: re.Pattern[str]) -> str:
         """Redact the value after each secret name; other values can hold such names themselves."""

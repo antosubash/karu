@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
-import math
+import contextlib
 import os
 import shlex
 import time
@@ -42,43 +42,13 @@ def _coerce_argv(args: Sequence[str], method: str) -> tuple[str, ...]:
     return tuple(args)
 
 
-def _short_command(cmd_repr: str | tuple[str, ...], limit: int = 200) -> str:
-    text = cmd_repr if isinstance(cmd_repr, str) else shlex.join(cmd_repr)
+def _command_text(command: str | tuple[str, ...]) -> str:
+    return command if isinstance(command, str) else shlex.join(command)
+
+
+def _short_command(command: str | tuple[str, ...], limit: int = 200) -> str:
+    text = _command_text(command)
     return text if len(text) <= limit else text[: limit - 1] + "…"
-
-
-class _Activity:
-    """When a process last wrote output, on the event loop's clock."""
-
-    __slots__ = ("last",)
-
-    def __init__(self) -> None:
-        self.touch()
-
-    def touch(self) -> None:
-        self.last = asyncio.get_running_loop().time()
-
-
-async def _read_stream(
-    stream: asyncio.StreamReader | None,
-    chunks: list[str],
-    callback: OutputCallback | None,
-    activity: _Activity,
-) -> None:
-    if stream is None:
-        return
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    while raw := await stream.read(4096):
-        activity.touch()
-        _emit(decoder.decode(raw), chunks, callback)
-    _emit(decoder.decode(b"", final=True), chunks, callback)
-
-
-def _emit(text: str, chunks: list[str], callback: OutputCallback | None) -> None:
-    if text:
-        chunks.append(text)
-        if callback is not None:
-            callback(text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,18 +101,17 @@ class PendingProcess:
 
     async def _spawn(
         self,
+        command: str | tuple[str, ...],
         *,
-        args: Sequence[str] | None = None,
-        cmd: str | None = None,
         capture: bool,
     ) -> asyncio.subprocess.Process:
-        return await _spawn_atomically(self._spawn_raw(args=args, cmd=cmd, capture=capture))
+        """Start ``command``: a string through the shell, a tuple as a program's arguments."""
+        return await _spawn_atomically(self._spawn_raw(command, capture=capture))
 
     async def _spawn_raw(
         self,
+        command: str | tuple[str, ...],
         *,
-        args: Sequence[str] | None = None,
-        cmd: str | None = None,
         capture: bool,
     ) -> asyncio.subprocess.Process:
         stdin_mode = (
@@ -152,9 +121,9 @@ class PendingProcess:
         cwd = os.fspath(self._cwd) if self._cwd is not None else None
         env_map = self._build_env()
         session_kwargs: dict[str, Any] = {"start_new_session": True} if os.name == "posix" else {}
-        if cmd is not None:
+        if isinstance(command, str):
             return await asyncio.create_subprocess_shell(
-                cmd,
+                command,
                 stdin=stdin_mode,
                 stdout=out_mode,
                 stderr=out_mode,
@@ -162,9 +131,8 @@ class PendingProcess:
                 env=env_map,
                 **session_kwargs,
             )
-        exec_args = tuple(args) if args is not None else ()
         return await asyncio.create_subprocess_exec(
-            *exec_args,
+            *command,
             stdin=stdin_mode,
             stdout=out_mode,
             stderr=out_mode,
@@ -173,70 +141,68 @@ class PendingProcess:
             **session_kwargs,
         )
 
-    async def _supervise(
-        self, tasks: Sequence[asyncio.Task[Any]], activity: _Activity
-    ) -> str | None:
-        """Wait for the exit and all output; return the reason when a time limit passes first.
-
-        A background child can hold the output open after the command itself has exited, so the
-        limits apply until the output ends. An error in one of ``tasks`` is raised at once.
-        """
-        loop = asyncio.get_running_loop()
-        deadline = math.inf if self._timeout is None else loop.time() + self._timeout
-        pending = set(tasks)
-        while pending:
-            idle_deadline = (
-                math.inf if self._idle_timeout is None else activity.last + self._idle_timeout
-            )
-            now = loop.time()
-            if now >= deadline:
-                return f"Process exceeded timeout of {self._timeout}s."
-            if now >= idle_deadline:
-                return f"Process exceeded idle timeout of {self._idle_timeout}s."
-            limit = min(deadline, idle_deadline)
-            done, pending = await asyncio.wait(
-                pending,
-                timeout=None if limit == math.inf else limit - now,
-                return_when=asyncio.FIRST_EXCEPTION,
-            )
-            for task in done:
-                task.result()
-        return None
-
-    async def _execute(
-        self,
-        cmd_repr: str | tuple[str, ...],
-        cmd_text: str,
-        *,
-        args: Sequence[str] | None = None,
-        cmd: str | None = None,
-    ) -> Result:
+    async def _execute(self, command: str | tuple[str, ...]) -> Result:
         fake = active_process_fake()
         if fake is not None:
-            return fake.handle(cmd_text, cmd_repr=cmd_repr)
+            return fake.handle(_command_text(command), cmd_repr=command)
 
         start_ns = time.monotonic_ns()
-        proc = await self._spawn(args=args, cmd=cmd, capture=True)
+        loop = asyncio.get_running_loop()
+        proc = await self._spawn(command, capture=True)
         out_chunks: list[str] = []
         err_chunks: list[str] = []
-        activity = _Activity()
+        timeout_reason: str | None = None
+        total = asyncio.timeout(self._timeout)
+        idle = asyncio.timeout(self._idle_timeout)
+
+        async def _read_stream(
+            stream: asyncio.StreamReader | None,
+            chunks: list[str],
+            callback: OutputCallback | None,
+        ) -> None:
+            if stream is None:
+                return
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            while True:
+                raw = await stream.read(4096)
+                if raw and self._idle_timeout is not None:
+                    # RuntimeError: a timeout already struck, so there is nothing to extend.
+                    with contextlib.suppress(RuntimeError):
+                        idle.reschedule(loop.time() + self._idle_timeout)
+                text = decoder.decode(raw, final=not raw)
+                if text:
+                    chunks.append(text)
+                    if callback is not None:
+                        callback(text)
+                if not raw:
+                    break
+
         on_stdout = None if self._quietly else self._on_stdout
         on_stderr = None if self._quietly else self._on_stderr
         tasks = [
-            asyncio.create_task(work)
-            for work in (
-                proc.wait(),
-                _write_stdin(proc.stdin, self._input),
-                _read_stream(proc.stdout, out_chunks, on_stdout, activity),
-                _read_stream(proc.stderr, err_chunks, on_stderr, activity),
-            )
+            asyncio.create_task(_write_stdin(proc.stdin, self._input)),
+            asyncio.create_task(_read_stream(proc.stdout, out_chunks, on_stdout)),
+            asyncio.create_task(_read_stream(proc.stderr, err_chunks, on_stderr)),
+            asyncio.create_task(proc.wait()),
         ]
+        finished = asyncio.gather(*tasks)
         try:
-            timeout_reason = await self._supervise(tasks, activity)
-            if timeout_reason is not None:
+            try:
+                # The streams count too: a background child can hold them open after exit.
+                async with total, idle:
+                    await asyncio.shield(finished)
+            except TimeoutError:
+                if idle.expired():
+                    timeout_reason = f"Process exceeded idle timeout of {self._idle_timeout}s."
+                elif total.expired():
+                    timeout_reason = f"Process exceeded timeout of {self._timeout}s."
+                else:
+                    raise  # an output callback's own TimeoutError
                 await _terminate_and_reap(proc)
-                _, unread = await asyncio.wait(tasks, timeout=0.5)
-                if unread:
+                await asyncio.wait([finished], timeout=0.5)
+                if finished.done():
+                    finished.result()
+                else:
                     _kill_process_group(proc)
         except BaseException:
             await _terminate_and_reap(proc)
@@ -244,12 +210,12 @@ class PendingProcess:
         finally:
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(finished, *tasks, return_exceptions=True)
             _close_transport(proc)
 
         duration_ms = (time.monotonic_ns() - start_ns) / 1_000_000.0
         result = Result(
-            command=cmd_repr,
+            command=command,
             returncode=proc.returncode if proc.returncode is not None else -1,
             stdout="".join(out_chunks),
             stderr="".join(err_chunks),
@@ -257,25 +223,17 @@ class PendingProcess:
         )
         if timeout_reason is not None:
             raise ProcessTimeoutError(
-                result, f"{timeout_reason} Command: {_short_command(cmd_repr)}"
+                result, f"{timeout_reason} Command: {_short_command(command)}"
             )
         return result
 
     async def run(self, args: Sequence[str]) -> Result:
-        cmd_tuple = _coerce_argv(args, "run")
-        return await self._execute(cmd_tuple, shlex.join(cmd_tuple), args=cmd_tuple)
+        return await self._execute(_coerce_argv(args, "run"))
 
     async def shell(self, cmd: str) -> Result:
-        return await self._execute(cmd, cmd, cmd=cmd)
+        return await self._execute(cmd)
 
-    async def _start(
-        self,
-        cmd_repr: str | tuple[str, ...],
-        cmd_text: str,
-        *,
-        args: Sequence[str] | None = None,
-        cmd: str | None = None,
-    ) -> RunningProcess:
+    async def _start(self, command: str | tuple[str, ...]) -> RunningProcess:
         if self._timeout is not None or self._idle_timeout is not None:
             raise ValueError(
                 "start() / start_shell() do not support timeout or idle_timeout; "
@@ -288,13 +246,14 @@ class PendingProcess:
             )
         fake = active_process_fake()
         if fake is not None:
-            return RunningProcess(None, fake_result=fake.handle(cmd_text, cmd_repr=cmd_repr))
-        proc = await self._spawn(args=args, cmd=cmd, capture=False)
+            return RunningProcess(
+                None, fake_result=fake.handle(_command_text(command), cmd_repr=command)
+            )
+        proc = await self._spawn(command, capture=False)
         return RunningProcess(proc)
 
     async def start(self, args: Sequence[str]) -> RunningProcess:
-        cmd_tuple = _coerce_argv(args, "start")
-        return await self._start(cmd_tuple, shlex.join(cmd_tuple), args=cmd_tuple)
+        return await self._start(_coerce_argv(args, "start"))
 
     async def start_shell(self, cmd: str) -> RunningProcess:
-        return await self._start(cmd, cmd, cmd=cmd)
+        return await self._start(cmd)

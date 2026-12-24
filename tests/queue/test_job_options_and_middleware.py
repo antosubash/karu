@@ -147,6 +147,7 @@ async def test_queued_listener_options_reach_the_envelope_and_fake_assertions() 
         assert digest.to_payload() == {
             "listener_name": digest.listener_name,
             "event_data": {"source_id": 42},
+            "event_type": None,
         }
         envelopes = {j.listener_name: env for j, env, _ in queue._pushed}
         env = envelopes[digest.listener_name]

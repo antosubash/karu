@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import math
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
@@ -144,9 +145,9 @@ def _is_secret_refusal(obj: Any) -> bool:
     return bool(getattr(type(obj), "__karu_refuse_json__", False))
 
 
-def _format_decimal(obj: Decimal) -> str:
+def _format_decimal(obj: Decimal) -> str | float:
     if not obj.is_finite():
-        raise ValueError(f"Cannot serialize non-finite Decimal {obj!r} to JSON.")
+        return math.nan if obj.is_nan() else float(obj)
     return format(obj, "f")
 
 

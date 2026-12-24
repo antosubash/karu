@@ -585,6 +585,7 @@ def test_a_new_app_key_replaces_every_old_one(tmp_path: Path, lines: str) -> Non
     env_path.write_text(lines)
     write_env_key(env_path, "new")
     assert dotenv_values(env_path) == {"APP_KEY": "new", "X": "1"}
+    assert env_path.read_text().count("export APP_KEY=new") == lines.count("export")
 
 
 async def test_numbers_that_json_cannot_hold_are_null_for_clients_and_kept_in_storage() -> None:
@@ -684,3 +685,16 @@ def test_a_finalizer_can_log_while_a_daily_log_line_is_written(tmp_path: Path) -
         logger.info("nested")
     logger._logger.close()
     assert "nested" in next(tmp_path.glob("karu-*.log")).read_text()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[parameters: {'email': 'a', 'api_token': 'hunter2'}]",
+        '{"email": "a", "password":"hunter2"}',
+        "C([('password', 'hunter2'), (b'cookie', b'hunter2')])",
+        "refresh_token=hunter2&page=1",
+    ],
+)
+def test_secrets_shown_in_messages_are_redacted(text: str) -> None:
+    assert "hunter2" not in scrub_value(f"failed: {text}")

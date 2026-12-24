@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -1004,6 +1004,9 @@ storage = [
 testing = [
     { name = "faker" },
 ]
+webhooks = [
+    { name = "standardwebhooks" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1038,11 +1041,12 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'db'", specifier = ">=2.1" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'postgres'", specifier = ">=2.1" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'sqlite'", specifier = ">=2.1" },
+    { name = "standardwebhooks", marker = "extra == 'webhooks'", specifier = ">=1.4.2,<2" },
     { name = "starlette", specifier = ">=1.11.2" },
     { name = "structlog", specifier = ">=25.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
-provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "bcrypt", "social", "schedule", "i18n", "testing", "ai", "otel"]
+provides-extras = ["db", "postgres", "sqlite", "redis", "storage", "mail", "webhooks", "bcrypt", "social", "schedule", "i18n", "testing", "ai", "otel"]
 
 [[package]]
 name = "karu-starter"
@@ -1062,7 +1066,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "redis", "schedule", "social", "sqlite", "storage", "testing"] },
+    { name = "karu", extra = ["ai", "bcrypt", "i18n", "mail", "otel", "postgres", "redis", "schedule", "social", "sqlite", "storage", "testing", "webhooks"] },
     { name = "playwright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1078,7 +1082,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "ai", "i18n", "testing"], editable = "packages/karu" },
+    { name = "karu", extras = ["postgres", "sqlite", "redis", "bcrypt", "schedule", "storage", "mail", "otel", "social", "ai", "i18n", "testing", "webhooks"], editable = "packages/karu" },
     { name = "playwright", specifier = ">=1.49" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },
@@ -2017,6 +2021,15 @@ wheels = [
 [package.optional-dependencies]
 asyncio = [
     { name = "greenlet" },
+]
+
+[[package]]
+name = "standardwebhooks"
+version = "1.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/d8/719cfd22d83b3b1a40bbbd923671fcd45a810162ef88bad2ad2365c34544/standardwebhooks-1.4.2.tar.gz", hash = "sha256:2170492f09d5922189a33a45202b00f478051fa9f0d3dcba1bfae0fc8dc66a75", size = 7805, upload-time = "2026-12-04T16:22:55.204Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/55/e6/5a2043be0f04b16d2cb7f5a1cb04946a76d9beea6e8191138199f93e824c/standardwebhooks-1.4.2-py3-none-any.whl", hash = "sha256:830130338b9af9274e43a6c584ae0b05cf22e36af857e49d6355352c45087f91", size = 8672, upload-time = "2026-12-04T16:22:54.303Z" },
 ]
 
 [[package]]

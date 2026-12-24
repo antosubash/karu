@@ -44,7 +44,7 @@ async def up(s: Schema) -> None:
 migration = Migration(name="m20260101_create_posts", up=up)
 ```
 
-On SQLite, alterations use local Alembic `Operations` and `batch_alter_table` rebuilds (never global `alembic.op`). Run `migrate`, `migrate:status`, `migrate:fresh --force`, `make:migration <name>`, and `schema:dump`.
+On SQLite, alterations use local Alembic `Operations` and `batch_alter_table` rebuilds (never global `alembic.op`). Run `migrate`, `migrate:status`, `migrate:check`, `migrate:fresh --force`, `make:migration <name>`, and `schema:dump`.
 
 ## Models (`karu.orm`)
 

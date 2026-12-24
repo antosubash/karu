@@ -11,11 +11,14 @@ from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
+from karu.db.errors import DBError
+from karu.migrate._checks import find_problems
 from karu.scaffold._make_migration import MakeMigrationCommand
 from karu.schema.dump import dump_schema
 
 __all__ = [
     "MakeMigrationCommand",
+    "MigrateCheckCommand",
     "MigrateCommand",
     "MigrateFreshCommand",
     "MigrateStatusCommand",
@@ -36,6 +39,15 @@ def _migration_lock(app: Any) -> Any:
     return app.cache
 
 
+async def _warn_about_problems(c: ConsoleContext) -> None:
+    try:
+        problems = await find_problems(c.app.db)
+    except DBError as exc:  # the migrations are done, so this must not look like their failure
+        problems = [f"Could not check the tables: {exc}"]
+    for problem in problems:
+        c.warning(problem)
+
+
 class MigrateCommand:
     """Run all pending database migrations."""
 
@@ -48,10 +60,27 @@ class MigrateCommand:
         ran = await c.app.migrator().run(lock=_migration_lock(c.app))
         if not ran:
             c.info("Nothing to migrate.")
-            return 0
         for name in ran:
             c.info(f"Migrated: {name}")
+        await _warn_about_problems(c)
         return 0
+
+
+class MigrateCheckCommand:
+    """Look for tables that an earlier version of Karu made wrongly."""
+
+    name = "migrate:check"
+    with_startup_hooks = False
+    description = "Find tables that need a repair migration."
+
+    async def handle(self, c: ConsoleContext) -> int:
+        c.require_app()
+        problems = await find_problems(c.app.db)
+        for problem in problems:
+            c.warning(problem)
+        if not problems:
+            c.info("No problems found.")
+        return 1 if problems else 0
 
 
 class MigrateFreshCommand:
@@ -68,9 +97,9 @@ class MigrateFreshCommand:
         ran = await c.app.migrator().fresh(lock=_migration_lock(c.app))
         if not ran:
             c.info("Database refreshed (no migrations registered).")
-            return 0
         for name in ran:
             c.info(f"Migrated: {name}")
+        await _warn_about_problems(c)
         return 0
 
 

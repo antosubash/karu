@@ -198,6 +198,14 @@ class Schema:
             lambda i: [dict(idx) for idx in i.get_indexes(tbl)], f"LIST INDEXES {tbl}"
         )
 
+    async def unique_constraints(self, table: str) -> list[dict[str, Any]]:
+        """List the unique constraints. ``indexes()`` lists the unique indexes."""
+        tbl = validate_identifier(table)
+        return await self._inspect(
+            lambda i: [dict(rule) for rule in i.get_unique_constraints(tbl)],
+            f"LIST UNIQUE CONSTRAINTS {tbl}",
+        )
+
     async def foreign_keys(self, table: str) -> list[dict[str, Any]]:
         tbl = validate_identifier(table)
         return await self._inspect(

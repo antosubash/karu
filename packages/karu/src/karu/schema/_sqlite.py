@@ -17,9 +17,11 @@ from karu.schema.columns import ColumnDef, escape_colons, sql_text
 from karu.schema.ops import (
     add_constraints,
     alter_kwargs,
+    check_alter,
     column_uniques,
     create_indexes,
     dropped_fk_names,
+    dropped_unique_names,
     idx_name,
     operations,
     replaced_fk_names,
@@ -47,7 +49,7 @@ def _adds_natively(col: ColumnDef) -> bool:
 
 
 def _rebuilds_to_drop(bp: Blueprint) -> bool:
-    return bool(bp.dropped_columns or bp.dropped_foreigns)
+    return bool(bp.dropped_columns or bp.dropped_foreigns or bp.dropped_uniques)
 
 
 def _rebuilds_to_add(bp: Blueprint) -> bool:
@@ -307,8 +309,12 @@ def _rebuild(
 
 def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
     """Alter a table in the order the PostgreSQL version does."""
+    check_alter(sync_conn, bp)
     sync_conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
     ops = operations(sync_conn)
+    unique_constraints, unique_indexes = dropped_unique_names(sync_conn, bp)
+    for name in unique_indexes:
+        ops.drop_index(name, table_name=bp.table)
     for name in bp.dropped_indexes:
         exists = sync_conn.exec_driver_sql(
             "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)
@@ -319,6 +325,8 @@ def alter_sqlite_sync(sync_conn: Any, bp: Blueprint) -> None:
         with _rebuild(ops, sync_conn, bp, dropped=bp.dropped_columns) as (batch, _):
             for name in dropped_keys:
                 batch.drop_constraint(name, type_="foreignkey")
+            for name in unique_constraints:
+                batch.drop_constraint(name, type_="unique")
     for old, new in bp.renamed_columns:
         # Unlike a rebuild, this also updates checks, indexes, triggers and other tables' keys.
         ops.alter_column(bp.table, old, new_column_name=new)

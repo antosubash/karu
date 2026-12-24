@@ -151,7 +151,6 @@ class SessionGuard[U]:
         if sess is None:
             return
         sess.regenerate(destroy_old=True)
-        sess.start_over()
         sess.user_id = u.auth_id()
         proof = sign_message(_sign_keys(request), _login_message(u, "session"))
         sess.put(_LOGIN_KEY, {"type": user_type_name(u), "proof": proof})
@@ -322,7 +321,11 @@ class SessionGuard[U]:
             else:
                 await self._users.update_remember_token(u, secrets.token_urlsafe(32))
             cookie = self._queue_remember_cookie(request, u)
+        elif self._cookie_name in request.cookies:  # it would log its user in again later
+            queue_auth_cookie(self._make_forget_cookie(request))
         self._start_session(request, u)
+        if request.session is not None:
+            request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         set_current_user(u, remember=False)
         await self._dispatch(request, LoggedIn(user=u, remember=remember))
         return cookie
@@ -398,13 +401,17 @@ class SessionGuard[U]:
         if not isinstance(u, Authenticatable):
             raise authenticatable_type_error(u)
         sess = request.session if request is not None else None
-        is_here = (
-            request is not None
-            and sess is not None
-            and sess.user_id == u.auth_id()
-            and self._holds_login(request, sess, u)
-        )
-        is_remembered = request is not None and self._is_remembered(request, u)
+        # Not ``u``: it can come from a replica, or hold a password change that was rolled back.
+        with reading_from_primary():
+            stored = await self._load_user(u.auth_id())
+        is_here = is_remembered = False
+        if request is not None and isinstance(stored, Authenticatable) and _is_same_user(stored, u):
+            is_remembered = self._is_remembered(request, stored)
+            is_here = (
+                sess is not None
+                and sess.user_id == u.auth_id()
+                and self._holds_login(request, sess, stored)
+            )
         await self._users.update_password(u, await hasher.make(password))
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
 

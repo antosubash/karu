@@ -8,6 +8,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -54,7 +55,12 @@ def file_lock(path: Path) -> Generator[None]:
         fd = os.open(path, os.O_RDONLY)
     try:
         if sys.platform == "win32":  # pragma: no cover
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            while True:  # LK_LOCK would wait a second between tries and give up after ten
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.005)
             try:
                 yield
             finally:

@@ -480,6 +480,54 @@ async def test_request_that_regenerates_the_session_does_not_undo_logout(driver:
         assert await site.status("/me") == 401
 
 
+async def test_password_change_still_running_does_not_undo_logout() -> None:
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def change(request: Request) -> Response:
+        guard = request.app.session_guard
+        customer = await guard.authenticate_request(request)
+        started.set()
+        await finish.wait()
+        await guard.update_password(customer, "new-password")
+        return no_content()
+
+    async with _site("memory", handlers={"/change": change}) as site:
+        await site.login()
+        running = asyncio.create_task(site.client.get("/change"))
+        await started.wait()
+        (await site.client.post("/logout")).assert_status(204)
+        finish.set()
+        assert "set-cookie" not in (await running).headers
+        assert await site.status("/me") == 401
+
+
+async def test_login_without_remember_forgets_the_previous_users_cookie() -> None:
+    async with _site() as site:
+        await site.login(remember=True)
+        body = {"email": "ada@example.com", "password": PASSWORD}
+        (await site.client.post("/login", json=body)).assert_status(204)
+        assert site.cookies("remember") == ""
+
+
+async def test_password_change_can_be_tried_again_after_a_rollback() -> None:
+    async def change(request: Request) -> Response:
+        guard = request.app.session_guard
+        customer = await guard.authenticate_request(request)
+        for error in (RuntimeError, None):
+            with contextlib.suppress(RuntimeError):
+                async with request.app.db.transaction():
+                    await guard.update_password(customer, "new-password")
+                    if error is not None:
+                        raise error
+        return no_content()
+
+    async with _site(handlers={"/change": change}) as site:
+        await site.login(remember=True)
+        assert await site.status("/change") == 204
+        assert await site.status("/me") == 200
+        assert await site.status("/me", site.cookies("remember")) == 200
+
+
 async def test_replica_does_not_bring_back_a_cancelled_remember_cookie(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

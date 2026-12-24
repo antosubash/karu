@@ -5,9 +5,12 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import re
-from collections.abc import Callable, Collection, Mapping, MutableMapping, Set
+from collections import deque
+from collections.abc import Callable, Collection, Mapping, MutableMapping, Set, ValuesView
 from datetime import date, time, timedelta
 from decimal import Decimal
+from enum import Enum
+from pathlib import PurePath
 from typing import Any
 from uuid import UUID
 
@@ -75,7 +78,9 @@ _POSTGRES_USERINFO_RE = re.compile(
     r"(postgres(?:ql)?(?:\+\w{1,16})?://)([^/\s:@]{0,128}):((?:[^\s\"']|[\"'](?![\s,:;)\]}]|$)){1,256})@",
     re.IGNORECASE,
 )
-_REPR_FIELD_RE = re.compile(r"""\b(\w{1,64})=(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""", re.DOTALL)
+_REPR_FIELD_RE = re.compile(
+    r"""(\b\w{1,64}=|'[\w-]{1,64}':\ )(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""", re.DOTALL
+)
 _INLINE_BEARER_RE = re.compile(r"\b(Bearer)\s+([A-Za-z0-9._~+/=-]+)", re.IGNORECASE)
 _INLINE_BASIC_RE = re.compile(
     r"\b((?i:Basic))\s+"
@@ -142,7 +147,8 @@ def is_refused_secret(value: Any) -> bool:
     )
 
 
-_PLAIN_TYPES = (int, float, date, time, timedelta, Decimal, UUID)
+_PLAIN_TYPES = (int, float, date, time, timedelta, Decimal, UUID, PurePath, Enum)
+_LIST_TYPES = (list, tuple, Set, deque, ValuesView)
 _LOG_KEY_TYPES = (str, int, float, type(None))  # the keys that json.dumps accepts
 
 
@@ -197,7 +203,7 @@ class _Scrubber:
         if id(value) in parents:
             return "..."
         inside = (*parents, id(value))
-        if isinstance(value, (list, tuple, Set)) and not hasattr(value, "_fields"):
+        if isinstance(value, _LIST_TYPES) and not hasattr(value, "_fields"):
             items = [self.scrub(item, parents=inside) for item in value]
             return tuple(items) if isinstance(value, tuple) else items
         if isinstance(value, Mapping):
@@ -217,11 +223,13 @@ class _Scrubber:
         }
 
     def _scrub_repr(self, text: str) -> str:
-        """Redact ``password='...'`` as well: the usual ``repr`` lists the fields so."""
+        """Redact ``password='...'`` and ``'password': '...'``, as fields and items are shown."""
 
         def redact(match: re.Match[str]) -> str:
-            name = match.group(1)
-            return f"{name}={REDACTED}" if _names_secret(name, self._extra_keys) else match.group()
+            name = match.group(1).strip("'=: ")
+            if not _names_secret(name, self._extra_keys):
+                return match.group()
+            return f"{match.group(1)}{REDACTED}"
 
         return _scrub_string(_REPR_FIELD_RE.sub(redact, text), self._query_re)
 

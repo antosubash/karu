@@ -94,14 +94,14 @@ class _DailyFileSink:
                     file = self._open(day)
                 file.write(line)
         except OSError as exc:  # a full disk must not fail the request that logs
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(Exception):
                 sys.stderr.write(f"Can't write the log file: {exc}\n{message}\n")
 
     def _open(self, day: date) -> FileIO:
         self._close()
         dated = self._path.with_name(f"{self._path.stem}-{day.isoformat()}{self._path.suffix}")
         self._file, self._day = FileIO(dated, "ab"), day
-        if self._days > 0:
+        if 0 < self._days <= day.toordinal():
             self._delete_before(day - timedelta(days=self._days - 1))
         return self._file
 

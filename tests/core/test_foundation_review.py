@@ -10,6 +10,7 @@ import logging
 import shutil
 import sys
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -62,7 +63,7 @@ def test_a_misspelled_choice_in_code_is_refused() -> None:
     with pytest.raises(ValueError, match=r"Unsupported LogConfig\.access_level: 'none'"):
         LogConfig(access_level="none")
     with pytest.raises(ValueError, match=r"Unsupported SessionConfig\.same_site"):
-        SessionConfig(same_site="loose")
+        SessionConfig(same_site="strict ")
 
 
 def test_choices_ignore_case_and_blank_values_mean_the_default() -> None:
@@ -269,6 +270,13 @@ def test_objects_are_redacted_too() -> None:
         {"password": log.REDACTED},
         f"namespace(password={log.REDACTED}, name='ann')",
     ]
+
+    class Batch:
+        def __repr__(self) -> str:
+            return "Batch({'password': 'hunter2', 'size': '3'})"
+
+    assert scrub_value(Batch()) == f"Batch({{'password': {log.REDACTED}, 'size': '3'}})"
+    assert "hunter2" not in str(scrub_value(deque([{"password": "hunter2"}])))
     shown = str(scrub_value([Login("a@b.c", "hunter2"), Payload(api_key="hunter2"), Client()]))
     assert "hunter2" not in shown
     assert "a@b.c" in shown
@@ -351,6 +359,12 @@ def test_daily_log_has_one_file_per_day_and_deletes_old_ones(
     assert "second 3" in content
 
 
+def test_a_huge_number_of_log_days_keeps_everything(tmp_path: Path) -> None:
+    (tmp_path / "karu-2020-01-01.log").touch()
+    log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=10**9))
+    assert (tmp_path / "karu-2020-01-01.log").exists()
+
+
 def test_a_log_file_that_cannot_be_written_stops_startup(tmp_path: Path) -> None:
     (tmp_path / "file").touch()
     env = read_testing_env({"LOG_CHANNEL": "daily", "LOG_PATH": str(tmp_path / "file" / "x.log")})
@@ -359,12 +373,14 @@ def test_a_log_file_that_cannot_be_written_stops_startup(tmp_path: Path) -> None
 
 
 def test_a_log_file_that_becomes_unwritable_does_not_raise(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     logger = log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "gone" / "x.log")))
     shutil.rmtree(tmp_path / "gone")
     logger.info("still here")
     assert "still here" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "stderr", None)  # a daemon has none
+    logger.info("nowhere to go")
 
 
 def test_a_failing_log_processor_does_not_print_secrets(

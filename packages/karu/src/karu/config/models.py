@@ -74,7 +74,7 @@ HASH_DRIVERS = ("argon2id", "argon2", "bcrypt")
 
 def _require_choice(name: str, value: str, choices: tuple[str, ...]) -> None:
     """Refuse a value set in code that ``Env.choice`` would refuse in the environment."""
-    if value.strip().lower() not in {choice.lower() for choice in choices}:
+    if value.lower() not in {choice.lower() for choice in choices}:
         raise ValueError(f"Unsupported {name}: {value!r}. Use one of: {', '.join(choices)}.")
 
 

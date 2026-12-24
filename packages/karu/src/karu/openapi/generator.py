@@ -274,10 +274,19 @@ def generate_openapi(app: Any, config: OpenAPIConfig | None = None) -> dict[str,
         if effective_query is None and not has_body_method:
             effective_query = facts.body
         query_params = registry.query_parameters_for(effective_query)
+        # A mapping names extra parameters, so the validated model keeps its own.
+        validated = facts.query or (None if has_body_method else facts.body)
+        if isinstance(meta.query, Mapping) and validated is not None:
+            named = {p["name"] for p in query_params}
+            query_params += [
+                p for p in registry.query_parameters_for(validated) if p["name"] not in named
+            ]
+            effective_query = validated
 
+        unknown_read = facts.unknown_body and not has_body_method
         _warn_unknown_models(
             f"{'/'.join(methods)} {route.pattern.raw}",
-            query=facts.unknown_query and meta.query is None,
+            query=(facts.unknown_query or unknown_read) and meta.query is None,
             body=facts.unknown_body and needs_inferred_body and inferred_body is None,
         )
 

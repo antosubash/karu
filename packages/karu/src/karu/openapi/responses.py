@@ -14,13 +14,13 @@ __all__ = ["build_responses"]
 _RESPONSE_KEYS = frozenset({"description", "content", "headers", "$ref"})
 
 
-class ErrorResponse(TypedDict):
+class KaruError(TypedDict):
     """The JSON that Karu answers an error with."""
 
     message: str
 
 
-class ValidationErrorResponse(TypedDict):
+class KaruValidationError(TypedDict):
     """The JSON that Karu answers invalid input with."""
 
     message: str
@@ -38,7 +38,7 @@ def _describe(code: str, model: Any, registry: SchemaRegistry) -> dict[str, Any]
 
 
 def _describe_error(code: str, registry: SchemaRegistry, *, known_shape: bool) -> dict[str, Any]:
-    model = ValidationErrorResponse if code == "422" else ErrorResponse
+    model = KaruValidationError if code == "422" else KaruError
     return _describe(code, model if known_shape else None, registry)
 
 

@@ -441,7 +441,7 @@ async def test_optional_path_param_nullable_annotation_and_mutually_recursive_re
         assert page_param["schema"] == {"type": "integer"}
 
         schemas = spec["components"]["schemas"]
-        names = (name.rpartition("___")[2] for name in schemas if name != "ErrorResponse")
+        names = (name.rpartition("___")[2] for name in schemas if name != "KaruError")
         assert sorted(names) == [
             "Edge",
             "Edge",

@@ -17,6 +17,7 @@ from karu.testing import TestClient
 from karu.validation import validate_request
 from karu.web import (
     ForbiddenError,
+    HttpError,
     Request,
     Response,
     abort,
@@ -175,14 +176,14 @@ async def test_errors_are_listed_with_their_json() -> None:
 
     responses = _operation(policy_free)["responses"]
     for code in ("403", "404", "409"):
-        assert _schema(responses[code]) == "ErrorResponse"
+        assert _schema(responses[code]) == "KaruError"
 
     doc = _document(
         lambda r: r.post("/things/{id:int}", _store_entry).middleware(RequireVerifiedEmail)
     )
     responses = doc["paths"]["/api/things/{id}"]["post"]["responses"]
     assert {"401", "403", "404", "422"} <= set(responses)
-    assert _schema(responses["422"]) == "ValidationErrorResponse"
+    assert _schema(responses["422"]) == "KaruValidationError"
 
 
 async def _store_entry(request: Request) -> Response:
@@ -257,3 +258,80 @@ async def test_the_app_answers_as_the_document_says() -> None:
     assert Entry.model_validate(made.json())
     assert set(refused.json()) == {"message", "errors"}
     assert str(refused.status_code) in responses
+
+
+async def test_a_response_that_is_changed_keeps_its_status() -> None:
+    async def store(request: Request) -> Response:
+        response = created({})
+        response = response.with_header("x-thing", "1")
+        return response  # noqa: RET504
+
+    async def destroy(request: Request) -> Response:
+        return Response(204)
+
+    assert "200" not in _operation(store, "post")["responses"]
+    assert list(_operation(destroy, "delete")["responses"]) == ["204"]
+
+
+class _Unready:
+    def __getattr__(self, name: str) -> Any:
+        raise RuntimeError("not configured yet")
+
+
+_lazy = _Unready()
+
+
+async def test_reading_a_handler_runs_none_of_the_apps_code() -> None:
+    async def ping(request: Request) -> Response:
+        _lazy.client.ping()
+        return json_response({})
+
+    assert "200" in _operation(ping)["responses"]
+
+
+async def test_an_error_with_a_computed_status_is_not_listed_as_a_500() -> None:
+    async def show(request: Request) -> Response:
+        code = 409
+        raise HttpError("taken", status_code=code)
+
+    assert "500" not in _operation(show)["responses"]
+
+
+async def test_a_validate_model_that_cannot_be_told_warns_on_get() -> None:
+    async def show(request: Request) -> Response:
+        model = Filters if request.query_params else Entry
+        return json_response(await request.validate(model))
+
+    with pytest.warns(UserWarning, match=r"openapi\(query=Model\)"):
+        _operation(show)
+
+
+async def test_a_query_mapping_adds_to_the_validated_model() -> None:
+    async def show(request: Request) -> Response:
+        return json_response(await request.validate_query(Filters))
+
+    doc = _document(lambda r: r.get("/things", show).openapi(query={"cursor": str}))
+    operation = doc["paths"]["/api/things"]["get"]
+    assert _names(operation) == ["cursor", "project", "limit"]
+    assert "422" in operation["responses"]
+
+
+async def test_a_paginator_inside_another_type_has_the_shape_of_its_json() -> None:
+    def register(r: Router) -> None:
+        r.get("/maybe", _index).openapi(response=Paginator[Entry] | None)
+        r.get("/many", _index).openapi(response=list[Paginator[Entry]])
+
+    schemas = _document(register)["components"]["schemas"]
+    page = next(schema for name, schema in schemas.items() if name.startswith("Page"))
+    assert {"from", "to", "last_page", "has_more_pages"} <= set(page["properties"])
+
+
+async def test_an_apps_own_error_model_keeps_its_name() -> None:
+    class ErrorResponse(BaseModel):
+        code: str
+
+    async def show(request: Request) -> Response:
+        abort(404)
+
+    doc = _document(lambda r: r.get("/things", show).openapi(response=ErrorResponse))
+    assert "ErrorResponse" in doc["components"]["schemas"]

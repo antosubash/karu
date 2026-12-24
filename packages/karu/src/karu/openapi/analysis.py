@@ -68,14 +68,20 @@ class _Function:
             return self.names.get(node.id)
         if isinstance(node, ast.Attribute):
             parent = self.resolve(node.value)
-            if parent is None:
-                return None
-            # A property could run code that isn't ready while the document is built.
-            found = inspect.getattr_static(parent, node.attr, None)
-            if isinstance(found, property):
-                return None
-            return getattr(parent, node.attr, None)
+            return None if parent is None else _attribute(parent, node.attr)
         return None
+
+
+def _attribute(owner: Any, name: str) -> Any:
+    """Return an attribute that reading runs no code of the app for, else None."""
+    missing = object()
+    found = inspect.getattr_static(owner, name, missing)
+    runs_code = hasattr(found, "__get__") and not (
+        inspect.isfunction(found) or isinstance(found, (classmethod, staticmethod))
+    )
+    if found is missing or runs_code:  # a property or __getattr__ may not be ready yet
+        return None
+    return getattr(owner, name)
 
 
 def _walk_own_body(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
@@ -216,8 +222,10 @@ class _Reader:
         cls = function.resolve(call.func if call else exc)
         if not (isinstance(cls, type) and issubclass(cls, HttpError)):
             return
-        status = _constant_status(_keyword(call, "status_code")) if call else None
-        self.facts.raised.add(status or cls.status_code)
+        given = _keyword(call, "status_code") if call else None
+        status = cls.status_code if given is None else _constant_status(given)
+        if status is not None:
+            self.facts.raised.add(status)
 
     def _call(self, function: _Function, call: ast.Call, depth: int) -> None:
         func = call.func
@@ -269,7 +277,9 @@ class _Reader:
                 function, node.orelse, depth, names
             )
         if isinstance(node, ast.Name):
-            if node.id in names or node.id not in function.assigned:
+            if node.id in names:  # ``response = response.with_header(...)`` adds no status
+                return set()
+            if node.id not in function.assigned:
                 return {None}
             found: set[int | None] = set()
             for value in function.assigned[node.id]:
@@ -293,6 +303,8 @@ class _Reader:
             return set()
         if any(target is builder for builder in _RESPONSE_BUILDERS):
             given = _keyword(call, "status")
+            if given is None and target is Response and call.args:
+                given = call.args[0]
             return {200 if given is None else _constant_status(given)}
         if isinstance(func, ast.Attribute) and func.attr == "with_status":
             return {_constant_status(call.args[0] if call.args else _keyword(call, "status"))}

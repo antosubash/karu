@@ -7,7 +7,8 @@ from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, TypedDict, get_args, get_origin, is_typeddict
+from types import UnionType
+from typing import Annotated, Any, TypedDict, Union, get_args, get_origin, is_typeddict
 from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
@@ -95,7 +96,15 @@ def _as_written(tp: Any) -> Any:
     origin, args = get_origin(tp), get_args(tp)
     if (page := _PAGES.get(origin or tp)) is not None:
         return page[args[0]] if args else page[Any]
-    return tp
+    if origin is Annotated:
+        inner = _as_written(args[0])
+        return tp if inner is args[0] else Annotated[(inner, *tp.__metadata__)]
+    written = tuple(_as_written(arg) for arg in args)
+    if all(new is old for new, old in zip(written, args, strict=True)):
+        return tp
+    if origin in (Union, UnionType):
+        return Union[written]  # noqa: UP007
+    return origin[written]
 
 
 class _KaruJsonSchemaGenerator(GenerateJsonSchema):

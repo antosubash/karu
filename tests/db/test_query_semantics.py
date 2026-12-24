@@ -528,3 +528,11 @@ async def test_aggregates_of_distinct_groups_and_unions(db: DB) -> None:
 async def test_locked_union_arms(db: DB) -> None:
     ids = (await _numbers(db)).select("id")
     assert len(await ids.union_all(ids.lock_for_update()).get()) == 10
+
+
+async def test_uuids_in_raw_filters_and_json(db: DB) -> None:
+    await Schema(db).create("keys", lambda t: (t.uuid("id").primary(), t.json("data")))
+    key, keys = UUID(int=7), db.table("keys")
+    await keys.insert({"id": key, "data": JSON({"key": str(key)})})
+    assert await keys.where_raw("id = :id", {"id": key}).count() == 1
+    assert await keys.where_json("data", "key", key).count() == 1

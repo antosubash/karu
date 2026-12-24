@@ -192,7 +192,7 @@ def _compile_where_clause(
             else:
                 cmp_val = str(value)
         else:
-            cmp_val = value
+            cmp_val = bind_value(value, raw=True)
         return expr == cmp_val
     if kind == "date":
         col, value = args

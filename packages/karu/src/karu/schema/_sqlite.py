@@ -140,6 +140,7 @@ _KEYWORDS = frozenset(
     }
 )
 _QUOTED = re.compile(r'"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]')
+_TOKEN = re.compile(rf"{_QUOTED.pattern}|{_TEXT.pattern}")
 _COLUMN = re.compile(rf"{_QUOTED.pattern}|(\w+)(?!\w)(?!\s*\()")
 
 
@@ -168,6 +169,30 @@ def _to_closing_parenthesis(sql: str) -> str:
     return sql
 
 
+def _definitions(sql: str) -> Generator[str]:
+    """Split the SQL of a table into its columns and constraints, without comments."""
+    sql = _TOKEN.sub(lambda m: " " if m[0].startswith(("--", "/*")) else m[0], sql)
+    depth = start = 0
+    for match in re.finditer(rf"{_TOKEN.pattern}|[(),]", sql):
+        depth += {"(": 1, ")": -1}.get(match[0], 0)
+        if match[0] == "(" and depth == 1:
+            start = match.end()
+        elif (match[0] == "," and depth == 1) or (match[0] == ")" and depth == 0):
+            yield sql[start : match.start()]
+            start = match.end()
+
+
+def _generated_expression(sql: str, column: str) -> str:
+    """Return the expression of a generated column. SQLAlchemy confuses similar names."""
+    for definition in _definitions(sql):
+        name = re.match(rf"\s*(?:{_COLUMN.pattern})", definition)
+        if name and "".join(filter(None, name.groups())).lower() == column.lower():
+            for match in re.finditer(rf"{_TOKEN.pattern}|\bas\s*\(", definition, re.IGNORECASE):
+                if match[0].endswith("(") and match[0][:2].lower() == "as":
+                    return _to_closing_parenthesis(definition[match.end() :])
+    raise DialectCapabilityError(f"Cannot read the expression of generated column {column!r}.")
+
+
 def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
     """Reflect a table for a rebuild, and correct what SQLAlchemy leaves out or misreads.
 
@@ -188,8 +213,8 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         # SQLAlchemy reads ":name" in a default as a parameter.
         if isinstance(column.get("default"), str):
             column["default"] = escape_colons(column["default"])
-        if computed := column.get("computed"):  # may run on into the next column
-            computed["sqltext"] = sql_text(_to_closing_parenthesis(computed["sqltext"]))
+        if computed := column.get("computed"):
+            computed["sqltext"] = sql_text(_generated_expression(sql, column["name"]))
             computed["persisted"] = stored[column["name"]]
 
     found = sa.Table(

@@ -9,6 +9,7 @@ from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql, sqlite
@@ -96,7 +97,7 @@ def raw_bind_type(val: Any) -> sa.types.TypeEngine[Any] | None:
     """Return the type to bind a raw SQL parameter with, or None to let SQLAlchemy choose."""
     if isinstance(val, Decimal):
         return RawDecimal()
-    return sa.types.NULLTYPE if isinstance(val, (date, time)) else None
+    return sa.types.NULLTYPE if isinstance(val, (date, time, UUID)) else None
 
 
 @dataclass(frozen=True, slots=True)

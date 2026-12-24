@@ -845,3 +845,37 @@ async def test_a_cancelled_schema_transaction_turns_foreign_keys_back_on(
         await task
     assert (await sqlite_db.select("PRAGMA foreign_keys"))[0]["foreign_keys"] == 1
     assert await sqlite_db.table("t").count() == 0
+
+
+async def test_rebuilds_keep_the_expression_of_each_generated_column(sqlite_db: DB) -> None:
+    await sqlite_db.exec(
+        """CREATE TABLE o (n INTEGER CHECK (n > 0), price NUMERIC(10, 2) DEFAULT 1,
+        subtotal INTEGER GENERATED ALWAYS AS (n * 2), -- not the total
+        note TEXT DEFAULT 'total AS (', "total" INTEGER AS (max(n, 2) + 5) STORED,
+        l INTEGER GENERATED ALWAYS AS (n * 3))"""
+    )
+    await sqlite_db.table("o").insert({"n": 1})
+    await Schema(sqlite_db).alter("o", lambda t: t.check("n > 0"))
+    row = await sqlite_db.table("o").first()
+    assert row is not None
+    assert (row["subtotal"], row["total"], row["l"]) == (2, 7, 3)
+
+
+async def test_a_transaction_cancelled_after_its_commit_is_over(
+    sqlite_db: DB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await Schema(sqlite_db).create("t", lambda t: t.id())
+    current = asyncio.current_task()
+    assert current is not None
+
+    def cancel(_tx: object) -> list[object]:
+        current.cancel()
+        return []
+
+    with pytest.raises(asyncio.CancelledError):
+        async with sqlite_db.sqlite_transaction_without_foreign_keys() as tx:
+            await sqlite_db.table("t").insert({"id": 1})
+            monkeypatch.setattr(type(tx), "pop_commit", cancel)
+    current.uncancel()
+    assert not sqlite_db.in_transaction()
+    assert await sqlite_db.table("t").count() == 1

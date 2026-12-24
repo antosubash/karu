@@ -276,7 +276,7 @@ async def open_root_tx(
                 reset_db_tx(tokens)
             await tx.notify_rollback()
             db._raise_mapped(exc)
+        reset_db_tx(tokens)
     finally:
-        await release()
-    reset_db_tx(tokens)
+        await release()  # when cancelled, the callbacks are too
     await run_after_commit([*tx.observer_hooks("on_commit"), *callbacks])

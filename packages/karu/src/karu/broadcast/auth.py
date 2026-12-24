@@ -7,19 +7,13 @@ from typing import Any
 from karu._internal.errors import BadRequestError, ForbiddenError
 from karu._internal.json import encode_json_str
 from karu.reverb import is_valid_channel_name, is_valid_socket_id, member_from_auth
-from karu.reverb.handshake import resolve_session_user
+from karu.reverb.handshake import current_user_id, resolve_session_user
 from karu.reverb.signing import signer_for
 from karu.web.response import json_response
 
 __all__ = ["AUTH_PATH", "authorize_channel", "routes"]
 
 AUTH_PATH = "/broadcasting/auth"
-
-
-def _auth_id() -> object:
-    from karu.auth.via import id as auth_id
-
-    return auth_id()
 
 
 async def authorize_channel(request: Any) -> Any:
@@ -52,7 +46,7 @@ async def authorize_channel(request: Any) -> Any:
         raise ForbiddenError("This channel subscription is not authorized.")
     if not channel.startswith("presence-"):
         return json_response({"auth": signer.sign(socket, channel)})
-    member = member_from_auth(outcome, _auth_id())
+    member = member_from_auth(outcome, current_user_id())
     if member is None:
         raise ForbiddenError("Presence channels need an authenticated member id.")
     channel_data = encode_json_str({"user_id": member.id, "user_info": dict(member.info)})

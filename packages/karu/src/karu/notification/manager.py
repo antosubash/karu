@@ -178,31 +178,34 @@ class NotificationManager:
                     )
                 )
                 continue
-            for ch_name in target_channels:
-                ch = self.channel(ch_name)
-                prepare_fn = getattr(ch, "prepare_queued", None)
-                if not callable(prepare_fn):
-                    raise NotificationError(
-                        f"Channel {ch_name!r} does not support queued delivery "
-                        "(implement prepare_queued() and send_queued())."
-                    )
-                payload = prepare_fn(notifiable, notification)
-                job_obj = SendNotificationJob(
-                    channel=ch_name,
-                    notification_type=notification.database_type(),
-                    payload=payload,
-                    tries=int(getattr(notification, "tries", 3)),
-                    backoff=getattr(notification, "backoff", (1.0, 5.0, 30.0)),
-                    timeout=float(getattr(notification, "timeout", 60.0)),
-                    notifiable=notifiable,
-                    notification=notification,
-                )
+            # Prepare every channel first, so that one that fails leaves nothing half queued.
+            jobs = [self._queued_job(name, notifiable, notification) for name in target_channels]
+            for job_obj in jobs:
                 await queue_mgr.dispatch(
                     job_obj,
-                    queue=getattr(notification, "queue", None),
-                    connection=getattr(notification, "connection", None),
-                    after_commit=bool(getattr(notification, "after_commit", True)),
+                    queue=notification.queue,
+                    connection=notification.connection,
+                    after_commit=notification.after_commit,
                 )
+
+    def _queued_job(self, ch_name: str, notifiable: Any, notification: Any) -> SendNotificationJob:
+        """Render ``notification`` for one channel into a job with its ``ShouldQueue`` options."""
+        prepare_fn = getattr(self.channel(ch_name), "prepare_queued", None)
+        if not callable(prepare_fn):
+            raise NotificationError(
+                f"Channel {ch_name!r} does not support queued delivery "
+                "(implement prepare_queued() and send_queued())."
+            )
+        return SendNotificationJob(
+            channel=ch_name,
+            notification_type=notification.database_type(),
+            payload=prepare_fn(notifiable, notification),
+            tries=notification.tries,
+            backoff=notification.backoff,
+            timeout=notification.timeout,
+            notifiable=notifiable,
+            notification=notification,
+        )
 
     async def deliver_queued(
         self, channel_name: str, notification_type: str, payload: Mapping[str, Any]

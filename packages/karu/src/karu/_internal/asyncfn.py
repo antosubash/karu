@@ -1,12 +1,22 @@
-"""Registration-time checks that handlers and middleware are ``async`` callables."""
+"""Async helpers: registration-time ``async`` checks and task cancellation."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import functools
 import inspect
 from typing import Any
 
-__all__ = ["guard_lambda", "require_async_callable"]
+__all__ = ["cancel_task", "guard_lambda", "require_async_callable"]
+
+
+async def cancel_task(task: asyncio.Task[Any]) -> None:
+    """Cancel ``task`` unless it already finished, and wait until it has stopped."""
+    if not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
 
 
 def _is_plain_sync(fn: Any) -> bool:

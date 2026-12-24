@@ -21,6 +21,7 @@ __all__ = [
     "MiddlewareStack",
     "MiddlewareStacks",
     "compose",
+    "exclude_middleware",
     "middleware_func",
 ]
 
@@ -63,12 +64,21 @@ def _as_middleware(item: Any) -> Middleware:
     raise TypeError(f"Expected Middleware or callable, got {type(item).__name__}.")
 
 
-def _matches_target(entry: Middleware, target: Any) -> bool:
+def _matches_target(entry: Any, target: Any) -> bool:
     if entry is target or entry == target:
         return True
     if isinstance(target, type) and isinstance(entry, target):
         return True
     return isinstance(entry, _FuncMiddleware) and entry._fn is target
+
+
+def exclude_middleware(items: Sequence[Any], excluded: Sequence[Any]) -> tuple[Any, ...]:
+    """Return ``items`` without those matching a class, instance or function in ``excluded``."""
+    if not excluded:
+        return tuple(items)
+    return tuple(
+        entry for entry in items if not any(_matches_target(entry, target) for target in excluded)
+    )
 
 
 class MiddlewareStack:
@@ -88,7 +98,7 @@ class MiddlewareStack:
         return self
 
     def remove(self, target: Any) -> MiddlewareStack:
-        self._items = [entry for entry in self._items if not _matches_target(entry, target)]
+        self._items = list(exclude_middleware(self._items, (target,)))
         return self
 
     def replace(self, target: Any, replacement: Any) -> MiddlewareStack:
@@ -100,13 +110,7 @@ class MiddlewareStack:
         return tuple(self._items)
 
     def without(self, excluded: Sequence[Any]) -> tuple[Middleware, ...]:
-        if not excluded:
-            return tuple(self._items)
-        return tuple(
-            entry
-            for entry in self._items
-            if not any(_matches_target(entry, target) for target in excluded)
-        )
+        return exclude_middleware(self._items, excluded)
 
     def __len__(self) -> int:
         return len(self._items)
@@ -123,18 +127,17 @@ class MiddlewareStacks:
     reverb: MiddlewareStack = field(default_factory=MiddlewareStack)
 
     def for_name(self, name: str) -> MiddlewareStack:
-        normalized = name.strip().lower()
-        if normalized == "global":
-            return self.global_
-        if normalized == "web":
-            return self.web
-        if normalized == "api":
-            return self.api
-        if normalized == "bare":
-            return self.bare
-        if normalized == "reverb":
-            return self.reverb
-        raise ValueError(f"Unknown middleware stack: {name!r}.")
+        stacks = {
+            "global": self.global_,
+            "web": self.web,
+            "api": self.api,
+            "bare": self.bare,
+            "reverb": self.reverb,
+        }
+        stack = stacks.get(name.strip().lower())
+        if stack is None:
+            raise ValueError(f"Unknown middleware stack: {name!r}.")
+        return stack
 
 
 def compose(stack: Sequence[Any], handler: Next) -> Next:

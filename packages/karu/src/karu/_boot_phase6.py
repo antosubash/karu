@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from karu._internal.fs import resolve_app_dir
 
 if TYPE_CHECKING:
+    from karu.ai.manager import AIManager
     from karu.httpclient.client import Client
     from karu.mail.manager import Mailer
     from karu.notification.manager import NotificationManager
@@ -97,6 +98,7 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     app._mail = None
     app._notifications = None
     app._search = None
+    app._ai = None
     app._http = app.options.http_client
     if app._searchable_models:
         from karu.search.sync import wire_searchable_models
@@ -243,10 +245,17 @@ def build_search(app: Any) -> Any:
 
 
 async def shutdown_phase6(app: Any) -> None:
-    """Close lazy Phase 6 resources (app.http) and reset Phase 6 managers on shutdown."""
+    """Close lazy Phase 6 resources (app.http, app.ai) and reset Phase 6 managers on shutdown."""
     app._mail = None
     app._notifications = None
     app._search = None
+    ai_manager = getattr(app, "_ai", None)
+    if ai_manager is not None:
+        app._ai = None
+        try:
+            await ai_manager.close()
+        except Exception:
+            _logger.exception("Error closing app.ai during shutdown.")
     http_client = getattr(app, "_http", None)
     if http_client is not None:
         app._http = None
@@ -259,13 +268,14 @@ async def shutdown_phase6(app: Any) -> None:
 
 
 class Phase6AppMixin:
-    """Lazy Phase 6 runtime properties mixed into App (storage, http, mail, notif, search)."""
+    """Lazy Phase 6 runtime properties mixed into App (storage, http, mail, notif, search, AI)."""
 
     _storage: Any
     _http: Any
     _mail: Any
     _notifications: Any
     _search: Any
+    _ai: Any
     _queue: Any
 
     @property
@@ -308,6 +318,20 @@ class Phase6AppMixin:
         """Replace this App's SearchManager and return the previous one."""
         previous = self.search
         self._search = manager
+        return previous
+
+    @property
+    def ai(self) -> AIManager:
+        if self._ai is None:
+            from karu._boot_v020 import build_ai_manager
+
+            self._ai = build_ai_manager(self)
+        return self._ai
+
+    def swap_ai(self, manager: AIManager) -> AIManager:
+        """Replace this App's AIManager and return the previous one."""
+        previous = self.ai
+        self._ai = manager
         return previous
 
     @property

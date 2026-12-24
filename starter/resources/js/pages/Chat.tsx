@@ -1,0 +1,167 @@
+import type { FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Head, Link, router, useRemember } from "@inertiajs/react";
+
+import type { ChatMessage } from "../hooks/useChat";
+import { messageText, useChat } from "../hooks/useChat";
+
+type ChatProps = {
+  chat_id: string;
+  messages: ChatMessage[];
+  configured: boolean;
+  csrf_token: string;
+};
+
+export default function Chat(props: ChatProps) {
+  // A new key gives a new conversation fresh state.
+  return <Conversation key={props.chat_id} {...props} />;
+}
+
+function Conversation({
+  chat_id,
+  messages: saved,
+  configured,
+  csrf_token,
+}: ChatProps) {
+  const { messages, busy, error, send, stop } = useChat("/chat", chat_id, saved);
+  const [draft, setDraft] = useState("");
+  // Kept in the browser's history entry, whose saved props don't have the messages sent since.
+  const [outdated, setOutdated] = useRemember(false, `chat:${chat_id}`);
+  const end = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [messages]);
+
+  useEffect(() => {
+    if (outdated) {
+      router.reload({ only: ["chat_id", "messages"] });
+    }
+    // Only when the page is shown again, not after each message.
+  }, []);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (text && !busy) {
+      setDraft("");
+      setOutdated(true);
+      if (!(await send(text))) {
+        setDraft((typed) => typed || text);
+      }
+    }
+  }
+
+  function startOver() {
+    router.post("/conversations", {}, { headers: { "X-CSRF-TOKEN": csrf_token } });
+  }
+
+  return (
+    <>
+      <Head title="Chat — Karu" />
+      <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-6 py-12">
+        <div className="mb-8 flex items-center justify-between gap-4">
+          <div>
+            <Link
+              href="/"
+              className="text-xs font-medium tracking-wide text-emerald-400 hover:text-emerald-300"
+            >
+              ← Back to Welcome
+            </Link>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white">
+              Chat
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={startOver}
+            className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300 hover:border-slate-500"
+          >
+            New chat
+          </button>
+        </div>
+
+        {configured ? null : (
+          <div
+            role="status"
+            className="mb-6 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200"
+          >
+            No AI model is set up yet. Install a provider, for example{" "}
+            <code>uv add 'pydantic-ai-slim[anthropic]'</code>, then set{" "}
+            <code>AI_MODEL</code> and the provider's API key in <code>.env</code>.
+          </div>
+        )}
+
+        <section aria-live="polite" className="flex-1 space-y-4">
+          {messages.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
+              Ask something about your notes.
+            </div>
+          ) : (
+            messages.map((message, index) => {
+              const text = messageText(message);
+              const writing = busy && index === messages.length - 1;
+              if (!text && !writing) {
+                return null;
+              }
+              return (
+                <article
+                  key={message.id}
+                  data-role={message.role}
+                  className={
+                    message.role === "user"
+                      ? "ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm leading-relaxed text-emerald-50"
+                      : "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-sm leading-relaxed text-slate-200"
+                  }
+                >
+                  {text || "Thinking…"}
+                </article>
+              );
+            })
+          )}
+          <div ref={end} />
+        </section>
+
+        {error ? (
+          <p role="alert" className="mt-4 text-sm font-medium text-rose-400">
+            {error}
+          </p>
+        ) : null}
+
+        <form
+          onSubmit={handleSubmit}
+          className="sticky bottom-0 mt-6 flex gap-3 bg-slate-950 py-4"
+        >
+          <label htmlFor="chat-message" className="sr-only">
+            Message
+          </label>
+          <input
+            id="chat-message"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            autoComplete="off"
+            placeholder="Which notes mention shipping?"
+            className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+          />
+          {busy ? (
+            <button
+              type="button"
+              onClick={stop}
+              className="rounded-xl border border-slate-600 px-5 py-2.5 text-sm font-semibold text-slate-200 hover:border-slate-400"
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!configured || !draft.trim()}
+              className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Send
+            </button>
+          )}
+        </form>
+      </main>
+    </>
+  );
+}

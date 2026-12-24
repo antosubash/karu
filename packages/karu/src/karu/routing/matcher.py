@@ -15,6 +15,7 @@ from karu._internal.routepattern import (
     Segment,
     expand_optional_segments,
     match_segments,
+    normalize_path,
     normalize_uri,
     parse_pattern,
     patterns_conflict,
@@ -55,7 +56,7 @@ class CompiledRoute:
     limits: Limits | None
     timeout: float | None
     constraints: dict[str, Callable[[str], bool]]
-    json_only: bool
+    json_only: bool | None
     variants: tuple[tuple[Segment, ...], ...]
     specificity: tuple[int, int, tuple[int, ...], int]
     precognitive: bool = False
@@ -102,7 +103,7 @@ def _compile_single(route: Route) -> tuple[CompiledRoute | None, list[ValueError
         name=route.route_name,
         domain=route.route_domain.strip().lower(),
         stack=route.route_stack,
-        middleware=route.route_middleware,
+        middleware=(*route.group_middleware, *route.route_middleware),
         without_middleware=route.route_without,
         limits=route.route_limits,
         timeout=route.route_timeout,
@@ -253,7 +254,7 @@ class CompiledRouter:
     def match(self, method: str, path: str, host: str = "") -> MatchResult:
         """Match an incoming HTTP request by domain, path specificity, and method."""
         req_method = method.strip().upper()
-        norm_path = normalize_uri(path)
+        norm_path = normalize_path(path)
         path_parts = () if norm_path == "/" else tuple(norm_path[1:].split("/"))
         hostname = extract_hostname(host.strip()) if host else ""
         is_ws = req_method == WEBSOCKET_METHOD

@@ -1,6 +1,6 @@
 ---
 name: testing-karu-apps
-description: Test Karu apps across 3 HTTP tiers, assert Inertia pages, isolate DB tests with RefreshDatabase, use all 13 fakes, and run contract suites.
+description: Test Karu apps across 3 HTTP tiers, assert Inertia pages, isolate DB tests with RefreshDatabase, use all 12 fakes, and run contract suites.
 ---
 
 # Testing Karu Apps (`v0.2.0`)
@@ -53,7 +53,7 @@ async with client.refresh_database(fresh=True):
 
 Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client.lottery(sequence)` for deterministic `karu.lottery` behavior.
 
-## All 13 Built-In Fakes
+## All 12 Built-In Fakes
 
 | Fake | Helper on `TestClient` | Key Assertions |
 | --- | --- | --- |
@@ -67,9 +67,10 @@ Use `fake_file` / `fake_image` from `karu.testing` for upload tests, and `client
 | `FeatureFake` | `with client.features() as fake:` (or `client.fake_features()`) | `define`, `activate`, `activate_for_everyone`, `deactivate`, `set_value`, `forget`, `assert_checked`, `assert_not_checked`, `assert_active`, `assert_inactive` |
 | `NotificationFake` | `with client.fake_notifications() as fake:` | `sent(Cls=None)`, `assert_sent_to`, `assert_not_sent_to`, `assert_nothing_sent`, `assert_count` |
 | `SearchFake` | `with client.fake_search() as fake:` | `indexed`, `deleted`, `flushed`, `searched`, `assert_indexed`, `assert_deleted`, `assert_flushed`, `assert_searched` |
+| `AIFake` | `with client.fake_ai("answer") as fake:` | `prompts`, `assert_prompted`, `assert_not_prompted`, `assert_nothing_prompted` |
 | `WorkflowFake` | `with client.fake_workflows() as fake:` | `started`, `signaled`, `cancelled`, `assert_started`, `assert_not_started`, `assert_signaled`, `assert_cancelled`, `assert_count` |
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, and `fake_workflows()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_ai()`, and `fake_workflows()` are context managers; drive WebSocket routes with `async with client.websocket("/ws") as ws:` (`send_json` / `receive_json`); `fake_disk()` installs immediately on `app.storage`. For tracing assertions, pass `tracer=RecordingTracer()` (from `karu.testing` or `karu.tracing`) in `Options` and inspect `tracer.spans` / `tracer.find("http.request")`.
 
 ## Contract Suites (`karu.testing.contracts`)
 
@@ -80,5 +81,5 @@ Verify parity across SQLite, PostgreSQL, Redis, storage, mail, queue, auth, and 
 - Models: `contract_model_crud_and_refresh`, `contract_model_aggregates_and_writes`, `contract_model_relationships`, `contract_model_morphs_and_json`
 - Cache, session & rate: `contract_cache_store`, `contract_cache_lock`, `contract_session_store`, `contract_atomic_window_counter`
 - Queue & batches: `contract_queue_driver`, `contract_batch_repository`
-- Storage, mail, notification, hash, auth, features, search & workflows: `contract_disk_operations`, `contract_mail_transport`, `contract_notification_channel`, `contract_hasher`, `contract_users_provider`, `contract_feature_store`, `contract_search_engine`, `contract_workflow_store`
+- Storage, mail, notification, hash, auth, features, search, workflows & AI: `contract_disk_operations`, `contract_mail_transport`, `contract_notification_channel`, `contract_hasher`, `contract_users_provider`, `contract_feature_store`, `contract_search_engine`, `contract_workflow_store`, `contract_conversation_store`
 - Broadcast & multi-node: `contract_broadcast_driver`, `contract_broadcast_presence`, `contract_broadcast_history`, `contract_cross_node_shared_state`

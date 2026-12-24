@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Any
 
 import click
 
 from karu._internal.json import encode_json_str
 from karu._internal.scope import get_attr_without_masking
+from karu.console._click import Duration
 from karu.console.command import ConsoleContext
 from karu.workflow.types import (
     ACTIVE_STATUSES,
@@ -27,16 +27,6 @@ __all__ = [
 ]
 
 _VALID_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
-
-
-def _hours(raw: str) -> timedelta:
-    try:
-        value = timedelta(hours=float(raw))
-    except OverflowError as exc:
-        raise ValueError(raw) from exc
-    if value < timedelta(0):
-        raise ValueError(raw)
-    return value
 
 
 def _get_manager(c: ConsoleContext) -> Any:
@@ -194,7 +184,7 @@ class WorkflowPruneCommand:
     params = (
         click.Option(
             ["--hours", "older_than"],
-            type=_hours,
+            type=Duration("hours"),
             default="24",
             show_default=True,
             metavar="HOURS",

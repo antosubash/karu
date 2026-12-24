@@ -1,10 +1,11 @@
 """Subscribe a socket, reply ``subscription_succeeded``, and replay history for ``since_seq``.
 
-With a history backend every subscribe holds live frames for the channel while it reads the
-channel's ``last_seq`` (and, for a resume, the stored frames after ``since_seq``) so the
-client sees: ``subscription_succeeded`` (with ``seq``), replayed frames in order, then live
-frames with ``seq > last_seq`` — no gaps and no duplicates. When history cannot cover
-``since_seq`` the client gets ``karu_internal:resume_failed`` and must re-sync its state.
+Live frames for the channel are held until the reply is queued. With a history backend the
+channel's ``last_seq`` (and, for a resume, the stored frames after ``since_seq``) is read
+meanwhile, so the client sees: ``subscription_succeeded`` (with ``seq``), replayed frames in
+order, then live frames with ``seq > last_seq`` — no gaps and no duplicates. When history
+cannot cover ``since_seq`` the client gets ``karu_internal:resume_failed`` and must re-sync
+its state.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ __all__ = ["RESUME_FAILED", "SUBSCRIPTION_SUCCEEDED", "parse_since_seq", "subscr
 SUBSCRIPTION_SUCCEEDED = "karu_internal:subscription_succeeded"
 RESUME_FAILED = "karu_internal:resume_failed"
 _MAX_SEQ = 2**63 - 1
+REPLAY_STALL_SECONDS = 10.0
 
 
 def parse_since_seq(raw: object) -> tuple[bool, int | None]:
@@ -51,9 +53,8 @@ async def subscribe_and_reply(
 ) -> None:
     """Subscribe ``conn`` to ``channel`` and send the protocol replies (see module doc)."""
     history = hub.history
-    if history is not None:
-        conn.hold(channel)
     window: HistoryWindow | None = None
+    conn.hold(channel)
     try:
         if channel.startswith("presence-") and member is not None:
             payload = _presence_payload(await hub.join(channel, conn, member))
@@ -74,6 +75,9 @@ async def subscribe_and_reply(
         hub.send(conn, RESUME_FAILED, failed, channel=channel)
     elif window is not None:
         for seq, event, data in window.frames:
+            # A long replay waits for the client; only one that stops reading is too slow.
+            if not await conn.wait_for_room(stall=REPLAY_STALL_SECONDS):
+                hub.drop_slow(conn)
+                return
             conn.offer({"channel": channel, "event": event, "data": data, "seq": seq})
-    if window is not None:
-        conn.release(channel, after_seq=window.last_seq)
+    conn.release(channel, after_seq=window.last_seq if window is not None else None)

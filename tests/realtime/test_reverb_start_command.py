@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any
 
@@ -19,6 +18,7 @@ from karu.reverb.commands import (
     build_reverb_asgi_app,
 )
 from karu.testing import TestClient, call_asgi
+from karu.testing.websocket import WebSocketSession
 
 
 def test_reverb_start_registered_in_default_commands() -> None:
@@ -127,44 +127,14 @@ async def test_reverb_asgi_wrapper_http_probes_and_websocket_protocol() -> None:
     assert closed_msgs == [{"type": "websocket.close", "code": 1000}]
 
     # Matching WebSocket path runs karu.reverb.serve: established + ping -> pong
-    incoming: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    outgoing: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    await incoming.put({"type": "websocket.connect"})
-    await incoming.put(
-        {"type": "websocket.receive", "text": json.dumps({"event": "karu:ping", "data": {}})}
-    )
-
-    task = asyncio.create_task(
-        asgi(
-            {
-                "type": "websocket",
-                "path": "/ws",
-                "headers": [(b"host", b"localhost")],
-                "scheme": "ws",
-                "client": ("127.0.0.1", 12345),
-            },
-            incoming.get,
-            outgoing.put,
-        )
-    )
     try:
-        accepted = await asyncio.wait_for(outgoing.get(), timeout=2.0)
-        assert accepted["type"] == "websocket.accept"
-
-        established_raw = await asyncio.wait_for(outgoing.get(), timeout=2.0)
-        established = json.loads(established_raw["text"])
-        assert established["event"] == "karu:connection_established"
-        assert "socket_id" in established["data"]
-
-        pong_raw = await asyncio.wait_for(outgoing.get(), timeout=2.0)
-        pong = json.loads(pong_raw["text"])
-        assert pong["event"] == "karu:pong"
-
-        await incoming.put({"type": "websocket.disconnect", "code": 1000})
-        await asyncio.wait_for(task, timeout=2.0)
+        async with WebSocketSession(asgi, "/ws") as ws:
+            established = await ws.receive_json()
+            assert established["event"] == "karu:connection_established"
+            assert "socket_id" in established["data"]
+            await ws.send_json({"event": "karu:ping", "data": {}})
+            assert (await ws.receive_json())["event"] == "karu:pong"
     finally:
-        if not task.done():
-            task.cancel()
         await app.close()
 
 

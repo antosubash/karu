@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Generator, Mapping
+from contextlib import contextmanager
 from types import MappingProxyType
 
 from sqlalchemy.exc import DBAPIError
@@ -21,6 +22,7 @@ __all__ = [
     "TransactionConcurrencyError",
     "UniqueViolationError",
     "is_connection_lost",
+    "missing_table_hint",
     "translate_db_error",
 ]
 
@@ -166,3 +168,16 @@ def translate_db_error(exc: BaseException, dialect: str) -> DBError:
     if is_connection_lost(exc):
         return ConnectionLostError(str(exc))
     return DBError(str(exc))
+
+
+@contextmanager
+def missing_table_hint(tables: Collection[str], hint: str) -> Generator[None]:
+    """Add ``hint`` to a database error that says one of ``tables`` does not exist."""
+    try:
+        yield
+    except DBError as exc:
+        text = str(exc).lower()
+        missing = "no such table" in text or "does not exist" in text
+        if missing and any(table.lower() in text for table in tables):
+            raise DBError(f"{hint} Original error: {exc}") from exc
+        raise

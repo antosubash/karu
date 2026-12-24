@@ -243,7 +243,6 @@ async def validate_request[T](
             bag = header_bag
     precog = is_precognition_request(request)
     validate_only = parse_validate_only(request) if precog else None
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
     if query_only:
         from karu.web.form import multidict_to_dict
@@ -261,8 +260,7 @@ async def validate_request[T](
             precognitive=precog,
         )
 
-    is_json = content_type == "application/json" or content_type.endswith("+json")
-    if is_json and not request.query_params:
+    if request.is_json and not request.query_params:
         raw_bytes = await request.body()
         if raw_bytes and can_use_raw_json_fast_path(request, raw_bytes):
             return await validate(

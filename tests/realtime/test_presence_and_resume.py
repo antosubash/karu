@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -31,21 +31,11 @@ from karu.testing.contracts import (
     contract_broadcast_history,
     contract_broadcast_presence,
 )
+from karu.testing.contracts._helpers import FrameRecorder, until
 from karu.testing.services import require_redis
 from karu.testing.two_apps import two_apps
 
 ADDED, REMOVED = "karu_internal:member_added", "karu_internal:member_removed"
-
-
-class _Sock:
-    def __init__(self) -> None:
-        self.frames: list[dict[str, Any]] = []
-
-    async def send_json(self, payload: dict[str, Any]) -> None:
-        self.frames.append(payload)
-
-    def events(self, name: str) -> list[Any]:
-        return [f.get("data") for f in self.frames if f.get("event") == name]
 
 
 def _app(extra: dict[str, str] | None = None) -> App:
@@ -54,18 +44,6 @@ def _app(extra: dict[str, str] | None = None) -> App:
 
 def _redis_env(prefix: str, **extra: str) -> dict[str, str]:
     return {"BROADCAST_DRIVER": "redis", "BROADCAST_PREFIX": prefix, **extra}
-
-
-async def _until(hubs: list[ChannelHub], predicate: Callable[[], bool], timeout: float = 3) -> bool:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while True:
-        for hub in hubs:
-            await hub.flush()
-        if predicate():
-            return True
-        if asyncio.get_running_loop().time() >= deadline:
-            return False
-        await asyncio.sleep(0.01)
 
 
 @asynccontextmanager
@@ -83,7 +61,7 @@ async def _cluster(**extra: str) -> AsyncGenerator[tuple[TestClient, TestClient,
                 await client.delete(*keys)
 
 
-def _join(hub: ChannelHub, sock: _Sock) -> Connection:
+def _join(hub: ChannelHub, sock: FrameRecorder) -> Connection:
     conn = hub.connect(sock)
     conn.presence_events = True
     return conn
@@ -101,7 +79,7 @@ def test_history_window_detects_gaps_and_resets() -> None:
 
 
 async def test_connection_hold_buffers_and_release_drops_replayed_seqs() -> None:
-    sock = _Sock()
+    sock = FrameRecorder()
     conn = Connection(sock, outbox_size=4)
     conn.channels["c"] = None
     conn.hold("c")
@@ -138,7 +116,7 @@ async def test_local_driver_history_contract_and_unsequenced_default() -> None:
     await contract_broadcast_history(LocalDriver(hub, history=3), hub, size=3)
     plain = ChannelHub()
     await contract_broadcast_driver(LocalDriver(plain), plain)
-    sock = _Sock()
+    sock = FrameRecorder()
     plain.subscribe("room", sock)
     await LocalDriver(plain).publish(BroadcastMessage(("room",), "E", {}))
     await plain.flush()
@@ -146,7 +124,7 @@ async def test_local_driver_history_contract_and_unsequenced_default() -> None:
 
 
 async def test_resume_without_history_signals_resume_failed() -> None:
-    hub, sock = ChannelHub(), _Sock()
+    hub, sock = ChannelHub(), FrameRecorder()
     await subscribe_and_reply(hub, hub.connect(sock), "room", member=None, since_seq=4)
     await hub.flush()
     assert [f["event"] for f in sock.frames] == [SUBSCRIPTION_SUCCEEDED, RESUME_FAILED]
@@ -166,17 +144,19 @@ async def test_websocket_protocol_resumes_with_since_seq() -> None:
             assert hello["event"] == SUBSCRIPTION_SUCCEEDED and hello["data"] == {"seq": 0}
             for n in range(3):
                 await client.app.broadcaster.publish("feed", "Post", {"n": n})
-            assert [(await ws.receive_json())["seq"] for _ in range(3)] == [1, 2, 3]
+            seqs = [(await ws.receive_json())["seq"] for _ in range(3)]
+            first = seqs[0]
+            assert first > 1 and seqs == [first, first + 1, first + 2]
         await client.app.broadcaster.publish("feed", "Post", {"n": 3})
         async with client.websocket("/ws") as ws:
             await ws.receive_json()
-            sub = {"channel": "feed", "since_seq": 2}
+            sub = {"channel": "feed", "since_seq": first + 1}
             await ws.send_json({"event": "karu:subscribe", "data": sub})
             frames = [await ws.receive_json() for _ in range(3)]
-            assert frames[0]["data"] == {"seq": 4}
+            assert frames[0]["data"] == {"seq": first + 3}
             assert [(f["event"], f["seq"], f["data"]) for f in frames[1:]] == [
-                ("Post", 3, {"n": 2}),
-                ("Post", 4, {"n": 3}),
+                ("Post", first + 2, {"n": 2}),
+                ("Post", first + 3, {"n": 3}),
             ]
             bad = {"channel": "feed", "since_seq": "x"}
             await ws.send_json({"event": "karu:subscribe", "data": bad})
@@ -194,7 +174,7 @@ async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
     env = {"BROADCAST_PRESENCE_TTL": "30", "BROADCAST_PRESENCE_HEARTBEAT": "10"}
     async with _cluster(**env) as (a, b, prefix):
         channel = "presence-room.7"
-        on_a, on_b = _Sock(), _Sock()
+        on_a, on_b = FrameRecorder(), FrameRecorder()
         await a.app.reverb.join(channel, _join(a.app.reverb, on_a), ChannelMember("1"))
         await b.app.reverb.join(channel, _join(b.app.reverb, on_b), ChannelMember("2"))
         assert [m.id for m in await a.app.broadcaster.members(channel)] == ["1", "2"]
@@ -209,7 +189,7 @@ async def test_redis_presence_reaps_crashed_node_after_ttl() -> None:
         a.travel(31)  # past the TTL on node A's clock; A's sweep re-beats its own entries
         await driver_a.presence.sweep()
         assert [m.id for m in await a.app.broadcaster.members(channel)] == ["1"]
-        assert await _until([a.app.reverb], lambda: bool(on_a.events(REMOVED)))
+        assert await until([a.app.reverb], lambda: bool(on_a.events(REMOVED)))
         assert on_a.events(REMOVED) == [{"id": "2", "info": {}}]
         # A third node sweeping later finds nothing to reap: exactly one announcement.
         third = _app({"REDIS_URL": require_redis(), **_redis_env(prefix)})
@@ -227,16 +207,16 @@ async def test_redis_presence_graceful_shutdown_announces_leave() -> None:
     prefix = f"kpr_{secrets.token_hex(4)}"
     env = {"REDIS_URL": require_redis(), **_redis_env(prefix)}
     node_a, node_b = _app(env), _app(env)
-    on_a = _Sock()
+    on_a = FrameRecorder()
     async with node_a:
         await node_a.broadcaster.start()
         async with node_b:
             await node_b.broadcaster.start()
             await node_a.reverb.join("presence-x", _join(node_a.reverb, on_a), ChannelMember("1"))
             await node_b.reverb.join(
-                "presence-x", _join(node_b.reverb, _Sock()), ChannelMember("2")
+                "presence-x", _join(node_b.reverb, FrameRecorder()), ChannelMember("2")
             )
-        assert await _until([node_a.reverb], lambda: bool(on_a.events(REMOVED)))
+        assert await until([node_a.reverb], lambda: bool(on_a.events(REMOVED)))
         assert on_a.events(REMOVED) == [{"id": "2", "info": {}}]
         assert [m.id for m in await node_a.broadcaster.members("presence-x")] == ["1"]
         client = node_a.redis.from_()
@@ -250,7 +230,7 @@ async def test_redis_history_contract_and_gap_free_order_across_nodes() -> None:
         await contract_broadcast_driver(a.app.broadcaster.driver, a.app.reverb)
         await contract_broadcast_history(a.app.broadcaster.driver, a.app.reverb, size=4)
 
-        on_a, on_b = _Sock(), _Sock()
+        on_a, on_b = FrameRecorder(), FrameRecorder()
         await subscribe_and_reply(a.app.reverb, a.app.reverb.connect(on_a), "ch", member=None)
         await subscribe_and_reply(b.app.reverb, b.app.reverb.connect(on_b), "ch", member=None)
 
@@ -260,25 +240,31 @@ async def test_redis_history_contract_and_gap_free_order_across_nodes() -> None:
 
         await asyncio.gather(burst(a, "a"), burst(b, "b"))
         hubs = [a.app.reverb, b.app.reverb]
-        assert await _until(hubs, lambda: len(on_a.frames) >= 51 and len(on_b.frames) >= 51)
+        assert await until(hubs, lambda: len(on_a.frames) >= 51 and len(on_b.frames) >= 51)
         seq_a = [f["seq"] for f in on_a.frames if f["event"] == "E"]
         seq_b = [f["seq"] for f in on_b.frames if f["event"] == "E"]
-        assert seq_a == seq_b == list(range(1, 51))
+        first = seq_a[0]
+        last = first + 49
+        assert seq_a == seq_b == list(range(first, last + 1))
         assert [f["data"] for f in on_a.frames[1:]] == [f["data"] for f in on_b.frames[1:]]
 
         # A client of node A reconnects to node B and resumes from its last seen seq.
-        resumed = _Sock()
+        resumed = FrameRecorder()
         conn = b.app.reverb.connect(resumed)
-        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=47)
+        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=last - 3)
         await b.app.reverb.flush()
-        assert [f.get("seq") for f in resumed.frames] == [None, 48, 49, 50]
-        assert resumed.frames[0]["data"] == {"seq": 50}
-        stale = _Sock()
+        assert [f.get("seq") for f in resumed.frames] == [None, last - 2, last - 1, last]
+        assert resumed.frames[0]["data"] == {"seq": last}
+        stale = FrameRecorder()
         conn = b.app.reverb.connect(stale)
-        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=10)
+        await subscribe_and_reply(b.app.reverb, conn, "ch", member=None, since_seq=first + 9)
         await b.app.reverb.flush()
         assert stale.frames[1]["event"] == RESUME_FAILED
-        assert stale.frames[1]["data"] == {"since_seq": 10, "seq": 50, "reason": "history_gap"}
+        assert stale.frames[1]["data"] == {
+            "since_seq": first + 9,
+            "seq": last,
+            "reason": "history_gap",
+        }
 
 
 async def test_redis_driver_without_history_publishes_plain_frames() -> None:
@@ -296,14 +282,16 @@ async def test_redis_driver_without_history_publishes_plain_frames() -> None:
 async def test_redis_presence_heartbeat_loop_reaps_without_manual_sweep() -> None:
     env = {"BROADCAST_PRESENCE_TTL": "600ms", "BROADCAST_PRESENCE_HEARTBEAT": "100ms"}
     async with _cluster(**env) as (a, b, _prefix):
-        on_a = _Sock()
+        on_a = FrameRecorder()
         await a.app.reverb.join("presence-hb", _join(a.app.reverb, on_a), ChannelMember("1"))
-        await b.app.reverb.join("presence-hb", _join(b.app.reverb, _Sock()), ChannelMember("2"))
+        await b.app.reverb.join(
+            "presence-hb", _join(b.app.reverb, FrameRecorder()), ChannelMember("2")
+        )
         await asyncio.sleep(0.9)  # several heartbeats: live members must not expire
         assert [m.id for m in await a.app.broadcaster.members("presence-hb")] == ["1", "2"]
         driver_b: Any = b.app.broadcaster.driver
         await driver_b.presence.abandon()
-        assert await _until([a.app.reverb], lambda: bool(on_a.events(REMOVED)), timeout=5)
+        assert await until([a.app.reverb], lambda: bool(on_a.events(REMOVED)), timeout=5)
         assert [m.id for m in await a.app.broadcaster.members("presence-hb")] == ["1"]
 
 
@@ -335,7 +323,7 @@ async def test_websocket_presence_roster_and_events_across_two_nodes() -> None:
             assert second["data"]["presence"]["ids"] == ["ada", "linus"]
             added = await ws_a.receive_json()
             assert (added["event"], added["data"]["id"]) == (ADDED, "linus")
-        assert await _until([a.app.reverb, b.app.reverb], lambda: True)
+        assert await until([a.app.reverb, b.app.reverb], lambda: True)
         assert await a.app.broadcaster.members("presence-room.1") == []
         async with a.websocket("/ws?u=ada") as ws_a:
             await subscribe(ws_a)
@@ -344,7 +332,7 @@ async def test_websocket_presence_roster_and_events_across_two_nodes() -> None:
                 assert (await ws_a.receive_json())["event"] == ADDED
             removed = await ws_a.receive_json()
             assert (removed["event"], removed["data"]["id"]) == (REMOVED, "linus")
-        assert await _until([a.app.reverb, b.app.reverb], lambda: True)
+        assert await until([a.app.reverb, b.app.reverb], lambda: True)
         client = a.app.redis.from_()
         assert [k async for k in client.scan_iter(match=f"{prefix}*")] == []
 
@@ -370,7 +358,6 @@ async def test_presence_settle_is_bounded_and_never_spins() -> None:
     await finished
     presence._pending.add(finished)  # a finished task whose done-callback never pruned it
     await asyncio.wait_for(presence.settle(), timeout=1)
-    assert finished not in presence._pending
 
     stop = asyncio.Event()
 

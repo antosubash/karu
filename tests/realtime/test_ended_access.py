@@ -217,6 +217,53 @@ async def test_logout_of_a_user_that_is_gone_closes_the_socket() -> None:
             await _assert_disconnected(ws)
 
 
+async def test_first_socket_with_a_check_of_its_own_stays_open() -> None:
+    async def own_check(ws: WebSocket) -> None:
+        karu_auth.set_current_user(_User(1))
+        await serve(ws, authenticate=False)
+
+    options = Options(routes=Routes(bare=lambda r: r.websocket("/ws", own_check)))
+    env = {
+        "BROADCAST_DRIVER": "redis",
+        "BROADCAST_PREFIX": f"kea_{secrets.token_hex(4)}",
+        "REDIS_URL": require_redis(),
+    }
+    async with TestClient(options, env=env) as client, client.websocket("/ws") as ws:
+        await _hello(ws)
+        assert (await _subscribe(ws, "news"))["event"] == SUBSCRIPTION_SUCCEEDED
+
+
+async def test_quiet_channel_with_a_socket_timeout_is_not_an_outage() -> None:
+    env = {
+        "BROADCAST_DRIVER": "redis",
+        "BROADCAST_PREFIX": f"kea_{secrets.token_hex(4)}",
+        "REDIS_URL": f"{require_redis()}?socket_timeout=0.1",
+    }
+    options = Options(routes=Routes(bare=lambda r: r.websocket("/ws", lambda ws: serve(ws))))
+    async with TestClient(options, env=env) as client, client.websocket("/ws") as ws:
+        await _hello(ws)
+        await asyncio.sleep(0.4)
+        await ws.send_json({"event": "karu:ping"})
+        assert (await ws.receive_json())["event"] == "karu:pong"
+
+
+async def test_reset_during_shutdown_still_reaches_other_servers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = App(_options())
+    ended: list[str] = []
+
+    async def record(user: str, _channel: str | None) -> None:
+        ended.append(user)
+
+    async with app:
+        monkeypatch.setattr(app.broadcaster.driver, "end_access", record)
+        app._background._closed = True
+        async with app.scope():
+            await app.session_guard.update_password(_User(1), "a new password")
+    assert ended == [user_key(_User(1))]
+
+
 async def test_refused_second_login_closes_the_socket() -> None:
     async with _client() as client:
         await client.get("/login/1")

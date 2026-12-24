@@ -12,6 +12,7 @@ from karu._internal.scope import current_unit
 __all__ = [
     "WS_MIDDLEWARE_SCOPE_KEY",
     "WS_ROUTE_SCOPE_KEY",
+    "WS_UNIT_KEY",
     "HandshakeRejectedError",
     "HandshakeResult",
     "authenticate_websocket",
@@ -22,6 +23,7 @@ __all__ = [
 
 WS_MIDDLEWARE_SCOPE_KEY = "karu.ws_middleware"
 WS_ROUTE_SCOPE_KEY = "karu.ws_route"
+WS_UNIT_KEY = "karu.ws_unit"  # set on the unit of work of a socket
 _logger = logging.getLogger("karu.reverb")
 
 

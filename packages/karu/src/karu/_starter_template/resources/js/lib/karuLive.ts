@@ -23,7 +23,8 @@ const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
 function retryDelay(failedAttempts: number): number {
-  return Math.min(RETRY_BASE_MS * 2 ** failedAttempts, RETRY_MAX_MS);
+  // Spread out, or every browser would come back at once after the server closed them all.
+  return Math.min(RETRY_BASE_MS * 2 ** failedAttempts, RETRY_MAX_MS) * (1 + 2 * Math.random());
 }
 
 /** Whether the server refused the channel, rather than being unable to answer right now. */

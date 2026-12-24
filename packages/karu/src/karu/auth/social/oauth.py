@@ -14,12 +14,12 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from karu._internal.clock import clock_timestamp
-from karu._internal.errors import HttpError
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
 from karu.auth.social._security import (
     IdTokenVerifier,
+    OAuthError,
     consume_pending_atomic,
     verify_id_token,
 )
@@ -39,18 +39,6 @@ __all__ = [
 
 PENDING_LOGIN_SESSION_KEY = "_oauth_pending_login"
 _ERROR_CODE = re.compile(r"[a-z_]{1,64}")
-
-
-class OAuthError(HttpError):
-    """Raised when an OAuth2 redirect, callback binding, or token exchange fails.
-
-    Uses HTTP 400 by contract for all OAuth failures (including state, replay, and
-    client binding mismatches). Callers wanting HTTP 403 for state/binding checks
-    can catch ``OAuthError`` and re-raise ``karu.web.ForbiddenError``.
-    """
-
-    status_code = 400
-    default_detail = "OAuth authentication failed."
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,7 +190,6 @@ class OAuthProvider:
             self.name,
             cfg.client_id,
             clock_timestamp(self._clock),
-            OAuthError,
         )
 
     async def user(self, r: Request) -> SocialUser:
@@ -275,7 +262,6 @@ class OAuthProvider:
                 cfg,
                 str(pending.get("nonce", "")),
                 clock_timestamp(self._clock),
-                OAuthError,
                 verifier=self._id_token_verifier,
                 allow_unverified=self._allow_unverified_id_token,
             )

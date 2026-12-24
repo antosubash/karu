@@ -105,8 +105,9 @@ def test_browser_plural_table_agrees_with_gettext(locale: str) -> None:
 
 
 def test_locale_names_are_normalized() -> None:
-    names = ["pt_br", "PT-BR", "es", "zh_hant_tw", "es-419"]
-    assert [normalize_locale(n) for n in names] == ["pt-BR", "pt-BR", "es", "zh-Hant-TW", "es-419"]
+    names = ["pt_br", "PT-BR", "es", "zh_hant_tw", "es-419", "en_US.UTF-8", "ca@valencia"]
+    tags = ["pt-BR", "pt-BR", "es", "zh-Hant-TW", "es-419", "en-US", "ca"]
+    assert [normalize_locale(n) for n in names] == tags
     for bad in ("", "../etc", "e", "es/.."):
         with pytest.raises(ValueError, match="Invalid locale"):
             normalize_locale(bad)
@@ -230,6 +231,19 @@ def test_script_scanner_finds_text_behind_comments_and_choices() -> None:
     ]
 
 
+def test_script_scanner_joins_escaped_emoji() -> None:
+    ((_, _, strings),) = scan_script(r'_("\uD83D\uDE00 hi")')
+    assert strings == ("\N{GRINNING FACE} hi",)
+
+
+def test_the_apps_general_file_beats_a_packages_regional_one(tmp_path: Path) -> None:
+    write_po(tmp_path / "app", "es", pair("Hi", "App"))
+    write_po(tmp_path / "app", "es_MX", "")
+    write_po(tmp_path / "package", "es_MX", pair("Hi", "Paquete"))
+    translations = Translations(tmp_path / "app", package_paths=[tmp_path / "package"])
+    assert translations.catalog("es-MX").gettext("Hi") == "App"
+
+
 def test_chinese_readers_get_their_script(tmp_path: Path) -> None:
     def match(wanted: str, *locales: str) -> str | None:
         root = tmp_path / "-".join(locales)
@@ -254,6 +268,7 @@ def test_framework_messages_cover_rules_errors_and_pydantic() -> None:
         "{model} not found.",
         "CSRF token mismatch: no active session.",
         "OAuth authentication failed.",
+        "OAuth pending login state has expired.",
         "Input should be a valid dictionary or instance of {class_name}",
         "Input should be null",
     ):

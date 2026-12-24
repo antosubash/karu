@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Karu's own validation rules use the names from a model's `labels()`, as Pydantic's messages already did.
+- The app doesn't start when `APP_LOCALE` is not a language name such as `es` or `pt_BR`.
 
 ## [0.2.0] - 2026-12-23
 

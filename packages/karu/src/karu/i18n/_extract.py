@@ -219,7 +219,9 @@ def _unescape_script(text: str) -> str:
             return chr(int(code, 16))
         return "" if match[4] else _SCRIPT_ESCAPES.get(match[5], match[5])
 
-    return _SCRIPT_ESCAPE_RE.sub(replace, text)
+    unescaped = _SCRIPT_ESCAPE_RE.sub(replace, text)
+    # An emoji may be written as two escapes, which are one character in Python.
+    return unescaped.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _script_argument_has_text(source: str, position: int) -> bool:

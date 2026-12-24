@@ -8,7 +8,7 @@ from karu import __version__, config, inertia
 from karu.i18n import SetLocale
 from karu.i18n import gettext as _
 from karu.vite import build_asset_handler
-from karu.web import Request, Response
+from karu.web import NotFoundError, Request, Response
 from karu.web import json as json_response
 
 _PUBLIC_ROOT = Path(__file__).resolve().parent.parent.parent / "public"
@@ -45,7 +45,7 @@ async def _render_not_found(r: Request) -> Response:
     is_inertia = r.headers.get("x-inertia", "").lower() == "true"
     accept = r.headers.get("accept", "").lower()
     if r.path.startswith("/api/") or (not is_inertia and "application/json" in accept):
-        return json_response({"message": "Not Found"}, status=404)
+        raise NotFoundError()
     return await inertia.render(
         "Error",
         {"status": 404, "message": _("Page not found.")},

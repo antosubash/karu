@@ -111,6 +111,9 @@ msgstr "Error al leer el atributo: {error}"
 msgid "Extra inputs are not permitted"
 msgstr "No se permiten campos adicionales"
 
+msgid "Failed to decode OAuth id_token payload."
+msgstr "No se pudo leer el contenido del id_token de OAuth."
+
 msgid "Field required"
 msgstr "Este campo es obligatorio"
 
@@ -322,6 +325,9 @@ msgstr "La solicitud no contiene JSON válido."
 msgid "Invalid JSON: {error}"
 msgstr "JSON no válido: {error}"
 
+msgid "Invalid OAuth state parameter."
+msgstr "El parámetro state de OAuth no es válido."
+
 #, python-brace-format
 msgid "Invalid datetime object, got {error}"
 msgstr "Fecha y hora no válidas: {error}"
@@ -355,6 +361,9 @@ msgstr "El JSON debe ser un texto o bytes"
 msgid "Keys should be strings"
 msgstr "Las claves deben ser textos"
 
+msgid "Malformed OAuth id_token."
+msgstr "El id_token de OAuth no tiene el formato correcto."
+
 msgid "Malformed expires parameter."
 msgstr "El parámetro expires no tiene el formato correcto."
 
@@ -373,6 +382,12 @@ msgstr "Falta el código de autorización de OAuth."
 msgid "Missing URL signature."
 msgstr "Falta la firma de la URL."
 
+msgid "Missing expected OAuth nonce for id_token verification."
+msgstr "Falta el nonce de OAuth para verificar el id_token."
+
+msgid "Missing or already-consumed OAuth pending login state."
+msgstr "Este inicio de sesión no existe o ya se ha usado. Vuelve a empezar."
+
 msgid "Missing signature or expires parameter."
 msgstr "Falta el parámetro signature o expires."
 
@@ -388,12 +403,51 @@ msgstr "No encontrado"
 msgid "OAuth authentication failed."
 msgstr "No se pudo iniciar sesión con OAuth."
 
+msgid "OAuth callback requires an active session."
+msgstr "La respuesta de OAuth necesita una sesión activa."
+
+msgid "OAuth client_id mismatch."
+msgstr "El client_id de OAuth no coincide."
+
+msgid "OAuth id_token audience mismatch."
+msgstr "El id_token de OAuth es para otra aplicación."
+
+msgid "OAuth id_token has expired or is missing exp."
+msgstr "El id_token de OAuth ha caducado o no incluye exp."
+
+msgid "OAuth id_token is missing nonce claim."
+msgstr "El id_token de OAuth no incluye el nonce."
+
+msgid "OAuth id_token nonce mismatch."
+msgstr "El nonce del id_token de OAuth no coincide."
+
+msgid "OAuth id_token payload must be a JSON object."
+msgstr "El contenido del id_token de OAuth debe ser un objeto JSON."
+
+msgid "OAuth id_token requires an id_token_verifier (pass allow_unverified_id_token=True only for direct-TLS or trusted token endpoints)."
+msgstr "El id_token de OAuth necesita un id_token_verifier (usa allow_unverified_id_token=True solo con servicios de tokens de confianza o con TLS directo)."
+
+msgid "OAuth id_token signature verification failed."
+msgstr "No se pudo verificar la firma del id_token de OAuth."
+
+msgid "OAuth id_token verifier returned non-mapping claims."
+msgstr "El verificador del id_token de OAuth no devolvió un objeto."
+
+msgid "OAuth pending login state has expired."
+msgstr "El inicio de sesión ha caducado. Vuelve a empezar."
+
 #, python-brace-format
 msgid "OAuth provider '{name}' has no default OAuthConfig."
 msgstr "El proveedor de OAuth '{name}' no tiene un OAuthConfig predeterminado."
 
+msgid "OAuth provider mismatch."
+msgstr "El proveedor de OAuth no coincide."
+
 msgid "OAuth redirect requires an active session."
 msgstr "La redirección de OAuth necesita una sesión activa."
+
+msgid "OAuth state has already been consumed."
+msgstr "Este inicio de sesión ya se ha usado."
 
 msgid "OAuth token endpoint returned a non-object payload."
 msgstr "El servicio de tokens de OAuth no devolvió un objeto."
@@ -401,6 +455,9 @@ msgstr "El servicio de tokens de OAuth no devolvió un objeto."
 #, python-brace-format
 msgid "OAuth token exchange failed with status {status}."
 msgstr "El intercambio de tokens de OAuth falló con el estado {status}."
+
+msgid "OAuth token response contains an invalid id_token."
+msgstr "La respuesta de OAuth contiene un id_token no válido."
 
 msgid "OAuth token response missing access_token."
 msgstr "Falta access_token en la respuesta de OAuth."

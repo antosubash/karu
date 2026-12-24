@@ -50,10 +50,10 @@ export function createI18n(props?: I18nProps): I18n {
   const { locale = "en", locales = ["en"], catalogs = [] } = props ?? {};
 
   function translate(key: string, message: string, values: Values): string {
-    for (const { messages } of catalogs) {
+    for (const { messages, plural: table } of catalogs) {
       const found = Object.hasOwn(messages, key) ? messages[key] : undefined;
       if (found !== undefined) {
-        return fill(typeof found === "string" ? found : found[0], values);
+        return fill(typeof found === "string" ? found : pluralForm(found, table, 1), values);
       }
     }
     return fill(message, values);

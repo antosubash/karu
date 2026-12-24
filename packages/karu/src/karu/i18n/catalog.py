@@ -50,8 +50,8 @@ _logger = logging.getLogger("karu.i18n")
 
 
 def normalize_locale(raw: str) -> str:
-    """Return ``raw`` as a language tag: ``pt_br`` and ``PT-BR`` both become ``pt-BR``."""
-    text = raw.strip()
+    """Return ``raw`` as a language tag: ``pt_br`` and ``pt_BR.UTF-8`` both become ``pt-BR``."""
+    text = re.split("[.@]", raw.strip(), maxsplit=1)[0]
     if not _LOCALE_RE.fullmatch(text):
         raise ValueError(f"Invalid locale {raw!r}; expected a name such as 'es' or 'pt-BR'.")
     language, *rest = re.split(r"[-_]", text)
@@ -183,8 +183,8 @@ class Translations:
                 sources = [own, *packages] if domain == MESSAGES_DOMAIN else [own]
                 paths = [
                     source[name] / "LC_MESSAGES" / f"{domain}.po"
-                    for name in names
                     for source in sources
+                    for name in names
                     if name in source
                 ]
                 found = [c for p in paths if p.is_file() and (c := compile_file(p)) is not None]

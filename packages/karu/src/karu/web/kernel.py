@@ -98,15 +98,22 @@ class Kernel:
         base = self._middleware.for_name(route.stack).without(route.without_middleware)
         return (*base, *route.middleware) if route.middleware else base
 
+    def _is_page(self, request: Request) -> bool:
+        if is_api_path(request.path, self._api_prefix):
+            return False
+        if request.headers.get("sec-fetch-dest", "") in ("image", "script", "style", "font"):
+            return False
+        accept = request.headers.get("accept", "").lower()
+        return request.is_inertia or "text/html" in accept or accept in ("", "*/*")
+
     async def _run_fallback(self, request: Request, fallback: Fallback) -> Response:
         chain = guard_handler(fallback.handler)
         if fallback.stack is not None:
-            # Only pages run the group: an unknown API address must not start a session, and a
-            # missing image must not use up the messages flashed for the next page. The others
-            # don't reach the handler either, which would then lack the group's access checks.
-            accept = request.headers.get("accept", "").lower()
-            page = request.is_inertia or "text/html" in accept or accept in ("", "*/*")
-            if not page or is_api_path(request.path, self._api_prefix):
+            # In the web stack only pages run the group: an unknown API address must not start a
+            # session, and a missing asset must not use up the messages flashed for the next
+            # page. The others don't reach the handler either, which would then lack the group's
+            # access checks.
+            if fallback.stack == "web" and not self._is_page(request):
                 raise NotFoundError()
             base = self._middleware.for_name(fallback.stack).without(fallback.without)
             chain = compose((*base, *fallback.middleware), chain)

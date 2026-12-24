@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A route handler or fallback that returns something other than a `Response` now fails with a `TypeError` that says so.
 - A missing row (`get_one()`, `one()`) answers `404` and a duplicate unique value answers `409`. Both answered `500`, and are no longer logged as errors. Catch them as before with `NotFoundError` and `UniqueViolationError`.
-- To give your 404 page the visitor's language and session, move `router.fallback(...)` into your web routes group. A `fallback()` inside a group now runs behind that group's middleware for page requests (API paths and assets get a plain `404`), and one inside a group with a prefix, domain, limits or constraints stops startup.
+- To give your 404 page the visitor's language and session, move `router.fallback(...)` into your web routes group. A `fallback()` inside a group now runs behind that group's middleware (in a `web` group only for page requests; API paths and assets get a plain `404`), and one inside a group with a prefix, domain, limits or constraints stops startup.
 
 ### Fixed
 

@@ -169,8 +169,10 @@ class Router:
         stack: str | None = None
         mw: tuple[Any, ...] = ()
         without: list[Any] = []
+        default = self._default_stack
         for scope in self._scopes:
             if scope.implicit:
+                default = scope.stack or default
                 continue
             unusable = (
                 scope.prefix, scope.domain, scope.constraints, scope.limits,
@@ -182,7 +184,7 @@ class Router:
                     "fallback() answers every unmatched address, so it can only be in a group "
                     "that sets middleware, a stack or a name."
                 )
-            stack = stack or self._default_stack
+            stack = stack or default
             if scope.stack is not None:
                 stack = scope.stack
             mw = (*exclude_middleware(mw, scope.without), *scope.middleware)

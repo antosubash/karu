@@ -11,13 +11,14 @@ from karu.config import LogConfig
 from karu.config.env import read_testing_env
 from karu.db import CheckViolationError, NotFoundError, UniqueViolationError, translate_db_error
 from karu.log.logger import create_logger
-from karu.middleware import MiddlewareStacks
+from karu.middleware import MiddlewareStacks, Next
 from karu.routing import Router
 from karu.session import MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
 from karu.view import ViewEngine
 from karu.web import (
     Errors,
+    ForbiddenError,
     Request,
     Response,
     TooManyAttemptsError,
@@ -222,3 +223,18 @@ async def test_an_api_fallback_still_registers() -> None:
     options = Options(env=read_testing_env({}), routes=Routes(api=lambda r: r.fallback(not_found)))
     async with TestClient(options) as client:
         (await client.get("/nope", headers=_JSON)).assert_json({"by": "api"})
+
+
+async def test_a_grouped_api_fallback_runs_the_group_of_the_api_stack() -> None:
+    async def not_found(request: Request) -> Response:
+        return json_response({"by": "api"}, status=404)
+
+    async def guard(request: Request, next: Next) -> Response:
+        raise ForbiddenError()
+
+    def routes(r: Router) -> None:
+        r.middleware(guard).group(lambda g: g.fallback(not_found))
+
+    options = Options(env=read_testing_env({}), routes=Routes(api=routes))
+    async with TestClient(options) as client:
+        (await client.get("/api/nope", headers=_JSON)).assert_status(403)

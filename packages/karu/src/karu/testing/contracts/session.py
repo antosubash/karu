@@ -25,7 +25,10 @@ async def contract_session_store(store: Any) -> None:
 
         # Write & read
         payload = {"user": "ada", "roles": ["admin"], "count": 3, "active": True}
-        await store.write(live_id, payload, 30.0)
+        check(
+            await store.write(live_id, payload, 30.0) is True,
+            "write() must return True once the session is stored",
+        )
         check(await store.read(live_id) == payload, "read() payload mismatch after write()")
 
         # Overwrite existing session

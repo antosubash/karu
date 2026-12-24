@@ -13,7 +13,6 @@ from karu.auth.contracts import (
     Users,
     authenticatable_type_error,
 )
-from karu.dates import now as date_now
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 
@@ -35,7 +34,6 @@ class ModelUsers[U]:
         email_col: str = "email",
         password_col: str = "password",  # noqa: S107 - column name
         remember_token_col: str = "remember_token",  # noqa: S107 - column name
-        email_verified_at_col: str = "email_verified_at",
         db: DB | None = None,
     ) -> None:
         self._model_cls = model_cls
@@ -46,7 +44,6 @@ class ModelUsers[U]:
         self._email_field = fields.get(self._email_col, self._email_col)
         self._password_field = fields.get(self._password_col, self._password_col)
         self._remember_token_col = validate_identifier(remember_token_col)
-        self._email_verified_at_col = validate_identifier(email_verified_at_col)
         self._db = db
 
     def _resolve_db(self) -> DB:
@@ -82,7 +79,7 @@ class ModelUsers[U]:
         exact = (u for u in matches if getattr(u, self._email_field) == typed)
         return next(exact, matches[0] if matches else None)
 
-    async def _update(self, user: U, column: str, value: Any) -> None:
+    def _require_own(self, user: U) -> Authenticatable:
         if not isinstance(user, Authenticatable):
             raise authenticatable_type_error(user)
         if not isinstance(user, self._model_cls):  # its id would name someone else's row here
@@ -91,12 +88,12 @@ class ModelUsers[U]:
                 f"This ModelUsers stores {stores}, not {type(user).__name__}: use the provider "
                 f"for {type(user).__name__}."
             )
-        await (
-            self._resolve_db()
-            .table(self._spec.table)
-            .where(self._spec.pk_column, user.auth_id())
-            .update({column: value})
-        )
+        return user
+
+    async def _update(self, user: U, column: str, value: Any) -> None:
+        user_id = self._require_own(user).auth_id()
+        rows = self._resolve_db().table(self._spec.table)
+        await rows.where(self._spec.pk_column, user_id).update({column: value})
 
     async def update_remember_token(self, user: U, raw_token: str | None) -> None:
         hashed = hash_remember_token(raw_token) if raw_token is not None else None
@@ -110,5 +107,13 @@ class ModelUsers[U]:
     async def mark_email_as_verified(self, user: U) -> None:
         if not isinstance(user, MustVerifyEmail):
             raise TypeError(f"User {type(user).__name__} must implement MustVerifyEmail.")
-        await self._update(user, self._email_verified_at_col, date_now())
+        self._require_own(user)
+        before = {field: getattr(user, field) for field in self._spec.field_to_column}
         user.mark_email_as_verified()
+        changes = {
+            field: getattr(user, field)
+            for field, value in before.items()
+            if getattr(user, field) != value
+        }
+        if changes:
+            await model.update(user, changes, db=self._resolve_db())

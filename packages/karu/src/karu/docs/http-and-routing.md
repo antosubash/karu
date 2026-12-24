@@ -190,7 +190,7 @@ Low-level helpers exported by `karu.urls`: `EXPIRES_PARAM`, `SIGNATURE_PARAM`, `
 Protect signed routes with `karu.middleware.ValidateSignature`. A signed link covers:
 
 - the path and the query. Parameters named in `ignore=` can be added or changed later, such as tracking parameters. `expires` always counts.
-- the domain, when the route has a fixed one of its own (`router.domain("admin.example.com")`), so the link doesn't work on another domain. Links to routes without a domain, or with a wildcard one, are not tied to a domain.
+- the domain, when the route has a fixed one of its own (`router.domain("admin.example.com")`), so the link doesn't work on another domain. Links to routes without a domain, with a wildcard one, or with the domain of `APP_URL` itself are not tied to a domain.
 
 ## Cookies (`karu.cookie`)
 

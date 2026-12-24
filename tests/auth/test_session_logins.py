@@ -12,7 +12,7 @@ from typing import Annotated, Any
 import pytest
 from argon2.exceptions import VerificationError
 
-from karu import Options, Routes, model
+from karu import App, Options, Routes, model
 from karu.auth import (
     Authenticate,
     LoggedOut,
@@ -211,6 +211,18 @@ async def _site(
         await db.close()
 
 
+def _serve_from_replica(monkeypatch: pytest.MonkeyPatch, site: _Site, stale: Customer) -> None:
+    """Find ``stale`` unless the primary is asked, like a replica that lags behind."""
+    find_by_id = site.users.find_by_id
+
+    async def from_replica(user_id: int | str) -> Customer | None:
+        if is_writer_forced(site.app.db.identity):
+            return await find_by_id(user_id)
+        return stale
+
+    monkeypatch.setattr(site.users, "find_by_id", from_replica)
+
+
 # --- who counts as logged in -----------------------------------------------------------------
 
 
@@ -279,14 +291,7 @@ async def test_replica_that_lags_behind_does_not_end_a_new_login(
         await site.login(remember=True)
         stale = await site.customer()
         (await site.client.post("/change-password")).assert_status(204)
-        find_by_id = site.users.find_by_id
-
-        async def from_replica(user_id: int | str) -> Customer | None:
-            if is_writer_forced(site.app.db.identity):
-                return await find_by_id(user_id)
-            return stale
-
-        monkeypatch.setattr(site.users, "find_by_id", from_replica)
+        _serve_from_replica(monkeypatch, site, stale)
         assert await site.status("/me") == 200
         assert await site.status("/me", site.cookies("remember")) == 200
 
@@ -410,6 +415,20 @@ async def test_logout_cancels_remember_cookies_of_a_user_bound_by_other_means() 
         assert await site.status("/me", laptop) == 401
 
 
+async def test_logout_after_a_password_change_in_one_transaction_stays_logged_out() -> None:
+    async def leave(request: Request) -> Response:
+        guard = request.app.session_guard
+        async with request.app.db.transaction():
+            await guard.update_password(await guard.authenticate_request(request), "new-password")
+            await guard.logout(request)
+        return no_content()
+
+    async with _site(handlers={"/leave": leave}) as site:
+        await site.login(remember=True)
+        assert await site.status("/leave") == 204
+        assert await site.status("/me") == 401
+
+
 async def test_password_change_that_is_rolled_back_keeps_the_login() -> None:
     async def change(request: Request) -> Response:
         guard = request.app.session_guard
@@ -439,6 +458,37 @@ async def test_remember_me_keeps_the_token_that_the_primary_has(
         await site.login(remember=True)
         assert await site.status("/me", site.cookies("remember")) == 200
         assert await site.status("/me", laptop) == 200
+
+
+@pytest.mark.parametrize("driver", ["memory", "database"])
+async def test_request_that_regenerates_the_session_does_not_undo_logout(driver: str) -> None:
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(request: Request) -> Response:
+        request.session.regenerate()
+        started.set()
+        await finish.wait()
+        return no_content()
+
+    async with _site(driver, handlers={"/slow": slow}) as site:
+        await site.login()
+        running = asyncio.create_task(site.client.get("/slow"))
+        await started.wait()
+        (await site.client.post("/logout")).assert_status(204)
+        finish.set()
+        assert "set-cookie" not in (await running).headers
+        assert await site.status("/me") == 401
+
+
+async def test_replica_does_not_bring_back_a_cancelled_remember_cookie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _site() as site:
+        await site.login(remember=True)
+        phone = site.cookies("remember")
+        _serve_from_replica(monkeypatch, site, await site.customer())
+        (await site.client.post("/logout")).assert_status(204)
+        assert await site.status("/me", phone) == 401
 
 
 async def test_failing_logout_listener_is_reported_and_the_user_is_logged_out(
@@ -663,3 +713,12 @@ async def test_guest_returns_to_a_non_ascii_page_after_login() -> None:
         assert (await site.client.get(path, headers=HTML)).status_code == 302
         location = (await site.client.get("/back", headers=HTML)).headers["location"]
         assert location.endswith(path)
+
+
+async def test_default_guard_works_after_the_app_is_started_again() -> None:
+    options = Options(env=read_testing_env({"APP_KEY": generate_key()}), users=ModelUsers(Customer))
+    app = App(options)
+    for _ in range(2):
+        async with TestClient(app):
+            guard = app.session_guard
+            assert not await guard.check_password(Customer(email="a", password=""), PASSWORD)

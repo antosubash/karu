@@ -68,7 +68,7 @@ def current_session() -> Session | None:
 class Session:
     """Per-request JSON-serializable session state with flash data, errors, and CSRF token."""
 
-    __slots__ = ("_data", "_dirty", "_id", "_old_ids", "_regenerated", "_stored")
+    __slots__ = ("_data", "_dirty", "_id", "_loaded_id", "_old_ids", "_regenerated")
 
     def __init__(
         self,
@@ -84,7 +84,7 @@ class Session:
         self._data: dict[str, Any] = dict(data) if data is not None else {}
         self._old_ids: list[str] = []
         self._regenerated = False
-        self._stored = not self._dirty
+        self._loaded_id = None if self._dirty else self._id
 
     @property
     def id(self) -> str:
@@ -101,7 +101,16 @@ class Session:
     @property
     def is_stored(self) -> bool:
         """True while the session still has the id it was loaded from the store with."""
-        return self._stored
+        return self._loaded_id == self._id
+
+    @property
+    def loaded_id(self) -> str | None:
+        """The id of the stored session this one continues, also after ``regenerate()``."""
+        return self._loaded_id
+
+    def start_over(self) -> None:
+        """Stop depending on the stored session: saved even if a logout has destroyed that one."""
+        self._loaded_id = None
 
     @property
     def old_ids(self) -> tuple[str, ...]:
@@ -164,13 +173,13 @@ class Session:
             self._old_ids.append(previous)
         self._id = generate_session_id()
         self._regenerated = True
-        self._stored = False
         self.regenerate_token()
         return self._id
 
     def invalidate(self) -> str:
         """Drop all data and start over with a new id and CSRF token."""
         self._data.clear()
+        self.start_over()
         return self.regenerate(destroy_old=True)
 
     def token(self) -> str:

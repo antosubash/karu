@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import math
 import secrets
-from collections.abc import Callable
 from typing import Any
 
 from karu._internal.clock import clock_timestamp
@@ -92,7 +91,7 @@ def _is_acting_as(request: Request, sess: Session) -> bool:
     return acting_as is not None and acting_as == sess.user_id
 
 
-def _is_login_of(sess: Session, u: Authenticatable) -> bool:
+def _is_login_of(sess: Session, u: object) -> bool:
     """Return True if a user of ``u``'s type logged in to this session, now or long ago."""
     login = sess.get(_LOGIN_KEY)
     return isinstance(login, dict) and login.get("type") == user_type_name(u)
@@ -152,6 +151,7 @@ class SessionGuard[U]:
         if sess is None:
             return
         sess.regenerate(destroy_old=True)
+        sess.start_over()
         sess.user_id = u.auth_id()
         proof = sign_message(_sign_keys(request), _login_message(u, "session"))
         sess.put(_LOGIN_KEY, {"type": user_type_name(u), "proof": proof})
@@ -171,26 +171,17 @@ class SessionGuard[U]:
             raise authenticatable_type_error(found)
         return found
 
-    async def _find_user(self, user_id: int | str, accepts: Callable[[Any], bool]) -> U | None:
-        """Return the user if ``accepts`` agrees, or else as the primary database has it.
-
-        A replica that lags behind still has the old password hash just after a change.
-        """
-        found = await self._load_user(user_id)
-        if found is None or not accepts(found):
-            with reading_from_primary():
-                found = await self._load_user(user_id)
-        return found
-
     async def _session_user(self, request: Request) -> U | None:
         sess = request.session
         if sess is None or sess.user_id is None:
             return None
-        # A login of another type of user is refused whatever the primary says.
-        found = await self._find_user(
-            sess.user_id,
-            lambda u: self._holds_login(request, sess, u) or not _is_login_of(sess, u),
-        )
+        found = await self._load_user(sess.user_id)
+        if isinstance(found, Authenticatable) and self._holds_login(request, sess, found):
+            return found
+        if found is None or _is_login_of(sess, found):
+            # A replica that lags behind still has the old password hash just after a change.
+            with reading_from_primary():
+                found = await self._load_user(sess.user_id)
         if not isinstance(found, Authenticatable):
             return None
         if self._holds_login(request, sess, found):
@@ -260,7 +251,8 @@ class SessionGuard[U]:
         sent = self._read_remember_cookie(request)
         if sent is None:
             return None
-        found = await self._find_user(sent["id"], lambda u: self._is_remembered(request, u))
+        with reading_from_primary():  # a replica may not know yet that a logout cancelled it
+            found = await self._load_user(sent["id"])
         if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
             return None
         self._start_session(request, found)
@@ -416,7 +408,11 @@ class SessionGuard[U]:
         await self._users.update_password(u, await hasher.make(password))
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
 
+        session_id = sess.id if sess is not None else None
+
         def renew_login() -> None:
+            if sess is not None and sess.id != session_id:
+                return  # logged out, or in again, in the same transaction
             if request is not None and is_here:
                 self._start_session(request, u)
             if request is not None and is_remembered:

@@ -162,8 +162,6 @@ class StartSession:
     ) -> Cookie | None:
         """Store the session and return its cookie, or None if it was destroyed meanwhile."""
         sess.age_flash_data()
-        for old_id in sess.old_ids:
-            await store.destroy(old_id)
 
         if isinstance(store, CookieSessionStore):
             try:
@@ -174,6 +172,9 @@ class StartSession:
                 cookie = self._sealed_cookie(store, sess, settings)  # the errors still show
             _mark_pre_encrypted(settings.name)
         else:
+            for old_id in sess.old_ids:
+                if not await store.destroy(old_id) and old_id == sess.loaded_id:
+                    return None
             written = await store.write(
                 sess.id,
                 sess.all(),

@@ -12,17 +12,19 @@ if TYPE_CHECKING:
 
 __all__ = ["register_resource", "register_singleton", "singularize"]
 
-_RESOURCE_VERBS: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
-    ("index", ("GET", "HEAD"), "", False),
-    ("create", ("GET", "HEAD"), "/create", False),
-    ("store", ("POST",), "", False),
-    ("show", ("GET", "HEAD"), "/{param}", True),
-    ("edit", ("GET", "HEAD"), "/{param}/edit", True),
-    ("update", ("PUT", "PATCH"), "/{param}", True),
-    ("destroy", ("DELETE",), "/{param}", True),
+type _Verb = tuple[str, tuple[str, ...], str]
+
+_RESOURCE_VERBS: tuple[_Verb, ...] = (
+    ("index", ("GET", "HEAD"), ""),
+    ("create", ("GET", "HEAD"), "/create"),
+    ("store", ("POST",), ""),
+    ("show", ("GET", "HEAD"), "/{param}"),
+    ("edit", ("GET", "HEAD"), "/{param}/edit"),
+    ("update", ("PUT", "PATCH"), "/{param}"),
+    ("destroy", ("DELETE",), "/{param}"),
 )
 
-_SINGLETON_VERBS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+_SINGLETON_VERBS: tuple[_Verb, ...] = (
     ("show", ("GET", "HEAD"), ""),
     ("create", ("GET", "HEAD"), "/create"),
     ("store", ("POST",), ""),
@@ -46,25 +48,16 @@ def _resolve_handler(target: Any, action: str) -> Handler | None:
 
 
 def _resolve_action_middleware(
-    middleware: Sequence[Any] | Mapping[str, Any] | None,
+    middleware: Any,
     action: str,
 ) -> tuple[Any, ...]:
     if middleware is None:
         return ()
     if isinstance(middleware, Mapping):
-        shared = middleware.get("*", ())
-        specific = middleware.get(action, ())
-        shared_seq = (
-            tuple(shared)
-            if isinstance(shared, (list, tuple))
-            else ((shared,) if shared is not None else ())
+        return (
+            *_resolve_action_middleware(middleware.get("*"), action),
+            *_resolve_action_middleware(middleware.get(action), action),
         )
-        spec_seq = (
-            tuple(specific)
-            if isinstance(specific, (list, tuple))
-            else ((specific,) if specific is not None else ())
-        )
-        return (*shared_seq, *spec_seq)
     if isinstance(middleware, (list, tuple)):
         return tuple(middleware)
     return (middleware,)
@@ -110,6 +103,40 @@ def _build_nested_base(
     return "/" + "/".join(parts)
 
 
+def _register_verbs(
+    kind: str,
+    verbs: Sequence[_Verb],
+    router: Router,
+    name: str,
+    target: Any,
+    *,
+    only: Sequence[str] | None,
+    except_: Sequence[str] | None,
+    middleware: Sequence[Any] | Mapping[str, Any] | None,
+    parameter: str | Mapping[str, str] | None,
+) -> list[Route]:
+    segments = [s.strip() for s in name.strip(".").split(".") if s.strip()]
+    if not segments:
+        raise ValueError(f"{kind} name must not be empty.")
+    base_uri = _build_nested_base(segments, parameter)
+    leaf_param = _param_for_segment(segments[-1], parameter, is_leaf=True)
+    selected = _select_actions([action for action, _, _ in verbs], only, except_)
+    created: list[Route] = []
+
+    for action, methods, suffix in verbs:
+        if action not in selected:
+            continue
+        handler = _resolve_handler(target, action)
+        if handler is None:
+            if only is not None:
+                raise ValueError(f"{kind} {name!r} is missing handler for action {action!r}.")
+            continue
+        uri = base_uri + suffix.replace("{param}", "{" + leaf_param + "}")
+        route = router.match(methods, uri, handler).name(f"{'.'.join(segments)}.{action}")
+        created.append(route.middleware(*_resolve_action_middleware(middleware, action)))
+    return created
+
+
 def register_resource(
     router: Router,
     name: str,
@@ -121,33 +148,17 @@ def register_resource(
     parameter: str | Mapping[str, str] | None = None,
 ) -> list[Route]:
     """Register RESTful CRUD routes for a resource (supports nested 'posts.comments')."""
-    segments = [s.strip() for s in name.strip(".").split(".") if s.strip()]
-    if not segments:
-        raise ValueError("Resource name must not be empty.")
-    base_uri = _build_nested_base(segments, parameter)
-    leaf_param = _param_for_segment(segments[-1], parameter, is_leaf=True)
-    route_prefix = ".".join(segments)
-
-    available_names = [entry[0] for entry in _RESOURCE_VERBS]
-    selected = set(_select_actions(available_names, only, except_))
-    explicit_only = only is not None
-    created: list[Route] = []
-
-    for action, methods, suffix, _needs_param in _RESOURCE_VERBS:
-        if action not in selected:
-            continue
-        handler = _resolve_handler(target, action)
-        if handler is None:
-            if explicit_only:
-                raise ValueError(f"Resource {name!r} is missing handler for action {action!r}.")
-            continue
-        uri = base_uri + suffix.format(param="{" + leaf_param + "}")
-        route = router.match(methods, uri, handler).name(f"{route_prefix}.{action}")
-        mw = _resolve_action_middleware(middleware, action)
-        if mw:
-            route.middleware(*mw)
-        created.append(route)
-    return created
+    return _register_verbs(
+        "Resource",
+        _RESOURCE_VERBS,
+        router,
+        name,
+        target,
+        only=only,
+        except_=except_,
+        middleware=middleware,
+        parameter=parameter,
+    )
 
 
 def register_singleton(
@@ -161,29 +172,14 @@ def register_singleton(
     parameter: str | Mapping[str, str] | None = None,
 ) -> list[Route]:
     """Register RESTful singleton routes (supports nested 'posts.meta')."""
-    segments = [s.strip() for s in name.strip(".").split(".") if s.strip()]
-    if not segments:
-        raise ValueError("Singleton resource name must not be empty.")
-    base_uri = _build_nested_base(segments, parameter)
-    route_prefix = ".".join(segments)
-
-    available_names = [entry[0] for entry in _SINGLETON_VERBS]
-    selected = set(_select_actions(available_names, only, except_))
-    explicit_only = only is not None
-    created: list[Route] = []
-
-    for action, methods, suffix in _SINGLETON_VERBS:
-        if action not in selected:
-            continue
-        handler = _resolve_handler(target, action)
-        if handler is None:
-            if explicit_only:
-                raise ValueError(f"Singleton {name!r} is missing handler for action {action!r}.")
-            continue
-        uri = base_uri + suffix
-        route = router.match(methods, uri, handler).name(f"{route_prefix}.{action}")
-        mw = _resolve_action_middleware(middleware, action)
-        if mw:
-            route.middleware(*mw)
-        created.append(route)
-    return created
+    return _register_verbs(
+        "Singleton",
+        _SINGLETON_VERBS,
+        router,
+        name,
+        target,
+        only=only,
+        except_=except_,
+        middleware=middleware,
+        parameter=parameter,
+    )

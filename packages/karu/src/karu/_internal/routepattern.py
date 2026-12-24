@@ -51,12 +51,14 @@ class CompiledPattern:
     has_optional: bool
 
 
+def normalize_path(path: str) -> str:
+    """Give a request path one leading slash and no trailing slash, keeping any spaces."""
+    return "/" + path.strip("/")
+
+
 def normalize_uri(uri: str) -> str:
-    """Ensure uri starts with '/' and has no trailing slash (except root '/')."""
-    cleaned = "/" + uri.strip().lstrip("/")
-    if len(cleaned) > 1:
-        cleaned = cleaned.rstrip("/")
-    return cleaned or "/"
+    """Normalize a configured route URI like ``normalize_path``, and trim outer whitespace."""
+    return normalize_path(uri.strip())
 
 
 def parse_pattern(uri: str) -> CompiledPattern:

@@ -45,6 +45,7 @@ from karu.middleware import HandleCORS
 from karu.routing import Router
 from karu.testing import call_asgi
 from karu.urls import Generator
+from karu.web.body import BoundedReceive
 from karu.web.form import parse_form_data
 from karu.web.send import send_stream
 
@@ -159,27 +160,25 @@ async def test_streaming_single_producer_preserves_contextvars_and_cleans_up() -
             closed_event.set()
 
     sent: list[dict[str, Any]] = []
-    disconnect_event = asyncio.Event()
 
     async def send(msg: MutableMapping[str, Any]) -> None:
         sent.append(dict(msg))
         if msg.get("type") == "http.response.body" and msg.get("body") == b"chunk-1":
-            disconnect_event.set()
+            bounded.disconnected.set()
 
     async def receive() -> dict[str, Any]:
-        await disconnect_event.wait()
+        await bounded.disconnected.wait()
         return {"type": "http.disconnect"}
 
+    bounded = BoundedReceive(receive, max_bytes=1024)
     resp = web.stream(stream_gen())
-    status, client_gone = await send_stream(
+    status = await send_stream(
         send,
-        receive,
+        bounded,
         resp,
         head_request=False,
-        disconnect_event=disconnect_event,
     )
     assert status == 200
-    assert client_gone is True
     assert closed_event.is_set()
     assert events == ["yield-1", "closed"]
     assert producer_tasks[0] is not None
@@ -213,10 +212,9 @@ async def test_streaming_single_producer_preserves_contextvars_and_cleans_up() -
     outer = asyncio.create_task(
         send_stream(
             noop_send,
-            wait_receive,
+            BoundedReceive(wait_receive, max_bytes=1024),
             web.stream(cancel_gen()),
             head_request=False,
-            disconnect_event=asyncio.Event(),
         )
     )
     await started.wait()
@@ -236,10 +234,9 @@ async def test_streaming_single_producer_preserves_contextvars_and_cleans_up() -
     with pytest.raises(ValueError, match="stream failed"):
         await send_stream(
             noop_send,
-            wait_receive,
+            BoundedReceive(wait_receive, max_bytes=1024),
             web.stream(boom_gen()),
             head_request=False,
-            disconnect_event=asyncio.Event(),
         )
 
 
@@ -347,6 +344,7 @@ async def test_error_responses_receive_cors_and_security_headers() -> None:
 
         router.get("/only-get", ok)
         router.get("/boom", boom)
+        router.post("/upload", ok)
 
     cfg = Config(
         app=AppConfig(env="production", url="https://app.test"),
@@ -377,10 +375,11 @@ async def test_error_responses_receive_cors_and_security_headers() -> None:
     too_big = await call_asgi(
         app,
         "POST",
-        "/api/only-get",
-        headers={"host": "app.test", "content-length": "999"},
+        "/api/upload",
+        headers={**headers, "content-length": "999"},
     )
     assert too_big.status == 413
+    assert too_big.header("access-control-allow-origin") == "https://allowed.test"
     assert too_big.header("x-frame-options") == "SAMEORIGIN"
     assert too_big.header("x-content-type-options") == "nosniff"
 
@@ -777,7 +776,6 @@ async def test_stream_wrapper_closes_inner_generator_in_same_context() -> None:
     import contextvars
 
     marker: contextvars.ContextVar[str] = contextvars.ContextVar("sse_marker", default="unset")
-    disconnect = asyncio.Event()
     cleaned_in_same_ctx = False
 
     async def inner() -> Any:
@@ -792,24 +790,23 @@ async def test_stream_wrapper_closes_inner_generator_in_same_context() -> None:
 
     async def send(msg: dict[str, Any]) -> None:
         if msg.get("body"):
-            disconnect.set()
+            bounded.disconnected.set()
 
     async def receive() -> dict[str, Any]:
         await asyncio.Future()
         return {"type": "http.disconnect"}
 
+    bounded = BoundedReceive(receive, max_bytes=1024)
     await send_stream(
         send,
-        receive,
+        bounded,
         web.stream(inner()),
         head_request=False,
-        disconnect_event=disconnect,
     )
     assert cleaned_in_same_ctx
 
 
 async def test_stream_cleanup_error_with_full_queue_does_not_deadlock() -> None:
-    disconnect = asyncio.Event()
 
     async def gen() -> Any:
         try:
@@ -820,24 +817,24 @@ async def test_stream_cleanup_error_with_full_queue_does_not_deadlock() -> None:
 
     async def send(msg: dict[str, Any]) -> None:
         if msg.get("body"):
-            disconnect.set()
+            bounded.disconnected.set()
 
     async def receive() -> dict[str, Any]:
         await asyncio.Future()
         return {"type": "http.disconnect"}
 
-    status, client_gone = await asyncio.wait_for(
+    bounded = BoundedReceive(receive, max_bytes=1024)
+    status = await asyncio.wait_for(
         send_stream(
             send,
-            receive,
+            bounded,
             web.Response(status=200, stream_factory=gen),
             head_request=False,
-            disconnect_event=disconnect,
         ),
         timeout=1.0,
     )
     assert status == 200
-    assert client_gone is True
+    assert bounded.disconnected.is_set()
 
 
 def test_hidden_primitive_subclass_is_omitted_from_json() -> None:

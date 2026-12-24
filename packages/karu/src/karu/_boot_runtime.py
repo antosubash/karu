@@ -268,6 +268,16 @@ async def shutdown_runtime(app: Any) -> None:
                     errors.append(("shutdown_hook", exc))
     await shutdown_phase5(app)
     await shutdown_phase6(app)
+    for attr in (
+        "_features",
+        "_storage",
+        "_rate_limiter",
+        "_social",
+        "_views",
+        "_vite",
+        "_inertia",
+    ):
+        setattr(app, attr, None)
     targets: list[tuple[str, Any, bool]] = [
         ("cache", app._cache, True),
         ("redis", app._redis, True),

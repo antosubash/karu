@@ -177,11 +177,12 @@ Per-`App` SMS manager (`app.sms` / `karu.sms.send(...)`) configured via `Options
 ```python
 from karu import sms
 
-await sms.send("+15551234567", "Your verification code is 123456")
+phone = sms.normalize("(555) 123-4567", default_country_code="1")
+await sms.send(phone, "Your verification code is 123456")
 ```
 
-- **Types:** `SmsMessage(to, body, *, from_=None, metadata=...)`, `SmsReceipt`, `SmsDriver`, `SmsError`, `SmsManager`.
-- **Drivers:** `LogSmsDriver` (default), `MemorySmsDriver`, `TwilioSmsDriver(account_sid, auth_token, from_number, ...)`, `VonageSmsDriver(api_key, api_secret, from_number, ...)`.
+- **Types & helpers:** `SmsMessage(to, body, *, from_=None, metadata=...)`, `PendingSms`, `SmsReceipt`, `SmsDriver`, `SmsError`, `SmsManager` (with fluent `app.sms.to(phone).send(body)` and driver switching via `app.sms.use(driver)`), and E.164 normalization via `karu.sms.normalize(phone, *, default_country_code=None)`.
+- **Drivers:** `LogSmsDriver` (default), `MemorySmsDriver`, `TwilioSmsDriver(account_sid, auth_token, from_number, ...)`, `VonageSmsDriver(api_key, api_secret, from_number, ...)`, `TelnyxSmsDriver(api_key, from_number="", *, messaging_profile_id=None, ...)` (`SMS_DRIVER=telnyx`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`).
 
 ## Slack (`karu.slack`)
 
@@ -205,7 +206,8 @@ await slack.send(
 ```
 
 - **Drivers:** `LogSlackDriver` (default), `MemorySlackDriver`, `WebhookSlackDriver(webhook_url, ...)`, `ApiSlackDriver(bot_token, default_channel=None, ...)`.
-- **Webhook verification:** `VerifySlackSignature(signing_secret, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, failing closed with `401`.
+- **OAuth v2:** Build install URLs with `authorize_url(client_id, *, scopes, redirect_uri, state, user_scopes=None)` and exchange callback codes with `await install(client_id, client_secret, code, *, redirect_uri=None) -> SlackOAuthInstall`.
+- **Interactive actions & webhook verification:** Route Block Kit actions with `SlackInteractionRouter` (`register(action_id, handler)`, `dispatch(interaction)`), `SlackInteraction`, `SlackAction`, and `SlackInteractionJob`. `VerifySlackSignature(signing_secret=None, *, tolerance=300.0)` middleware verifies `X-Slack-Signature` (`v0=<hmac-sha256>`) and `X-Slack-Request-Timestamp` with `hmac.compare_digest` and `karu.date.now()`, falling back to `app.config.slack.signing_secret` (`SLACK_SIGNING_SECRET`) when `signing_secret` is omitted, and failing closed with `401`.
 
 ## Notifications (`karu.notification`)
 

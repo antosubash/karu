@@ -2,7 +2,7 @@
 
 **Karu** is a full-stack, async-first Python web framework (`requires-python >= 3.12`) inspired by Laravel for Go. It pairs a zero-global-state ASGI 3.0 application spine with bounded, battle-tested Python ecosystem engines.
 
-> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. You can inspect them programmatically with `karu.docs.list_docs()` and `karu.docs.read_doc("documentation.md")`.
+> These guides are bundled inside `karu.docs` and match the installed `karu` API surface. You can inspect and search them programmatically with `karu.docs.list_docs()`, `karu.docs.read_doc("documentation.md")`, and `karu.docs.search_docs("workflow")`, or via `karu docs:search <query>`.
 
 ## Table of Contents
 
@@ -80,7 +80,7 @@ uv run python main.py serve
 uv run pytest
 ```
 
-Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder`, `make:job` (see [Async and Operations](async-and-operations.md#generators-make)).
+Generators: `make:model` (`-m`, `-f`), `make:migration`, `make:handler`, `make:test`, `make:listener`, `make:command`, `make:seeder`, `make:job`, `make:notification`, `make:workflow`, `make:mail`, `make:policy` (see [Async and Operations](async-and-operations.md#generators-make)).
 
 For quick CLI checks without an app instance:
 
@@ -89,6 +89,7 @@ karu --version
 karu list
 karu key:generate --show
 karu info
+karu docs:search workflow
 ```
 
 ## Scope

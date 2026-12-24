@@ -26,6 +26,7 @@ class QueueConfig:
     sqs_session_token: SecretStr = field(default_factory=lambda: SecretStr(""))
     sqs_wait_time_seconds: int = 0
     sqs_visibility_timeout: int = 30
+    sqs_allow_http: bool = False
 
 
 def _string_with_fallback(env: Env, *keys: str, default: str) -> str:
@@ -67,4 +68,5 @@ def queue_from_env(env: Env, base: QueueConfig) -> QueueConfig:
         sqs_session_token=_secret_with_fallback(env, "SQS_SESSION_TOKEN", "AWS_SESSION_TOKEN"),
         sqs_wait_time_seconds=env.int_("SQS_WAIT_TIME_SECONDS", base.sqs_wait_time_seconds),
         sqs_visibility_timeout=env.int_("SQS_VISIBILITY_TIMEOUT", base.sqs_visibility_timeout),
+        sqs_allow_http=env.bool_("SQS_ALLOW_HTTP", base.sqs_allow_http),
     )

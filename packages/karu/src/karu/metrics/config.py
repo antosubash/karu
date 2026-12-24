@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from karu._internal.json import SecretStr
+from karu._internal.outbound import unwrap_secret
+
 __all__ = ["MetricsConfig"]
 
 
@@ -16,10 +19,14 @@ class MetricsConfig:
     include_http: bool = True
     include_db: bool = True
     include_queue: bool = True
-    auth_token: str | None = field(default=None, repr=False)
+    auth_token: SecretStr | str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.enabled and not self.path.strip():
             raise ValueError("MetricsConfig.path must be non-empty when enabled=True.")
-        if self.auth_token is not None and not self.auth_token.strip():
-            raise ValueError("MetricsConfig.auth_token must be None or a non-empty string.")
+        if self.auth_token is not None:
+            raw = unwrap_secret(self.auth_token)
+            if not raw.strip():
+                raise ValueError("MetricsConfig.auth_token must be None or a non-empty string.")
+            if not isinstance(self.auth_token, SecretStr):
+                object.__setattr__(self, "auth_token", SecretStr(raw))

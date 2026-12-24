@@ -13,6 +13,7 @@ from karu.workflow.commands import (
     WorkflowRetryCommand,
 )
 from karu.workflow.engine import WorkflowContext
+from karu.workflow.inbox import Inbox
 from karu.workflow.manager import RunWorkflowJob, WorkflowManager
 from karu.workflow.store import (
     DatabaseWorkflowStore,
@@ -21,9 +22,14 @@ from karu.workflow.store import (
     create_workflow_tables,
     workflows_migration,
 )
+from karu.workflow.tokens import ClaimTokenPayload
 from karu.workflow.types import (
     ACTIVE_STATUSES,
     TERMINAL_STATUSES,
+    FatalStepError,
+    InvalidClaimTokenError,
+    RunFilter,
+    RunSummary,
     Workflow,
     WorkflowCancelledError,
     WorkflowError,
@@ -32,14 +38,21 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowStatus,
     WorkflowTimeoutError,
+    fatal,
     workflow_name_of,
 )
 
 __all__ = [
     "ACTIVE_STATUSES",
     "TERMINAL_STATUSES",
+    "ClaimTokenPayload",
     "DatabaseWorkflowStore",
+    "FatalStepError",
+    "Inbox",
+    "InvalidClaimTokenError",
     "MemoryWorkflowStore",
+    "RunFilter",
+    "RunSummary",
     "RunWorkflowJob",
     "Workflow",
     "WorkflowCancelCommand",
@@ -58,12 +71,16 @@ __all__ = [
     "WorkflowTimeoutError",
     "cancel",
     "create_workflow_tables",
+    "fatal",
     "history",
     "list_runs",
+    "resume_with_token",
     "retry",
+    "runs",
     "signal",
     "start",
     "status",
+    "verify_claim_token",
     "workflow_name_of",
     "workflows_migration",
 ]
@@ -109,11 +126,40 @@ async def status(run_id: str) -> WorkflowRun:
     return run
 
 
-async def list_runs(*, status: WorkflowStatus | None = None, limit: int = 50) -> list[WorkflowRun]:
+async def list_runs(
+    *,
+    workflow_name: str | None = None,
+    status: WorkflowStatus | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[WorkflowRun]:
     """List workflow runs from the active App's ``WorkflowManager``."""
     app = require_app("karu.workflow.list_runs")
-    runs: list[WorkflowRun] = await app.workflows.list_runs(status=status, limit=limit)
-    return runs
+    runs_list: list[WorkflowRun] = await app.workflows.list_runs(
+        workflow_name=workflow_name, status=status, limit=limit, offset=offset
+    )
+    return runs_list
+
+
+async def runs(filter: RunFilter | None = None) -> list[RunSummary]:
+    """Query workflow run summaries from the active App's ``WorkflowManager``."""
+    app = require_app("karu.workflow.runs")
+    summaries: list[RunSummary] = await app.workflows.runs(filter)
+    return summaries
+
+
+def verify_claim_token(token: str) -> ClaimTokenPayload:
+    """Verify a signed workflow resume claim token on the active App's ``WorkflowManager``."""
+    app = require_app("karu.workflow.verify_claim_token")
+    claims: ClaimTokenPayload = app.workflows.verify_claim_token(token)
+    return claims
+
+
+async def resume_with_token(token: str, payload: Any = None) -> WorkflowRun:
+    """Verify ``token`` and resume the bound workflow on the active App's ``WorkflowManager``."""
+    app = require_app("karu.workflow.resume_with_token")
+    run: WorkflowRun = await app.workflows.resume_with_token(token, payload)
+    return run
 
 
 async def history(run_id: str) -> list[WorkflowEvent]:

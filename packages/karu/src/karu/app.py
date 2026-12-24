@@ -150,10 +150,13 @@ class App(
         self.tracer: TelemetryTracer = resolved_tracer
         self.metrics: MetricsRegistry | None = None
         self._builtin_metrics: BuiltinMetrics | None = None
-        if opts.metrics is not None and opts.metrics.enabled:
+        from karu._boot_v020 import resolve_metrics_config
+
+        resolved_metrics = resolve_metrics_config(opts, self.config)
+        if resolved_metrics is not None:
             from karu.metrics.collectors import setup_app_metrics
 
-            self.metrics, self._builtin_metrics = setup_app_metrics(self, opts.metrics)
+            self.metrics, self._builtin_metrics = setup_app_metrics(self, resolved_metrics)
         self.error_reporter: _boot_runtime.AppErrorReporter = _boot_runtime.AppErrorReporter(self)
         self.commands: tuple[Any, ...] = commands
         self.migrations: tuple[Any, ...] = migrations

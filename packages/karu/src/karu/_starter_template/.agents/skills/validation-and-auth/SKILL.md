@@ -62,7 +62,7 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 - Per-request/scope memoization: `MemoRepository` (`memo`).
 - Atomic locks: `lock(name, seconds=10.0, owner=None)`, `restore_lock`, `force_release_lock` (`AtomicLock`, `LockTimeoutError`).
 - Stores: `MemoryStore`, `FileStore`, `DatabaseStore` (`create_cache_tables`), `DiscardStore`, `FailoverStore`, `ManyStore`, `EnvelopeStore`, plus `RedisCacheStore` / `RedisSessionStore` in `karu.redis` (requires `karu[redis]`).
-- Commands (when the DB extra / `sqlalchemy` is installed): `cache:clear [store]`, `cache:prune [store]`.
+- Commands: `cache:clear [store]`, `cache:prune [store]` (always registered; database stores require the DB extra / `sqlalchemy`).
 
 ## Rate Limiting (`karu.rate`) & Hashing (`karu.hash`)
 

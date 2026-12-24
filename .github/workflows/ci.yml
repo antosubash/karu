@@ -118,7 +118,7 @@ jobs:
           pnpm --dir "$tmpd/tpl" install --frozen-lockfile
           pnpm --dir "$tmpd/tpl" run types:check
           pnpm --dir "$tmpd/tpl" run build
-      - run: uv run pytest
+      - run: uv run pytest -m "not e2e" --cov=karu --cov-report=term
         env:
           KARU_TEST_POSTGRES_URL: postgresql://karu:karu@localhost:5432/karu_test
           KARU_TEST_REDIS_URL: redis://localhost:6379/0
@@ -131,3 +131,31 @@ jobs:
           KARU_TEST_MAILPIT_API: http://localhost:8025
       - if: matrix.python-version == '3.13'
         run: uv run --with pip-audit pip-audit --desc on
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.13"
+
+      - run: uv sync --frozen --dev
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: starter/pnpm-lock.yaml
+      - name: Build starter frontend
+        run: |
+          pnpm --dir starter install --frozen-lockfile
+          pnpm --dir starter run build
+      - name: Install Playwright Chromium
+        run: uv run playwright install --with-deps chromium
+      - name: Run Playwright browser E2E suite
+        run: uv run pytest tests/e2e/ -v

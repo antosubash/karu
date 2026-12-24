@@ -22,11 +22,15 @@ from karu.config._models_queue import QueueConfig, queue_from_env
 from karu.config._models_redis import RedisConfig, redis_from_env
 from karu.config._models_v020 import (
     FeaturesConfig,
+    MetricsEnvConfig,
+    OpenAPIEnvConfig,
     SearchConfig,
     SlackConfig,
     SMSConfig,
     WorkflowConfig,
     features_from_env,
+    metrics_from_env,
+    openapi_from_env,
     search_from_env,
     slack_from_env,
     sms_from_env,
@@ -49,6 +53,8 @@ __all__ = [
     "InertiaConfig",
     "LogConfig",
     "MailConfig",
+    "MetricsEnvConfig",
+    "OpenAPIEnvConfig",
     "QueueConfig",
     "RedisConfig",
     "SMSConfig",
@@ -204,6 +210,8 @@ class Config:
     slack: SlackConfig = field(default_factory=SlackConfig)
     search: SearchConfig = field(default_factory=SearchConfig)
     workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
+    metrics: MetricsEnvConfig = field(default_factory=MetricsEnvConfig)
+    openapi: OpenAPIEnvConfig = field(default_factory=OpenAPIEnvConfig)
 
 
 def default() -> Config:  # framework defaults
@@ -321,6 +329,8 @@ def from_env(env: Env) -> Config:
         slack=slack_from_env(env, base.slack),
         search=search_from_env(env, base.search),
         workflow=workflow_from_env(env, base.workflow),
+        metrics=metrics_from_env(env, base.metrics),
+        openapi=openapi_from_env(env, base.openapi),
     )
 
 

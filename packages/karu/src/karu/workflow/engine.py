@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import math
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from karu import date as karu_date
 from karu._internal.protocols import NoOpTracer
+from karu.workflow.inbox import Inbox
+from karu.workflow.tokens import sign_claim_token
 from karu.workflow.types import (
+    FatalStepError,
     WorkflowCancelledError,
     WorkflowError,
     WorkflowEvent,
@@ -20,6 +24,7 @@ from karu.workflow.types import (
     WorkflowRun,
     WorkflowTimeoutError,
     _SuspendWorkflowError,
+    fatal,
 )
 
 __all__ = ["WorkflowContext"]
@@ -30,6 +35,27 @@ def _duration_seconds(duration: timedelta | float, *, label: str) -> float:
     if isinstance(duration, bool) or not math.isfinite(seconds) or seconds < 0.0:
         raise ValueError(f"{label} must be a non-negative finite duration (got {duration!r}).")
     return seconds
+
+
+def _parse_backoff(
+    backoff: float | timedelta | Sequence[float | timedelta] | None,
+) -> tuple[float, ...]:
+    if backoff is None:
+        return ()
+    if isinstance(backoff, (int, float, timedelta)):
+        return (_duration_seconds(backoff, label="step backoff"),)
+    if isinstance(backoff, (str, bytes, bytearray)) or not isinstance(backoff, Sequence):
+        raise TypeError(
+            "Step backoff must be a duration or sequence of durations "
+            f"(got {type(backoff).__name__})."
+        )
+    return tuple(_duration_seconds(item, label="step backoff") for item in backoff)
+
+
+def _backoff_for(schedule: tuple[float, ...], retry_index: int) -> float:
+    if not schedule:
+        return 0.0
+    return schedule[min(retry_index, len(schedule) - 1)]
 
 
 def _parse_iso(raw: str) -> datetime:
@@ -85,15 +111,35 @@ class WorkflowContext:
         self._history[(kind, key)] = event
         return event
 
-    async def step[T](self, name: str, fn: Callable[[], Any]) -> T:
-        """Execute ``fn`` once and replay its cached JSON result on subsequent turns."""
+    def fatal(self, message: str) -> NoReturn:
+        """Abort the current step and workflow run immediately without retrying."""
+        fatal(message)
+
+    async def step[T](
+        self,
+        name: str,
+        fn: Callable[[], Any],
+        *,
+        tries: int = 1,
+        backoff: float | timedelta | Sequence[float | timedelta] | None = None,
+        timeout: float | timedelta | None = None,
+    ) -> T:
+        """Execute ``fn`` once (with optional retries/timeout) and replay its cached result."""
         step_name = name.strip()
         if not step_name:
             raise ValueError("Workflow step name must be a non-empty string.")
+        if isinstance(tries, bool) or not isinstance(tries, int) or tries < 1:
+            raise ValueError(f"Step tries must be an integer >= 1 (got {tries!r}).")
+        timeout_seconds = (
+            _duration_seconds(timeout, label="step timeout") if timeout is not None else None
+        )
+        backoff_schedule = _parse_backoff(backoff)
+
         cached = self._history.get(("step", step_name))
         if cached is not None:
             res: T = cached.decode_payload()
             return res
+
         tracer = self._manager._tracer()
         span_cm: Any = (
             contextlib.nullcontext(None)
@@ -107,17 +153,145 @@ class WorkflowContext:
                 },
             )
         )
+        value: Any = None
         async with span_cm as span:
+            attempts = 0
             try:
-                raw = fn()
-                value = await raw if inspect.isawaitable(raw) else raw
+                for attempt in range(1, tries + 1):
+                    attempts = attempt
+                    try:
+                        raw = fn()
+                        if inspect.isawaitable(raw):
+                            value = (
+                                await asyncio.wait_for(raw, timeout=timeout_seconds)
+                                if timeout_seconds is not None
+                                else await raw
+                            )
+                        else:
+                            value = raw
+                    except _SuspendWorkflowError:
+                        raise
+                    except Exception as exc:
+                        if isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
+                            attempt >= tries
+                        ):
+                            raise
+                        delay = _backoff_for(backoff_schedule, attempt - 1)
+                        if delay > 0.0:
+                            await asyncio.sleep(delay)
+                    else:
+                        break
+            except _SuspendWorkflowError:
+                raise
             except BaseException as exc:
                 if span is not None:
+                    span.set_attribute("karu.workflow.step.attempts", attempts)
                     span.record_exception(exc)
                 raise
+            else:
+                if span is not None:
+                    span.set_attribute("karu.workflow.step.attempts", attempts)
+
         event = await self._record("step", step_name, value)
         decoded: T = event.decode_payload()
         return decoded
+
+    async def parallel(
+        self,
+        *branches: Callable[[], Any] | tuple[str, Callable[[], Any]],
+    ) -> list[Any]:
+        """Run leaf branch callables concurrently, caching each branch for deterministic replay."""
+        if not branches:
+            return []
+        group_key = self._next_key("parallel", None)
+        resolved: list[tuple[str, Callable[[], Any]]] = []
+        seen_names: set[str] = set()
+        for idx, branch in enumerate(branches):
+            if (
+                isinstance(branch, tuple)
+                and len(branch) == 2
+                and isinstance(branch[0], str)
+                and callable(branch[1])
+            ):
+                branch_name = branch[0].strip()
+                if not branch_name:
+                    raise ValueError("Workflow parallel branch name must be a non-empty string.")
+                branch_key = f"{group_key}:name:{branch_name}"
+                branch_fn = branch[1]
+            elif callable(branch):
+                branch_name = f"{group_key}:branch_{idx}"
+                branch_key = branch_name
+                branch_fn = branch
+            else:
+                raise TypeError(
+                    "ctx.parallel() expects zero-arg callables or (name, callable) tuples."
+                )
+            if branch_name in seen_names:
+                raise ValueError(f"Duplicate parallel branch name {branch_name!r}.")
+            seen_names.add(branch_name)
+            resolved.append((branch_key, branch_fn))
+
+        async def _run_branch(branch_key: str, branch_fn: Callable[[], Any]) -> Any:
+            cached = self._history.get(("step", branch_key))
+            if cached is not None:
+                return cached.decode_payload()
+            try:
+                raw = branch_fn()
+                value = await raw if inspect.isawaitable(raw) else raw
+            except _SuspendWorkflowError as exc:
+                raise WorkflowError(
+                    f"Parallel branch {branch_key!r} cannot suspend; use leaf step callables."
+                ) from exc
+            event = await self._record("step", branch_key, value)
+            return event.decode_payload()
+
+        tasks = [asyncio.create_task(_run_branch(k, fn)) for k, fn in resolved]
+        try:
+            results = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        return list(results)
+
+    def inbox[T](self, signal_name: str, schema: type[T] | None = None) -> Inbox[T]:
+        """Return a typed ``Inbox[T]`` channel bound to ``signal_name``."""
+        return Inbox(self, signal_name, schema=schema)
+
+    async def _drain_signals(self, signal_name: str, *, key: str | None = None) -> list[Any]:
+        drain_key = self._next_key(f"signal_drain:{signal_name}", key)
+        cached = self._history.get(("signal_drain", drain_key))
+        if cached is not None:
+            return list(cached.decode_payload())
+        items = await self._manager.store.drain_signals(self._run.id, signal_name)
+        event = await self._record("signal_drain", drain_key, items)
+        return list(event.decode_payload())
+
+    async def claim_token(
+        self,
+        signal_name: str,
+        *,
+        ttl: timedelta | float = timedelta(hours=24),
+        key: str | None = None,
+    ) -> str:
+        """Generate a replay-deterministic HMAC-SHA256 signed resume token for ``signal_name``."""
+        sig_name = signal_name.strip()
+        if not sig_name:
+            raise ValueError("Workflow signal name must be a non-empty string.")
+        ttl_seconds = _duration_seconds(ttl, label="claim token ttl")
+        if ttl_seconds <= 0.0:
+            raise ValueError(f"claim token ttl must be positive (got {ttl!r}).")
+        token_key = self._next_key(f"claim_token:{sig_name}", key)
+        cached = self._history.get(("claim_token", token_key))
+        if cached is not None:
+            return str(cached.decode_payload())
+        keys = self._manager._claim_sign_keys()
+        expires_at = self._now_dt() + timedelta(seconds=ttl_seconds)
+        token = sign_claim_token(self._run.id, sig_name, expires_at, keys)
+        await self._record("claim_token", token_key, token)
+        return token
 
     async def sleep(self, duration: timedelta | float, *, key: str | None = None) -> None:
         """Suspend the workflow durably until ``duration`` has elapsed on the app clock."""

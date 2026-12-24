@@ -7,15 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Upgrading from 0.2.1
-
-- **Breaking:** dispatching a job whose arguments are missing, unknown or don't fit their annotations raises `TypeError`. Before, the job got the value as plain JSON. Fix the annotation or the caller.
-- **Breaking:** on the `sync` queue, a job that fails after a commit no longer raises. It goes to the app's error reporter, so a test that expected the exception has to check the reporter.
-- **Breaking:** `schedule:work` and `schedule:list` refuse a schedule that names an unknown command or job.
-
 ### Added
 
-- `queue:show <uuid>` prints a failed job with its whole traceback.
 - The `karu[webhooks]` extra installs `standardwebhooks`, and the integrations guide shows how to sign and check webhooks with it.
 - Sending a `POST` or `PATCH` through a client with `retry()` now raises `HttpRetryWarning`, because it is only sent once. Pass `allow_non_idempotent=True` to retry it, or `False` to silence the warning. A test run that turns warnings into errors will fail on it.
 - `app.notifications.inbox(user)` lists, counts, marks as read and deletes one recipient's database notifications.
@@ -24,8 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `schedule:work` and `schedule:run` log each run at debug, since they print it. `queue:work` says what it listens to when it starts.
-- An app with workflows on `QUEUE_DRIVER=sync` warns at startup.
 - **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
 - `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
 
@@ -33,10 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
 - `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
-- A failing job on the `sync` queue no longer turns a saved write into an error, or stops the jobs after it.
-- `workflow:list` never cuts a run id. `queue:failed --json` no longer cuts the error's first line.
-- The guide shows how to wait for a cache lock with `block()`.
+
+### Changed
+
+- **Breaking:** OpenAPI `operationId`s are the route names (`api_v1_entries_store`, not `post_api_v1_entries_store`). Regenerate your clients. Routes with several methods keep the method in the id.
+- OpenAPI operations get a default tag from the route name or path; `.openapi(tags=[])` leaves it out.
+
+### Fixed
+
 - **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
+- A client generated from the OpenAPI document works against the API: `created()` is documented as `201` and `no_content()` as `204`, and errors (`400`, `403`, `404`, `422` and others) are listed with their JSON.
+- OpenAPI finds the models that helper functions validate, and `validate()` models on `GET` routes. It warns when it can't tell which model a route validates.
+- OpenAPI describes `Paginator`, `SimplePaginator` and `CursorPaginator` responses as the JSON they write.
+- `.openapi()` refuses a `response` for a status that has no body, such as `204`.
 
 ## [0.2.1] - 2026-12-24
 

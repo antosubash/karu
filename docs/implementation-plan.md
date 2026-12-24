@@ -302,7 +302,7 @@ These were the open items in [`audit/test-suite-audit.md`](audit/test-suite-audi
 What each phase delivered. Work that is left is in [Remaining work](#4-remaining-work).
 
 - **`v0.1.0`:** Phases 0, 0.5, 1, 2a, 2b, 3, 4, 5a, 8, the storage, HTTP client, process, and mail parts of Phase 6, and the broadcasting and tracing parts of Phase 7.
-- **`v0.2.0` (on `main`, not released):** workflows, notifications, live props, feature flags, and search.
+- **`v0.2.1`:** workflows, notifications, live props, feature flags, and search.
 
 ### Phase 0 — Workspace Skeleton, Tooling & CI Foundation *(Complete)*
 - **Deliverables**:

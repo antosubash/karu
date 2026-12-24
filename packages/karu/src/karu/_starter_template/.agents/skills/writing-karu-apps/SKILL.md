@@ -1,9 +1,9 @@
 ---
 name: writing-karu-apps
-description: Build and structure Karu v0.2.0 apps with explicit Options, zero global state, lean handlers, bundled docs lookup, and CLI commands.
+description: Build and structure Karu v0.2.1 apps with explicit Options, zero global state, lean handlers, bundled docs lookup, and CLI commands.
 ---
 
-# Writing Karu Apps (`v0.2.0`)
+# Writing Karu Apps (`v0.2.1`)
 
 Always consult the bundled, version-matched documentation before inventing APIs:
 

@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -30,6 +31,7 @@ __all__ = [
     "col_ref",
     "escape_like",
     "raw_condition",
+    "select_aliases",
     "validate_operator",
 ]
 
@@ -106,13 +108,24 @@ class WhereClause:
 @dataclass(frozen=True, slots=True)
 class HavingClause:
     col: str | RawExpr
-    op: str | None = None
+    op: str = ""  # empty when ``col`` is a whole raw condition
     val: Any = None
 
 
 def raw_condition(expr: RawExpr) -> ColumnElement[Any]:
     """Compile raw SQL in parentheses, so an OR inside it can't escape the other conditions."""
     return Grouping(sa.text(expr.sql).bindparams(**expr.params))
+
+
+def _compare(left: Any, op: str, val: Any, dialect: Dialect) -> ColumnElement[bool]:
+    return _apply_binary_op(left, op, bind_value(val, dialect.name))
+
+
+def _compare_raw(expr: RawExpr, op: str, val: Any, dialect: Dialect) -> ColumnElement[bool]:
+    if isinstance(val, Decimal) and dialect.name == "sqlite":
+        # A column turns the text of a Decimal into a number, but an expression doesn't.
+        val = float(val)
+    return _compare(raw_condition(expr), op, val, dialect)
 
 
 def _apply_binary_op(left: ColumnElement[Any], op: str, val: Any) -> ColumnElement[bool]:
@@ -145,10 +158,9 @@ def _compile_where_clause(
     args = clause.args
     if kind == "cmp":
         col, op, val = args
-        left = (
-            raw_condition(col) if isinstance(col, RawExpr) else col_ref(registry, table_name, col)
-        )
-        return _apply_binary_op(left, op, bind_value(val, dialect.name))
+        if isinstance(col, RawExpr):
+            return _compare_raw(col, op, val, dialect)
+        return _compare(col_ref(registry, table_name, col), op, val, dialect)
     if kind == "in":
         col, vals, negate = args
         ref = col_ref(registry, table_name, col)
@@ -238,7 +250,7 @@ def _combine_wheres(
 _ALIASED = re.compile(r"(?is)^(?P<expr>.+)\s+as\s+\"?(?P<alias>[a-z_]\w*)\"?\s*$")
 
 
-def _select_aliases(query: Any) -> dict[str, RawExpr]:
+def select_aliases(query: Any) -> dict[str, RawExpr]:
     """Map each ``raw("... as name")`` in the select list to its expression."""
     found: dict[str, RawExpr] = {}
     for col in query.columns:
@@ -265,19 +277,17 @@ def _from_clause(query: Any) -> Any:
 
 def _having_exprs(query: Any) -> list[Any]:
     registry, dialect = query.db.registry, query.db.dialect
-    aliases = _select_aliases(query)
+    aliases = select_aliases(query)
     exprs: list[Any] = []
     for h in query.havings:
         # PostgreSQL has no aliases in HAVING, so an alias stands for its expression.
         col = aliases.get(h.col, h.col) if isinstance(h.col, str) else h.col
-        left = (
-            raw_condition(col)
-            if isinstance(col, RawExpr)
-            else col_ref(registry, query.table_name, col)
-        )
-        exprs.append(
-            left if h.op is None else _apply_binary_op(left, h.op, bind_value(h.val, dialect.name))
-        )
+        if not isinstance(col, RawExpr):
+            exprs.append(_compare(col_ref(registry, query.table_name, col), h.op, h.val, dialect))
+        elif not h.op:
+            exprs.append(raw_condition(col))
+        else:
+            exprs.append(_compare_raw(col, h.op, h.val, dialect))
     return exprs
 
 
@@ -363,7 +373,7 @@ def build_select_stmt(query: Any, override_select: tuple[Any, ...] | None = None
 
         return _order_and_limit(_union_stmt(stmt, query.unions), query, output_ref)
 
-    aliases = _select_aliases(query)
+    aliases = select_aliases(query)
     stmt = _order_and_limit(
         stmt, query, lambda c: sa.column(c) if isinstance(c, str) and c in aliases else ref(c)
     )

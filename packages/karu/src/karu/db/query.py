@@ -25,6 +25,7 @@ from karu.db.query_clauses import (
     WhereClause,
     build_select_stmt,
     col_ref,
+    select_aliases,
     validate_operator,
 )
 from karu.db.query_reads import exec_aggregate, exec_exists, exec_get, query_has_raw_expr
@@ -278,8 +279,16 @@ class Query(QueryWriteMixin):
         inner = self if self.columns else self.select(*self._group_by)
         return sa.select(expr).select_from(inner.to_select().subquery())
 
+    def _output_column(self, col: str) -> Any:
+        """Return ``col`` as a column of this query's rows."""
+        bare = col.split(".")[-1]
+        names = {c.split(".")[-1] for c in self.columns or self._group_by if isinstance(c, str)}
+        if names and not names & {"*", bare} and bare not in select_aliases(self):
+            raise ValueError(f"Select {col!r} to aggregate it over a distinct or grouped query.")
+        return sa.column(bare)
+
     async def exists(self) -> bool:
-        one = replace(self, _limit=1, _for_update=False)
+        one = replace(self, _limit=1, _for_update=self._for_update and not self._needs_subquery)
         return await exec_exists(self, one._select_over(sa.literal(1)))
 
     async def _aggregate(self, fn: Any, col: str = "*") -> Any:
@@ -292,11 +301,14 @@ class Query(QueryWriteMixin):
             _force_writer=self._force_writer or self._for_update,
         )
         if col == "*":
-            expr = fn()
-        elif self._needs_subquery:
-            expr = fn(sa.column(validate_identifier(col).split(".")[-1]))
-        else:
-            expr = fn(col_ref(self.db.registry, self.table_name, validate_identifier(col)))
+            return await exec_aggregate(rows, rows._select_over(fn()))
+        validate_identifier(col)
+        if not self._needs_subquery:
+            expr = fn(col_ref(self.db.registry, self.table_name, col))
+            return await exec_aggregate(rows, rows._select_over(expr))
+        if self._distinct and not self.columns:
+            rows = rows.select(col)
+        expr = fn(rows._output_column(col))
         return await exec_aggregate(rows, rows._select_over(expr))
 
     async def count(self, col: str = "*") -> int:

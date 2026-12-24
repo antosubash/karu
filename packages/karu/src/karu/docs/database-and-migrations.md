@@ -70,7 +70,7 @@ async with db.table("events").order_by("id").cursor() as rows:
 ## Transactions & Sticky Replicas
 
 - `async with db.transaction() as tx:` opens a transaction (nested calls use savepoints).
-- On SQLite, `db.transaction()` takes the write lock when it opens (`BEGIN IMMEDIATE`), so concurrent transactions wait for each other instead of failing with `database is locked`. Keep slow work, such as HTTP calls, outside the block.
+- On SQLite, `db.transaction()` takes the write lock when it opens (`BEGIN IMMEDIATE`), so concurrent transactions wait for each other instead of failing with `database is locked`. Keep slow work, such as HTTP calls, outside the block, and don't write through `karu.task` helpers inside it: they use another connection, which can't get the lock.
 - `tx.after_commit(fn)` (also used by after-commit event listeners and queued jobs) defers `fn` until the outermost transaction commits; callbacks registered inside a rolled-back savepoint are discarded. The committed connection is returned to the pool **before** commit observers and `after_commit` callbacks run, so a callback that queries the database checks out a fresh connection (it runs outside any transaction) and cannot deadlock a saturated pool. If a callback fails, the others still run and the error is raised afterwards (several as an `ExceptionGroup`); the data is committed either way.
 - When `DB_READ_URLS` are configured and `sticky=True` (default), writes pin subsequent reads in the same unit/transaction to the primary writer to prevent read-after-write lag. Call `.use_writer()` on any query, `db.writer()` to force the primary explicitly, or `db.use_write_pdo()` to pin all subsequent reads in the active `UnitScope` to the primary writer (also used by `PreventStaleDatabaseReads`).
 - Raw SQL uses bound parameters via `db.select(sql, params)`, `db.select_first(sql, params)`, `db.scalar(sql, params)`, `db.exec(sql, params)`, or `karu.db.raw(sql, params)` inside query-builder expressions. Identifiers passed to query builders are checked with `validate_identifier()`.
@@ -107,9 +107,11 @@ async def up(s: Schema) -> None:
 - Structured & binary: `json`, `jsonb`, `binary`, `vector(name, dimensions)`.
 - Constraints & alters: `primary`, `index(..., unique=False, where=None, online=False)`, `unique`, `foreign(..., on_delete=None, on_update=None)`, `check(sql, name=None)`, `drop_column`, `rename_column`, `drop_index`, `drop_foreign`.
 
-On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other changes, such as dropping a column or adding a constraint, rebuild the table with Alembic's `batch_alter_table` and keep its indexes, triggers, checks and generated columns. A rebuild of a table that others reference is refused inside a transaction, because it would delete their rows: set `no_transaction=True` on that migration. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
+On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other changes, such as dropping a column or adding a constraint, rebuild the table with Alembic's `batch_alter_table` and keep its indexes, triggers, checks and generated columns. A rebuild of a table that others reference is refused inside a transaction, because it would delete their rows: set `no_transaction=True` on that migration. Dropping a column also drops the indexes and checks that use it, on both databases. A table with a `COLLATE` clause can't be rebuilt, because the clause would be lost. Use `Schema.alter(table, fn)` and `ColumnDef.change()` to alter existing column types, nullability, or defaults.
 
-Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes. `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
+`schema.without_foreign_key_constraints()` runs its block in one transaction.
+
+Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes (Karu shortens it when it has more than 63 characters). `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
 
 Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. A SQLite dump holds everything in the database. A PostgreSQL dump holds tables and indexes, but not views, triggers or functions; use `pg_dump` for those. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
 

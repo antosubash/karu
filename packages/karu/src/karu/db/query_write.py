@@ -159,6 +159,13 @@ def _matching(stmt: Any, db: Any, table_name: str, wheres: tuple[WhereClause, ..
     return stmt if predicate is None else stmt.where(predicate)
 
 
+def _with_rows(stmt: Any, rows: list[dict[str, Any]]) -> tuple[Any, list[dict[str, Any]] | None]:
+    """Pass rows as parameters, unless one holds a SQL expression that must be compiled."""
+    if any(isinstance(val, sa.ClauseElement) for row in rows for val in row.values()):
+        return stmt.values(rows), None
+    return stmt, rows
+
+
 async def exec_insert(
     db: Any,
     table_name: str,
@@ -199,7 +206,7 @@ async def exec_insert_many(
     if ret:
         stmt = stmt.returning(*(tbl.c[c] for c in ret))
     return await db._run_write(
-        lambda c: exec_stmt(c, stmt, normalized),
+        lambda c: exec_stmt(c, *_with_rows(stmt, normalized)),
         sql_hint=f"INSERT MANY INTO {table_name}",
         params_hint=f"{len(normalized)} rows",
         idempotent=idempotent,
@@ -226,7 +233,7 @@ async def exec_upsert(
     tbl = _table_with_cols(db, table_name, (*all_cols, *c_cols, *u_cols, *ret))
     stmt = db.dialect.build_upsert(tbl, c_cols, u_cols, ret)
     return await db._run_write(
-        lambda c: exec_stmt(c, stmt, normalized),
+        lambda c: exec_stmt(c, *_with_rows(stmt, normalized)),
         sql_hint=f"UPSERT INTO {table_name}",
         params_hint=f"{len(normalized)} rows",
         idempotent=idempotent,

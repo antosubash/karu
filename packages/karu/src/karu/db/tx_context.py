@@ -1,4 +1,4 @@
-"""ContextVar mappings for per-DB active transactions, pinned connections, and sticky routing."""
+"""ContextVar mappings for per-DB active transactions and sticky routing."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import contextlib
 import contextvars
 import inspect
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -23,19 +23,14 @@ from karu._internal.scope import (
 
 __all__ = [
     "bind_db_tx",
-    "bind_pinned_conn",
     "bind_test_tx",
     "get_db_tx",
-    "get_pinned_conn",
     "is_writer_forced",
     "mark_sticky",
-    "pinned_statement",
     "reset_db_tx",
-    "reset_pinned_conn",
     "reset_test_tx",
     "run_after_commit",
-    "run_bound",
-    "tx_statement",
+    "run_in_tx",
     "writer",
 ]
 
@@ -47,9 +42,6 @@ _db_tx_map: contextvars.ContextVar[tuple[tuple[str, Any], ...]] = contextvars.Co
 )
 _test_tx_map: contextvars.ContextVar[tuple[tuple[str, Any], ...]] = contextvars.ContextVar(
     "karu_db_test_tx_map", default=()
-)
-_pinned_conns: contextvars.ContextVar[tuple[tuple[str, AsyncConnection], ...]] = (
-    contextvars.ContextVar("karu_db_pinned_conns", default=())
 )
 
 
@@ -104,25 +96,6 @@ def reset_db_tx(tokens: tuple[contextvars.Token[Any], contextvars.Token[Any]]) -
         reset_tx(primary_tok)
 
 
-def get_pinned_conn(db_identity: str) -> AsyncConnection | None:
-    """Return a connection pinned for db_identity (e.g. without_foreign_key_constraints)."""
-    return _map_get(_pinned_conns.get(), db_identity)
-
-
-def bind_pinned_conn(
-    db_identity: str, conn: AsyncConnection
-) -> contextvars.Token[tuple[tuple[str, AsyncConnection], ...]]:
-    """Pin conn for db_identity within the current async context."""
-    return _pinned_conns.set(_map_set(_pinned_conns.get(), db_identity, conn))
-
-
-def reset_pinned_conn(
-    token: contextvars.Token[tuple[tuple[str, AsyncConnection], ...]],
-) -> None:
-    """Restore the previous pinned connection map."""
-    _pinned_conns.reset(token)
-
-
 def mark_sticky(db_identity: str) -> None:
     """Pin subsequent reads in the active UnitScope to the primary engine."""
     unit = current_unit()
@@ -172,26 +145,8 @@ async def run_after_commit(callbacks: Sequence[Callable[[], Awaitable[Any] | Any
         raise ExceptionGroup("Several after-commit callbacks failed", errors)
 
 
-@contextlib.asynccontextmanager
-async def tx_statement(tx: Any) -> AsyncGenerator[AsyncConnection]:
-    """Yield an active transaction's connection for one statement, guarded against overlap."""
-    async with tx.operation_guard():
-        if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
-            async with tx.conn.begin_nested():
-                yield tx.conn
-        else:
-            yield tx.conn
-
-
-@contextlib.asynccontextmanager
-async def pinned_statement(conn: AsyncConnection) -> AsyncGenerator[AsyncConnection]:
-    """Yield a pinned connection for one statement, committed on its own."""
-    async with conn.begin():
-        yield conn
-
-
-async def run_bound[T](
-    statement: contextlib.AbstractAsyncContextManager[AsyncConnection],
+async def run_in_tx[T](
+    tx: Any,
     fn: Callable[[AsyncConnection], Awaitable[T]],
     *,
     sql_hint: str,
@@ -200,11 +155,14 @@ async def run_bound[T](
     emit: Callable[..., None],
     raise_mapped: Callable[..., None],
 ) -> T:
-    """Execute fn on a connection that is already bound to the current context."""
+    """Execute fn on an active transaction connection with ownership and concurrency guards."""
     start, err = time.perf_counter(), None
     try:
-        async with statement as conn:
-            return await fn(conn)
+        async with tx.operation_guard():
+            if tx.statement_savepoints and tx.db.dialect.name == "postgresql":
+                async with tx.conn.begin_nested():
+                    return await fn(tx.conn)
+            return await fn(tx.conn)
     except BaseException as exc:
         err = str(exc)
         raise_mapped(exc, only_db=True)

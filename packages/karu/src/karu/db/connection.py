@@ -6,7 +6,7 @@ import contextlib
 import itertools
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -28,14 +28,11 @@ from karu.db.registry import TableRegistry
 from karu.db.tx import (
     TransactionScope,
     get_db_tx,
-    get_pinned_conn,
     is_writer_forced,
     mark_sticky,
     open_root_tx,
     open_savepoint,
-    pinned_statement,
-    run_bound,
-    tx_statement,
+    run_in_tx,
 )
 from karu.db.types import (
     ExecResult,
@@ -47,10 +44,6 @@ from karu.db.types import (
 from karu.tracing.context import active_tracer, extract_sql_operation
 
 __all__ = ["DB"]
-
-
-async def _keep_open() -> None:
-    """Leave a pinned connection to the block that pinned it."""
 
 
 class DB:
@@ -133,15 +126,37 @@ class DB:
             async with open_savepoint(existing, self._raise_mapped) as tx:
                 yield tx
             return
-        pinned = get_pinned_conn(self.identity)
-        conn = pinned or await connect_with_retry(self.primary_engine, self.dialect.name)
+        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        async with self._root_transaction(conn, conn.close) as tx:
+            yield tx
+
+    @contextlib.asynccontextmanager
+    async def sqlite_transaction_without_foreign_keys(self) -> AsyncGenerator[TransactionScope]:
+        """Open a root transaction on a connection that doesn't enforce foreign keys."""
+        conn = await connect_with_retry(self.primary_engine, self.dialect.name)
+        # Sent to the driver: SQLite ignores this pragma inside a transaction, which any
+        # statement on ``conn`` would begin.
+        driver: Any = (await conn.get_raw_connection()).driver_connection
+
+        async def release() -> None:
+            await driver.execute("PRAGMA foreign_keys = ON")
+            await conn.close()
+
+        await driver.execute("PRAGMA foreign_keys = OFF")
+        async with self._root_transaction(conn, release) as tx:
+            yield tx
+
+    @contextlib.asynccontextmanager
+    async def _root_transaction(
+        self, conn: AsyncConnection, release: Callable[[], Awaitable[None]]
+    ) -> AsyncGenerator[TransactionScope]:
         async with open_root_tx(
             self,
             await conn.execution_options(**{SQLITE_BEGIN_OPTION: "BEGIN IMMEDIATE"}),
             tuple(self._observers),
             self._raise_mapped,
             translate_db_error,
-            release=_keep_open if pinned is not None else conn.close,
+            release=release,
         ) as tx:
             yield tx
 
@@ -158,10 +173,10 @@ class DB:
     ) -> T:
         if is_write and self.sticky:
             mark_sticky(self.identity)
-        tx, pinned = self.active_tx(), get_pinned_conn(self.identity)
-        if tx is not None or pinned is not None:
-            return await run_bound(
-                tx_statement(tx) if tx is not None else pinned_statement(cast(Any, pinned)),
+        tx = self.active_tx()
+        if tx is not None:
+            return await run_in_tx(
+                tx,
                 fn,
                 sql_hint=sql_hint,
                 params_hint=params_hint,

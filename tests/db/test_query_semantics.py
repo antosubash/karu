@@ -9,10 +9,19 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
-from karu.db import DB, JSON, NotNullViolationError, is_connection_lost, open_db, raw
+from karu.db import (
+    DB,
+    JSON,
+    NotNullViolationError,
+    UniqueViolationError,
+    is_connection_lost,
+    open_db,
+    raw,
+)
 from karu.schema import Schema
 
 _UUID = "6f1b0a3e-0000-4000-8000-000000000001"
@@ -250,3 +259,51 @@ async def test_row_data_does_not_change_how_errors_are_read(db: DB) -> None:
     with pytest.raises(NotNullViolationError) as caught:
         await db.table("qs_posts").insert({"id": 90, "title": text})
     assert not is_connection_lost(caught.value.__cause__ or caught.value)
+
+
+async def test_computed_values_compare_with_decimals(db: DB) -> None:
+    users = db.table("qs_users")
+    assert await users.where(raw("amount * 2"), ">", Decimal("2.5")).pluck("id") == [1]
+    totals = users.select("org", raw("sum(amount) as total")).group_by("org")
+    assert len(await totals.having("total", ">", Decimal("1.25")).get()) == 1
+    assert len(await totals.having("total", "<", Decimal("1.25")).get()) == 0
+
+
+async def test_column_aggregates_need_the_column_in_the_rows(db: DB) -> None:
+    posts = db.table("qs_posts")
+    assert await posts.distinct().count("user_id") == 2
+    joined = posts.join("qs_users", "user_id", "=", "id")
+    assert await joined.distinct().count("qs_posts.id") == 6
+    with pytest.raises(ValueError, match="Select 'title'"):
+        await posts.select("user_id").distinct().max("title")
+    with pytest.raises(ValueError, match="Select 'id'"):
+        await posts.group_by("user_id").max("id")
+
+
+async def test_a_failed_batch_leaves_nothing_behind(db: DB) -> None:
+    posts = db.table("qs_posts")
+    row = {"user_id": 1, "title": "n"}
+    async with db.transaction():
+        await posts.insert({"id": 100, **row})
+        with pytest.raises(UniqueViolationError):
+            async with db.transaction():
+                await posts.insert_many([{"id": 101, **row}, {"id": 100, **row}])
+        if db.dialect.name == "sqlite":  # PostgreSQL needs the savepoint above to go on
+            with pytest.raises(UniqueViolationError):
+                await posts.insert_many([{"id": 101, **row}, {"id": 100, **row}])
+    assert await posts.where("id", ">=", 100).pluck("id") == [100]
+
+
+async def test_batches_accept_sql_expressions(db: DB) -> None:
+    posts = db.table("qs_posts")
+    rows = [{"id": i, "user_id": 1, "title": sa.func.upper("n")} for i in (100, 101)]
+    assert (await posts.insert_many(rows)).rowcount == 2
+    assert (await posts.upsert(rows, ["id"], ["title"])).rowcount == 2
+    assert await posts.where("title", "N").count() == 2
+
+
+async def test_exists_keeps_the_row_lock(db: DB) -> None:
+    sent: list[str] = []
+    db.on_query(lambda event: sent.append(event.sql))
+    assert await db.table("qs_posts").where("id", 1).lock_for_update().exists()
+    assert ("FOR UPDATE" in sent[-1]) is (db.dialect.name == "postgresql")

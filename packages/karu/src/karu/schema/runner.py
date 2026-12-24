@@ -13,21 +13,23 @@ from alembic.operations import Operations
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 from karu.db.errors import DialectCapabilityError
-from karu.db.tx import bind_pinned_conn, get_pinned_conn, mark_sticky, reset_pinned_conn
+from karu.schema._sqlite import (
+    alter_sqlite_sync,
+    sqlite_has_referencing_fks,
+    sqlite_needs_rebuild,
+    verify_sqlite_foreign_keys,
+)
 from karu.schema.blueprint import Blueprint
 from karu.schema.columns import IndexDef
 from karu.schema.ops import (
     VERIFY_PG_INDEX_SQL,
     alter_postgres_sync,
-    alter_sqlite_sync,
     concurrent_index_name,
     concurrent_index_sql,
     create_table_sync,
+    foreign_keys,
     has_sync_alter_ops,
-    sqlite_has_referencing_fks,
-    sqlite_needs_rebuild,
     verify_pg_index_row,
-    verify_sqlite_foreign_keys,
 )
 
 __all__ = ["Schema"]
@@ -74,43 +76,28 @@ class Schema:
             self.db.forget_column_types()
 
     async def _alter_sqlite(self, bp: Blueprint) -> None:
-        if self.db.sticky:
-            mark_sticky(self.db.identity)
-        tx = self.db.active_tx()
+        def alter(conn: Any) -> None:
+            with conn.begin_nested():  # a caller may catch the error and commit
+                alter_sqlite_sync(conn, bp)
+
+        hint, tx = f"ALTER TABLE {bp.table}", self.db.active_tx()
+        if tx is None and sqlite_needs_rebuild(bp):
+            async with self.without_foreign_key_constraints():
+                await self._run_ddl(alter, hint)
+                await self._run_ddl(lambda sc: verify_sqlite_foreign_keys(sc, bp.table), hint)
+            return
         if tx is not None and sqlite_needs_rebuild(bp):
             fk_on = bool((await tx.conn.exec_driver_sql("PRAGMA foreign_keys")).scalar())
-            if fk_on and await tx.conn.run_sync(
-                lambda sc: sqlite_has_referencing_fks(sc, bp.table)
+            if fk_on and (
+                any(fk.ref_table == bp.table for fk in foreign_keys(bp))
+                or await tx.conn.run_sync(lambda sc: sqlite_has_referencing_fks(sc, bp.table))
             ):
                 raise DialectCapabilityError(
                     f"Cannot safely rebuild SQLite table {bp.table!r} inside a transaction "
                     "while foreign keys are enabled and child tables reference it; use "
                     "no_transaction=True or run alter() outside a transaction."
                 )
-        if tx is not None or get_pinned_conn(self.db.identity) is not None:
-            await self._run_ddl(
-                lambda sc: alter_sqlite_sync(sc, bp, defer_fk=tx is not None),
-                f"ALTER TABLE {bp.table}",
-            )
-            return
-        async with self.db.primary_engine.connect() as conn:
-            ac = await conn.execution_options(isolation_level="AUTOCOMMIT")
-            fk_was_on = bool((await ac.exec_driver_sql("PRAGMA foreign_keys")).scalar())
-            if fk_was_on:
-                await ac.exec_driver_sql("PRAGMA foreign_keys = OFF")
-            try:
-                await ac.exec_driver_sql("BEGIN")
-                try:
-                    await ac.run_sync(lambda sc: alter_sqlite_sync(sc, bp, defer_fk=False))
-                    await ac.run_sync(lambda sc: verify_sqlite_foreign_keys(sc, bp.table))
-                except BaseException:
-                    await ac.exec_driver_sql("ROLLBACK")
-                    raise
-                await ac.exec_driver_sql("COMMIT")
-            finally:
-                self.db.forget_column_types()
-                if fk_was_on:
-                    await ac.exec_driver_sql("PRAGMA foreign_keys = ON")
+        await self._run_ddl(alter, hint)
 
     async def create(self, table: str, fn: Callable[[Blueprint], Any]) -> None:
         bp = Blueprint(table)
@@ -232,17 +219,9 @@ class Schema:
             await tx.conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
             yield
             return
-        async with self.db.primary_engine.connect() as conn:
-            # Sent to the driver: SQLite ignores this pragma inside a transaction, which any
-            # statement on ``conn`` would begin.
-            driver: Any = (await conn.get_raw_connection()).driver_connection
-            await driver.execute("PRAGMA foreign_keys = OFF")
-            token = bind_pinned_conn(self.db.identity, conn)
-            try:
-                yield
-            finally:
-                reset_pinned_conn(token)
-                await driver.execute("PRAGMA foreign_keys = ON")
+        # SQLite ignores this pragma inside a transaction, so it is set around one.
+        async with self.db.sqlite_transaction_without_foreign_keys():
+            yield
 
     async def ensure_vector_extension(self) -> None:
         if not self.db.dialect.supports_vector:

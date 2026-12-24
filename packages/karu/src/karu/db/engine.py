@@ -288,7 +288,18 @@ async def fetch_scalar(conn: AsyncConnection, stmt: Any, bound: dict[str, Any]) 
 async def exec_stmt(
     conn: AsyncConnection, stmt: Any, bound: dict[str, Any] | list[dict[str, Any]] | None = None
 ) -> ExecResult:
-    """Run a write; a list of ``bound`` rows is sent in batches that fit the driver's limits."""
+    """Run a write.
+
+    A list of ``bound`` rows is sent in batches that fit the driver's limits. The savepoint undoes
+    all of them when one fails, also for a caller that catches the error and commits.
+    """
+    if isinstance(bound, list) and len(bound) > 1:
+        async with conn.begin_nested():
+            return await _exec_bound(conn, stmt, bound)
+    return await _exec_bound(conn, stmt, bound)
+
+
+async def _exec_bound(conn: AsyncConnection, stmt: Any, bound: Any) -> ExecResult:
     res = await conn.execute(stmt, bound, execution_options={"preserve_rowcount": True})
     rows = tuple(dict(r) for r in res.mappings().all()) if res.returns_rows else ()
     # With RETURNING, SQLAlchemy counts the rows sent, not those ON CONFLICT DO NOTHING kept.

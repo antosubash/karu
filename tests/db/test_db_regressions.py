@@ -286,8 +286,8 @@ async def test_migrator_reads_force_writer(tmp_path: Path) -> None:
         await db.close()
 
 
-# --- #8 without_foreign_key_constraints pins one connection + skips BEGIN ---
-async def test_without_fk_constraints_pins_sqlite_autocommit(tmp_path: Path) -> None:
+# --- #8 without_foreign_key_constraints is one transaction with checks off ---
+async def test_without_fk_constraints_is_one_sqlite_transaction(tmp_path: Path) -> None:
     db = await _sqlite_file_db(tmp_path / "r08.db")
     try:
         s = Schema(db)
@@ -298,9 +298,16 @@ async def test_without_fk_constraints_pins_sqlite_autocommit(tmp_path: Path) -> 
         )
         async with s.without_foreign_key_constraints():
             assert await db.scalar("PRAGMA foreign_keys") == 0
-            assert not db.in_transaction()
+            assert db.in_transaction()
             await db.table("c").insert({"p_id": 999})
             await db.table("p").insert({"id": 999})
+        assert await db.scalar("PRAGMA foreign_keys") == 1
+        assert await db.table("c").count() == 1
+
+        with pytest.raises(LookupError):
+            async with s.without_foreign_key_constraints():
+                await db.table("c").insert({"p_id": 1000})
+                raise LookupError
         assert await db.scalar("PRAGMA foreign_keys") == 1
         assert await db.table("c").count() == 1
     finally:

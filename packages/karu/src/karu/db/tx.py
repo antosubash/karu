@@ -14,17 +14,12 @@ from karu._internal.scope import current_tx
 from karu.db.errors import TransactionConcurrencyError
 from karu.db.tx_context import (
     bind_db_tx,
-    bind_pinned_conn,
     get_db_tx,
-    get_pinned_conn,
     is_writer_forced,
     mark_sticky,
-    pinned_statement,
     reset_db_tx,
-    reset_pinned_conn,
     run_after_commit,
-    run_bound,
-    tx_statement,
+    run_in_tx,
     writer,
 )
 from karu.db.types import TransactionObserver
@@ -32,21 +27,16 @@ from karu.db.types import TransactionObserver
 __all__ = [
     "TransactionScope",
     "bind_db_tx",
-    "bind_pinned_conn",
     "get_db_tx",
-    "get_pinned_conn",
     "in_transaction",
     "is_writer_forced",
     "mark_sticky",
     "observe_transaction",
     "open_root_tx",
     "open_savepoint",
-    "pinned_statement",
     "reset_db_tx",
-    "reset_pinned_conn",
     "run_after_commit",
-    "run_bound",
-    "tx_statement",
+    "run_in_tx",
     "writer",
 ]
 

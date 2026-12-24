@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime
+from enum import IntEnum
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -21,8 +22,9 @@ from karu.db import (
     open_db,
 )
 from karu.factory import Factory
+from karu.factory.factory import _infer_fk
 from karu.migrate import Migration, Migrator
-from karu.schema import Schema, dump_schema, load_schema_dump
+from karu.schema import Blueprint, Schema, dump_schema, load_schema_dump
 from karu.testing.services import require_postgres
 
 
@@ -94,6 +96,7 @@ async def test_rebuilding_a_referenced_table_in_a_transaction_is_refused(sqlite_
             lambda t: t.integer("n").nullable().generated_as("id * 2"),
             lambda t: t.primary("id", "name"),
             lambda t: t.drop_column("name"),
+            lambda t: t.foreign("id", "teams", on_delete="cascade"),
         ):
             with pytest.raises(DialectCapabilityError, match="Cannot safely rebuild"):
                 await s.alter("teams", change)
@@ -177,6 +180,94 @@ async def test_alter_adds_primary_keys_and_several_unnamed_checks(db: DB) -> Non
     for col in ("a", "b"):
         with pytest.raises(DBError, match=r"(?i)check constraint"):
             await db.table("pairs").insert({**row, col: 0, "c": "z"})
+
+
+async def test_dropping_a_column_drops_what_depends_on_it(db: DB) -> None:
+    s = Schema(db)
+    await s.create(
+        "p",
+        lambda t: (
+            t.id(),
+            t.string("n"),
+            t.integer("m").default(1),
+            t.check("n <> 'm'"),
+            t.check("length(n) > 0", name="ck_n"),
+            t.check("m > 0"),
+            t.index("m", where="n <> 'x'"),
+            t.index("m", name="keep_m"),
+        ),
+    )
+    await db.exec("CREATE INDEX lower_n ON p (lower(n))")
+    await s.alter("p", lambda t: t.drop_column("n"))
+    assert [i["name"] for i in await s.indexes("p")] == ["keep_m"]
+    with pytest.raises(DBError, match=r"(?i)check constraint"):
+        await db.table("p").insert({"m": 0})
+
+
+async def test_a_failed_alter_leaves_the_table_as_it_was(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await s.create("p", lambda t: (t.id(), t.integer("n").index()))
+    await sqlite_db.table("p").insert_many([{"n": 1}, {"n": 1}])
+    async with sqlite_db.transaction():
+        with pytest.raises(UniqueViolationError):
+            await s.alter("p", lambda t: t.unique("n"))
+    with pytest.raises(UniqueViolationError):
+        await s.alter("p", lambda t: t.unique("n"))
+    assert [i["name"] for i in await s.indexes("p")] == ["idx_p_n"]
+    assert await sqlite_db.table("p").count() == 2
+
+
+async def test_long_and_repeated_foreign_keys(db: DB) -> None:
+    s = Schema(db)
+    table, col = "organization_subscription_invoices", "organization_subscription_id"
+    await s.create("u", lambda t: t.id())
+    await s.create(table, lambda t: (t.id(), t.foreign_id(col).constrained("u")))
+    await s.alter(
+        table,
+        lambda t: t.foreign_id(col).nullable().constrained("u", on_delete="cascade").change(),
+    )
+    keys = await s.foreign_keys(table)
+    assert [fk["options"].get("ondelete") for fk in keys] == ["CASCADE"]
+    await s.alter(table, lambda t: t.drop_foreign(f"fk_{table}_{col}"))
+    assert await s.foreign_keys(table) == []
+
+
+async def test_enum_defaults(db: DB) -> None:
+    class Status(IntEnum):
+        NEW = 1
+
+    await Schema(db).create("p", lambda t: (t.id(), t.integer("n").default(Status.NEW)))
+    await db.table("p").insert({"id": 1})
+    assert await db.table("p").value("n") == 1
+
+
+async def test_changing_a_generated_column(db: DB) -> None:
+    s = Schema(db)
+    await s.create(
+        "p", lambda t: (t.id(), t.integer("m"), t.integer("g").nullable().generated_as("m * 2"))
+    )
+    await db.table("p").insert({"id": 1, "m": 2})
+
+    def change(t: Blueprint) -> None:
+        t.integer("g").nullable().generated_as("m * 3").change()
+
+    if db.dialect.name == "postgresql":
+        with pytest.raises(DialectCapabilityError, match="drop the column"):
+            await s.alter("p", change)
+        return
+    await s.alter("p", change)
+    assert await db.table("p").value("g") == 6
+
+
+async def test_rebuild_keeps_autoincrement_and_refuses_collations(sqlite_db: DB) -> None:
+    s = Schema(sqlite_db)
+    await sqlite_db.exec("CREATE TABLE a (id INTEGER PRIMARY KEY AUTOINCREMENT, c TEXT)")
+    await s.alter("a", lambda t: t.drop_column("c"))
+    sql = await sqlite_db.scalar("SELECT sql FROM sqlite_master WHERE name = 'a'")
+    assert "AUTOINCREMENT" in sql
+    await sqlite_db.exec("CREATE TABLE b (id INTEGER, email TEXT COLLATE NOCASE UNIQUE, c TEXT)")
+    with pytest.raises(DialectCapabilityError, match="COLLATE"):
+        await s.alter("b", lambda t: t.drop_column("c"))
 
 
 async def test_inferred_names_follow_plural_rules(db: DB) -> None:
@@ -281,8 +372,16 @@ async def test_transactions_inside_the_foreign_key_free_block(db: DB) -> None:
                 await db.table("members").insert({"id": 12, "team_id": 79})
                 raise ZeroDivisionError
         async with db.table("members").order_by("id").cursor() as rows:
-            assert [row["id"] async for row in rows] == [1, 2, 10, 11]
+            async for row in rows:
+                await db.table("members").where("id", row["id"]).update({"team_id": 1})
     assert ran == ["committed"]
     assert await db.table("members").where("id", ">", 5).order_by("id").pluck("id") == [10, 11]
     with pytest.raises(ForeignKeyViolationError):
         await db.table("members").insert({"id": 13, "team_id": 80})
+
+
+@pytest.mark.parametrize("name", ["movies", "cookies", "caches", "categories", "addresses"])
+def test_factories_infer_keys_from_plural_tables(name: str) -> None:
+    singular = {"movies": "movie", "cookies": "cookie", "caches": "cache"}
+    singular |= {"categories": "category", "addresses": "address"}
+    assert _infer_fk(Factory.for_table(name, lambda _f: {})) == f"{singular[name]}_id"

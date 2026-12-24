@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import types
-from collections.abc import Iterator, Mapping
+from collections.abc import Hashable, Iterator, Mapping
 from copy import copy
 from functools import lru_cache, partial
 from typing import (
@@ -37,6 +37,7 @@ __all__ = [
     "field_infos",
     "input_keys",
     "iter_types",
+    "type_key",
     "union_choices",
     "unwrap",
 ]
@@ -131,6 +132,7 @@ def config_of(owner: Any) -> Any:
 def _read_fields(tp: type[Any], outer: Any) -> Mapping[str, FieldInfo]:
     hints = get_type_hints(tp, include_extras=True)
     specs: dict[str, Any] = {}
+    defaults = getattr(tp, "_field_defaults", {})  # of a NamedTuple
     if dataclasses.is_dataclass(tp):
         specs = {spec.name: spec for spec in dataclasses.fields(tp)}
         hints = {name: hints[name] for name in specs}  # without the class variables
@@ -140,7 +142,11 @@ def _read_fields(tp: type[Any], outer: Any) -> Mapping[str, FieldInfo]:
         while get_origin(hint) in (Required, NotRequired):
             (hint,) = get_args(hint)
         if (spec := specs.get(name)) is None:
-            info = FieldInfo.from_annotation(hint)
+            info = (
+                FieldInfo.from_annotated_attribute(hint, defaults[name])
+                if name in defaults
+                else FieldInfo.from_annotation(hint)
+            )
         else:
             default = spec.default if isinstance(spec.default, FieldInfo) else spec
             info = FieldInfo.from_annotated_attribute(hint, default)
@@ -153,13 +159,18 @@ def _read_fields(tp: type[Any], outer: Any) -> Mapping[str, FieldInfo]:
     return infos
 
 
+def _has_fields(tp: type[Any]) -> bool:
+    is_named_tuple = issubclass(tp, tuple) and hasattr(tp, "_fields")
+    return dataclasses.is_dataclass(tp) or is_typeddict(tp) or is_named_tuple
+
+
 def field_infos(tp: Any, outer: Any = None) -> Mapping[str, FieldInfo]:
-    """Return the fields of a Pydantic model, dataclass or TypedDict, else ``{}``.
+    """Return the fields of a model, dataclass, TypedDict or NamedTuple, else ``{}``.
 
     ``outer`` is the type around it whose config it takes, as ``config_owner`` returns it.
     """
     if isinstance(origin := get_origin(tp), type):  # a generic one, such as Page[int]
-        if not (dataclasses.is_dataclass(origin) or is_typeddict(origin)):
+        if not _has_fields(origin):
             return {}
         given = dict(zip(getattr(origin, "__parameters__", ()), get_args(tp), strict=False))
         infos = {name: copy(info) for name, info in field_infos(origin, outer).items()}
@@ -173,7 +184,7 @@ def field_infos(tp: Any, outer: Any = None) -> Mapping[str, FieldInfo]:
         rebuild(raise_errors=False)
     if fields := tp.__dict__.get("__pydantic_fields__"):  # a plain subclass has its parent's
         return fields
-    if not (dataclasses.is_dataclass(tp) or is_typeddict(tp)):
+    if not _has_fields(tp):
         return {}
     try:
         return _read_fields(tp, outer)
@@ -189,7 +200,7 @@ def annotation_of(info: FieldInfo) -> Any:
 
 
 def declared_fields(tp: Any) -> dict[str, Any]:
-    """Return the field annotations of a Pydantic model, dataclass or TypedDict, else ``{}``."""
+    """Return the annotations of the fields that ``field_infos`` finds, else ``{}``."""
     return {name: annotation_of(info) for name, info in field_infos(tp).items()}
 
 
@@ -208,14 +219,22 @@ def input_keys(tp: Any, name: str, info: FieldInfo, outer: Any = None) -> list[I
     return keys
 
 
+def type_key(tp: Any) -> Hashable:
+    """Return a cache key for a type.
+
+    ``int | str`` equals ``str | int``, but Pydantic prefers the first member that fits.
+    """
+    return tp if isinstance(tp, type) else (tp, repr(tp))
+
+
 @lru_cache(maxsize=512)
-def _cached_adapter(tp: Any) -> TypeAdapter[Any]:
+def _cached_adapter(tp: Any, _key: Hashable) -> TypeAdapter[Any]:
     return TypeAdapter(tp)
 
 
 def adapter_for(tp: Any) -> TypeAdapter[Any]:
     """Return the type's adapter, which takes Pydantic long to build for some types."""
     try:
-        return _cached_adapter(tp)
+        return _cached_adapter(tp, type_key(tp))
     except TypeError:  # unhashable annotation metadata
         return TypeAdapter(tp)

@@ -6,11 +6,11 @@ import inspect
 import re
 import warnings
 from collections.abc import Mapping
-from typing import Any, get_type_hints
+from typing import Any, Union, get_args, get_type_hints
 
 from starlette.datastructures import UploadFile
 
-from karu._internal.annotations import declared_fields, iter_types
+from karu._internal.annotations import declared_fields, iter_types, union_choices, unwrap
 from karu._internal.routepattern import WEBSOCKET_METHOD, Segment, normalize_uri
 from karu.openapi.config import OpenAPIConfig, OpenAPIMeta, configured_openapi, merge_meta
 from karu.openapi.decorator import get_handler_openapi
@@ -94,8 +94,10 @@ def _infer_request_body_type(
 
 def _infer_return_type(hints: Mapping[str, Any]) -> Any:
     ret = hints.get("return")
-    if ret is None or _is_response_type(ret):
+    if ret is None or _is_response_type(unwrap(ret)):
         return None
+    if any(_is_response_type(unwrap(tp)) for tp in union_choices(ret)):  # content unknown
+        ret = Union[tuple(tp for tp in get_args(ret) if not _is_response_type(unwrap(tp)))]  # noqa: UP007
     return ret if is_schema_candidate(ret) else None
 
 

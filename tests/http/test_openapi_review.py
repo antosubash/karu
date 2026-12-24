@@ -15,6 +15,7 @@ from karu import App, OpenAPIConfig, Options, Routes, model
 from karu.auth import Authenticate, via
 from karu.console import Console
 from karu.openapi import generate_openapi, render_scalar_ui, render_swagger_ui
+from karu.openapi.generator import _infer_return_type
 from karu.openapi.schema import SchemaRegistry, is_schema_candidate
 from karu.pagination import Paginator
 from karu.testing import TestClient
@@ -276,3 +277,10 @@ def test_docs_pages_load_pinned_scripts_with_a_checksum() -> None:
     for tag in tags:
         assert re.search(r"@\d+\.\d+\.\d+/", tag)
         assert re.search(r'integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous"', tag)
+
+
+def test_a_response_among_the_return_types_is_not_described() -> None:
+    assert _infer_return_type({"return": Response | None}) is None
+    assert _infer_return_type({"return": Annotated[Response, "x"]}) is None
+    assert _infer_return_type({"return": Note | Response}) is Note
+    assert _infer_return_type({"return": Note | None}) == Note | None

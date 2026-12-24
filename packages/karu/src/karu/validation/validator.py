@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import NoneType
 from typing import Any
@@ -40,6 +41,7 @@ from karu.validation.rule import (
     request_user,
     run_rule,
 )
+from karu.validation.rules_builtin import Confirmed
 
 __all__ = ["can_use_raw_json_fast_path", "validate", "validate_request"]
 
@@ -51,6 +53,9 @@ _MAY_NEED_TRIMMING_RE = re.compile(
     rb"|\xc2[\x85\xa0]|\xe1\x9a\x80|\xe2\x80[\x80-\x8a\xa8\xa9\xaf]|\xe2\x81\x9f|\xe3\x80\x80"
 )
 
+
+_checking_rules: ContextVar[bool] = ContextVar("karu_checking_rules", default=False)
+"""Whether a rule is running, whose own ``validate()`` calls must not end a live validation."""
 
 _LIST_ERRORS = frozenset(
     {"deque_type", "list_type", "sequence_str", "set_type", "frozen_set_type", "tuple_type"}
@@ -199,6 +204,20 @@ def _under_requested_names(
     return out
 
 
+def _confirmation_names(
+    cls: Any, submitted: Any, rules: Sequence[FieldRule], secrets: Collection[str]
+) -> Iterator[str]:
+    """Yield the keys that repeat a secret under a name given to ``Confirmed``."""
+    for entry in rules:
+        if entry.name.rpartition(".")[2].lower() not in secrets:
+            continue
+        for rule in entry.rules:
+            if isinstance(rule, Confirmed) and rule.confirmation_field:
+                for target in locate(cls, submitted, rule.confirmation_field):
+                    yield target.names[-1]
+                    yield target.path.rpartition(".")[2]
+
+
 async def validate[T](
     cls: type[T],
     data: Any,
@@ -210,20 +229,21 @@ async def validate[T](
     hasher: Any = None,
     user: Any = None,
     validate_only: Sequence[str] | None = None,
-    precognitive: bool = False,
+    precognitive: bool | None = None,
     final: bool = True,
 ) -> T:
     """Run two-phase Pydantic v2 + async rules validation and return the validated model.
 
     During a Precognition request, passing validation ends the handler. Pass ``final=False``
-    when the handler validates something else afterwards.
+    when the handler validates something else afterwards, or ``precognitive=False`` to validate
+    as in any other request. A call from inside a rule always does the latter.
     """
     active_request = request
     if active_request is None and (unit := current_unit()) is not None:
         active_request = unit.request
-    if active_request is not None and is_precognition_request(active_request):
-        precognitive = True
-        if validate_only is None:
+    if precognitive is None:
+        precognitive = not _checking_rules.get() and is_precognition_request(active_request)
+        if precognitive and validate_only is None:
             validate_only = parse_validate_only(active_request)
 
     data, validated, failure = _run_phase_1(adapter_for(cls), _Input.of(data))
@@ -252,7 +272,11 @@ async def validate[T](
             validated=validated,
             submitted=submitted,
         )
-        await _run_phase_2(rules, submitted, errors, base=base, validate_only=validate_only)
+        token = _checking_rules.set(True)
+        try:
+            await _run_phase_2(rules, submitted, errors, base=base, validate_only=validate_only)
+        finally:
+            _checking_rules.reset(token)
 
     if precognitive:
         if validate_only is not None:
@@ -263,10 +287,11 @@ async def validate[T](
             raise PrecognitionShortCircuit()
         errors = requested
     if errors:
+        secrets = model_dont_flash(cls)
         raise ValidationError(
             errors,
             bag=bag,
-            dont_flash=model_dont_flash(cls),
+            dont_flash={*secrets, *_confirmation_names(cls, submitted, rules, secrets)},
             old_input=old_input,
             precognitive=precognitive,
         )

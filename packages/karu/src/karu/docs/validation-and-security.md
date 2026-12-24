@@ -118,6 +118,8 @@ filters = await request.validate_query(Filters, final=False)
 data = await request.validate(CreateBooking)
 ```
 
+A `validate()` call inside a rule never ends the request. Pass `precognitive=False` to plain `validate()` to get the same elsewhere.
+
 ### File uploads
 
 Declare multipart file fields with `UploadedFile` (no `arbitrary_types_allowed` config needed) and validate size / real content type with `FileRule` or `ImageRule`:

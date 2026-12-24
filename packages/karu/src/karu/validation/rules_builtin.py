@@ -196,11 +196,11 @@ class RequiredWithout:
 
 class Confirmed:
     def __init__(self, confirmation_field: str | None = None) -> None:
-        self._confirmation_field = confirmation_field
+        self.confirmation_field = confirmation_field
 
     def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        if self._confirmation_field:
-            confirmation, _ = ctx.other(self._confirmation_field)
+        if self.confirmation_field:
+            confirmation, _ = ctx.other(self.confirmation_field)
         else:
             *parents, name = ctx.field_names
             confirmation, _ = ctx.other((*parents, f"{name}_confirmation"))

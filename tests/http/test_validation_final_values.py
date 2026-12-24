@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated, Any, Literal, NotRequired, TypedDict, cast
+from decimal import Decimal
+from typing import Annotated, Any, Literal, NamedTuple, NotRequired, TypedDict, cast
 
 import pytest
 from pydantic import (
@@ -41,6 +44,7 @@ from karu.validation import (
     field,
     validate,
 )
+from karu.validation._mime import sniff_mime
 from karu.validation.precognition import PrecognitionShortCircuit
 from karu.web import Request, Response, json_response
 
@@ -603,3 +607,97 @@ async def test_secrets_behind_a_class_defined_later_stay_out_of_old_input() -> N
     with pytest.raises(ValidationError) as caught:
         await validate(_LateParent, {"late": {"creds": {"pin": "1234"}}, "n": "x"})
     assert caught.value.old_input == {"late": {"creds": {}}, "n": "x"}
+
+
+async def test_validating_inside_a_rule_does_not_end_live_validation() -> None:
+    class _Signup(BaseModel):
+        extra: dict[str, Any]
+        email: str
+
+    async def _is_line(value: Any) -> None:
+        await validate(_Line, value)
+
+    async def handler(request: Request) -> Response:
+        rules = (field("extra", _is_line), field("email", lambda _value: "Taken."))
+        return json_response((await request.validate(_Signup, *rules)).model_dump())
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    data = {"extra": {"kind": "a"}, "email": "a@example.com"}
+    async with TestClient(Options(routes=routes)) as client:
+        res = await client.post_json("/api/x", data, headers={"Precognition": "true"})
+        res.assert_status(422)
+        assert res.json()["errors"] == {"email": ["Taken."]}
+
+
+async def test_precognition_can_be_turned_off_for_one_call() -> None:
+    async def handler(request: Request) -> Response:
+        line = await validate(_Line, {"kind": "a"}, request=request, precognitive=False)
+        return json_response(line.kind)
+
+    routes = Routes(api=lambda router: cast(None, router.post("/x", handler)))
+    async with TestClient(Options(routes=routes)) as client:
+        res = await client.post_json("/api/x", {}, headers={"Precognition": "true"})
+        assert res.json() == "a"
+
+
+async def test_secrets_of_a_named_tuple_stay_out_of_old_input() -> None:
+    class _Card(NamedTuple):
+        n: int
+        pin: SecretStr
+        note: str = ""
+
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Card, {"n": "x", "pin": "1234"})
+    assert caught.value.old_input == {"n": "x"}
+    seen: list[Any] = []
+    await validate(_Card, {"n": "1", "pin": "1234"}, field("note", seen.append))
+    assert seen == [""]
+
+
+async def test_a_repeated_password_stays_out_of_old_input_under_any_name() -> None:
+    class _Signup(BaseModel):
+        password: str
+        again: str = Field(alias="passwordAgain")
+
+    data = {"password": "s3cret", "passwordAgain": "s3cre", "x": 1}
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Signup, data, field("password", Confirmed("again")))
+    assert caught.value.old_input == {"x": 1}
+
+
+async def test_the_order_of_a_union_decides_also_after_the_other_order() -> None:
+    for tp, expected in ((Decimal | float, Decimal), (float | Decimal, float)):
+        (value,) = await validate(cast(Any, list[tp]), ["1.5"])
+        assert type(value) is expected
+
+
+async def test_a_key_named_like_a_method_is_absent_when_left_out() -> None:
+    seen: list[Any] = []
+    await validate(_Line, {"kind": "a"}, field("copy", seen.append))
+    assert seen == [None]
+    with pytest.raises(ValidationError):
+        await validate(_Line, {"kind": ""}, field("kind", RequiredWithout("json")))
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_document_inside_a_zip_does_not_make_it_a_document(streamed: bool) -> None:
+    class _Stream(io.BytesIO):
+        def seekable(self) -> bool:
+            return not streamed
+
+        def tell(self) -> int:
+            if streamed:
+                raise OSError
+            return super().tell()
+
+    def _zip(**files: bytes) -> bytes:
+        out = _Stream()
+        with zipfile.ZipFile(out, "w") as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        return out.getvalue()
+
+    document = _zip(**{"[Content_Types].xml": b"<Types/>", "word/document.xml": b"<w/>"})
+    assert str(sniff_mime(document)).endswith("wordprocessingml.document")
+    if not streamed:  # a stream has no sizes to skip the inner file with
+        assert sniff_mime(_zip(**{"a.txt": b"x", "a.docx": document})) == "application/zip"

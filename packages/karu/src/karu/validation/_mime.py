@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import codecs
 import re
+import struct
+from collections.abc import Iterator
 from pathlib import PurePath
 
 __all__ = ["SNIFF_BYTES", "sniff_mime"]
@@ -45,9 +47,24 @@ _HTML_PREFIXES = (
     b"<iframe",
 )
 _DOCTYPE_HTML_RE = re.compile(rb"<!doctype[ \t\n\r\f]+html(?:[ \t\n\r>/]|$)")
-_ZIP_ENTRY_RE = re.compile(rb"PK\x03\x04.{26}(?=([!-~]{1,255}))", re.DOTALL)
+_ZIP_ENTRY = struct.Struct("<4sHHHHHIIIHH")
 _TAG_DELIMS = frozenset(b" \t\n\r>/")
 _TEXT_CONTROL_OK = frozenset(b"\t\n\r\f\x1b")
+
+
+def _zip_entry_names(head: bytes) -> Iterator[bytes]:
+    """Yield the names in a zip, but not those in a zip that is stored inside it."""
+    start = 0
+    while start >= 0 and len(head) >= start + _ZIP_ENTRY.size:
+        header = _ZIP_ENTRY.unpack_from(head, start)
+        signature, flags, size, name_length, extra_length = (header[i] for i in (0, 2, 7, 9, 10))
+        if signature != b"PK\x03\x04":
+            return
+        name_end = start + _ZIP_ENTRY.size + name_length
+        yield head[start + _ZIP_ENTRY.size : name_end]
+        start = name_end + extra_length + size
+        if flags & 0x08 and not size:  # written as a stream, with the size after the content
+            start = head.find(b"PK\x03\x04", start)
 
 
 def _sniff_zip(head: bytes) -> str:
@@ -55,7 +72,7 @@ def _sniff_zip(head: bytes) -> str:
         declared = head[38:120].split(b"PK", 1)[0]
         if declared.startswith(b"application/vnd.oasis.opendocument."):
             return declared.decode("ascii", "replace")
-    names = _ZIP_ENTRY_RE.findall(head)
+    names = list(_zip_entry_names(head))
     # Excel writes [Content_Types].xml first and openpyxl last, but both name a package part early.
     if any(name.startswith((b"[Content_Types].xml", b"_rels/", b"docProps/")) for name in names):
         folders = {name.partition(b"/")[0] for name in names}

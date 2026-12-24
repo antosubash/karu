@@ -21,6 +21,7 @@ from karu._internal.annotations import (
     declared_fields,
     field_infos,
     input_keys,
+    type_key,
     union_choices,
     unwrap,
 )
@@ -172,7 +173,7 @@ class SchemaRegistry:
             return redacted
         schema: dict[str, Any] = {}
         with contextlib.suppress(TypeError):  # unhashable annotation metadata
-            if (known := self._known.setdefault((mode, tp), schema)) is not schema:
+            if (known := self._known.setdefault((mode, type_key(tp)), schema)) is not schema:
                 return known
         try:
             self._pending.append(_Pending(tp, mode, adapter_for(tp), schema))

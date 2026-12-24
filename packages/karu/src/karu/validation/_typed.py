@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, Literal, get_args, get_origin
 
@@ -19,6 +19,7 @@ from karu._internal.annotations import (
     declared_fields,
     field_infos,
     input_keys,
+    type_key,
     union_choices,
     unwrap,
 )
@@ -232,23 +233,32 @@ def locate_one(
     return next(locate(cls, data, path, branches), absent)
 
 
+def _attribute(node: Any, name: str) -> Any:
+    """Read a field or an extra value of an object, but not its methods."""
+    tp = type(node)
+    if name in field_infos(tp) or name in getattr(tp, "model_computed_fields", {}):
+        return getattr(node, name, UNRESOLVED)
+    extra = getattr(node, "__pydantic_extra__", None) or getattr(node, "__dict__", {})
+    return extra.get(name, UNRESOLVED)
+
+
 def read_validated(validated: Any, names: Sequence[str]) -> Any:
     """Read a field from the validated model by its field names, else ``UNRESOLVED``."""
     node = validated
     for name in names:
         while isinstance(node, RootModel):
             node = node.root
-        if isinstance(node, Mapping) or _is_list(node):
+        if isinstance(node, Mapping) or (_is_list(node) and not hasattr(node, "_fields")):
             node = _read(node, (name,))
         else:
-            node = getattr(node, name, UNRESOLVED)
+            node = _attribute(node, name)
         if node is UNRESOLVED or node is MISSING:
             return UNRESOLVED
     return node
 
 
 @lru_cache(maxsize=512)
-def _list_adapter(tp: Any, outer: Any) -> TypeAdapter[Any]:
+def _list_adapter(tp: Any, outer: Any, _key: Hashable) -> TypeAdapter[Any]:
     # Pydantic takes no config beside a model, dataclass or TypedDict itself, only around one.
     return TypeAdapter(list[tp], config=config_of(outer))
 
@@ -261,7 +271,7 @@ def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:
     if annotation is UNRESOLVED:
         return UNRESOLVED
     try:
-        adapter = _list_adapter(annotation, outer)
+        adapter = _list_adapter(annotation, outer, type_key(annotation))
     except Exception:
         try:  # unhashable annotation metadata, or a config that this type refuses
             adapter = TypeAdapter(list[annotation])

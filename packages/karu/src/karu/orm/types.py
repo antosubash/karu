@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -22,6 +22,16 @@ class _SqliteDateTime(UserDefinedType[str]):
         return "DATETIME"
 
 
+class _Duration(sa.TypeDecorator[timedelta]):
+    impl = sa.Interval
+    cache_ok = True
+
+    def process_bind_param(self, value: timedelta | None, dialect: sa.Dialect) -> timedelta | None:
+        if dialect.name == "sqlite":
+            raise ValueError("SQLite can't add a timedelta to a column. Change the other side.")
+        return value
+
+
 class UtcDateTime(sa.TypeDecorator[datetime]):
     """A moment in time, always read as UTC.
 
@@ -35,6 +45,11 @@ class UtcDateTime(sa.TypeDecorator[datetime]):
         return dialect.type_descriptor(
             _SqliteDateTime() if dialect.name == "sqlite" else sa.DateTime(timezone=True)
         )
+
+    def coerce_compared_value(self, op: Any, value: Any) -> TypeEngine[Any]:
+        if isinstance(value, timedelta):
+            return _Duration()
+        return super().coerce_compared_value(op, value)
 
     def process_bind_param(self, value: datetime | None, dialect: sa.Dialect) -> Any:
         if value is None:

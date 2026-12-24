@@ -200,6 +200,9 @@ class TransactionScope:
     async def notify_rollback(self) -> None:
         await self._notify("on_rollback")
 
+    async def notify_release(self) -> None:
+        await self._notify("on_release")
+
 
 def in_transaction(db: Any = None) -> bool:
     """Return True if a transaction is currently active (optionally scoped to db)."""

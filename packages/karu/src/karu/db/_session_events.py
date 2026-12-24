@@ -6,38 +6,57 @@ through ``DB._execute`` instead, like the statements of the query builder.
 
 from __future__ import annotations
 
+import contextlib
+import re
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.engine import ExceptionContext
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.util import await_only
 
-from karu.db.errors import translate_db_error
+from karu.db.errors import DBError, translate_db_error
 from karu.db.tx import TransactionScope
 from karu.tracing.context import extract_sql_operation
 
-__all__ = ["configure_session_events", "is_write_sql", "watch_session"]
+__all__ = ["configure_session_events", "watch_session"]
 
 _SESSION_OPTION = "karu_session"
-_READS = frozenset({"SELECT", "WITH", "VALUES", "SHOW", "EXPLAIN", "PRAGMA"})
 _TRANSACTION = frozenset({"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"})
+_READS = frozenset({"SELECT", "VALUES", "SHOW", "PRAGMA"})
+_MAY_WRITE = frozenset({"WITH", "EXPLAIN"})
+_WRITE_RE = re.compile(
+    r"\b(?:INSERT\s+INTO|DELETE\s+FROM|MERGE\s+INTO|UPDATE\s.+?\sSET)\b", re.IGNORECASE | re.DOTALL
+)
 
 
 @dataclass(frozen=True, slots=True)
 class _Watched:
     db: Any
     tx: TransactionScope
+    read_only: bool
 
 
-def is_write_sql(sql: str) -> bool:
-    """Return True unless raw SQL starts like a query."""
-    return extract_sql_operation(sql) not in _READS
+def _is_write(sql: str) -> bool:
+    sql = sql.lstrip("( \n")
+    operation = extract_sql_operation(sql)
+    if operation in _MAY_WRITE:
+        return _WRITE_RE.search(sql) is not None
+    return operation not in _READS
 
 
-async def watch_session(db: Any, tx: TransactionScope) -> AsyncConnection:
-    """Return the connection of ``tx``, ready for a session."""
-    return await tx.conn.execution_options(**{_SESSION_OPTION: _Watched(db, tx)})
+@contextlib.contextmanager
+def watch_session(db: Any, tx: TransactionScope, *, read_only: bool) -> Generator[None]:
+    """Watch the statements that a session sends on the connection of ``tx``."""
+    conn: Any = tx.conn.sync_connection
+    before = conn.get_execution_options().get(_SESSION_OPTION)
+    conn.execution_options(**{_SESSION_OPTION: _Watched(db, tx, read_only)})
+    try:
+        yield
+    finally:
+        conn.execution_options(**{_SESSION_OPTION: before})
 
 
 def _run(cursor: Any, statement: str, params: Any, context: Any, method: str) -> bool:
@@ -48,23 +67,20 @@ def _run(cursor: Any, statement: str, params: Any, context: Any, method: str) ->
         or extract_sql_operation(statement) in _TRANSACTION
     ):
         return False  # SQLAlchemy runs it
-    if context.compiled is None or context.is_text:
-        is_write = is_write_sql(statement)
-    else:
-        is_write = context.isinsert or context.isupdate or context.isdelete or context.isddl
+    is_write = _is_write(statement)
+    if is_write and watched.read_only:
+        raise DBError("This session is read-only. Open it with `db.session()` to change data.")
     args = (cursor, statement) if method == "do_execute_no_params" else (cursor, statement, params)
     send = getattr(context.dialect, method)
-
-    async def execute(_driver: Any) -> None:
-        await watched.db._execute(
+    await_only(
+        watched.db._execute(
             lambda conn: conn.run_sync(lambda _: send(*args, context=context)),
             sql_hint=statement,
             params_hint=params,
             is_write=is_write,
             tx=watched.tx,
         )
-
-    context.root_connection.connection.dbapi_connection.run_async(execute)
+    )
     return True
 
 
@@ -87,6 +103,8 @@ def configure_session_events(engine: AsyncEngine) -> None:
     def _on_error(context: ExceptionContext) -> BaseException | None:
         """Raise the same errors as the query builder, also where the app catches them."""
         conn, error = context.connection, context.sqlalchemy_exception
-        if conn is None or error is None or _SESSION_OPTION not in conn.get_execution_options():
+        if conn is None or error is None:
+            return None
+        if conn.get_execution_options().get(_SESSION_OPTION) is None:
             return None
         return translate_db_error(error, context.dialect.name)

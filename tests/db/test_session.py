@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import App, Options, db
@@ -17,6 +19,7 @@ from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
 from karu.db import (
     DB,
+    BaseTransactionObserver,
     DBError,
     MultipleRowsError,
     NotFoundError,
@@ -146,7 +149,7 @@ async def test_two_tasks_cannot_share_a_transaction(notes: DB) -> None:
                 await task
 
 
-@pytest.mark.parametrize("change", ["add", "edit", "statement", "text"])
+@pytest.mark.parametrize("change", ["add", "edit", "statement", "text", "with", "bulk", "core"])
 async def test_read_only_session_refuses_changes(notes: DB, change: str) -> None:
     async with notes.session() as s:
         s.add(Note(label="a"))
@@ -158,8 +161,14 @@ async def test_read_only_session_refuses_changes(notes: DB, change: str) -> None
                 (await s.get_one(Note, 1)).label = "b"
             elif change == "statement":
                 await s.execute(sa.delete(Note))
-            else:
+            elif change == "text":
                 await s.execute(sa.text("DELETE FROM session_notes"))
+            elif change == "with":
+                await s.execute(sa.text("WITH q AS (SELECT 1) DELETE FROM session_notes"))
+            elif change == "bulk":
+                await s.run_sync(lambda sync: sync.bulk_save_objects([Note(label="b")]))
+            else:
+                await (await s.connection()).execute(sa.delete(Note))
     assert await _labels(notes) == ["a"]
 
 
@@ -255,3 +264,125 @@ async def test_type_declares_the_same_column_as_the_schema_builder(tmp_path: Pat
         assert {c["name"]: c["type"] for c in columns}["seen_at"] == "DATETIME"
     finally:
         await handle.close()
+
+
+async def test_read_only_session_allows_every_kind_of_read(notes: DB) -> None:
+    async with notes.session() as s:
+        s.add(Note(label="a"))
+    async with notes.session(read_only=True) as s:
+        query = sa.select(Note).from_statement(sa.text("SELECT * FROM session_notes"))
+        assert [n.label for n in await s.scalars(query)] == ["a"]
+        assert await s.scalar(sa.func.lower("A")) == "a"
+        assert await s.scalar(sa.text("WITH q AS (SELECT 1 AS n) SELECT n FROM q")) == 1
+        cte = sa.select(Note.label).cte()
+        assert (await s.scalars(sa.select(cte))).all() == ["a"]
+        both = sa.union_all(sa.select(Note.label).limit(1), sa.select(Note.label))
+        if notes.dialect.name == "postgresql":  # which puts the first query in parentheses
+            assert (await s.scalars(both)).all() == ["a", "a"]
+
+
+async def test_write_in_a_with_clause_counts_as_a_write(notes: DB) -> None:
+    events: list[QueryEvent] = []
+    notes.on_query(events.append)
+    async with notes.session() as s:
+        s.add(Note(label="a"))
+        await s.flush()
+        await s.execute(sa.text("WITH q AS (SELECT 1) UPDATE session_notes SET label = 'b'"))
+    assert [e.is_write for e in events] == [True, True]
+
+
+async def test_session_first_used_inside_a_savepoint(notes: DB) -> None:
+    async with notes.session() as s:
+        async with notes.transaction():
+            s.add(Note(label="a"))
+            await s.flush()
+        s.add(Note(label="b"))
+    assert await _labels(notes) == ["a", "b"]
+
+
+async def test_failed_begin_nested_undoes_the_query_builder_and_callbacks(notes: DB) -> None:
+    ran: list[str] = []
+    async with notes.session() as s:
+        tx = notes.active_tx()
+        assert tx is not None
+        with pytest.raises(RuntimeError):
+            async with s.begin_nested():
+                await notes.table("session_notes").insert({"label": "lost"})
+                tx.after_commit(lambda: ran.append("lost"))
+                raise RuntimeError
+        with pytest.raises(UniqueViolationError):
+            async with s.begin_nested():
+                tx.after_commit(lambda: ran.append("lost too"))
+                s.add_all([Note(label="x"), Note(label="x")])
+        async with s.begin_nested():
+            await notes.table("session_notes").insert({"label": "kept"})
+            tx.after_commit(lambda: ran.append("kept"))
+        assert ran == []
+    assert ran == ["kept"]
+    assert await _labels(notes) == ["kept"]
+
+
+async def test_observers_see_begin_nested(notes: DB) -> None:
+    seen: list[str] = []
+
+    class Observer(BaseTransactionObserver):
+        async def on_savepoint(self) -> None:  # ty: ignore[incompatible-method-override]
+            seen.append("savepoint")
+
+        def on_release(self) -> None:
+            seen.append("release")
+
+        def on_rollback(self) -> None:
+            seen.append("rollback")
+
+    notes.observe(Observer())
+    async with notes.session() as s:
+        async with s.begin_nested():
+            pass
+        undone = await s.begin_nested()
+        await undone.rollback()
+    assert seen == ["savepoint", "release", "savepoint", "rollback"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("failed", [False, True])
+async def test_rollback_undoes_the_block_without_an_error(
+    notes: DB, nested: bool, failed: bool
+) -> None:
+    ran: list[str] = []
+    outer = notes.transaction() if nested else contextlib.nullcontext()
+    async with outer, notes.session() as s:
+        await notes.table("session_notes").insert({"label": "a"})
+        tx = notes.active_tx()
+        assert tx is not None
+        tx.after_commit(lambda: ran.append("ran"))
+        if failed:
+            s.add(Note(label="a"))
+            with pytest.raises(UniqueViolationError):
+                await s.flush()
+        await s.rollback()
+    assert ran == []
+    assert await _labels(notes) == []
+
+
+async def test_connection_raises_sqlalchemy_errors_again_after_the_session(notes: DB) -> None:
+    async with notes.transaction() as tx:
+        async with notes.session() as s:
+            await s.scalars(sa.select(Note))
+        with pytest.raises(DBAPIError):
+            async with tx.conn.begin_nested():
+                await tx.conn.execute(sa.text("SELECT nope FROM session_notes"))
+
+
+async def test_date_arithmetic(notes: DB) -> None:
+    moment = datetime(2026, 3, 1, tzinfo=UTC)
+    query = sa.select(Note.label).where(Note.seen_at - timedelta(hours=1) < moment)
+    async with notes.session() as s:
+        s.add(Note(label="a", seen_at=moment))
+    if notes.dialect.name == "sqlite":
+        with pytest.raises(DBError, match="timedelta"):
+            async with notes.session() as s:
+                await s.scalars(query)
+        return
+    async with notes.session() as s:
+        assert (await s.scalars(query)).all() == ["a"]

@@ -19,6 +19,7 @@ from karu.workflow.journal import Journal
 from karu.workflow.replay import (
     Scope,
     failures_behind,
+    is_failure,
     is_own_cancellation,
     is_turn_end,
     named_branches,
@@ -156,6 +157,8 @@ class WorkflowContext(Journal):
                     scope.attempts[name] += 1
                     attempt = scope.attempts[name]
                     attempt_scope = scope.for_attempt(name, is_branch=is_branch)
+                    clock = asyncio.get_running_loop().time
+                    until = None if timeout is None else clock() + timeout
                     with self._working(attempt_scope):
                         try:
                             value = await self._attempt(attempt_scope, fn, timeout)
@@ -163,7 +166,7 @@ class WorkflowContext(Journal):
                             cause = exc
                         else:
                             cause = None
-                        await self.close(attempt_scope)
+                        await self.close(attempt_scope, until=until)
                         if cause is None:
                             return (await self._record("step", key, value)).decode_payload()
                         undoes = self.with_failures_beside(failures_behind(cause), attempt_scope)
@@ -243,7 +246,10 @@ class WorkflowContext(Journal):
             if scope.ended and (is_turn_end(exc) or isinstance(exc, TimeoutError)):
                 raise (self._ended or _ScopeClosedError()) from None
             if isinstance(exc, BaseExceptionGroup):
-                raise without_turn_end(exc) from None
+                group = without_turn_end(exc)
+                if is_failure(group) and not isinstance(group, Exception):
+                    raise RuntimeError(error_text(group)) from group  # one holds a cancellation
+                raise group from None
             raise
         if scope.ended:
             raise self._ended or _ScopeClosedError()  # ``fn`` caught it

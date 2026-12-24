@@ -240,18 +240,17 @@ class Journal:
             if kind in _FAILURES:
                 self._unheard.add((kind, key))
             self._reached = max(self._reached, event.seq)
+            self._undo_behind(event)
             return event
 
         try:
-            event = await self._store_call(_save, may_refuse=True)
+            return await self._store_call(_save, may_refuse=True)
         except asyncio.CancelledError:
             # The work is done, so save it all the same, and know whether it was saved.
             with contextlib.suppress(Exception):
                 async with self._write_lock:
                     await _save()
             raise
-        self._undo_behind(event)
-        return event
 
     def _remember(self, kind: str, key: str, payload: Any) -> None:
         """Keep an event the store recorded with a signal read, for a retry within this turn."""
@@ -306,26 +305,33 @@ class Journal:
 
     async def _settle(self, within: Scope | None = None) -> None:
         """Wait until no step is at work any more, except those that wait here themselves."""
-        while any(
-            within is None or (scope is not within and within in scope.chain())
-            for scope in self._active
-        ):
+        while self._active_in(within):
             await self._changed.wait()
 
-    async def close(self, scope: Scope | None = None) -> None:
+    def _active_in(self, within: Scope | None) -> list[Scope]:
+        if within is None:
+            return list(self._active)
+        return [each for each in self._active if each is not within and within in each.chain()]
+
+    async def close(self, scope: Scope | None = None, *, until: float | None = None) -> None:
         """Start nothing more in ``scope``, or in the workflow, and wait for the steps in it.
 
-        ``asyncio.gather()`` lets the others go on when one of them fails.
+        ``asyncio.gather()`` lets the others go on when one of them fails. Those that are still at
+        work ``until`` then, on the event loop's clock, are cancelled.
         """
         scope = scope or self._root
         scope.closed = True
-        await self._settle(within=scope)
+        try:
+            async with asyncio.timeout_at(until):
+                await self._settle(within=scope)
+        except TimeoutError:
+            await self.abandon(scope)
         for due in self._starting.values() if scope is self._root else ():
             self._wake_by(due)
 
-    async def abandon(self) -> None:
-        """Cancel the steps that are still at work, before another worker may repeat them."""
-        tasks = {scope.task for scope in self._active if scope.task is not None}
+    async def abandon(self, within: Scope | None = None) -> None:
+        """Cancel the steps that are still at work, before they may be repeated."""
+        tasks = {scope.task for scope in self._active_in(within) if scope.task is not None}
         tasks.discard(asyncio.current_task())
         for task in tasks:
             task.cancel()
@@ -375,7 +381,9 @@ class Journal:
     ) -> NoReturn:
         """Suspend the run until one of these arrives, once the steps next to it have started."""
         await asyncio.sleep(0)
-        while self._ended is None and any(due <= self._now() for due in self._starting.values()):
+        # Only those due by now: a later one may be waiting here itself, for its next try.
+        steps = {step for step, due in self._starting.items() if due <= self._now()}
+        while self._ended is None and steps & self._starting.keys():
             await self._changed.wait()
         await self._stop(
             _SuspendWorkflowError(

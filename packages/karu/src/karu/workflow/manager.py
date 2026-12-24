@@ -142,6 +142,7 @@ class WorkflowManager:
         workflow_name: str,
         queue: str | None = None,
         wake_at: datetime | None = None,
+        child_ended: bool = False,
     ) -> None:
         queue_mgr = self._queue()
         if queue_mgr is None:
@@ -158,13 +159,13 @@ class WorkflowManager:
         if not queue_mgr.registry.is_registered(RunWorkflowJob.__karu_job_name__):
             queue_mgr.register_job(RunWorkflowJob)
         await queue_mgr.dispatch(
-            RunWorkflowJob(run_id, None if wake_at is None else wake_at.isoformat()),
+            RunWorkflowJob(run_id, None if wake_at is None else wake_at.isoformat(), child_ended),
             queue=self._queue_for(workflow_name, queue),
             delay=delay,
         )
 
     async def _wake_if_waiting(self, run_id: str, *, signal: str | None = None) -> None:
-        """Queue a turn for a run that waits, for ``signal`` if given.
+        """Queue a turn for a run that waits for ``signal``, or else for a child that has ended.
 
         Looks at the run once an open transaction commits. Before that, the turn that is just
         about to wait could not see what it waits for, and nothing would wake it later.
@@ -175,7 +176,9 @@ class WorkflowManager:
             if run is None or run.status != "waiting":
                 return
             if signal is None or run.waiting_signal in (None, signal):
-                await self._enqueue(run.id, workflow_name=run.name, queue=run.queue)
+                await self._enqueue(
+                    run.id, workflow_name=run.name, queue=run.queue, child_ended=signal is None
+                )
 
         await once_committed(_wake)
 

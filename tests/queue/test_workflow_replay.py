@@ -1755,6 +1755,156 @@ async def test_one_retry_is_enough_for_a_parent_cancelled_while_it_waited(flow: 
     assert (await flow.status(run_id)).status == "completed"
 
 
+async def test_a_backoff_that_ends_while_a_step_next_to_it_starts_does_not_block(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = flow.call("x", OSError("down"))
+    renew = flow.manager.store.renew_lease
+
+    async def slow_renew(*args: Any, **kwargs: Any) -> Any:
+        if flow.calls == ["x", "before y"]:
+            flow.calls.append("slow")
+            await asyncio.sleep(0.1)
+            flow.client.travel(timedelta(seconds=11))
+        return await renew(*args, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "renew_lease", slow_renew)
+
+    async def next_to_it(ctx: WorkflowContext) -> Any:
+        await _until(lambda: "x" in flow.calls)
+        flow.calls.append("before y")
+        return await ctx.step("y", flow.call("y"))
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await asyncio.gather(ctx.step("x", work, tries=2, backoff=10), next_to_it(ctx))
+
+    run_id = await flow.start(body)
+    async with asyncio.timeout(5):
+        await flow.work()
+    await flow.work(later=11)
+    assert (await flow.status(run_id)).result == ["x", "y"]
+
+
+async def test_a_group_with_a_cancellation_fails_the_step(flow: Harness) -> None:
+    async def work() -> None:
+        flow.calls.append("x")
+        raise BaseExceptionGroup("two failed", [asyncio.CancelledError(), OSError("down")])
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await ctx.step("x", work)
+
+    run_id = await flow.start(body)
+    await flow.work()
+    run = await flow.status(run_id)
+    assert run.status == "failed"
+    assert "OSError: down" in (run.error or "")
+    assert flow.calls == ["x"]
+
+
+async def test_a_steps_timeout_also_limits_the_steps_that_a_failure_leaves_behind(
+    flow: Harness,
+) -> None:
+    async def hangs() -> None:
+        flow.calls.append("hangs")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            flow.calls.append("stopped")
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def both() -> Any:
+            return await asyncio.gather(
+                ctx.step("hangs", hangs), ctx.step("fails", flow.call("f", OSError("down")))
+            )
+
+        return await ctx.step("outer", both, timeout=0.2)
+
+    run_id = await flow.start(body)
+    async with asyncio.timeout(5):
+        await flow.work()
+    assert (await flow.status(run_id)).status == "failed"
+    assert flow.calls == ["hangs", "f", "stopped"]
+
+
+async def test_one_retry_runs_a_step_that_failed_after_the_run_was_cancelled(
+    flow: Harness,
+) -> None:
+    down = [True]
+
+    async def slow() -> str:
+        flow.calls.append("a")
+        if down[0]:
+            await _until(lambda: "over" in flow.calls)
+            await asyncio.sleep(0.05)
+            raise OSError("down")
+        return "ok"
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def other() -> Any:
+            await ctx.step("b", cancel)
+            flow.calls.append("over")
+            return await ctx.step("c", flow.call("c"))
+
+        async def cancel() -> None:
+            await _until(lambda: "a" in flow.calls)
+            await karu.workflow.cancel(ctx.run_id)
+
+        return await asyncio.gather(ctx.step("a", slow), other())
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).status == "cancelled"
+    down[0] = False
+    await karu.workflow.retry(run_id)
+    await flow.work()
+    assert (await flow.status(run_id)).result == ["ok", "c"]
+
+
+async def test_a_timeout_during_a_save_undoes_failures_at_every_depth(
+    flow: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, slow = flow.manager.store.record_event, [1]
+
+    async def slow_record(run_id: str, kind: str, key: str, *args: Any, **kwargs: Any) -> Any:
+        if kind == "step_failed" and "mid #" in key and slow:
+            slow.pop()
+            await asyncio.sleep(0.4)
+        return await record(run_id, kind, key, *args, **kwargs)
+
+    monkeypatch.setattr(flow.manager.store, "record_event", slow_record)
+    work = flow.call("x", OSError("down"))
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        async def mid() -> Any:
+            return await ctx.step("x", work)
+
+        return await ctx.step("outer", lambda: ctx.step("mid", mid), tries=2, timeout=0.2)
+
+    run_id = await flow.start(body)
+    await flow.work()
+    assert (await flow.status(run_id)).result == "x"
+    assert flow.calls == ["x", "x"]
+
+
+async def test_a_child_wakes_its_parent_during_a_long_backoff_next_to_it(flow: Harness) -> None:
+    async def next_to_it(ctx: WorkflowContext) -> Any:
+        result = await ctx.child("replay.child", key="c")
+        flow.calls.append("after")
+        return result
+
+    work = flow.call("x", OSError("down"))
+
+    async def body(ctx: WorkflowContext, payload: dict[str, Any]) -> Any:
+        return await asyncio.gather(next_to_it(ctx), ctx.step("x", work, tries=2, backoff=3600))
+
+    flow.define("replay.child", _child_failing(flow, times=0))
+    run_id = await flow.start(body)
+    await flow.work()
+    assert "after" in flow.calls
+    await flow.work(later=3601)
+    assert (await flow.status(run_id)).result == ["child", "x"]
+
+
 async def test_a_workflow_can_use_the_queue_named_default(flow: Harness) -> None:
     class OnDefault(Workflow):
         name = "replay.on_default"

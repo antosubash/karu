@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from karu._internal.json import encode_json_str
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.job import QUEUE_TIMER_FIRST
-from karu.workflow.replay import failures_behind, is_own_cancellation, is_turn_end
+from karu.workflow.replay import failures_behind, is_failure, is_own_cancellation, is_turn_end
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
@@ -64,7 +64,7 @@ async def _execute(
     status: WorkflowStatus = "completed"
     result: Any = _UNSET
     error: str | None = None
-    undoes: tuple[tuple[str, str], ...] | None = None
+    undoes: tuple[tuple[str, str], ...] = ()
     failed = False  # with an error of its own, not one that passes on the end of the turn
     try:
         result = await workflow_cls().run(ctx, dict(run.payload))
@@ -72,8 +72,7 @@ async def _execute(
     except BaseException as exc:
         if is_own_cancellation(exc):
             raise
-        # Without ctx.ended, only an ordinary exception is the workflow's own failure.
-        if ctx.ended is None and not isinstance(exc, (Exception, asyncio.CancelledError)):
+        if ctx.ended is None and not is_failure(exc):
             raise
         status = "cancelled" if isinstance(exc, WorkflowCancelledError) else "failed"
         result, error, undoes = _UNSET, error_text(exc), failures_behind(exc)
@@ -84,11 +83,12 @@ async def _execute(
     await ctx.close()
     # Decides also when the workflow caught the exception and went on.
     if isinstance(ctx.ended, _TurnLostError):
+        await _save_undoes(manager, run, ctx.with_failures_beside(undoes))  # if it was cancelled
         return await manager.store.get_run(run.id)
     if isinstance(ctx.ended, _BackendFailedError):
         if not ctx.ended.is_permanent:
             raise ctx.ended.error
-        status, result, undoes = "failed", _UNSET, None
+        status, result, undoes = "failed", _UNSET, ()
         error = f"The workflow store refused to go on: {error_text(ctx.ended.error)}"
         span.record_exception(ctx.ended.error)
     # An error next to a wait ends the run, unless the workflow handles it.
@@ -96,8 +96,8 @@ async def _execute(
         span.set_attribute("karu.workflow.status", "waiting")
         return await _wait(manager, run, ctx.ended)
     span.set_attribute("karu.workflow.status", status)
-    if undoes is not None and (undoes := ctx.with_failures_beside(undoes)):
-        await _save_undoes(manager, run, undoes)
+    if status != "completed":
+        await _save_undoes(manager, run, ctx.with_failures_beside(undoes))
     return await _finish(manager, run, status, result=result, error=error)
 
 
@@ -105,6 +105,8 @@ async def _save_undoes(
     manager: WorkflowManager, run: WorkflowRun, undoes: tuple[tuple[str, str], ...]
 ) -> None:
     """Note which failures end the run, for ``retry()``."""
+    if not undoes:
+        return
     with contextlib.suppress(WorkflowLeaseLostError, WorkflowNotFoundError):
         await manager.store.record_event(
             run.id,
@@ -139,7 +141,12 @@ async def _wait(
     if updated is None:
         return await manager.store.get_run(run.id)
     if await _has_arrived(manager, run, reason):
-        await manager._enqueue(run.id, workflow_name=run.name, queue=run.queue)
+        await manager._enqueue(
+            run.id,
+            workflow_name=run.name,
+            queue=run.queue,
+            child_ended=reason.waiting_child_id is not None,
+        )
     elif reason.wake_at is not None and not early:
         await _enqueue(manager, run, reason)
     return updated

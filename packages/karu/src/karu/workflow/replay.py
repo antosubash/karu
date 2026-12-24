@@ -16,6 +16,7 @@ __all__ = [
     "Scope",
     "active_scope",
     "failures_behind",
+    "is_failure",
     "is_own_cancellation",
     "is_turn_end",
     "named_branches",
@@ -168,6 +169,16 @@ def is_turn_end(exc: BaseException | None) -> bool:
 def without_turn_end(group: BaseExceptionGroup[Any]) -> BaseExceptionGroup[Any]:
     """``group`` without the end of the turn, which a wait in another task of it may have added."""
     return group.split(_TurnEndedError)[1] or group
+
+
+def is_failure(exc: BaseException) -> bool:
+    """Whether ``exc`` is a failure of the code that raised it, and no reason to stop the worker.
+
+    That includes the cancellation of something it awaited, but not its own.
+    """
+    if isinstance(exc, BaseExceptionGroup):
+        return all(is_failure(inner) for inner in exc.exceptions)
+    return isinstance(exc, (Exception, asyncio.CancelledError))
 
 
 def is_own_cancellation(exc: BaseException) -> bool:

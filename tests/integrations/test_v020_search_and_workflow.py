@@ -271,7 +271,8 @@ def test_search_decimal_flattening() -> None:
             "title": "Coffee Beans",
             "price": Decimal("19.99"),
             "nested": {"tax": Decimal("2.50")},
-        }
+        },
+        vector_field="embedding",
     )
     assert "19.99" in text
     assert "2.50" in text
@@ -282,7 +283,8 @@ class _PlainItem:
     id: str
     title: str
 
-    def searchable_as(self) -> str:
+    @classmethod
+    def searchable_as(cls) -> str:
         return "plain"
 
     def search_key(self) -> str:

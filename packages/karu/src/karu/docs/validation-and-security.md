@@ -132,6 +132,8 @@ data = await request.validate(
 contents = await data.attachment.read()
 ```
 
+A file input that the user left empty counts as missing: a required field fails, and an optional one with a default (`= None`) keeps it. `request.file()` returns `None` for it, while `request.files()` still lists it, so repeated rows keep their positions.
+
 `FileRule(max_bytes=, mimes=, extensions=, message=)` checks the size, the MIME type detected by `sniff_mime()` from the file's **bytes** (never the client's `Content-Type` or the filename alone), and, optionally, the filename extension. `sniff_mime` recognises:
 
 | Kind | MIME types |

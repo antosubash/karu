@@ -26,6 +26,9 @@
 | `await model.delete(post, force=True)` | `await orm.force_delete(session, post)` |
 | `await model.restore(post)` | `post.deleted_at = None` |
 | `model.query(Post).where("title", "x").get()` | `(await session.scalars(select(Post).where(Post.title == "x"))).all()` |
+| `await query.paginate(page=2)` | `await orm.paginate(session, select(Post), page=2)` |
+| `await query.cursor_paginate(order_column="id")` | `await orm.cursor_paginate(session, select(Post), order_by=Post.id)` |
+| `await model.from_route(Post, request)` | `await orm.from_route(session, Post, request)` |
 | `.with_("author")` | `.options(selectinload(Post.author))` |
 | `.with_trashed()` | `.execution_options(with_trashed=True)` |
 

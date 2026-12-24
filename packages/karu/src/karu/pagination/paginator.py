@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from karu.pagination.cursor import ScrollMetadata
+from karu.pagination.cursor import ScrollMetadata, check_per_page
 
 __all__ = [
     "Paginator",
@@ -17,22 +17,21 @@ __all__ = [
 ]
 
 
-_MAX_OFFSET = 2**63 - 1  # the largest OFFSET that SQLite and PostgreSQL accept
+MAX_OFFSET = 2**63 - 1  # the largest OFFSET that SQLite and PostgreSQL accept
 
 
 async def _fetch_page(query: Any, page: int, per_page: int, limit: int) -> list[dict[str, Any]]:
     """Return up to ``limit`` rows from the start of a page; none past the largest offset."""
     offset = (page - 1) * per_page
-    if offset > _MAX_OFFSET:
+    if offset > MAX_OFFSET:
         return []
     return list(await query.limit(limit).offset(offset).get())
 
 
-def _validate_page_args(page: int, per_page: int) -> None:
+def check_page_args(page: int, per_page: int) -> None:
     if isinstance(page, bool) or page < 1:
         raise ValueError(f"page must be an integer >= 1, got {page!r}.")
-    if isinstance(per_page, bool) or per_page < 1:
-        raise ValueError(f"per_page must be an integer >= 1, got {per_page!r}.")
+    check_per_page(per_page)
 
 
 class _OffsetPage:
@@ -165,7 +164,7 @@ async def paginate_query[T](
     mapper: Callable[[dict[str, Any]], T] | None = None,
 ) -> Paginator[Any]:
     """Run COUNT(*) and a paged SELECT against query and return a Paginator."""
-    _validate_page_args(page, per_page)
+    check_page_args(page, per_page)
     total = int(await query.count())
     rows = await _fetch_page(query, page, per_page, per_page)
     items = [mapper(row) for row in rows] if mapper is not None else rows
@@ -180,7 +179,7 @@ async def simple_paginate_query[T](
     mapper: Callable[[dict[str, Any]], T] | None = None,
 ) -> SimplePaginator[Any]:
     """Fetch per_page + 1 rows without issuing a COUNT query."""
-    _validate_page_args(page, per_page)
+    check_page_args(page, per_page)
     rows = await _fetch_page(query, page, per_page, per_page + 1)
     has_more = len(rows) > per_page
     page_rows = rows[:per_page]

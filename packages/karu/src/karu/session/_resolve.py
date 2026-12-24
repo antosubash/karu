@@ -20,7 +20,7 @@ __all__ = ["SESSION_STORE_SCOPE_KEY", "request_session_store", "resolve_session_
 
 
 def request_session_store(request: Request) -> Any:
-    """Return the active session store attached to request.scope, else request.app._session_store."""
+    """Return the session store attached to the request scope, else the App's own store."""
     active = request.scope.get(SESSION_STORE_SCOPE_KEY)
     if active is not None:
         return active

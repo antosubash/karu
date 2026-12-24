@@ -64,7 +64,7 @@ def test_redirect_route_and_via_messages() -> None:
 async def test_inertia_helper_message() -> None:
     from karu.inertia import flash
 
-    with pytest.raises(KaruError, match=r"r=request"):
+    with pytest.raises(KaruError, match=r"request=request"):
         flash("k", "v")
 
 

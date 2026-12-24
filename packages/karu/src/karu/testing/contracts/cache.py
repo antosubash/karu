@@ -74,7 +74,13 @@ async def contract_cache_store(store: Any, *, prefix: str = "contract:cache:") -
         check(await store.get(k_val) == [1, 2], "compare_and_swap() must store the new value")
 
         # Touch changes the expiry and nothing else
-        exact = {"items": [], "map": {}, "id": 1234567890123456789, "ratio": 0.1}
+        exact = {
+            "items": [],
+            "map": {},
+            "id": 1234567890123456789,
+            "ratio": 0.1,
+            "text": 'a,"e":1,"s":2}',
+        }
         await store.put(k_val, exact, ttl=0.06)
         check(await store.touch(k_val, 30.0) is True, "touch() on existing key must return True")
         check(await store.touch(k_missing, 30.0) is False, "touch() on missing key must be False")

@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-from karu._internal.callables import takes_positional
+from karu._internal.callables import await_if_needed, takes_positional
 from karu.feature.types import normalize_feature_names
 
 if TYPE_CHECKING:
@@ -65,10 +64,7 @@ class RequireFeature:
     async def _resolve_scope(self, request: Request) -> Any:
         if self._scope is None:
             return request.user()
-        resolved = self._scope(request)
-        if inspect.isawaitable(resolved):
-            return await resolved
-        return resolved
+        return await await_if_needed(self._scope(request))
 
     async def _inactive_response(self, request: Request) -> Response:
         request.set_reason("feature-inactive")
@@ -79,7 +75,7 @@ class RequireFeature:
                 if takes_positional(handler, 2, default=False)
                 else handler(request)
             )
-            return await res if inspect.isawaitable(res) else res
+            return await await_if_needed(res)
         from karu.web.response import json_response
 
         try:

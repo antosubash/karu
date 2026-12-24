@@ -9,13 +9,12 @@ from typing import Any
 from karu._internal.protocols import Clock
 from karu._internal.strings import bounded_key
 from karu.cache.store import (
-    DROP,
     BaseEnvelopeStore,
     Envelope,
     EnvelopeChange,
     encode_envelope_str,
     live_envelope,
-    with_ttl,
+    make_envelope,
 )
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
@@ -112,11 +111,21 @@ class DatabaseStore(BaseEnvelopeStore):
     def _columns(envelope: Envelope) -> dict[str, Any]:
         return {"value": encode_envelope_str(envelope), "expiration": envelope.hard_expiry()}
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        columns = self._columns(with_ttl(envelope, ttl, self._now()))
-        row = {"key": bounded_key(key), **columns}
-        await self._hint(self._db.table(self._table).upsert([row], ["key"], list(columns)))
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
+        await self._upsert({key: envelope})
         return True
+
+    async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
+        now = self._now()
+        await self._upsert({key: make_envelope(value, ttl, now) for key, value in values.items()})
+        return True
+
+    async def _upsert(self, envelopes: Mapping[str, Envelope]) -> None:
+        rows = [{"key": bounded_key(key), **self._columns(env)} for key, env in envelopes.items()]
+        for batch in batched(rows, _KEYS_PER_QUERY):
+            await self._hint(
+                self._db.table(self._table).upsert(batch, ["key"], ["value", "expiration"])
+            )
 
     async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
         return await self._hint(self._change_row(bounded_key(key), change))
@@ -126,11 +135,12 @@ class DatabaseStore(BaseEnvelopeStore):
             try:
                 async with self._db.transaction():
                     row = await self._lock_row(key)
-                    new = change(self._live(row))
-                    if new is None:
+                    current = self._live(row)
+                    new = change(current)
+                    if new is current:
                         return False
                     table = self._db.table(self._table)
-                    if new is DROP:
+                    if new is None:
                         await table.where("key", key).delete()
                     elif row is None:
                         await table.insert({"key": key, **self._columns(new)})

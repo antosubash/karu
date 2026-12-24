@@ -113,18 +113,13 @@ class FeatureFake:
         defn = defs[key]
         if isinstance(defn, bool):
             return key, scope_key, defn
-        if inspect.iscoroutinefunction(defn):
-            raise AssertionError(
-                f"Feature {key!r} uses an async resolver and has not been evaluated "
-                f"for scope {scope_key!r} yet."
-            )
         raw = defn(scope)
         if inspect.isawaitable(raw):
             close_fn = getattr(raw, "close", None)
             if callable(close_fn):
                 close_fn()
             raise AssertionError(
-                f"Feature {key!r} returned an awaitable and has not been evaluated "
+                f"Feature {key!r} uses an async resolver and has not been evaluated "
                 f"for scope {scope_key!r} yet."
             )
         return key, scope_key, json_value(raw)

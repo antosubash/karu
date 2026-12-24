@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from karu._internal.protocols import Clock
 from karu.cache.store import (
-    DROP,
     BaseEnvelopeStore,
     Envelope,
     EnvelopeChange,
     encode_envelope,
     live_envelope,
-    with_ttl,
 )
 
 __all__ = ["MemoryStore"]
@@ -59,16 +57,17 @@ class MemoryStore(BaseEnvelopeStore):
     async def get_envelope(self, key: str) -> Envelope | None:
         return self._read(key)
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        self._write(key, with_ttl(envelope, ttl, self._now()))
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
+        self._write(key, envelope)
         return True
 
     async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
         # No await between the read and the write, so no other task can get in between.
-        new = change(self._read(key))
-        if new is None:
+        current = self._read(key)
+        new = change(current)
+        if new is current:
             return False
-        if new is DROP:
+        if new is None:
             del self._data[key]
         else:
             self._write(key, new)

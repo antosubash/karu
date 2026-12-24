@@ -55,7 +55,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `remember()`, `flexible()` and `feature.value()` return the JSON form from the first call on.
   - `FailoverStore` keeps locks on the primary unless you pass `failover_locks=True`.
   - `Options.cache_stores` must include a `"default"` store, a lock needs a positive, finite duration, and an open Redis connection must be removed before its URL changes.
-  - A custom `FeatureStore` needs an `add()` method, and a cache store built on `BaseEnvelopeStore` needs `update_envelope()`.
+  - A custom `FeatureStore` needs an `add()` method, and a cache store built on `BaseEnvelopeStore` needs `update_envelope()`. `put_envelope()` no longer takes a `ttl`, because the envelope has the expiry.
   - `when()` and `RequireFeature(on_inactive=...)` no longer fill callback parameters that have a default.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

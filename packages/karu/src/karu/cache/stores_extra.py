@@ -6,7 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from karu.cache.store import Envelope, now_ts, pull_from
+from karu.cache.store import Envelope, advance_window, now_ts, pull_from
 
 __all__ = ["DiscardStore", "FailoverStore"]
 
@@ -78,8 +78,8 @@ class FailoverStore:
     async def pull(self, key: str, default: Any = None) -> Any:
         return await self._attempt("pull", lambda store: pull_from(store, key, default))
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        return bool(await self._call("put_envelope", key, envelope, ttl))
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
+        return bool(await self._call("put_envelope", key, envelope))
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
         return bool(await self._call("put", key, value, ttl))
@@ -144,7 +144,7 @@ class DiscardStore:
     async def pull(self, key: str, default: Any = None) -> Any:
         return default
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
         return True
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
@@ -171,7 +171,7 @@ class DiscardStore:
         return -amount
 
     async def increment_window(self, key: str, *, ttl: float) -> tuple[int, float]:
-        return 1, now_ts(None) + max(0.001, float(ttl))
+        return advance_window(None, now_ts(None), ttl)
 
     async def forget(self, key: str) -> bool:
         return True

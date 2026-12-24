@@ -9,13 +9,12 @@ from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu._internal.strings import decode_redis_text, escape_redis_glob
 from karu.cache.store import (
-    DROP,
     BaseEnvelopeStore,
     Envelope,
     EnvelopeChange,
     encode_envelope,
     live_envelope,
-    with_ttl,
+    make_envelope,
 )
 from karu.redis._scripts import (
     INCR_SCRIPT,
@@ -24,6 +23,7 @@ from karu.redis._scripts import (
     SESSION_INVALIDATE_SCRIPT,
     SESSION_WRITE_SCRIPT,
     SWAP_SCRIPT,
+    TOUCH_SCRIPT,
 )
 
 __all__ = ["RedisCacheStore", "RedisSessionStore"]
@@ -77,25 +77,59 @@ class RedisCacheStore(BaseEnvelopeStore):
         expiry = envelope.hard_expiry()
         return 0 if expiry is None else _ttl_ms(expiry - self._now())
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        envelope = with_ttl(envelope, ttl, self._now())
-        px = self._expiry_ms(envelope)
-        await self._client.set(self._k(key), encode_envelope(envelope), px=px or None)
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
+        name, payload, px = self._entry(key, envelope)
+        await self._client.set(name, payload, px=px)
         return True
+
+    def _entry(self, key: str, envelope: Envelope) -> tuple[str, bytes, int | None]:
+        """Return the Redis key, text and lifetime in milliseconds for an entry."""
+        return self._k(key), encode_envelope(envelope), self._expiry_ms(envelope) or None
+
+    async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
+        if values:
+            now = self._now()
+            async with self._client.pipeline(transaction=False) as pipe:
+                for key, value in values.items():
+                    name, payload, px = self._entry(key, make_envelope(value, ttl, now))
+                    pipe.set(name, payload, px=px)
+                await pipe.execute()
+        return True
+
+    async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
+        # One round trip when the key is free, else look whether the entry is still live.
+        name, payload, px = self._entry(key, make_envelope(value, ttl, self._now()))
+        if await self._client.set(name, payload, px=px, nx=True):
+            return True
+        return await super().add(key, value, ttl)
+
+    async def touch(self, key: str, ttl: float | None) -> bool:
+        now = self._now()
+        new = make_envelope(None, ttl, now)
+        touched = await self._client.eval(
+            TOUCH_SCRIPT,
+            1,
+            self._k(key),
+            str(now),
+            encode_json(new.expires_at),
+            str(self._expiry_ms(new)),
+        )
+        return bool(int(touched))
 
     async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
         while True:  # each failed swap means that another writer succeeded
             raw = await self._client.get(self._k(key))
-            new = change(live_envelope(raw, self._now()))
-            if new is None:
+            current = live_envelope(raw, self._now())
+            new = change(current)
+            if new is current:
                 return False
             swapped = await self._client.eval(
                 SWAP_SCRIPT,
                 1,
                 self._k(key),
                 b"" if raw is None else raw,
-                b"" if new is DROP else encode_envelope(new),
-                str(self._expiry_ms(new)),
+                b"" if new is None else encode_envelope(new),
+                "0" if new is None else str(self._expiry_ms(new)),
             )
             if int(swapped):
                 return True
@@ -138,7 +172,7 @@ class RedisCacheStore(BaseEnvelopeStore):
         return 0
 
     async def acquire_lock(self, name: str, owner: str, ttl_seconds: float) -> bool:
-        px = _ttl_ms(max(0.001, float(ttl_seconds)))
+        px = _ttl_ms(ttl_seconds)
         res = await self._client.set(self._lock_k(name), owner.encode("utf-8"), nx=True, px=px)
         return bool(res)
 

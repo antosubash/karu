@@ -20,13 +20,11 @@ from karu._internal.fs import atomic_write, read_nofollow
 from karu._internal.json import decode_json, encode_json
 from karu._internal.protocols import Clock
 from karu.cache.store import (
-    DROP,
     BaseEnvelopeStore,
     Envelope,
     EnvelopeChange,
     encode_envelope,
     live_envelope,
-    with_ttl,
 )
 
 __all__ = ["FileStore"]
@@ -116,18 +114,18 @@ class FileStore(BaseEnvelopeStore):
     async def get_envelope(self, key: str) -> Envelope | None:
         return self._read(key)
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
-        envelope = with_ttl(envelope, ttl, self._now())
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
         with self._guard():
             self._write(key, envelope)
         return True
 
     async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
         with self._guard():
-            new = change(self._read(key))
-            if new is None:
+            current = self._read(key)
+            new = change(current)
+            if new is current:
                 return False
-            if new is DROP:
+            if new is None:
                 self._path(key).unlink(missing_ok=True)
             else:
                 self._write(key, new)

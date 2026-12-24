@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import inspect
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from karu._internal.callables import takes_positional
+from karu._internal.callables import await_if_needed, takes_positional
 from karu._internal.json import copy_value, json_value
 from karu._internal.scope import current_tx, current_unit
 from karu.feature.scope import serialize_scope
@@ -20,7 +19,7 @@ from karu.feature.types import (
     validate_feature_name,
 )
 
-__all__ = ["FeatureManager", "ScopedFeatures"]
+__all__ = ["EveryoneFeatures", "FeatureManager", "ScopedFeatures"]
 
 _FEATURE_MEMO_KEY = "karu.feature.memo"
 _FEATURE_TX_KEY = "karu.feature.tx_observers"
@@ -51,10 +50,6 @@ class _RollbackFlushObserver:
         self._manager.flush_cache()
         if current_tx() is None:
             self._watched.discard(self._tx_id)
-
-
-async def _await_if_needed(result: Any) -> Any:
-    return await result if inspect.isawaitable(result) else result
 
 
 class ScopedFeatures:
@@ -272,7 +267,7 @@ class FeatureManager:
             return False
         defn = self._definitions[key]
         resolved = json_value(
-            defn if isinstance(defn, bool) else await _await_if_needed(defn(scope))
+            defn if isinstance(defn, bool) else await await_if_needed(defn(scope))
         )
         if not await self._store.add(key, scope_key, resolved):
             # Another check or an activate() stored a value while the resolver ran: it wins.
@@ -323,8 +318,8 @@ class FeatureManager:
         val = await self.value(name, scope=scope)
         if bool(val):
             takes_value = takes_positional(when_active, 1, default=True)
-            return await _await_if_needed(when_active(val) if takes_value else when_active())
-        return None if when_inactive is None else await _await_if_needed(when_inactive())
+            return await await_if_needed(when_active(val) if takes_value else when_active())
+        return None if when_inactive is None else await await_if_needed(when_inactive())
 
     def for_scope(self, scope: Any) -> ScopedFeatures:
         """Return a lightweight ``ScopedFeatures`` view bound to ``scope``."""

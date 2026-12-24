@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from karu._internal.callables import await_if_needed
 from karu._internal.json import copy_value, json_value
 from karu._internal.protocols import Clock
 from karu._internal.scope import create_background_context, current_unit, snapshot_for_finish
@@ -32,18 +32,11 @@ class _Flight:
 type FactoryFn[T] = Callable[[], Awaitable[T] | T]
 
 
-async def _invoke_factory(factory: FactoryFn[Any]) -> Any:
-    result = factory()
-    return await result if inspect.isawaitable(result) else result
-
-
 def _settle_failure(fut: asyncio.Future[Any], exc: BaseException) -> None:
     """Pass ``exc`` to the callers waiting on ``fut``, or let one take over if we were cancelled.
 
     A ``CancelledError`` raised inside the factory is a result like any other error.
     """
-    if fut.done():
-        return
     task = asyncio.current_task()
     if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
         fut.cancel()
@@ -148,7 +141,7 @@ class Repository:
         existing = await self.get(key, _MISS)
         if existing is not _MISS:
             return existing
-        value = json_value(await _invoke_factory(factory))
+        value = json_value(await await_if_needed(factory()))
         await self._store.put(key, value, ttl)
         return value
 
@@ -169,7 +162,7 @@ class Repository:
         env = Envelope(value=value, expires_at=now + fresh, stale_at=now + fresh + stale)
         put_env = getattr(self._store, "put_envelope", None)
         if callable(put_env):
-            await put_env(key, env, fresh + stale)
+            await put_env(key, env)
         else:
             await self._store.put(key, value, fresh + stale)
 
@@ -184,8 +177,6 @@ class Repository:
             await asyncio.wait({existing.done})
             if not existing.done.cancelled():
                 return copy_value(existing.done.result())
-            if self._inflight.get(key) is existing:
-                del self._inflight[key]  # its owner is still cleaning up
         flight = self._start_flight(key)
         return await self._land_flight(flight, key, fresh_ttl, stale_ttl, factory)
 
@@ -204,18 +195,16 @@ class Repository:
         """Compute and store the value, and settle ``flight`` for the callers waiting on it."""
         flight.task = asyncio.current_task()
         try:
-            value = json_value(await _invoke_factory(factory))
+            value = json_value(await await_if_needed(factory()))
             await self._write_flexible(key, value, fresh_ttl, stale_ttl)
         except BaseException as exc:
             _settle_failure(flight.done, exc)
             raise
         else:
-            if not flight.done.done():
-                flight.done.set_result(copy_value(value))
+            flight.done.set_result(copy_value(value))
             return value
         finally:
-            if self._inflight.get(key) is flight:
-                del self._inflight[key]
+            del self._inflight[key]  # no await since it was settled, so waiters never see it
 
     def _schedule_refresh(
         self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]

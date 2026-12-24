@@ -9,6 +9,7 @@ __all__ = [
     "SESSION_INVALIDATE_SCRIPT",
     "SESSION_WRITE_SCRIPT",
     "SWAP_SCRIPT",
+    "TOUCH_SCRIPT",
 ]
 
 # Set the key only if it still holds exactly the text that was read ('' for a missing key).
@@ -21,6 +22,22 @@ elseif ARGV[3] ~= '0' then
   redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 else
   redis.call('SET', KEYS[1], ARGV[2])
+end
+return 1
+"""
+
+# Rewrite only the expiry after the value: cjson would change empty lists and large integers.
+TOUCH_SCRIPT = """
+local raw = redis.call('GET', KEYS[1]) or ''
+local head, e, s = string.match(raw, '^(.*),"e":([^,]*),"s":([^,}]*)}$')
+if not head then return 0 end
+local limit = tonumber(s) or tonumber(e)
+if limit and limit <= tonumber(ARGV[1]) then return 0 end
+local payload = head .. ',"e":' .. ARGV[2] .. ',"s":null}'
+if ARGV[3] ~= '0' then
+  redis.call('SET', KEYS[1], payload, 'PX', ARGV[3])
+else
+  redis.call('SET', KEYS[1], payload)
 end
 return 1
 """

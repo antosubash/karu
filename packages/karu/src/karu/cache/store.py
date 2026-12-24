@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Final, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import KaruError
@@ -12,7 +12,6 @@ from karu._internal.json import decode_json, encode_json, json_value
 from karu._internal.protocols import Clock
 
 __all__ = [
-    "DROP",
     "BaseEnvelopeStore",
     "Envelope",
     "EnvelopeChange",
@@ -36,7 +35,6 @@ __all__ = [
     "resolve_ttl_expiry",
     "values_equal",
     "window_value",
-    "with_ttl",
 ]
 
 
@@ -54,12 +52,8 @@ class Envelope:
 
     def is_expired(self, now: float) -> bool:
         """Return True once the entry is past its hard expiry (stale_at or expires_at)."""
-        limit = self.stale_at if self.stale_at is not None else self.expires_at
+        limit = self.hard_expiry()
         return limit is not None and now >= limit
-
-    def is_fresh(self, now: float) -> bool:
-        """Return True while the entry is still within its fresh window."""
-        return self.expires_at is None or now < self.expires_at
 
     def is_stale(self, now: float) -> bool:
         """Return True when past fresh expires_at but still before stale_at."""
@@ -87,13 +81,6 @@ def resolve_ttl_expiry(ttl: float | None, now: float) -> float | None:
 def make_envelope(value: Any, ttl: float | None, now: float) -> Envelope:
     """Construct a standard cache Envelope with optional relative TTL."""
     return Envelope(value=value, expires_at=resolve_ttl_expiry(ttl, now), stale_at=None)
-
-
-def with_ttl(envelope: Envelope, ttl: float | None, now: float) -> Envelope:
-    """Apply ``ttl`` to an envelope that carries no expiry of its own."""
-    if ttl is None or envelope.hard_expiry() is not None:
-        return envelope
-    return make_envelope(envelope.value, ttl, now)
 
 
 def encode_envelope(env: Envelope) -> bytes:
@@ -229,9 +216,7 @@ class EnvelopeStore(Protocol):
 
     async def get_envelope(self, key: str) -> Envelope | None: ...
 
-    async def put_envelope(
-        self, key: str, envelope: Envelope, ttl: float | None = None
-    ) -> bool: ...
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool: ...
 
 
 @runtime_checkable
@@ -260,9 +245,6 @@ class LockStore(Protocol):
 
     async def force_release_lock(self, name: str) -> None: ...
 
-
-DROP: Final = Envelope(None)
-"""Returned by an ``EnvelopeChange`` to delete the entry. Compare it with ``is``."""
 
 type EnvelopeChange = Callable[[Envelope | None], Envelope | None]
 
@@ -294,15 +276,15 @@ class BaseEnvelopeStore:
     async def get_envelope(self, key: str) -> Envelope | None:
         raise NotImplementedError
 
-    async def put_envelope(self, key: str, envelope: Envelope, ttl: float | None = None) -> bool:
+    async def put_envelope(self, key: str, envelope: Envelope) -> bool:
         raise NotImplementedError
 
     async def update_envelope(self, key: str, change: EnvelopeChange) -> bool:
         """Atomically replace the live entry at ``key`` with ``change(entry)``.
 
-        ``change`` gets ``None`` for a miss. It returns ``DROP`` to delete the entry, or ``None``
-        to leave it alone, in which case the result is ``False``. It may
-        run again when another writer gets in first.
+        ``None`` means no entry, both as what ``change`` gets for a miss and as what it returns
+        to delete the entry. If it returns the entry it was given, nothing changes and the
+        result is ``False``. It may run again when another writer gets in first.
         """
         raise NotImplementedError(f"{type(self).__name__} must implement update_envelope().")
 
@@ -326,17 +308,16 @@ class BaseEnvelopeStore:
         """Return the value and drop the entry in one step, so only one caller gets it."""
         result = default
 
-        def take(env: Envelope | None) -> Envelope | None:
+        def take(env: Envelope | None) -> None:
             nonlocal result
             result = default if env is None else env.value
-            return None if env is None else DROP
 
         await self.update_envelope(key, take)
         return result
 
     async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
         new = make_envelope(value, ttl, self._now())
-        return await self.update_envelope(key, lambda env: new if env is None else None)
+        return await self.update_envelope(key, lambda env: new if env is None else env)
 
     async def compare_and_swap(
         self, key: str, expected: Any, new_value: Any, ttl: float | None = None
@@ -345,7 +326,7 @@ class BaseEnvelopeStore:
         wanted = json_value(expected)
 
         def swap(env: Envelope | None) -> Envelope | None:
-            return new if values_equal(None if env is None else env.value, wanted) else None
+            return new if values_equal(None if env is None else env.value, wanted) else env
 
         return await self.update_envelope(key, swap)
 

@@ -13,6 +13,7 @@ from karu.notification.channels import (
     DatabaseNotificationChannel,
     MailNotificationChannel,
 )
+from karu.notification.inbox import NotificationInbox
 from karu.notification.types import (
     Notification,
     NotificationChannel,
@@ -122,6 +123,15 @@ class NotificationManager:
         if isinstance(raw, str):
             raw = (raw,)
         return tuple(dict.fromkeys(str(c).strip() for c in raw if str(c).strip()))
+
+    def inbox(self, notifiable: Any) -> NotificationInbox:
+        """The stored notifications of ``notifiable``, as the ``database`` channel wrote them."""
+        channel = self.channel("database")
+        if not isinstance(channel, DatabaseNotificationChannel):
+            raise NotificationError(
+                "inbox() reads the built-in database channel; another one is registered."
+            )
+        return channel.inbox(notifiable)
 
     async def send_now(
         self,

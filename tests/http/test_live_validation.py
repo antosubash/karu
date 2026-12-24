@@ -67,10 +67,10 @@ async def test_errors_inside_a_union_parse_it_once() -> None:
     class _Rows(BaseModel):
         rows: list[_Row] | dict[str, _Row]
 
-    def _count(*args: Any) -> Any:
+    def _count(*args: Any, **kwargs: Any) -> Any:
         nonlocal parsed
         parsed += 1
-        return parse_as(*args)
+        return parse_as(*args, **kwargs)
 
     with pytest.MonkeyPatch.context() as patch, pytest.raises(ValidationError):
         patch.setattr(_typed, "parse_as", _count)

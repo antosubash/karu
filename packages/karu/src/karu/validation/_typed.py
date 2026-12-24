@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Any, Literal, get_args, get_origin
 
 from pydantic import MISSING, BaseModel, RootModel, TypeAdapter
@@ -27,8 +27,8 @@ from karu._internal.annotations import (
 
 __all__ = [
     "UNRESOLVED",
-    "Dumped",
     "FieldTarget",
+    "Source",
     "as_plain",
     "locate",
     "locate_one",
@@ -42,10 +42,14 @@ _EVERY: Any = object()  # what ``*`` in a pattern becomes
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Dumped:
-    """What ``as_plain`` returns: the keys are field names and never aliases."""
+class Source:
+    """Data to look for fields in, with how to read it."""
 
     data: Any
+    from_json: bool = False
+    """Whether Pydantic read it as JSON, which it does by other rules than Python objects."""
+    by_name: bool = False
+    """Whether ``as_plain`` made it, so that the keys are field names and never aliases."""
 
 
 def as_plain(value: Any, *, only_set: bool = False) -> Any:
@@ -88,10 +92,11 @@ class FieldTarget:
     """The type whose Pydantic config the field takes."""
     info: FieldInfo | None = None
     """The field's declaration, when it is a field that the client could have sent."""
+    from_json: bool = False
 
     def parse(self, value: Any) -> Any:
         """Return a value parsed as the field's declared type, else ``UNRESOLVED``."""
-        return parse_as(self.annotation, value, self.outer)
+        return parse_as(self.annotation, value, self.outer, from_json=self.from_json)
 
     def final_value(self, validated: Any, parsed_items: dict[tuple[str, ...], Any]) -> Any:
         """Return the value the handler receives, else ``UNRESOLVED``.
@@ -145,10 +150,20 @@ def _is_list(node: Any) -> bool:
     return isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray))
 
 
+def _mapping_key(node: Mapping[Any, Any], key: Any) -> Any:
+    """Return the key with the text ``key``, such as ``5`` for ``"5"`` in a ``dict[int, X]``."""
+    if key in node or not node or isinstance(sample := next(iter(node)), str):
+        return key
+    with contextlib.suppress(Exception):
+        if (same := type(sample)(key)) in node:
+            return same
+    return next((other for other in node if str(other) == key), key)
+
+
 def _read(node: Any, keys: InputKeys) -> Any:
     for key in keys:
-        if isinstance(node, Mapping) and key in node:
-            node = node[key]
+        if isinstance(node, Mapping) and (found := _mapping_key(node, key)) in node:
+            node = node[found]
         elif _is_list(node) and str(key).isdecimal() and int(key) < len(node):
             node = node[int(key)]
         else:
@@ -156,12 +171,12 @@ def _read(node: Any, keys: InputKeys) -> Any:
     return node
 
 
-def _branch_of(tp: Any, node: Any, outer: Any) -> Any:
+def _branch_of(tp: Any, node: Any, outer: Any, *, from_json: bool) -> Any:
     """Return the member of a union that Pydantic picks for a value, else the union itself."""
-    parsed = parse_as(tp, node, outer)
+    parsed = parse_as(tp, node, outer, from_json=from_json)
     if parsed is not UNRESOLVED:
         for choice in union_choices(unwrap(tp)):
-            candidate = parse_as(choice, node, outer)
+            candidate = parse_as(choice, node, outer, from_json=from_json)
             if type(candidate) is type(parsed) and candidate == parsed:
                 return _structure(choice)
     return tp
@@ -183,8 +198,11 @@ def _target(
     outer: Any,
     item: FieldTarget | None = None,
     info: FieldInfo | None = None,
+    *,
+    from_json: bool = False,
 ) -> FieldTarget:
-    return FieldTarget(".".join(map(str, path)), names, annotation, value, item, outer, info)
+    dotted = ".".join(map(str, path))
+    return FieldTarget(dotted, names, annotation, value, item, outer, info, from_json)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -247,9 +265,9 @@ def locate(
     each value belongs to, for the next call with the same data.
     """
     branches = {} if branches is None else branches
-    by_name = isinstance(data, Dumped)
-    if by_name:
-        data = data.data
+    source = data if isinstance(data, Source) else Source(data)
+    by_name = source.by_name
+    target_of = partial(_target, from_json=source.from_json)
 
     def _walk(
         node: Any,
@@ -263,13 +281,13 @@ def locate(
     ) -> Iterator[FieldTarget]:
         if not segments:
             # A dumped item is at its own place in the model, so it needs no parsing.
-            yield _target(path, names, tp, node, outer, None if by_name else item, info)
+            yield target_of(path, names, tp, node, outer, None if by_name else item, info)
             return
         declared, tp = tp, _structure(tp)
         if union_choices(tp) and node is not UNRESOLVED:
             if names not in branches:
                 union = declared if tp is unwrap(declared) else tp
-                branches[names] = _branch_of(union, node, outer)
+                branches[names] = _branch_of(union, node, outer, from_json=source.from_json)
             tp = branches[names]
         outer = config_owner(tp, outer)
         segment = segments[0]
@@ -277,7 +295,7 @@ def locate(
             rest = segments[1:]
             for key, value in _items_of(node):
                 child = _item_type(tp, key)
-                inner = _target((*path, key), (*names, key), child, value, outer)
+                inner = target_of((*path, key), (*names, key), child, value, outer)
                 yield from _walk(value, child, rest, (*path, key), inner.names, inner, outer)
             return
         is_index = _is_list(node) and segment.isdecimal()
@@ -287,14 +305,14 @@ def locate(
         step = _step(node, tp, segments, outer, by_name=by_name)
         path, names = (*path, *step.keys), (*names, step.name)
         if is_index:
-            item = _target(path, names, step.annotation, step.value, outer)
+            item = target_of(path, names, step.annotation, step.value, outer)
         yield from _walk(
             step.value, step.annotation, step.rest, path, names, item, outer, step.info
         )
 
     if isinstance(pattern, str):
         pattern = [_EVERY if part == "*" else part for part in pattern.split(".")]
-    return _walk(data, cls, list(pattern), (), (), None, None)
+    return _walk(source.data, cls, list(pattern), (), (), None, None)
 
 
 def locate_one(
@@ -339,7 +357,7 @@ def _list_adapter(tp: Any, outer: Any, _key: Hashable) -> TypeAdapter[Any]:
     return TypeAdapter(list[tp], config=config_of(outer))
 
 
-def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:
+def parse_as(annotation: Any, value: Any, outer: Any = None, *, from_json: bool = False) -> Any:
     """Validate value against a declared type; return UNRESOLVED if impossible or invalid.
 
     ``outer`` is the type whose Pydantic config applies, as ``config_owner`` returns it.
@@ -353,11 +371,17 @@ def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:
             adapter = TypeAdapter(list[annotation])
         except Exception:
             return UNRESOLVED
-    # A validator that expects another member of a union may fail in any way.
-    with contextlib.suppress(Exception):
-        return adapter.validate_python([value])[0]
-    with contextlib.suppress(Exception):  # strict types take a date or UUID as text only from JSON
+
+    def _as_json() -> Any:
         return adapter.validate_json(to_json([value], inf_nan_mode="constants"))[0]
+
+    def _as_python() -> Any:
+        return adapter.validate_python([value])[0]
+
+    # Strict types take a date or UUID as text only from JSON, and what isn't JSON only from Python.
+    for parse in (_as_json, _as_python) if from_json else (_as_python, _as_json):
+        with contextlib.suppress(Exception):  # a validator for another union member may do anything
+            return parse()
     return UNRESOLVED
 
 

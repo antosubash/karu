@@ -120,11 +120,11 @@ def _extract_sqlstate(exc: BaseException) -> str | None:
 
 
 def _message_of(exc: BaseException) -> str:
-    parts = [str(exc)]
+    """Return the driver's message. SQLAlchemy's own text adds the SQL and its parameters."""
     orig = _extract_orig(exc)
-    if orig is not None:
-        parts.append(str(orig))
-    return " ".join(parts).lower()
+    if isinstance(exc, DBAPIError) and orig is not None:
+        return str(orig).lower()
+    return " ".join(str(e) for e in (exc, orig) if e is not None).lower()
 
 
 def is_unusable_value(exc: Exception) -> bool:
@@ -144,8 +144,8 @@ def is_connection_lost(exc: BaseException) -> bool:
     if isinstance(exc, DBAPIError) and exc.connection_invalidated is True:
         return True
     sqlstate = _extract_sqlstate(exc)
-    if sqlstate in _PG_CONNECTION_LOST_SQLSTATES:
-        return True
+    if sqlstate is not None:  # the server answered, and its message can quote row data
+        return sqlstate in _PG_CONNECTION_LOST_SQLSTATES
     msg = _message_of(exc)
     return any(marker in msg for marker in _DISCONNECT_SUBSTRINGS)
 

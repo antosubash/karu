@@ -26,13 +26,7 @@ from karu.validation._format import (
     run_phase_0,
 )
 from karu.validation._items import ReceivedItems
-from karu.validation._typed import (
-    UNRESOLVED,
-    Dumped,
-    as_plain,
-    locate,
-    locate_one,
-)
+from karu.validation._typed import UNRESOLVED, FieldTarget, Source, as_plain, locate, locate_one
 from karu.validation.errors import ValidationError, model_dont_flash
 from karu.validation.precognition import (
     FieldSelection,
@@ -94,6 +88,10 @@ def can_use_raw_json_fast_path(request: Any, raw_bytes: bytes) -> bool:
     return not transforms or _MAY_NEED_TRIMMING_RE.search(raw_bytes) is None
 
 
+def _locate_field(*args: Any) -> list[FieldTarget]:
+    return [locate_one(*args)]  # which is also there when the client sent it in another form
+
+
 async def _run_phase_2(
     rules: Sequence[FieldRule],
     base: ValidationContext,
@@ -114,8 +112,9 @@ async def _run_phase_2(
         if received is not None and "*" in entry.name.split("."):
             targets = received.targets(entry.name)
         else:
-            sent = locate(base.model, base.submitted, entry.name, base.branches)
-            targets = ((base, target) for target in sent)
+            sent = locate if "*" in entry.name.split(".") else _locate_field
+            found = sent(base.model, base.submitted, entry.name, base.branches)
+            targets = ((base, target) for target in found)
         values: list[Any] = []
         contexts: list[ValidationContext] = []
         for origin, target in targets:
@@ -294,7 +293,9 @@ async def validate[T](
         if precognitive and validate_only is None:
             validate_only = parse_validate_only(active_request)
 
-    data, validated, failure = _run_phase_1(adapter_for(cls), _Input.of(data))
+    given = _Input.of(data)
+    from_json = given.from_json or isinstance(given.content, bytes)
+    data, validated, failure = _run_phase_1(adapter_for(cls), given)
     errors, unchecked = extract_pydantic_errors(failure, cls) if failure else ({}, set())
 
     rules = [*model_rules(cls), *inline_rules]
@@ -302,8 +303,8 @@ async def validate[T](
     if isinstance(data, bytes):
         submitted = _decode_or_none(data) if rules or errors else None
     elif not isinstance(data, (Mapping, list)):
-        submitted = Dumped(as_plain(validated))
-    plain = submitted.data if isinstance(submitted, Dumped) else submitted
+        submitted = Source(as_plain(validated), by_name=True)
+    plain = submitted.data if isinstance(submitted, Source) else submitted
     old_input = plain if isinstance(plain, Mapping) else {}
 
     if rules:
@@ -319,7 +320,9 @@ async def validate[T](
             model=cls,
             data=_rule_data(cls, submitted, validated),
             validated=validated,
-            submitted=submitted,
+            submitted=(
+                submitted if isinstance(submitted, Source) else Source(submitted, from_json)
+            ),
         )
         # The handler goes on with this model after ``final=False``, so then all of it is checked.
         only = validate_only if final else None

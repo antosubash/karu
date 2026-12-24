@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from karu._internal.json import SecretStr
 from karu.config import DatabaseConfig
-from karu.db import DB, open_db
+from karu.db import DB, BaseTransactionObserver, open_db
 from karu.schema import Schema
 from karu.testing.services import require_postgres
 
@@ -112,24 +115,72 @@ async def test_connect_os_and_timeout_errors_still_translate_to_db_error() -> No
         async def connect(self) -> Any:
             raise self._exc
 
+    db = open_db(DatabaseConfig(url=SecretStr("sqlite:///:memory:")))
     for exc in (ConnectionRefusedError("refused"), TimeoutError("connect timed out")):
         engine = cast(Any, _FailingEngine(exc))
         with pytest.raises(DBError):
             await open_connection(engine, "postgresql")
         with pytest.raises(DBError):
             await execute_standalone(
+                db,
                 engine,
-                "postgresql",
                 lambda _c: _noop_async(),
-                is_write=False,
-                is_replica=False,
-                idempotent=False,
-                emit=lambda *_a, **_kw: None,
                 sql_hint="SELECT 1",
                 params_hint=None,
-                raise_mapped=lambda e, **_kw: (_ for _ in ()).throw(e),
+                is_write=False,
+                is_replica=False,
+                retry=False,
             )
+    await db.close()
 
 
 async def _noop_async() -> None:
     return None
+
+
+async def test_every_after_commit_callback_runs_when_some_fail(tmp_path: Path) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'cb.db'}")))
+    ran: list[str] = []
+
+    def fail() -> None:
+        ran.append("fail")
+        raise RuntimeError("no")
+
+    class _Observer(BaseTransactionObserver):
+        def on_commit(self) -> None:
+            fail()
+
+    try:
+        with pytest.raises(RuntimeError, match="no"):
+            async with db.transaction() as tx:
+                tx.after_commit(fail)
+                tx.after_commit(lambda: ran.append("ok"))
+        assert ran == ["fail", "ok"]
+        with pytest.raises(ExceptionGroup) as caught:
+            async with db.transaction() as tx:
+                tx.add_observer(_Observer())
+                tx.after_commit(fail)
+                tx.after_commit(lambda: ran.append("last"))
+        assert len(caught.value.exceptions) == 2
+        assert ran[-1] == "last"
+        assert not db.in_transaction()
+    finally:
+        await db.close()
+
+
+async def test_concurrent_read_then_write_transactions_wait_their_turn(tmp_path: Path) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(f"sqlite:///{tmp_path / 'lock.db'}")))
+    try:
+        await db.exec("CREATE TABLE counters (id INTEGER PRIMARY KEY, n INTEGER)")
+        await db.table("counters").insert({"id": 1, "n": 0})
+
+        async def bump() -> None:
+            async with db.transaction():
+                n = await db.table("counters").where("id", 1).lock_for_update().value("n")
+                await asyncio.sleep(0.01)
+                await db.table("counters").where("id", 1).update({"n": n + 1})
+
+        await asyncio.gather(*(bump() for _ in range(4)))
+        assert await db.table("counters").value("n") == 4
+    finally:
+        await db.close()

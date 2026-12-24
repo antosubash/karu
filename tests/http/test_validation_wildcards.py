@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
+from datetime import date
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel, Field, Json, field_serializer, field_validator, model_validator
 
-from karu.validation import In, NotIn, RequiredIf, ValidationError, field, validate
+from karu.validation import Confirmed, In, NotIn, RequiredIf, ValidationError, field, validate
 
 _ONLY_OK = field("items.*.code", In(["ok"]))
 
@@ -205,3 +209,83 @@ async def test_a_list_inside_an_item_may_be_filtered() -> None:
 
     data = {"posts": [{"tags": ["ok", "evil"]}]}
     assert await _paths(_Posts, data, field("posts.*.tags.*", In(["ok"]))) == ["posts.0.tags"]
+
+
+async def test_a_fixed_index_is_checked_in_any_form() -> None:
+    rule = field("items.0.code", In(["ok"]))
+    assert await _paths(_Order, {"theItems": ["evil"]}, rule) == ["items.0.code"]
+    assert await _paths(_Order, {"theItems": [{"code": "evil"}]}, rule) == ["theItems.0.code"]
+
+
+async def test_changed_items_keep_their_index_and_confirmation() -> None:
+    class _User(BaseModel):
+        password: str
+        role: str = ""
+
+    class _Users(BaseModel):
+        users: list[_User]
+
+        @field_validator("users")
+        @classmethod
+        def _fill(cls, value: list[_User]) -> list[_User]:
+            return [user.model_copy(update={"role": "guest"}) for user in value]
+
+    rule = field("users.*.password", Confirmed())
+    good = {"password": "a", "password_confirmation": "a"}
+    bad = {"password": "a", "password_confirmation": "b"}
+    assert await _paths(_Users, {"users": [good, bad]}, rule) == ["users.1.password"]
+
+
+@dataclass
+class _Line:
+    code: str
+    uid: UUID = dataclass_field(default_factory=uuid4)
+
+
+class _Price(BaseModel):
+    amount: int
+    currency: str = "EUR"
+
+
+class _Event(BaseModel):
+    code: str
+    on: date | str
+
+
+@pytest.mark.parametrize(
+    ("item_type", "data", "name", "path"),
+    [
+        (list[_Line], [{"code": "ok"}, {"code": "bad"}], "code", "items.1.code"),
+        (dict[int, _Price], {"5": {"amount": 0}}, "amount", "items.5.amount"),
+        (list[_Event], [{"code": "bad", "on": "2026-01-02"}], "code", "items.0.code"),
+    ],
+)
+async def test_errors_name_the_item_whatever_its_type(
+    item_type: Any, data: Any, name: str, path: str
+) -> None:
+    class _Form(BaseModel):
+        items: item_type
+
+    body = json.dumps({"items": data})
+    assert await _paths(_Form, body, field(f"items.*.{name}", NotIn(["bad", 0]))) == [path]
+
+
+async def test_rules_read_json_as_the_model_does() -> None:
+    body = json.dumps({"code": "x", "on": "2026-01-02"})
+    assert await _paths(_Event, body, field("on", NotIn([date(2026, 1, 2)]))) == ["on"]
+
+
+async def test_an_allowed_decoy_does_not_cover_the_received_value() -> None:
+    class _Member(BaseModel):
+        role: str
+        level: int = 1
+
+        @model_validator(mode="before")
+        @classmethod
+        def _unpack(cls, value: Any) -> Any:
+            return value.get("data", value)
+
+    data = {"data": {"role": "admin"}, "role": "user"}
+    assert await _paths(_Member, data, field("role", In(["user"]))) == ["role"]
+    form = {"role": "user", "level": "2"}
+    assert await _paths(_Member, form, field("level", In(["2"]))) == []

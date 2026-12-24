@@ -201,7 +201,9 @@ def _rows_after(
         nulls_last = (dialect.name == "sqlite") == (sort_dir == "desc")
 
         def _bind(value: Any) -> Any:
-            return bind_value(value, dialect.name)
+            if dialect.name == "sqlite" and isinstance(value, timedelta):
+                raise InvalidCursorError("SQLite has no columns for a time interval.")
+            return bind_value(value)
 
         def _beyond(col: Any, value: Any, *, nullable: bool) -> Any:
             if value is None:

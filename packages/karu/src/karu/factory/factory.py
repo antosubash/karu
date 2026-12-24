@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib
 from collections.abc import Callable, Mapping
@@ -298,6 +299,11 @@ class Factory[M]:
             from karu.db import current as current_db
 
             db = current_db("Factory.create()", hint="pass `db=` to `create()`")
+        # A failure takes back the parents and children too.
+        async with db.transaction() if is_mapped(self._model) else contextlib.nullcontext():
+            return await self._save_all(db, overrides)
+
+    async def _save_all(self, db: Any, overrides: Mapping[str, Any]) -> list[M]:
         if self._children:
             self._require_pk_name("attach children via has()")
         for p in self._parents:

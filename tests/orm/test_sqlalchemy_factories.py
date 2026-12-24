@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -114,7 +115,7 @@ async def test_create_saves_models_with_parents_and_children(handle: DB) -> None
     assert pets.for_parent(shelf, foreign_key="tag").make().tag == "S1"
     async with handle.session(read_only=True) as s:
         counts = sa.select(Pet.owner_id, sa.func.count()).group_by(Pet.owner_id)
-        assert {owner: n for owner, n in await s.execute(counts)} == {1: 3, 2: 1}
+        assert dict((await s.execute(counts)).all()) == {1: 3, 2: 1}
 
 
 async def test_create_many_saves_all_or_none(handle: DB) -> None:
@@ -129,6 +130,9 @@ async def test_create_many_saves_all_or_none(handle: DB) -> None:
     with pytest.raises(UniqueViolationError):
         await shelves.count(4).create_many(handle)
     assert await handle.table("made_shelves").count() == 0
+    with pytest.raises(UniqueViolationError):  # so are the rows that belong to them
+        await owners.has(pets.state(id=UUID(int=1)), count=2).create(handle)
+    assert await handle.table("made_owners").count() == 0
 
 
 @pytest.mark.parametrize("mute", [False, True])

@@ -67,6 +67,22 @@ async def test_url_signed_for_the_private_disk_is_refused_by_the_public_one(tmp_
         assert (await client.put(own.url, content=b"ok")).status_code == 204
 
 
+async def test_disks_without_a_name_use_the_one_they_are_registered_under(tmp_path: Path) -> None:
+    encrypter = Encrypter(generate_key())
+    disks = {name: LocalDisk(tmp_path / name, encrypter=encrypter) for name in ("one", "two")}
+    app = App(
+        Options(
+            env=read_testing_env({}),
+            disks=dict(disks),
+            routes=Routes(api=lambda r: mount_storage_routes(r, "two"), api_prefix=""),
+        )
+    )
+    async with TestClient(app) as client:
+        for name, status in (("one", 403), ("two", 204)):
+            signed = disks[name].temporary_upload_url("a.txt", _MINUTE)
+            assert (await client.put(signed.url, content=b"x")).status_code == status
+
+
 async def test_storage_url_settings_set_the_prefix_and_the_host(tmp_path: Path) -> None:
     def routes(router: Router) -> None:
         mount_storage_routes(router, "local", prefix="/private")
@@ -250,7 +266,7 @@ async def test_several_ranges_never_mix_two_versions(tmp_path: Path) -> None:
 # --- Keys on the local disk --------------------------------------------------------------------
 
 
-async def test_emptied_folders_do_not_hide_or_block_keys(tmp_path: Path) -> None:
+async def test_emptied_folders_do_not_hide_keys(tmp_path: Path) -> None:
     disks: tuple[Disk, ...] = (LocalDisk(tmp_path), MemoryDisk())
     for disk in disks:
         await disk.put("docs/deep/a.txt", b"a")
@@ -258,13 +274,7 @@ async def test_emptied_folders_do_not_hide_or_block_keys(tmp_path: Path) -> None
         await disk.delete("docs/deep/a.txt")
         assert await disk.list("docs") == ["docs.txt"]
         await disk.delete("docs/deep")
-        await disk.put("docs", b"file")
-        assert await disk.get("docs") == b"file"
-        await disk.delete("docs")
-        await disk.put("docs/deep/a.txt", b"a")
-        await disk.move("docs/deep/a.txt", "moved.txt")
-        await disk.move("moved.txt", "docs")
-        assert await disk.list() == ["docs", "docs.txt"]
+        assert not await disk.exists("docs/deep")
 
 
 async def test_writes_that_collide_with_a_file_or_folder(tmp_path: Path) -> None:
@@ -281,45 +291,18 @@ async def test_writes_that_collide_with_a_file_or_folder(tmp_path: Path) -> None
     assert await disk.list() == ["docs/a.txt"]
 
 
-async def test_the_local_disk_keeps_the_folder_of_the_public_disk(tmp_path: Path) -> None:
-    app = _app(
-        _public_routes,
-        tmp_path,
-        STORAGE_LOCAL_ROOT=str(tmp_path / "app"),
-        STORAGE_PUBLIC_ROOT=str(tmp_path / "app" / "files" / "public"),
-    )
-    async with app:
-        local, public = app.storage.disk("local"), app.storage.disk("public")
-        await local.put("a.txt", b"a")
-        for key in ("files", "files/public"):
-            for write in (local.put(key, b"x"), local.copy("a.txt", key), local.move("a.txt", key)):
-                with pytest.raises(PathConflictError):
-                    await write
-        await public.put("b.txt", b"b")
-        assert await public.list() == ["b.txt"]
-
-
-async def test_the_local_disk_keeps_the_folders_of_the_apps_own_disks(tmp_path: Path) -> None:
-    env = read_testing_env({"STORAGE_LOCAL_ROOT": str(tmp_path)})
-    (tmp_path / "avatars").mkdir()
-    app = App(Options(env=env, disks={"avatars": LocalDisk(tmp_path / "avatars")}))
-    async with app:
-        with pytest.raises(PathConflictError):
-            await app.storage.disk("local").put("avatars", b"x")
-
-
 async def test_a_folder_removed_during_a_write_is_a_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from karu.storage import path_safety
 
-    real_prepare = path_safety.prepare_target
+    real_check = path_safety.check_target
 
     def remove_folder_first(parent_fd: int, leaf: str, rel_path: str) -> None:
-        real_prepare(parent_fd, leaf, rel_path)
+        real_check(parent_fd, leaf, rel_path)
         (tmp_path / "docs").rmdir()
 
-    monkeypatch.setattr(path_safety, "prepare_target", remove_folder_first)
+    monkeypatch.setattr(path_safety, "check_target", remove_folder_first)
     with pytest.raises(PathConflictError):
         await LocalDisk(tmp_path).put("docs/a.txt", b"x")
 

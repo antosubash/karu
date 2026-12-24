@@ -113,6 +113,11 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     searchable_models: list[type[Any]] = list(registrar.searchable_items)
     if app.options.searchable_models:
         searchable_models.extend(app.options.searchable_models)
+    if disks:
+        from karu.storage._served_disk import name_disk
+
+        for name, disk in disks.items():
+            name_disk(disk, name)
     app._disks = disks
     app._mailers = mailers
     app._notification_channels = notif_channels
@@ -152,16 +157,11 @@ def build_storage(app: Any) -> Any:
     clock_proxy = AppClockProxy(app)
     disks: dict[str, Any] = {}
 
-    public_root = resolve_app_dir(app, cfg.public_root)
     if "local" not in app._disks:
         base_url, url_prefix = split_storage_url(cfg.local_url)
         disks["local"] = LocalDisk(
             resolve_app_dir(app, cfg.local_root),
             name="local",
-            nested_roots=(
-                public_root,
-                *(disk.root for disk in app._disks.values() if isinstance(disk, LocalDisk)),
-            ),
             public=False,
             url_prefix=url_prefix,
             base_url=base_url,
@@ -171,7 +171,7 @@ def build_storage(app: Any) -> Any:
     if "public" not in app._disks:
         base_url, url_prefix = split_storage_url(cfg.public_url)
         disks["public"] = LocalDisk(
-            public_root,
+            resolve_app_dir(app, cfg.public_root),
             name="public",
             public=True,
             url_prefix=url_prefix,

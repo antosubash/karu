@@ -164,12 +164,9 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
         await disk.delete(k_moved)
         await disk.delete(k_missing)
 
-        # A folder name can be a key once the files below it are gone
-        k_folder = _key("archive")
-        require_capability(await disk.list(k_folder) == [], "list() reports an emptied folder")
-        created.append(k_folder)
-        await disk.put(k_folder, b"file")
-        require_capability(await disk.get(k_folder) == b"file", "put() on an emptied folder")
+        require_capability(
+            await disk.list(_key("archive")) == [], "list() reports an emptied folder"
+        )
     finally:
         for key in created:
             with suppress(Exception):

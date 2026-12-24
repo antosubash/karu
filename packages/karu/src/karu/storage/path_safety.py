@@ -19,13 +19,13 @@ from karu.storage.contracts import (
 __all__ = [
     "DIR_FLAGS",
     "TMP_PREFIX",
+    "check_target",
     "filter_listed_keys",
     "normalize_prefix",
     "normalize_storage_path",
     "open_read_fd_safe",
     "open_root_fd",
     "open_temp_write_safe",
-    "prepare_target",
     "replace_temp_safe",
     "root_and_parent",
     "step_dir_fd",
@@ -114,7 +114,7 @@ def translate_oserror(exc: OSError, path: str, *, writing: bool = False) -> Exce
     if exc.errno == errno.ENAMETOOLONG and writing:
         return PathTraversalError(f"Storage path is too long: {path!r}.")
     if exc.errno == errno.EISDIR or (exc.errno == errno.ENOENT and writing):
-        # Another write took the name, or removed the folder this one was about to use.
+        # Something else took the name, or removed the folder, while this write was running.
         return PathConflictError(f"Another write got in the way of {path!r}.")
     if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
         return FileNotFoundOnDiskError(f"File not found: {path!r}.")
@@ -197,12 +197,8 @@ def root_and_parent(
         os.close(parent_fd)
 
 
-def prepare_target(parent_fd: int, leaf: str, rel_path: str) -> None:
-    """Make sure a write may create or replace ``leaf``: no symlink, and no folder with files.
-
-    Deleting or moving files leaves their folders behind. Those are removed here when a key
-    needs the name, so that a disk behaves the same as one without folders.
-    """
+def check_target(parent_fd: int, leaf: str, rel_path: str) -> None:
+    """Refuse a write that would replace a symlink or a folder."""
     try:
         st = os.lstat(leaf, dir_fd=parent_fd)
     except FileNotFoundError:
@@ -211,29 +207,8 @@ def prepare_target(parent_fd: int, leaf: str, rel_path: str) -> None:
         raise translate_oserror(exc, rel_path, writing=True) from exc
     if stat.S_ISLNK(st.st_mode):
         raise PathTraversalError(f"Refusing to operate on symlink: {rel_path!r}.")
-    if stat.S_ISDIR(st.st_mode) and not _remove_empty_dir(parent_fd, leaf):
-        raise PathConflictError(f"A folder with files is in the way of {rel_path!r}.")
-
-
-def _remove_empty_dir(parent_fd: int, name: str) -> bool:
-    """Remove a folder that holds nothing but empty folders; return whether it is gone."""
-    try:
-        dir_fd = os.open(name, DIR_FLAGS, dir_fd=parent_fd)
-        try:
-            with os.scandir(dir_fd) as entries:
-                children = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
-            if not all(is_dir and _remove_empty_dir(dir_fd, child) for child, is_dir in children):
-                return False
-        finally:
-            os.close(dir_fd)
-        os.rmdir(name, dir_fd=parent_fd)
-    except FileNotFoundError:
-        return True
-    except OSError as exc:
-        if exc.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.ELOOP):
-            return False
-        raise
-    return True
+    if stat.S_ISDIR(st.st_mode):
+        raise PathConflictError(f"A folder is in the way of {rel_path!r}.")
 
 
 def open_read_fd_safe(root: Path, rel_path: str) -> int:
@@ -260,7 +235,7 @@ def open_temp_write_safe(root: Path, rel_path: str) -> tuple[int, str, int, str]
     finally:
         os.close(root_fd)
     try:
-        prepare_target(parent_fd, leaf, norm)
+        check_target(parent_fd, leaf, norm)
         tmp_name = f"{TMP_PREFIX}{secrets.token_hex(12)}"
         try:
             tmp_fd = os.open(tmp_name, TMP_WRITE_FLAGS, mode=0o644, dir_fd=parent_fd)
@@ -275,7 +250,7 @@ def open_temp_write_safe(root: Path, rel_path: str) -> tuple[int, str, int, str]
 def replace_temp_safe(parent_fd: int, leaf: str, tmp_name: str, rel_path: str) -> None:
     """Atomically replace target leaf with sibling temp file if leaf is not a symlink."""
     try:
-        prepare_target(parent_fd, leaf, rel_path)
+        check_target(parent_fd, leaf, rel_path)
         try:
             os.replace(tmp_name, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
         except OSError as exc:

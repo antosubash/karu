@@ -8,14 +8,15 @@ from karu._internal.protocols import Clock, EncrypterProtocol
 from karu.storage.contracts import SignedRequest, VerifiedStorageSignature
 from karu.storage.signing import build_storage_url, sign_storage_request, verify_storage_request
 
-__all__ = ["ServedDisk"]
+__all__ = ["ServedDisk", "name_disk"]
 
 
 class ServedDisk:
     """Base of ``LocalDisk`` and ``MemoryDisk``: options for, and URLs to, the storage routes.
 
     ``name`` is part of every signature. Disks that share an encrypter and a ``url_prefix`` need
-    different names, or a URL signed for one also works on the other.
+    different names, or a URL signed for one also works on the other. A disk without a name gets
+    the one it is registered under.
     """
 
     def __init__(
@@ -97,3 +98,9 @@ class ServedDisk:
             content_type=content_type,
             disk_name=self._name,
         )
+
+
+def name_disk(disk: object, name: str) -> None:
+    """Give a disk without a name of its own the one it is registered under."""
+    if isinstance(disk, ServedDisk) and not disk._name:
+        disk._name = name

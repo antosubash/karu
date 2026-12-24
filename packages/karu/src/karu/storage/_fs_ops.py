@@ -12,13 +12,13 @@ from karu.storage.contracts import FileNotFoundOnDiskError, PathTraversalError, 
 from karu.storage.path_safety import (
     DIR_FLAGS,
     TMP_PREFIX,
+    check_target,
     filter_listed_keys,
     normalize_prefix,
     normalize_storage_path,
     open_read_fd_safe,
     open_root_fd,
     open_temp_write_safe,
-    prepare_target,
     replace_temp_safe,
     root_and_parent,
     step_dir_fd,
@@ -158,7 +158,7 @@ def move_file_safe(root: Path, src: str, dst: str) -> None:
         if not stat.S_ISREG(st.st_mode):
             raise FileNotFoundOnDiskError(f"Not a regular file: {src_norm!r}.")
         dst_pfd, dst_leaf = walk_parent_dir_fd(root_fd, dst_norm, create=True)
-        prepare_target(dst_pfd, dst_leaf, dst_norm)
+        check_target(dst_pfd, dst_leaf, dst_norm)
         try:
             os.replace(src_leaf, dst_leaf, src_dir_fd=src_pfd, dst_dir_fd=dst_pfd)
         except OSError as exc:

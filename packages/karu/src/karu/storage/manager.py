@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from karu.storage._served_disk import name_disk
 from karu.storage.contracts import Disk, StorageError
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ class StorageManager:
         """Register or replace a named disk on this manager."""
         if not name or not name.strip():
             raise StorageError("Disk name must be a non-empty string.")
+        name_disk(disk, name)
         self._disks[name] = disk
         if default:
             self._default_name = name

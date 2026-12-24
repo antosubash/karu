@@ -25,9 +25,9 @@ def register(router: Router, cfg: Config) -> None:
         ValidateCSRFToken(),  # last, so that its error page has the props and the language
     )
     router.middleware(*web_mw).group(_web_routes)
-    router.fallback(welcome.not_found)
 
 
 def _web_routes(router: Router) -> None:
+    router.fallback(welcome.not_found)  # in the group, so it has the session and language
     router.get("/", welcome.index).name("home")
     router.post("/greetings", greetings.store).name("greetings.store")

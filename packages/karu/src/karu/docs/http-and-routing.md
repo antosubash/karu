@@ -2,7 +2,7 @@
 
 ## Requests and Responses (`karu.web`)
 
-Handlers have the async signature `async def handler(request: Request) -> Response`. Route handlers, WebSocket handlers, the fallback and middleware must be `async def`: a plain `def` is rejected at registration with a `TypeError` naming the handler (it would otherwise 500 on every request); a `lambda` that returns a non-awaitable fails the request with the same hint. A handler that *returns* an un-awaited coroutine (`return disk_download(...)` without `await`) fails with a `500` naming the missing `await`, and an `authorize(...)` that was never awaited fails the request closed (see *Policies* in [Validation and Security](validation-and-security.md)).
+Handlers have the async signature `async def handler(request: Request) -> Response`, and returning anything else, such as a `dict`, is a `500` that says so. `router.fallback(handler)` answers unmatched `GET` and `HEAD` requests; register it inside a route group to run the group's middleware first, so that the page has the session and language (API paths skip it). Route handlers, WebSocket handlers, the fallback and middleware must be `async def`: a plain `def` is rejected at registration with a `TypeError` naming the handler (it would otherwise 500 on every request); a `lambda` that returns a non-awaitable fails the request with the same hint. A handler that *returns* an un-awaited coroutine (`return disk_download(...)` without `await`) fails with a `500` naming the missing `await`, and an `authorize(...)` that was never awaited fails the request closed (see *Policies* in [Validation and Security](validation-and-security.md)).
 
 `request.disconnected` is an `asyncio.Event` set when the client goes away (read it in long-running handlers and SSE generators, e.g. `while not request.disconnected.is_set(): ...`).
 
@@ -42,7 +42,7 @@ A route's limits replace the global ones (`SERVER_MAX_BODY_BYTES`, `SERVER_MAX_U
 
 - `report(exc, request)` (sync or async) replaces the default reporter for errors that are reported: unexpected exceptions and `HttpError`s with status >= 500, unless `isinstance(exc, ignore)`. It also gets errors raised while a response is sent: a file that is missing answers with a normal `500`, and an exception inside a `stream()` or `event_stream()` generator cuts the response off.
 - `render(request, exc) -> Response | None` (sync or async; if it raises, that error is reported and the default renderer answers) runs for **every** error turned into a response: raised `HttpError`s and `abort()`, validation errors, CSRF failures, router `404`/`405`, errors from route/stack/global middleware, and unexpected exceptions. Return a `Response` to take over or `None` to fall back to the default renderer (return `None` for `ValidationError` on browser forms to keep the flash-and-redirect behaviour). `exc.reason` is the error's own code (class attribute or `HttpError(..., reason=)`); `request.reason` is the first reason recorded for the request (what `X-Karu-Reason` will show). Copy `exc.headers` (`Allow`, `Retry-After`, `X-RateLimit-*`, `X-CSRF-Error`) onto your response.
-- Default shapes: JSON clients get `{"message": detail}` (`{"message", "errors": {field: [msgs]}}` for `422`; in debug, unexpected exceptions add `"exception"`); browser form `422`s flash errors/old input and redirect back (`303`); other HTML requests get a minimal page, or the debug page (traceback, scrubbed headers) for unexpected exceptions and `5xx` when `APP_DEBUG=true`.
+- Default shapes: JSON clients get `{"message": detail}` (`{"message", "errors": {field: [msgs]}}` for `422`; in debug, unexpected exceptions add `"exception"`); browser form `422`s flash errors/old input and redirect back (`303`); other HTML requests get a minimal page, or the debug page (traceback with library frames folded, scrubbed headers) for unexpected exceptions and `5xx` when `APP_DEBUG=true`. A `TooManyAttemptsError` with a `field`, such as a login lockout, goes back to the form like a `422` when the request submitted something.
 - **HTML error views:** for HTML requests Karu renders `errors/<status>.html` (then `errors/<N>xx.html`, e.g. `errors/4xx.html`) from your views directory when it exists, with `status`, `message`, `reason` and `exception` (the `HttpError`, or `None` for unexpected exceptions so nothing internal leaks). Unexpected exceptions and `5xx` in debug still show the debug page. A view that fails to render falls back to the built-in page.
 
 An envelope for a JSON API:
@@ -223,6 +223,7 @@ When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced
 | `email-unverified` | `RequireVerifiedEmail` redirect (JSON clients get `forbidden`) |
 | `forbidden` | `ForbiddenError`, policy denials (403) |
 | `throttled` | `Throttle` / login throttling (429) |
+| `conflict` | a duplicate value for a unique column (`UniqueViolationError`, 409) |
 | `untrusted-host` | `TrustHosts` (400) |
 | `validation-failed` | `ValidationError` (422, or 303 back for browser/Inertia requests) |
 | `precognition-success` / `precognition-validation-failed` | Precognition 204 / 422 |

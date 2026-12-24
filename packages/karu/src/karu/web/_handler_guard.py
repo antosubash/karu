@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 from karu._internal.pending_auth import UnawaitedAuthorizationError, raise_if_unawaited
 from karu._internal.scope import current_unit
+from karu.web.response import Response
 
 if TYPE_CHECKING:
     from karu.middleware.base import Next
     from karu.web.request import Request
-    from karu.web.response import Response
 
 __all__ = ["check_unawaited", "guard_handler"]
 
@@ -45,6 +45,12 @@ def guard_handler(handler: Any) -> Next:
                 "(e.g. `return await disk_download(...)`)?"
             )
         check_unawaited(request)
+        if not isinstance(result, Response):
+            raise TypeError(
+                f"Route handler for {request.method} {request.path} returned "
+                f"{type(result).__name__} instead of a Response. Return one, such as "
+                "`json_response(...)`, `html(...)` or `redirect(...)`."
+            )
         return result
 
     return _guarded

@@ -99,7 +99,7 @@ async def update(request: Request) -> Response:
 
 `inertia.location()` reloads the whole page, so `<html lang>` changes too. If your users have a `preferred_locale`, save the choice there as well, because it comes first.
 
-A 404 or 405 for an address without a route skips the route middleware. New apps therefore also add `SetLocale()` with `stacks.global_.append(...)` in `Options(middleware=...)`. There is no session at that point, so these pages use the browser's language.
+New apps register `router.fallback()` inside the web routes group, so "page not found" uses the language saved in the session. A 405, and an unknown API address, skip the route middleware. New apps therefore also add `SetLocale()` with `stacks.global_.append(...)` in `Options(middleware=...)`; these answers use the browser's language.
 
 `current_locale()` returns the current language, and `set_locale("es")` changes it for the rest of the request, job or command. `use_locale("es")` changes it inside a `with` block only, without affecting other tasks of the same request. It ignores `None` and languages the app doesn't have, so you can pass a saved preference as it is.
 

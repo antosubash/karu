@@ -21,7 +21,7 @@ from karu._internal.scope import (
 )
 from karu.metrics.collectors import record_http_finish, record_http_start
 from karu.middleware.base import MiddlewareStacks, compose
-from karu.routing.matcher import CompiledRoute, CompiledRouter
+from karu.routing.matcher import CompiledRoute, CompiledRouter, Fallback
 from karu.tracing.context import parse_traceparent, set_trace_context
 from karu.web._exchange import HttpExchange, KernelSettings
 from karu.web._handler_guard import check_unawaited, guard_handler
@@ -98,6 +98,18 @@ class Kernel:
         base = self._middleware.for_name(route.stack).without(route.without_middleware)
         return (*base, *route.middleware) if route.middleware else base
 
+    async def _run_fallback(self, request: Request, fallback: Fallback) -> Response:
+        chain = guard_handler(fallback.handler)
+        # An unknown API address must not start a session.
+        if not is_api_path(request.path, self._api_prefix):
+            base: tuple[Any, ...] = ()
+            if fallback.stack is not None:
+                base = self._middleware.for_name(fallback.stack).without(fallback.without)
+            chain = compose((*base, *fallback.middleware), chain)
+        resp = await chain(request)
+        check_unawaited(request)
+        return resp
+
     async def _dispatch_route(self, request: Request) -> Response:
         match = self._router.match(request.method, request.path, request.hostname)
         if match.kind == "options":
@@ -105,10 +117,10 @@ class Kernel:
         if match.kind == "method_not_allowed":
             raise MethodNotAllowedError(match.allow)
         if match.kind == "fallback":
-            fallback = self._router.fallback_handler
-            if fallback is not None:
-                return await guard_handler(fallback)(request)
-            raise NotFoundError()
+            fallback = self._router.fallback
+            if fallback is None:
+                raise NotFoundError()
+            return await self._run_fallback(request, fallback)
         if match.kind == "not_found" or match.route is None:
             raise NotFoundError()
 

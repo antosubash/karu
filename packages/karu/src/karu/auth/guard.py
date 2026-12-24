@@ -371,7 +371,9 @@ class SessionGuard[U: Authenticatable]:
             await self._dispatch(
                 request, LoginThrottled(email=email, retry_after=quota.retry_after)
             )
-            raise TooManyAttemptsError(retry_after=max(1, math.ceil(quota.retry_after)))
+            raise TooManyAttemptsError(
+                retry_after=max(1, math.ceil(quota.retry_after)), field="email"
+            )
         found = await self.attempt(request, email, password, remember=remember)
         if found is not None:
             await limiter.clear(key)

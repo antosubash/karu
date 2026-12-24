@@ -33,10 +33,9 @@ async def not_found(request: Request) -> Response:
     wants_json = "application/json" in accept and not request.is_inertia
     if request.path.startswith("/api/") or wants_json:
         raise NotFoundError()
-    # The fallback runs outside the web middleware, so ShareInertiaProps has not set `auth`.
     return await inertia.render(
         "Error",
-        {"status": 404, "message": _("Page not found."), "auth": {"user": None}},
+        {"status": 404, "message": _("Page not found.")},
         request=request,
         status=404,
     )

@@ -194,7 +194,10 @@ class TooManyAttemptsError(HttpError):
         limit: int | None = None,
         remaining: int | None = None,
         detail: str | None = None,
+        field: str | None = None,
     ) -> None:
+        """``field`` names the form field that shows the error on a browser form."""
+        self.field = field
         self.retry_after = retry_after
         self.limit = limit
         self.remaining = remaining
@@ -205,7 +208,11 @@ class TooManyAttemptsError(HttpError):
             headers["X-RateLimit-Limit"] = str(limit)
         if remaining is not None:
             headers["X-RateLimit-Remaining"] = str(remaining)
-        super().__init__(detail, headers=headers)
+        values: dict[str, Any] | None = None
+        if detail is None and retry_after is not None:
+            detail = "Too many attempts. Please wait {seconds} s and try again."
+            values = {"seconds": retry_after}
+        super().__init__(detail, headers=headers, values=values)
 
 
 class CSRFTokenMismatchError(HttpError):

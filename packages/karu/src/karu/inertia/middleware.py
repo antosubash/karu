@@ -12,13 +12,12 @@ from karu.i18n._translate import translate_detail
 from karu.inertia.page import relative_url
 from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
-from karu.web.errors import Errors, handle_error
+from karu.web.errors import Errors, bad_render_result, field_errors, handle_error
 from karu.web.request import Request
 from karu.web.response import Response
 
 __all__ = ["InertiaMiddleware"]
 
-_INERTIA_ERROR_STATUSES: frozenset[int] = frozenset({403, 404, 419, 500, 503})
 _REDIRECT_303_METHODS: frozenset[str] = frozenset({"PUT", "PATCH", "DELETE"})
 
 
@@ -54,7 +53,8 @@ class InertiaMiddleware:
             if (
                 not self._render_errors
                 or mgr is None
-                or exc.status_code not in _INERTIA_ERROR_STATUSES
+                or exc.status_code < 400
+                or field_errors(request, exc) is not None  # shown on the form, not on a page
                 or (request.expects_json() and not request.is_inertia)
             ):
                 raise
@@ -102,13 +102,15 @@ class InertiaMiddleware:
                     raise
                 except HttpError as raised:  # the hook answers with another error
                     if raised is not exc:
-                        if raised.status_code not in _INERTIA_ERROR_STATUSES:
+                        if field_errors(request, raised) is not None:
                             raise
                         return await cls._error_response(mgr, request, raised, use_hook=False)
                 except Exception as broken:  # a broken hook must not replace the Error page
                     await request.report(broken, phase="errors.render")
                 if isinstance(custom, Response):
                     return custom
+                if custom is not None:
+                    await request.report(bad_render_result(custom), phase="errors.render")
             resp = await mgr.render(
                 request,
                 mgr.error_component,

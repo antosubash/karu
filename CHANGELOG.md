@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 0.2.1
+
+- A route handler or fallback that returns something other than a `Response` now fails with a `TypeError` that says so.
+- A missing row (`get_one()`, `one()`) answers `404` and a duplicate unique value answers `409`. Both answered `500`, and are no longer logged as errors. Catch them as before with `NotFoundError` and `UniqueViolationError`.
+- To give your 404 page the visitor's language and session, move `router.fallback(...)` into your web routes group. A `fallback()` inside a group now runs behind that group's middleware, and one inside a group with a prefix, domain, limits or constraints stops startup.
+
+### Fixed
+
+- Unexpected errors are logged with their traceback, also from sockets, jobs, scheduled tasks and background work.
+- A missing row from `session.get_one()` answered `500` instead of `404`.
+- With `InertiaMiddleware(render_errors=True)`, every error status shows the `Error` page. A `429` or `413` opened a popup with a traceback.
+- A login lockout from `attempt_throttled()` shows on the form's `email` field with the time to wait.
+- The production "page expired" answer no longer tells visitors about cookie settings; the hint is logged instead.
+- `Errors(render=...)` that returns something other than a `Response` or `None` was ignored without a word. It is now reported.
+- "Page not found" uses the visitor's chosen language in the starter and new apps.
+
+### Changed
+
+- The debug page folds library frames away, and an expected `4xx` gets the short page instead of a traceback.
+- The built-in production error page is styled, follows dark mode and sets the text direction.
+- The default message of a `429` with a retry time says how long to wait.
+
+### Added
+
+- `CheckViolationError` for a failed `CHECK` constraint.
+- `TooManyAttemptsError(field=...)` shows the error on that form field.
+
 ## [0.2.1] - 2026-12-24
 
 Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.

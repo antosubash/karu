@@ -209,6 +209,8 @@ def register_and_validate_routes(
     compiled_router = CompiledRouter(compiled, fallback=router._fallback)
     for route in compiled_router.routes:
         _validate_cors_items(route.middleware, errors)
+    if compiled_router.fallback is not None:
+        _validate_cors_items(compiled_router.fallback.middleware, errors)
     fallback = compiled_router.fallback_handler
     if isinstance(fallback, HandleCORS):
         _validate_cors_items((fallback,), errors)

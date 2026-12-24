@@ -57,6 +57,47 @@ class Note(Base):
     user_id: Mapped[int | None] = mapped_column(sa.ForeignKey("event_users.id"), default=None)
 
 
+class Owner(Base):
+    __tablename__ = "event_owners"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    total: Mapped[int] = mapped_column(default=0)
+    items: Mapped[list[Item]] = relationship(
+        init=False, back_populates="owner", cascade="all, delete-orphan"
+    )
+    label: Mapped[Label | None] = relationship(init=False)
+
+
+class Item(Base):
+    __tablename__ = "event_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    owner_id: Mapped[int | None] = mapped_column(sa.ForeignKey("event_owners.id"), init=False)
+    owner: Mapped[Owner | None] = relationship(default=None, back_populates="items")
+
+
+class Label(Base):
+    __tablename__ = "event_labels"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    name: Mapped[str]
+    owner_id: Mapped[int | None] = mapped_column(sa.ForeignKey("event_owners.id"), init=False)
+
+
+def _owners(t: Blueprint) -> None:
+    t.id()
+    t.string("name")
+    t.integer("total")
+
+
+def _owned(t: Blueprint) -> None:
+    t.id()
+    t.string("name")
+    t.big_integer("owner_id").nullable()
+
+
 def _users(t: Blueprint) -> None:
     t.id()
     t.string("name")
@@ -76,6 +117,9 @@ async def app(db_url: str) -> AsyncIterator[App]:
     try:
         await Schema(db).create("event_users", _users)
         await Schema(db).create("event_notes", _notes)
+        await Schema(db).create("event_owners", _owners)
+        await Schema(db).create("event_items", _owned)
+        await Schema(db).create("event_labels", _owned)
         app = App(Options(env=read_testing_env({"APP_KEY": generate_key()}), db=db))
         async with app.scope():
             yield app
@@ -202,3 +246,62 @@ async def test_muted_models_send_nothing(app: App) -> None:
             s.add_all([user, Note(text="heard")])
     assert user.slug == ""
     assert {entry.split(":")[1] for entry in seen} == {"heard"}
+
+
+async def test_only_rows_that_change_send_events(app: App) -> None:
+    db = _db(app)
+    async with db.session() as s:
+        ann, bob = Owner(name="Ann"), Owner(name="Bob")
+        s.add_all([ann, bob, Item(name="a", owner=ann), Item(name="b", owner=ann)])
+        s.add_all([Label(name="new"), User(name="Lin"), Note(text="n")])
+
+    def count(event: orm.Deleting) -> None:
+        if isinstance(event.model, Item):
+            ann.total = 1
+
+    app.events.listen(orm.Deleting, count)
+    seen = _listen(app)
+    loaded = [selectinload(Owner.items), selectinload(Owner.label)]
+    async with db.session() as s:
+        ann = await s.get_one(Owner, ann.id, options=loaded)
+        ann.items.pop()  # both sides know this relation
+    assert [e for e in seen if e.endswith(":b")] == ["Deleting:b", "Deleted:b"]
+    assert await db.table("event_owners").where("id", ann.id).value("total") == 1
+
+    seen.clear()
+    async with db.session() as s:
+        ann = await s.get_one(Owner, ann.id, options=loaded)
+        ann.label = (await s.scalars(sa.select(Label))).one()
+        user = (await s.scalars(sa.select(User).options(selectinload(User.notes)))).one()
+        user.notes.append((await s.scalars(sa.select(Note))).one())
+    assert {entry.split(":")[1] for entry in seen} == {"new", "n"}
+    assert "Updated:n" in seen
+
+
+async def test_a_change_can_be_of_two_kinds_or_turn_into_another(app: App) -> None:
+    db = _db(app)
+    async with db.session() as s:
+        s.add_all([User(name="Lin"), Note(text="gone")])
+
+    def remove(event: orm.Updating) -> None:
+        if isinstance(event.model, Note):
+            session = object_session(event.model)
+            assert session is not None
+            session.delete(event.model)
+
+    app.events.listen(orm.Updating, remove)
+    seen = _listen(app)
+    async with db.session() as s:
+        user = (await s.scalars(sa.select(User))).one()
+        await s.delete(user)
+        await s.flush()
+        seen.clear()
+        user.deleted_at = None
+        user.name = "Mei"
+    assert user.slug == "mei"
+    assert seen[-3:] == ["Restored:Mei", "Updated:Mei", "Saved:Mei"]
+    seen.clear()
+    async with db.session() as s:
+        (await s.scalars(sa.select(Note))).one().text = "changed"
+    assert seen[-1] == "Deleted:changed"
+    assert "Updated:changed" not in seen

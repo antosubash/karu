@@ -44,7 +44,7 @@ class SearchSyncJob:
     after_commit = True
 
     index_name: str
-    doc_id: str
+    doc_id: str | None  # None: the record is there, only what it relates to changed
     record_key: Any
 
     async def handle(self) -> None:
@@ -65,6 +65,8 @@ class SearchSyncJob:
             if attempt and current == written:
                 return
             if document is None:
+                if self.doc_id is None:
+                    return  # the record's own deletion removes its document
                 await engine.delete(self.index_name, [self.doc_id])
             else:
                 await engine.upsert(self.index_name, [document])
@@ -78,40 +80,47 @@ def wire_searchable_models(app: Any) -> None:
     failing the write or the callbacks that other code registered for after the commit.
     """
     try:
+        from karu.orm._records import key_for
         from karu.orm.events import Created, Deleted, Restored, Updated
+        from karu.search._relations import watch_relations
     except ImportError:
         return
 
-    async def _reported(record: Any, step: Callable[[], Awaitable[Any]]) -> None:
+    async def _reported(subject: str, step: Callable[[], Awaitable[Any]]) -> None:
         try:
             await step()
         except Exception as exc:
-            await app.error_reporter.report(
-                exc, phase="search.sync", model=type(record).__qualname__
-            )
+            await app.error_reporter.report(exc, phase="search.sync", model=subject)
 
-    async def _sync(record: Any, model_cls: type[Any]) -> None:
-        index_name = resolve_index_name(model_cls)
-        doc_id = str(model_cls.search_key(record)).strip()
+    async def _schedule(job: SearchSyncJob, db: Any, subject: str) -> None:
         queue = app.config.search.queue.strip()
         # Jobs reread records from the default database, so those of another one are written
         # without the queue.
-        db = database_of(app, record)
-        job = SearchSyncJob(index_name, doc_id, record_key(record))
         if queue and db is app.db:
             write = partial(app.queue.dispatch, job, queue=queue)
         else:  # reads the row as the registered class, like search:import
             write = partial(job.run, app, db)
-        pending = after_commit(lambda: _reported(record, write))
+        pending = after_commit(lambda: _reported(subject, write))
         if inspect.isawaitable(pending):
             await pending
+
+    async def _sync(record: Any, model_cls: type[Any]) -> None:
+        doc_id = str(model_cls.search_key(record)).strip()
+        job = SearchSyncJob(resolve_index_name(model_cls), doc_id, record_key(record))
+        await _schedule(job, database_of(app, record), type(record).__qualname__)
+
+    async def _resync(session: Any, model_cls: type[Any], identity: tuple[Any, ...]) -> None:
+        job = SearchSyncJob(resolve_index_name(model_cls), None, key_for(model_cls, identity))
+        await _schedule(job, session.scope.db, model_cls.__qualname__)
 
     async def _on_event(event: Any) -> None:
         record = event.model
         if is_syncing_disabled() or not isinstance(record, Searchable):
             return
         for model_cls in registered_classes(app, record):
-            await _reported(record, partial(_sync, record, model_cls))
+            await _reported(type(record).__qualname__, partial(_sync, record, model_cls))
+
+    watch_relations(app, _resync)
 
     # after_commit=False runs the listeners at once, while without_syncing_to_search() still
     # applies. The engine write itself waits for the commit.

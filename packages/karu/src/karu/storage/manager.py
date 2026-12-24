@@ -73,6 +73,7 @@ class StorageManager:
             base_url=getattr(existing, "_base_url", ""),
             encrypter=getattr(signer, "_encrypter", None),
             clock=getattr(existing, "_clock", None) or getattr(signer, "_clock", None),
+            cache_control=str(getattr(existing, "cache_control", "")),
         )
         self._disks[target] = fake_disk
         return fake_disk

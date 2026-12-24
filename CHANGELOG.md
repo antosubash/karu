@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Search relations:** a model's `__search_relations__` names the relations that its search document reads. A change to a related record indexes the model again, and syncs and `search:import` load these relations.
+- **Filter-only search fields:** fields in `__search_filter_only__` can be filtered, sorted and faceted, but search text doesn't match them. Run `search:import` after adding it, for documents that are already stored.
+- **`karu.storage.store_upload()`:** stores an upload under a new random name, with an extension that follows its content.
+- **Public disk in a bucket:** `STORAGE_PUBLIC_DRIVER=s3` moves the `public` disk to `S3_BUCKET` under `S3_PUBLIC_PREFIX`, with `STORAGE_PUBLIC_URL` as the CDN address.
+
+### Changed
+
+- **Breaking:** the app doesn't start when a private disk is mounted at another path than its URL setting (its signed links could never work), or when a disk without signed routes is mounted as private.
+- **Breaking:** an `http://` S3 endpoint without `S3_ALLOW_HTTP=true` stops startup.
+- Public files are sent with `Cache-Control: public, max-age=3600`. Set `STORAGE_PUBLIC_CACHE_CONTROL` to change it.
+
+### Fixed
+
+- A signed storage link works when the disk is mounted inside a route group with a prefix.
+- A missing S3 bucket raises `StorageError` naming the cause, instead of `FileNotFoundError` or a generic error.
+
+
 ## [0.2.1] - 2026-12-24
 
 Feature-complete `v0.2.1` release of **Karu** adding localization, AI agents, SQLAlchemy models in place of `karu.model`, scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.

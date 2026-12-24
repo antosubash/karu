@@ -12,7 +12,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 from karu._internal.errors import KaruError
 from karu._internal.json import decode_json, encode_json
-from karu.search._models import private_names
+from karu.search._models import declared_names, private_names
 
 __all__ = [
     "SearchEngine",
@@ -174,6 +174,16 @@ def resolve_index_name(index_or_model: str | type[Any] | Searchable) -> str:
     )
 
 
+class _SearchDocument(dict[str, Any]):
+    """A document that knows which of its fields search text doesn't match."""
+
+    __slots__ = ("unsearched",)
+
+    def __init__(self, fields: Mapping[str, Any], unsearched: frozenset[str]) -> None:
+        super().__init__(fields)
+        self.unsearched = unsearched
+
+
 def without_private_fields(model_cls: type[Any], document: Mapping[str, Any]) -> dict[str, Any]:
     """Copy ``document`` without ``model_cls``'s hidden and encrypted fields (or their columns)."""
     private = private_names(model_cls)
@@ -247,16 +257,24 @@ def extract_document(
             raise TypeError(
                 f"{type(item).__qualname__}.to_searchable_array() must return a mapping."
             )
+        unsearched = frozenset(declared_names(cls, "__search_filter_only__"))
+        if missing := unsearched - raw.keys() - {"id"}:
+            raise ValueError(
+                f"{cls.__qualname__}.__search_filter_only__ names fields that "
+                f"to_searchable_array() doesn't return: {sorted(missing)}."
+            )
         doc = without_private_fields(type(item), without_private_fields(cls, raw))
     elif isinstance(item, Mapping):
         doc = dict(item)
+        unsearched = item.unsearched if isinstance(item, _SearchDocument) else frozenset()
         raw_id = doc.get("id")
         doc_id = str(raw_id).strip() if raw_id is not None else ""
         if not doc_id:
             raise ValueError("Search document mapping must include a non-empty 'id' field.")
     else:
         raise TypeError(f"Expected Searchable or mapping, got {type(item).__qualname__}.")
-    return {**doc, "id": doc_id}
+    fields = {**doc, "id": doc_id}
+    return _SearchDocument(fields, unsearched) if unsearched else fields
 
 
 def flatten_searchable_text(doc: Mapping[str, Any], *, vector_field: str) -> str:
@@ -281,5 +299,6 @@ def flatten_searchable_text(doc: Mapping[str, Any], *, vector_field: str) -> str
             for item in val:
                 _collect(item)
 
-    _collect(doc)
+    skipped = doc.unsearched if isinstance(doc, _SearchDocument) else frozenset()
+    _collect({key: value for key, value in doc.items() if key not in skipped})
     return " ".join(parts)

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.orm import object_session, selectin_polymorphic, undefer
+from sqlalchemy.orm import object_session, selectin_polymorphic, selectinload, undefer
 from sqlalchemy.orm.attributes import set_committed_value
 
 from karu.orm.types import stored
@@ -16,9 +16,11 @@ __all__ = [
     "database_of",
     "find_by",
     "find_by_key",
+    "key_for",
     "key_of",
     "loaded_columns",
     "read_in_batches",
+    "relation_loads",
     "save_changes",
     "update_column",
 ]
@@ -32,12 +34,16 @@ def database_of(record: object) -> Any:
 
 def key_of(record: Any) -> str:
     """Return a record's primary key as text that a queue can hold."""
-    mapper = type(record).__mapper__
-    key = zip(mapper.primary_key, mapper.primary_key_from_instance(record), strict=True)
+    return key_for(type(record), type(record).__mapper__.primary_key_from_instance(record))
+
+
+def key_for(model_cls: Any, identity: Any) -> str:
+    """Return the values of a primary key as ``key_of()`` writes them."""
+    key = zip(model_cls.__mapper__.primary_key, identity, strict=True)
     return Cursor(values=tuple(stored(column, value) for column, value in key)).encode()
 
 
-async def find_by_key(db: Any, model_cls: type[Any], key: Any) -> Any:
+async def find_by_key(db: Any, model_cls: type[Any], key: Any, *, load: Any = ()) -> Any:
     """Return the current record for a ``key_of()``, or ``None``. Deleted ones are left out."""
     try:
         parts = Cursor.decode(key).values
@@ -46,7 +52,8 @@ async def find_by_key(db: Any, model_cls: type[Any], key: Any) -> Any:
     columns, values = _compared(model_cls, parts)
     same = [column == value for column, value in zip(columns, values, strict=True)]
     async with db.session(read_only=True) as session:
-        return (await session.scalars(_whole(model_cls).where(*same))).unique().first()
+        query = _whole(model_cls).options(*load).where(*same)
+        return (await session.scalars(query)).unique().first()
 
 
 async def find_by(db: Any, model_cls: type[Any], column: Any, values: list[Any]) -> list[Any]:
@@ -56,10 +63,12 @@ async def find_by(db: Any, model_cls: type[Any], column: Any, values: list[Any])
         return list(found.unique())
 
 
-async def read_in_batches(db: Any, model_cls: Any, size: int) -> AsyncIterator[list[Any]]:
+async def read_in_batches(
+    db: Any, model_cls: Any, size: int, *, load: Any = ()
+) -> AsyncIterator[list[Any]]:
     """Read all records that aren't deleted, ``size`` at a time in key order."""
     mapper = model_cls.__mapper__
-    page = query = _whole(model_cls).order_by(*mapper.primary_key).limit(size)
+    page = query = _whole(model_cls).options(*load).order_by(*mapper.primary_key).limit(size)
     while True:
         async with db.session(read_only=True) as session:
             batch = list((await session.scalars(page)).unique())
@@ -72,6 +81,17 @@ async def read_in_batches(db: Any, model_cls: Any, size: int) -> AsyncIterator[l
             page = query.where(columns[0] > last[0])
         else:
             page = query.where(sa.tuple_(*columns) > sa.tuple_(*last))
+
+
+def relation_loads(paths: tuple[tuple[Any, ...], ...]) -> list[Any]:
+    """Return the query options that load each path of relationships with a record."""
+    options = []
+    for path in paths:
+        option = selectinload(path[0].class_attribute)
+        for relation in path[1:]:
+            option = option.selectinload(relation.class_attribute)
+        options.append(option)
+    return options
 
 
 def _whole(model_cls: Any) -> sa.Select[Any]:

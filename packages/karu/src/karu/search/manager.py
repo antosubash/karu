@@ -10,6 +10,7 @@ from typing import Any, Literal, Self
 from pydantic import MISSING
 
 from karu._internal.scope import UnitScope, current_unit, require_app, require_unit
+from karu.search._models import declared_names, search_relations
 from karu.search.engines import NullSearchEngine
 from karu.search.types import (
     Searchable,
@@ -151,6 +152,8 @@ class SearchManager:
         if not isinstance(model_cls, type):
             raise TypeError(f"Expected a model class, got {model_cls!r}.")
         index_name = resolve_index_name(model_cls)
+        declared_names(model_cls, "__search_filter_only__")
+        search_relations(model_cls)
         registered = self._models.setdefault(index_name, model_cls)
         if registered is not model_cls:
             raise ValueError(

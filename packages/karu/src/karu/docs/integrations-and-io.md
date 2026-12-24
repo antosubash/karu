@@ -4,6 +4,40 @@
 
 Access disks through `app.storage` (`StorageManager`): `register(name, disk, default=False)`, `has(name)`, `names()`, `disk(name=None)`, `fake(name=None)`.
 
+### Using a disk
+
+```python
+from karu.storage import store_upload
+from karu.validation import UploadedFile
+
+
+class Avatar(BaseModel):
+    photo: UploadedFile
+
+
+async def save_avatar(request: Request) -> Response:
+    data = await request.validate(Avatar)
+    path = await store_upload(data.photo, "avatars", disk="public")  # "avatars/3f9c….png"
+    url = request.app.storage.disk("public").url(path)  # "/storage/avatars/3f9c….png"
+    return json_response({"path": path, "url": url})
+```
+
+Keep the `path` in your database. `store_upload()` never uses the client's filename as the name, so uploads can't overwrite each other. The extension follows the content, and is left out for HTML, SVG, scripts and other files that a browser would run. Without `disk=` it uses the default disk. It doesn't limit the type or size: validate those with `FileRule` or `ImageRule`.
+
+| Method | What it does |
+|---|---|
+| `await disk.put(path, data)`, `await disk.put_stream(path, chunks)` | Write `bytes` or `str`, or an async iterator of bytes. An existing file is replaced. |
+| `await disk.get(path)`, `disk.get_stream(path)` | Read it whole, or in chunks with `async for`. |
+| `await disk.exists(path)`, `await disk.stat(path)` | Whether it is there; its size, type and time. |
+| `await disk.delete(path)` | Remove it. A missing file is no error. |
+| `await disk.copy(src, dst)`, `await disk.move(src, dst)` | Copy or rename on the same disk. |
+| `await disk.list(prefix)` | The paths under a prefix. |
+| `disk.url(path)` | The plain URL, for a public disk. |
+| `disk.temporary_url(path, expires_in)` | A signed link: `.url` of the result. |
+| `disk.temporary_upload_url(path, expires_in)` | A signed `PUT` for the client to upload to. |
+
+In a handler, `request.app.storage.disk()` is the default disk and `request.app.storage.disk("public")` a named one.
+
 ### Local Disk (`LocalDisk`)
 
 Strictly confined to `root` using `dir_fd` + `O_NOFOLLOW` to prevent symlink escapes and path traversal:
@@ -14,7 +48,7 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
-- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, also behind a CDN.
+- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`. The path in the setting and the `prefix=` of the mount must be the same, or startup fails for a private disk and warns for a public one (unless the setting is a full URL, which a CDN may map).
 - **Nested roots:** by default `storage/app/public`, the root of `public`, is inside `storage/app`, the root of `local`. Keys under `public/` on the `local` disk are therefore the files of the `public` disk. Don't use them for private files, or set `STORAGE_LOCAL_ROOT` to a folder of its own.
 - **Your own disks:** pass `encrypter=` so the disk can sign URLs. The name you register it under (or `name=`) is part of the signature, so a URL signed for one disk is refused by the other. A disk that you mount or sign with but don't register needs `name=` for this.
 - **Content types:** a local disk has nowhere to keep the `content_type` given to `put()`, `put_stream()` or a signed upload, so it serves files by their extension. Use a key with the right extension.
@@ -25,7 +59,7 @@ Use `mount_storage_routes()` or `return await disk_file(..., request=request)` /
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
 - `Accept-Ranges: bytes` (when size is known), quoted `ETag` (when metadata provides one), and `Last-Modified` (when metadata provides one).
-- `Cache-Control: private, no-cache` for a disk that isn't public, so a CDN or proxy can't keep serving a file after its signed URL expired.
+- `Cache-Control: private, no-cache` for a disk that isn't public, so a CDN or proxy can't keep serving a file after its signed URL expired. Public files get `public, max-age=3600`; set `STORAGE_PUBLIC_CACHE_CONTROL` (or `cache_control=` of your own disk) to change it.
 - `charset=utf-8` for `text/*` types that don't name a charset.
 - When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_stream(path, start=..., end=...)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
 - Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
@@ -50,7 +84,9 @@ s3 = S3Disk(
 )
 ```
 
-`S3Disk` imports `obstore` lazily so bare installs never require it.
+`S3Disk` imports `obstore` lazily so bare installs never require it. An `http://` endpoint needs `S3_ALLOW_HTTP=true`.
+
+**The public disk in a bucket:** with `STORAGE_PUBLIC_DRIVER=s3`, `disk("public")` is an `S3Disk` on `S3_BUCKET`, under `S3_PUBLIC_PREFIX` (`public`), so code that uses the disk doesn't change. Set `STORAGE_PUBLIC_URL` to the CDN or public address of the bucket's root; the prefix is added to it. Karu sets no access rules: allow public reads of that prefix in the bucket or CDN. The `s3` disk uses the whole bucket, including that prefix, so keep private files out of it. Files that are already on local disk aren't copied.
 
 > **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
 >
@@ -238,7 +274,15 @@ result = await app.search.query("articles", "python").where("tag", "guide").face
 - **What gets indexed:** a model's document is what its `to_searchable_array()` returns, minus hidden and encrypted fields, which are dropped on every path (automatic sync, `search.index()` and `search:import`). Only the document's own keys are filtered, so choose fields explicitly when you nest related records. To index something derived from a private field, put it under another key. Plain mappings passed to `search.index()` keep all their fields. Documents and filters are stored and compared as JSON: a `Decimal` becomes a number (a fraction keeps about 15 digits), and a `UUID` or `datetime` becomes text (in UTC if it has a time zone), so you can filter with the Python value. NaN and infinity become null, and are refused in filters.
 - **What `search:import` loads:** the model's `all_searchable()` (or `all()`) classmethod if it has one, otherwise every row that is not soft-deleted, as model objects, read `--chunk` rows at a time. A loader can be an async generator, to avoid holding all records in memory. A registered class that does not implement `Searchable` and has no loader is refused.
 - **Automatic sync:** creating, updating, deleting or restoring a registered model updates its index after the transaction commits. The row is saved by then, so an engine error is reported to the error reporter and doesn't fail the write. With `SEARCH_QUEUE=<queue name>`, a job reads the row again from the app's default database and indexes what it finds, so late or repeated jobs can't bring back old data. Records saved in another database are indexed right away, without the queue. Register every model class you want synced. A subclass is indexed as each of its parents that is registered, without the subclass's own search methods, so mark private fields as hidden on the registered class. A subclass with a table of its own (concrete inheritance) has to be registered itself.
-- **Relations of SQLAlchemy models:** a sync reads the row again after the commit, and `search:import` reads all rows. Both load all columns, and only the relations that are always loaded, so give a relation that `to_searchable_array()` uses `relationship(lazy="selectin")`.
+- **Related records:** name the relations that `to_searchable_array()` reads, and a change to one of those records indexes the model again:
+
+  ```python
+  class Article(Base):
+      __search_relations__: ClassVar = ("translations", "author", "tags", "comments.author")
+  ```
+
+  A sync and `search:import` load the named relations, whatever their `lazy=` is. A name that isn't a relation stops startup. Only changes that a session saves are seen, as for model events: not bulk `update()` or `delete()` statements, nor rows that the database changes itself, as with `ON DELETE CASCADE`. A relation that you don't name is neither watched nor loaded, so give it `relationship(lazy="selectin")` if the document reads it.
+- **Fields that text doesn't match:** every text and number of a document is searched. List fields that are only there to filter or sort by in `__search_filter_only__`, such as `("status", "locale")`, so that a search for "published" doesn't find every published record. Each name must be a key of `to_searchable_array()`. Run `search:import` after changing it.
 - **Engines** (`SEARCH_DRIVER`, or `Options(search_engine=...)` to pass arguments):
   - `NullSearchEngine` (`null`, the default) stores and finds nothing.
   - `MemorySearchEngine` (`memory`) keeps documents in the process, for tests and development.

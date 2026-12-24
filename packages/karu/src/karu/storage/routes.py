@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from email.utils import formatdate
 from pathlib import PurePosixPath
+from typing import Any
 
 from karu._internal.errors import PayloadTooLargeError
 from karu.crypt.types import MissingKeyError
@@ -33,6 +34,8 @@ from karu.web.response import Response, no_content, stream, text
 
 NOSNIFF_VALUE = "nosniff"
 DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+DEFAULT_PUBLIC_CACHE_CONTROL = "public, max-age=3600"
+_MOUNT_MARK = "__karu_storage_mount__"
 
 __all__ = [
     "DEFAULT_MAX_UPLOAD_BYTES",
@@ -47,6 +50,7 @@ __all__ = [
 def _security_headers(
     *,
     public: bool,
+    cache_control: str = "",
     size: int | None = None,
     filename: str | None = None,
     disposition: str = "inline",
@@ -57,7 +61,9 @@ def _security_headers(
         "Content-Security-Policy": SANDBOX_CSP,
         "X-Content-Type-Options": NOSNIFF_VALUE,
     }
-    if not public:
+    if public:
+        headers["Cache-Control"] = cache_control or DEFAULT_PUBLIC_CACHE_CONTROL
+    else:
         # Keep the file out of shared caches, where it would outlive the signature or login.
         headers["Cache-Control"] = "private, no-cache"
     if size is not None:
@@ -94,6 +100,7 @@ async def disk_file(
     media_type = _with_charset(validate_media_type(content_type or meta.content_type))
     headers = _security_headers(
         public=_is_public(disk),
+        cache_control=str(getattr(disk, "cache_control", "")),
         size=meta.size,
         filename=filename,
         disposition=disposition,
@@ -180,6 +187,53 @@ def _check_verifier_if_private(disk: Disk) -> None:
         )
 
 
+def _mounted_prefix(pattern: str) -> str | None:
+    """Return the path that a mounted route answers under, unless it has a parameter."""
+    prefix = pattern.partition("/{path:path}")[0]
+    return None if "{" in prefix else prefix
+
+
+def check_storage_mounts(app: Any, routes: Iterable[Any]) -> tuple[list[Exception], list[str]]:
+    """Compare each mounted disk's URLs with its route, and return errors and warnings.
+
+    A disk builds its URLs from its own setting, so a different mount path means links that no
+    route answers, and signatures that no route accepts.
+    """
+    errors: list[Exception] = []
+    warnings: list[str] = []
+    for route in routes:
+        mounted: Disk | str | None = getattr(route.handler, _MOUNT_MARK, None)
+        if mounted is None or "PUT" in route.methods:
+            continue
+        if (prefix := _mounted_prefix(route.pattern.raw)) is None:
+            continue
+        if isinstance(mounted, str):
+            if not app.storage.has(mounted):
+                continue  # it may be registered later
+            disk = app.storage.disk(mounted)
+        else:
+            disk = mounted
+        label = f"Disk {getattr(disk, '_name', '') or type(disk).__name__!r}"
+        try:
+            _check_verifier_if_private(disk)
+        except TypeError as exc:
+            errors.append(exc)
+            continue
+        own = getattr(disk, "_url_prefix", None)
+        if own is None or normalize_url_prefix(own) == normalize_url_prefix(prefix):
+            continue
+        message = (
+            f"{label} is mounted at {prefix or '/'!r}, but its URLs are under "
+            f"{normalize_url_prefix(own) or '/'!r}. Give mount_storage_routes() the same prefix= "
+            "as the path in the disk's URL setting, such as STORAGE_LOCAL_URL."
+        )
+        if not _is_public(disk):
+            errors.append(ValueError(message))
+        elif not getattr(disk, "_base_url", ""):  # a full URL may be a CDN that maps the path
+            warnings.append(message)
+    return errors, warnings
+
+
 def mount_storage_routes(
     router: Router,
     disk: Disk | str,
@@ -216,6 +270,11 @@ def mount_storage_routes(
         _check_verifier_if_private(resolved)
         return resolved
 
+    def _prefix_of(request: Request) -> str:
+        # The pattern includes the prefixes of the route groups around the mount.
+        mounted = _mounted_prefix(request.route_pattern) if request.route_pattern else None
+        return route_prefix if mounted is None else mounted
+
     async def _serve(request: Request) -> Response:
         try:
             active_disk = _resolve_disk(request)
@@ -224,7 +283,11 @@ def mount_storage_routes(
             if not _is_public(active_disk) or has_signature(request.raw_query):
                 sig_method = "GET" if request.method == "HEAD" else request.method
                 verified = _verify_request(
-                    active_disk, sig_method, norm, request.raw_query, url_prefix=route_prefix
+                    active_disk,
+                    sig_method,
+                    norm,
+                    request.raw_query,
+                    url_prefix=_prefix_of(request),
                 )
                 signed_filename = verified.filename
             return await disk_file(
@@ -248,7 +311,7 @@ def mount_storage_routes(
                 norm,
                 request.raw_query,
                 content_type=req_ct,
-                url_prefix=route_prefix,
+                url_prefix=_prefix_of(request),
             )
             if (
                 "content-length" in request.headers
@@ -264,5 +327,6 @@ def mount_storage_routes(
         except Exception as exc:
             return _error_response(exc)
 
+    setattr(_serve, _MOUNT_MARK, disk)
     router.match(("GET", "HEAD"), route_uri, _serve)
     router.put(route_uri, _upload)

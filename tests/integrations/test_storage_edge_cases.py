@@ -211,7 +211,7 @@ async def test_private_files_stay_out_of_shared_caches(tmp_path: Path) -> None:
             response = await client.get("/private", headers=headers)
             assert response.status_code == status
             assert response.headers["cache-control"] == "private, no-cache"
-        assert "cache-control" not in (await client.get("/public")).headers
+        assert (await client.get("/public")).headers["cache-control"] == "public, max-age=3600"
 
 
 async def test_text_files_are_served_as_utf8(tmp_path: Path) -> None:

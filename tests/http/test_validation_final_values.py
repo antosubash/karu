@@ -773,3 +773,15 @@ async def test_a_transform_may_return_what_json_cannot_hold() -> None:
 def test_every_spelling_of_a_password_field_stays_out_of_old_input() -> None:
     names = ("newPassword", "new-password", "new_password", "NewPasswordConfirmation", "name")
     assert scrub_old_input(dict.fromkeys(names, "x")) == {"name": "x"}
+    assert scrub_old_input({"_method": "PUT", "method": "card"}) == {"method": "card"}
+
+
+async def test_other_names_of_a_password_field_stay_out_of_old_input() -> None:
+    class _Change(BaseModel):
+        newPassword: str = Field(alias="np")  # noqa: N815
+        repeat: str
+
+    rule = field("newPassword", Confirmed("repeat"))
+    with pytest.raises(ValidationError) as caught:
+        await validate(_Change, {"np": "s3", "repeat": "s4", "x": 1}, rule)
+    assert caught.value.old_input == {"x": 1}

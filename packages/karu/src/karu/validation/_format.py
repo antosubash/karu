@@ -22,7 +22,6 @@ __all__ = [
     "model_rules",
     "path_has_failed",
     "run_phase_0",
-    "to_plain_mapping",
 ]
 
 
@@ -136,16 +135,3 @@ async def run_phase_0(cls: type[Any], request: Any) -> None:
         )
     if not result:
         raise ForbiddenError("This action is unauthorized.")
-
-
-def to_plain_mapping(validated: Any) -> Mapping[str, Any]:
-    """Return a validated model's fields by name, or ``{}`` when it has none."""
-    if isinstance(validated, Mapping):
-        return validated
-    if hasattr(validated, "model_dump") and callable(validated.model_dump):
-        dumped = validated.model_dump(mode="python", by_alias=False)
-        if isinstance(dumped, Mapping):
-            return dumped
-    if hasattr(validated, "__dataclass_fields__"):
-        return {name: getattr(validated, name) for name in validated.__dataclass_fields__}
-    return {}

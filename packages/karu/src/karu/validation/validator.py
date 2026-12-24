@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from types import NoneType
 from typing import Any
 
-from pydantic import MISSING, TypeAdapter
+from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic_core import to_json
 
@@ -24,10 +24,9 @@ from karu.validation._format import (
     model_rules,
     path_has_failed,
     run_phase_0,
-    to_plain_mapping,
 )
-from karu.validation._typed import UNRESOLVED, Dumped, FieldTarget, locate, locate_one
-from karu.validation.errors import ValidationError, model_dont_flash
+from karu.validation._typed import UNRESOLVED, Dumped, FieldTarget, as_plain, locate, locate_one
+from karu.validation.errors import ValidationError, model_dont_flash, spelling
 from karu.validation.precognition import (
     FieldSelection,
     PrecognitionShortCircuit,
@@ -102,7 +101,7 @@ def _unsent(
     unsent = [target for target in unsent if hashable_key(target.value) not in known]
     if unsent:  # parsing is slower, so only when the values as sent don't settle it
         finals = (target.final_value(received.validated, received.parsed_items) for target in sent)
-        known = {hashable_key(_plain(final)) for final in finals if final is not UNRESOLVED}
+        known = {hashable_key(as_plain(final)) for final in finals if final is not UNRESOLVED}
     return [target for target in unsent if hashable_key(target.value) not in known]
 
 
@@ -118,7 +117,7 @@ async def _run_phase_2(
     selection = None if validate_only is None else FieldSelection(validate_only)
     received = base  # for the items that only the validated model has
     if base.validated is not UNRESOLVED and any("*" in entry.name for entry in rules):
-        received = replace(base, submitted=Dumped(_plain(base.validated)), branches={})
+        received = replace(base, submitted=Dumped(as_plain(base.validated)), branches={})
     for entry in rules:
         values: list[Any] = []
         contexts: list[ValidationContext] = []
@@ -137,7 +136,7 @@ async def _run_phase_2(
             value = target.value
             if value is UNRESOLVED:
                 default = target.final_value(origin.validated, base.parsed_items)
-                value = None if default is UNRESOLVED else _plain(default)
+                value = None if default is UNRESOLVED else as_plain(default)
             values.append(value)
             contexts.append(replace(origin, field_path=target.path, target=target))
         for rule in entry.rules:
@@ -215,16 +214,13 @@ def _run_phase_1(
         return data.content, UNRESOLVED, exc
 
 
-def _plain(value: Any) -> Any:
-    """Return a default in the form that a client would send it: models become mappings."""
-    return adapter_for(Any).dump_python(value, by_alias=False)
-
-
 def _rule_data(cls: Any, submitted: Any, validated: Any) -> dict[str, Any]:
     """Return the submitted input, with the model's values for the fields left out of it."""
     if not isinstance(submitted, Mapping):
         submitted = {}
-    defaults = {k: v for k, v in to_plain_mapping(validated).items() if v is not MISSING}
+    defaults = as_plain(validated)
+    if not isinstance(defaults, dict):
+        defaults = {}
     data = {**defaults, **submitted}
     for name in field_infos(cls).keys() & submitted.keys():
         used = locate_one(cls, submitted, (name,)).value
@@ -254,8 +250,9 @@ def _confirmation_names(
     cls: Any, submitted: Any, rules: Sequence[FieldRule], secrets: Collection[str]
 ) -> Iterator[str]:
     """Yield the keys that repeat a secret under a name given to ``Confirmed``."""
+    secrets = frozenset(map(spelling, secrets))
     for entry in rules:
-        if entry.name.rpartition(".")[2].lower() not in secrets:
+        if spelling(entry.name.rpartition(".")[2]) not in secrets:
             continue
         for rule in entry.rules:
             if isinstance(rule, Confirmed) and rule.confirmation_field:
@@ -300,7 +297,7 @@ async def validate[T](
     if isinstance(data, bytes):
         submitted = _decode_or_none(data) if rules or errors else None
     elif not isinstance(data, (Mapping, list)):
-        submitted = Dumped(_plain(validated))
+        submitted = Dumped(as_plain(validated))
     plain = submitted.data if isinstance(submitted, Dumped) else submitted
     old_input = plain if isinstance(plain, Mapping) else {}
 

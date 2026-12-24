@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic import BaseModel, Field, Json, field_validator, model_validator
+from pydantic import BaseModel, Field, Json, field_serializer, field_validator, model_validator
 
 from karu.validation import In, RequiredIf, ValidationError, field, validate
 
@@ -90,3 +90,31 @@ async def test_a_rule_on_a_built_item_reads_the_fields_beside_it() -> None:
     rule = field("items.*.code", RequiredIf("items.*.qty", 2))
     data = {"data": {"theItems": [{"code": "", "qty": 2}]}, "theItems": [{"code": "x"}]}
     assert await _paths(_Order, data, rule) == ["items.0.code"]
+
+
+async def test_rules_never_get_the_output_of_a_serializer() -> None:
+    class _Payment(BaseModel):
+        amount: float
+
+        @field_serializer("amount")
+        def _show(self, value: float) -> str:
+            return f"${value:.2f}"
+
+    class _Payments(BaseModel):
+        rows: list[_Payment]
+
+    seen: list[Any] = []
+    await validate(_Payments, {"rows": [{"amount": 5}]}, field("rows.*.amount", seen.append))
+    assert seen == [5]
+
+
+type _Tree = dict[str, "_Tree"] | list["_Tree"] | str | int
+
+
+async def test_a_path_into_a_recursive_union_is_followed() -> None:
+    class _Document(BaseModel):
+        tree: _Tree
+
+    seen: list[Any] = []
+    await validate(_Document, {"tree": {"a": [1, "b"]}}, field("tree.a.*", seen.append))
+    assert seen == [1, "b"]

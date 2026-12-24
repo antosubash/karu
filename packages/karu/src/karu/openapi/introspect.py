@@ -172,6 +172,8 @@ def inspect_route_middleware(app: Any, route: Any) -> RouteMiddlewareHints:
             requires_auth = True
         elif isinstance(mw, ViaGuard):
             accepted.append(BEARER_SCHEME)
+            if mw.accepts_session:
+                accepted.append(SESSION_SCHEME)
             requires_auth = requires_auth or not getattr(mw, "_optional", False)
         if isinstance(mw, Throttle) or mw is Throttle:
             throttled = True

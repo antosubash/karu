@@ -97,7 +97,8 @@ def _infer_return_type(hints: Mapping[str, Any]) -> Any:
     if ret is None or _is_response_type(unwrap(ret)):
         return None
     if any(_is_response_type(unwrap(tp)) for tp in union_choices(ret)):  # content unknown
-        ret = Union[tuple(tp for tp in get_args(ret) if not _is_response_type(unwrap(tp)))]  # noqa: UP007
+        rest = tuple(tp for tp in get_args(ret) if not _is_response_type(unwrap(tp)))
+        ret = Union[rest] if rest else None  # noqa: UP007
     return ret if is_schema_candidate(ret) else None
 
 

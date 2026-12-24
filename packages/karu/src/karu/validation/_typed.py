@@ -7,7 +7,7 @@ from collections.abc import Collection, Hashable, Iterator, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, Literal, get_args, get_origin
 
-from pydantic import MISSING, RootModel, TypeAdapter
+from pydantic import MISSING, PydanticUserError, RootModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined, to_json
@@ -29,6 +29,7 @@ __all__ = [
     "UNRESOLVED",
     "Dumped",
     "FieldTarget",
+    "as_plain",
     "locate",
     "locate_one",
     "parse_as",
@@ -42,9 +43,27 @@ _EVERY: Any = object()  # what ``*`` in a pattern becomes
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Dumped:
-    """A validated model as plain data, whose keys are field names and never aliases."""
+    """What ``as_plain`` returns: the keys are field names and never aliases."""
 
     data: Any
+
+
+def as_plain(value: Any) -> Any:
+    """Return a validated value with mappings and lists in place of models, as input has them.
+
+    Pydantic's own ``model_dump()`` would apply serializers, which say how to show a value.
+    """
+    if isinstance(value, RootModel):
+        return as_plain(value.root)
+    if isinstance(value, Mapping):
+        return {key: as_plain(item) for key, item in value.items()}
+    if names := field_infos(type(value)):
+        found = {name: getattr(value, name, MISSING) for name in names}
+        found |= getattr(value, "__pydantic_extra__", None) or {}
+        return {name: as_plain(item) for name, item in found.items() if item is not MISSING}
+    if _is_list(value) or isinstance(value, (set, frozenset)):
+        return [as_plain(item) for item in value]
+    return value
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -309,6 +328,8 @@ def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:
             return UNRESOLVED
     try:
         return adapter.validate_python([value])[0]
+    except PydanticUserError:  # it names a type that can't be found from here
+        return UNRESOLVED
     except (PydanticValidationError, TypeError, ValueError):
         pass
     try:  # a strict type takes a date or UUID as a string, but only from JSON

@@ -247,10 +247,12 @@ async def test_a_token_or_a_session_is_enough_when_the_route_accepts_both() -> N
     def _api(router: Any) -> None:
         router.get("/either", index).middleware(token.optional(), Authenticate())
         router.get("/token", index).middleware(token, Authenticate())
+        router.get("/fallback", index).middleware(token.or_session(object()).or_(lambda _: None))
 
     paths = (await _document(_api))["paths"]
     either = [{"bearerAuth": []}, {"sessionAuth": []}]
     assert paths["/api/either"]["get"]["security"] == either
+    assert paths["/api/fallback"]["get"]["security"] == either
     assert paths["/api/token"]["get"]["security"] == [{"bearerAuth": []}]
 
 
@@ -279,8 +281,13 @@ def test_docs_pages_load_pinned_scripts_with_a_checksum() -> None:
         assert re.search(r'integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous"', tag)
 
 
+class _Special(Response):
+    pass
+
+
 def test_a_response_among_the_return_types_is_not_described() -> None:
     assert _infer_return_type({"return": Response | None}) is None
     assert _infer_return_type({"return": Annotated[Response, "x"]}) is None
+    assert _infer_return_type({"return": Response | _Special}) is None
     assert _infer_return_type({"return": Note | Response}) is Note
     assert _infer_return_type({"return": Note | None}) == Note | None

@@ -24,6 +24,7 @@ __all__ = [
     "ValidationError",
     "model_dont_flash",
     "scrub_old_input",
+    "spelling",
 ]
 
 DEFAULT_DONT_FLASH: frozenset[str] = frozenset(
@@ -35,6 +36,16 @@ DEFAULT_DONT_FLASH: frozenset[str] = frozenset(
         *PASSWORD_FIELDS,
     }
 )
+
+
+_NO_SEPARATORS = str.maketrans("", "", "-_")
+
+
+def spelling(name: Any) -> str:
+    """Return what ``new_password``, ``new-password`` and ``newPassword`` have in common."""
+    name = str(name).lower()
+    bare = name.lstrip("_")  # the form's own _method is not a field named method
+    return name[: len(name) - len(bare)] + bare.translate(_NO_SEPARATORS)
 
 
 def _excluded_names(names: Iterable[str]) -> frozenset[str]:
@@ -84,8 +95,9 @@ def _collect_model_secrets(
     infos = field_infos(tp, outer)
     parts = {name: list(iter_types(annotation_of(info))) for name, info in infos.items()}
     excluded |= _excluded_names(name for name in parts if any(map(_is_secret, parts[name])))
+    secret_names = set(map(spelling, excluded))
     for name in parts:
-        if name.lower() in excluded:
+        if spelling(name) in secret_names:
             for keys in input_keys(tp, name, infos[name], outer):
                 excluded.add(next((k for k in reversed(keys) if isinstance(k, str)), name).lower())
     for part in {part for found in parts.values() for part in found if isinstance(part, type)}:
@@ -105,12 +117,6 @@ def model_dont_flash(model_cls: type[Any] | None) -> frozenset[str]:
 
 
 _SKIP: Any = object()
-_NO_SEPARATORS = str.maketrans("", "", "-_")
-
-
-def _spelling(name: Any) -> str:
-    """Return what ``new_password``, ``new-password`` and ``newPassword`` have in common."""
-    return str(name).lower().translate(_NO_SEPARATORS)
 
 
 def _scrub_value(value: Any, excluded: frozenset[str]) -> Any:
@@ -120,7 +126,7 @@ def _scrub_value(value: Any, excluded: frozenset[str]) -> Any:
         kept = {
             str(key): _scrub_value(item, excluded)
             for key, item in value.items()
-            if _spelling(key) not in excluded
+            if spelling(key) not in excluded
         }
         return {key: item for key, item in kept.items() if item is not _SKIP}
     if isinstance(value, list):
@@ -137,4 +143,4 @@ def scrub_old_input(
 ) -> dict[str, Any]:
     """Return a JSON-safe copy of input stripped of passwords, secrets, and dont_flash keys."""
     names = model_dont_flash(model_cls) | _excluded_names(dont_flash or ())
-    return _scrub_value(data, frozenset(map(_spelling, names)))
+    return _scrub_value(data, frozenset(map(spelling, names)))

@@ -7,13 +7,15 @@ from collections.abc import Awaitable, Hashable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from karu._internal.models import ModelInfo, model_info
 from karu._internal.scope import current_app, get_attr_without_masking
 from karu.i18n._translate import tr
 from karu.validation.rule import ValidationContext
+
+if TYPE_CHECKING:
+    from karu.validation._rules_models import ModelRows
 
 __all__ = ["Exists", "Unique"]
 
@@ -36,16 +38,15 @@ def _resolve_db(ctx: ValidationContext) -> Any:
     return db
 
 
-def _bind_value(
-    value: Any, ctx: ValidationContext, target: str | type[Any], column: str | None
-) -> Any:
+def _bind_value(value: Any, ctx: ValidationContext, target: str | type[Any]) -> Any:
     """Return what the handler will store, or the submitted value if SQL can't compare that.
 
     Postgres refuses to compare a ``bigint`` or ``uuid`` column with a form's string.
     """
-    db = _resolve_db(ctx)
-    dialect = db.dialect.name
-    final = _stored(target, column or ctx.field_names[-1], ctx.final(value), db)
+    final = ctx.final(value)
+    if _is_mapped(target):  # SQLAlchemy knows how each column stores a value
+        return final if final is None or isinstance(final, (*_SCALARS, Enum)) else value
+    dialect = _resolve_db(ctx).dialect.name
     if dialect == "postgresql" and isinstance(final, (UUID, date, time)):
         return str(final)  # a string fits a text column too
     if dialect == "sqlite" and isinstance(final, timedelta):
@@ -53,46 +54,37 @@ def _bind_value(
     return final if final is None or isinstance(final, _SCALARS) else value
 
 
-def _model_info(target: type[Any]) -> ModelInfo:
-    if (info := model_info(target)) is None:
-        raise TypeError(f"Expected table name or Karu model class, got {target!r}.")
-    return info
+def _is_mapped(target: Any) -> bool:
+    return getattr(target, "__mapper__", None) is not None
 
 
 def _resolve_target(
     target: str | type[Any], column: str | None, ctx: ValidationContext
-) -> tuple[str, str]:
-    name = column or ctx.field_names[-1]
-    table = target
-    if not isinstance(target, str):
-        info = _model_info(target)
-        # A column that is inherited from a model with another table is in that table.
-        mapped = info.mapped.get(name)
-        table = mapped[0].table.fullname if mapped else info.table
-        name = info.columns.get(name, name)
-    return _validate_identifier(str(table)), _validate_identifier(name)
+) -> tuple[Any, str]:
+    leaf = ctx.field_names[-1]
+    if _is_mapped(target):
+        return target, column or leaf
+    if isinstance(target, str):
+        return _validate_identifier(target), _validate_identifier(column or leaf)
+    spec = getattr(target, "__karu_model_spec__", None)
+    if spec is None:
+        raise TypeError(f"Expected table name or Karu model class, got {target!r}.")
+    raw_col = column or leaf
+    mapped_col = spec.field_to_column.get(raw_col, raw_col)
+    return _validate_identifier(str(spec.table)), _validate_identifier(str(mapped_col))
 
 
-def _stored(target: str | type[Any], name: str, value: Any, db: Any) -> Any:
-    """Return an enum's member as SQLAlchemy's ``Enum`` column stores it, by default its name."""
-    if not isinstance(value, Enum) or isinstance(target, str):
-        return value
-    if not (mapped := _model_info(target).mapped.get(name)):
-        return value
-    dialect = db.primary_engine.dialect
-    process = mapped[0].type.dialect_impl(dialect).bind_processor(dialect)
-    return process(value) if process else value
+def _ignore_pair(ignore: Any, ignore_column: str, target: str | type[Any]) -> tuple[str, Any]:
+    spec = getattr(target, "__karu_model_spec__", None)
+    if hasattr(ignore, "__karu_model_spec__"):
+        ig_spec = ignore.__karu_model_spec__
+        return str(ig_spec.pk_column), getattr(ignore, ig_spec.pk_field)
+    if _is_mapped(type(ignore)):
+        from karu.validation._rules_models import ignored_key
 
-
-def _ignore_pair(
-    ignore: Any, ignore_column: str, target: str | type[Any], table: str
-) -> tuple[str, Any]:
-    info = None if isinstance(ignore, type) else model_info(type(ignore))
-    if info is not None:
-        return info.column_in(table, info.key), getattr(ignore, info.key)
-    if not isinstance(target, str) and ignore_column == "id":
-        info = _model_info(target)
-        return info.column_in(table, info.key), ignore
+        return ignored_key(ignore)
+    if spec is not None and ignore_column == "id":
+        return str(spec.pk_column), ignore
     return _validate_identifier(ignore_column), ignore
 
 
@@ -102,6 +94,7 @@ async def _lookup[T](db: Any, query: Any, answer: Awaitable[T]) -> T | None:
     ``query`` has the rule's own conditions only, and an error in those is raised.
     """
     from karu.db.errors import DBError, is_unusable_value
+    from karu.validation._rules_models import refused_by_type
 
     # PostgreSQL gives up on a whole transaction after an error, unless there is a savepoint.
     in_postgres_tx = db.dialect.name == "postgresql" and db.in_transaction()
@@ -110,7 +103,7 @@ async def _lookup[T](db: Any, query: Any, answer: Awaitable[T]) -> T | None:
         async with savepoint:
             return await answer
     except (DBError, OverflowError) as exc:
-        if not is_unusable_value(exc):
+        if not is_unusable_value(exc) and not refused_by_type(exc):
             raise
     await query.exists()
     return None
@@ -135,12 +128,21 @@ class _RowRule:
     def _query(self, ctx: ValidationContext) -> tuple[Any, str]:
         """Return the query for candidate rows, and the column to compare."""
         table, col = _resolve_target(self._target, self._column, ctx)
-        db = _resolve_db(ctx)
-        query = db.table(table)
+        if _is_mapped(table):
+            rows = self._model_rows(_resolve_db(ctx), table, col)
+            for name, value in self._where.items():
+                rows = rows.where(name, value)
+            return rows, col
+        query = _resolve_db(ctx).table(table)
         for k, v in self._where.items():
-            _, name = _resolve_target(self._target, k, ctx)
-            query = query.where(name, _stored(self._target, k, v, db))
+            query = query.where(_validate_identifier(k), v)
         return query, col
+
+    def _model_rows(self, db: Any, model: type[Any], column: str) -> ModelRows:
+        from karu.validation._rules_models import ModelRows
+
+        del column
+        return ModelRows(db, model)
 
     def _outcome(self, found: bool, ctx: ValidationContext) -> str | None:
         raise NotImplementedError
@@ -148,7 +150,7 @@ class _RowRule:
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
         if ctx.final(value) is None:  # which also needs no database
             return None
-        bound = _bind_value(value, ctx, self._target, self._column)
+        bound = _bind_value(value, ctx, self._target)
         query, col = self._query(ctx)
         db = _resolve_db(ctx)
         found = await _lookup(db, query, query.where(col, bound).exists())
@@ -161,7 +163,7 @@ class _RowRule:
         pairs = list(zip(values, contexts, strict=True))
         if all(ctx.final(value) is None for value, ctx in pairs):
             return [None] * len(pairs)
-        bound = [_bind_value(value, ctx, self._target, self._column) for value, ctx in pairs]
+        bound = [_bind_value(value, ctx, self._target) for value, ctx in pairs]
         overridden = type(self).check is not _RowRule.check  # so a subclass decides item by item
         # In a mapping, each key names its own column.
         columns = {_resolve_target(self._target, self._column, ctx) for ctx in contexts}
@@ -198,11 +200,12 @@ class Unique(_RowRule):
 
     def _query(self, ctx: ValidationContext) -> tuple[Any, str]:
         query, col = super()._query(ctx)
-        if self._ignore is not None:
+        if self._ignore is not None and _is_mapped(self._target):
+            query = query.except_row(self._ignore, self._ignore_column)
+        elif self._ignore is not None:
             import sqlalchemy as sa
 
-            table, _ = _resolve_target(self._target, self._column, ctx)
-            ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target, table)
+            ig_col, ig_val = _ignore_pair(self._ignore, self._ignore_column, self._target)
             if isinstance(ig_val, str):  # often a route parameter, whatever the column's type
                 forms = [ig_val]
                 with contextlib.suppress(ValueError):
@@ -218,6 +221,14 @@ class Unique(_RowRule):
             else:
                 query = query.where(ig_col, "!=", ig_val)
         return query, col
+
+    def _model_rows(self, db: Any, model: type[Any], column: str) -> ModelRows:
+        from karu.validation._rules_models import ModelRows
+
+        names = [column, *self._where]
+        if self._ignore_column != "id":
+            names.append(self._ignore_column)
+        return ModelRows.of_table(db, model, names)
 
     def _outcome(self, found: bool, ctx: ValidationContext) -> str | None:
         if found:

@@ -5,16 +5,17 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from enum import Enum
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from karu import orm
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
-from karu.db import DB, open_db
+from karu.db import DB, DBError, open_db
 from karu.schema import Blueprint, Schema
 from karu.validation import Exists, Unique, ValidationError, field, validate
 
@@ -51,11 +52,34 @@ class Dog(Animal):
     breed: Mapped[str]
 
 
+class Staff(Base):
+    __tablename__ = "rule_staff"
+    __mapper_args__ = {"polymorphic_on": "kind", "polymorphic_identity": "staff"}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(init=False)
+    name: Mapped[str]
+    token: Mapped[UUID] = mapped_column(sa.Uuid, default_factory=uuid4)
+    code: Mapped[str | None] = mapped_column(orm.EncryptedText, default=None)
+
+
+class Boss(Staff):
+    __mapper_args__ = {"polymorphic_identity": "boss"}  # noqa: RUF012
+
+
+class Remote(Base):
+    __tablename__ = "rule_remote"
+    __table_args__ = {"schema": "other"}  # noqa: RUF012
+
+    name: Mapped[str] = mapped_column(primary_key=True)
+
+
 class Seat(Base):
     __tablename__ = "rule_seats"
 
     row: Mapped[int] = mapped_column(primary_key=True)
     place: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(default="")
 
 
 def _members(t: Blueprint) -> None:
@@ -82,6 +106,21 @@ def _dogs(t: Blueprint) -> None:
     t.string("breed")
 
 
+def _staff(t: Blueprint) -> None:
+    t.id()
+    t.string("kind")
+    t.string("name")
+    t.uuid("token")
+    t.text("code").nullable()
+
+
+def _seats(t: Blueprint) -> None:
+    t.integer("row")
+    t.integer("place")
+    t.string("name")
+    t.primary(["row", "place"])
+
+
 @pytest.fixture
 async def handle(db_url: str) -> AsyncIterator[DB]:
     db = open_db(DatabaseConfig(url=SecretStr(db_url)))
@@ -89,6 +128,8 @@ async def handle(db_url: str) -> AsyncIterator[DB]:
         await Schema(db).create("rule_members", _members)
         await Schema(db).create("rule_animals", _animals)
         await Schema(db).create("rule_dogs", _dogs)
+        await Schema(db).create("rule_staff", _staff)
+        await Schema(db).create("rule_seats", _seats)
         yield db
     finally:
         await db.close()
@@ -99,6 +140,12 @@ class Form(BaseModel):
     role: Role = Role.GUEST
     name: str = ""
     breed: str = ""
+    token: UUID = Field(default_factory=uuid4)
+    number: str = ""
+
+
+class Forms(BaseModel):
+    members: list[Form]
 
 
 async def _fails(db: DB, data: dict[str, Any], name: str, rule: Any) -> bool:
@@ -151,8 +198,69 @@ async def test_rules_find_inherited_columns_in_the_parents_table(handle: DB) -> 
     assert not await _fails(handle, {"name": "Rex"}, "name", Unique(Dog, ignore=rex))
 
 
-async def test_other_classes_and_composite_keys_are_refused(handle: DB) -> None:
+async def test_rules_of_subclasses(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add_all([Animal(name="Tom"), Dog(name="Rex", breed="Boxer"), Staff(name="Ann")])
+        s.add(bo := Boss(name="Bo"))
+    boxer = Unique(Dog, where={"breed": "Boxer"})
+    assert await _fails(handle, {"name": "Rex"}, "name", boxer)
+    assert not await _fails(handle, {"name": "Tom"}, "name", boxer)
+    # Exists wants a row of this class. Unique covers all rows of the table, as an index does.
+    for model, own, other in ((Dog, "Rex", "Tom"), (Boss, "Bo", "Ann")):
+        assert not await _fails(handle, {"name": own}, "name", Exists(model))
+        assert await _fails(handle, {"name": other}, "name", Exists(model))
+        assert await _fails(handle, {"name": other}, "name", Unique(model))
+    assert not await _fails(handle, {"name": "Bo"}, "name", Unique("rule_staff", ignore=bo))
+    assert not await _fails(handle, {"name": "Bo"}, "name", Unique(Boss, ignore=bo))
+
+
+async def test_values_are_compared_as_the_column_stores_them(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add(ann := Staff(name="Ann"))
+    token = {"token": str(ann.token)}
+    assert await _fails(handle, token, "token", Unique(Staff))
+    assert not await _fails(handle, token, "token", Exists(Staff))
+    for number, known in ((str(ann.id), True), ("x", False), ("9" * 30, False)):
+        data = {"number": number}
+        assert await _fails(handle, data, "number", Exists(Staff, "id")) is not known
+        assert await _fails(handle, data, "number", Exists(Staff, "token"))
+    with pytest.raises(TypeError, match="encrypted column can't be compared"):
+        await _fails(handle, {"name": "x"}, "name", Unique(Staff, "code"))
+
+
+async def test_rules_check_lists_in_batches(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add(Member(email="1@x.test"))
+    calls: list[str] = []
+    handle.on_query(lambda event: calls.append(event.sql))
+    data = {"members": [{"email": f"{n}@x.test"} for n in range(600)]}
+    with pytest.raises(ValidationError) as caught:
+        await validate(Forms, data, field("members.*.email", Unique(Member)), db=handle)
+    assert list(caught.value.errors) == ["members.1.email"]
+    assert len(calls) == 2
+
+
+async def test_rules_use_the_models_schema(db_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    seen: list[str] = []
+    db.on_query(lambda event: seen.append(event.sql))
+    try:
+        with pytest.raises(DBError):  # there is no such schema
+            await _fails(db, {"name": "x"}, "name", Unique(Remote))
+    finally:
+        await db.close()
+    assert "other.rule_remote" in seen[0]
+
+
+async def test_other_classes_and_composite_keys(handle: DB) -> None:
     with pytest.raises(TypeError, match="Expected table name or Karu model class"):
         await _fails(handle, {"email": "x"}, "email", Unique(Form))
-    with pytest.raises(TypeError, match="primary key of one column"):
-        await _fails(handle, {"email": "x"}, "email", Unique(Member, ignore=Seat(row=1, place=1)))
+    async with handle.session() as s:
+        s.add(seat := Seat(row=1, place=1, name="A"))
+        s.add(Seat(row=1, place=2, name="B"))
+    assert not await _fails(handle, {"name": "A"}, "name", Unique(Seat, ignore=seat))
+    assert await _fails(handle, {"name": "B"}, "name", Unique(Seat, ignore=seat))
+    with pytest.raises(TypeError, match="has several columns"):
+        await _fails(handle, {"name": "A"}, "name", Unique(Seat, ignore=1))
+    with pytest.raises(TypeError, match="has several columns"):
+        await _fails(handle, {"name": "A"}, "name", Unique("rule_seats", ignore=seat))

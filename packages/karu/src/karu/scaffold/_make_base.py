@@ -11,7 +11,7 @@ from typing import Any
 import click
 
 from karu._internal.fs import resolve_app_root
-from karu.console._click import OutputPath
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.scaffold._registry import register_class
 from karu.strings.inflect import plural
@@ -39,9 +39,9 @@ def make_params(*options: click.Parameter) -> tuple[click.Parameter, ...]:
     return (
         click.Argument(["name"]),
         *options,
-        click.Option(
+        ValueOption(
             ["--dir", "directory"],
-            type=OutputPath(folder=True),
+            type=click.Path(file_okay=False, path_type=Path),
             help="Where to write the file, instead of its usual folder.",
         ),
     )

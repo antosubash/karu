@@ -9,6 +9,7 @@ from typing import Any
 import click
 
 from karu._internal.scope import get_attr_without_masking
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.search._models import is_model, model_batches
 from karu.search.types import Searchable, SearchError, without_private_fields
@@ -104,7 +105,7 @@ class SearchImportCommand:
     description = "Import registered searchable models into the configured search engine."
     params = (
         click.Argument(["index"], required=False),
-        click.Option(
+        ValueOption(
             ["--chunk"],
             type=click.IntRange(min=1),
             default=500,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import click
 
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 
 __all__ = ["DbSeedCommand"]
@@ -15,7 +16,7 @@ class DbSeedCommand:
     name = "db:seed"
     description = "Run registered database seeders."
     params = (
-        click.Option(["--seeder", "--class", "seeder"], help="Run only this seeder."),
+        ValueOption(["--seeder", "--class", "seeder"], help="Run only this seeder."),
         click.Option(["--mute-events"], is_flag=True, help="Don't dispatch model events."),
     )
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import click
 
-from karu.console._click import OutputPath
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.scaffold._common import DB_CHOICES
 from karu.scaffold.generator import scaffold_app
@@ -32,9 +32,9 @@ class NewCommand:
     description = "Create a new Karu application."
     params = (
         click.Argument(["name"]),
-        click.Option(
+        ValueOption(
             ["--dir", "dest_dir"],
-            type=OutputPath(folder=True),
+            type=click.Path(file_okay=False, path_type=Path),
             help="Parent directory in which to create the application.",
         ),
         click.Option(
@@ -43,7 +43,7 @@ class NewCommand:
         click.Option(
             ["--ssr"], is_flag=True, help="Scaffold a pure-Python Jinja2 SSR app (no Node/Vite)."
         ),
-        click.Option(
+        ValueOption(
             ["--db"],
             type=click.Choice(DB_CHOICES),
             default="sqlite",
@@ -53,7 +53,7 @@ class NewCommand:
         click.Option(
             ["--redis"], is_flag=True, help="Add the karu[redis] extra and REDIS_URL to .env."
         ),
-        click.Option(["--karu-source"], default="auto", show_default=True, help=KARU_SOURCE_HELP),
+        ValueOption(["--karu-source"], default="auto", show_default=True, help=KARU_SOURCE_HELP),
     )
 
     async def handle(self, c: ConsoleContext) -> int:

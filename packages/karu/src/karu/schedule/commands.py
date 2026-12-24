@@ -12,6 +12,7 @@ from rich.text import Text
 from karu._internal.json import encode_json_str
 from karu._internal.protocols import Clock
 from karu._internal.signals import stop_on_signals
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 
 __all__ = [
@@ -94,7 +95,7 @@ class ScheduleWorkCommand:
     name = "schedule:work"
     description = "Run the scheduler loop until stopped."
     params = (
-        click.Option(
+        ValueOption(
             ["--interval"],
             type=_positive_seconds,
             metavar="SECONDS",

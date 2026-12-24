@@ -12,7 +12,7 @@ from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.config._paths import display_db_url
-from karu.console._click import OutputPath, help_text, unknown_command_message
+from karu.console._click import ValueOption, help_text, unknown_command_message
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
@@ -134,9 +134,9 @@ class KeyGenerateCommand:
         click.Option(
             ["--show"], is_flag=True, help="Print the generated key instead of writing .env."
         ),
-        click.Option(
+        ValueOption(
             ["--env-file"],
-            type=OutputPath(),
+            type=click.Path(dir_okay=False, path_type=Path),
             help="Target .env file path.",
         ),
     )
@@ -197,8 +197,8 @@ class ServeCommand:
     manages_lifespan = True
     description = "Run the HTTP application with Uvicorn (defaults: SERVER_HOST/SERVER_PORT)."
     params = (
-        click.Option(["--host"], help="Address to listen on (SERVER_HOST)."),
-        click.Option(["--port"], type=click.IntRange(0, 65535), help="Port (SERVER_PORT)."),
+        ValueOption(["--host"], help="Address to listen on (SERVER_HOST)."),
+        ValueOption(["--port"], type=click.IntRange(0, 65535), help="Port (SERVER_PORT)."),
     )
 
     async def handle(self, c: ConsoleContext) -> int:
@@ -239,7 +239,7 @@ class DocsSearchCommand:
     description = "Search bundled Karu documentation by keyword or phrase."
     params = (
         click.Argument(["query"], nargs=-1, required=True),
-        click.Option(
+        ValueOption(
             ["--limit"],
             type=click.IntRange(min=1),
             default=10,

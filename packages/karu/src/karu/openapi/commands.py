@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 
 from karu._internal.json import decode_json, encode_json_str
-from karu.console._click import OutputPath
+from karu.console._click import ValueOption
 from karu.console.command import ConsoleContext
 from karu.openapi.config import OpenAPIConfig
 from karu.openapi.generator import generate_openapi
@@ -24,13 +24,13 @@ class OpenAPIExportCommand:
     with_startup_hooks = False
     description = "Export the application's OpenAPI 3.1 schema as JSON."
     params = (
-        click.Option(
+        ValueOption(
             ["-o", "--output"],
-            type=OutputPath(),
+            type=click.Path(dir_okay=False, path_type=Path),
             help="File to write, instead of printing the schema.",
         ),
-        click.Option(["--title"], help="Title of the API, instead of the configured one."),
-        click.Option(["--version"], help="Version of the API, instead of the configured one."),
+        ValueOption(["--title"], help="Title of the API, instead of the configured one."),
+        ValueOption(["--version"], help="Version of the API, instead of the configured one."),
     )
 
     async def handle(self, c: ConsoleContext) -> int:

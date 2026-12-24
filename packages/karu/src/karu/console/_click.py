@@ -5,7 +5,6 @@ from __future__ import annotations
 import difflib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import timedelta
-from pathlib import Path
 from typing import Any, Literal
 
 import click
@@ -15,7 +14,7 @@ from karu.console.command import Command
 
 __all__ = [
     "Duration",
-    "OutputPath",
+    "ValueOption",
     "build_command",
     "check_params",
     "help_text",
@@ -55,14 +54,14 @@ class Duration(click.ParamType):
         return duration
 
 
-class OutputPath(click.Path):
-    """Where to write a file or folder; an empty value, as from an unset variable, is no value."""
+class ValueOption(click.Option):
+    """An option with a value; an empty one, as from an unset shell variable, is not given."""
 
-    def __init__(self, *, folder: bool = False) -> None:
-        super().__init__(file_okay=not folder, dir_okay=folder, path_type=Path)
-
-    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> Any:
-        return super().convert(value, param, ctx) if value != "" else None
+    def handle_parse_result(
+        self, ctx: click.Context, opts: Mapping[str, Any], args: list[str]
+    ) -> tuple[Any, list[str]]:
+        given = {name: value for name, value in opts.items() if value != ""}
+        return super().handle_parse_result(ctx, given, args)
 
 
 _COMMON_OPTIONS = frozenset({"force", "isolated", "--force", "--isolated", "-h", "--help"})

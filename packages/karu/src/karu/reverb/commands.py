@@ -9,6 +9,7 @@ from typing import Any
 import click
 
 from karu._internal.routepattern import normalize_uri
+from karu.console._click import ValueOption
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import ConsoleContext
 from karu.reverb.protocol import serve as serve_reverb
@@ -122,15 +123,15 @@ class ReverbStartCommand:
     manages_lifespan = True
     description = "Run the standalone Reverb WebSocket server with Uvicorn."
     params = (
-        click.Option(["--host"], help="Address to listen on (SERVER_HOST)."),
-        click.Option(
+        ValueOption(["--host"], help="Address to listen on (SERVER_HOST)."),
+        ValueOption(
             ["--port"],
             type=click.IntRange(0, 65535),
             default=DEFAULT_REVERB_PORT,
             show_default=True,
             help="Port to listen on.",
         ),
-        click.Option(
+        ValueOption(
             ["--path"], default=DEFAULT_REVERB_PATH, show_default=True, help="WebSocket path."
         ),
     )

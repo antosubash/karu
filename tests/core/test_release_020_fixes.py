@@ -66,6 +66,32 @@ async def test_failed_startup_skips_shutdown_hooks_of_packages_that_never_starte
     assert calls[3:] == ["stop no_startup", "stop third", "stop second", "stop first"]
 
 
+async def test_failed_startup_still_closes_what_registration_opened() -> None:
+    calls: list[str] = []
+
+    class Broken:
+        def register(self, r: Registrar) -> None:
+            def fail() -> None:
+                raise RuntimeError("no connection")
+
+            r.on_startup(fail)
+
+    class OpensEarly:
+        def register(self, r: Registrar) -> None:
+            r.on_shutdown(lambda: calls.append("close package pool"))
+            r.on_startup(lambda: None)
+
+    def register(r: Registrar) -> None:
+        r.packages(Broken(), OpensEarly())
+        r.on_startup(lambda: None)
+        r.on_shutdown(lambda: calls.append("close app pool"))
+
+    with pytest.raises(StartupError, match="no connection"):
+        async with App(Options(env=read_testing_env(), register=register)):
+            pass
+    assert sorted(calls) == ["close app pool", "close package pool"]
+
+
 @contextmanager
 def _bare_root_logger() -> Generator[None]:
     """The root logger as a real process has it (pytest adds its handlers around each phase)."""
@@ -184,7 +210,7 @@ def test_startup_and_engine_accept_the_same_schemes(tmp_path: Path) -> None:
     for scheme in DB_URL_SCHEMES:
         normalize_db_url(f"{scheme}://localhost/app")
         assert db_url_problem(f"{scheme}://localhost/app") is None
-        assert db_url_problem(scheme) == "value (not a URL)"
+        assert (db_url_problem(scheme) or "").startswith("value (not a URL)")
     for scheme in ("mysql", "postgresql+asyncpg", "sqlite+pysqlite"):
         assert repr(scheme) in (db_url_problem(f"{scheme}://x") or "")
         with pytest.raises(DialectCapabilityError):

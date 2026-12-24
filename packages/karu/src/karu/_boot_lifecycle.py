@@ -34,11 +34,9 @@ async def run_startup_hooks(app: Any) -> None:
                     await outcome
             except BaseException:
                 # Packages whose first hook was never reached have nothing to shut down.
-                reached = {h.owner for h in hooks[: index + 1]}
+                reached = {h.owner for h in hooks[: index + 1]} | {None}
                 skipped = {h.owner for h in hooks[index + 1 :]} - reached
-                app._hooks_to_stop = tuple(
-                    h for h in app._hooks_to_stop if h.framework or h.owner not in skipped
-                )
+                app._hooks_to_stop = tuple(h for h in app._hooks_to_stop if h.owner not in skipped)
                 raise
 
 
@@ -47,7 +45,7 @@ def warn_wildcard_proxies(app: Any) -> None:
     proxies = getattr(app, "_proxies", None)
     if proxies is not None and proxies.trust_all and is_production_env(app.config.app.env):
         msg = (
-            "security.trusted_proxies_wildcard: TRUSTED_PROXIES includes '*' in production; "
+            "TRUSTED_PROXIES includes '*' in production; "
             "set explicit proxy IPs/CIDRs (e.g. '127.0.0.1,::1') or '' to prevent "
             "X-Forwarded-For spoofing."
         )

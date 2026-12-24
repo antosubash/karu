@@ -18,10 +18,14 @@ __all__ = ["Package", "Registrar", "builder"]
 
 @dataclass(frozen=True, slots=True)
 class Hook:
-    """A startup or shutdown hook and the package type that registered it."""
+    """A startup or shutdown hook.
+
+    ``owner`` ties a shutdown hook to the startup hooks of the same package: it is skipped when
+    startup fails before reaching them. ``None`` always runs.
+    """
 
     fn: Callable[[], Any]
-    owner: type[Any] | None = None  # None: Options.register
+    owner: type[Any] | None = None
     framework: bool = False  # Karu's own, which runs even when a command skips the app's hooks
 
 
@@ -328,12 +332,14 @@ class Registrar:
         """Register a hook run in LIFO order inside an app UnitScope when the App stops.
 
         Hooks stay registered, so a start -> stop -> start -> stop cycle runs them each stop.
-        When startup fails, the hooks of packages whose own ``on_startup`` hooks were never
-        reached are skipped."""
+        When startup fails before a package's ``on_startup`` hooks, the shutdown hooks the package
+        registered after them are skipped."""
         if not callable(fn):
             self.problems.append(TypeError(f"on_shutdown hook must be callable, got {fn!r}."))
             return
-        self.shutdown_hooks.append(Hook(fn, self._hook_owner))
+        owner = self._hook_owner
+        follows_startup = any(h.owner is owner for h in self.startup_hooks)
+        self.shutdown_hooks.append(Hook(fn, owner if follows_startup else None))
 
 
 def builder[T](registrar: Registrar, cls: type[T]) -> T:

@@ -246,7 +246,7 @@ Other exports in `karu.middleware`:
 >
 > **`TrustHosts` environment behavior:** `TrustHosts` skips `Host` header checks when `APP_ENV` is `local` or `testing`. To verify `400 Bad Request` enforcement for untrusted hosts locally or in tests, test with `APP_ENV=production` or register `TrustHosts(hosts=..., env="production")` explicitly.
 >
-> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `()` (fail-closed), so untrusted `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are stripped by default. Behind a reverse proxy, set `TRUSTED_PROXIES` explicitly to your proxy IPs/CIDRs (e.g. `127.0.0.1,::1`). Wildcard `*` emits a `karu.runtime` `security.trusted_proxies_wildcard` warning in `production`.
+> **`TRUSTED_PROXIES` default:** `ServerConfig.trusted_proxies` defaults to `()` (fail-closed), so untrusted `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Forwarded-Host` headers are stripped by default. Behind a reverse proxy, set `TRUSTED_PROXIES` explicitly to your proxy IPs/CIDRs (e.g. `127.0.0.1,::1`). Wildcard `*` logs a `security.trusted_proxies_wildcard` warning to the app logger in `production`.
 >
 > **Multipart method spoofing limit (`SpoofMethods`):** `SpoofMethods` only peeks the first `PEEK_LIMIT` (`65536` bytes / 64 KB) of `multipart/form-data` bodies to stay lossless and bounded. Always place `<input type="hidden" name="_method" ...>` (or `{{ method_field('PUT') }}`) **before** file inputs in multipart HTML forms; otherwise large uploads pushed past 64 KB will cause method spoofing to be missed and return `405 Method Not Allowed`.
 

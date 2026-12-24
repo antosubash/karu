@@ -115,7 +115,7 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 
 - `registrar.problems` is the `list[Exception]` collected during registration (bad package, duplicate morph alias/rate limiter, invalid view namespace, non-callable hook...). Append your own with `r.problems.append(exc)` to fail startup with the rest; the app drains it into the `StartupError`.
 - `r.on_startup(fn)` — sync or async, run in registration order inside an app `UnitScope` during lifespan/`async with app` startup, before ticks start and before the server accepts traffic or `queue:work` begins. Console commands run them too (a one-off command that dispatches a batch needs the callbacks you register there), except the schema/introspection built-ins — `migrate`, `migrate:fresh`, `migrate:status`, `make:migration`, `make:job`, `schema:dump`, `route:list`, `openapi:export`, `event:list`, `schedule:list`, `vendor:publish` — which skip the startup hooks (and the matching `on_shutdown` hooks) so a hook may touch tables `migrate` has not created yet. Set `with_startup_hooks = False` (or `(ctx) -> bool`) on a custom command to opt out the same way. `async with app` and `TestClient` always run them. A raising hook aborts startup with a `StartupError` (the app is shut back down).
-- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice). If startup fails, the hooks of packages whose own `on_startup` hooks were never reached are skipped. A package whose startup hook failed still runs its shutdown hooks, so write them to cope with a half-finished start.
+- `r.on_shutdown(fn)` — sync or async, run in LIFO order inside an app `UnitScope` on every stop. Hooks stay registered across lifespan restarts (start -> stop -> start -> stop runs them twice). If startup fails before it reaches a package's `on_startup` hooks, the shutdown hooks that package registered after them are skipped. Shutdown hooks registered before any `on_startup`, or in `Options.register`, always run. A package whose startup hook failed still runs its shutdown hooks, so write them to cope with a half-finished start.
 - `r.channel(pattern, fn)` — registers a broadcast channel authorizer on this App's hub (`app.reverb.authorize`); see Realtime in [HTTP and Routing](http-and-routing.md).
 - `r.rate_limiter(name, fn)` — registers a named limiter on `app.rate_limiter` for `Throttle.named(name)`; duplicate names fail startup.
 
@@ -124,13 +124,13 @@ All errors raised during `configure`, `packages`, `register`, middleware setup, 
 `python main.py serve` runs one process. For several, start uvicorn with the `create_app()` factory in `app/bootstrap.py`, and set `WEB_CONCURRENCY` so uvicorn and Karu's startup checks agree on the number:
 
 ```bash
-WEB_CONCURRENCY=4 uv run uvicorn app.bootstrap:create_app --factory --no-proxy-headers \
+WEB_CONCURRENCY=4 uv run uvicorn app.bootstrap:create_app --factory --no-proxy-headers --no-access-log \
     --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 30
 ```
 
 Set `BROADCAST_DRIVER=redis` and `REDIS_URL` too: the default `local` driver only reaches sockets in its own process, so startup stops when there is more than one worker. Apps that don't broadcast can use `BROADCAST_DRIVER=null`. Set `CACHE_DRIVER=redis` or `database` as well: rate limits, login throttling included, are counted in the cache, and with the default `memory` driver each worker counts on its own, so the real limit is multiplied by the number of workers.
 
-uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
+uvicorn doesn't read `SERVER_HOST`, `SERVER_PORT` or `SERVER_SHUTDOWN_TIMEOUT`, so pass them. Without the timeout, an open event stream can keep a worker from stopping. `--no-access-log` keeps tokens in URLs out of the logs; Karu has its own access log (`LOG_ACCESS_LEVEL`). `--no-proxy-headers` leaves `X-Forwarded-*` to Karu's `TRUSTED_PROXIES`. With an app made before `create_app()` existed, add it: `def create_app() -> App: return App(create_options())`.
 
 ## Standard library logging
 

@@ -40,18 +40,18 @@ def anchor_sqlite_url(url: str, root: Path | None) -> str:
 
 
 def db_url_problem(url: str) -> str | None:
-    """What is wrong with ``url``, safe to print, or ``None`` when it is supported or blank."""
+    """What is wrong with ``url`` and what to use, safe to print; ``None`` when nothing is."""
     scheme, sep, _ = url.strip().partition("://")
     if not scheme or (sep and scheme in DB_URL_SCHEMES):
         return None
+    advice = "Use sqlite:// or postgresql://."
     if not sep:
-        return "value (not a URL)"  # it may hold a password: don't show it
-    hint = (
-        ". Karu's postgres extra uses psycopg: use 'postgresql://' or 'postgresql+psycopg://'"
-        if scheme in {"postgresql+asyncpg", "postgres+asyncpg"}
-        else ""
-    )
-    return f"scheme: {scheme!r}{hint}"
+        return f"value (not a URL). {advice}"  # it may hold a password: don't show it
+    if scheme in {"postgresql+asyncpg", "postgres+asyncpg"}:
+        advice = (
+            "Karu's postgres extra uses psycopg: use 'postgresql://' or 'postgresql+psycopg://'."
+        )
+    return f"scheme: {scheme!r}. {advice}"
 
 
 def display_db_url(url: str) -> str:

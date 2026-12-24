@@ -37,9 +37,7 @@ def _validate_db_urls(opts: Any, cfg: Any, errors: list[Exception]) -> None:
     for name, values in urls.items():
         for value in values:
             if problem := db_url_problem(value.get_secret_value()):
-                errors.append(
-                    ValueError(f"Unsupported {name} {problem}. Use sqlite:// or postgresql://.")
-                )
+                errors.append(ValueError(f"Unsupported {name} {problem}"))
 
 
 def init_core_services(

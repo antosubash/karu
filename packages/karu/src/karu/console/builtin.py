@@ -219,8 +219,8 @@ class ServeCommand:
             c.warning(
                 f"SERVER_WORKERS={cfg.server.workers} is ignored by in-process 'serve' "
                 "(runs a single worker). For several, run 'uvicorn app.bootstrap:create_app "
-                f"--factory --no-proxy-headers --workers {cfg.server.workers} --host {host} "
-                f"--port {port} --timeout-graceful-shutdown "
+                f"--factory --no-proxy-headers --no-access-log --workers {cfg.server.workers} "
+                f"--host {host} --port {port} --timeout-graceful-shutdown "
                 f"{uv_config.timeout_graceful_shutdown}'."
             )
         server = GracefulServer(uv_config)

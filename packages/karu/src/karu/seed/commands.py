@@ -15,7 +15,7 @@ class DbSeedCommand:
     description = "Run registered database seeders."
     usage = "db:seed [--seeder=<name>] [--mute-events] [--force]"
     accepted_options = ("mute-events", "force")
-    value_options = ("seeder", "class")
+    value_options = ("class",)
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:

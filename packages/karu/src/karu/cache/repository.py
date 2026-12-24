@@ -26,6 +26,21 @@ async def _invoke_factory(factory: FactoryFn[Any]) -> Any:
     return await result if inspect.isawaitable(result) else result
 
 
+def _settle_failure(fut: asyncio.Future[Any], exc: BaseException) -> None:
+    """Pass ``exc`` to the callers waiting on ``fut``, or let one take over if we were cancelled.
+
+    A ``CancelledError`` raised inside the factory is a result like any other error.
+    """
+    if fut.done():
+        return
+    task = asyncio.current_task()
+    if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
+        fut.cancel()
+        return
+    fut.set_exception(exc)
+    fut.exception()  # mark it retrieved: there may be no waiters
+
+
 class Repository:
     """High-level cache repository with remember, single-flight flexible SWR, and locks."""
 
@@ -163,12 +178,7 @@ class Repository:
             value = await _invoke_factory(factory)
             await self._write_flexible(key, value, fresh_ttl, stale_ttl)
         except BaseException as exc:
-            task = asyncio.current_task()
-            if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
-                fut.cancel()  # this caller went away; a cancellation inside the factory is a result
-            if not fut.done():
-                fut.set_exception(exc)
-                fut.exception()
+            _settle_failure(fut, exc)
             raise
         else:
             if not fut.done():
@@ -192,14 +202,10 @@ class Repository:
             try:
                 value = await _invoke_factory(factory)
                 await self._write_flexible(key, value, fresh_ttl, stale_ttl)
-            except asyncio.CancelledError:
-                if not fut.done():
-                    fut.cancel()
-                raise
             except BaseException as exc:
-                if not fut.done():
-                    fut.set_exception(exc)
-                    fut.exception()
+                _settle_failure(fut, exc)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
                 if isinstance(exc, Exception):
                     _logger.exception("Background cache refresh failed for key %r.", key)
             else:

@@ -376,4 +376,4 @@ def test_value_options_are_accepted_without_listing_them_twice() -> None:
     command = DbSeedCommand()
     assert unknown_option(command, ["--class", "UserSeeder", "--force"]) is None
     assert unknown_option(command, ["--clas", "UserSeeder"]) is not None
-    assert "class" in value_options(command)
+    assert value_options(command) >= {"class", "seeder"}  # declared, and shown in ``usage``

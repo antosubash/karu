@@ -49,11 +49,10 @@ def accepted_options(command: Any) -> frozenset[str] | None:
 
 
 def value_options(command: Any) -> frozenset[str]:
-    """Option names that take a value: ``command.value_options``, else read from ``usage``."""
-    declared = getattr(command, "value_options", None)
-    if declared is not None:
-        return frozenset(str(name).lstrip("-") for name in declared)
-    return _names_in_usage(command, _USAGE_VALUE_RE)
+    """Option names that take a value: shown so in ``usage`` or in ``command.value_options``."""
+    declared = getattr(command, "value_options", None) or ()
+    names = frozenset(str(name).lstrip("-") for name in declared)
+    return names | _names_in_usage(command, _USAGE_VALUE_RE)
 
 
 def _names_in_usage(command: Any, pattern: re.Pattern[str]) -> frozenset[str]:

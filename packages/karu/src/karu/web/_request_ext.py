@@ -14,18 +14,21 @@ __all__ = ["RequestExtMixin"]
 class RequestExtMixin:
     """Slotted helper methods mixed into Request to keep web/request.py modular and compact."""
 
-    __slots__ = ()
+    __slots__ = (
+        "_after_response", "_app", "_background_tasks", "_cookies", "_form_data", "_precognitive",
+        "_reason", "_request_id", "_session", "_vary",
+    )  # fmt: skip
 
-    if TYPE_CHECKING:
-        _app: Any
-        _session: Any
-        _vary: tuple[str, ...]
-        _precognitive: bool
-        _request_id: str
-        _cookies: dict[str, str] | None
-        _form_data: Any
-        _after_response: list[Any]
-        _background_tasks: list[Any]
+    _app: Any
+    _session: Any
+    _precognitive: bool
+    _reason: str | None
+    _request_id: str
+    _cookies: dict[str, str] | None
+    _form_data: Any
+    _after_response: list[Any]
+    _background_tasks: list[Any]
+    _vary: tuple[str, ...]
 
     @property
     def app(self) -> App:
@@ -34,46 +37,46 @@ class RequestExtMixin:
 
     @property
     def request_id(self) -> str:
-        return str(getattr(self, "_request_id", ""))
+        return self._request_id
 
     @property
     def session(self) -> Any:
-        return getattr(self, "_session", None)
+        return self._session
 
     @property
     def reason(self) -> str | None:
         """Machine-readable cause of a framework-guard response (see ``X-Karu-Reason``)."""
-        return getattr(self, "_reason", None)
+        return self._reason
 
     def set_reason(self, code: str) -> None:
         """Record why a guard short-circuited; the first reason wins."""
-        if getattr(self, "_reason", None) is None:
-            object.__setattr__(self, "_reason", code)
+        if self._reason is None:
+            self._reason = code
 
     @property
     def vary(self) -> tuple[str, ...]:
         """Request headers that decided what this response says."""
-        return getattr(self, "_vary", ())
+        return self._vary
 
     def add_vary(self, header: str) -> None:
         """Name ``header`` in the ``Vary`` header of whatever answers, error pages included."""
-        object.__setattr__(self, "_vary", (*self.vary, header))
+        self._vary = (*self._vary, header)
 
     def same_for_everyone(self) -> None:
         """Say that the visitor and their language don't matter, as for a script or an image."""
-        kept = tuple(h for h in self.vary if h.lower() not in ("cookie", "accept-language"))
-        object.__setattr__(self, "_vary", kept)
+        language = ("cookie", "accept-language")
+        self._vary = tuple(h for h in self._vary if h.lower() not in language)
 
     @property
     def precognitive(self) -> bool:
-        return bool(getattr(self, "_precognitive", False))
+        return self._precognitive
 
     def attach_session(self, session: Any) -> None:
-        object.__setattr__(self, "_session", session)
+        self._session = session
 
     def replace_cookies(self, cookies: Mapping[str, str]) -> None:
         """Replace cached parsed cookies after EncryptCookies decrypts/drops values."""
-        object.__setattr__(self, "_cookies", dict(cookies))
+        self._cookies = dict(cookies)
 
     def old(self, key: str, default: Any = None) -> Any:
         sess = self.session
@@ -108,17 +111,15 @@ class RequestExtMixin:
 
     async def close(self) -> None:
         """Close cached multipart form data and release temporary upload files."""
-        form = getattr(self, "_form_data", None)
+        form = self._form_data
         if form is not None:
-            object.__setattr__(self, "_form_data", None)
+            self._form_data = None
             await form.close()
 
     def pop_after_response(self) -> list[Any]:
-        hooks: list[Any] = getattr(self, "_after_response", [])
-        object.__setattr__(self, "_after_response", [])
+        hooks, self._after_response = self._after_response, []
         return hooks
 
     def pop_background_tasks(self) -> list[Any]:
-        tasks: list[Any] = getattr(self, "_background_tasks", [])
-        object.__setattr__(self, "_background_tasks", [])
+        tasks, self._background_tasks = self._background_tasks, []
         return tasks

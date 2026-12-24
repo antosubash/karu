@@ -507,6 +507,9 @@ msgstr "La solicitud está vacía."
 msgid "Request body read timed out."
 msgstr "La solicitud tardó demasiado en llegar."
 
+msgid "Request body was not read in time."
+msgstr "No se terminó de recibir el cuerpo de la solicitud a tiempo."
+
 msgid "Request does not expose raw ASGI path/query bytes."
 msgstr "La solicitud no incluye la dirección original."
 

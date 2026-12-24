@@ -178,3 +178,4 @@ msgstr[2] "{n} notas"
 #, python-brace-format
 msgid "{status} — Error"
 msgstr "{status} — Error"
+

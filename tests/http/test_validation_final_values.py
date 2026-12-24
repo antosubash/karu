@@ -584,3 +584,22 @@ async def test_messages_use_the_label_of_an_aliased_field() -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Named, {"firstName": "a"}, field("first_name", MinLen(3)))
     assert caught.value.errors == {"firstName": ["The First name must be at least 3."]}
+
+
+class _Late(BaseModel):
+    creds: _DefinedBelow
+
+
+class _LateParent(BaseModel):
+    late: _Late
+    n: int
+
+
+class _DefinedBelow(BaseModel):
+    pin: SecretStr
+
+
+async def test_secrets_behind_a_class_defined_later_stay_out_of_old_input() -> None:
+    with pytest.raises(ValidationError) as caught:
+        await validate(_LateParent, {"late": {"creds": {"pin": "1234"}}, "n": "x"})
+    assert caught.value.old_input == {"late": {"creds": {}}, "n": "x"}

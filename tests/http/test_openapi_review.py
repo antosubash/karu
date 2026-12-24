@@ -15,7 +15,8 @@ from karu import App, OpenAPIConfig, Options, Routes, model
 from karu.auth import Authenticate, via
 from karu.console import Console
 from karu.openapi import generate_openapi, render_scalar_ui, render_swagger_ui
-from karu.openapi.schema import SchemaRegistry
+from karu.openapi.schema import SchemaRegistry, is_schema_candidate
+from karu.pagination import Paginator
 from karu.testing import TestClient
 from karu.validation import UploadedFile, validate_request
 from karu.web import Request, Response, json_response
@@ -185,6 +186,11 @@ class Broken(BaseModel):
     @classmethod
     def __get_pydantic_json_schema__(cls, schema: Any, handler: Any) -> Any:
         raise RuntimeError("no schema")
+
+
+def test_a_paginator_is_not_described_by_its_fields() -> None:
+    assert not is_schema_candidate(Paginator[Note])
+    assert is_schema_candidate(Page[Note])
 
 
 def test_an_undescribable_type_keeps_its_outer_shape() -> None:

@@ -145,6 +145,7 @@ async def test_typed_fields_match_columns_of_any_type(db: DB) -> None:
     await validate(_Refs, data, *rules, db=db)
     assert await db.table("refs").where("n", "5").exists()
     assert await db.table("refs").where_in("n", ["5", "6"]).exists()
+    assert await db.table("refs").where_in("n", [4, "5"]).exists()
 
 
 class _Level(IntEnum):

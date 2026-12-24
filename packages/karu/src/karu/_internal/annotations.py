@@ -6,7 +6,7 @@ import dataclasses
 import types
 from collections.abc import Iterator, Mapping
 from copy import copy
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import (
     Annotated,
     Any,
@@ -22,7 +22,8 @@ from typing import (
     is_typeddict,
 )
 
-from pydantic import MISSING, AliasChoices, AliasGenerator, AliasPath, TypeAdapter
+from pydantic import MISSING, AliasChoices, AliasGenerator, AliasPath, BaseModel, TypeAdapter
+from pydantic.dataclasses import rebuild_dataclass
 from pydantic.fields import FieldInfo
 
 __all__ = [
@@ -167,6 +168,9 @@ def field_infos(tp: Any, outer: Any = None) -> Mapping[str, FieldInfo]:
         return infos
     if not isinstance(tp, type):
         return {}
+    if tp.__dict__.get("__pydantic_complete__") is False:  # it names a class defined after it
+        rebuild = tp.model_rebuild if issubclass(tp, BaseModel) else partial(rebuild_dataclass, tp)
+        rebuild(raise_errors=False)
     if fields := tp.__dict__.get("__pydantic_fields__"):  # a plain subclass has its parent's
         return fields
     if not (dataclasses.is_dataclass(tp) or is_typeddict(tp)):

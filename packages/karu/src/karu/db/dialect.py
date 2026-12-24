@@ -184,7 +184,9 @@ class PostgresDialect(Dialect):
         if not non_null:
             return sa.false()
         if len({type(value) for value in non_null}) > 1:  # an array has one type
-            pred = col_expr.in_([sa.literal(value) for value in non_null])
+            untyped = sa.types.NullType()
+            binds = [sa.literal(v, untyped if isinstance(v, str) else None) for v in non_null]
+            pred = col_expr.in_(binds)
             return sa.not_(pred) if negate else pred
         if isinstance(non_null[0], str):  # PostgreSQL then uses the column's type
             array_type: sa.types.TypeEngine[Any] = sa.types.NullType()

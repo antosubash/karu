@@ -25,7 +25,7 @@ from karu.search import (
     is_syncing_disabled,
     without_syncing_to_search,
 )
-from karu.testing import CommandTester
+from karu.testing import CommandTester, fake_search
 
 
 @model.dataclass(table="notes")
@@ -256,19 +256,30 @@ async def test_suppression_does_not_reach_work_started_inside_the_block(app: App
 @pytest.mark.parametrize("queue", ["", "search"])
 async def test_records_of_a_subclass(tmp_path: Path, queue: str) -> None:
     app = _app(tmp_path, env={"QUEUE_DRIVER": "sync", "SEARCH_QUEUE": queue})
+    other = open_db(DatabaseConfig(url=SecretStr(f"sqlite+aiosqlite:///{tmp_path / 'other.db'}")))
     try:
         async with app.scope():
             await app.migrator().run()
+            await _create_notes(Schema(other))
             await Schema(app.db).create(
                 "drafts", lambda t: (t.string("id").primary(), t.string("title"))
             )
-            pinned = await model.create(_PinnedNote, {"title": "Pinned"})
             await model.create(_Draft, {"title": "In a table of its own"})
-            assert await _titles(app) == {"Pinned"}
-            await model.delete(pinned)
-            assert await _titles(app) == set()
+            for db in (app.db, other):
+                pinned = await model.create(_PinnedNote, {"title": "Pinned"}, db=db)
+                assert await _titles(app) == {"Pinned"}
+                await model.delete(pinned, db=db)
+                assert await _titles(app) == set()
     finally:
+        await other.close()
         await app.close()
+
+
+async def test_entering_the_fake_twice_restores_the_real_manager(app: App) -> None:
+    real, fake = app.search, fake_search(app)
+    with fake, fake:
+        assert app.search is not real
+    assert app.search is real
 
 
 async def test_an_unusable_index_name_does_not_fail_the_write(

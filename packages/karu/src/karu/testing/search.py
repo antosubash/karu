@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Self
+from typing import Any
 
 from karu.search.engines import MemorySearchEngine
 from karu.search.manager import SearchManager
@@ -14,6 +14,7 @@ from karu.search.types import (
     extract_document,
     resolve_index_name,
 )
+from karu.testing._fakes import InstalledFake
 
 __all__ = ["SearchFake", "fake_search"]
 
@@ -55,7 +56,7 @@ class _RecordingSearchEngine:
         return {**inner_status, "engine": "fake"}
 
 
-class SearchFake:
+class SearchFake(InstalledFake):
     """Swap an App's SearchManager with a recording MemorySearchEngine (sync or async)."""
 
     def __init__(self, app_or_client: Any) -> None:
@@ -65,26 +66,7 @@ class SearchFake:
             engine=self._engine,
             models=self._app.search.registered_models(),
         )
-        self._previous: SearchManager | None = None
-        self._active = False
-
-    def __enter__(self) -> Self:
-        self._previous = self._app.swap_search(self._manager)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            if self._previous is not None:
-                self._app.swap_search(self._previous)
-            self._previous = None
-            self._active = False
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
+        super().__init__(self._app.swap_search, self._manager)
 
     @property
     def indexed(self) -> list[tuple[str, dict[str, Any]]]:

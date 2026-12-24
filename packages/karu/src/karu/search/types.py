@@ -228,22 +228,26 @@ def _json_filters(filters: Mapping[str, Any]) -> dict[str, Any]:
     return converted
 
 
-def extract_document(item: Searchable | Mapping[str, Any]) -> dict[str, Any]:
+def extract_document(
+    item: Searchable | Mapping[str, Any], *, model_cls: type[Any] | None = None
+) -> dict[str, Any]:
     """Return the document of a ``Searchable`` or mapping, with its key as a text ``id``.
 
     A model's ``model.hidden()`` and ``model.encrypted()`` fields are dropped from its document,
-    and the document's ``id`` is always the key it is removed by.
+    and the document's ``id`` is always the key it is removed by. ``model_cls`` is the registered
+    class that ``item`` is indexed as, when that isn't its own.
     """
     if isinstance(item, Searchable):
-        doc_id = str(item.search_key()).strip()
+        cls = model_cls or type(item)
+        doc_id = str(cls.search_key(item)).strip()
         if not doc_id:
             raise ValueError(f"{type(item).__qualname__}.search_key() returned an empty key.")
-        raw = item.to_searchable_array()
+        raw = cls.to_searchable_array(item)
         if not isinstance(raw, Mapping):
             raise TypeError(
                 f"{type(item).__qualname__}.to_searchable_array() must return a mapping."
             )
-        doc = without_private_fields(type(item), raw)
+        doc = without_private_fields(cls, raw)
     elif isinstance(item, Mapping):
         doc = dict(item)
         raw_id = doc.get("id")

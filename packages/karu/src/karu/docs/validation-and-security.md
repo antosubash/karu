@@ -254,7 +254,8 @@ A missing `await` fails closed: `authorize(...)` returns an awaitable that regis
 | `await guard.logout(request)` | Logs out here and cancels the user's remember cookies on every device |
 | `await guard.logout_current_device(request)` | Logs out here only |
 | `await guard.logout_other_devices(request, current_password)` | Logs out everywhere but here; `UnauthorizedError` if the password is wrong |
-| `await guard.update_password(user, new_password)` | Stores the password and logs out everywhere but in the current request. In a form that asks for the old password, pass it as `current_password=`: a wrong one raises `UnauthorizedError`, and a reset at the same moment isn't undone |
+| `await guard.update_password(user, new_password)` | Stores the password and logs out everywhere but in the current request |
+| `await guard.change_password(user, current_password, new_password)` | The same for a form that asks for the old password: a wrong one raises `UnauthorizedError`, and a password reset at the same moment isn't undone |
 | `await broker.reset(email, token, new_password)` | Stores the password and logs out everywhere |
 
 Changing `auth_password()` in any other way, such as by saving a new hash on the model, also ends all logins of that user. A `LoggedOut` listener that raises is reported and doesn't stop the logout. Remember cookies expire on the server after `SessionGuard(remember_for=...)` seconds, 30 days by default.

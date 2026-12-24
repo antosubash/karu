@@ -15,6 +15,7 @@ from typing import Any
 import uvicorn
 from uvicorn.server import HANDLED_SIGNALS
 
+from karu.log.logger import shows_errors_on_stderr
 from karu.log.stdlib import StdlibLogHandler
 
 __all__ = ["GracefulServer", "build_uvicorn_config"]
@@ -42,10 +43,11 @@ def build_uvicorn_config(
 
 
 @contextlib.contextmanager
-def _startup_errors_on_stderr(app: Any) -> Generator[None]:
+def _startup_errors_on_stderr() -> Generator[None]:
     """Show why the server can't start even when the app log goes to a file or nowhere."""
-    forwarded = any(isinstance(h, StdlibLogHandler) for h in logging.getLogger().handlers)
-    if not forwarded or app.config.log.channel.strip().lower() == "stderr":
+    root = logging.getLogger()
+    forwarding = next((h for h in root.handlers if isinstance(h, StdlibLogHandler)), None)
+    if forwarding is None or shows_errors_on_stderr(forwarding.apps[-1].config.log):
         yield
         return
     handler = logging.StreamHandler()
@@ -77,7 +79,7 @@ class GracefulServer(uvicorn.Server):
         self.on_exit = on_exit
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        with _startup_errors_on_stderr(self.config.app):
+        with _startup_errors_on_stderr():
             await super().startup(sockets=sockets)
 
     def handle_exit(self, sig: int, frame: Any) -> None:

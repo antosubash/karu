@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import logging
+import socket
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +22,7 @@ from karu.db import DialectCapabilityError, normalize_db_url
 from karu.log import create_logger
 from karu.log.stdlib import forward_stdlib_logs
 from karu.queue import job
+from karu.reverb.commands import build_reverb_asgi_app
 from karu.testing import run_lifespan
 
 
@@ -250,14 +252,17 @@ def test_basic_config_with_force_takes_over_from_forwarding() -> None:
     assert "hello" in stream.getvalue()
 
 
-@pytest.mark.parametrize("channel", ["null", "stderr"])
+@pytest.mark.parametrize(
+    ("channel", "level"),
+    [("null", "info"), ("stderr", "info"), ("unknown", "info"), ("stderr", "critical")],
+)
 async def test_serve_prints_once_why_it_could_not_start(
-    channel: str, capsys: pytest.CaptureFixture[str]
+    channel: str, level: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def fail() -> None:
         raise RuntimeError("no connection")
 
-    env = read_testing_env({"LOG_CHANNEL": channel})
+    env = read_testing_env({"LOG_CHANNEL": channel, "LOG_LEVEL": level})
     app = App(Options(env=env, register=lambda r: r.on_startup(fail)))
     with _bare_root_logger():
         undo = forward_stdlib_logs(app)
@@ -268,3 +273,21 @@ async def test_serve_prints_once_why_it_could_not_start(
         finally:
             undo()
     assert capsys.readouterr().err.count("no connection") == 1
+
+
+async def test_reverb_server_reports_a_port_in_use(capsys: pytest.CaptureFixture[str]) -> None:
+    app = App(Options(env=read_testing_env({"LOG_CHANNEL": "null"})))
+    with _bare_root_logger(), socket.create_server(("127.0.0.1", 0)) as taken:
+        undo = forward_stdlib_logs(app)
+        config = build_uvicorn_config(
+            build_reverb_asgi_app(app, ws_path="/app"),
+            host="127.0.0.1",
+            port=taken.getsockname()[1],
+            shutdown_timeout=1,
+        )
+        try:
+            with pytest.raises(SystemExit):
+                await GracefulServer(config).serve()
+        finally:
+            undo()
+    assert "address already in use" in capsys.readouterr().err

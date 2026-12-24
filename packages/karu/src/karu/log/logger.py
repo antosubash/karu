@@ -7,7 +7,7 @@ import logging.handlers
 import sys
 from collections.abc import Callable, Collection, MutableMapping, Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Literal, TextIO
 
 import structlog
 
@@ -104,16 +104,29 @@ def _inject_scope_attrs(
     return event_dict
 
 
+def _sink_kind(channel: str) -> Literal["discard", "daily", "stderr"]:
+    """Where a ``LOG_CHANNEL`` name writes; stderr when it is unknown."""
+    name = channel.strip().lower()
+    if name in ("discard", "null"):
+        return "discard"
+    return "daily" if name == "daily" else "stderr"
+
+
+def shows_errors_on_stderr(config: LogConfig) -> bool:
+    """Whether an error logged with ``config`` appears on stderr."""
+    return _sink_kind(config.channel) == "stderr" and level_number(config.level) <= logging.ERROR
+
+
 def _build_sink(
     config: LogConfig,
     *,
     stream: TextIO | None = None,
     root: Path | None = None,
 ) -> Any:
-    channel = config.channel.strip().lower()
-    if channel in ("discard", "null"):
+    kind = _sink_kind(config.channel)
+    if kind == "discard":
         return _DiscardSink()
-    if channel == "daily":
+    if kind == "daily":
         log_path = Path(config.path)
         if not log_path.is_absolute() and root is not None:
             log_path = root / log_path

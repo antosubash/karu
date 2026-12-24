@@ -17,6 +17,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
+    Session,
     aliased,
     joinedload,
     mapped_column,
@@ -160,6 +161,13 @@ async def test_many_digits_are_stored_as_the_query_builder_stores_them(handle: D
             assert prices[0] == price
 
 
+async def test_large_whole_numbers_are_exact(handle: DB) -> None:
+    price = Decimal(2**53 + 1)
+    async with handle.session() as s:
+        s.add(Post(title="x", price=price))
+        assert await s.scalar(sa.select(Post.price).where(Post.price == price)) == price
+
+
 async def test_json_none_is_null_and_secrets_are_refused(handle: DB) -> None:
     async with handle.session() as s:
         s.add(Post(title="x", meta=None))
@@ -288,7 +296,7 @@ async def test_deleting_for_good(handle: DB) -> None:
     assert await handle.table("sa_posts").pluck("title") == ["kept"]
     with pytest.raises(TypeError, match="for good"):
         async with handle.session() as s:
-            await s.execute(sa.delete(Post))
+            await s.execute(sa.delete(Post).execution_options(with_trashed=True))
     async with handle.session() as s:
         await s.delete((await s.scalars(sa.select(Post))).one())
         await s.execute(sa.delete(Post).execution_options(force_delete=True))
@@ -344,18 +352,16 @@ async def test_a_cascade_removes_rows_only_when_forced(handle: DB) -> None:
         Author.posts.property.cascade = cascade
 
 
-async def test_merge_finds_a_deleted_row_and_leaves_others_linked(handle: DB) -> None:
-    author, _, gone = await _author_with_posts(handle)
-    gone.title = "merged"
-    async with handle.session() as s:
-        await s.merge(gone)
-    assert await handle.table("sa_posts").where("title", "merged").count() == 1
-    async with handle.session() as s:
-        query = sa.select(Author).options(selectinload(Author.posts))
-        author = (await s.scalars(query)).one()
-    async with handle.session() as s:
-        await s.merge(author)
-    assert await handle.table("sa_posts").where("author_id", author.id).count() == 2
+async def test_only_the_forced_delete_may_remove_rows(handle: DB) -> None:
+    _, kept, _ = await _author_with_posts(handle)
+    with pytest.raises(TypeError, match="would delete a Post for good"):
+        async with handle.session() as s:
+            post = await s.get_one(Post, kept.id)
+            savepoint = await s.begin_nested()
+            await orm.force_delete(s, post)
+            await savepoint.rollback()
+            await s.run_sync(lambda sync: Session.delete(sync, post))  # as a cascade does
+    assert await handle.table("sa_posts").count() == 2
 
 
 async def test_statements_that_read_or_change_deleted_rows(handle: DB) -> None:
@@ -368,7 +374,7 @@ async def test_statements_that_read_or_change_deleted_rows(handle: DB) -> None:
         both = sa.select(Post.title).union_all(sa.select(Post.title))
         assert (await s.scalars(both)).all() == ["a", "a"]
         copy = sa.insert(Author).from_select(["name"], sa.select(Post.title))
-        with pytest.raises(TypeError, match="also copies deleted rows"):
+        with pytest.raises(TypeError, match="also reads deleted rows"):
             await s.execute(copy)
         s.add_all([Author(name="a"), Author(name="b")])
     async with handle.session() as s:

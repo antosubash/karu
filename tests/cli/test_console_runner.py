@@ -225,12 +225,12 @@ def test_info_does_not_wrap_long_paths() -> None:
 
 
 class _Tag:
-    async def handle(self, r: Request, next: Next) -> Response:
-        return await next(r)
+    async def handle(self, request: Request, next: Next) -> Response:
+        return await next(request)
 
 
-async def _ok(r: Request) -> Response:
-    del r
+async def _ok(request: Request) -> Response:
+    del request
     return text("ok")
 
 

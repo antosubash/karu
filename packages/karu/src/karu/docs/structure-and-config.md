@@ -103,7 +103,7 @@ class BillingPackage:
 
 All errors raised during `configure`, `packages`, `register`, middleware setup, route validation, and boot checks are aggregated into a single `karu.StartupError`. That includes environment parse errors raised by typed `Env` getters (`r.env.int_("WORKERS", 4)` with `WORKERS=four`) inside packages and `register`. Env errors are deduplicated (the same bad variable read twice is listed once) and prefixed with the declaring package (`[Package LedgerPackage] Invalid integer for LEDGER_PSP_RATE: 'abc'`).
 
-`StartupError` accepts a message, a single exception or a sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
+`StartupError` is an `ExceptionGroup`, so `except*` can handle one kind of error and a full traceback shows each of them; `errors` is the same tuple as `exceptions`. It accepts a message, a single exception or a non-empty sequence: `raise StartupError("LEDGER_PSP_URL is not set")`. `karu.run(options)` prints a StartupError as a clean message on stderr (exit status `1`, no traceback); pass `--traceback` or set `KARU_TRACEBACK=1` to see the full traceback.
 
 ### Env access
 
@@ -149,9 +149,9 @@ Records sent through Python's `logging`, by Karu, your app or a library, go to t
 - Lazy subsystem properties: `app.urls`, `app.db`, `app.redis`, `app.cache`, `app.hasher`, `app.rate_limiter`, `app.social`, `app.views`, `app.vendor_assets`, `app.vite`, `app.head_config`, `app.inertia`, `app.queue`, `app.schedule`, `app.storage`, `app.http`, `app.mail`, `app.features`, `app.notifications`, `app.search`, `app.workflows`, `app.reverb` (channel hub), `app.broadcaster`.
 - Subsystem factory methods: `app.migrator()`, `app.seeder(mute_events=False)`.
 
-## JSON encoding (`karu.json`)
+## JSON encoding (`karu.jsonlib`)
 
-`karu.json.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
+`karu.jsonlib.dumps(obj) -> str`, `dumps_bytes(obj) -> bytes`, `loads(data)` and `html_safe_json_dumps(obj)` expose the framework encoder used by `web.json_response(...)`: models/dataclasses/Pydantic objects, `Decimal` (as string), `datetime`/`date`/`UUID`, omitted `Sometimes[T]`, and a hard refusal of `SecretStr`/`Hidden`/`Encrypted` secrets. Use it for hand-rolled JSON (SSE payloads, Redis messages, logs) so output matches HTTP responses.
 
 ## Configuration (`karu.config`)
 
@@ -222,8 +222,8 @@ HKDF-SHA256 key derivation + AES-256-GCM authenticated encryption with key rotat
 
 | Module | Exports |
 | --- | --- |
-| `karu.date` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
-| `karu.str` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `plural`, `singular`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
+| `karu.dates` | `now`, `today`, `parse`, `start_of_day`, `end_of_day`, `add_days`, `add_hours`, `add_minutes`, `add_months`, `diff_in_days`, `diff_in_seconds`, `is_future`, `is_past`, `is_today` |
+| `karu.strings` | `camel`, `snake`, `kebab`, `studly`, `slug`, `squish`, `limit`, `mask`, `plural`, `singular`, `random`, `password`, `is_match`, `resembles`, `ulid`, `uuid4`, `uuid7` |
 | `karu.number` | `format`, `currency`, `cents`, `percentage`, `abbreviate`, `file_size`, `ordinal`, `clamp` |
 | `karu.numeric` | `Decimal`, `from_db`, `from_int`, `parse`, `quantize`, `to_json_str`, `zero` |
 

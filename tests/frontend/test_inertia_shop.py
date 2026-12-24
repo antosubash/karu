@@ -29,9 +29,8 @@ from karu.session import (
 from karu.storage import S3Config, S3Disk, mount_storage_routes
 from karu.testing import TestClient
 from karu.validation import HandlePrecognition, validate_request
-from karu.web import Request, Response, html
+from karu.web import Request, Response, html, json_response
 from karu.web import back as redirect_back
-from karu.web import json as json_response
 from karu.web.input import wants_json_accept
 
 
@@ -133,12 +132,12 @@ async def test_first_csrf_post_succeeds_after_fresh_get(tmp_path: Path, store_ki
     store = MemorySessionStore() if store_kind == "memory" else None
 
     def _routes(router: Router) -> None:
-        async def form(r: Request) -> Response:
-            del r
+        async def form(request: Request) -> Response:
+            del request
             return html("<form>login</form>")
 
-        async def submit(r: Request) -> Response:
-            del r
+        async def submit(request: Request) -> Response:
+            del request
             return json_response({"ok": True})
 
         router.get("/login", form)
@@ -180,23 +179,23 @@ async def test_inertia_validation_bags_and_previous_url(tmp_path: Path) -> None:
     assert wants_json_accept("*/*") is True
 
     def _routes(router: Router) -> None:
-        async def checkout(r: Request) -> Response:
-            return await r.app.inertia.render(r, "Checkout", {"ok": True})
+        async def checkout(request: Request) -> Response:
+            return await request.app.inertia.render(request, "Checkout", {"ok": True})
 
-        async def apply_coupon(r: Request) -> Response:
-            await validate_request(r, _CouponForm)
-            return redirect_back(r)
+        async def apply_coupon(request: Request) -> Response:
+            await validate_request(request, _CouponForm)
+            return redirect_back(request)
 
-        async def apply_explicit(r: Request) -> Response:
-            await validate_request(r, _CouponForm, bag="shipping")
-            return redirect_back(r)
+        async def apply_explicit(request: Request) -> Response:
+            await validate_request(request, _CouponForm, bag="shipping")
+            return redirect_back(request)
 
-        async def direct_error(r: Request) -> Response:
-            del r
+        async def direct_error(request: Request) -> Response:
+            del request
             raise ValidationError({"code": ["bad"]})
 
-        async def back_only(r: Request) -> Response:
-            return redirect_back(r, fallback="/")
+        async def back_only(request: Request) -> Response:
+            return redirect_back(request, fallback="/")
 
         router.get("/checkout", checkout)
         router.post("/checkout/coupon", apply_coupon)

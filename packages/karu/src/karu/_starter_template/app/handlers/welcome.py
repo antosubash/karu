@@ -6,14 +6,13 @@ from pathlib import Path
 
 from karu import __version__, config, inertia
 from karu.vite import build_asset_handler
-from karu.web import Request, Response
-from karu.web import json as json_response
+from karu.web import Request, Response, json_response
 
 _PUBLIC_ROOT = Path(__file__).resolve().parent.parent.parent / "public"
 build_asset = build_asset_handler(_PUBLIC_ROOT)
 
 
-async def index(r: Request) -> Response:
+async def index(request: Request) -> Response:
     """Render the Inertia v3 Welcome page."""
     cfg = config.current()
     return await inertia.render(
@@ -23,22 +22,22 @@ async def index(r: Request) -> Response:
             "app_env": cfg.app.env,
             "version": __version__,
         },
-        r=r,
+        request=request,
     )
 
 
-async def not_found(r: Request) -> Response:
+async def not_found(request: Request) -> Response:
     """JSON 404 for API/JSON requests, the Inertia Error page for browser routes."""
-    is_inertia = r.headers.get("x-inertia", "").lower() == "true"
-    accept = r.headers.get("accept", "").lower()
-    if r.path.startswith("/api/") or (not is_inertia and "application/json" in accept):
+    is_inertia = request.headers.get("x-inertia", "").lower() == "true"
+    accept = request.headers.get("accept", "").lower()
+    if request.path.startswith("/api/") or (not is_inertia and "application/json" in accept):
         return json_response({"message": "Not Found"}, status=404)
     return await inertia.render(
-        "Error", {"status": 404, "message": "Page not found."}, r=r, status=404
+        "Error", {"status": 404, "message": "Page not found."}, request=request, status=404
     )
 
 
-async def ping(r: Request) -> Response:
+async def ping(request: Request) -> Response:
     """Return a minimal JSON heartbeat payload."""
-    del r
+    del request
     return json_response({"status": "ok", "framework": "karu"})

@@ -1,4 +1,4 @@
-"""Round 5 DX regressions: scheduler outcomes, timezones, worker/scheduler logs, karu.date tz."""
+"""Round 5 DX regressions: scheduler outcomes, timezones, worker/scheduler logs, karu.dates tz."""
 
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ def test_invalid_app_timezone_fails_at_boot() -> None:
 
 
 async def test_karu_date_today_and_local_use_app_timezone() -> None:
-    from karu import date as kdate
+    from karu import dates as kdate
 
     env = Env({"APP_TIMEZONE": "America/New_York"})
     async with TestClient(Options(env=env)) as c:

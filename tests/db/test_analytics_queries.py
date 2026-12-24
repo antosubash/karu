@@ -298,7 +298,7 @@ async def test_vary_header_deduplicated() -> None:
 
     def web(router: Router) -> None:
         async def external_docs(req: Request) -> Response:
-            return req.app.inertia.location("https://example.com/docs", r=req)
+            return req.app.inertia.location("https://example.com/docs", request=req)
 
         router.get("/external/docs", external_docs)
 

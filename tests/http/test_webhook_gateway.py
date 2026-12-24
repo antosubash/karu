@@ -29,7 +29,7 @@ from karu.schema import Schema
 from karu.testing import HttpFake, TestClient
 from karu.testing.asgi import run_lifespan
 from karu.web import Request, Response
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 # ---------------------------------------------------------------------------
 # GW-001: Response(..., headers=dict) coerces to MutableHeaders
@@ -53,16 +53,16 @@ def test_response_coerces_plain_mapping_headers_to_mutable_headers() -> None:
 
 async def test_response_dict_headers_work_with_downstream_middleware() -> None:
     def _api(router: Router) -> None:
-        async def handler(r: Request) -> Response:
-            del r
+        async def handler(request: Request) -> Response:
+            del request
             raw_headers: Any = {"X-Proxied-Target": "echo"}
             return Response(status=200, headers=raw_headers, body=b"proxied")
 
         router.get("/proxy", handler)
 
     def _mw(stacks: Any) -> None:
-        async def add_header(r: Request, nxt: Any) -> Response:
-            resp: Response = await nxt(r)
+        async def add_header(request: Request, nxt: Any) -> Response:
+            resp: Response = await nxt(request)
             return resp.with_header("X-Gateway-Handled", "yes")
 
         stacks.api.append(add_header)
@@ -146,12 +146,12 @@ async def test_access_log_includes_scope_attrs_without_leaking_and_exposes_reque
     logger = create_logger(cfg.log, env=cfg.app.env, stream=buf)
 
     def _api(router: Router) -> None:
-        async def tagged(r: Request) -> Response:
-            log.with_(gateway_client_ip=r.ip, custom_tag="alpha")
-            return json_response({"request_id": r.request_id})
+        async def tagged(request: Request) -> Response:
+            log.with_(gateway_client_ip=request.ip, custom_tag="alpha")
+            return json_response({"request_id": request.request_id})
 
-        async def plain(r: Request) -> Response:
-            return json_response({"request_id": r.request_id})
+        async def plain(request: Request) -> Response:
+            return json_response({"request_id": request.request_id})
 
         router.get("/tagged", tagged)
         router.get("/plain", plain)

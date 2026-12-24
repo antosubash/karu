@@ -29,7 +29,7 @@ __all__ = [
 class Middleware(Protocol):
     """Contract implemented by all Karu HTTP middleware classes."""
 
-    async def handle(self, r: Request, next: Next) -> Response: ...
+    async def handle(self, request: Request, next: Next) -> Response: ...
 
 
 class _FuncMiddleware:
@@ -38,8 +38,8 @@ class _FuncMiddleware:
     def __init__(self, fn: MiddlewareFn) -> None:
         self._fn = fn
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        return await self._fn(r, next)
+    async def handle(self, request: Request, next: Next) -> Response:
+        return await self._fn(request, next)
 
     def __repr__(self) -> str:
         name = getattr(self._fn, "__name__", repr(self._fn))
@@ -144,8 +144,8 @@ def compose(stack: Sequence[Any], handler: Next) -> Next:
         mw = _as_middleware(item)
 
         def _wrap(next_fn: Next, current_mw: Middleware) -> Next:
-            async def _step(r: Request) -> Response:
-                return await current_mw.handle(r, next_fn)
+            async def _step(request: Request) -> Response:
+                return await current_mw.handle(request, next_fn)
 
             return _step
 

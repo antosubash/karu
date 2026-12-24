@@ -125,7 +125,7 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "def register_bare(router: Router, cfg: Config) -> None:\n"
         '    """Register stateless routes outside the session/cookie middleware stack."""\n'
         "    del cfg\n"
-        '    router.get("/static/{path...}", public_asset_handler("public"))\n'
+        '    router.get("/static/{path:path}", public_asset_handler("public"))\n'
     ),
     "app/handlers/__init__.py": '"""HTTP handlers for {{app_name}}."""\n',
     "app/handlers/home.py": (
@@ -133,13 +133,13 @@ SSR_TEMPLATE_FILES: dict[str, str] = {
         "from __future__ import annotations\n\n"
         "from karu.view import view\n"
         "from karu.web import Request, Response, redirect\n\n\n"
-        "async def index(r: Request) -> Response:\n"
+        "async def index(request: Request) -> Response:\n"
         '    """Render the welcome page."""\n'
-        "    del r\n"
+        "    del request\n"
         '    return view("pages/home", {"app_name": "{{app_name}}"})\n\n\n'
-        "async def store(r: Request) -> Response:\n"
+        "async def store(request: Request) -> Response:\n"
         '    """Handle the sample CSRF-protected form submission."""\n'
-        "    del r\n"
+        "    del request\n"
         '    return redirect("/", status=303)\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,

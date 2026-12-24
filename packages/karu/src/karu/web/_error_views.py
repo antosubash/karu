@@ -21,14 +21,16 @@ def error_view_names(status: int) -> tuple[str, str]:
     return (f"errors/{status}", f"errors/{status // 100}xx")
 
 
-def render_error_view(r: Request, exc: BaseException, status: int, detail: str) -> Response | None:
+def render_error_view(
+    request: Request, exc: BaseException, status: int, detail: str
+) -> Response | None:
     """Render the first existing error template, or None to use Karu's built-in page.
 
     The template receives ``status``, ``message`` (the public detail), ``reason`` (the
     ``X-Karu-Reason`` code or None) and ``exception`` (``HttpError`` instances only; never
     an unexpected exception, so tracebacks and secrets cannot leak into a themed page).
     """
-    app = r.app
+    app = request.app
     if app is None:
         return None
     try:
@@ -44,7 +46,7 @@ def render_error_view(r: Request, exc: BaseException, status: int, detail: str) 
         context = {
             "status": status,
             "message": detail,
-            "reason": r.reason,
+            "reason": request.reason,
             "exception": exc if isinstance(exc, HttpError) else None,
         }
         try:

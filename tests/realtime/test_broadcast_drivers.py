@@ -32,8 +32,9 @@ from karu.routing import Router
 from karu.testing import TestClient, fake_broadcast
 from karu.testing.contracts import contract_broadcast_driver
 from karu.testing.services import require_redis
+from karu.web import json_response
 from karu.web.request import Request
-from karu.web.response import Response, json
+from karu.web.response import Response
 
 _DUMMY_REDIS_URL = "redis://127.0.0.1:6379/0"
 
@@ -146,12 +147,12 @@ async def test_local_driver_with_cross_process_queue_defers_in_process() -> None
 
 
 async def test_to_others_excludes_x_socket_id_sender_from_http_handlers() -> None:
-    async def move(r: Request) -> Response:
+    async def move(request: Request) -> Response:
         with to_others():
-            await dispatch(CardMoved(1, int(r.path_value("card"))))
+            await dispatch(CardMoved(1, int(request.path_value("card"))))
         await broadcast(CardMoved(1, 100), to_others=True)
         await send("private-board.1", "plain", {"ok": True})
-        return json({"ok": True})
+        return json_response({"ok": True})
 
     def web(router: Router) -> None:
         router.post("/cards/{card}/move", move)

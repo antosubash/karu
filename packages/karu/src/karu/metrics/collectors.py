@@ -233,14 +233,14 @@ def mount_metrics_route(router: Router, config: MetricsConfig) -> None:
     metrics_path = normalize_uri(config.path)
     expected_token = unwrap_secret(config.auth_token) if config.auth_token is not None else None
 
-    async def _serve_metrics(r: Request) -> Response:
+    async def _serve_metrics(request: Request) -> Response:
         if expected_token is not None:
-            token = r.bearer_token()
+            token = request.bearer_token()
             if token is None or not hmac.compare_digest(
                 token.encode("utf-8"), expected_token.encode("utf-8")
             ):
                 return text("Unauthorized", status=401).with_header("WWW-Authenticate", "Bearer")
-        registry: MetricsRegistry | None = getattr(r.app, "metrics", None)
+        registry: MetricsRegistry | None = getattr(request.app, "metrics", None)
         body = await registry.render_async() if registry is not None else ""
         return text(body, status=200).with_header("Content-Type", PROMETHEUS_CONTENT_TYPE)
 

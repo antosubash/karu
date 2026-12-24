@@ -15,9 +15,9 @@ class CreateUser(BaseModel):
     name: str
 
 
-async def store(r: Request):
+async def store(request: Request):
     data = await validate_request(
-        r,
+        request,
         CreateUser,
         field("email", Unique("users", "email")),
     )
@@ -26,8 +26,8 @@ async def store(r: Request):
 
 Key exports in `karu.validation`:
 
-- Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(r, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
-- On requests: `await r.validate(cls, *inline_rules, bag="default")` (body) and `await r.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
+- Core: `validate(cls, data, *inline_rules, bag="default", ...)`, `validate_request(request, cls, *inline_rules, bag="default", query_only=False)`, `ValidationError`, `can_use_raw_json_fast_path`.
+- On requests: `await request.validate(cls, *inline_rules, bag="default")` (body) and `await request.validate_query(cls, *inline_rules, bag="default")` (query string) wrap `validate_request`. There are no `validate_into` / `query_into` helpers.
 - Rule framework: `Rule`, `FieldRule`, `ValidationContext`, `field`, `Custom`, `FieldError`.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`.
 - File & image rules: `FileRule`, `ImageRule`, `sniff_mime`, `UploadFile` (Starlette's class, re-exported), `UploadedFile` (Pydantic field type for uploads).
@@ -42,7 +42,7 @@ Key exports in `karu.validation`:
 
 ### How validation runs
 
-1. **Phase 0 — `authorize()`**: if the model defines `authorize(cls, r) -> bool` (sync or async classmethod/staticmethod; `validate_request` / `r.validate` only), returning `False` raises `ForbiddenError` (403). It must return a real `bool`.
+1. **Phase 0 — `authorize()`**: if the model defines `authorize(cls, request) -> bool` (sync or async classmethod/staticmethod; `validate_request` / `request.validate` only), returning `False` raises `ForbiddenError` (403). It must return a real `bool`.
 2. **Phase 1 — Pydantic**: the model is validated (raw JSON bytes go straight to `validate_json()` when possible). Errors are keyed by dotted location (`lines.1.amount`).
 3. **Phase 2 — Karu rules**: rules from the model's `rules()` hook plus inline `field(...)` rules run for every concrete path (`"items.*.code"` expands over lists/dicts). Rules are skipped for paths (and their children) that already failed Phase 1.
 
@@ -54,8 +54,8 @@ class CreateBooking(BaseModel):
     starts_at: datetime
 
     @classmethod
-    def authorize(cls, r: Request) -> bool:  # Phase 0
-        return r.user() is not None
+    def authorize(cls, request: Request) -> bool:  # Phase 0
+        return request.user() is not None
 
     @classmethod
     def rules(cls) -> list[FieldRule]:  # merged before inline rules
@@ -84,7 +84,9 @@ async def not_booked(value: Any, ctx: ValidationContext) -> str | None:
     return None
 
 
-await r.validate(CreateBooking, field("starts_at", Custom(not_booked)), field("notes", MaxLen(500)))
+await request.validate(
+    CreateBooking, field("starts_at", Custom(not_booked)), field("notes", MaxLen(500))
+)
 ```
 
 `ValidationContext` carries `request`, `app`, `db`, `hasher`, `user`, `data` (the submitted mapping), `field_path` (the concrete path, e.g. `lines.2.amount`), `model` (the class being validated) and `parsed(value, default=...)`.
@@ -117,7 +119,7 @@ class AssignmentForm(BaseModel):
     cover: UploadedFile | None = None
 
 
-data = await r.validate(
+data = await request.validate(
     AssignmentForm,
     field(
         "attachment",
@@ -173,7 +175,7 @@ Console commands (always registered on `default_commands()`; database-backed sto
 
 ## Rate Limiting (`karu.rate`)
 
-Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `r.ip_network`, or a custom `key_fn`):
+Apply fixed-window rate limiting with `Throttle` middleware (keyed by client IP network with **IPv6 `/64` grouping** via `request.ip_network`, or a custom `key_fn`):
 
 ```python
 from karu.rate import Throttle
@@ -183,7 +185,7 @@ r.post("/login", login).middleware(Throttle(max_attempts=5, decay_seconds=60.0))
 
 Other exports: `RateLimiter` (`hit`, `check`, `attempt`, `clear`, `remaining`, `available_in`, `define`/`for_`, `limiter`, `has`, `names`), `RateLimitContentionError`, `Limit` (`per`, `per_second`, `per_minute`, `per_hour`, `per_day`, `none`), `Quota`, `RateLimiterFn`, and `TooManyAttemptsError`. Counting is atomic: every built-in store (memory, file with `flock`, database via `INSERT .. ON CONFLICT DO UPDATE .. RETURNING` on SQLite/Postgres, Redis via one Lua script) implements `increment_window(key, *, ttl) -> (count, reset_at)` (protocol `karu.cache.store.WindowStore`, also on `Repository`/`CacheManager`), so N concurrent hits count exactly N with no false 429s. Custom stores without it fall back to compare-and-swap with jittered back-off; if contention persists `hit` raises `RateLimitContentionError` and `attempt` fails closed (denies) instead of blind-writing. Verify a custom store with `karu.testing.contracts.contract_atomic_window_counter(store)`.
 
-Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", fn)` on the `Registrar` (duplicate names fail startup) or `app.rate_limiter.define("api", fn)` (alias `for_`), for example `lambda r: Limit.per_minute(60, key=r.ip)`, and resolve them with `Throttle("api")` (or `Throttle.named("api")` / `Throttle(name="api")`; raises `KeyError` if unregistered). `fn` may be async; return `Limit.none()` (or `None`) to bypass throttling, or `max_attempts <= 0` (in either `Throttle(0)` or `Limit.per_*(0)`) to deny all requests with `429`.
+Named limiters are per-`App`: register them at boot with `r.rate_limiter("api", fn)` on the `Registrar` (duplicate names fail startup) or `app.rate_limiter.define("api", fn)` (alias `for_`), for example `lambda request: Limit.per_minute(60, key=request.ip)`, and resolve them with `Throttle("api")` (or `Throttle.named("api")` / `Throttle(name="api")`; raises `KeyError` if unregistered). `fn` may be async; return `Limit.none()` (or `None`) to bypass throttling, or `max_attempts <= 0` (in either `Throttle(0)` or `Limit.per_*(0)`) to deny all requests with `429`.
 
 ## Password Hashing (`karu.hash`)
 
@@ -198,7 +200,7 @@ Guards and helpers:
 
 - Guards: `SessionGuard`, `ViaGuard` / `via(...)` (API token and custom header/request guard pattern), `Users`, `ModelUsers`, `Authenticatable`.
 - Middleware: `Authenticate`, `RedirectIfAuthenticated`, `RequireVerifiedEmail`.
-- **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`: WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await r.app.session_guard.attempt_throttled(r, email, password)`, `.login(r, user)`, `.logout(r)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
+- **One user provider.** Declare it once, `Options(users=ModelUsers(User, remember_token_col="remember_token_hash"))`: WebSocket auth uses it, and `Authenticate()` / `RedirectIfAuthenticated()` with no argument derive their `SessionGuard` from it (`app.session_guard`, also what handlers should use for `await request.app.session_guard.attempt_throttled(request, email, password)`, `.login(request, user)`, `.logout(request)`). Pass an explicit guard (`Authenticate(SessionGuard(users, ...))`) only to customize it. `ModelUsers` with no `db=` uses the request's scope database, and `StartSession()` with no store resolves one from `SESSION_DRIVER`, so no lazy wrappers are needed.
 - Current actor: `user()`, `id()`, `check()`, `via_remember()`, `set_current_user()`, `with_user()`, `redirect_intended()`, `queue_auth_cookie()`, `apply_pending_auth_cookies()`.
 - Events: `Attempting`, `LoggedIn`, `LoggedOut`, `LoginFailed`, `LoginThrottled`, `PasswordReset`, `Verified`.
 - Policies (fail-closed): `Ability[U]`, `GuestAbility[U]`, `Decision`, `allow()`, `deny()`, `deny_with_status()`, `deny_as_not_found()`, `await check_ability()`, `await authorize()`, `await allows()`, `await denies()`.
@@ -217,8 +219,8 @@ def _update_post(user: User, post: Post) -> Decision | bool:
 update_post = Ability(_update_post, user_type=User)
 
 
-async def update(r: Request) -> Response:
-    post = await Post.find_or_fail(r.path_int("id"))
+async def update(request: Request) -> Response:
+    post = await Post.find_or_fail(request.path_int("id"))
     await authorize(update_post, post)  # 403 / 404 per the Decision
     if await allows(update_post, post):  # bool checks: await allows()/denies()
         ...
@@ -226,17 +228,17 @@ async def update(r: Request) -> Response:
 
 A missing `await` fails closed: `authorize(...)` returns an awaitable that registers itself on the request, and if the handler (or route middleware) returns without awaiting it the request becomes a `500` in every environment (`X-Karu-Reason: authorization-not-awaited`; the error is reported, and the exception rolls back a surrounding transaction). Using an un-awaited `allows()` / `denies()` as a bool raises `TypeError`, and outside a request an un-awaited check emits a `RuntimeWarning` when collected. A handler that *returns* an un-awaited coroutine (`return disk_download(...)`) gets a `500` naming the missing `await`.
 
-**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(r.app.db, app_users, r.app.hasher, on_send_reset=...)`).
+**Password resets.** `PasswordBroker(db, users, hasher, *, table="password_reset_tokens", expires_seconds=3600, on_send_reset=None, clock=None, events=None)`. `await broker.send_reset_link(email, url_builder=None) -> bool` stores a SHA-256 hashed single-use token (returns `False` for an unknown email; answer the same either way) and calls `on_send_reset(user, raw_token, reset_url)` (sync or async; `reset_url` is `url_builder(raw_token)` or `""`), which is where you send the mail. `await broker.reset(email, raw_token, new_password) -> bool` checks expiry and the digest, hashes the new password, consumes the token and dispatches `PasswordReset` when `events=` is set. Build the broker per request (`PasswordBroker(request.app.db, app_users, request.app.hasher, on_send_reset=...)`).
 
 **Token / header auth with `via()`.** `via(resolver)` builds `ViaGuard` middleware from `resolver(request) -> user | None` (sync or async). A non-`None` result is bound as the current user (`auth.user()` / `auth.id()` / `auth.check()`); `None` means `401` (`unauthenticated`). `.optional()` lets guests through, `.or_session(guard)` falls back to a `SessionGuard`, and `ViaGuard((r1, r2))` tries several resolvers. Karu has no built-in personal-access-token store (Sanctum): keep tokens hashed (`hashlib.sha256` of a `secrets.token_urlsafe()` value) in your own table and look them up in the resolver:
 
 ```python
-async def api_token_user(r: Request) -> ApiPrincipal | None:
-    raw = r.headers.get("authorization", "").removeprefix("Bearer ").strip()
+async def api_token_user(request: Request) -> ApiPrincipal | None:
+    raw = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     if not raw:
         return None
     digest = hashlib.sha256(raw.encode()).hexdigest()
-    row = await r.app.db.table("api_tokens").where("token_hash", digest).first()
+    row = await request.app.db.table("api_tokens").where("token_hash", digest).first()
     return ApiPrincipal(id=row["user_id"], abilities=row["abilities"]) if row else None
 
 
@@ -249,7 +251,7 @@ router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only ne
 
 > **`Authenticatable.remember_token()` vs dataclass column name:** Because `Authenticatable` defines a method named `remember_token(self) -> str | None`, a `@model.dataclass` `User` cannot also declare a field named `remember_token`. Name the field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None`, pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
 >
-> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `r.expects_json()` is true (including requests with `Accept: */*`, the `httpx` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
+> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
 
 ## Social OAuth2 (`karu.auth.social`)
 

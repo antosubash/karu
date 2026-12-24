@@ -26,7 +26,7 @@ from karu.migrate import Migration
 from karu.routing import Router
 from karu.schema import Schema
 from karu.seed import FunctionSeeder, seeder
-from karu.web import Request, Response, json
+from karu.web import Request, Response, json_response
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STARTER_SKILLS_DIR = REPO_ROOT / "starter" / ".agents" / "skills"
@@ -169,7 +169,7 @@ from karu.search import MemorySearchEngine, SearchQuery
 from karu.session import EncryptCookies, MemorySessionStore, StartSession, ValidateCSRFToken
 from karu.testing import TestClient
 from karu.tracing import RecordingTracer, start as start_span
-from karu.web import Request, json as json_response
+from karu.web import Request, json_response
 from karu.workflow import MemoryWorkflowStore
 
 async def main() -> None:
@@ -385,7 +385,7 @@ def test_documented_api_patterns_smoke() -> None:
     router = Router()
 
     async def health(req: Request) -> Response:
-        return json({"ok": True})
+        return json_response({"ok": True})
 
     def register_v1(v1: Router) -> None:
         v1.get("/health", health).name("health")
@@ -409,7 +409,7 @@ def test_documented_api_patterns_smoke() -> None:
 
     assert inspect.iscoroutinefunction(render)
     render_sig = inspect.signature(render)
-    assert render_sig.parameters["r"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert render_sig.parameters["request"].kind is inspect.Parameter.KEYWORD_ONLY
     deferred = defer(lambda: {"count": 1})
     assert deferred is not None
 

@@ -35,6 +35,12 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.
 - **Typed `@job`:** A decorated class keeps its type, and a decorated function is typed as a factory for its job.
 - **Unsupported databases stop startup:** A `DB_URL` or `DB_READ_URLS` with an unknown scheme, such as `mysql://`, now fails at startup instead of at the first query.
+- **Breaking: Python names for modules, routes and requests:** Change these when you upgrade from `0.1.0`:
+  - `karu.str`, `karu.json` and `karu.date` are now `karu.strings`, `karu.jsonlib` and `karu.dates`, so they no longer hide Python's own names. The response builder `karu.web.json()` is now `json_response()`.
+  - A wildcard route parameter is written `{path:path}` instead of `{path...}`. The old form stops startup with the new spelling.
+  - `abortf()` is gone: use `abort(404, f"...")`.
+  - Functions that take the request name it `request` instead of `r`, which matters where you pass it by keyword: `inertia.render(..., request=request)`.
+- **Breaking: `StartupError` is an `ExceptionGroup`:** `except*` works on it and its traceback shows every collected error. It no longer accepts an empty list. `errors` still works and is the same as `exceptions`.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

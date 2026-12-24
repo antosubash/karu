@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated
 
-from karu import date as karu_date
+from karu import dates as karu_date
 from karu import model
 
 

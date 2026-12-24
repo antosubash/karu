@@ -43,7 +43,7 @@ def validate_queue_config(
     jobs: tuple[Any, ...] = (),
 ) -> None:
     """Validate QUEUE_DRIVER and required Redis configuration loudly at boot."""
-    from karu.date._tz import resolve_timezone
+    from karu.dates._tz import resolve_timezone
 
     try:
         resolve_timezone(str(cfg.app.timezone))

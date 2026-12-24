@@ -2,15 +2,15 @@
 
 ## Requests and Responses (`karu.web`)
 
-Handlers have the async signature `async def handler(r: Request) -> Response`. Route handlers, WebSocket handlers, the fallback and middleware must be `async def`: a plain `def` is rejected at registration with a `TypeError` naming the handler (it would otherwise 500 on every request); a `lambda` that returns a non-awaitable fails the request with the same hint. A handler that *returns* an un-awaited coroutine (`return disk_download(...)` without `await`) fails with a `500` naming the missing `await`, and an `authorize(...)` that was never awaited fails the request closed (see *Policies* in [Validation and Security](validation-and-security.md)).
+Handlers have the async signature `async def handler(request: Request) -> Response`. Route handlers, WebSocket handlers, the fallback and middleware must be `async def`: a plain `def` is rejected at registration with a `TypeError` naming the handler (it would otherwise 500 on every request); a `lambda` that returns a non-awaitable fails the request with the same hint. A handler that *returns* an un-awaited coroutine (`return disk_download(...)` without `await`) fails with a `500` naming the missing `await`, and an `authorize(...)` that was never awaited fails the request closed (see *Policies* in [Validation and Security](validation-and-security.md)).
 
-`r.disconnected` is an `asyncio.Event` set when the client goes away (read it in long-running handlers and SSE generators, e.g. `while not r.disconnected.is_set(): ...`).
+`request.disconnected` is an `asyncio.Event` set when the client goes away (read it in long-running handlers and SSE generators, e.g. `while not request.disconnected.is_set(): ...`).
 
 Response builders exported by `karu.web`:
 
 - `text(content, *, status=200, headers=None)`
 - `html(content, *, status=200, headers=None)`
-- `json(data, *, status=200, headers=None)`
+- `json_response(data, *, status=200, headers=None)`
 - `created(data=None, *, location=None, headers=None)`
 - `no_content(*, headers=None)`
 - `file(path, *, media_type=None, headers=None)`
@@ -22,7 +22,7 @@ Response builders exported by `karu.web`:
 
 Error helpers:
 
-- `abort(status, detail=None, *, reason=None)` / `abortf(status, fmt, *args, reason=None)` raise an `HttpError`, so the handler always stops and the error goes through `Errors(render=...)` and the default renderer like any raised error. `return abort(...)` still type-checks (`NoReturn`). `fail(exc)` raises `exc`.
+- `abort(status, detail=None, *, reason=None)` raise an `HttpError`, so the handler always stops and the error goes through `Errors(render=...)` and the default renderer like any raised error. `return abort(...)` still type-checks (`NoReturn`). `fail(exc)` raises `exc`.
 - `HttpError(detail=None, *, status_code=None, headers=None, reason=None)` — subclass it or pass `reason=` for a per-instance `X-Karu-Reason` code.
 - `Errors` and `render_error` customize error rendering (see *Error rendering* below).
 
@@ -47,14 +47,14 @@ An envelope for a JSON API:
 
 ```python
 from karu.errors import HttpError
-from karu.web import Errors, Request, Response, json
+from karu.web import Errors, Request, Response, json_response
 
 
-def render(r: Request, exc: BaseException) -> Response | None:
-    if not isinstance(exc, HttpError) or not r.expects_json():
+def render(request: Request, exc: BaseException) -> Response | None:
+    if not isinstance(exc, HttpError) or not request.expects_json():
         return None
     body = {"error": {"status": exc.status_code, "code": exc.reason, "message": exc.detail}}
-    return json(body, status=exc.status_code, headers=exc.headers)
+    return json_response(body, status=exc.status_code, headers=exc.headers)
 
 
 errors = Errors(render=render)  # Options(errors=errors)
@@ -62,7 +62,7 @@ errors = Errors(render=render)  # Options(errors=errors)
 
 `karu.web` also exports `ASGIReceive`, `ASGISend`, `BoundedReceive`, `InputTransform`, `Kernel`, `LifecycleHook`, `Proxies`, `Request`, `Response`, `StreamFactory`, `FORWARDED_HEADERS`, `SECRET_HEADERS`, `ip_network`, `parse_proxies`, `public_asset_handler`, and `scrub_headers`.
 
-> **Note:** HTTP errors (`HttpError`, `NotFoundError`, `ForbiddenError`, …) are public from `karu.web` and `karu.errors` (which also exports `KaruError`, `StartupError`, `ScopeError`); never import `karu._internal.*`. Use `abort()` / `abortf()` or raise an `HttpError` subclass in handlers. `r.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer. Unmatched `404` responses and errors raised in global middleware (such as `400` from `TrustHosts`) invoke `Errors.render` outside `stacks.web`, so `auth_user()` is `None` and CSRF/session template helpers return empty strings on those responses. `HandleCORS` returns preflight and rejected CORS responses directly without calling `Errors.render`.
+> **Note:** HTTP errors (`HttpError`, `NotFoundError`, `ForbiddenError`, …) are public from `karu.web` and `karu.errors` (which also exports `KaruError`, `StartupError`, `ScopeError`); never import `karu._internal.*`. Use `abort()` or raise an `HttpError` subclass in handlers. `request.path_int(name)` raises `NotFoundError` (HTTP `404`) when a path segment is not a valid integer. Unmatched `404` responses and errors raised in global middleware (such as `400` from `TrustHosts`) invoke `Errors.render` outside `stacks.web`, so `auth_user()` is `None` and CSRF/session template helpers return empty strings on those responses. `HandleCORS` returns preflight and rejected CORS responses directly without calling `Errors.render`.
 
 ## Routing (`karu.routing`)
 
@@ -70,7 +70,7 @@ Register routes on `Router` inside your `web`, `api`, or `bare` route hooks:
 
 ```python
 from karu.routing import Router
-from karu.web import Limits, Request, Response, json
+from karu.web import Limits, Request, Response, json_response
 
 
 def api_routes(r: Router) -> None:
@@ -86,6 +86,7 @@ def api_routes(r: Router) -> None:
 Key `Router` methods:
 
 - **HTTP verbs:** `match(methods, uri, handler)`, `get`, `post`, `put`, `patch`, `delete`, `options`, `any`.
+- **Route parameters:** `{id}`, typed (`{id:int}`, also `str`, `float`, `bool`, `uuid`, `alpha`, `slug`), optional at the end (`{page?}`), and `{path:path}` as the last segment for the rest of the URL, slashes included.
 - **WebSockets:** `websocket(uri, handler)` registers an ASGI WebSocket route matched under the synthetic `"WEBSOCKET"` method (`WEBSOCKET_METHOD`, kept separate from `_ALL_METHODS`, so `any()` never matches WebSockets). Handlers receive a `KaruWebSocket` (`WebSocket`) with `app`, `path_params`, `path_value(name)`, `ip`, `is_secure`, and `host`, running inside a `UnitScope`. HTTP `Response`-returning middleware does not run on WebSocket handshakes; `TrustHosts` host validation (from global, stack, and route middleware, closing with `1008` on untrusted `Host`) and `route.timeout` (closing with `1001` on timeout) are enforced, and untrusted forwarded headers are stripped from `ws.headers`. Browser handshakes are checked against their `Origin` (cross-site WebSocket hijacking, Reverb's `allowed_origins`): same-origin, the `APP_URL` origin, `CORS_ALLOWED_ORIGINS` and `BROADCAST_ALLOWED_ORIGINS` (comma-separated, `*` allows any) are accepted; any other origin is closed with `1008` before the handler runs (close reason `websocket-origin-not-allowed` in debug/testing; a warning is logged). Handshakes without an `Origin` header (non-browser clients) are allowed. Run session/auth middleware for a socket with `await karu.reverb.authenticate_websocket(ws)` (or use `karu.reverb.serve(ws)`), see [Realtime](#realtime-reverb-hub-and-broadcasting-karureverb-karubroadcast). For realtime Inertia prop updates over Reverb, use `karu.inertia.live()` and `karu.inertia.broadcast_live()` (see [Frontend and Inertia](frontend-and-inertia.md)).
 - **Shortcuts:** `redirect(uri, target, status=302)`, `permanent_redirect(uri, target)`, `view(uri, template, data=None)`, `inertia(uri, component, props=None)`, `fallback(handler)`.
 - **Grouping & metadata:** `prefix(value)`, `name(value)`, `domain(value)`, `stack(value)`, `middleware(*items)`, `without(*items)`, `limits(value)`, `timeout(seconds)`, `where(param, constraint)`, `json_only(flag=True)`, `precognitive(flag=True)` (the returned `RouteGroup` supports both `.group(fn)` for nested blocks and direct verb/shortcut chaining: `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, `.options()`, `.any()`, `.match()`, `.websocket()`, `.view()`, `.inertia()`). Individual `Route` definitions also support `.where_number(param)`, `.where_alpha(param)`, `.where_uuid(param)`, and `.openapi(...)`. Inline typed path parameters (`{id:int}`, `{slug:slug}`, `{token:uuid}`, `{flag:bool}`, `{price:float}`, `{code:alpha}`, `{name:str}`, optional `{page:int?}`) enforce matching constraints and feed OpenAPI schema generation.
@@ -114,7 +115,7 @@ app = App(
 ```
 
 - Mounts `/openapi.json` (customizable via `spec_path`) and optional Swagger UI / Scalar docs (`swagger_path="/docs"`, `scalar_path="/scalar"`; set either to `None` to disable).
-- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `r.validate()` / `r.validate_query()` calls), route/stack middleware (`Authenticate` security schemes & `401`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
+- Introspects inline typed path parameters (`{id:int}`, `{token:uuid}`, etc.), Pydantic request schemas (including automatic AST introspection of in-body `request.validate()` / `request.validate_query()` calls), route/stack middleware (`Authenticate` security schemes & `401`, `Throttle` `429`, `HandlePrecognition` Precognition headers), and per-route `.openapi(summary=..., tags=..., request_body=..., response=..., responses=..., include_in_schema=...)` metadata.
 - Export the spec offline from the CLI with `python main.py openapi:export -o openapi.json`.
 
 ## Realtime: Reverb hub and Broadcasting (`karu.reverb`, `karu.broadcast`)
@@ -143,12 +144,12 @@ class CardMoved:
         return [PrivateChannel(f"board.{self.board_id}")]
 
 
-async def move(r: Request) -> Response:
+async def move(request: Request) -> Response:
     with broadcast.to_others():  # exclude the X-Socket-ID tab
-        await event.dispatch(CardMoved(1, int(r.path_value("card"))))
+        await event.dispatch(CardMoved(1, int(request.path_value("card"))))
     await broadcast.broadcast(CardMoved(1, 2), to_others=True)  # explicit form
     await broadcast.send("private-board.1", "board.refresh", {})  # ad-hoc message, now
-    return json({"ok": True})
+    return json_response({"ok": True})
 ```
 
 `socket_id()` returns the current socket id (the socket being served, or a valid `X-Socket-ID` header, stashed on the `UnitScope`; malformed values are ignored). `to_others()` / `to_others=True` capture it at dispatch time, so after-commit and queued broadcasts keep the exclusion. `app.broadcaster` offers `event(ev, except_socket=None)`, `publish(channels, event, data, except_socket=None)`, `publish_message(BroadcastMessage)`, `await members(channel)` (presence roster, cluster-wide with `redis`), `start()` / `stop()`.
@@ -170,7 +171,7 @@ Custom drivers implement `BroadcastDriver` (`name`, `async publish(message)`) an
 
 ## URL Generation and Signed URLs (`karu.urls`)
 
-Access the per-app `Generator` via `app.urls` (or `r.app.url_for(...)` / `app.url_for(...)`):
+Access the per-app `Generator` via `app.urls` (or `request.app.url_for(...)` / `app.url_for(...)`):
 
 - `urls.has(name) -> bool`
 - `urls.to(path, query=None) -> str` (already-absolute URLs such as `https://...` or `//cdn...` pass through unchanged, plus `query`)
@@ -197,7 +198,7 @@ Protect signed routes with `karu.middleware.ValidateSignature`.
 
 ## Diagnosing guard responses: `X-Karu-Reason`
 
-When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced by framework guards carry a machine-readable `X-Karu-Reason` header so a 403/409/302/422 can be attributed without guessing (it is **never** emitted in production; `X-CSRF-Error` is kept as before). `TestClient` defaults to `APP_DEBUG=true`; an explicit `APP_ENV=production` switches that default off. `abort()` / `abortf()` responses carry a reason too: derived from the status (`400 bad-request`, `401 unauthenticated`, `403 forbidden`, `404 not-found`, `405 method-not-allowed`, `408 request-timeout`, `413 payload-too-large`, `422 validation-failed`, `429 throttled`) or explicit via `abort(410, "gone", reason="book-retired")`; other statuses (e.g. 410) have no reason unless you pass one. Application code can record its own cause with `r.set_reason("my-code")` (first reason wins; `r.reason` reads it), e.g. `r.set_reason("quota-exceeded"); return abort(429, "Quota used up")` or in middleware before returning a custom `Response`.
+When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced by framework guards carry a machine-readable `X-Karu-Reason` header so a 403/409/302/422 can be attributed without guessing (it is **never** emitted in production; `X-CSRF-Error` is kept as before). `TestClient` defaults to `APP_DEBUG=true`; an explicit `APP_ENV=production` switches that default off. `abort()` responses carry a reason too: derived from the status (`400 bad-request`, `401 unauthenticated`, `403 forbidden`, `404 not-found`, `405 method-not-allowed`, `408 request-timeout`, `413 payload-too-large`, `422 validation-failed`, `429 throttled`) or explicit via `abort(410, "gone", reason="book-retired")`; other statuses (e.g. 410) have no reason unless you pass one. Application code can record its own cause with `request.set_reason("my-code")` (first reason wins; `request.reason` reads it), e.g. `request.set_reason("quota-exceeded"); return abort(429, "Quota used up")` or in middleware before returning a custom `Response`.
 
 | Code | Produced by |
 | --- | --- |
@@ -219,11 +220,11 @@ When the app runs with `APP_DEBUG=true` or `APP_ENV=testing`, responses produced
 | `invalid-signature`, `expired-signature` | signed-URL checks (403) |
 | `feature-inactive` | `RequireFeature` when a required feature flag is inactive (default 404) |
 
-JSON vs redirect is decided by `r.expects_json()` (`Accept: application/json`, `X-Requested-With`, API prefix/`json_only` routes, Inertia XHR); send `Accept: application/json` from scripts and agents to get status codes instead of redirects.
+JSON vs redirect is decided by `request.expects_json()` (`Accept: application/json`, `X-Requested-With`, API prefix/`json_only` routes, Inertia XHR); send `Accept: application/json` from scripts and agents to get status codes instead of redirects.
 
 ## Middleware (`karu.middleware`)
 
-Middleware follows `async def handle(r: Request, next: Next) -> Response` (classes with `handle` or callables wrapped with `middleware_func`).
+Middleware follows `async def handle(request: Request, next: Next) -> Response` (classes with `handle` or callables wrapped with `middleware_func`).
 
 Default global stack configured during `App` boot:
 
@@ -253,4 +254,4 @@ Customize `global_`, `web`, `api`, `bare`, and `reverb` stacks via `Options(midd
 
 `Throttle` adds `X-RateLimit-Limit` / `X-RateLimit-Remaining` to every response that consumed a hit, including error responses raised downstream (`422`, `403`, ...).
 
-`app.route_entries()` returns `RouteTableEntry` frozen dataclasses (the `route:list` rows): `methods` (tuple), `uri`, `name` (`""` when unnamed), `domain` (`""` when none), `stack` (`"web"`, `"api"`, `"bare"`), `middleware_count` (route middleware), `stack_middleware_count`, `global_middleware_count`. Serialize with `dataclasses.asdict(entry)`. There are no request/response schemas in it. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), `InertiaMiddleware` (`karu.inertia`), and `RequireFeature(*features, scope=None, status=404, on_inactive=None)` (`karu.feature` — gates routes on active feature flags using `r.user()` or a custom `scope(request)`).
+`app.route_entries()` returns `RouteTableEntry` frozen dataclasses (the `route:list` rows): `methods` (tuple), `uri`, `name` (`""` when unnamed), `domain` (`""` when none), `stack` (`"web"`, `"api"`, `"bare"`), `middleware_count` (route middleware), `stack_middleware_count`, `global_middleware_count`. Serialize with `dataclasses.asdict(entry)`. There are no request/response schemas in it. Additional subsystem middleware lives in its own package: `StartSession` / `EncryptCookies` / `ValidateCSRFToken` (`karu.session`), `Authenticate` / `RedirectIfAuthenticated` / `RequireVerifiedEmail` (`karu.auth`), `Throttle` (`karu.rate`), `HandlePrecognition` (`karu.validation`), `InertiaMiddleware` (`karu.inertia`), and `RequireFeature(*features, scope=None, status=404, on_inactive=None)` (`karu.feature` — gates routes on active feature flags using `request.user()` or a custom `scope(request)`).

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import karu
-import karu.json
+import karu.jsonlib
 from karu import App, Options, ScopeError, require_app
 from karu._internal.errors import KaruError
 from karu.config.env import read_testing_env
@@ -84,9 +84,9 @@ def test_public_json_encoder() -> None:
         "t": datetime(2026, 1, 2, tzinfo=UTC),
         "day": date(2026, 1, 2),
     }
-    out = karu.json.dumps(payload)
+    out = karu.jsonlib.dumps(payload)
     assert '"d":"1.50"' in out
     assert '"day":"2026-01-02"' in out
-    assert karu.json.loads(out)["day"] == "2026-01-02"
-    assert isinstance(karu.json.dumps_bytes(payload), bytes)
-    assert karu.json.html_safe_json_dumps({"x": "</script>"}).count("</script>") == 0
+    assert karu.jsonlib.loads(out)["day"] == "2026-01-02"
+    assert isinstance(karu.jsonlib.dumps_bytes(payload), bytes)
+    assert karu.jsonlib.html_safe_json_dumps({"x": "</script>"}).count("</script>") == 0

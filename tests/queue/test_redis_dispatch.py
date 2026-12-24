@@ -30,7 +30,7 @@ from karu.schedule.commands import ScheduleListCommand
 from karu.testing import TestClient
 from karu.validation import validate_request
 from karu.web import Request, Response
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 
 def _console_ctx(
@@ -317,8 +317,8 @@ async def test_validate_request_swapped_args_hint() -> None:
         sku: str
 
     def _api(router: Router) -> None:
-        async def ok_route(r: Request) -> Response:
-            payload = await validate_request(r, OrderPayload)
+        async def ok_route(request: Request) -> Response:
+            payload = await validate_request(request, OrderPayload)
             return json_response({"sku": payload.sku})
 
         router.post("/ok", ok_route)

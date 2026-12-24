@@ -27,7 +27,7 @@ from karu.storage.s3 import S3Config, S3Disk
 from karu.testing import TestClient
 from karu.testing._cookies import ScopedCookieJar, parse_cookie_expiry_updates
 from karu.web import Request, Response, WebSocket, text
-from karu.web import json as json_resp
+from karu.web import json_response as json_resp
 from karu.web._file_ranges import parse_byte_ranges
 
 
@@ -270,12 +270,12 @@ async def test_process_memoryview_and_duplicate_pipestep_sequence() -> None:
 
 
 async def test_post_json_header_preservation_and_cookie_edge_cases() -> None:
-    async def echo(r: Request) -> Response:
+    async def echo(request: Request) -> Response:
         return json_resp(
             {
-                "tags": r.headers.getlist("x-tag"),
-                "ctypes": r.headers.getlist("content-type"),
-                "body": await r.json(),
+                "tags": request.headers.getlist("x-tag"),
+                "ctypes": request.headers.getlist("content-type"),
+                "body": await request.json(),
             }
         )
 

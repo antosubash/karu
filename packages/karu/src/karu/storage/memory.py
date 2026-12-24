@@ -8,7 +8,7 @@ from collections.abc import AsyncIterable, AsyncIterator
 from datetime import datetime, timedelta
 
 from karu._internal.protocols import Clock, EncrypterProtocol
-from karu.date import now as date_now
+from karu.dates import now as date_now
 from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,

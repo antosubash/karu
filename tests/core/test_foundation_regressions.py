@@ -86,9 +86,9 @@ async def test_bounded_receive_set_limit_rejects_declared_and_consumed() -> None
     with pytest.raises(PayloadTooLargeError):
         cached.set_limit(5)
 
-    async def peek_mw(r: web.Request, next_: Any) -> web.Response:
-        await r.peek_body(8)
-        return await next_(r)
+    async def peek_mw(request: web.Request, next_: Any) -> web.Response:
+        await request.peek_body(8)
+        return await next_(request)
 
     def api(router: Router) -> None:
         async def upload(_r: web.Request) -> web.Response:
@@ -340,7 +340,7 @@ def test_route_handle_cors_validated_at_boot() -> None:
 async def test_error_responses_receive_cors_and_security_headers() -> None:
     def api(router: Router) -> None:
         async def ok(_r: web.Request) -> web.Response:
-            return web.json({"ok": True})
+            return web.json_response({"ok": True})
 
         async def boom(_r: web.Request) -> web.Response:
             raise RuntimeError("boom")
@@ -417,8 +417,8 @@ async def test_client_disconnect_mid_body_records_499_without_reporting() -> Non
             reported.append(RuntimeError(str(kw)))
 
     def api(router: Router) -> None:
-        async def upload(r: web.Request) -> web.Response:
-            await r.body()
+        async def upload(request: web.Request) -> web.Response:
+            await request.body()
             return web.text("done")
 
         router.post("/upload", upload)
@@ -483,14 +483,14 @@ async def test_request_close_releases_form_data_buffered_and_streamed() -> None:
     during_stream_closed: list[bool] = []
 
     def api(router: Router) -> None:
-        async def buffered(r: web.Request) -> web.Response:
-            upload = await r.file("doc")
+        async def buffered(request: web.Request) -> web.Response:
+            upload = await request.file("doc")
             assert upload is not None
             captured.append(upload)
             return web.text("ok")
 
-        async def streamed(r: web.Request) -> web.Response:
-            upload = await r.file("doc")
+        async def streamed(request: web.Request) -> web.Response:
+            upload = await request.file("doc")
             assert upload is not None
             captured.append(upload)
 
@@ -500,8 +500,8 @@ async def test_request_close_releases_form_data_buffered_and_streamed() -> None:
 
             return web.stream(gen())
 
-        async def failing(r: web.Request) -> web.Response:
-            upload = await r.file("doc")
+        async def failing(request: web.Request) -> web.Response:
+            upload = await request.file("doc")
             assert upload is not None
             captured.append(upload)
             raise RuntimeError("boom")
@@ -757,8 +757,8 @@ async def test_unicode_raw_path_fallback() -> None:
         assert req.raw_path == b"/%E0%AE%95%E0%AE%B0%E0%AF%81/100%25"
 
     def api(router: Router) -> None:
-        async def greet(r: web.Request) -> web.Response:
-            return web.text(r.raw_path.decode("ascii"))
+        async def greet(request: web.Request) -> web.Response:
+            return web.text(request.raw_path.decode("ascii"))
 
         router.get("/கரு", greet)
 

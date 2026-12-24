@@ -41,8 +41,8 @@ def _is_included_on_partial(key: str, only: set[str], excluded: set[str]) -> boo
     return key not in excluded
 
 
-def _extract_session_errors(r: Request, bag: str) -> dict[str, list[str]]:
-    sess = getattr(r, "session", None)
+def _extract_session_errors(request: Request, bag: str) -> dict[str, list[str]]:
+    sess = getattr(request, "session", None)
     if sess is None:
         return {}
     errors_fn = getattr(sess, "errors", None)
@@ -52,11 +52,11 @@ def _extract_session_errors(r: Request, bag: str) -> dict[str, list[str]]:
     return dict(err_map) if isinstance(err_map, Mapping) else {}
 
 
-def _extract_default_and_named_errors(r: Request) -> dict[str, Any]:
-    sess = getattr(r, "session", None)
+def _extract_default_and_named_errors(request: Request) -> dict[str, Any]:
+    sess = getattr(request, "session", None)
     bags_fn = getattr(sess, "error_bags", None) if sess is not None else None
     if not callable(bags_fn):
-        return _extract_session_errors(r, "default")
+        return _extract_session_errors(request, "default")
     all_bags = bags_fn()
     if not isinstance(all_bags, Mapping):
         return {}
@@ -75,8 +75,8 @@ def _extract_default_and_named_errors(r: Request) -> dict[str, Any]:
     return {**default_errors, **named_bags}
 
 
-def _extract_session_flash(r: Request) -> dict[str, Any]:
-    sess = getattr(r, "session", None)
+def _extract_session_flash(request: Request) -> dict[str, Any]:
+    sess = getattr(request, "session", None)
     if sess is None:
         return {}
     raw = sess.get(INERTIA_FLASH_KEY) if callable(getattr(sess, "get", None)) else None
@@ -85,9 +85,9 @@ def _extract_session_flash(r: Request) -> dict[str, Any]:
     return {}
 
 
-def _format_request_url(r: Request) -> str:
-    qs = r.query_string
-    return f"{r.path}?{qs}" if qs else r.path
+def _format_request_url(request: Request) -> str:
+    qs = request.query_string
+    return f"{request.path}?{qs}" if qs else request.path
 
 
 @dataclass(slots=True)
@@ -137,14 +137,14 @@ def _is_cursor_paginator(val: Any) -> bool:
 
 async def resolve_page_dict(
     page: Page,
-    r: Request,
+    request: Request,
     *,
     shared_props: Mapping[str, Any],
     default_version: str,
     default_encrypt_history: bool = False,
 ) -> dict[str, Any]:
     """Resolve an Inertia v3 page object honoring partial, deferred, merge, scroll, and once."""
-    headers = r.headers
+    headers = request.headers
     partial_comp = headers.get("x-inertia-partial-component", "")
     is_partial = bool(partial_comp and partial_comp == page.component)
     only = _split_csv_header(headers.get("x-inertia-partial-data", ""))
@@ -265,22 +265,22 @@ async def resolve_page_dict(
 
     if "errors" not in resolved_props:
         if error_bag != "default":
-            bag_errors = _extract_session_errors(r, error_bag)
+            bag_errors = _extract_session_errors(request, error_bag)
             resolved_props["errors"] = {error_bag: bag_errors} if bag_errors else {}
         else:
-            resolved_props["errors"] = _extract_default_and_named_errors(r)
+            resolved_props["errors"] = _extract_default_and_named_errors(request)
 
     if page.preserve_big_integers:
         resolved_props = _stringify_big_ints(resolved_props)
 
-    flash_data = _extract_session_flash(r)
+    flash_data = _extract_session_flash(request)
     if page.flash:
         flash_data.update(page.flash)
 
     payload: dict[str, Any] = {
         "component": page.component,
         "props": resolved_props,
-        "url": page.url if page.url is not None else _format_request_url(r),
+        "url": page.url if page.url is not None else _format_request_url(request),
         "version": page.version if page.version is not None else default_version,
     }
     if deferred_props:

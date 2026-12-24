@@ -27,12 +27,12 @@ class CreateUser(BaseModel):
     name: str
 
 
-data = await validate_request(r, CreateUser, field("email", Unique("users", "email")))
+data = await validate_request(request, CreateUser, field("email", Unique("users", "email")))
 ```
 
 - Core: `validate`, `validate_request`, `ValidationError`, `field`, `Rule`, `FieldRule`, `ValidationContext`, `Custom`, `FieldError`.
 - Rules are `check(value, ctx)` objects or plain `(value)` / `(value, ctx)` callables (sync or async) returning `None`/`True` or an error string/list. They see **raw** submitted values; `ctx.parsed(value)` gives the model's declared type. `Exists`/`Unique` coerce numeric form strings automatically.
-- Model hooks: `authorize(r) -> bool`, `rules() -> list[FieldRule]`, `messages()` (`"<field>.<pydantic type>"` keys), `labels()`. In `@model_validator`, `raise FieldError("lines", "...")` to report under a field instead of `__root__`.
+- Model hooks: `authorize(request) -> bool`, `rules() -> list[FieldRule]`, `messages()` (`"<field>.<pydantic type>"` keys), `labels()`. In `@model_validator`, `raise FieldError("lines", "...")` to report under a field instead of `__root__`.
 - Uploads: annotate `file: UploadedFile` (no `arbitrary_types_allowed`), validate with `FileRule(max_bytes=..., mimes=(...), extensions=(...))` / `ImageRule`; `UploadFile` is re-exported.
 - Built-in rules: `Unique`, `Exists`, `Password`, `CurrentPassword`, `Confirmed`, `Contains`, `Distinct`, `In`, `NotIn`, `MinLen`, `MaxLen`, `RequiredIf`, `RequiredWithout`, `FileRule`, `ImageRule`, `sniff_mime`.
 - **Omitted vs explicit `null`:** Import `Sometimes` and `UNSET` from `karu.validation` (canonical definition in `karu._internal.json`).
@@ -66,7 +66,7 @@ Access `app.cache` (`CacheManager`). Repositories provide:
 
 ## Rate Limiting (`karu.rate`) & Hashing (`karu.hash`)
 
-- **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows keyed by client IP network with **IPv6 `/64` grouping** (`r.ip_network`) or a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
+- **Rate limiting:** `Throttle(max_attempts=5, decay_seconds=60.0)` uses fixed windows keyed by client IP network with **IPv6 `/64` grouping** (`request.ip_network`) or a custom `key_fn`. Also exports `RateLimiter`, `Limit`, `Quota`, `TooManyAttemptsError`.
 - **Password hashing:** `app.hasher` (`Hasher`) defaults to Argon2id via `argon2-cffi` on a bounded concurrency pool (`make`, `check`, `needs_rehash`, `dummy_check`, `close`). Install `karu[bcrypt]` for bcrypt. Enforce `PasswordRule` and `MAX_PASSWORD_BYTES`.
 
 ## Auth, Policies & OAuth2 (`karu.auth`, `karu.auth.social`)

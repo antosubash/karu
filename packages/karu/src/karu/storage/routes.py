@@ -193,7 +193,7 @@ def mount_storage_routes(
     up to ``max_upload_bytes``.
     """
     route_prefix = normalize_url_prefix(prefix)
-    route_uri = f"{route_prefix}/{{path...}}"
+    route_uri = f"{route_prefix}/{{path:path}}"
     if isinstance(disk, str):
         if not disk.strip():
             raise StorageError("Disk name must be a non-empty string.")

@@ -15,11 +15,11 @@ from karu.web.response import Response
 __all__ = ["Authenticate", "RedirectIfAuthenticated", "RequireVerifiedEmail"]
 
 
-def _resolve_guard(explicit: Any, r: Request) -> Any:
+def _resolve_guard(explicit: Any, request: Request) -> Any:
     """Explicit guard wins; otherwise derive the session guard from ``Options.users``."""
     if explicit is not None:
         return explicit
-    app = r.app
+    app = request.app
     if app is not None and getattr(app, "users", None) is not None:
         return app.session_guard
     return None
@@ -32,19 +32,19 @@ class Authenticate:
         self._guard = guard
         self._redirect_to = redirect_to
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    async def handle(self, request: Request, next: Next) -> Response:
         current = user()
-        guard = _resolve_guard(self._guard, r)
+        guard = _resolve_guard(self._guard, request)
         if current is None and guard is not None:
-            current = await guard.authenticate_request(r)
+            current = await guard.authenticate_request(request)
         if current is None:
-            if r.expects_json():
+            if request.expects_json():
                 raise UnauthorizedError()
-            r.set_reason("unauthenticated")
-            if r.method in ("GET", "HEAD") and r.session is not None:
-                r.session.put("url.intended", r.full_url)
+            request.set_reason("unauthenticated")
+            if request.method in ("GET", "HEAD") and request.session is not None:
+                request.session.put("url.intended", request.full_url)
             return redirect(self._redirect_to)
-        resp = await next(r)
+        resp = await next(request)
         return apply_pending_auth_cookies(resp)
 
 
@@ -55,14 +55,14 @@ class RedirectIfAuthenticated:
         self._guard = guard
         self._redirect_to = redirect_to
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    async def handle(self, request: Request, next: Next) -> Response:
         current = user()
-        guard = _resolve_guard(self._guard, r)
+        guard = _resolve_guard(self._guard, request)
         if current is None and guard is not None:
-            current = await guard.authenticate_request(r)
+            current = await guard.authenticate_request(request)
         if current is not None:
             return redirect(self._redirect_to)
-        resp = await next(r)
+        resp = await next(request)
         return apply_pending_auth_cookies(resp)
 
 
@@ -72,13 +72,13 @@ class RequireVerifiedEmail:
     def __init__(self, *, redirect_to: str = "/verify-email") -> None:
         self._redirect_to = redirect_to
 
-    async def handle(self, r: Request, next: Next) -> Response:
+    async def handle(self, request: Request, next: Next) -> Response:
         current = user()
         if current is None:
             raise UnauthorizedError()
         if not isinstance(current, MustVerifyEmail) or not current.has_verified_email():
-            if r.expects_json():
+            if request.expects_json():
                 raise ForbiddenError("Email address is not verified.")
-            r.set_reason("email-unverified")
+            request.set_reason("email-unverified")
             return redirect(self._redirect_to)
-        return await next(r)
+        return await next(request)

@@ -11,14 +11,14 @@ from karu.errors import HttpError
 from karu.rate import Throttle
 from karu.session import StartSession, ValidateCSRFToken
 from karu.testing import TestClient
-from karu.web import Errors, Request, Response, abort, json
+from karu.web import Errors, Request, Response, abort, json_response
 
 JSON = {"Accept": "application/json"}
 
 
-def _envelope(r: Request, exc: BaseException) -> Response | None:
+def _envelope(request: Request, exc: BaseException) -> Response | None:
     if isinstance(exc, HttpError):
-        return json(
+        return json_response(
             {"error": {"status": exc.status_code, "message": exc.detail, "reason": exc.reason}},
             status=exc.status_code,
             headers=exc.headers,
@@ -55,7 +55,7 @@ async def test_abort_without_return_still_stops_the_handler() -> None:
         async def h(req: Request) -> Response:
             abort(403)
             ran.append("after")
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.get("/h", h)
 
@@ -103,7 +103,7 @@ async def test_html_error_views_render_by_status_then_class(tmp_path: Path) -> N
 def _csrf_app() -> Options:
     def routes(r: Any) -> None:
         async def page(req: Request) -> Response:
-            return json({"ok": True})
+            return json_response({"ok": True})
 
         r.get("/form", page)
         r.post("/submit", page)
@@ -155,7 +155,7 @@ async def test_throttle_headers_are_attached_to_error_responses() -> None:
 def test_urls_to_passes_absolute_urls_through() -> None:
     def web(r: Any) -> None:
         async def noop(req: Request) -> Response:
-            return json({})
+            return json_response({})
 
         r.get("/a/{id}", noop).name("a")
 

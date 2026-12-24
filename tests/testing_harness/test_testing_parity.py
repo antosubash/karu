@@ -19,7 +19,7 @@ from karu.migrate import Migration
 from karu.schema import Blueprint, Schema
 from karu.testing import RefreshDatabase, TestClient
 from karu.web import Request
-from karu.web.response import json as json_response
+from karu.web.response import json_response
 
 # ---------------------------------------------------------------------------
 # 1. after_commit under RefreshDatabase

@@ -31,42 +31,42 @@ class InertiaMiddleware:
         self._manager = manager
         self._render_errors = render_errors
 
-    def _resolve_manager(self, r: Request) -> InertiaManager | None:
+    def _resolve_manager(self, request: Request) -> InertiaManager | None:
         if self._manager is not None:
             return self._manager
-        mgr = get_attr_without_masking(r.app, "inertia") if r.app is not None else None
+        mgr = get_attr_without_masking(request.app, "inertia") if request.app is not None else None
         return mgr if isinstance(mgr, InertiaManager) else None
 
-    async def handle(self, r: Request, next: Next) -> Response:
-        mgr = self._resolve_manager(r)
-        is_inertia = r.headers.get("x-inertia", "").lower() == "true"
+    async def handle(self, request: Request, next: Next) -> Response:
+        mgr = self._resolve_manager(request)
+        is_inertia = request.headers.get("x-inertia", "").lower() == "true"
 
-        if is_inertia and r.method == "GET" and mgr is not None:
+        if is_inertia and request.method == "GET" and mgr is not None:
             current_version = mgr.version()
-            req_version = r.headers.get("x-inertia-version", "")
+            req_version = request.headers.get("x-inertia-version", "")
             if current_version and req_version != current_version:
-                sess = getattr(r, "session", None)
+                sess = getattr(request, "session", None)
                 if sess is not None and callable(getattr(sess, "reflash", None)):
                     sess.reflash()
-                r.set_reason("inertia-version-mismatch")
-                target = validate_inertia_location(r.full_url)
+                request.set_reason("inertia-version-mismatch")
+                target = validate_inertia_location(request.full_url)
                 return _ensure_vary_inertia(
                     Response(status=409, body=b"").with_header("X-Inertia-Location", target)
                 )
 
         try:
-            resp = await next(r)
+            resp = await next(request)
         except HttpError as exc:
             if (
                 self._render_errors
                 and mgr is not None
                 and exc.status_code in _INERTIA_ERROR_STATUSES
-                and (is_inertia or not r.expects_json())
+                and (is_inertia or not request.expects_json())
             ):
-                if exc.reason and r.reason is None:
-                    r.set_reason(exc.reason)
+                if exc.reason and request.reason is None:
+                    request.set_reason(exc.reason)
                 resp = await mgr.render(
-                    r,
+                    request,
                     mgr.error_component,
                     {"status": exc.status_code, "message": exc.detail},
                     status=exc.status_code,
@@ -76,7 +76,7 @@ class InertiaMiddleware:
                 return _ensure_vary_inertia(resp)
             raise
 
-        if is_inertia and r.method in _REDIRECT_303_METHODS and resp.status == 302:
+        if is_inertia and request.method in _REDIRECT_303_METHODS and resp.status == 302:
             resp = resp.with_status(303)
 
         if (

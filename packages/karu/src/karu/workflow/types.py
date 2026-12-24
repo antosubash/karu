@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn
 
-from karu import date as karu_date
+from karu import dates as karu_date
 from karu._internal.errors import KaruError
 from karu._internal.json import decode_json
 from karu._internal.protocols import Clock
@@ -52,7 +52,7 @@ _UNSET: Any = object()
 
 
 def resolve_now(clock: Clock | None, override: datetime | None = None) -> datetime:
-    """Return ``override`` if provided, else ``clock.now()``, else ``karu.date.now()``."""
+    """Return ``override`` if provided, else ``clock.now()``, else ``karu.dates.now()``."""
     if override is not None:
         return override
     if clock is not None:

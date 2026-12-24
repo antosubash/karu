@@ -123,11 +123,10 @@ API_TEMPLATE_FILES: dict[str, str] = {
     "app/handlers/ping.py": (
         '"""The ping handler."""\n\n'
         "from __future__ import annotations\n\n"
-        "from karu.web import Request, Response\n"
-        "from karu.web import json as json_response\n\n\n"
-        "async def show(r: Request) -> Response:\n"
+        "from karu.web import Request, Response, json_response\n\n\n"
+        "async def show(request: Request) -> Response:\n"
         '    """Return a basic JSON health payload."""\n'
-        "    del r\n"
+        "    del request\n"
         '    return json_response({"status": "ok", "app": "{{app_name}}"})\n'
     ),
     "tests/conftest.py": TESTS_CONFTEST,

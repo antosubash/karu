@@ -274,7 +274,7 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 `s.call(fn, *args, **kwargs)` runs `fn(*args, **kwargs)` (sync or async) inside a fresh `app.scope()`, so `require_app()`, `karu.db.current()` and models work there. `s.job(JobClass)` dispatches a new job each run; `s.command(name, *args)` runs a console command (non-zero exit = failure).
 
-**Timezones.** Cron expressions and the `weekdays()`/`between()`/`when()` filters are evaluated in the task's timezone: `APP_TIMEZONE` by default (UTC unless set; an unknown name fails at boot), or per task with `.timezone("Europe/London")`. `s.call(send_reminders).daily_at("18:00").timezone("Europe/London")` fires at 18:00 London time in both GMT and BST. On DST changes a time that does not exist locally (e.g. 01:30 when clocks spring forward) is skipped that day, and one that occurs twice runs twice. `schedule:list` shows each task's next run with its UTC offset (and `"timezone"` in `--json`). Storage and `karu.date.now()` stay UTC — see "Dates and timezones" below.
+**Timezones.** Cron expressions and the `weekdays()`/`between()`/`when()` filters are evaluated in the task's timezone: `APP_TIMEZONE` by default (UTC unless set; an unknown name fails at boot), or per task with `.timezone("Europe/London")`. `s.call(send_reminders).daily_at("18:00").timezone("Europe/London")` fires at 18:00 London time in both GMT and BST. On DST changes a time that does not exist locally (e.g. 01:30 when clocks spring forward) is skipped that day, and one that occurs twice runs twice. `schedule:list` shows each task's next run with its UTC offset (and `"timezone"` in `--json`). Storage and `karu.dates.now()` stay UTC — see "Dates and timezones" below.
 
 **Outcomes.** `await app.schedule.run_due_report(app)` runs every due task and returns a `ScheduleRunReport` (`ran`, `failed`, `skipped` name lists, `ok`, and `outcomes` with `status`, `duration_ms`, `error`, `reason`); `run_due()` returns just the `ran` names. A task skipped because another server already ran it this minute (`on_one_server()`) or because its previous run still holds the lock (`without_overlapping()`) is reported as skipped with that reason, not as "not due". Task errors also go to the app error reporter.
 
@@ -303,9 +303,9 @@ Scheduler commands:
 
 The scheduler also logs `schedule.task.starting` / `schedule.task.finished` / `schedule.task.skipped` (info, with `task`, `duration_ms` or `reason`) and `schedule.task.failed` (warning) on the app logger.
 
-### Dates and timezones (`karu.date`)
+### Dates and timezones (`karu.dates`)
 
-Read time with `karu.date.now()` (the scope's controllable clock; always an aware **UTC** datetime — store and compare in UTC). Calendar-day helpers use the app's `APP_TIMEZONE` (`cfg.app.timezone`, default `UTC`) unless you pass `tz=`:
+Read time with `karu.dates.now()` (the scope's controllable clock; always an aware **UTC** datetime — store and compare in UTC). Calendar-day helpers use the app's `APP_TIMEZONE` (`cfg.app.timezone`, default `UTC`) unless you pass `tz=`:
 
 - `today(tz=None)` — today's date in the app timezone (near midnight this differs from the UTC date).
 - `local(value=None, tz=None)` — `value` (or now) converted to the app timezone, for display.

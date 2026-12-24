@@ -22,7 +22,7 @@ async def save_avatar(request: Request) -> Response:
     return json_response({"path": path, "url": url})
 ```
 
-Keep the `path` in your database. `store_upload()` never uses the client's filename as the name, so uploads can't overwrite each other. The extension follows the content, and is left out for HTML, SVG, scripts and other files that a browser would run. Without `disk=` it uses the default disk. It doesn't limit the type or size: validate those with `FileRule` or `ImageRule`.
+Keep the `path` in your database. `store_upload()` never uses the client's filename as the name, so uploads can't overwrite each other. The extension follows the content where Karu can tell the type. Otherwise the client's extension is kept only if it is a known harmless one, such as `.csv` or `.docx`, so HTML, SVG, scripts and unknown types are stored without one. Without `disk=` it uses the default disk. It doesn't limit the type or size: validate those with `FileRule` or `ImageRule`.
 
 | Method | What it does |
 |---|---|
@@ -281,7 +281,7 @@ result = await app.search.query("articles", "python").where("tag", "guide").face
       __search_relations__: ClassVar = ("translations", "author", "tags", "comments.author")
   ```
 
-  A sync and `search:import` load the named relations, whatever their `lazy=` is (a model's own `all_searchable()` or `all()` loader has to load them itself). Any saved change to a related record indexes every model that reaches it, so for one that many share, such as an author, set `SEARCH_QUEUE`: the work then runs in jobs of 100 records instead of in the request. A name that isn't a relation stops startup. Only changes that a session saves are seen, as for model events: not bulk `update()` or `delete()` statements, nor rows that the database changes itself, as with `ON DELETE CASCADE`. A relation that you don't name is neither watched nor loaded, so give it `relationship(lazy="selectin")` if the document reads it.
+  A sync and `search:import` load the named relations, whatever their `lazy=` is (a model's own `all_searchable()` or `all()` loader has to load them itself). Any saved change to a related record indexes every model that reaches it, so for one that many share, such as an author, set `SEARCH_QUEUE`: the work then runs in jobs of 20 records instead of in the request. A name that isn't a relation stops startup. Only changes that a session saves are seen, as for model events: not bulk `update()` or `delete()` statements, nor rows that the database changes itself, as with `ON DELETE CASCADE`. A relation that you don't name is neither watched nor loaded, so give it `relationship(lazy="selectin")` if the document reads it.
 - **Fields that text doesn't match:** every text and number of a document is searched. List fields that are only there to filter or sort by in `__search_filter_only__`, such as `("status", "locale")`, so that a search for "published" doesn't find every published record. Each name must be a key of `to_searchable_array()`. Run `search:import` after changing it.
 - **Engines** (`SEARCH_DRIVER`, or `Options(search_engine=...)` to pass arguments):
   - `NullSearchEngine` (`null`, the default) stores and finds nothing.

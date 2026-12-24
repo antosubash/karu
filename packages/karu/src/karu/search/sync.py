@@ -30,7 +30,7 @@ __all__ = ["SearchResyncJob", "SearchSyncJob", "wire_searchable_models"]
 
 # Stops a job whose document differs on every read, such as one that holds the current time.
 _MAX_WRITES = 3
-_KEYS_PER_JOB = 100
+_KEYS_PER_JOB = 20  # few enough to finish within a job's timeout
 
 
 @dataclass(slots=True)
@@ -90,10 +90,19 @@ class SearchResyncJob:
         await self.run(app, app.db)
 
     async def run(self, app: Any, db: Any) -> None:
-        """Do the work with the records in ``db``."""
+        """Do the work with the records in ``db``.
+
+        A record that fails doesn't stop the others. The failures are raised together at the end.
+        """
+        failed: list[Exception] = []
         for key in self.record_keys:
-            # Without a doc_id: a record that is gone is removed by its own deletion.
-            await SearchSyncJob(self.index_name, None, key).run(app, db)
+            try:
+                # Without a doc_id: a record that is gone is removed by its own deletion.
+                await SearchSyncJob(self.index_name, None, key).run(app, db)
+            except Exception as exc:
+                failed.append(exc)
+        if failed:
+            raise ExceptionGroup(f"Some records of {self.index_name!r} weren't indexed.", failed)
 
 
 def wire_searchable_models(app: Any) -> None:

@@ -22,7 +22,7 @@ _HARMLESS = frozenset(
     ".7z .aac .avi .avif .bmp .bz2 .csv .doc .docx .epub .flac .gif .gz .heic .heif .ico .ics "  # noqa: SIM905
     ".jpeg .jpg .json .log .m4a .m4b .m4v .md .mka .mkv .mov .mp3 .mp4 .odp .ods .odt .oga .ogg "
     ".ogv .opus .pdf .png .ppt .pptx .rar .rtf .tar .tgz .tif .tiff .tsv .txt .vcf .wav .weba "
-    ".webm .webp .xls .xlsx .xz .zip".split()
+    ".parquet .srt .vtt .webm .webp .xls .xlsx .xz .yaml .yml .zip".split()
 )
 # The extensions that fit each type told from the content, the usual one first.
 _EXTENSIONS = {
@@ -66,9 +66,9 @@ async def store_upload(
     """Store ``upload`` in ``directory`` under a random name and return its path.
 
     The client's filename is never used as the name, so uploads can't overwrite each other. The
-    extension follows the content where Karu can tell the type, and is left out when a browser
-    would run the file. ``disk`` is a disk or the name of one, and the app's default disk if not
-    given.
+    extension follows the content where Karu can tell the type. Otherwise only a known harmless
+    one is kept from the client, so files that a browser would run get none. ``disk`` is a disk
+    or the name of one, and the app's default disk if not given.
     """
     if not upload.filename and not upload.size:
         raise ValueError("No file was uploaded.")

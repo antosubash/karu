@@ -281,6 +281,33 @@ async def test_a_rollback_and_suppressed_syncing_leave_the_index(app: App) -> No
     assert (await _first(app))["titles"] == ["One"]
 
 
+async def test_one_record_that_fails_does_not_stop_the_others(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with app.db.session() as s:
+        s.add(Translation(id=5, title="Other", article_id=2))
+    await _indexed(app)
+    document = Article.to_searchable_array
+
+    def broken(article: Article) -> dict[str, Any]:
+        if article.id == 1:
+            raise RuntimeError("no document")
+        return document(article)
+
+    monkeypatch.setattr(Article, "to_searchable_array", broken)
+    reported: list[BaseException] = []
+
+    async def report(_reporter: object, exc: BaseException, **context: Any) -> None:
+        reported.append(exc)
+
+    monkeypatch.setattr(type(app.error_reporter), "report", report)
+    async with app.db.session() as s:
+        (await s.get_one(Author, 1)).name = "Bea"
+    assert (await _indexed(app))["article-2"]["author"] == "Bea"
+    if not app.config.search.queue:
+        assert len(reported) == 1
+
+
 async def test_search_import_loads_the_declared_relations(app: App) -> None:
     await app.search.flush(Article)
     result = await CommandTester(app).run("search:import")

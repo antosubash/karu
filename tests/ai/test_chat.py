@@ -230,6 +230,20 @@ async def test_failure_is_reported_and_hidden_outside_debug(
     assert (await client.get("/chat/c1", headers=ADA)).json() == []
 
 
+async def test_a_broken_error_reporter_does_not_hide_the_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def report(exc: BaseException, **context: Any) -> None:
+        raise OSError("the error service is down")
+
+    monkeypatch.setattr(client.app, "error_reporter", SimpleNamespace(report=report))
+    with client.fake_ai([]):
+        failed = await client.post("/chat", json=_body("hi"), headers=ADA)
+    events = [e["type"] for e in _events(failed.text)]
+    assert "error" in events
+    assert events[-1] == "finish"
+
+
 async def test_a_refused_answer_is_an_error_but_not_reported(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

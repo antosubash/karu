@@ -21,6 +21,7 @@ from pydantic_ai.ui.vercel_ai.response_types import BaseChunk, ErrorChunk
 from karu._internal.errors import HttpError, NotFoundError, UnauthorizedError, ValidationError
 from karu._internal.scope import require_app
 from karu.validation._format import extract_pydantic_errors
+from karu.web.form import report_request_error
 from karu.web.sse import SSE_HEADERS
 from karu.web.sse import stream as stream_response
 
@@ -84,7 +85,7 @@ class _EventStream(VercelAIEventStream[Any, Any]):
             yield ErrorChunk(error_text=_REFUSED)
         outdated = _is_outdated_request(error)
         if not refused and not outdated:
-            await app.error_reporter.report(error, phase="ai.chat")
+            await report_request_error(app, error, {"phase": "ai.chat"})
         async for chunk in super().on_error(error):
             if isinstance(chunk, ErrorChunk) and (outdated or not app.config.app.debug):
                 chunk = ErrorChunk(error_text=_OUTDATED if outdated else _FAILED)

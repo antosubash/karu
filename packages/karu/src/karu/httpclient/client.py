@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import warnings
 from collections.abc import AsyncGenerator, Mapping
-from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Literal, Self
 
 import httpx2
@@ -20,6 +22,7 @@ from karu.httpclient._helpers import (
     stream_with_retry,
 )
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS, ClientPool
+from karu.httpclient.errors import HttpRetryWarning
 from karu.httpclient.response import HttpResponse
 from karu.tracing.context import active_traceparent, active_tracer, extract_url_span_attrs
 
@@ -30,6 +33,10 @@ type Attachment = tuple[str, tuple[str | None, bytes | str] | tuple[str | None, 
 type JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
 
 DEFAULT_RETRY_STATUSES: tuple[int, ...] = (429, 500, 502, 503, 504)
+
+# Frames that a warning steps over, so that it points at the line that sent the request.
+# A prefix has to be shorter than the file name it matches, so the suffix is left off.
+_OWN_FILES = (str(Path(__file__).parent), str(Path(contextlib.__file__).with_suffix("")))
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +55,7 @@ class Client:
     _retry_times: int = 0
     _retry_backoff: float = 0.05
     _retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES
-    _retry_non_idempotent: bool = False
+    _retry_non_idempotent: bool | None = None
     _follow_redirects: bool = False
     _transport: httpx2.AsyncBaseTransport | None = None
     _client: httpx2.AsyncClient | None = field(default=None, repr=False, compare=False)
@@ -126,8 +133,14 @@ class Client:
         *,
         backoff: float = 0.05,
         retry_on: tuple[int, ...] = DEFAULT_RETRY_STATUSES,
-        allow_non_idempotent: bool = False,
+        allow_non_idempotent: bool | None = None,
     ) -> Self:
+        """Retry a request that fails to connect or answers with a status in ``retry_on``.
+
+        A ``POST`` or ``PATCH`` may have taken effect before it failed, so it is sent once
+        unless ``allow_non_idempotent`` is true. Left unset, sending one raises
+        :class:`HttpRetryWarning`; pass ``False`` to say that sending it once is intended.
+        """
         return self._clone(
             _retry_times=max(0, times),
             _retry_backoff=backoff,
@@ -183,7 +196,7 @@ class Client:
         if not any(k.lower() == "traceparent" for k in headers):
             headers["traceparent"] = tp
 
-    @asynccontextmanager
+    @contextlib.asynccontextmanager
     async def _traced_call(
         self, method: str, url: str, req_kwargs: Mapping[str, Any]
     ) -> AsyncGenerator[tuple[dict[str, Any], Any]]:
@@ -192,19 +205,20 @@ class Client:
         upper = method.upper()
         client, ephemeral = self._acquire_client()
         tracer = active_tracer()
+        repeat_any = bool(self._retry_non_idempotent)
         call = {
             "client": client,
             "method": upper,
             "url": target,
             "kwargs": kwargs,
-            "max_retries": max_retries_for(upper, self._retry_times, self._retry_non_idempotent),
+            "max_retries": max_retries_for(upper, self._retry_times, repeat_any),
             "retry_backoff": self._retry_backoff,
             "retry_on": self._retry_on,
             "max_response_bytes": self._max_response_bytes,
         }
         try:
             span_cm: Any = (
-                nullcontext(None)
+                contextlib.nullcontext(None)
                 if isinstance(tracer, NoOpTracer)
                 else tracer.start_span("http.client", extract_url_span_attrs(upper, target))
             )
@@ -220,20 +234,33 @@ class Client:
             if ephemeral:
                 await client.aclose()
 
+    def _warn_if_not_retried(self, method: str) -> None:
+        upper = method.upper()
+        unsaid = self._retry_non_idempotent is None
+        if self._retry_times and unsaid and upper not in IDEMPOTENT_HTTP_METHODS:
+            warnings.warn(
+                f"retry() does not repeat a {upper} request. Pass allow_non_idempotent=True "
+                "if sending it twice is safe, or False to send it once without this warning.",
+                HttpRetryWarning,
+                skip_file_prefixes=_OWN_FILES,
+            )
+
     async def send(self, method: str, url: str, **req_kwargs: Any) -> HttpResponse:
+        self._warn_if_not_retried(method)
         async with self._traced_call(method, url, req_kwargs) as (call, span):
             resp = await send_with_retry(**call)
             if span is not None:
                 span.set_attribute("http.response.status_code", resp.status)
             return resp
 
-    @asynccontextmanager
+    @contextlib.asynccontextmanager
     async def stream(
         self,
         method: str,
         url: str,
         **req_kwargs: Any,
     ) -> AsyncGenerator[HttpResponse]:
+        self._warn_if_not_retried(method)
         async with (
             self._traced_call(method, url, req_kwargs) as (call, span),
             stream_with_retry(**call) as resp,

@@ -8,6 +8,7 @@ import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from enum import IntEnum, StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -430,3 +431,64 @@ def test_a_model_stands_for_its_key_in_a_url() -> None:
     assert (post.route_key_name(), post.route_key()) == ("id", str(post.id))
     assert (page.route_key_name(), page.route_key()) == ("slug", "about")
     assert isinstance(page, RouteKeyable)
+
+
+class StoredState(StrEnum):
+    DRAFT = "draft"
+    LIVE = "live"
+
+
+class StoredRank(IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+class KindBase(orm.Model, DeclarativeBase):
+    pass
+
+
+class Sized(KindBase):
+    __tablename__ = "sa_sized"
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    size: Mapped[int]
+    state: Mapped[StoredState] = mapped_column(default=StoredState.DRAFT)
+    rank: Mapped[StoredRank | None] = mapped_column(default=None)
+
+
+async def test_enums_and_large_numbers_are_stored_as_before(db_url: str) -> None:
+    db = open_db(DatabaseConfig(url=SecretStr(db_url)))
+    big = 6_000_000_000
+    try:
+        await Schema(db).create(
+            "sa_sized",
+            lambda t: (
+                t.id(),
+                t.big_integer("size"),
+                t.string("state", 10),
+                t.integer("rank").nullable(),
+            ),
+        )
+        # The form that 0.1.0 and the query builder store.
+        await db.table("sa_sized").insert(
+            {"id": big, "size": big, "state": "live", "rank": StoredRank.HIGH.value}
+        )
+        async with db.session() as s:
+            old = await s.get_one(Sized, big)
+            assert (old.size, old.state, old.rank) == (big, StoredState.LIVE, StoredRank.HIGH)
+            old.size += 1
+            s.add(Sized(size=big, state=StoredState.DRAFT, rank=StoredRank.LOW))
+        async with db.session(read_only=True) as s:
+            assert await s.scalar(sa.select(Sized.size).where(Sized.id == big)) == big + 1
+            drafts = sa.select(Sized.size).where(Sized.state == StoredState.DRAFT)
+            assert await s.scalar(drafts) == big
+            page = await orm.cursor_paginate(s, sa.select(Sized), order_by=Sized.state, per_page=1)
+            rest = await orm.cursor_paginate(
+                s, sa.select(Sized), order_by=Sized.state, per_page=1, cursor=page.next_cursor
+            )
+            assert [r.state for r in (*page.items, *rest.items)] == ["draft", "live"]
+        stored = await db.table("sa_sized").where("size", big).first()
+        assert stored is not None
+        assert (stored["state"], stored["rank"]) == ("draft", 1)
+    finally:
+        await db.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
+from enum import Enum
 from typing import Any, ClassVar, dataclass_transform
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from sqlalchemy.orm import (
 
 from karu.dates import now
 from karu.orm._output import Output
-from karu.orm.types import Numeric, TimeOfDay, UtcDateTime, Uuid
+from karu.orm.types import EnumValue, Numeric, TimeOfDay, UtcDateTime, Uuid
 from karu.strings.ids import ulid, uuid7
 
 __all__ = ["Model", "SoftDeletes", "Timestamps", "UlidKey", "Uuid7Key"]
@@ -63,6 +64,9 @@ class Model(Output, _KeywordDataclass, kw_only=True, eq=False, repr=False):
         time: TimeOfDay,
         Decimal: Numeric,
         UUID: Uuid,
+        Enum: EnumValue(),
+        # Karu's id() and big_integer() columns are 64 bits. SQLite has one kind of integer.
+        int: sa.BigInteger().with_variant(sa.Integer(), "sqlite"),
     }
 
     def route_key_name(self) -> str:

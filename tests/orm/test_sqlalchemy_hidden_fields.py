@@ -394,3 +394,9 @@ async def test_errors_do_not_show_the_values(app: App) -> None:
         assert "member-secret" not in str(error.value)
         assert "token-secret" not in str(error.value)
         assert "12345" not in str(error.value)
+
+
+def test_a_broadcast_of_a_model_shows_only_what_a_response_would() -> None:
+    sent = to_payload(Member(id=1, password="p", token="t"), computed=True)
+
+    assert sent == {"id": 1, "team_id": None}

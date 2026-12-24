@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from enum import Enum
 from typing import Any, cast
 
 import sqlalchemy as sa
@@ -15,6 +14,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Mapper
 from karu._internal.errors import model_not_found
 from karu.db.errors import DBError, is_unusable_value
 from karu.orm._output import hidden_names
+from karu.orm.types import EnumValue, stored
 from karu.pagination.cursor import (
     Cursor,
     CursorPaginator,
@@ -182,22 +182,20 @@ def _sort_columns(
     return [order_by, *(key for key in keys if (key.parent, key.key) != same)]
 
 
-def _enum(column: Any) -> type[Enum] | None:
-    """Return the enum whose member names the column stores."""
-    return column.type.enum_class if isinstance(column.type, sa.Enum) else None
-
-
 def _cursor_values(columns: Sequence[Any], values: Sequence[Any]) -> tuple[Any, ...]:
-    return tuple(
-        value.name if value is not None and _enum(column) else value
-        for column, value in zip(columns, values, strict=True)
-    )
+    return tuple(stored(column, value) for column, value in zip(columns, values, strict=True))
 
 
 def _checked(column: Any, value: Any) -> Any:
     """Return a cursor's value for ``column``, or refuse it. It comes from the client."""
-    if (names := _enum(column)) and isinstance(value, str) and value in names.__members__:
-        return names[value]
+    named = column.type.enum_class if isinstance(column.type, sa.Enum) else None
+    if named and isinstance(value, str) and value in named.__members__:
+        return named[value]
+    if isinstance(column.type, EnumValue):
+        try:
+            return column.type.enum_class(value)
+        except ValueError as exc:
+            raise InvalidCursorError("The cursor doesn't fit this list's sort column.") from exc
     if isinstance(column.type, sa.types.NullType):  # as SQLite returns it
         fits = isinstance(value, (int, float, str, bytes))
     else:

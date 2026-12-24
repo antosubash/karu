@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from enum import Enum
+from typing import Any, Self
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -17,7 +18,7 @@ from karu.crypt._columns import decrypt_text, encrypt_text
 from karu.db.types import coerce_dialect_value, to_sqlite_number
 from karu.numeric.decimal import from_db as decimal_from_db
 
-__all__ = ["EncryptedText", "Json", "Numeric", "TimeOfDay", "UtcDateTime", "Uuid"]
+__all__ = ["EncryptedText", "EnumValue", "Json", "Numeric", "TimeOfDay", "UtcDateTime", "Uuid"]
 
 
 class _SqliteText(UserDefinedType[str]):
@@ -116,6 +117,49 @@ class Json(sa.TypeDecorator[Any]):
     def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
         del dialect
         return json_value(value)
+
+
+class EnumValue(sa.TypeDecorator[Enum]):
+    """An enum, stored as its value, as the query builder does. ``sa.Enum`` stores the name."""
+
+    impl = sa.String
+    cache_ok = True
+
+    def __init__(self, enum_class: type[Enum] = Enum) -> None:
+        super().__init__()
+        self.enum_class = enum_class
+        self.whole = bool(members := list(enum_class)) and all(
+            isinstance(member.value, int) for member in members
+        )
+
+    def _resolve_for_python_type(
+        self, python_type: type[Any], matched_on: Any, matched_on_flattened: type[Any]
+    ) -> Self:
+        del matched_on, matched_on_flattened
+        return type(self)(python_type)  # SQLAlchemy asks for the class of each annotation
+
+    @property
+    def python_type(self) -> type[Enum]:
+        return self.enum_class
+
+    def load_dialect_impl(self, dialect: sa.Dialect) -> TypeEngine[Any]:
+        return dialect.type_descriptor(sa.BigInteger() if self.whole else sa.String())
+
+    def process_bind_param(self, value: Any, dialect: sa.Dialect) -> Any:
+        del dialect
+        return None if value is None else self.enum_class(value).value
+
+    def process_result_value(self, value: Any, dialect: sa.Dialect) -> Enum | None:
+        del dialect
+        return None if value is None else self.enum_class(value)
+
+
+def stored(column: Any, value: Any) -> Any:
+    """Return what a column holds for ``value``, where that is an enum member."""
+    if not isinstance(value, Enum):
+        return value
+    # SQLAlchemy's Enum stores the name, and EnumValue the value.
+    return value.name if isinstance(column.type, sa.Enum) else value.value
 
 
 class EncryptedText(sa.TypeDecorator[Any]):

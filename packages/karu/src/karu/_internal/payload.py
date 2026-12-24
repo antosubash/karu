@@ -47,6 +47,8 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     if callable(getattr(obj, "to_payload", None)):
         with contextlib.nullcontext() if computed else _refusing_lost_columns():
             raw = obj.to_payload()
+    elif computed and getattr(obj, "__karu_refuse_queue__", False):
+        raw = obj.__karu_json__()  # a database model, as an API response shows it
     elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         if not computed:
             _refuse_hidden_columns(obj)

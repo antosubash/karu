@@ -64,3 +64,5 @@ Things that behave differently:
 - `is_same` also told databases apart. Compare rows of one database only.
 - A bulk `delete(Post)` statement raises for a model with `SoftDeletes`. Delete the objects one by one, or use `update(Post).values(deleted_at=karu.dates.now())`.
 - There is no replacement method for `HasOneThrough`, `HasManyThrough` and `HasOneOfMany` relations, or for `replicate`, `chunk`, `sole` and `increment`. Write them as SQLAlchemy queries and `update()` statements.
+- Enum fields keep storing the member's value, as before, so `Mapped[Status]` reads old rows. A column declared with `sa.Enum(Status)` stores the name instead.
+- `Mapped[int]` is a 64-bit number, which `id()` and `big_integer()` columns need. Declare `mapped_column(sa.Integer)` if you want 32 bits.

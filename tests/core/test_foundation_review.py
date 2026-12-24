@@ -29,6 +29,7 @@ from karu import App, Options, Routes, StartupError, dates, log, number, strings
 from karu._internal.clock import FrozenClock, SystemClock
 from karu._internal.hostpattern import is_valid_host
 from karu._internal.json import encode_json_str
+from karu.cache import MemoryStore
 from karu.config import LogConfig, SessionConfig
 from karu.config.env import Env, read_testing_env
 from karu.config.models import from_env
@@ -594,7 +595,7 @@ def test_a_new_app_key_replaces_every_old_one(tmp_path: Path, lines: str) -> Non
     assert dotenv_values(env_path) == {"APP_KEY": "new", "X": "1"}
 
 
-@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999", "1" * 400 + ".0"])
+@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999", "1" * 400 + ".0", "1" * 400])
 async def test_numbers_that_json_cannot_hold_are_a_bad_request(number: str) -> None:
     class Order(pydantic.BaseModel):
         price: float
@@ -678,7 +679,8 @@ def test_unescaped_redis_passwords_are_redacted(password: str) -> None:
 def test_daily_log_keeps_files_it_did_not_write(tmp_path: Path) -> None:
     archive = tmp_path / "karu-20200101.log"
     archive.touch()
-    log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=2))
+    logger = log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=2))
+    logger._logger.close()
     assert archive.exists()
 
 
@@ -698,3 +700,23 @@ async def test_a_startup_error_sent_to_the_server_is_redacted() -> None:
     assert sent[0]["message"] == (
         f"no connection to redis://user:{log.REDACTED}@cache?ssn={log.REDACTED}"
     )
+
+
+def test_daily_log_works_in_a_folder_that_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_: Path) -> Any:
+        raise PermissionError("no")
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    logger = log.create_logger(LogConfig(channel="daily", path=str(tmp_path / "karu.log"), days=2))
+    logger.info("kept")
+    logger._logger.close()
+    monkeypatch.undo()
+    assert "kept" in next(tmp_path.glob("karu-*.log")).read_text()
+
+
+async def test_an_infinite_cache_lifetime_never_expires() -> None:
+    store = MemoryStore()
+    await store.put("k", 1, float("inf"))
+    assert await store.get("k") is not None

@@ -107,7 +107,10 @@ class _DailyFileSink:
 
     def _delete_before(self, oldest: date) -> None:
         prefix = f"{self._path.stem}-"
-        for candidate in self._path.parent.iterdir():
+        candidates: list[Path] = []
+        with contextlib.suppress(OSError):  # a folder can be writable but not readable
+            candidates = list(self._path.parent.iterdir())
+        for candidate in candidates:
             if candidate.suffix != self._path.suffix or not candidate.stem.startswith(prefix):
                 continue
             with contextlib.suppress(ValueError, OSError):

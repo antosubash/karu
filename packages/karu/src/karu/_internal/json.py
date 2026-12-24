@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import math
+import sys
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
@@ -264,8 +265,8 @@ def decode_json(data: bytes | str) -> Any:
 
 
 def _is_finite_json(value: Any) -> bool:
-    if isinstance(value, float):
-        return math.isfinite(value)
+    if isinstance(value, (int, float)):  # a longer whole number is infinity in a float field
+        return abs(value) <= sys.float_info.max
     if isinstance(value, dict):
         return all(map(_is_finite_json, value.values()))
     return not isinstance(value, list) or all(map(_is_finite_json, value))

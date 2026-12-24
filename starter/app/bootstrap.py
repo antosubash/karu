@@ -7,12 +7,13 @@ from pathlib import Path
 from app.commands import COMMANDS, schedule
 from app.database.migrations import MIGRATIONS
 from app.database.seeders import SEEDERS
-from app.handlers import auth
 from app.jobs import JOBS
 from app.listeners import LISTENERS
+from app.models import User
 from app.routes import api, channels, web
 from app.services import Services
 from karu import App, Options, Registrar, Routes
+from karu.auth import ModelUsers
 from karu.config import Config, Env
 from karu.i18n import SetLocale
 from karu.middleware import MiddlewareStacks
@@ -47,7 +48,7 @@ def create_options(env: Env | None = None) -> Options:
         schedule=schedule.register,
         listeners=LISTENERS,
         jobs=JOBS,
-        users=auth.user_provider(),
+        users=ModelUsers(User, remember_token_col="remember_token_hash"),  # noqa: S106
         views_path=str(STARTER_ROOT / "resources" / "views"),
         public_path=str(STARTER_ROOT / "public"),
         locales_path=str(STARTER_ROOT / "locales"),

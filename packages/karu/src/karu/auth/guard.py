@@ -1,22 +1,37 @@
-"""SessionGuard with SHA-256 remember-me tokens, constant-time throttling, and safe redirects."""
+"""Session login: signed session and remember-me proofs, throttled attempts, safe redirects."""
 
 from __future__ import annotations
 
 import hashlib
 import math
 import secrets
+from collections.abc import Sequence
 from typing import Any
 
+from karu._internal.clock import clock_timestamp
 from karu._internal.errors import TooManyAttemptsError, UnauthorizedError
-from karu._internal.scope import current_unit
-from karu.auth.contracts import Authenticatable, Users, authenticatable_type_error
+from karu._internal.json import decode_json, encode_json, encode_json_str
+from karu._internal.scope import current_unit, reading_from_primary, require_app
+from karu._internal.signing import sign_message, verify_message
+from karu.auth.contracts import (
+    Authenticatable,
+    Users,
+    authenticatable_type_error,
+    user_type_name,
+)
 from karu.auth.events import Attempting, LoggedIn, LoggedOut, LoginFailed, LoginThrottled
-from karu.auth.via import AUTH_USER_SCOPE_KEY, queue_auth_cookie, set_current_user, user
+from karu.auth.via import queue_auth_cookie, set_current_user, user, via_remember
 from karu.cookie import Cookie
 from karu.cookie import forget as forget_cookie
+from karu.crypt.types import MissingKeyError
 from karu.event.dispatcher import Dispatcher
 from karu.hash.hasher import Hasher
 from karu.rate.limiter import RateLimiter
+from karu.session.session import (
+    SESSION_ACT_AS_SCOPE_KEY,
+    SESSION_ACT_AS_TYPE_SCOPE_KEY,
+    Session,
+)
 from karu.web.redirect import is_safe_redirect, redirect
 from karu.web.request import Request
 from karu.web.response import Response
@@ -24,6 +39,11 @@ from karu.web.response import Response
 __all__ = ["SessionGuard", "hash_throttle_key", "redirect_intended"]
 
 _DECRYPTED_COOKIES_KEY = "karu.decrypted_cookies"
+_LOGIN_DOMAIN = "session-login"
+_LOGIN_KEY = (
+    "_login"  # session key: {"type": user type, "proofs": [signature]}, next to the user id
+)
+_SESSION, _REMEMBER = "session", "remember"  # what a login proof is for
 
 
 def hash_throttle_key(email: str, ip_net: str) -> str:
@@ -56,13 +76,62 @@ def _cookie_security(request: Request) -> tuple[bool, str | None, str]:
     return (bool(scfg.secure), scfg.domain, str(scfg.path))
 
 
-def _parse_remember_cookie(raw: str) -> tuple[str, str] | None:
-    uid, sep, token = raw.partition("|")
-    return (uid, token) if sep and uid and token else None
+def _sign_keys(request: Request) -> tuple[bytes, ...]:
+    encrypter = request.app.encrypter if request.app is not None else None
+    if encrypter is None:
+        raise MissingKeyError("SessionGuard signs logins with APP_KEY, which is not set.")
+    return encrypter.sign_keys(domain=_LOGIN_DOMAIN)
 
 
-class SessionGuard[U]:
-    """Session auth guard with Argon2id dummy checks and SHA-256 remember cookies."""
+def _login_message(u: Authenticatable, purpose: str) -> bytes:
+    """What a login proof covers. It holds the password hash, so a new password ends every login,
+    and the user type, so user 1 of one table is never taken for user 1 of another."""
+    parts = [purpose, user_type_name(u), str(u.auth_id()), u.auth_password()]
+    if purpose == _REMEMBER:
+        parts.append(u.remember_token() or "")  # so that logout() can cancel the cookies
+    return encode_json(parts)
+
+
+def _sign_login(request: Request, u: Authenticatable, purpose: str) -> str:
+    return sign_message(_sign_keys(request), _login_message(u, purpose))
+
+
+def _proves_login(request: Request, u: Authenticatable, purpose: str, proofs: object) -> bool:
+    """Return True if one of ``proofs`` was signed for ``u`` with the password ``u`` has now."""
+    if not isinstance(proofs, list):
+        return False
+    keys, message = _sign_keys(request), _login_message(u, purpose)
+    return any(verify_message(keys, message, str(proof)) for proof in proofs)
+
+
+def _is_acting_as(request: Request, sess: Session) -> bool:
+    """Return True if ``TestClient.acting_as()`` chose the session's user."""
+    acting_as = request.scope.get(SESSION_ACT_AS_SCOPE_KEY)
+    return acting_as is not None and acting_as == sess.user_id
+
+
+def _is_login_of(sess: Session, u: object) -> bool:
+    """Return True if a user of ``u``'s type logged in to this session, now or long ago."""
+    login = sess.get(_LOGIN_KEY)
+    return isinstance(login, dict) and login.get("type") == user_type_name(u)
+
+
+def _identity(u: Authenticatable) -> tuple[str, str]:
+    return user_type_name(u), str(u.auth_id())
+
+
+def _is_same_user(a: object, b: object) -> bool:
+    if not isinstance(a, Authenticatable) or not isinstance(b, Authenticatable):
+        return False
+    return _identity(a) == _identity(b)
+
+
+class SessionGuard[U: Authenticatable]:
+    """Logs users of one provider in and out of the session, with optional remember-me cookies.
+
+    A login is the user id plus a signed proof of the user's type and current password hash. It
+    stops working once the password changes, whatever the session driver.
+    """
 
     def __init__(
         self,
@@ -73,7 +142,6 @@ class SessionGuard[U]:
         events: Dispatcher | None = None,
         remember_for: int = 30 * 86400,
         cookie_name: str = "karu_remember",
-        session_store: Any = None,
     ) -> None:
         self._users = users
         self._hasher = hasher
@@ -81,15 +149,10 @@ class SessionGuard[U]:
         self._events = events
         self._remember_for = max(60, int(remember_for))
         self._cookie_name = cookie_name
-        self._session_store = session_store
+        self._queued_key = f"karu_auth_remember_cookie:{cookie_name}"
 
-    def _get_hasher(self, request: Request | None = None) -> Hasher:
-        if self._hasher is not None:
-            return self._hasher
-        if request is not None and request.app is not None:
-            h: Hasher = request.app.hasher
-            return h
-        raise RuntimeError("SessionGuard requires a Hasher (pass hasher= or attach to an App).")
+    def _get_hasher(self) -> Hasher:
+        return self._hasher if self._hasher is not None else require_app("SessionGuard").hasher
 
     def _get_limiter(self, request: Request) -> RateLimiter:
         if self._rate_limiter is not None:
@@ -108,30 +171,111 @@ class SessionGuard[U]:
         if (dispatcher := self._get_events(request)) is not None:
             await dispatcher.dispatch(event)
 
-    def _get_session_store(self, request: Request) -> Any:
-        if self._session_store is not None:
-            return self._session_store
-        from karu.session._resolve import request_session_store
+    def _start_session(
+        self, request: Request, u: Authenticatable, *, former_proofs: Sequence[str] = ()
+    ) -> None:
+        """Bind ``u`` to the session under a new id."""
+        sess = request.session
+        if sess is None:
+            return
+        sess.regenerate(destroy_old=True)
+        sess.user_id = u.auth_id()
+        proofs = [_sign_login(request, u, _SESSION), *former_proofs]
+        sess.put(_LOGIN_KEY, {"type": user_type_name(u), "proofs": proofs})
 
-        return request_session_store(request)
+    def _holds_login(self, request: Request, sess: Session, u: Authenticatable) -> bool:
+        """Return True if the session is logged in as ``u``, with the password ``u`` has now."""
+        if str(sess.user_id) != str(u.auth_id()):
+            return False
+        if _is_acting_as(request, sess):
+            return request.scope.get(SESSION_ACT_AS_TYPE_SCOPE_KEY) in (None, user_type_name(u))
+        return _is_login_of(sess, u) and _proves_login(
+            request, u, _SESSION, sess.get(_LOGIN_KEY).get("proofs")
+        )
 
-    def _read_remember_cookie(self, request: Request) -> tuple[str, str] | None:
+    async def _load_user(self, user_id: int | str) -> U | None:
+        found = await self._users.find_by_id(user_id)
+        if found is not None and not isinstance(found, Authenticatable):
+            raise authenticatable_type_error(found)
+        return found
+
+    async def _load_current(self, u: U) -> U:
+        """Return ``u`` as the primary database has it. ``u`` itself can come from a replica, or
+        hold a password change that was rolled back."""
+        if not isinstance(u, Authenticatable):
+            raise authenticatable_type_error(u)
+        with reading_from_primary():
+            stored = await self._load_user(u.auth_id())
+        if stored is None:  # deleted meanwhile, or a user of another guard
+            raise UnauthorizedError("Authentication required.")
+        if type(stored) is not type(u):
+            raise TypeError(
+                f"This guard's provider loads {type(stored).__name__}, not {type(u).__name__}: "
+                f"use the guard for {type(u).__name__}."
+            )
+        return stored
+
+    async def _session_user(self, request: Request) -> U | None:
+        sess = request.session
+        if sess is None or sess.user_id is None:
+            return None
+        found = await self._load_user(sess.user_id)
+        if isinstance(found, Authenticatable) and self._holds_login(request, sess, found):
+            return found
+        if found is None or _is_login_of(sess, found):
+            # A replica that lags behind still has the old password hash just after a change.
+            with reading_from_primary():
+                found = await self._load_user(sess.user_id)
+        if not isinstance(found, Authenticatable):
+            return None
+        if self._holds_login(request, sess, found):
+            return found
+        if _is_login_of(sess, found):
+            # The password has changed. Keep the session's id: a new one would replace the cookie
+            # that a password change running at the same moment is about to send.
+            sess.flush()
+        return None
+
+    def _read_remember_cookie(self, request: Request) -> dict[str, Any] | None:
+        """Return the cookie's contents if ``EncryptCookies`` decrypted it and it is current.
+
+        A cookie that this request has already queued, or forgotten, replaces the one it sent.
+        """
         raw = request.cookies.get(self._cookie_name)
-        if not raw:
-            return None
         unit = current_unit()
-        if unit is None:
+        queued = unit.get_extra(self._queued_key) if unit is not None else None
+        if queued is not None:
+            return queued or None
+        decrypted = unit.get_extra(_DECRYPTED_COOKIES_KEY) if unit is not None else None
+        if not raw or not isinstance(decrypted, frozenset) or self._cookie_name not in decrypted:
             return None
-        dec = unit.get_extra(_DECRYPTED_COOKIES_KEY)
-        if not isinstance(dec, frozenset) or self._cookie_name not in dec:
+        try:
+            sent = decode_json(raw)
+        except ValueError:
             return None
-        return _parse_remember_cookie(raw)
+        if not isinstance(sent, dict) or float(sent.get("expires", 0)) <= clock_timestamp():
+            return None
+        return sent
 
-    def _make_remember_cookie(self, request: Request, user_id: int | str, raw_token: str) -> Cookie:
+    def _is_remembered(self, request: Request, u: Authenticatable) -> bool:
+        """Return True if the request's remember cookie was issued to ``u`` and still counts."""
+        sent = self._read_remember_cookie(request)
+        if sent is None or not u.remember_token():
+            return False
+        return _proves_login(request, u, _REMEMBER, sent.get("proofs"))
+
+    def _queue_remember_cookie(
+        self, request: Request, u: Authenticatable, *, former_proofs: Sequence[str] = ()
+    ) -> Cookie:
+        value = {
+            "id": u.auth_id(),
+            "expires": int(clock_timestamp()) + self._remember_for,
+            "proofs": [_sign_login(request, u, _REMEMBER), *former_proofs],
+        }
         secure, domain, path = _cookie_security(request)
-        return Cookie(
+        cookie = Cookie(
             name=self._cookie_name,
-            value=f"{user_id}|{raw_token}",
+            value=encode_json_str(value),
             max_age=self._remember_for,
             path=path,
             domain=domain,
@@ -139,57 +283,74 @@ class SessionGuard[U]:
             httponly=True,
             samesite="lax",
         )
+        self._queue_cookie(cookie, value)
+        return cookie
 
-    def _make_forget_cookie(self, request: Request) -> Cookie:
+    def _queue_forget_cookie(self, request: Request) -> Cookie:
         secure, domain, path = _cookie_security(request)
-        return forget_cookie(self._cookie_name, path=path, domain=domain, secure=secure)
+        cookie = forget_cookie(self._cookie_name, path=path, domain=domain, secure=secure)
+        self._queue_cookie(cookie, {})
+        return cookie
+
+    def _queue_cookie(self, cookie: Cookie, value: dict[str, Any]) -> None:
+        queue_auth_cookie(cookie)
+        if (unit := current_unit()) is not None:  # from now on it decides, not the request's cookie
+            unit.set_extra(self._queued_key, value)
 
     async def authenticate_request(self, request: Request) -> U | None:
-        """Resolve the authenticated user from session ID or encrypted remember-me cookie."""
-        sess = request.session
-        if sess is not None and sess.user_id is not None:
-            found = await self._users.find_by_id(sess.user_id)
-            if found is not None:
-                set_current_user(found, remember=False)
-                return found
+        """Resolve the authenticated user from the session or the encrypted remember cookie."""
+        found = await self._session_user(request)
+        if found is not None:
+            # An earlier guard of this request may have used the cookie to start the session.
+            set_current_user(found, remember=via_remember() and _is_same_user(user(), found))
+            return found
 
-        remembered = self._read_remember_cookie(request)
-        if remembered is None:
+        sent = self._read_remember_cookie(request)
+        if sent is None:
             return None
-        uid, raw_token = remembered
-        found = await self._users.find_by_remember_token(uid, raw_token)
-        if found is None:
+        with reading_from_primary():  # a replica may not know yet that a logout cancelled it
+            found = await self._load_user(sent["id"])
+        if not isinstance(found, Authenticatable) or not self._is_remembered(request, found):
             return None
-        if sess is not None and isinstance(found, Authenticatable):
-            sess.regenerate(destroy_old=True)
-            sess.user_id = found.auth_id()
+        self._start_session(request, found)
         set_current_user(found, remember=True)
         return found
 
     async def _verify_credentials(
         self, request: Request | None, email: str, password: str, hasher: Hasher
     ) -> U | None:
-        candidate = await self._users.find_by_email(email)
+        with reading_from_primary():  # a replica may still have the password from before a reset
+            candidate = await self._users.find_by_email(email)
         if candidate is None:
             await hasher.dummy_check()
             await self._dispatch(request, LoginFailed(email=email, user=None))
             return None
         if not isinstance(candidate, Authenticatable):
             raise authenticatable_type_error(candidate)
-        if not await hasher.check(password, candidate.auth_password()):
-            await self._dispatch(request, LoginFailed(email=email, user=candidate))
-            return None
-        return candidate
+        checked = candidate.auth_password()
+        if await hasher.check(password, checked):
+            try:
+                current = await self._load_current(candidate)
+            except UnauthorizedError:  # deleted during the slow check
+                current = None
+            # The password can have been replaced meanwhile, too.
+            if current is not None and (
+                current.auth_password() == checked
+                or await hasher.check(password, current.auth_password())
+            ):
+                return current
+        await self._dispatch(request, LoginFailed(email=email, user=candidate))
+        return None
 
     async def attempt(
         self, request: Request, email: str, password: str, *, remember: bool = False
     ) -> U | None:
         """Verify credentials, run dummy Argon2 check when missing, and log in on success."""
         await self._dispatch(request, Attempting(email=email, remember=remember))
-        found = await self._verify_credentials(request, email, password, self._get_hasher(request))
+        found = await self._verify_credentials(request, email, password, self._get_hasher())
         if found is None:
             return None
-        await self.login(request, found, remember=remember)
+        await self._start_login(request, found, found, remember=remember)
         return found
 
     async def attempt_throttled(
@@ -217,72 +378,88 @@ class SessionGuard[U]:
         return found
 
     async def login(self, request: Request, u: U, *, remember: bool = False) -> Cookie | None:
-        """Regenerate session, bind user, optionally rotate remember cookie, emit LoggedIn."""
-        if not isinstance(u, Authenticatable):
-            raise authenticatable_type_error(u)
-        sess = request.session
-        if sess is not None:
-            sess.regenerate(destroy_old=True)
-            sess.user_id = u.auth_id()
+        """Log ``u`` into a new session, optionally issue a remember cookie, emit LoggedIn."""
+        return await self._start_login(request, u, await self._load_current(u), remember=remember)
+
+    async def _start_login(
+        self, request: Request, u: U, stored: U, *, remember: bool
+    ) -> Cookie | None:
+        """Log ``u`` in with proofs made from ``stored``, the primary's copy of the same user."""
         cookie: Cookie | None = None
         if remember:
-            raw_token = secrets.token_urlsafe(32)
-            await self._users.update_remember_token(u, raw_token)
-            cookie = self._make_remember_cookie(request, u.auth_id(), raw_token)
-            queue_auth_cookie(cookie)
+            if not stored.remember_token():  # else keep it: other devices rely on it
+                await self._users.update_remember_token(stored, secrets.token_urlsafe(32))
+            u.set_remember_token(stored.remember_token())
+            cookie = self._queue_remember_cookie(request, stored)
+        elif self._cookie_name in request.cookies or self._read_remember_cookie(request):
+            self._queue_forget_cookie(request)  # it would log its user in again later
+        had_login = request.session is not None and request.session.user_id is not None
+        self._start_session(request, stored)
         set_current_user(u, remember=False)
-        await self._dispatch(request, LoggedIn(user=u, remember=remember))
+        try:
+            await self._dispatch(request, LoggedIn(user=u, remember=remember))
+        except BaseException:  # a listener refused the login, or ran out of time
+            if (sess := request.session) is not None:  # an error response still saves it
+                if had_login:
+                    sess.invalidate()  # the data belongs to whoever was logged in before
+                else:
+                    sess.user_id = None
+                    sess.forget(_LOGIN_KEY)
+                    sess.regenerate()
+            set_current_user(None)
+            self._queue_forget_cookie(request)
+            raise
+        if request.session is not None:
+            request.session.start_over()  # a new login: a logout elsewhere doesn't undo it
         return cookie
 
     async def logout(self, request: Request) -> Cookie:
-        """Invalidate current session, rotate remember token, clear user, emit LoggedOut."""
-        current = user()
-        if current is None and request.session is not None and request.session.user_id is not None:
-            current = await self._users.find_by_id(request.session.user_id)
-        if current is not None and isinstance(current, Authenticatable):
+        """Log out here and cancel the user's remember cookies on every device.
+
+        Emits LoggedOut. A listener that fails is reported and doesn't undo the logout.
+        """
+        current = await self._logged_in_user(request)
+        if current is not None:
             await self._users.update_remember_token(current, None)
+        return await self._end_session(request, current)
+
+    async def logout_current_device(self, request: Request) -> Cookie:
+        """Log out here only: remember cookies on the user's other devices keep working."""
+        return await self._end_session(request, await self._logged_in_user(request))
+
+    async def _logged_in_user(self, request: Request) -> U | None:
+        """Return who is logged in here, or was bound by ``via()`` or ``set_current_user()``."""
+        bound = user()
+        found = await self.authenticate_request(request)
+        if found is None and isinstance(bound, Authenticatable):
+            with reading_from_primary():
+                stored = await self._load_user(bound.auth_id())
+            return stored if _is_same_user(stored, bound) else None
+        return found
+
+    async def _end_session(self, request: Request, current: U | None) -> Cookie:
         if request.session is not None:
             request.session.invalidate()
         set_current_user(None)
-        forget = self._make_forget_cookie(request)
-        queue_auth_cookie(forget)
-        await self._dispatch(request, LoggedOut(user=current))
+        forget = self._queue_forget_cookie(request)
+        try:
+            await self._dispatch(request, LoggedOut(user=current))
+        except Exception as exc:  # raising here would keep the old session cookie in the browser
+            await request.report(exc, listener_for="LoggedOut")
         return forget
 
-    async def logout_current_device(self, request: Request) -> Cookie:
-        """Log out only the active device session and clear its remember cookie."""
-        return await self.logout(request)
-
-    async def logout_other_devices(
-        self,
-        request: Request,
-        current_password: str,
-        *,
-        session_store: Any = None,
-    ) -> int:
-        """Verify current password, rotate remember token, and revoke all other sessions."""
-        unit = current_unit()
-        current = unit.get_extra(AUTH_USER_SCOPE_KEY) if unit is not None else None
+    async def logout_other_devices(self, request: Request, current_password: str) -> None:
+        """Verify the current password, then log the user out everywhere but here."""
+        current = user()
         if current is None or not isinstance(current, Authenticatable):
             raise UnauthorizedError("Authentication required.")
-        if not await self.check_password(
-            current, current_password, hasher=self._get_hasher(request)
-        ):
+        stored = await self._load_current(current)
+        verified = stored.auth_password()
+        if not await self.check_password(stored, current_password):
             raise UnauthorizedError("Current password is incorrect.")
-        await self._users.update_remember_token(current, secrets.token_urlsafe(32))
-        store = session_store if session_store is not None else self._get_session_store(request)
-        invalidated = 0
-        sess = request.session
-        if store is not None and callable(getattr(store, "invalidate_user_sessions", None)):
-            invalidated = int(await store.invalidate_user_sessions(current.auth_id()))
-        if sess is not None:
-            sess.regenerate(destroy_old=True)
-            sess.user_id = current.auth_id()
-            if store is not None and callable(getattr(store, "write", None)):
-                app_cfg = getattr(request.app, "config", None) if request.app is not None else None
-                lifetime = float(getattr(getattr(app_cfg, "session", None), "lifetime", 7200.0))
-                await store.write(sess.id, sess.all(), lifetime, user_id=current.auth_id())
-        return invalidated
+        # The same password gets a new salt, so its hash changes and every other login ends.
+        hasher = self._get_hasher()
+        await self._replace_password(request, current, current_password, hasher, verified=verified)
 
     async def validate(self, email: str, password: str, *, hasher: Hasher | None = None) -> bool:
         """Return True iff email and password match a stored user without modifying session."""
@@ -299,8 +476,37 @@ class SessionGuard[U]:
     async def update_password(
         self, u: U, new_password: str, *, hasher: Hasher | None = None
     ) -> None:
-        """Hash new_password, persist it, and rotate remember_token via the Users provider."""
+        """Hash and store ``new_password``, and log ``u`` out everywhere but in this request."""
         h = hasher if hasher is not None else self._get_hasher()
-        hashed = await h.make(new_password)
+        unit = current_unit()
+        await self._replace_password(unit.request if unit is not None else None, u, new_password, h)
+
+    async def _replace_password(
+        self,
+        request: Request | None,
+        u: U,
+        password: str,
+        hasher: Hasher,
+        *,
+        verified: str | None = None,
+    ) -> None:
+        """Store ``password``, unless the hash is no longer the ``verified`` one."""
+        sess = request.session if request is not None else None
+        hashed = await hasher.make(password)
+        stored = await self._load_current(u)
+        if verified not in (None, stored.auth_password()):
+            raise UnauthorizedError("The password was changed by another request.")
+        renewed: list[str] = []
+        remembered: list[str] = []
+        if request is not None:
+            if sess is not None and self._holds_login(request, sess, stored):
+                renewed = [_sign_login(request, stored, _SESSION)]
+            if self._is_remembered(request, stored):
+                remembered = [_sign_login(request, stored, _REMEMBER)]
         await self._users.update_password(u, hashed)
         await self._users.update_remember_token(u, secrets.token_urlsafe(32))
+        # The old proofs count again if a transaction around this is rolled back.
+        if request is not None and renewed:
+            self._start_session(request, u, former_proofs=renewed)
+        if request is not None and remembered:
+            self._queue_remember_cookie(request, u, former_proofs=remembered)

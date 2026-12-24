@@ -598,9 +598,15 @@ msgstr[0] "La contraseña no debe superar {n} carácter."
 msgstr[1] "La contraseña no debe superar los {n} caracteres."
 msgstr[2] "La contraseña no debe superar los {n} caracteres."
 
+msgid "The password was changed by another request."
+msgstr "Otra petición ha cambiado la contraseña."
+
 #, python-brace-format
 msgid "The selected {field} is invalid."
 msgstr "El valor elegido en {field} no es válido."
+
+msgid "The session of this OAuth login has ended."
+msgstr "La sesión de este inicio con OAuth ha terminado."
 
 msgid "The value must be an uploaded file."
 msgstr "El valor debe ser un archivo subido."

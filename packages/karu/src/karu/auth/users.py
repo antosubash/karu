@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import hmac
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 from karu import model
 from karu._internal.scope import require_app
-from karu.auth.contracts import Authenticatable, Users, authenticatable_type_error
+from karu.auth.contracts import (
+    Authenticatable,
+    MustVerifyEmail,
+    Users,
+    authenticatable_type_error,
+)
 from karu.db.connection import DB
 from karu.db.dialect import validate_identifier
 
@@ -37,6 +40,9 @@ class ModelUsers[U]:
         self._spec = model.model_spec(model_cls)
         self._email_col = validate_identifier(email_col)
         self._password_col = validate_identifier(password_col)
+        fields = {column: field for field, column in self._spec.field_to_column.items()}
+        self._email_field = fields.get(self._email_col, self._email_col)
+        self._password_field = fields.get(self._password_col, self._password_col)
         self._remember_token_col = validate_identifier(remember_token_col)
         self._db = db
 
@@ -46,63 +52,77 @@ class ModelUsers[U]:
         db: DB = require_app("karu.auth.ModelUsers").db
         return db
 
-    def _coerce_id(self, user_id: int | str) -> int | str:
-        if isinstance(user_id, str) and user_id.isdigit():
-            pk_type = self._spec.field_types.get(self._spec.pk_field)
-            if pk_type is int or int in get_args(pk_type):
+    def _coerce_id(self, user_id: int | str) -> int | str | None:
+        """Convert an id to the key's type; None if it can't be one, such as another table's."""
+        pk_type = self._spec.field_types.get(self._spec.pk_field)
+        types = get_args(pk_type) or (pk_type,)
+        if str in types:
+            return user_id if type(user_id) in types else str(user_id)
+        if int in types and isinstance(user_id, str):
+            try:
                 return int(user_id)
+            except ValueError:
+                return None
         return user_id
 
     async def find_by_id(self, user_id: int | str) -> U | None:
         pk = self._coerce_id(user_id)
+        if pk is None:
+            return None
         found: U | None = await model.find(self._model_cls, pk, db=self._resolve_db())
         return found
 
     async def find_by_email(self, email: str) -> U | None:
-        normalized = email.strip().lower()
-        found: U | None = (
-            await model.query(self._model_cls, db=self._resolve_db())
-            .where(self._email_col, normalized)
-            .first()
-        )
-        return found
+        """Find the user by the address as typed or in lower case.
 
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> U | None:
-        if not raw_token:
-            return None
-        candidate = await self.find_by_id(user_id)
-        if candidate is None or not isinstance(candidate, Authenticatable):
-            return None
-        stored_hash = candidate.remember_token()
-        if not stored_hash:
-            return None
-        expected_hash = hash_remember_token(raw_token)
-        if not hmac.compare_digest(stored_hash, expected_hash):
-            return None
-        return candidate
+        Store addresses in lower case: one saved as ``Ada@Example.com`` is only found when typed
+        exactly like that, because ``lower(column)`` couldn't use the column's index.
+        """
+        typed = email.strip()
+        matches: list[U] = (
+            await model.query(self._model_cls, db=self._resolve_db())
+            .where_in(self._email_col, sorted({typed, typed.lower()}))
+            .get()
+        )
+        exact = (u for u in matches if getattr(u, self._email_field) == typed)
+        return next(exact, matches[0] if matches else None)
+
+    def _require_own(self, user: U) -> Authenticatable:
+        if not isinstance(user, Authenticatable):
+            raise authenticatable_type_error(user)
+        # The id of a user from another table would name someone else's row here.
+        if type(user) is not self._model_cls:
+            stores = self._model_cls.__name__
+            raise TypeError(
+                f"This ModelUsers stores {stores}, not {type(user).__name__}: use the provider "
+                f"for {type(user).__name__}."
+            )
+        return user
+
+    async def _update(self, user: U, column: str, value: Any) -> None:
+        user_id = self._require_own(user).auth_id()
+        rows = self._resolve_db().table(self._spec.table)
+        await rows.where(self._spec.pk_column, user_id).update({column: value})
 
     async def update_remember_token(self, user: U, raw_token: str | None) -> None:
-        if not isinstance(user, Authenticatable):
-            raise authenticatable_type_error(user)
         hashed = hash_remember_token(raw_token) if raw_token is not None else None
-        user.set_remember_token(hashed)
-        db = self._resolve_db()
-        await (
-            db.table(self._spec.table)
-            .where(self._spec.pk_column, user.auth_id())
-            .update({self._remember_token_col: hashed})
-        )
+        await self._update(user, self._remember_token_col, hashed)
+        cast(Authenticatable, user).set_remember_token(hashed)
 
     async def update_password(self, user: U, hashed_password: str) -> None:
-        if not isinstance(user, Authenticatable):
-            raise authenticatable_type_error(user)
-        db = self._resolve_db()
-        await (
-            db.table(self._spec.table)
-            .where(self._spec.pk_column, user.auth_id())
-            .update({self._password_col: hashed_password})
-        )
-        target: Any = user
-        if hasattr(target, self._password_col):
-            with contextlib.suppress(AttributeError):
-                setattr(target, self._password_col, hashed_password)
+        await self._update(user, self._password_col, hashed_password)
+        setattr(user, self._password_field, hashed_password)
+
+    async def mark_email_as_verified(self, user: U) -> None:
+        if not isinstance(user, MustVerifyEmail):
+            raise TypeError(f"User {type(user).__name__} must implement MustVerifyEmail.")
+        self._require_own(user)
+        before = {field: getattr(user, field) for field in self._spec.field_to_column}
+        user.mark_email_as_verified()
+        changes = {
+            field: getattr(user, field)
+            for field, value in before.items()
+            if getattr(user, field) != value
+        }
+        if changes:
+            await model.update(user, changes, db=self._resolve_db())

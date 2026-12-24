@@ -242,9 +242,6 @@ class _Users:
     async def find_by_email(self, email: str) -> _User | None:
         return None
 
-    async def find_by_remember_token(self, user_id: int | str, raw_token: str) -> _User | None:
-        return None
-
     async def update_remember_token(self, user: _User, raw_token: str | None) -> None:
         return None
 

@@ -196,7 +196,7 @@ def test_session_api_flash_errors_and_lifecycle() -> None:
     new_id = sess.regenerate(destroy_old=True)
     assert new_id != old_id
     assert old_id in sess.old_ids
-    assert sess.token() == old_tok
+    assert sess.token() != old_tok
 
     inv_id = sess.invalidate()
     assert inv_id != new_id

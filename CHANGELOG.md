@@ -11,7 +11,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 
 ### Added
 
-- **Scoped Feature Flags (`karu.feature`):** Per-`App` `FeatureManager` with `UnitScope`-isolated memoization, `MemoryFeatureStore`, `DatabaseFeatureStore` (`features_migration()`), `RequireFeature` route middleware, `feature:purge` CLI command, `FeatureFake`, and `contract_feature_store`.
+- **Scoped Feature Flags (`karu.feature`):** Per-`App` `FeatureManager` with `UnitScope`-isolated memoization, `MemoryFeatureStore`, `DatabaseFeatureStore` (`features_migration()`), `feature.for_everyone()` to activate, deactivate or forget a flag for every stored scope, `RequireFeature` route middleware, `feature:purge` CLI command, `FeatureFake`, and `contract_feature_store`.
 - **Notifications (`karu.notification`):** Multi-channel `NotificationManager` (`mail`, `database` with `notifications_migration()`, `broadcast`, `ShouldQueue`), custom channels, `NotificationFake`, and `contract_notification_channel`.
 - **Full-Text & Vector Search (`karu.search`, `karu.db`):** `SearchManager` with 4 engines (`Null`, `Memory`, `Database` with `search_documents_migration()`, `PgVector` with `pgvector_documents_migration()`), model lifecycle auto-sync, `without_syncing_to_search()`, `search:import` / `search:flush` / `search:status` CLI commands, `SearchFake`, `contract_search_engine`, and `Query.where_full_text()` / `Query.order_by_vector_distance()`.
 - **Realtime Live Inertia Props (`karu.inertia`):** `karu.inertia.live()` (`LiveProp`) and `broadcast_live()` over Reverb, starter `useLiveProps.ts` React hook (defaulting to `/ws` to match `reverb:start`), and `AssertableInertia.has_live()`.

@@ -186,7 +186,7 @@ Every package and subpackage in the reference framework maps cleanly to a module
 | `cache` | `karu.cache` | `Store` / `ManyStore` / `PruningStore` protocols, lazy selectors (`use()`, `memo()`, `lock()`, `restore_lock()`, `force_release_lock()`), `MemoryStore`, `FileStore`, `DatabaseStore`, `RedisCacheStore`, `FailoverStore`, `DiscardStore`, `get`/`many`/`pull`/`has`/`put`/`put_many`/`add`/`compare_and_swap`/`touch`/`increment`/`remember`/`flexible` (SWR)/`forget`/`flush`, per-request `memo()`, `AtomicLock` / `LockTimeoutError`, `cache:clear`, `cache:prune` | Custom over memory / file / DB / Redis |
 | `rate` | `karu.rate` | `Limit`, `Quota`, `TooManyAttemptsError`, guest/login limits by IPv4 address or IPv6 `/64` network (`r.ip_network()`), `per_second()`, `per_minute()`, `per_hour()`, `per_day()`, `per()`, `attempt()`, `check()`, `hit()`, `clear()` | Custom over `karu.cache` |
 | `storage` | `karu.storage` | `Disk`, `File`, `Metadata`, `SignedRequest`, `local` / `public` (mounted as explicit `GET|HEAD|PUT` routes at `/storage`) / `s3` (`connect_timeout` & `timeout`) / `memory` fake drivers, `build()`, `stat()` (replaces `metadata`), `path()` / `disk.path()`, streams, copy/move, temporary signed URLs (signed download filenames & upload content types) | **`obstore`** (Rust, optional `[storage]`) + local stdlib |
-| `feature` | `karu.feature` | `Scope`, `Global`, `Flag[S, V]`, `define()`, `active()`, `value()`, `activate()`, `deactivate()`, `forget()`, `all()`, `load()`, `for_everyone()` *(step 2)*, `MemoryStore`, `DatabaseStore`, `RequireFeature` middleware, `feature:purge` | Custom over `karu.db` / `karu.lottery` |
+| `feature` | `karu.feature` | `Scope`, `Global`, `Flag[S, V]`, `define()`, `active()`, `value()`, `activate()`, `deactivate()`, `forget()`, `all()`, `load()`, `for_everyone()`, `MemoryStore`, `DatabaseStore`, `RequireFeature` middleware, `feature:purge` | Custom over `karu.db` / `karu.lottery` |
 
 ### 3.8 Events, Queues, Workflows, Scheduling, Tasks, Broadcasting, HTTP Client & Process
 
@@ -245,7 +245,7 @@ First, because it makes every later step smaller, and because everything here ex
 
 **Done when:** none of those names is left in the framework code, guides, or templates, and choosing a removed driver (such as `QUEUE_DRIVER=sqs`) stops startup with the usual "unsupported" error.
 
-### Step 2: Change a feature flag for everyone
+### Step 2: Change a feature flag for everyone *(Done)*
 
 A rollout can set a flag for one user at a time today, but not finish for all of them.
 
@@ -346,7 +346,7 @@ What each phase delivered. Work that is left is in [Remaining work](#4-remaining
 - **Extension (`v0.2.0`)**: `karu.notification` + fake.
 - **Exit criteria**: Real-container integration tests pass against RustFS and Mailpit with matching `karu.testing.contracts` fake parity.
 
-### Phase 7 — Broadcasting (Reverb), Inertia Live Props, Feature Flags, Search & Tracing *(Broadcasting and tracing complete in `v0.1.0`; the rest on `main` for `v0.2.0`, with a feature flag addition in step 2)*
+### Phase 7 — Broadcasting (Reverb), Inertia Live Props, Feature Flags, Search & Tracing *(Broadcasting and tracing complete in `v0.1.0`; the rest on `main` for `v0.2.0`)*
 - **Packages**: `karu.broadcast` + `karu.reverb` (`MiddlewareStacks.reverb`, defaults `127.0.0.1` + `APP_URL` origin, bounded outbox dropping slow consumers, fail-fast on `workers > 1` without Redis pub/sub, reject `:` in `socket_id`/`channel_name`, untrusted `channel_data` hardening, `BroadcastFake`), `inertia.live()`, `karu.feature`, `karu.search` (`database`/`pgvector`/`memory`), `karu.tracing` (per-`App` OTel `TracerProvider`).
 - **Exit criteria**: Live WebSocket broadcast reaches a real browser; search and scoped feature flags pass integration tests.
 

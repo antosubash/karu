@@ -129,6 +129,31 @@ class ScopedFeatures:
         await self._manager.forget(name, scope=self._scope)
 
 
+class EveryoneFeatures:
+    """Change a feature flag for every scope at once; each call returns how many it changed.
+
+    ``activate`` and ``deactivate`` only touch scopes that already have a stored value. A scope
+    that was never checked still runs the flag's resolver on its first check.
+    """
+
+    __slots__ = ("_manager",)
+
+    def __init__(self, manager: FeatureManager) -> None:
+        self._manager = manager
+
+    async def activate(self, name: str, value: Any = True) -> int:
+        """Set ``value`` (default ``True``) on every stored scope of ``name``."""
+        return await self._manager.update_all(name, value)
+
+    async def deactivate(self, name: str) -> int:
+        """Set ``False`` on every stored scope of ``name``."""
+        return await self._manager.update_all(name, False)
+
+    async def forget(self, name: str) -> int:
+        """Delete every stored value of ``name`` so each scope is resolved again."""
+        return await self._manager.purge([name])
+
+
 class FeatureManager:
     """Per-App scoped feature flag manager with UnitScope-isolated memoization."""
 
@@ -170,10 +195,7 @@ class FeatureManager:
         if not overwrite and key in self._definitions:
             raise ValueError(f"Duplicate feature flag name: {key!r}.")
         self._definitions[key] = resolver
-        memo = self._memo(create=False)
-        if memo is not None:
-            for cache_key in [k for k in memo if k[0] == key]:
-                del memo[cache_key]
+        self.drop_memos({key})
 
     def _unit_bucket[T](
         self,
@@ -232,6 +254,12 @@ class FeatureManager:
         memo = self._memo(create=False)
         if memo is not None:
             memo.pop((name, scope_key), None)
+
+    def drop_memos(self, names: set[str]) -> None:
+        memo = self._memo(create=False)
+        if memo is not None:
+            for key in [k for k in memo if k[0] in names]:
+                del memo[key]
 
     def flush_cache(self) -> None:
         """Clear the active UnitScope's feature memoization cache for this manager."""
@@ -330,6 +358,18 @@ class FeatureManager:
         """Return a lightweight ``ScopedFeatures`` view bound to ``scope``."""
         return ScopedFeatures(self, scope)
 
+    def for_everyone(self) -> EveryoneFeatures:
+        """Return an ``EveryoneFeatures`` view that changes a flag for every stored scope."""
+        return EveryoneFeatures(self)
+
+    async def update_all(self, name: str, value: Any) -> int:
+        """Overwrite every stored value of ``name`` and return how many scopes changed."""
+        key = validate_feature_name(name)
+        updated = await self._store.update_all(key, value)
+        self._watch_tx_rollback()
+        self.drop_memos({key})
+        return updated
+
     async def activate(self, name: str, scope: Any = None, value: Any = True) -> None:
         """Persist ``value`` (default ``True``) for ``(name, scope)`` and update memo."""
         key = validate_feature_name(name)
@@ -360,11 +400,7 @@ class FeatureManager:
         if normalized is None:
             self.flush_cache()
         else:
-            memo = self._memo(create=False)
-            if memo is not None:
-                target = set(normalized)
-                for key in [k for k in memo if k[0] in target]:
-                    del memo[key]
+            self.drop_memos(set(normalized))
         return removed
 
     async def stored_names(self) -> list[str]:

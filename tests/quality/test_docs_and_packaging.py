@@ -28,6 +28,8 @@ from karu.schema import Schema
 from karu.seed import FunctionSeeder, seeder
 from karu.web import Request, Response, json_response
 
+pytestmark = pytest.mark.docs
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STARTER_SKILLS_DIR = REPO_ROOT / "starter" / ".agents" / "skills"
 TEMPLATE_SKILLS_DIR = (

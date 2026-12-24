@@ -12,6 +12,8 @@ import pytest
 import karu
 from karu import App, Registrar
 
+pytestmark = pytest.mark.docs
+
 DOCS = sorted((Path(karu.__file__).parent / "docs").glob("*.md"))
 SKILLS = sorted((Path(karu.__file__).parent / "_starter_template" / ".agents").rglob("*.md"))
 _SPAN = re.compile(r"`([^`\n]+)`")

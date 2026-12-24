@@ -13,6 +13,8 @@ KARU_SRC = Path(__file__).resolve().parents[2] / "packages" / "karu" / "src" / "
 MAX_FILE_LINES = 600
 
 BANNED_MODULE_PREFIXES = ("alembic.op", "sqlalchemy.orm", "pickle")
+# Where SQLAlchemy's ORM belongs. Everything else opens sessions with `db.session()`.
+ORM_MODULES = ("db/_session.py", "orm/", "testing/contracts/")
 BANNED_IMPORT_NAMES = frozenset(
     {
         "BaseHTTPMiddleware",
@@ -39,16 +41,18 @@ def _matches_prefix(module: str, prefix: str) -> bool:
 def _find_banned_imports(path: Path) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     rel = path.relative_to(KARU_SRC)
+    may_use_orm = rel.as_posix().startswith(ORM_MODULES)
+    prefixes = [p for p in BANNED_MODULE_PREFIXES if not (may_use_orm and p == "sqlalchemy.orm")]
     hits: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                for prefix in BANNED_MODULE_PREFIXES:
+                for prefix in prefixes:
                     if _matches_prefix(alias.name, prefix):
                         hits.append(f"{rel}:{node.lineno}: import {alias.name}")
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
-            for prefix in BANNED_MODULE_PREFIXES:
+            for prefix in prefixes:
                 if _matches_prefix(mod, prefix):
                     hits.append(f"{rel}:{node.lineno}: from {mod} import ...")
             banned_members = BANNED_FROM_IMPORTS.get(mod)

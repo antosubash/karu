@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import itertools
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from karu._internal.protocols import NoOpTracer
-from karu.db._sqlite import begin_as_writer
+from karu.db._session import open_session
+from karu.db._sqlite import begin_as_writer, finish_even_if_cancelled
 from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
 from karu.db.engine import (
@@ -133,6 +133,18 @@ class DB:
             yield tx
 
     @contextlib.asynccontextmanager
+    async def session(self, *, read_only: bool = False) -> AsyncGenerator[AsyncSession]:
+        """Open a SQLAlchemy session for one transaction.
+
+        It joins the open transaction, as a savepoint, or starts one. It is committed when the
+        block ends and rolled back when the block raises. ``read_only=True`` makes the
+        database refuse changes. When no transaction is open, it may read from a replica and
+        doesn't lock SQLite.
+        """
+        async with open_session(self, read_only=read_only) as session:
+            yield session
+
+    @contextlib.asynccontextmanager
     async def sqlite_transaction_without_foreign_keys(self) -> AsyncGenerator[TransactionScope]:
         """Open a root transaction on a connection that doesn't enforce foreign keys."""
         conn = await open_connection(self.primary_engine, self.dialect.name)
@@ -154,16 +166,8 @@ class DB:
                 await conn.close()
 
         async def release() -> None:
-            # Finish even when cancelled, or the pool gets a connection without the checks.
-            task, cancelled = asyncio.create_task(restore()), None
-            while not task.done():
-                try:
-                    await asyncio.wait({task})
-                except asyncio.CancelledError as exc:
-                    cancelled = exc
-            if cancelled is not None:
-                raise cancelled
-            task.result()
+            # Or the pool gets a connection without the checks.
+            await finish_even_if_cancelled(restore())
 
         try:
             await driver.execute("PRAGMA foreign_keys = OFF")
@@ -190,6 +194,7 @@ class DB:
         force_writer: bool = False,
         retry: bool = False,
         undo_on_error: bool = False,
+        tx: TransactionScope | None = None,
     ) -> T:
         if is_write and self.sticky:
             mark_sticky(self.identity)
@@ -207,7 +212,7 @@ class DB:
         )
         async with span_cm as span:
             try:
-                tx = self.active_tx()
+                tx = tx or self.active_tx()
                 if tx is not None:
                     return await run_in_tx(
                         tx,

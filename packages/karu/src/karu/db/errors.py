@@ -6,7 +6,7 @@ from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 from types import MappingProxyType
 
-from sqlalchemy.exc import DataError, DBAPIError
+from sqlalchemy.exc import DataError, DBAPIError, MultipleResultsFound, NoResultFound
 
 from karu._internal.errors import KaruError
 
@@ -170,6 +170,10 @@ def translate_db_error(exc: BaseException, dialect: str) -> DBError:
     """Map a driver or SQLAlchemy exception to a typed DBError subclass."""
     if isinstance(exc, DBError):
         return exc
+    if isinstance(exc, NoResultFound):
+        return NotFoundError(str(exc))
+    if isinstance(exc, MultipleResultsFound):
+        return MultipleRowsError(str(exc))
     mapped = _translate_constraint(exc, dialect)
     if mapped is not None:
         return mapped

@@ -6,6 +6,8 @@ import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from karu._internal.errors import ScopeError
 from karu._internal.scope import get_attr_without_masking, require_app
 from karu.config.models import DatabaseConfig
@@ -92,6 +94,7 @@ __all__ = [
     "select",
     "select_first",
     "select_one",
+    "session",
     "table",
     "transaction",
     "translate_db_error",
@@ -165,6 +168,13 @@ def table(name: str) -> Query:
 async def transaction() -> AsyncGenerator[TransactionScope]:
     async with current().transaction() as tx:
         yield tx
+
+
+@contextlib.asynccontextmanager
+async def session(*, read_only: bool = False) -> AsyncGenerator[AsyncSession]:
+    """Open a SQLAlchemy session on the app's database. See ``DB.session``."""
+    async with current().session(read_only=read_only) as sess:
+        yield sess
 
 
 async def select(

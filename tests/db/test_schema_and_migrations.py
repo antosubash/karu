@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -230,22 +229,3 @@ async def test_app_boot_validation_events_and_lazy_db_shutdown(tmp_path: Path) -
         assert row is not None and "2026-07-01" in str(row["ran_at"])
     finally:
         await mem_db.close()
-
-
-def test_no_global_alembic_op_or_sqlalchemy_orm_imports() -> None:
-    src_root = Path(__file__).resolve().parents[2] / "packages" / "karu" / "src" / "karu"
-    forbidden: list[str] = []
-    for path in sorted(src_root.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "alembic.op" or alias.name.startswith("sqlalchemy.orm"):
-                        forbidden.append(f"{path}:{node.lineno}: import {alias.name}")
-            elif isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                if mod == "alembic.op" or mod.startswith("sqlalchemy.orm"):
-                    forbidden.append(f"{path}:{node.lineno}: from {mod} import ...")
-                if mod == "alembic" and any(a.name == "op" for a in node.names):
-                    forbidden.append(f"{path}:{node.lineno}: from alembic import op")
-    assert forbidden == [], f"Forbidden imports detected: {forbidden}"

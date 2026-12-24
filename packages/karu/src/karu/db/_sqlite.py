@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Coroutine, Mapping
 from typing import Any
 
 from sqlalchemy import event
@@ -14,6 +15,7 @@ __all__ = [
     "MEMORY_POOL_TIMEOUT",
     "begin_as_writer",
     "configure_sqlite_events",
+    "finish_even_if_cancelled",
     "is_sqlite_memory",
 ]
 
@@ -29,6 +31,19 @@ async def begin_as_writer(conn: AsyncConnection) -> AsyncConnection:
     the option.
     """
     return await conn.execution_options(**{_BEGIN_OPTION: "BEGIN IMMEDIATE"})
+
+
+async def finish_even_if_cancelled(cleanup: Coroutine[Any, Any, None]) -> None:
+    """Wait for ``cleanup`` to end, and only then raise a cancellation that arrived meanwhile."""
+    task, cancelled = asyncio.create_task(cleanup), None
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled
+    task.result()
 
 
 def is_sqlite_memory(url: str) -> bool:

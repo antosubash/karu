@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import importlib
 import os
 import signal
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models.function import FunctionModel
 
 from app.bootstrap import STARTER_ROOT, create_options
 from app.models import Note
@@ -21,7 +24,7 @@ from karu.crypt import generate_key
 from karu.inertia import broadcast_live
 from karu.reverb import serve as reverb_serve
 from karu.routing import Router
-from karu.testing import live_server
+from karu.testing import fake_ai, live_server
 from karu.web.websocket import WebSocket
 
 
@@ -83,6 +86,7 @@ async def starter_server(tmp_path: Path) -> AsyncGenerator[tuple[str, App]]:
             "APP_KEY": generate_key(),
             "DB_URL": f"sqlite+aiosqlite:///{db_path}",
             "SESSION_SECURE_COOKIE": "false",
+            "AI_CONVERSATION_STORE": "database",
         },
         root=STARTER_ROOT,
     )
@@ -312,3 +316,96 @@ async def test_e2e_guards_fail_in_ci_and_preserve_unexpected_errors(
         await _launch_chromium(_FakePW(RuntimeError("Executable doesn't exist")))
     with pytest.raises(RuntimeError, match="sandbox crashed"):
         await _launch_chromium(_FakePW(RuntimeError("sandbox crashed")))
+
+
+@pytest.mark.e2e
+async def test_starter_chat_streams_stops_and_survives_a_reload(
+    starter_server: tuple[str, App],
+    browser_page: tuple[Any, list[str], list[str]],
+) -> None:
+    async def slowly(messages: list[ModelMessage], info: Any) -> AsyncIterator[str]:
+        for i in range(400):
+            yield f"word{i} "
+            await asyncio.sleep(0.02)
+
+    base_url, app = starter_server
+    page, console_errors, page_errors = browser_page
+    answers = page.locator("article[data-role=assistant]")
+
+    # Plain HTTP on a local network has no crypto.randomUUID.
+    await page.add_init_script("delete Crypto.prototype.randomUUID")
+    with fake_ai(app, "You have no notes yet.") as fake:
+        await page.goto(f"{base_url}/chat", wait_until="networkidle")
+        await page.get_by_label("Message").fill("What do my notes say?")
+        await page.get_by_role("button", name="Send").click()
+        await page.get_by_text("You have no notes yet.").wait_for()
+        await page.get_by_role("button", name="Send").wait_for()
+        fake.assert_prompted("assistant", "What do my notes say?", times=1)
+
+    # A message that fails goes back into the input, and nothing of it stays in the chat.
+    with fake_ai(app, []):
+        await page.get_by_label("Message").fill("Lost?")
+        await page.get_by_role("button", name="Send").click()
+        await page.get_by_role("alert").wait_for()
+        assert await page.get_by_label("Message").input_value() == "Lost?"
+        assert await page.locator("article").count() == 2
+        await page.get_by_label("Message").fill("")
+
+    # So does one that a redirect to a page swallowed.
+    await page.route("**/chat", lambda route: route.fulfill(content_type="text/html", body="Hi"))
+    await page.get_by_label("Message").fill("Where to?")
+    await page.get_by_role("button", name="Send").click()
+    await page.wait_for_function("document.querySelector('#chat-message').value === 'Where to?'")
+    assert await page.locator("article").count() == 2
+    await page.unroute("**/chat")
+
+    # And one that never reached the server. An answer that was cut off says so.
+    await page.route("**/chat", lambda route: route.abort())
+    await page.get_by_label("Message").fill("Offline?")
+    await page.get_by_role("button", name="Send").click()
+    await page.get_by_text("could not be reached").wait_for()
+    assert await page.get_by_label("Message").input_value() == "Offline?"
+    assert [e for e in console_errors if "ERR_FAILED" not in e] == []
+    console_errors.clear()  # the browser logs the request that failed on purpose
+    await page.unroute("**/chat")
+
+    cut_off = 'data: {"type":"text-start"}\n\n'  # as when the server restarts
+    await page.route(
+        "**/chat", lambda route: route.fulfill(content_type="text/event-stream", body=cut_off)
+    )
+    await page.get_by_role("button", name="Send").click()
+    await page.get_by_text("The answer was cut off.").wait_for()
+    await page.unroute("**/chat")
+    await page.get_by_label("Message").fill("")
+
+    # The browser restores the page as it was first loaded, before the answer.
+    await page.get_by_role("link", name="Back to Welcome").click()
+    await page.wait_for_url(f"{base_url}/")
+    await page.go_back()
+    await page.get_by_text("You have no notes yet.").wait_for()
+
+    with fake_ai(app, FunctionModel(stream_function=slowly)):
+        await page.get_by_label("Message").fill("Tell me more")
+        await page.get_by_role("button", name="Send").click()
+        await page.get_by_text("word5 ").wait_for()
+        await page.get_by_role("button", name="Stop").click()
+        await page.get_by_role("button", name="Send").wait_for()
+
+    # The answer that was stopped is still there after a reload, because the server saved it.
+    async with asyncio.timeout(5):
+        while True:
+            [record] = await app.ai.conversations.read_records()
+            entries = await app.ai.conversations.load_entries(record.conversation_id)
+            if entries is not None and len(entries) == 4:
+                break
+            await asyncio.sleep(0.01)
+    await page.reload(wait_until="networkidle")
+    assert await answers.count() == 2
+    stopped = await answers.nth(1).inner_text()
+    assert stopped.startswith("word0 word1 ")
+    assert "word399" not in stopped
+
+    await page.get_by_role("button", name="New chat").click()
+    await page.get_by_text("Ask something about your notes.").wait_for()
+    assert console_errors == []
+    assert page_errors == []

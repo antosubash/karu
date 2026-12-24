@@ -5,6 +5,12 @@ All notable changes to **Karu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **AI agents (`karu.ai`, optional extra `karu[ai]`):** Pydantic AI agents get the app's model (`AI_MODEL`, `Options(ai_model=...)`), its API keys from `.env`, and its tracer through the `ai.Karu()` capability. `ai.chat()` streams answers in the Vercel AI SDK's format and saves the conversation, also when the client leaves halfway. Conversations are kept in SQLite or PostgreSQL (`ai.conversations_migration()`, `ai:prune`) and belong to one user. Tests use `client.fake_ai()` and `contract_conversation_store`. The starter app has a chat page.
+
 ## [0.2.0] - 2026-12-24
 
 Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
@@ -46,6 +52,11 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Startup, logging and console fixes:** When startup fails, the shutdown hooks that a package registered after its startup hooks are skipped if those never ran. Records sent through Python's `logging` reach the app logger in `main.py` commands and ASGI servers. Console options that take a value according to the command's `usage` accept `--times 3` as well as `--times=3` in `c.options`; list them in `value_options` when `usage` doesn't show it.
 - **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.
 - **Typed `@job`:** A decorated class keeps its type, and a decorated function is typed as a factory for its job.
+- **Routing and request fixes:**
+  - *Security:* A client can no longer choose the app's host or scheme with its own `Forwarded` header behind a proxy that uses `X-Forwarded-*`, or by sending its own `X-Forwarded-Host`, `-Proto` or `-Port` through a proxy that appends to them. With several proxies, list them all in `TRUSTED_PROXIES`: `*` believes only the nearest one. A malformed port in `Host` no longer crashes the request. Responses that set cookies are always marked `private`, so a CDN can't hand out one visitor's session. Throttles with different limits no longer share a count.
+  - *Limits and bodies:* A route's `limits()` can be higher than the global ones. A streamed response can read the request body without losing parts of it. A JSON request without a body counts as no input in `input()`, `all_input()` and `validate()`.
+  - *Errors:* Errors inside a stream, or from sending a missing file, are reported. A `TimeoutError` from your own code is no longer reported as a `408`. An `Errors(render=...)` hook that raises falls back to the default response, and one that raises an `HttpError`, such as `abort(404)`, answers with that error. Errors from global middleware carry CORS headers. A stream notices that the client left even behind a large unread request body. Routes under the API prefix always answer errors in JSON unless they set `json_only(False)`.
+  - *Routing:* `without()` also skips middleware from enclosing groups. Request paths keep leading and trailing spaces. `redirect()` and `created(location=...)` accept non-ASCII URLs. `CacheHeaders` leaves redirects and form posts alone unless its value forbids reuse. CORS origins match with or without the default port. An `SSEEvent` with only a comment no longer triggers `onmessage`.
 - **Unsupported databases stop startup:** A `DB_URL` or `DB_READ_URLS` with an unknown scheme, such as `mysql://`, now fails at startup instead of at the first query.
 - **Breaking: Python names for modules, routes and requests:** Change these when you upgrade from `0.1.0`:
   - `karu.str`, `karu.json` and `karu.date` are now `karu.strings`, `karu.jsonlib` and `karu.dates`, so they no longer hide Python's own names. The response builder `karu.web.json()` is now `json_response()`.

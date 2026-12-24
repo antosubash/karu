@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self
 
 from karu._internal.routepattern import PARAM_TYPE_PATTERNS
+from karu.middleware.base import exclude_middleware
 from karu.web.body import Limits
 from karu.web.request import Request
 from karu.web.response import Response
@@ -55,6 +56,7 @@ class Route:
     route_name: str = ""
     route_domain: str = ""
     route_stack: str = "web"
+    group_middleware: tuple[Any, ...] = ()
     route_middleware: tuple[Any, ...] = ()
     route_without: tuple[Any, ...] = ()
     route_limits: Limits | None = None
@@ -62,7 +64,7 @@ class Route:
     route_constraints: dict[str, Callable[[str], bool]] = field(default_factory=dict)
     route_param_types: dict[str, str] = field(default_factory=dict)
     route_openapi: OpenAPIMeta | None = None
-    is_json_only: bool = False
+    is_json_only: bool | None = None  # None: decided by the API prefix
     is_precognitive: bool = False
     _name_prefix: str = ""
 
@@ -83,7 +85,9 @@ class Route:
         return self
 
     def without(self, *items: Any) -> Self:
+        """Skip middleware from the stack and the enclosing groups, not the route's own."""
         self.route_without = (*self.route_without, *items)
+        self.group_middleware = exclude_middleware(self.group_middleware, items)
         return self
 
     def limits(self, value: Limits) -> Self:
@@ -181,20 +185,7 @@ class RouteGroup:
         self._scope = scope if scope is not None else GroupScope()
 
     def _clone(self, **changes: Any) -> RouteGroup:
-        updated = GroupScope(
-            prefix=changes.get("prefix", self._scope.prefix),
-            name_prefix=changes.get("name_prefix", self._scope.name_prefix),
-            domain=changes.get("domain", self._scope.domain),
-            stack=changes.get("stack", self._scope.stack),
-            middleware=changes.get("middleware", self._scope.middleware),
-            without=changes.get("without", self._scope.without),
-            limits=changes.get("limits", self._scope.limits),
-            timeout=changes.get("timeout", self._scope.timeout),
-            constraints=dict(changes.get("constraints", self._scope.constraints)),
-            json_only=changes.get("json_only", self._scope.json_only),
-            precognitive=changes.get("precognitive", self._scope.precognitive),
-        )
-        return RouteGroup(self._router, updated)
+        return RouteGroup(self._router, replace(self._scope, **changes))
 
     def prefix(self, value: str) -> RouteGroup:
         return self._clone(prefix=join_prefix(self._scope.prefix, value))
@@ -221,9 +212,9 @@ class RouteGroup:
         return self._clone(timeout=seconds)
 
     def where(self, param: str, constraint: Constraint) -> RouteGroup:
-        constraints = dict(self._scope.constraints)
-        constraints[param] = _to_constraint_fn(constraint)
-        return self._clone(constraints=constraints)
+        return self._clone(
+            constraints={**self._scope.constraints, param: _to_constraint_fn(constraint)}
+        )
 
     def json_only(self, flag: bool = True) -> RouteGroup:
         return self._clone(json_only=flag)

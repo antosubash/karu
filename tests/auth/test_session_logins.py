@@ -480,7 +480,8 @@ async def test_request_that_regenerates_the_session_does_not_undo_logout(driver:
         assert await site.status("/me") == 401
 
 
-async def test_password_change_still_running_does_not_undo_logout() -> None:
+@pytest.mark.parametrize("logout", ["/logout", "/logout-here"])
+async def test_password_change_still_running_does_not_undo_logout(logout: str) -> None:
     started, finish = asyncio.Event(), asyncio.Event()
 
     async def change(request: Request) -> Response:
@@ -492,10 +493,10 @@ async def test_password_change_still_running_does_not_undo_logout() -> None:
         return no_content()
 
     async with _site("memory", handlers={"/change": change}) as site:
-        await site.login()
+        await site.login(remember=True)
         running = asyncio.create_task(site.client.get("/change"))
         await started.wait()
-        (await site.client.post("/logout")).assert_status(204)
+        (await site.client.post(logout)).assert_status(204)
         finish.set()
         assert "set-cookie" not in (await running).headers
         assert await site.status("/me") == 401
@@ -595,6 +596,29 @@ async def test_default_guard_hashes_without_a_request() -> None:
         assert await guard.validate("ada@example.com", PASSWORD)
         await guard.update_password(await site.customer(), "brand-new-password")
         assert await guard.validate("ada@example.com", "brand-new-password")
+
+
+async def test_provider_refuses_a_subclass_with_its_own_table() -> None:
+    async with _site() as site:
+        admin = await ModelUsers(Admin, db=site.app.db).find_by_id(1)
+        assert admin is not None
+        with pytest.raises(TypeError, match="stores Customer, not Admin"):
+            await site.users.update_password(admin, "x")
+
+
+async def test_user_can_be_checked_again_in_the_transaction_that_changes_the_password() -> None:
+    async def change(request: Request) -> Response:
+        guard = request.app.session_guard
+        request.session.put("cart", [1])
+        async with request.app.db.transaction():
+            await guard.update_password(await guard.authenticate_request(request), "new-password")
+            assert await guard.authenticate_request(request) is not None
+        return json_response(request.session.get("cart"))
+
+    async with _site(handlers={"/change": change}) as site:
+        await site.login()
+        assert (await site.client.get("/change")).json() == [1]
+        assert await site.status("/me") == 200
 
 
 async def test_provider_refuses_to_change_another_type_of_user() -> None:

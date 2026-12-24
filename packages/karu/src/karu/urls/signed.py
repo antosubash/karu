@@ -59,7 +59,7 @@ def canonical_message(
     """
     path = raw_path if raw_path else b"/"
     if domain:
-        path = f"//{domain}".encode() + path
+        path = f"{domain}\n".encode() + path  # no path can start like this: it begins with "/"
     dropped = {item.encode("utf-8") for item in ignore} - {_EXP_BYTES} | {_SIG_BYTES}
     kept = [pair for pair in _split_raw_query(raw_query) if pair[0] not in dropped]
     kept.sort(key=lambda pair: pair[0])  # repeated keys keep their order, which has a meaning

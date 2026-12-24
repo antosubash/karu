@@ -51,6 +51,13 @@ def test_signed_link_for_one_domain_is_refused_on_another() -> None:
             _verify(gen, url, domain=domain)
 
 
+def test_domain_of_a_signed_link_cannot_be_moved_into_the_path() -> None:
+    gen = _generator(shop="shop.example.com")
+    url = gen.signed_route("shop", 1).replace("https://", "https://example.com//")
+    with pytest.raises(InvalidSignatureError):
+        _verify(gen, url)
+
+
 def test_signed_path_works_on_a_route_with_the_apps_own_domain() -> None:
     gen = _generator()
     _verify(gen, gen.temporary_signed_url("/verify/1", 60), domain="example.com")

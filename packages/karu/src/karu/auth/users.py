@@ -82,7 +82,9 @@ class ModelUsers[U]:
     def _require_own(self, user: U) -> Authenticatable:
         if not isinstance(user, Authenticatable):
             raise authenticatable_type_error(user)
-        if not isinstance(user, self._model_cls):  # its id would name someone else's row here
+        # The id of a user from another table would name someone else's row here.
+        is_own = isinstance(user, self._model_cls)
+        if not is_own or model.model_spec(type(user)).table != self._spec.table:
             stores = self._model_cls.__name__
             raise TypeError(
                 f"This ModelUsers stores {stores}, not {type(user).__name__}: use the provider "

@@ -6,7 +6,7 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
-from karu._internal.auth_cookies import apply_pending_auth_cookies
+from karu._internal.auth_cookies import apply_pending_auth_cookies, discard_auth_cookies
 from karu._internal.errors import HttpError
 from karu._internal.scope import current_unit
 from karu.cookie import Cookie, SameSite
@@ -233,9 +233,10 @@ class StartSession:
         odds, out_of = self._lottery
         if odds > 0 and out_of > 0 and secrets.randbelow(out_of) < odds:
             await store.gc()
-        resp = apply_pending_auth_cookies(resp)
         if cookie is None:  # logged out by another request: keep the cookies that one has set
+            discard_auth_cookies(resp)
             return resp
+        resp = apply_pending_auth_cookies(resp)
         _mark_pre_encrypted("XSRF-TOKEN")
         xsrf_cookie = settings.cookie("XSRF-TOKEN", xsrf_token, http_only=False)
         return resp.with_cookie(cookie).with_cookie(xsrf_cookie)

@@ -98,7 +98,7 @@ async def test_rules_bind_uuid_and_date_fields(db: DB) -> None:
     await validate(_Refs, data, field("uid", Exists("people")), db=db)
 
 
-async def test_wildcard_rules_ask_the_database_once(db: DB) -> None:
+async def test_wildcard_rules_ask_the_database_in_batches(db: DB) -> None:
     await _people(db)
     calls: list[str] = []
     db.on_query(lambda event: calls.append(event.sql))
@@ -106,7 +106,7 @@ async def test_wildcard_rules_ask_the_database_once(db: DB) -> None:
     with pytest.raises(ValidationError) as caught:
         await validate(_Lines, data, field("lines.*.id", Exists("people")), db=db)
     assert list(caught.value.errors) == ["lines.300.id"]
-    assert len(calls) == 1
+    assert len(calls) == 2
     with pytest.raises(ValidationError) as caught:
         await validate(_Lines, data, field("lines.*.id", Unique("people")), db=db)
     assert len(caught.value.errors) == 300

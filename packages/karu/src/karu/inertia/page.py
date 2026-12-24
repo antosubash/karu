@@ -39,8 +39,8 @@ def _without_path(data: Any, path: list[str]) -> Any:
     return {key: value for key, value in data.items() if key != first}
 
 
-def _csv_header(request: Request, name: str) -> set[str]:
-    return {item.strip() for item in request.headers.get(name, "").split(",") if item.strip()}
+def split_csv_header(raw: str) -> set[str]:
+    return {item.strip() for item in raw.split(",") if item.strip()}
 
 
 def _extract_session_errors(request: Request, bag: str) -> dict[str, list[str]]:
@@ -140,10 +140,10 @@ class _PropResolver:
     def __init__(self, request: Request, component: str) -> None:
         headers = request.headers
         self.partial = headers.get("x-inertia-partial-component", "") == component
-        self.only = _csv_header(request, "x-inertia-partial-data")
-        self.excluded = _csv_header(request, "x-inertia-partial-except")
-        self.reset = _csv_header(request, "x-inertia-reset")
-        self.held_once_keys = _csv_header(request, "x-inertia-except-once-props")
+        self.only = split_csv_header(headers.get("x-inertia-partial-data", ""))
+        self.excluded = split_csv_header(headers.get("x-inertia-partial-except", ""))
+        self.reset = split_csv_header(headers.get("x-inertia-reset", ""))
+        self.held_once_keys = split_csv_header(headers.get("x-inertia-except-once-props", ""))
         intent = headers.get("x-inertia-infinite-scroll-merge-intent", "").strip().lower()
         self.prepend = intent == "prepend"
 
@@ -218,7 +218,8 @@ class _PropResolver:
         once_key = prop.key or key
         entry: dict[str, Any] = {"prop": key}
         self.once_props[once_key] = entry
-        if once_key in self.held_once_keys and not self.partial:
+        named = self.partial and bool(self.only)
+        if once_key in self.held_once_keys and not (named or prop.fresh):
             return  # the client fills in the value and expiry it already has
         self.props[key] = await eval_prop_value(prop.fn)
         expires_ms = resolve_expires_ms(prop.expires)

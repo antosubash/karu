@@ -10,11 +10,12 @@ from urllib.parse import urlsplit
 from markupsafe import Markup
 
 from karu._internal.json import html_safe_json_dumps
-from karu._internal.scope import current_unit, require_unit
+from karu._internal.scope import UnitScope, current_unit, require_unit
 from karu.head.head import Head, HeadConfig
+from karu.i18n import current_locale
 from karu.inertia.devtools import DevToolsRecorder
-from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict
-from karu.inertia.props import AlwaysProp
+from karu.inertia.page import INERTIA_FLASH_KEY, Page, resolve_page_dict, split_csv_header
+from karu.inertia.props import AlwaysProp, once
 from karu.inertia.ssr import SSRClient
 from karu.view.assets import VendorAssets
 from karu.view.engine import ViewEngine
@@ -25,6 +26,7 @@ from karu.web.response import html as html_response
 
 if TYPE_CHECKING:
     from karu.config.models import InertiaConfig
+    from karu.i18n import Translations
     from karu.web.request import Request
 
 __all__ = [
@@ -126,6 +128,17 @@ def location_response(url: str, request: Request | None = None) -> Response:
     )
 
 
+def _holds_other_catalog(unit: UnitScope | None, key: str) -> bool:
+    """Whether the browser got messages in another language since those of ``key``.
+
+    After partial reloads it lists the keys of both, but it only has the messages it got last.
+    """
+    if unit is None or unit.request is None:
+        return False
+    held = split_csv_header(unit.request.headers.get("x-inertia-except-once-props", ""))
+    return any(k.startswith("i18n:") and k != key for k in held)
+
+
 class InertiaManager:
     """Per-App Inertia v3 state and rendering coordinator with zero global mutable state."""
 
@@ -143,6 +156,7 @@ class InertiaManager:
         error_component: str = "Error",
         app_env: str = "production",
         logger: Any = None,
+        translations: Translations | None = None,
     ) -> None:
         self.views = views
         self.vite = vite
@@ -160,6 +174,8 @@ class InertiaManager:
         self.app_env = app_env
         self._logger = logger
         self.shared: dict[str, Any] = {}
+        #: The app's languages; when set, every page receives the ``i18n`` prop.
+        self.translations = translations
 
     def version(self) -> str:
         """Return the current asset version string."""
@@ -181,8 +197,12 @@ class InertiaManager:
         existing[key] = value
 
     def _merged_shared(self) -> dict[str, Any]:
-        merged = dict(self.shared)
+        merged: dict[str, Any] = {}
         unit = current_unit()
+        if self.translations is not None:
+            key, payload = self.translations.frontend(current_locale())
+            merged["i18n"] = once(lambda: payload, key=key, fresh=_holds_other_catalog(unit, key))
+        merged.update(self.shared)
         if unit is not None:
             req_shared = unit.get_extra(INERTIA_SHARED_EXTRA_KEY)
             if isinstance(req_shared, Mapping):
@@ -335,4 +355,5 @@ def build_inertia_manager(app: Any) -> InertiaManager:
         devtools=devtools,
         app_env=app.config.app.env,
         logger=app.logger,
+        translations=app.translations if app.translations.enabled else None,
     )

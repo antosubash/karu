@@ -1,0 +1,796 @@
+
+msgid ""
+msgstr ""
+"Project-Id-Version: PROJECT VERSION\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-24 10:43+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: es\n"
+"Language-Team: es <LL@li.org>\n"
+"Plural-Forms: nplurals=3; plural=(n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "A new conversation needs a message."
+msgstr "Una conversación nueva necesita un mensaje."
+
+msgid "Authentication required."
+msgstr "Debes iniciar sesión."
+
+msgid "Bad Request"
+msgstr "Solicitud incorrecta"
+
+msgid "CSRF token mismatch."
+msgstr "El token CSRF no coincide."
+
+#, python-brace-format
+msgid "CSRF token mismatch. The request carried no session cookie ({cookie}). Check that the client keeps cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
+msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión ({cookie}). Comprueba que el cliente guarda las cookies (SESSION_SECURE_COOKIE, SameSite, domain)."
+
+#, python-brace-format
+msgid "CSRF token mismatch. The request carried no session cookie ({cookie}). SESSION_SECURE_COOKIE is true but this request is plain http, so the Secure session cookie is never sent back; use https or SESSION_SECURE_COOKIE=false locally."
+msgstr "El token CSRF no coincide. La solicitud no incluía la cookie de sesión ({cookie}). SESSION_SECURE_COOKIE está activado, pero esta solicitud usa http, así que la cookie nunca se devuelve; usa https, o SESSION_SECURE_COOKIE=false en local."
+
+msgid "CSRF token mismatch: no active session."
+msgstr "El token CSRF no coincide: no hay ninguna sesión activa."
+
+msgid "Chat requests must be application/json."
+msgstr "Los mensajes del chat deben enviarse como application/json."
+
+#, python-brace-format
+msgid "Could not reach the OAuth provider '{name}'."
+msgstr "No se pudo conectar con el proveedor de OAuth '{name}'."
+
+msgid "Current password is incorrect."
+msgstr "La contraseña actual es incorrecta."
+
+#, python-brace-format
+msgid "Data should be valid {encoding}: {encoding_error}"
+msgstr "Los datos deben ser {encoding} válido: {encoding_error}"
+
+#, python-brace-format
+msgid "Data should have at least {min_length} byte"
+msgid_plural "Data should have at least {min_length} bytes"
+msgstr[0] "Los datos deben tener al menos {min_length} byte"
+msgstr[1] "Los datos deben tener al menos {min_length} bytes"
+msgstr[2] "Los datos deben tener al menos {min_length} bytes"
+
+#, python-brace-format
+msgid "Data should have at most {max_length} byte"
+msgid_plural "Data should have at most {max_length} bytes"
+msgstr[0] "Los datos deben tener como máximo {max_length} byte"
+msgstr[1] "Los datos deben tener como máximo {max_length} bytes"
+msgstr[2] "Los datos deben tener como máximo {max_length} bytes"
+
+msgid "Date should be in the future"
+msgstr "La fecha debe ser futura"
+
+msgid "Date should be in the past"
+msgstr "La fecha debe ser pasada"
+
+msgid "Datetimes provided to dates should have zero time - e.g. be exact dates"
+msgstr "La fecha no debe incluir una hora"
+
+msgid "Decimal input should be an integer, float, string or Decimal object"
+msgstr "El valor decimal debe ser un número entero, un decimal o un texto"
+
+#, python-brace-format
+msgid "Decimal input should have no more than {decimal_places} decimal place"
+msgid_plural "Decimal input should have no more than {decimal_places} decimal places"
+msgstr[0] "El valor no debe tener más de {decimal_places} decimal"
+msgstr[1] "El valor no debe tener más de {decimal_places} decimales"
+msgstr[2] "El valor no debe tener más de {decimal_places} decimales"
+
+#, python-brace-format
+msgid "Decimal input should have no more than {max_digits} digit in total"
+msgid_plural "Decimal input should have no more than {max_digits} digits in total"
+msgstr[0] "El valor no debe tener más de {max_digits} dígito en total"
+msgstr[1] "El valor no debe tener más de {max_digits} dígitos en total"
+msgstr[2] "El valor no debe tener más de {max_digits} dígitos en total"
+
+#, python-brace-format
+msgid "Decimal input should have no more than {whole_digits} digit before the decimal point"
+msgid_plural "Decimal input should have no more than {whole_digits} digits before the decimal point"
+msgstr[0] "El valor no debe tener más de {whole_digits} dígito antes del separador decimal"
+msgstr[1] "El valor no debe tener más de {whole_digits} dígitos antes del separador decimal"
+msgstr[2] "El valor no debe tener más de {whole_digits} dígitos antes del separador decimal"
+
+msgid "Duplicate expires parameter."
+msgstr "El parámetro expires está repetido."
+
+msgid "Duplicate signature parameter."
+msgstr "El parámetro signature está repetido."
+
+msgid "Duplicate signed storage query parameter."
+msgstr "Hay un parámetro firmado repetido."
+
+msgid "Email address is not verified."
+msgstr "La dirección de correo no está verificada."
+
+#, python-brace-format
+msgid "Error extracting attribute: {error}"
+msgstr "Error al leer el atributo: {error}"
+
+msgid "Extra inputs are not permitted"
+msgstr "No se permiten campos adicionales"
+
+msgid "Failed to decode OAuth id_token payload."
+msgstr "No se pudo leer el contenido del id_token de OAuth."
+
+msgid "Field required"
+msgstr "Este campo es obligatorio"
+
+msgid "Forbidden"
+msgstr "Acceso prohibido"
+
+msgid "Input should be None"
+msgstr "El valor debe estar vacío"
+
+#, python-brace-format
+msgid "Input should be a dictionary or an instance of {class_name}"
+msgstr "Debe ser un objeto"
+
+msgid "Input should be a finite number"
+msgstr "El valor debe ser un número finito"
+
+#, python-brace-format
+msgid "Input should be a multiple of {multiple_of}"
+msgstr "El valor debe ser múltiplo de {multiple_of}"
+
+#, python-brace-format
+msgid "Input should be a tuple, list, dictionary or an instance of {class_name}"
+msgstr "Debe ser una lista o un objeto"
+
+msgid "Input should be a valid Counter"
+msgstr "El valor debe ser un contador válido"
+
+msgid "Input should be a valid OrderedDict"
+msgstr "El valor debe ser un diccionario ordenado válido"
+
+#, python-brace-format
+msgid "Input should be a valid URL, {error}"
+msgstr "El valor debe ser una URL válida, {error}"
+
+#, python-brace-format
+msgid "Input should be a valid UUID, {error}"
+msgstr "El valor debe ser un UUID válido, {error}"
+
+msgid "Input should be a valid array"
+msgstr "El valor debe ser una lista válida"
+
+msgid "Input should be a valid boolean"
+msgstr "El valor debe ser verdadero o falso"
+
+msgid "Input should be a valid boolean, unable to interpret input"
+msgstr "El valor debe ser verdadero o falso"
+
+msgid "Input should be a valid bytes"
+msgstr "Deben ser datos binarios válidos"
+
+msgid "Input should be a valid date"
+msgstr "El valor debe ser una fecha válida"
+
+#, python-brace-format
+msgid "Input should be a valid date in the format YYYY-MM-DD, {error}"
+msgstr "El valor debe ser una fecha válida con el formato AAAA-MM-DD, {error}"
+
+#, python-brace-format
+msgid "Input should be a valid date or datetime, {error}"
+msgstr "El valor debe ser una fecha válida, con o sin hora, {error}"
+
+msgid "Input should be a valid datetime"
+msgstr "El valor debe ser una fecha y hora válidas"
+
+#, python-brace-format
+msgid "Input should be a valid datetime or date, {error}"
+msgstr "El valor debe ser una fecha válida, con o sin hora, {error}"
+
+#, python-brace-format
+msgid "Input should be a valid datetime, {error}"
+msgstr "El valor debe ser una fecha y hora válidas, {error}"
+
+msgid "Input should be a valid decimal"
+msgstr "El valor debe ser un número decimal válido"
+
+msgid "Input should be a valid deque"
+msgstr "El valor debe ser una cola válida"
+
+msgid "Input should be a valid dictionary"
+msgstr "El valor debe ser un diccionario válido"
+
+#, python-brace-format
+msgid "Input should be a valid dictionary or instance of {class_name}"
+msgstr "Debe ser un objeto"
+
+msgid "Input should be a valid dictionary or object to extract fields from"
+msgstr "Debe ser un objeto"
+
+msgid "Input should be a valid duration"
+msgstr "El valor debe ser una duración válida"
+
+#, python-brace-format
+msgid "Input should be a valid duration, {error}"
+msgstr "Debe ser una duración válida: {error}"
+
+msgid "Input should be a valid frozendict"
+msgstr "El valor debe ser un diccionario inmutable válido"
+
+msgid "Input should be a valid frozenset"
+msgstr "El valor debe ser un conjunto inmutable válido"
+
+msgid "Input should be a valid integer"
+msgstr "El valor debe ser un número entero"
+
+msgid "Input should be a valid integer, got a number with a fractional part"
+msgstr "El valor debe ser un número entero, sin decimales"
+
+msgid "Input should be a valid integer, unable to parse string as an integer"
+msgstr "El valor debe ser un número entero"
+
+msgid "Input should be a valid list"
+msgstr "El valor debe ser una lista válida"
+
+#, python-brace-format
+msgid "Input should be a valid mapping, error: {error}"
+msgstr "El valor debe ser un diccionario válido, error: {error}"
+
+msgid "Input should be a valid number"
+msgstr "El valor debe ser un número"
+
+msgid "Input should be a valid number, unable to parse string as a number"
+msgstr "El valor debe ser un número"
+
+msgid "Input should be a valid set"
+msgstr "El valor debe ser un conjunto válido"
+
+msgid "Input should be a valid string"
+msgstr "El valor debe ser un texto"
+
+msgid "Input should be a valid string, unable to parse raw data as a unicode string"
+msgstr "El valor debe ser un texto con codificación válida"
+
+msgid "Input should be a valid time"
+msgstr "El valor debe ser una hora válida"
+
+msgid "Input should be a valid timedelta"
+msgstr "El valor debe ser una duración válida"
+
+#, python-brace-format
+msgid "Input should be a valid timedelta, {error}"
+msgstr "El valor debe ser una duración válida, {error}"
+
+msgid "Input should be a valid tuple"
+msgstr "El valor debe ser una tupla válida"
+
+msgid "Input should be an array or an object"
+msgstr "Debe ser una lista o un objeto"
+
+msgid "Input should be an object"
+msgstr "El valor debe ser un objeto"
+
+#, python-brace-format
+msgid "Input should be greater than or equal to {ge}"
+msgstr "El valor debe ser mayor o igual que {ge}"
+
+#, python-brace-format
+msgid "Input should be greater than {gt}"
+msgstr "El valor debe ser mayor que {gt}"
+
+#, python-brace-format
+msgid "Input should be in a valid time format, {error}"
+msgstr "El valor debe tener un formato de hora válido, {error}"
+
+msgid "Input should be in the future"
+msgstr "El valor debe ser una fecha futura"
+
+msgid "Input should be in the past"
+msgstr "El valor debe ser una fecha pasada"
+
+msgid "Input should be iterable"
+msgstr "El valor debe ser una secuencia"
+
+#, python-brace-format
+msgid "Input should be less than or equal to {le}"
+msgstr "El valor debe ser menor o igual que {le}"
+
+#, python-brace-format
+msgid "Input should be less than {lt}"
+msgstr "El valor debe ser menor que {lt}"
+
+msgid "Input should be null"
+msgstr "Debe estar vacío"
+
+#, python-brace-format
+msgid "Input should be {expected}"
+msgstr "El valor debe ser {expected}"
+
+msgid "Input should have timezone info"
+msgstr "El valor debe incluir la zona horaria"
+
+msgid "Input should not have timezone info"
+msgstr "El valor no debe incluir la zona horaria"
+
+#, python-brace-format
+msgid "Input tag '{tag}' found using {discriminator} does not match any of the expected tags: {expected_tags}"
+msgstr "El tipo '{tag}', leído de {discriminator}, no es ninguno de los esperados: {expected_tags}"
+
+#, python-brace-format
+msgid "Input violated strict URL syntax rules, {error}"
+msgstr "El valor no cumple la sintaxis estricta de las URL, {error}"
+
+msgid "Internal Server Error"
+msgstr "Error interno del servidor"
+
+msgid "Invalid JSON request body."
+msgstr "La solicitud no contiene JSON válido."
+
+#, python-brace-format
+msgid "Invalid JSON: {error}"
+msgstr "JSON no válido: {error}"
+
+msgid "Invalid OAuth state parameter."
+msgstr "El parámetro state de OAuth no es válido."
+
+#, python-brace-format
+msgid "Invalid datetime object, got {error}"
+msgstr "Fecha y hora no válidas: {error}"
+
+msgid "Invalid expires parameter."
+msgstr "El parámetro expires no es válido."
+
+#, python-brace-format
+msgid "Invalid route parameter '{name}'."
+msgstr "El parámetro '{name}' de la dirección no es válido."
+
+msgid "Invalid signature encoding."
+msgstr "La codificación de la firma no es válida."
+
+msgid "Invalid signature or expires encoding."
+msgstr "La codificación de la firma o de expires no es válida."
+
+msgid "Invalid signature."
+msgstr "Firma no válida."
+
+msgid "Invalid storage URL signature."
+msgstr "La firma de la URL del archivo no es válida."
+
+#, python-brace-format
+msgid "Invalid {name} parameter encoding."
+msgstr "La codificación del parámetro {name} no es válida."
+
+msgid "JSON input should be string, bytes or bytearray"
+msgstr "El JSON debe ser un texto o bytes"
+
+msgid "Keys should be strings"
+msgstr "Las claves deben ser textos"
+
+msgid "Malformed OAuth id_token."
+msgstr "El id_token de OAuth no tiene el formato correcto."
+
+msgid "Malformed expires parameter."
+msgstr "El parámetro expires no tiene el formato correcto."
+
+msgid "Malformed signature parameter."
+msgstr "El parámetro signature no tiene el formato correcto."
+
+msgid "Malformed signed storage query parameter."
+msgstr "Un parámetro firmado no tiene el formato correcto."
+
+msgid "Method Not Allowed"
+msgstr "Método no permitido"
+
+msgid "Missing OAuth authorization code."
+msgstr "Falta el código de autorización de OAuth."
+
+msgid "Missing URL signature."
+msgstr "Falta la firma de la URL."
+
+msgid "Missing expected OAuth nonce for id_token verification."
+msgstr "Falta el nonce de OAuth para verificar el id_token."
+
+msgid "Missing or already-consumed OAuth pending login state."
+msgstr "Este inicio de sesión no existe o ya se ha usado. Vuelve a empezar."
+
+msgid "Missing signature or expires parameter."
+msgstr "Falta el parámetro signature o expires."
+
+msgid "Missing storage URL signature."
+msgstr "Falta la firma de la URL del archivo."
+
+msgid "No URL generator configured for signature verification."
+msgstr "No hay un generador de URL configurado para verificar la firma."
+
+msgid "Not Found"
+msgstr "No encontrado"
+
+msgid "OAuth authentication failed."
+msgstr "No se pudo iniciar sesión con OAuth."
+
+msgid "OAuth callback requires an active session."
+msgstr "La respuesta de OAuth necesita una sesión activa."
+
+msgid "OAuth client_id mismatch."
+msgstr "El client_id de OAuth no coincide."
+
+msgid "OAuth id_token audience mismatch."
+msgstr "El id_token de OAuth es para otra aplicación."
+
+msgid "OAuth id_token has expired or is missing exp."
+msgstr "El id_token de OAuth ha caducado o no incluye exp."
+
+msgid "OAuth id_token is missing nonce claim."
+msgstr "El id_token de OAuth no incluye el nonce."
+
+msgid "OAuth id_token nonce mismatch."
+msgstr "El nonce del id_token de OAuth no coincide."
+
+msgid "OAuth id_token payload must be a JSON object."
+msgstr "El contenido del id_token de OAuth debe ser un objeto JSON."
+
+msgid "OAuth id_token requires an id_token_verifier (pass allow_unverified_id_token=True only for direct-TLS or trusted token endpoints)."
+msgstr "El id_token de OAuth necesita un id_token_verifier (usa allow_unverified_id_token=True solo con servicios de tokens de confianza o con TLS directo)."
+
+msgid "OAuth id_token signature verification failed."
+msgstr "No se pudo verificar la firma del id_token de OAuth."
+
+msgid "OAuth id_token verifier returned non-mapping claims."
+msgstr "El verificador del id_token de OAuth no devolvió un objeto."
+
+msgid "OAuth pending login state has expired."
+msgstr "El inicio de sesión ha caducado. Vuelve a empezar."
+
+#, python-brace-format
+msgid "OAuth provider '{name}' has no default OAuthConfig."
+msgstr "El proveedor de OAuth '{name}' no tiene un OAuthConfig predeterminado."
+
+msgid "OAuth provider mismatch."
+msgstr "El proveedor de OAuth no coincide."
+
+msgid "OAuth redirect requires an active session."
+msgstr "La redirección de OAuth necesita una sesión activa."
+
+msgid "OAuth state has already been consumed."
+msgstr "Este inicio de sesión ya se ha usado."
+
+msgid "OAuth token endpoint returned a non-object payload."
+msgstr "El servicio de tokens de OAuth no devolvió un objeto."
+
+#, python-brace-format
+msgid "OAuth token exchange failed with status {status}."
+msgstr "El intercambio de tokens de OAuth falló con el estado {status}."
+
+msgid "OAuth token response contains an invalid id_token."
+msgstr "La respuesta de OAuth contiene un id_token no válido."
+
+msgid "OAuth token response missing access_token."
+msgstr "Falta access_token en la respuesta de OAuth."
+
+msgid "OAuth userinfo endpoint returned a non-object payload."
+msgstr "El servicio de usuarios de OAuth no devolvió un objeto."
+
+#, python-brace-format
+msgid "OAuth userinfo request failed with status {status}."
+msgstr "La consulta del usuario en OAuth falló con el estado {status}."
+
+msgid "OAuth userinfo response has no user id."
+msgstr "La respuesta de OAuth no incluye el identificador del usuario."
+
+#, python-brace-format
+msgid "OAuth {endpoint} endpoint returned invalid JSON."
+msgstr "El servicio {endpoint} de OAuth devolvió JSON no válido."
+
+msgid "Payload Too Large"
+msgstr "Contenido demasiado grande"
+
+msgid "Please confirm."
+msgstr "Confirma, por favor."
+
+msgid "Presence channels need an authenticated member id."
+msgstr "Los canales de presencia necesitan un miembro autenticado."
+
+msgid "Query returned no rows."
+msgstr "La consulta no devolvió resultados."
+
+msgid "Request Timeout"
+msgstr "Tiempo de espera agotado"
+
+#, python-brace-format
+msgid "Request body exceeds maximum allowed size of {size} bytes."
+msgstr "La solicitud supera el tamaño máximo de {size} bytes."
+
+msgid "Request body is empty."
+msgstr "La solicitud está vacía."
+
+msgid "Request body read timed out."
+msgstr "La solicitud tardó demasiado en llegar."
+
+msgid "Request body was not read in time."
+msgstr "No se terminó de recibir el cuerpo de la solicitud a tiempo."
+
+msgid "Request does not expose raw ASGI path/query bytes."
+msgstr "La solicitud no incluye la dirección original."
+
+msgid "Request handler timed out."
+msgstr "La respuesta tardó demasiado."
+
+msgid "Reset Password"
+msgstr "Restablecer contraseña"
+
+msgid "Set items should be hashable"
+msgstr "Los elementos del conjunto no son válidos"
+
+msgid "Signature has expired."
+msgstr "La firma ha caducado."
+
+msgid "Signed Content-Type header mismatch."
+msgstr "La cabecera Content-Type no coincide con la firmada."
+
+msgid "Something went wrong while answering. Please try again."
+msgstr "Algo ha ido mal al responder. Vuelve a intentarlo."
+
+msgid "Storage URL signature has expired."
+msgstr "La firma de la URL del archivo ha caducado."
+
+msgid "String should contain only ASCII characters"
+msgstr "El texto solo debe contener caracteres ASCII"
+
+#, python-brace-format
+msgid "String should have at least {min_length} character"
+msgid_plural "String should have at least {min_length} characters"
+msgstr[0] "El texto debe tener al menos {min_length} carácter"
+msgstr[1] "El texto debe tener al menos {min_length} caracteres"
+msgstr[2] "El texto debe tener al menos {min_length} caracteres"
+
+#, python-brace-format
+msgid "String should have at most {max_length} character"
+msgid_plural "String should have at most {max_length} characters"
+msgstr[0] "El texto debe tener como máximo {max_length} carácter"
+msgstr[1] "El texto debe tener como máximo {max_length} caracteres"
+msgstr[2] "El texto debe tener como máximo {max_length} caracteres"
+
+#, python-brace-format
+msgid "String should match pattern '{pattern}'"
+msgstr "El texto debe seguir el patrón '{pattern}'"
+
+msgid "Thank you"
+msgstr "Gracias"
+
+#, python-brace-format
+msgid "The OAuth provider refused the login: {reason}."
+msgstr "El proveedor de OAuth rechazó el inicio de sesión: {reason}."
+
+msgid "The conversation id is invalid."
+msgstr "El identificador de la conversación no es válido."
+
+msgid "The field is invalid."
+msgstr "El campo no es válido."
+
+msgid "The given data was invalid."
+msgstr "Los datos enviados no son válidos."
+
+msgid "The model declined to answer this message."
+msgstr "El modelo no ha querido responder a este mensaje."
+
+msgid "The password is incorrect."
+msgstr "La contraseña es incorrecta."
+
+msgid "The password must be a string."
+msgstr "La contraseña debe ser un texto."
+
+#, python-brace-format
+msgid "The password must be at least {n} character."
+msgid_plural "The password must be at least {n} characters."
+msgstr[0] "La contraseña debe tener al menos {n} carácter."
+msgstr[1] "La contraseña debe tener al menos {n} caracteres."
+msgstr[2] "La contraseña debe tener al menos {n} caracteres."
+
+msgid "The password must contain at least one letter."
+msgstr "La contraseña debe contener al menos una letra."
+
+msgid "The password must contain at least one number."
+msgstr "La contraseña debe contener al menos un número."
+
+msgid "The password must contain at least one symbol."
+msgstr "La contraseña debe contener al menos un símbolo."
+
+msgid "The password must contain both uppercase and lowercase letters."
+msgstr "La contraseña debe contener mayúsculas y minúsculas."
+
+#, python-brace-format
+msgid "The password must not exceed {n} character."
+msgid_plural "The password must not exceed {n} characters."
+msgstr[0] "La contraseña no debe superar {n} carácter."
+msgstr[1] "La contraseña no debe superar los {n} caracteres."
+msgstr[2] "La contraseña no debe superar los {n} caracteres."
+
+#, python-brace-format
+msgid "The selected {field} is invalid."
+msgstr "El valor elegido en {field} no es válido."
+
+msgid "The value must be an uploaded file."
+msgstr "El valor debe ser un archivo subido."
+
+#, python-brace-format
+msgid "The {field} confirmation does not match."
+msgstr "La confirmación de {field} no coincide."
+
+#, python-brace-format
+msgid "The {field} field has a duplicate value."
+msgstr "El campo {field} tiene un valor repetido."
+
+#, python-brace-format
+msgid "The {field} field is required when {other} is not present."
+msgstr "El campo {field} es obligatorio si falta {other}."
+
+#, python-brace-format
+msgid "The {field} field is required when {other} is {value}."
+msgstr "El campo {field} es obligatorio si {other} es {value}."
+
+#, python-brace-format
+msgid "The {field} field: {message}"
+msgstr "El campo {field}: {message}"
+
+#, python-brace-format
+msgid "The {field} has already been taken."
+msgstr "El valor de {field} ya está en uso."
+
+#, python-brace-format
+msgid "The {field} must be a file of type: {types}."
+msgstr "{field} debe ser un archivo de tipo: {types}."
+
+#, python-brace-format
+msgid "The {field} must be a valid file."
+msgstr "{field} debe ser un archivo válido."
+
+#, python-brace-format
+msgid "The {field} must be at least {min}."
+msgstr "{field} debe ser como mínimo {min}."
+
+#, python-brace-format
+msgid "The {field} must contain {values}."
+msgstr "{field} debe contener {values}."
+
+#, python-brace-format
+msgid "The {field} must have extension: {extensions}."
+msgstr "{field} debe tener la extensión: {extensions}."
+
+#, python-brace-format
+msgid "The {field} must not be greater than {max}."
+msgstr "{field} no debe ser mayor que {max}."
+
+#, python-brace-format
+msgid "The {field} must not exceed {n} byte."
+msgid_plural "The {field} must not exceed {n} bytes."
+msgstr[0] "{field} no debe superar {n} byte."
+msgstr[1] "{field} no debe superar los {n} bytes."
+msgstr[2] "{field} no debe superar los {n} bytes."
+
+msgid "This action is unauthorized."
+msgstr "No tienes permiso para realizar esta acción."
+
+msgid "This channel subscription is not authorized."
+msgstr "No tienes permiso para suscribirte a este canal."
+
+msgid "This conversation is out of date. Reload it and try again."
+msgstr "Esta conversación no está actualizada. Recárgala y vuelve a intentarlo."
+
+msgid "This link is invalid or has expired."
+msgstr "Este enlace no es válido o ha caducado."
+
+msgid "This link no longer works: its workflow has ended."
+msgstr "Este enlace ya no funciona: el proceso ha terminado."
+
+#, python-brace-format
+msgid "Timezone offset of {tz_expected} required, got {tz_actual}"
+msgstr "La zona horaria debe ser {tz_expected}, no {tz_actual}"
+
+msgid "Too Many Requests"
+msgstr "Demasiadas solicitudes"
+
+msgid "URL input should be a string or URL"
+msgstr "La URL debe ser un texto"
+
+#, python-brace-format
+msgid "URL scheme should be {expected_schemes}"
+msgstr "La URL debe empezar por {expected_schemes}"
+
+#, python-brace-format
+msgid "URL should have at most {max_length} character"
+msgid_plural "URL should have at most {max_length} characters"
+msgstr[0] "La URL debe tener como máximo {max_length} carácter"
+msgstr[1] "La URL debe tener como máximo {max_length} caracteres"
+msgstr[2] "La URL debe tener como máximo {max_length} caracteres"
+
+msgid "UUID input should be a string, bytes or UUID object"
+msgstr "El UUID debe ser un texto"
+
+#, python-brace-format
+msgid "UUID version {expected_version} expected"
+msgstr "Se esperaba un UUID de versión {expected_version}"
+
+#, python-brace-format
+msgid "Unable to extract tag using discriminator {discriminator}"
+msgstr "Falta {discriminator}, que indica el tipo"
+
+msgid "Unable to parse input string as an integer, exceeded maximum size"
+msgstr "El número entero es demasiado grande"
+
+msgid "Unauthorized"
+msgstr "No autorizado"
+
+#, python-brace-format
+msgid "Unknown social OAuth provider: '{name}'."
+msgstr "Proveedor de OAuth desconocido: '{name}'."
+
+msgid "Untrusted host header."
+msgstr "La cabecera Host no es de confianza."
+
+#, python-brace-format
+msgid ""
+"Use the following link to reset your password:\n"
+"{url}"
+msgstr ""
+"Usa este enlace para restablecer tu contraseña:\n"
+"{url}"
+
+msgid "Verification link email hash mismatch."
+msgstr "El enlace de verificación no corresponde a este correo electrónico."
+
+msgid "Verification link user ID mismatch."
+msgstr "El enlace de verificación no corresponde a este usuario."
+
+msgid "Verification request requires an active App."
+msgstr "La verificación necesita una aplicación activa."
+
+msgid "Verify Email Address"
+msgstr "Verifica tu correo electrónico"
+
+#, python-brace-format
+msgid ""
+"Verify your email address by visiting:\n"
+"{url}"
+msgstr ""
+"Verifica tu correo electrónico en este enlace:\n"
+"{url}"
+
+msgid "WebSocket handshake rejected."
+msgstr "Conexión WebSocket rechazada."
+
+#, python-brace-format
+msgid "Your password reset token is: {token}"
+msgstr "Tu código para restablecer la contraseña es: {token}"
+
+msgid "Your response was sent. If this was already decided, the first answer counts."
+msgstr "Tu respuesta se ha enviado. Si ya había una decisión, cuenta la primera respuesta."
+
+msgid "more"
+msgstr "más"
+
+msgid "socket_id and channel_name are required and must be well-formed."
+msgstr "socket_id y channel_name son obligatorios y deben tener el formato correcto."
+
+#, python-brace-format
+msgid "{choices} or {last}"
+msgstr "{choices} o {last}"
+
+#, python-brace-format
+msgid "{field_type} should have at least {min_length} item after validation, not {actual_length}"
+msgid_plural "{field_type} should have at least {min_length} items after validation, not {actual_length}"
+msgstr[0] "Debe haber al menos {min_length} elemento, no {actual_length}"
+msgstr[1] "Debe haber al menos {min_length} elementos, no {actual_length}"
+msgstr[2] "Debe haber al menos {min_length} elementos, no {actual_length}"
+
+#, python-brace-format
+msgid "{field_type} should have at most {max_length} item after validation, not {actual_length}"
+msgid_plural "{field_type} should have at most {max_length} items after validation, not {actual_length}"
+msgstr[0] "Debe haber como máximo {max_length} elemento, no {actual_length}"
+msgstr[1] "Debe haber como máximo {max_length} elementos, no {actual_length}"
+msgstr[2] "Debe haber como máximo {max_length} elementos, no {actual_length}"
+
+#, python-brace-format
+msgid "{model} not found."
+msgstr "{model}: no encontrado."
+

@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from karu._internal.asyncfn import cancel_task
 from karu._internal.clock import SystemClock
 from karu._internal.json import decode_json, encode_json
 from karu.broadcast.contracts import BroadcastMessage
@@ -89,7 +90,7 @@ class RedisDriver:
         return self._task is not None and not self._task.done() and self._ready.is_set()
 
     async def publish(self, message: BroadcastMessage) -> None:
-        payload = {**message.to_payload(), "node": self.node_id}
+        payload = message.to_payload()
         if self.history is not None and not is_internal_event(message.event):
             await self.history.publish(
                 self.channel, message.channels, encode_json(payload).decode()
@@ -119,28 +120,28 @@ class RedisDriver:
         task, self._task = self._task, None
         self._ready.clear()
         if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+            await cancel_task(task)
 
     async def _run(self) -> None:
         while True:
-            pubsub = self._client().pubsub()
             try:
-                await pubsub.subscribe(self.channel)
-                self._ready.set()
-                async for item in pubsub.listen():
-                    if item.get("type") == "message":
-                        await self._deliver(item.get("data"))
-            except asyncio.CancelledError:
-                raise
+                await self._listen()
             except Exception:
                 _logger.warning("broadcast redis listener failed; reconnecting", exc_info=True)
-            finally:
-                self._ready.clear()
-                with contextlib.suppress(Exception):
-                    await pubsub.aclose()
             await asyncio.sleep(self._reconnect_delay)
+
+    async def _listen(self) -> None:
+        pubsub = self._client().pubsub()
+        try:
+            await pubsub.subscribe(self.channel)
+            self._ready.set()
+            async for item in pubsub.listen():
+                if item.get("type") == "message":
+                    await self._deliver(item.get("data"))
+        finally:
+            self._ready.clear()
+            with contextlib.suppress(Exception):  # must not replace a cancellation
+                await pubsub.aclose()
 
     async def _deliver(self, raw: Any) -> None:
         try:

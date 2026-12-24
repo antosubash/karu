@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from karu.i18n._translate import preferred_locale, tr, use_locale
 from karu.mail.builder import Email
 from karu.mail.manager import Mailer
 
@@ -26,24 +27,23 @@ def _extract_user_email(user: Any) -> str:
 def make_password_reset_sender(
     mailer: Mailer,
     *,
-    subject: str = "Reset Password",
+    subject: str | None = None,
     template: str | None = None,
 ) -> Callable[[Any, str, str], Awaitable[Any]]:
     """Return an async ``PasswordBroker`` ``on_send_reset`` callback using ``mailer``."""
 
     async def _send_reset(user: Any, token: str, url: str) -> Any:
-        recipient = _extract_user_email(user)
-        email = Email().to(recipient).subject(subject)
-        text_body = (
-            f"Use the following link to reset your password:\n{url}"
-            if url
-            else f"Your password reset token is: {token}"
-        )
-        if template is not None:
-            email.view(template, {"user": user, "token": token, "url": url}).text(text_body)
-        else:
-            email.text(text_body)
-        return await mailer.send(email)
+        with use_locale(preferred_locale(user)):
+            email = Email().to(_extract_user_email(user))
+            email.subject(subject if subject is not None else tr("Reset Password"))
+            email.text(
+                tr("Use the following link to reset your password:\n{url}", url=url)
+                if url
+                else tr("Your password reset token is: {token}", token=token)
+            )
+            if template is not None:
+                email.view(template, {"user": user, "token": token, "url": url})
+            return await mailer.send(email)
 
     return _send_reset
 
@@ -51,19 +51,18 @@ def make_password_reset_sender(
 def make_verification_sender(
     mailer: Mailer,
     *,
-    subject: str = "Verify Email Address",
+    subject: str | None = None,
     template: str | None = None,
 ) -> Callable[[Any, str], Awaitable[Any]]:
     """Return an async ``send_verification_email`` callback using ``mailer``."""
 
     async def _send_verification(user: Any, url: str) -> Any:
-        recipient = _extract_user_email(user)
-        email = Email().to(recipient).subject(subject)
-        text_body = f"Verify your email address by visiting:\n{url}"
-        if template is not None:
-            email.view(template, {"user": user, "url": url}).text(text_body)
-        else:
-            email.text(text_body)
-        return await mailer.send(email)
+        with use_locale(preferred_locale(user)):
+            email = Email().to(_extract_user_email(user))
+            email.subject(subject if subject is not None else tr("Verify Email Address"))
+            email.text(tr("Verify your email address by visiting:\n{url}", url=url))
+            if template is not None:
+                email.view(template, {"user": user, "url": url})
+            return await mailer.send(email)
 
     return _send_verification

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import replace
+from typing import Any
 
-from karu._internal.errors import HttpError
+from karu._internal.errors import ClientDisconnectedError, HttpError
 from karu._internal.scope import get_attr_without_masking
+from karu.i18n._translate import translate_detail
 from karu.inertia.page import relative_url
 from karu.inertia.render import InertiaManager, location_response
 from karu.middleware.base import Next
@@ -91,7 +93,7 @@ class InertiaMiddleware:
 
         async def render(request: Request, error: BaseException) -> Response:
             if hook is not None:
-                custom: Response | None = None
+                custom: Any = None
                 try:
                     custom = hook(request, error)
                     if inspect.isawaitable(custom):
@@ -109,7 +111,7 @@ class InertiaMiddleware:
             resp = await mgr.render(
                 request,
                 mgr.error_component,
-                {"status": exc.status_code, "message": exc.detail},
+                {"status": exc.status_code, "message": translate_detail(exc)},
                 status=exc.status_code,
             )
             for key, val in exc.headers.items():

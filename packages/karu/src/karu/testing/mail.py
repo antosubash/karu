@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Self
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
 
-from karu.mail.manager import Mailer, MailInterceptorFn
+from karu.mail.manager import Mailer
 from karu.mail.message import Message
+from karu.testing._fakes import InstalledFake, swap_interceptor
 
 __all__ = ["MailFake"]
 
@@ -50,55 +53,78 @@ class _MailView:
         return f"<mail {self.message.subject!r} to={[a.email for a in self.message.to]}>"
 
 
-class MailFake:
+@dataclass(frozen=True, slots=True)
+class _Recorded:
+    mailable: Any
+    message: Message
+
+    def is_a(self, mailable_cls: type[Any]) -> bool:
+        return mailable_cls is Message or isinstance(self.mailable, mailable_cls)
+
+    def read(self, mailable_cls: type[Any] | None) -> Any:
+        return self.message if mailable_cls is Message else self.mailable
+
+
+def _select(
+    recorded: list[_Recorded],
+    cls_or_pred: type[Any] | Callable[[Any], bool] | None,
+    predicate: Callable[[Any], bool] | None = None,
+    to: str | None = None,
+) -> list[_Recorded]:
+    """Return the entries that match a class or predicate, a second predicate and a recipient."""
+    if cls_or_pred is not None and not callable(cls_or_pred):
+        raise TypeError("Expected a mailable class, a callable predicate, or None.")
+    found = recorded
+    if isinstance(cls_or_pred, type):
+        found = [e for e in found if e.is_a(cls_or_pred)]
+    elif cls_or_pred is not None:
+        found = [e for e in found if cls_or_pred(_MailView(e.mailable, e.message))]
+    if predicate is not None:
+        found = [e for e in found if predicate(_MailView(e.mailable, e.message))]
+    if to is not None:
+        found = [e for e in found if _message_has_to(e.message, to)]
+    return found
+
+
+def _describe(
+    cls_or_pred: type[Any] | Callable[[Any], bool] | None,
+    predicate: Callable[[Any], bool] | None = None,
+    to: str | None = None,
+) -> str:
+    is_class = isinstance(cls_or_pred, type)
+    label = f"mailable {cls_or_pred.__qualname__}" if is_class else "an email"
+    if predicate is not None or (cls_or_pred is not None and not is_class):
+        label += " matching predicate"
+    return label if to is None else f"{label} to {to!r}"
+
+
+class MailFake(InstalledFake):
     """Record mail sent or queued on a single Mailer without invoking transports."""
 
     def __init__(self, mailer: Mailer) -> None:
-        self._mailer = mailer
-        self._previous_stack: list[MailInterceptorFn | None] = []
-        self._sent: list[tuple[Any, Message, str]] = []
-        self._queued: list[tuple[Any, Message, str, str | None]] = []
-
-    def __enter__(self) -> Self:
-        self._previous_stack.append(self._mailer.interceptor)
-        self._mailer.set_interceptor(self._intercept)
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._previous_stack:
-            self._mailer.set_interceptor(self._previous_stack.pop())
+        super().__init__(partial(swap_interceptor, mailer), self._intercept)
+        self._sent: list[_Recorded] = []
+        self._queued: list[_Recorded] = []
 
     def _intercept(self, kind: str, data: dict[str, Any]) -> None:
-        if kind == "send":
-            self._sent.append((data["mailable"], data["message"], str(data["mailer"])))
-        elif kind == "queue":
-            self._queued.append(
-                (data["mailable"], data["message"], str(data["mailer"]), data.get("queue"))
-            )
+        recorded = self._queued if kind == "queue" else self._sent
+        recorded.append(_Recorded(data["mailable"], data["message"]))
 
     def sent_messages(self) -> list[Message]:
         """Return resolved Message objects for all intercepted sends."""
-        return [msg for _, msg, _ in self._sent]
+        return self.sent(Message)
 
     def queued_messages(self) -> list[Message]:
         """Return resolved Message objects for all intercepted queues."""
-        return [msg for _, msg, _, _ in self._queued]
+        return self.queued(Message)
 
     def sent(self, mailable_cls: type[Any] | None = None) -> list[Any]:
         """Return intercepted sent mailables/emails, optionally filtered by class."""
-        if mailable_cls is None:
-            return [obj for obj, _, _ in self._sent]
-        if mailable_cls is Message:
-            return [msg for _, msg, _ in self._sent]
-        return [obj for obj, _, _ in self._sent if isinstance(obj, mailable_cls)]
+        return [e.read(mailable_cls) for e in _select(self._sent, mailable_cls)]
 
     def queued(self, mailable_cls: type[Any] | None = None) -> list[Any]:
         """Return intercepted queued mailables/emails, optionally filtered by class."""
-        if mailable_cls is None:
-            return [obj for obj, _, _, _ in self._queued]
-        if mailable_cls is Message:
-            return [msg for _, msg, _, _ in self._queued]
-        return [obj for obj, _, _, _ in self._queued if isinstance(obj, mailable_cls)]
+        return [e.read(mailable_cls) for e in _select(self._queued, mailable_cls)]
 
     def assert_sent(
         self,
@@ -108,48 +134,16 @@ class MailFake:
         to: str | None = None,
     ) -> None:
         """Assert at least one matching mail was sent."""
-        if (
-            mailable_cls_or_pred is not None
-            and not isinstance(mailable_cls_or_pred, type)
-            and not callable(mailable_cls_or_pred)
-        ):
-            raise TypeError("assert_sent() expects a class, callable predicate, or None.")
-        if not self._sent and mailable_cls_or_pred is None and predicate is None and to is None:
-            raise AssertionError("Expected at least one email to be sent, but none were.")
-        entries = [(obj, _MailView(obj, msg)) for obj, msg, _ in self._sent]
-        if isinstance(mailable_cls_or_pred, type):
-            if mailable_cls_or_pred is not Message:
-                entries = [e for e in entries if isinstance(e[0], mailable_cls_or_pred)]
-        elif callable(mailable_cls_or_pred):
-            entries = [e for e in entries if mailable_cls_or_pred(e[1])]
-        if predicate is not None:
-            entries = [e for e in entries if predicate(e[1])]
-        if to is not None:
-            entries = [e for e in entries if e[1].has_to(to)]
-        if not entries:
-            name = (
-                f"mailable {mailable_cls_or_pred.__qualname__}"
-                if isinstance(mailable_cls_or_pred, type)
-                else "a sent email"
-            )
-            parts: list[str] = []
-            if predicate is not None or (
-                mailable_cls_or_pred is not None and not isinstance(mailable_cls_or_pred, type)
-            ):
-                parts.append("matching predicate")
-            if to is not None:
-                parts.append(f"to {to!r}")
-            detail = (" " + " ".join(parts)) if parts else ""
-            raise AssertionError(f"Expected {name}{detail} to be sent.")
+        if not _select(self._sent, mailable_cls_or_pred, predicate, to):
+            what = _describe(mailable_cls_or_pred, predicate, to)
+            raise AssertionError(f"Expected {what} to be sent, but none were.")
 
     def assert_sent_times(self, mailable_cls: type[Any], count: int) -> None:
         """Assert exactly ``count`` instances of ``mailable_cls`` were sent."""
         actual = len(self.sent(mailable_cls))
         if actual != count:
-            raise AssertionError(
-                f"Expected mailable {mailable_cls.__qualname__} to be sent "
-                f"{count} time(s), got {actual}."
-            )
+            what = _describe(mailable_cls)
+            raise AssertionError(f"Expected {what} to be sent {count} time(s), got {actual}.")
 
     def assert_not_sent(
         self,
@@ -160,18 +154,10 @@ class MailFake:
         """Assert no matching mail was sent (filtered by class and/or ``to=`` recipient)."""
         if mailable_cls is None and to is None:
             raise TypeError("assert_not_sent() requires a mailable class or to= recipient.")
-        matches = [
-            obj
-            for obj, msg, _ in self._sent
-            if (mailable_cls is None or mailable_cls is Message or isinstance(obj, mailable_cls))
-            and (to is None or _message_has_to(msg, to))
-        ]
+        matches = _select(self._sent, mailable_cls, to=to)
         if matches:
-            label = f"mailable {mailable_cls.__qualname__}" if mailable_cls is not None else "email"
-            target = f" to {to!r}" if to is not None else ""
-            raise AssertionError(
-                f"Expected {label}{target} not to be sent, but saw {len(matches)}."
-            )
+            what = _describe(mailable_cls, to=to)
+            raise AssertionError(f"Expected {what} not to be sent, but saw {len(matches)}.")
 
     def assert_nothing_sent(self) -> None:
         """Assert no emails were sent (queued mail is ignored; see assert_nothing_outgoing)."""
@@ -190,57 +176,35 @@ class MailFake:
         self,
         mailable_cls_or_pred: type[Any] | Callable[[Any], bool] | None = None,
         predicate: Callable[[Any], bool] | None = None,
+        *,
+        to: str | None = None,
     ) -> None:
         """Assert at least one matching mail was queued (class, predicate, or neither)."""
-        entries = [(obj, _MailView(obj, msg)) for obj, msg, _, _ in self._queued]
-        if mailable_cls_or_pred is None:
-            matches = entries
-        elif isinstance(mailable_cls_or_pred, type):
-            matches = [e for e in entries if isinstance(e[0], mailable_cls_or_pred)]
-        elif callable(mailable_cls_or_pred):
-            matches = [e for e in entries if mailable_cls_or_pred(e[1])]
-        else:
-            raise TypeError("assert_queued() expects a class, callable predicate, or None.")
-        if predicate is not None:
-            matches = [e for e in matches if predicate(e[1])]
-        if not matches:
-            name = (
-                mailable_cls_or_pred.__qualname__
-                if isinstance(mailable_cls_or_pred, type)
-                else "mail"
-            )
-            filtered = predicate is not None or not (
-                mailable_cls_or_pred is None or isinstance(mailable_cls_or_pred, type)
-            )
-            detail = " matching predicate" if filtered else ""
-            raise AssertionError(f"Expected {name}{detail} to be queued, but none were.")
+        if not _select(self._queued, mailable_cls_or_pred, predicate, to):
+            what = _describe(mailable_cls_or_pred, predicate, to)
+            raise AssertionError(f"Expected {what} to be queued, but none were.")
 
     def assert_queued_times(
         self, mailable_cls_or_count: type[Any] | int, count: int | None = None
     ) -> None:
         """Assert exactly N mails were queued: ``(cls, n)`` for a class, or ``(n)`` for any."""
         if isinstance(mailable_cls_or_count, int):
-            actual, label = len(self.queued()), "mail"
-            expected = mailable_cls_or_count
+            mailable_cls, expected = None, mailable_cls_or_count
+        elif count is None:
+            raise TypeError("assert_queued_times(cls, count) requires a count.")
         else:
-            if count is None:
-                raise TypeError("assert_queued_times(cls, count) requires a count.")
-            actual, label = (
-                len(self.queued(mailable_cls_or_count)),
-                mailable_cls_or_count.__qualname__,
-            )
-            expected = count
+            mailable_cls, expected = mailable_cls_or_count, count
+        actual = len(self.queued(mailable_cls))
         if actual != expected:
-            raise AssertionError(f"Expected {label} to be queued {expected} time(s), got {actual}.")
+            what = _describe(mailable_cls)
+            raise AssertionError(f"Expected {what} to be queued {expected} time(s), got {actual}.")
 
     def assert_not_queued(self, mailable_cls: type[Any]) -> None:
         """Assert no instance of ``mailable_cls`` was queued."""
         matches = self.queued(mailable_cls)
         if matches:
-            raise AssertionError(
-                f"Expected mailable {mailable_cls.__qualname__} not to be queued, "
-                f"but saw {len(matches)}."
-            )
+            what = _describe(mailable_cls)
+            raise AssertionError(f"Expected {what} not to be queued, but saw {len(matches)}.")
 
     def assert_nothing_queued(self) -> None:
         """Assert no emails were queued."""
@@ -249,12 +213,8 @@ class MailFake:
 
     def assert_sent_to(self, email: str) -> None:
         """Assert at least one sent Message targeted ``email`` (to, cc, or bcc)."""
-        if any(_message_has_to(message, email) for _, message, _ in self._sent):
-            return
-        raise AssertionError(f"Expected an email to be sent to {email!r}.")
+        self.assert_sent(to=email)
 
     def assert_queued_to(self, email: str) -> None:
         """Assert at least one queued Message targeted ``email`` (to, cc, or bcc)."""
-        if any(_message_has_to(message, email) for _, message, _, _ in self._queued):
-            return
-        raise AssertionError(f"Expected an email to be queued to {email!r}.")
+        self.assert_queued(to=email)

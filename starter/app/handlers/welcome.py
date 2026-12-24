@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from karu import __version__, config, inertia
+from karu.i18n import gettext as _
 from karu.vite import build_asset_handler
-from karu.web import Request, Response, json_response
+from karu.web import NotFoundError, Request, Response, json_response
 
 _PUBLIC_ROOT = Path(__file__).resolve().parent.parent.parent / "public"
 build_asset = build_asset_handler(_PUBLIC_ROOT)
@@ -37,10 +38,10 @@ async def not_found(request: Request) -> Response:
     accept = request.headers.get("accept", "").lower()
     wants_json = "application/json" in accept and not request.is_inertia
     if request.path.startswith("/api/") or wants_json:
-        return json_response({"message": "Not Found"}, status=404)
+        raise NotFoundError()
     return await inertia.render(
         "Error",
-        {"status": 404, "message": "Page not found."},
+        {"status": 404, "message": _("Page not found.")},
         request=request,
         status=404,
     )

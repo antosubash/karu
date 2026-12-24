@@ -129,6 +129,7 @@ def public_asset_handler(
         if target is None:
             request.set_reason("asset-not-found")
             return text("Not Found", status=404)
+        request.same_for_everyone()
         return static_file_response(target, cache_control=cache_control)
 
     return _serve_public_asset

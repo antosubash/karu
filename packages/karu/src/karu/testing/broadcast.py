@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Self
+from typing import Any
 
 from karu.broadcast.channels import Channel
 from karu.broadcast.contracts import BroadcastMessage
+from karu.testing._fakes import InstalledFake
 
 __all__ = ["BroadcastFake", "fake_broadcast"]
 
@@ -27,31 +28,13 @@ def _label(event: EventSpec | None) -> str:
     return event if isinstance(event, str) else event.__qualname__
 
 
-class BroadcastFake:
+class BroadcastFake(InstalledFake):
     """Swap ``app.broadcaster``'s publishing for recording; restore on exit (sync or async)."""
 
     def __init__(self, broadcaster: Any) -> None:
-        self._broadcaster = broadcaster
-        self._previous: Any = None
-        self._active = False
+        super().__init__(broadcaster.swap_recorder, self)
         self.messages: list[BroadcastMessage] = []
         self.queued: list[BroadcastMessage] = []
-
-    def __enter__(self) -> Self:
-        self._previous = self._broadcaster.swap_recorder(self)
-        self._active = True
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._active:
-            self._broadcaster.swap_recorder(self._previous)
-            self._previous, self._active = None, False
-
-    async def __aenter__(self) -> Self:
-        return self.__enter__()
-
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.__exit__(exc_type, exc, tb)
 
     def record(self, message: BroadcastMessage, *, queued: bool) -> None:
         self.messages.append(message)

@@ -17,14 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `primary()`, `unique()` and `index()` on a `Blueprint` take the name of the rule only as `name=`. A list of columns can't be followed by more columns.
 - `Schema.create()` refuses `drop_*()`, `rename_column()` and `change()`, which it ignored. Rules, indexes and changes on a column that the table doesn't have are refused with an error that lists its columns.
+- **Breaking:** On SQLite, the query builder returns `Decimal` for decimal columns and for their `sum()`, `avg()`, `min()` and `max()`, as on PostgreSQL. It returned `float`. In JSON, a `Decimal` is text (`"19.90"`).
+- **Breaking:** SQLite refuses values that it accepted before: a decimal that is too large for its column or that SQLite can't keep (more than 15 digits), text or a fraction for an integer, and text for a number. New `integer`, `boolean`, `float_` and `decimal` columns have a `CHECK` rule for this, which also covers raw SQL. Saving a model with an unknown enum value raises an error on both databases.
 
 ### Fixed
 
+- **Decimals on SQLite no longer drift:** 0.10 + 0.2 is 0.30 in `increment()`, in expressions and totals of models, and in comparisons, and amounts are rounded as on PostgreSQL. **When you upgrade from 0.2.1:** stored values stay as they are. Run `migrate:check` to find values that don't fit their column; the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#correcting-values-that-021-stored-on-sqlite) shows how to correct them.
 - **`t.unique("a", "b")` and `t.index("a", "b")` covered only `a`:** They used `b` as the name of the rule. They now cover both columns. **When you upgrade from 0.2.1, run `migrate:check`:** databases that already ran such a migration keep the wrong rule, and the [database guide](packages/karu/src/karu/docs/database-and-migrations.md#repairing-rules-that-021-made-on-one-column) shows how to repair it. If you passed a name as the second value on purpose, write `name=` in that migration.
 - `drop_column()` with a wrong name on SQLite says which table and columns it looked at, instead of raising `KeyError`.
-
-### Fixed
-
 - **Breaking:** form and query keys with brackets (`tags[]`, `tags[0]`, `user[name]`, `items[0][name]`) now give lists and objects. Before, they were silently ignored, so files and arrays from Inertia forms were lost while the request succeeded. If your app worked around this with fields or aliases such as `tags[]`, use the plain name. Keys that contradict each other, or nest more than `Limits(max_depth=10)` levels, are a `400`. `request.file()` and `request.files()` find `name[]` and `name[0]` too.
 
 ## [0.2.1] - 2026-12-24

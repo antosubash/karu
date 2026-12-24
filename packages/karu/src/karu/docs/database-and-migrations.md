@@ -24,7 +24,7 @@ Key top-level helpers in `karu.db`:
 
 ## Query Builder (`db.Query`)
 
-**Raw rows and types.** On SQLite, plain single-table builder reads (`db.table("t")...get()/first()`) return columns declared `DATETIME` / `TIMESTAMP` / `DATE` as `datetime` / `date` (declared types are read once per table via `PRAGMA table_info` and cached on the `DB`), matching Postgres. Joins, `RawExpr` selects and raw SQL (`db.select(...)`, `db.exec(...)`) are *not* converted — they return whatever the driver gives. Model hydration is unaffected. Builder writes do not JSON-encode `dict` values: passing a `dict` raises `TypeError`; wrap it as `db.JSON({...})` or write through a model with `json_col()`. `ExecResult.rowcount` is the affected-row count: an `upsert` without update columns counts only the rows it inserted, and one with them counts inserted and updated rows. Pass `returning=` to get columns of those rows in `ExecResult.rows`.
+**Raw rows and types.** On SQLite, plain single-table builder reads (`db.table("t")...get()/first()`) return columns declared `DATETIME` / `TIMESTAMP` / `DATE` as `datetime` / `date`, and those declared `NUMERIC(10, 2)` as `Decimal` (declared types are read once per table via `PRAGMA table_info` and cached on the `DB`), matching Postgres. Joins, `RawExpr` selects and raw SQL (`db.select(...)`, `db.exec(...)`) are *not* converted — they return whatever the driver gives. Model hydration is unaffected. Builder writes do not JSON-encode `dict` values: passing a `dict` raises `TypeError`; wrap it as `db.JSON({...})` or write through a model with `json_col()`. `ExecResult.rowcount` is the affected-row count: an `upsert` without update columns counts only the rows it inserted, and one with them counts inserted and updated rows. Pass `returning=` to get columns of those rows in `ExecResult.rows`.
 
 `Query` is immutable — every chained method returns a new query:
 
@@ -49,7 +49,7 @@ Available clauses and reads:
 - Filters: `where`, `or_where`, `where_eq_if`, `where_contains`, `where_contains_if`, `where_full_text(columns, query, *, language="english")` (PostgreSQL `to_tsvector`/`plainto_tsquery` with SQLite `LIKE` fallback), `where_in`, `where_not_in` (a value list **or** a one-column subquery: `where_in("id", db.table("orders").select("user_id"))`), `where_null`, `where_not_null`, `where_between`, `where_exists`, `where_not_exists`, `where_json`, `where_date`, `where_raw`, `when`.
 - Ordering / grouping / locking: `order_by`, `order_by_vector_distance(column, vector, *, metric="cosine")` (pgvector `"cosine"`, `"l2"`, or `"inner_product"` distance ordering on PostgreSQL), `latest`, `oldest`, `group_by`, `having`, `limit`, `without_limit`, `offset`, `lock_for_update`, `use_writer`.
 - Execution: `get`, `first`, `sole`, `value`, `pluck`, `exists`, `exists_each(col, values)`, `count`, `sum`, `avg`, `min`, `max`, `chunk(size, fn)`, `cursor()`, `to_select(...)`.
-- Writes: `insert`, `insert_many`, `upsert`, `update(data)`, `delete()`, `increment(col, amount=1, extra=None)` / `decrement(...)` (`amount` may be `int`, `float` or `Decimal`; the update is atomic `col = col + amount`, exact on Postgres `NUMERIC`). All return the affected-row count.
+- Writes: `insert`, `insert_many`, `upsert`, `update(data)`, `delete()`, `increment(col, amount=1, extra=None)` / `decrement(...)` (`amount` may be `int`, `float` or `Decimal`; the update is atomic `col = col + amount`, exact for decimals). All return the affected-row count.
 
 How the builder treats a query:
 
@@ -58,6 +58,15 @@ How the builder treats a query:
 - `count()`, `sum()`, `avg()`, `min()`, `max()` and `exists()` cover the rows of distinct, grouped and union queries. `order_by()`, `limit()` and `offset()` on a union apply to the whole union.
 - `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` on a query with a join, union, `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. To change the first rows only, use `where_in("id", query.select("id").order_by("id").limit(100))`.
 - On SQLite, datetimes with a time zone are stored and compared in UTC, also as parameters of raw SQL.
+
+### Decimals on SQLite
+
+PostgreSQL has exact decimals. SQLite has only whole and floating point numbers, so Karu adds rules that give the same answers for amounts of **up to 15 digits**, before and after the decimal point together. Use PostgreSQL if you need longer ones.
+
+- **Writing:** the query builder and models round to the scale of the column, half away from zero, as PostgreSQL does. An amount that is too large for the column, or has more digits than SQLite keeps, is refused. Text and other values that aren't numbers are refused, too.
+- **Reading:** plain single-table reads of the query builder return `Decimal`, and so do `sum()`, `avg()`, `min()` and `max()`. Joins, `returning=` and raw SQL return the number that SQLite stores.
+- **Calculating:** `increment()`, `decrement()`, and `+ - * / %`, `sum()`, `avg()` and `round()` on the decimal columns of a model are exact, so 0.10 + 0.2 equals 0.30. A sum with more than 15 digits raises an error if SQLite can't hold it. A result of `*` or `/` keeps about 15 digits until it is stored.
+- **Raw SQL:** SQLite's own `price + 0.2` gives 0.30000000000000004. Karu's tables refuse to store that. Write `decimal_add(price, 0.2)` or `round(price + 0.2, 2)`. Karu's connections have `decimal_add`, `decimal_sub`, `decimal_mul`, `decimal_div`, `decimal_mod`, `decimal_round(value, places)`, `decimal_sum` and `decimal_avg`. Other programs that open the database file don't have them.
 
 `cursor()` is an **async context manager** that yields an async iterator (it holds a streaming connection until the block exits):
 
@@ -158,6 +167,8 @@ On SQLite, adding and renaming columns uses SQLite's own `ALTER TABLE`. Other ch
 
 Foreign keys are named `fk_<table>_<column>`, which is the name `drop_foreign()` takes (Karu shortens it when it has more than 63 characters). `t.foreign_id("category_id").constrained()` references the plural table, `categories`.
 
+**SQLite checks the types of new columns.** SQLite stores any value in any column. So `integer`, `boolean`, `float_` and `decimal` columns, and the other integer columns, get a `CHECK` rule that refuses a value of another type, also from raw SQL. The rule is called `karu_<column>_is_<type>`, and `change()` replaces it. Tables that Karu 0.2.1 made have no such rules: see [below](#correcting-values-that-021-stored-on-sqlite).
+
 Schema dumps are supported via `dump_schema`, `load_schema_dump`, and `parse_dump_migrations`. A SQLite dump holds everything in the database. A PostgreSQL dump holds tables and indexes, but not views, triggers or functions; use `pg_dump` for those. For raw tables without a custom `id` primary key column, pass `pk="code"` (or `pk=None` for keyless tables) to `Factory.for_table(table, definition, pk=...)`.
 
 ## Forward-Only Migrations (`karu.migrate`)
@@ -201,13 +212,34 @@ For `index`, use `drop_index("b")` and `index("a", "b")`.
 - Look at every `unique()` and `index()` with several names in your migrations, too: the check goes by the name of a column, so it misses a rule if that column was renamed or dropped later.
 - If the app has a schema dump, run `schema:dump` again after the repair. A dump made with 0.2.1 contains the wrong rule, and `migrate:fresh` loads it.
 
+### Correcting values that 0.2.1 stored on SQLite
+
+Karu 0.2.1 let SQLite store `abc` in a decimal or integer column, and 0.1 + 0.2 as 0.30000000000000004. An upgrade changes no stored values, and reads such a sum as `Decimal("0.30")`. But comparisons in SQL still see the stored number. `migrate:check` counts the values that don't fit their column. Look at them first:
+
+```sql
+SELECT id, price FROM orders WHERE typeof(price) = 'text' OR price <> round(price, 2);
+```
+
+Then correct them in a migration, and declare the column again with `change()`, so that SQLite refuses such values from now on:
+
+```python
+from karu.schema import Schema
+
+
+async def up(s: Schema) -> None:
+    await s.db.exec("UPDATE orders SET price = round(price, 2) WHERE typeof(price) = 'real'")
+    await s.alter("orders", lambda t: t.decimal("price", 10, 2).change())
+```
+
+Decide yourself what a text value should become. `change()` on a column that still has one fails, and leaves the table as it was.
+
 Console commands (registered by `default_commands()` when `sqlalchemy` is installed):
 
 | Command | Flags / Args | Purpose |
 | --- | --- | --- |
 | `migrate` | — | Run pending database migrations |
 | `migrate:status` | `[--json]` | Show the status of each migration (optionally as JSON) |
-| `migrate:check` | — | Find tables that an earlier version of Karu made wrongly; exits with 1 if there are any |
+| `migrate:check` | — | Find rules that an earlier version of Karu made wrongly, and on SQLite values that don't fit the type of their column; exits with 1 if there are any |
 | `migrate:fresh` | `[--force]` | Drop all tables and re-run all migrations (in `production` it asks first; without a TTY it refuses unless `--force`) |
 | `make:migration` | `<name> [--dir=<path>]` | Create a timestamped `m<ts>_<snake>` migration (`create_<table>` / `add_<col>_to_<table>` stubs) and append it to `MIGRATIONS` in `app/database/migrations/__init__.py` |
 | `schema:dump` | `[--stdout] [--output=<path>]` | Dump database schema DDL to stdout or a file (default `app/database/schema/schema.sql`, or `database/schema.sql` when the app has no `app/database/`) |

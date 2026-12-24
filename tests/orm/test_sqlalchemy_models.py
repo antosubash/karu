@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -142,19 +143,23 @@ async def test_a_model_reads_and_finds_rows_of_the_query_builder(handle: DB) -> 
                 assert len((await s.scalars(query)).all()) == 2, name
 
 
-async def test_many_digits_are_stored_as_the_query_builder_stores_them(handle: DB) -> None:
+async def test_many_digits_are_exact_or_refused(handle: DB) -> None:
     price = Decimal("12345678901234567890.0123456789")
-    async with handle.session() as s:
-        post = Post(title="x", price=price)
-        s.add(post)
+    sqlite_refuses = (
+        pytest.raises(DBError, match="SQLite keeps 15 digits")
+        if handle.dialect.name == "sqlite"
+        else contextlib.nullcontext()
+    )
+    with sqlite_refuses:
+        async with handle.session() as s:
+            s.add(Post(title="x", price=price))
     other = Post(title="y")
     row = {"id": str(other.id), "title": "y", "active": True, "price": price}
-    await handle.table("sa_posts").insert(row)
+    with sqlite_refuses:
+        await handle.table("sa_posts").insert(row)
     async with handle.session(read_only=True) as s:
         prices = (await s.scalars(sa.select(Post.price))).all()
-        assert prices[0] == prices[1]
-        if handle.dialect.name == "postgresql":  # SQLite keeps about 15 digits
-            assert prices[0] == price
+        assert prices == ([] if handle.dialect.name == "sqlite" else [price, price])
 
 
 async def test_large_whole_numbers_are_exact(handle: DB) -> None:
@@ -166,7 +171,9 @@ async def test_large_whole_numbers_are_exact(handle: DB) -> None:
 
 async def test_a_huge_exponent_is_handled_at_once() -> None:
     huge, dialect = Decimal("1E+999999999"), sqlite.dialect()
-    assert orm.Numeric().process_bind_param(huge, dialect) == float("inf")
+    for kind in (orm.Numeric(), orm.Numeric(10, 2)):
+        with pytest.raises(ValueError, match=r"would change|too large"):
+            kind.process_bind_param(huge, dialect)
 
 
 async def test_json_none_is_null_and_secrets_are_refused(handle: DB) -> None:

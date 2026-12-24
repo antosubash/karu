@@ -222,12 +222,14 @@ def to_sqlite_value(val: Any) -> Any:
     return str(val) if isinstance(val, UUID) else val
 
 
-def to_sqlite_number(val: Decimal) -> float:
+def to_sqlite_number(val: Decimal) -> int | float:
     """Return a Decimal in raw SQL as a number, because it may be compared with an expression.
 
     SQLite turns text into a number for a column, but not for one such as ``sum(price)``.
     """
-    return float(_finite(val))
+    if _finite(val).copy_abs() < 2**63 and val == val.to_integral_value():
+        return int(val)  # SQLite keeps whole numbers of 64 bits, which a float rounds
+    return float(val)
 
 
 def _finite(val: Decimal) -> Decimal:

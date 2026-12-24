@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
+from karu.db._decimal import DecimalConnection
 from karu.db._session_events import configure_session_events
 from karu.db._sqlite import (
     MEMORY_POOL_TIMEOUT,
@@ -89,14 +90,18 @@ def create_async_db_engine(
                 max_overflow=0,
                 pool_timeout=MEMORY_POOL_TIMEOUT,
                 pool_recycle=-1,
-                connect_args={"check_same_thread": False},
+                connect_args={"check_same_thread": False, "factory": DecimalConnection},
             )
         else:
             ensure_sqlite_parent_dir(sa_url)
             engine = create_async_engine(
                 sa_url,
                 hide_parameters=True,
-                connect_args={"check_same_thread": False, "timeout": 5.0},
+                connect_args={
+                    "check_same_thread": False,
+                    "timeout": 5.0,
+                    "factory": DecimalConnection,
+                },
             )
         configure_sqlite_events(engine, memory=memory)
     else:

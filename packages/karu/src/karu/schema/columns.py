@@ -165,6 +165,38 @@ class ColumnDef:
             table = stem if plural(singular(stem)) == stem else plural(stem)
         return self.references(table, column, on_delete=on_delete, on_update=on_update)
 
+    def sqlite_check(self) -> CheckDef | None:
+        """Return the rule that makes SQLite refuse what doesn't fit the type, as PostgreSQL does.
+
+        SQLite stores any value in any column. These rules cover raw SQL, too.
+        """
+        if self.is_autoincrement or self.generated_expr is not None:
+            return None
+        col, rule = f'"{self.name}"', ""
+        if self.kind in ("integer", "big_integer", "small_integer"):
+            kind, rule = "integer", f"typeof({col}) IN ('integer', 'null')"
+        elif self.kind == "boolean":
+            kind, rule = "boolean", f"{col} IN (0, 1)"
+        elif self.kind == "float":
+            kind, rule = "float", f"typeof({col}) IN ('integer', 'real', 'null')"
+        elif self.kind == "decimal":
+            precision, scale = self.digits
+            kind = f"decimal_{precision}_{scale}"
+            rule = (
+                f"(typeof({col}) IN ('integer', 'null') OR "
+                f"(typeof({col}) = 'real' AND {col} = round({col}, {scale}))) "
+                f"AND abs({col}) < 1e{precision - scale}"
+            )
+        return CheckDef(rule, f"karu_{self.name}_is_{kind}") if rule else None
+
+    @property
+    def digits(self) -> tuple[int, int]:
+        """The precision and scale of a decimal."""
+        return (
+            10 if self.precision is None else self.precision,
+            2 if self.scale is None else self.scale,
+        )
+
     def server_default(self, dialect_name: str) -> sa.ColumnElement[Any] | None:
         """Return the default as a literal, as a query would send it."""
         value = self.default_value
@@ -197,10 +229,7 @@ class ColumnDef:
         if kind == "float":
             return sa.Float()
         if kind == "decimal":
-            return sa.Numeric(
-                precision=10 if self.precision is None else self.precision,
-                scale=2 if self.scale is None else self.scale,
-            )
+            return sa.Numeric(*self.digits)
         if kind == "date":
             return sa.Date()
         if kind == "time":

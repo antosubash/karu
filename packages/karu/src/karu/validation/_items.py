@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Hashable, Iterator, Mapping, Sequence
+from collections.abc import Hashable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any
 
-from karu._internal.annotations import field_infos, input_keys, unwrap
+from pydantic import RootModel
+
+from karu._internal.annotations import adapter_for, field_infos, input_keys, type_key, unwrap
 from karu._internal.hashable import hashable_key
 from karu.validation._typed import (
     UNRESOLVED,
@@ -20,7 +23,9 @@ from karu.validation._typed import (
 )
 from karu.validation.rule import ValidationContext
 
-__all__ = ["ReceivedItems"]
+__all__ = ["ReceivedItems", "may_change_input"]
+
+type Names = tuple[str, ...]
 
 
 def _content(value: Any) -> Hashable:
@@ -45,6 +50,49 @@ def _kept_fields(sent: FieldTarget, parsed: Any, received: Any) -> list[bool]:
     return [_content(getattr(parsed, name)) == _content(getattr(received, name)) for name in given]
 
 
+def _has_items(value: Any) -> bool:
+    """Return True for a value whose items ``*`` stands for."""
+    while isinstance(value, RootModel):
+        value = value.root
+    if isinstance(value, (str, bytes, bytearray)):
+        return False
+    return isinstance(value, (Mapping, Sequence, Set))
+
+
+def _is_inside(names: Names, lists: set[Names]) -> bool:
+    return any(names[:length] in lists for length in range(len(names)))
+
+
+def _runs_code(schema: Any) -> bool:
+    """Return True if a Pydantic core schema calls a function that may change what it returns."""
+    if isinstance(schema, (list, tuple)):
+        return any(map(_runs_code, schema))
+    if not isinstance(schema, dict):
+        return False
+    kind = schema.get("type")
+    if not isinstance(kind, str):  # a mapping of fields, not a schema
+        return any(map(_runs_code, schema.values()))
+    if kind.startswith("function-") or kind == "call":
+        return True
+    if any(schema.get(key) for key in ("post_init", "custom_init", "default_factory_takes_data")):
+        return True
+    skipped = ("metadata", "serialization", "default")
+    return any(_runs_code(value) for key, value in schema.items() if key not in skipped)
+
+
+@lru_cache(maxsize=512)
+def _may_change_input(tp: Any, _key: Hashable) -> bool:
+    return _runs_code(adapter_for(tp).core_schema)
+
+
+def may_change_input(tp: Any) -> bool:
+    """Return True if the type has validators, so its lists may differ from those sent."""
+    try:
+        return _may_change_input(tp, type_key(tp))
+    except TypeError:  # unhashable annotation metadata
+        return True
+
+
 @dataclass(frozen=True, slots=True)
 class _Match:
     sent: FieldTarget
@@ -66,7 +114,7 @@ class ReceivedItems:
         self._received = replace(sent, submitted=dumped, branches={})
         self._matches: dict[str, dict[tuple[str, ...], _Match]] = {}
 
-    def _locate(self, ctx: ValidationContext, pattern: str) -> Iterator[FieldTarget]:
+    def _locate(self, ctx: ValidationContext, pattern: str | Names) -> Iterator[FieldTarget]:
         return locate(ctx.model, ctx.submitted, pattern, ctx.branches)
 
     def _final(self, target: FieldTarget) -> Any:
@@ -104,6 +152,27 @@ class ReceivedItems:
         ctx = self._sent
         return locate_one(ctx.model, ctx.submitted, names, ctx.branches).path
 
+    def _replaced_lists(self, segments: list[str]) -> tuple[set[Names], set[Names]]:
+        """Return the lists that a validator made into something else, such as joined text.
+
+        The first set has their paths in the validated model, the second one in the input.
+        """
+        first = segments.index("*")
+        matches = self._matches[".".join(segments[: first + 1])]
+        received: set[Names] = set()
+        sent: set[Names] = set()
+        for depth in [index for index, segment in enumerate(segments) if segment == "*"]:
+            path = ".".join(segments[:depth]) or ()
+            given = {t.names for t in self._locate(self._sent, path) if _has_items(t.value)}
+            for target in self._locate(self._received, path):
+                match = matches.get(target.names[: first + 1])
+                names = (*match.sent.names, *target.names[first + 1 :]) if match else target.names
+                value = self._value(target)
+                if names in given and value is not None and not _has_items(value):
+                    received.add(target.names)
+                    sent.add(names)
+        return received, sent
+
     def targets(self, pattern: str) -> Iterator[tuple[ValidationContext, FieldTarget]]:
         """Yield each field that ``pattern`` names, with the context to check it in."""
         segments = pattern.split(".")
@@ -113,7 +182,13 @@ class ReceivedItems:
         if items not in self._matches:
             self._matches[items] = self._match(items)
         sent = {target.names: target for target in self._locate(self._sent, pattern)}
+        replaced, unread = self._replaced_lists(segments)
+        for target in sent.values() if unread else ():  # there is only the input to check
+            if _is_inside(target.names, unread):
+                yield self._sent, target
         for target in self._locate(self._received, pattern):
+            if replaced and _is_inside(target.names, replaced):
+                continue
             match = self._matches[items].get(target.names[: first + 1])
             if match is None:
                 path = self._list_path(target.names[:first])

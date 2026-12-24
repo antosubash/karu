@@ -260,6 +260,12 @@ def _select_keys(
         if column in aliases:
             continue
         full = column if "." in column else f"{query.table_name}.{column}"
+        selected = {column, full, "*", f"{full.rpartition('.')[0]}.*"}
+        if query._distinct and query.columns and selected.isdisjoint(map(str, query.columns)):
+            raise ValueError(
+                f"A distinct() query must select {full!r} to be sorted by it. "
+                "Pass tie_breaker=None if the sort column has no repeated values."
+            )
         quoted = ".".join(f'"{part}"' for part in full.split("."))
         extra.append(raw(f'{quoted} AS "{key}"'))
     return replace(query, columns=(*(query.columns or ("*",)), *extra)), keys

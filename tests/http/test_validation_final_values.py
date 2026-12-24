@@ -869,3 +869,13 @@ async def test_the_field_that_repeats_a_secret_is_one_too() -> None:
             _Signup, {"pin": "1", "again": "2", "x": 1}, field("again", Confirmed("pin"))
         )
     assert caught.value.old_input == {"x": 1}
+
+
+async def test_a_form_can_confirm_a_list_of_one_item() -> None:
+    class _Tags(BaseModel):
+        tags: list[str]
+
+    rule = field("tags", Confirmed())
+    await validate(_Tags, {"tags": ["a"], "tags_confirmation": "a"}, rule)
+    with pytest.raises(ValidationError):
+        await validate(_Tags, {"tags": ["a"], "tags_confirmation": "b"}, rule)

@@ -228,7 +228,8 @@ class Confirmed:
             if confirmation is None:  # the client may have named it after an alias
                 sent_as = ctx.field_path.rpartition(".")[2]
                 confirmation, _ = ctx.other((*parents, f"{sent_as}_confirmation"))
-        if confirmation != value:
+        # A form that sends one item for a list has the item itself as the confirmation.
+        if confirmation != value and [confirmation] != value:
             return tr("The {field} confirmation does not match.", field=ctx.label)
         return None
 

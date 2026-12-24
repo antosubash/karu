@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import date
 from enum import Enum
-from typing import Any, NamedTuple
+from typing import Annotated, Any, NamedTuple
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import (
+    AfterValidator,
     BaseModel,
     Field,
     Json,
@@ -381,7 +383,7 @@ async def test_items_that_differ_only_in_a_secret_are_told_apart() -> None:
     assert await _paths(_Credentials, data, rule) == ["items.1"]
 
 
-async def test_a_dropped_item_does_not_lend_its_confirmation() -> None:
+async def test_every_confirmation_that_was_sent_has_to_match() -> None:
     class _User(BaseModel):
         name: str
         password: str
@@ -397,7 +399,8 @@ async def test_a_dropped_item_does_not_lend_its_confirmation() -> None:
     first = {"name": "X", "password": "a", "password_confirmation": "b"}
     second = {"name": "Y", "password": "a", "password_confirmation": "a"}
     rule = field("users.*.password", Confirmed())
-    assert await _paths(_Users, {"users": [first, second]}, rule) == []
+    assert await _paths(_Users, {"users": [first, second]}, rule) == ["users.0.password"]
+    assert await _paths(_Users, {"users": [second, second]}, rule) == []
 
 
 async def test_mapping_keys_of_any_type_are_found() -> None:
@@ -408,3 +411,50 @@ async def test_mapping_keys_of_any_type_are_found() -> None:
     data = {"days": {"2026-01-02": {"amount": 0}}, "kinds": {"b": {"amount": 0}}}
     rules = [field(f"{name}.*.amount", NotIn([0])) for name in ("days", "kinds")]
     assert await _paths(_Days, data, *rules) == ["days.2026-01-02.amount", "kinds.b.amount"]
+
+
+async def test_a_confirmation_is_compared_with_what_was_sent() -> None:
+    item = {"email": "A@x", "email_confirmation": "A@x", "kind": "a"}
+    rule = field("items.*.email", Confirmed())
+    assert await _paths(_Contacts, {"items": [item]}, rule) == []
+    assert await _paths(_Contacts, {"items": [{**item, "email_confirmation": "a@x"}]}, rule)
+
+
+@dataclass
+class _Joined:
+    tags: list[str]
+
+
+async def test_items_of_a_list_that_became_something_else_are_checked_as_sent() -> None:
+    class _Tags(BaseModel):
+        text: Annotated[list[str], AfterValidator(",".join)] = []
+        wrapped: Annotated[list[str], AfterValidator(_Joined)] = []
+        lazy: Iterable[str] = ()
+        groups: list[Annotated[dict[str, list[str]], AfterValidator(str)]] = []
+
+    for name in ("text", "wrapped", "lazy"):
+        rule = field(f"{name}.*", In(["ok"]))
+        assert await _paths(_Tags, {name: ["ok", "bad"]}, rule) == [f"{name}.1"]
+    rule = field("groups.*.*.*", In(["ok"]))
+    data = {"groups": [{"tags": ["ok"]}, {"tags": ["bad"]}]}
+    assert await _paths(_Tags, data, rule) == ["groups.1.tags.0"]
+
+
+async def test_items_made_by_a_default_from_other_input_are_checked() -> None:
+    class _Copied(BaseModel):
+        code: str
+        codes: list[str] = Field(default_factory=lambda data: [data["code"]])
+
+    rule = field("codes.*", In(["ok"]))
+    assert await _paths(_Copied, {"code": "bad"}, rule) == ["codes"]
+
+
+async def test_a_long_list_without_validators_is_not_matched_item_by_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Plain(BaseModel):
+        prices: list[_Price]
+
+    monkeypatch.setattr("karu.validation.validator.ReceivedItems", None)
+    data = {"prices": [{"amount": 1}, {"amount": 2}]}
+    assert await _paths(_Plain, data, field("prices.*.amount", NotIn([2]))) == ["prices.1.amount"]

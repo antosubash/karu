@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Collection, Generator, Iterator, Mapping, Sequence
+from collections.abc import Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import NoneType
@@ -25,7 +25,7 @@ from karu.validation._format import (
     path_has_failed,
     run_phase_0,
 )
-from karu.validation._items import ReceivedItems
+from karu.validation._items import ReceivedItems, may_change_input
 from karu.validation._typed import UNRESOLVED, FieldTarget, Source, as_plain, locate, locate_one
 from karu.validation.errors import ValidationError, has_secret_values, model_dont_flash
 from karu.validation.precognition import (
@@ -92,6 +92,23 @@ def _locate_field(*args: Any) -> list[FieldTarget]:
     return [locate_one(*args)]  # which is also there when the client sent it in another form
 
 
+def _rule_targets(
+    entry: FieldRule, base: ValidationContext, received: ReceivedItems | None
+) -> Iterator[tuple[list[Any], Iterable[tuple[ValidationContext, FieldTarget]]]]:
+    """Yield the rules of an entry with the fields that they apply to."""
+    is_wildcard = "*" in entry.name.split(".")
+    find = locate if is_wildcard else _locate_field
+    located = find(base.model, base.submitted, entry.name, base.branches)
+    sent = ((base, target) for target in located)
+    if received is None or not is_wildcard:
+        yield list(entry.rules), sent
+        return
+    # Only the input has a confirmation, so what counts is that the client sent the same twice.
+    yield [rule for rule in entry.rules if isinstance(rule, Confirmed)], sent
+    if others := [rule for rule in entry.rules if not isinstance(rule, Confirmed)]:
+        yield others, received.targets(entry.name)
+
+
 async def _run_phase_2(
     rules: Sequence[FieldRule],
     base: ValidationContext,
@@ -106,15 +123,11 @@ async def _run_phase_2(
     failed_paths = frozenset(errors)
     selection = None if validate_only is None else FieldSelection(validate_only)
     received: ReceivedItems | None = None
-    if base.validated is not UNRESOLVED and any("*" in entry.name.split(".") for entry in rules):
+    has_wildcard = any("*" in entry.name.split(".") for entry in rules)
+    if has_wildcard and base.validated is not UNRESOLVED and may_change_input(base.model):
         received = ReceivedItems(base)
-    for entry in rules:
-        if received is not None and "*" in entry.name.split("."):
-            targets = received.targets(entry.name)
-        else:
-            sent = locate if "*" in entry.name.split(".") else _locate_field
-            found = sent(base.model, base.submitted, entry.name, base.branches)
-            targets = ((base, target) for target in found)
+    groups = (group for entry in rules for group in _rule_targets(entry, base, received))
+    for group_rules, targets in groups:
         values: list[Any] = []
         contexts: list[ValidationContext] = []
         for origin, target in targets:
@@ -131,7 +144,7 @@ async def _run_phase_2(
                 value = None if default is UNRESOLVED else as_plain(default)
             values.append(value)
             contexts.append(replace(origin, field_path=target.path, target=target))
-        for rule in entry.rules:
+        for rule in group_rules:
             if len(contexts) > 1 and callable(getattr(rule, "check_many", None)):
                 outcomes = await rule.check_many(values, contexts)
                 results = [normalize_rule_result(outcome) for outcome in outcomes]

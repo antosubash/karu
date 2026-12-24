@@ -16,7 +16,7 @@ from karu.validation.rule import ValidationContext
 __all__ = ["Exists", "Unique"]
 
 
-_SCALARS = (str, bytes, bool, int, float, Decimal, UUID, date, datetime, time, timedelta)
+_SCALARS = (str, bool, int, float, Decimal, UUID, date, datetime, time, timedelta)
 
 
 def _validate_identifier(name: str) -> str:
@@ -119,9 +119,9 @@ class _RowRule:
         raise NotImplementedError
 
     async def check(self, value: Any, ctx: ValidationContext) -> str | None:
-        bound = _bind_value(value, ctx, _resolve_db(ctx).dialect.name)
-        if bound is None:
+        if ctx.final(value) is None:  # which also needs no database
             return None
+        bound = _bind_value(value, ctx, _resolve_db(ctx).dialect.name)
         query, col = self._query(ctx)
         db = _resolve_db(ctx)
         found = await _lookup(db, query, query.where(col, bound).exists())
@@ -131,8 +131,10 @@ class _RowRule:
         self, values: Sequence[Any], contexts: Sequence[ValidationContext]
     ) -> list[str | None]:
         """Check every item of a wildcard path in batches, not with one query per item."""
-        dialect = _resolve_db(contexts[0]).dialect.name
         pairs = list(zip(values, contexts, strict=True))
+        if all(ctx.final(value) is None for value, ctx in pairs):
+            return [None] * len(pairs)
+        dialect = _resolve_db(contexts[0]).dialect.name
         bound = [_bind_value(value, ctx, dialect) for value, ctx in pairs]
         overridden = type(self).check is not _RowRule.check  # so a subclass decides item by item
         # In a mapping, each key names its own column.
@@ -178,9 +180,14 @@ class Unique(_RowRule):
                 forms = [ig_val]
                 with contextlib.suppress(ValueError):
                     forms.append(str(UUID(ig_val)))
-                query = query.where_expr(
-                    lambda column, _dialect: sa.cast(column(ig_col), sa.String).not_in(forms)
-                )
+
+                def _is_other_row(column: Any, dialect: Any) -> Any:
+                    # SQLite compares text by the column's type, and PostgreSQL refuses to.
+                    is_sqlite = dialect.name == "sqlite"
+                    key = column(ig_col) if is_sqlite else sa.cast(column(ig_col), sa.String)
+                    return key.not_in(forms)
+
+                query = query.where_expr(_is_other_row)
             else:
                 query = query.where(ig_col, "!=", ig_val)
         return query, col

@@ -518,3 +518,47 @@ async def test_a_condition_that_does_not_fit_its_column_is_an_error(db: DB) -> N
 
 class _Code(BaseModel):
     code: str
+
+
+async def test_bytes_are_looked_up_as_the_text_that_was_sent(db: DB) -> None:
+    class _Raw(BaseModel):
+        code: bytes
+
+    await db.exec("CREATE TABLE codes (code TEXT)")
+    await db.table("codes").insert({"code": "a"})
+    await validate(_Raw, {"code": "a"}, field("code", Exists("codes")), db=db)
+    with pytest.raises(ValidationError):
+        await validate(_Raw, {"code": "a"}, field("code", Unique("codes")), db=db)
+
+
+async def test_an_empty_optional_field_needs_no_database() -> None:
+    class _Optional(BaseModel):
+        email: str | None = None
+        emails: list[str | None] = []
+
+    rules = (field("email", Unique("users")), field("emails.*", Exists("users", "email")))
+    await validate(_Optional, {"emails": [None, None]}, *rules)
+
+
+async def test_ignore_compares_text_by_the_type_of_the_key_on_sqlite(db: DB) -> None:
+    if db.dialect.name != "sqlite":
+        pytest.skip("PostgreSQL has no conversion from text here.")
+    await db.exec("CREATE TABLE seats (id INTEGER PRIMARY KEY, code TEXT)")
+    await db.table("seats").insert({"id": 1, "code": "a"})
+    await validate(_Code, {"code": "a"}, field("code", Unique("seats", ignore="01")), db=db)
+    with pytest.raises(ValidationError):
+        await validate(_Code, {"code": "a"}, field("code", Unique("seats", ignore="2")), db=db)
+
+
+async def test_a_distinct_join_must_select_what_it_is_sorted_by(db: DB) -> None:
+    await db.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)")
+    await db.exec("CREATE TABLE books (id INTEGER PRIMARY KEY, owner INTEGER)")
+    for n in (1, 2):
+        await db.table("people").insert({"id": n, "name": f"n{n}"})
+        await db.table("books").insert({"id": n, "owner": 1})
+        await db.table("books").insert({"id": n + 2, "owner": 2})
+    query = db.table("books").join("people", "owner", "=", "id").select("people.name").distinct()
+    with pytest.raises(ValueError, match="distinct"):
+        await cursor_paginate_query(query, order_column="people.name")
+    page = await cursor_paginate_query(query, order_column="people.name", tie_breaker=None)
+    assert page.items == [{"name": "n1"}, {"name": "n2"}]

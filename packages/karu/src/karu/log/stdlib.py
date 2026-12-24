@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import sys
 import threading
-from collections.abc import Callable
+import traceback
+from collections.abc import Callable, Collection
 from typing import Any
 
 from karu._internal.scope import current_unit
 from karu.log.logger import level_number
+from karu.log.scrubber import scrub_value
 
-__all__ = ["StdlibLogHandler", "forward_stdlib_logs"]
+__all__ = ["RedactingFormatter", "StdlibLogHandler", "forward_stdlib_logs"]
 
 # Loggers that follow LOG_LEVEL. Libraries keep the stdlib default (WARNING): some of them
 # write full URLs, tokens included, at INFO.
@@ -53,6 +57,33 @@ class StdlibLogHandler(logging.Handler):
             self.handleError(record)
         finally:
             self._active.on = False
+
+    def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
+        """Print what went wrong, as ``logging`` does, but with secrets redacted."""
+        if not logging.raiseExceptions:
+            return
+        with contextlib.suppress(Exception):  # a log call must not raise
+            sys.stderr.write(f"--- Logging error ---\n{self._describe_error(record)}\n")
+
+    def _describe_error(self, record: logging.LogRecord) -> str:
+        keys = self.current_app().options.log_secret_keys
+        try:
+            details = repr(scrub_value((record.msg, record.args), extra_secret_keys=keys))
+        except Exception:
+            details = "(can't be printed)"
+        text = f"{traceback.format_exc()}Message and arguments: {details}"
+        return str(scrub_value(text, extra_secret_keys=keys))
+
+
+class RedactingFormatter(logging.Formatter):
+    """The default format, with secrets redacted in the message and the traceback."""
+
+    def __init__(self, secret_keys: Collection[str] = ()) -> None:
+        super().__init__()
+        self._secret_keys = secret_keys
+
+    def format(self, record: logging.LogRecord) -> str:
+        return str(scrub_value(super().format(record), extra_secret_keys=self._secret_keys))
 
 
 def forward_stdlib_logs(app: Any) -> Callable[[], None]:

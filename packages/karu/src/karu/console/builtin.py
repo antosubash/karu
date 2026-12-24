@@ -7,15 +7,17 @@ import re
 from pathlib import Path
 
 import click
+from dotenv import dotenv_values
 
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
-from karu.config._paths import display_db_url
+from karu.config.env import is_production_env
 from karu.console._click import ValueOption, help_text, unknown_command_message
 from karu.console._serve import GracefulServer, build_uvicorn_config
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
+from karu.log.scrubber import scrub_url
 
 __all__ = [
     "DocsSearchCommand",
@@ -30,7 +32,7 @@ __all__ = [
     "write_env_key",
 ]
 
-_APP_KEY_LINE_RE = re.compile(r"^APP_KEY=.*$", re.MULTILINE)
+_APP_KEY_LINE_RE = re.compile(r"^([ \t]*(?:export[ \t]+)?)APP_KEY[ \t]*=.*$", re.MULTILINE)
 
 
 def write_env_key(env_path: Path, key: str) -> None:
@@ -39,9 +41,9 @@ def write_env_key(env_path: Path, key: str) -> None:
     line = f"APP_KEY={key}"
     if env_path.is_file():
         content = env_path.read_text(encoding="utf-8")
-        if _APP_KEY_LINE_RE.search(content):
-            updated = _APP_KEY_LINE_RE.sub(lambda _: line, content, count=1)
-        else:
+        # Every line, because the last one is the one that counts.
+        updated, found = _APP_KEY_LINE_RE.subn(lambda old: old[1] + line, content)
+        if not found:
             sep = "" if not content or content.endswith("\n") else "\n"
             updated = f"{content}{sep}{line}\n"
         env_path.write_text(updated, encoding="utf-8")
@@ -115,7 +117,7 @@ class InfoCommand:
             ("Debug", str(cfg.app.debug)),
             ("URL", str(cfg.app.url)),
             ("Env File", str(dotenv) if dotenv is not None else "(none loaded)"),
-            ("Database", display_db_url(cfg.database.url.get_secret_value())),
+            ("Database", scrub_url(cfg.database.url.get_secret_value())),
             ("Cache", str(cfg.cache.driver)),
             ("Queue", str(cfg.queue.driver)),
             ("Session", str(cfg.session.driver)),
@@ -147,6 +149,20 @@ class KeyGenerateCommand:
             c.echo(key)
             return 0
         env_path = c.params["env_file"] or resolve_app_root(c.app) / ".env"
+        current = dotenv_values(env_path) if env_path.is_file() else {}
+        # The key belongs to the file's environment, which may not be the one of this process.
+        known = [current.get("APP_ENV"), os.environ.get("APP_ENV")]
+        if c.app is not None:
+            known.append(c.env_name)
+        names = [name for name in known if name]
+        c.env_name = next(filter(is_production_env, names), names[0] if names else c.env_name)
+        if current.get("APP_KEY"):
+            proceed = c.confirm_to_proceed(
+                f"{env_path} already has an APP_KEY. Data and sessions encrypted with it can't "
+                "be read again unless you move it to APP_PREVIOUS_KEYS. Replace it?"
+            )
+            if not proceed:
+                return 1
         write_env_key(env_path, key)
         c.info(f"Application key set in {env_path}")
         return 0

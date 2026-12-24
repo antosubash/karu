@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -18,6 +19,9 @@ KARU_SOURCE_HELP = (
     "auto (default: this karu's source checkout, else PyPI), pypi, a path to a karu "
     "checkout, or git+<url>[@<rev>]"
 )
+
+# The user in ``ssh://git@host/path`` is part of the URL; an ``@`` after the host starts the rev.
+_GIT_URL_RE = re.compile(r"(\w+://[^/]*/[^@]+)(?:@(.*))?")
 
 type KaruSource = dict[str, str | bool]
 
@@ -60,9 +64,10 @@ def resolve_karu_source(spec: str | None) -> KaruSource | None:
         detected = detect_karu_project()
         return {"path": str(detected), "editable": True} if detected is not None else None
     if value.startswith("git+"):
-        url, _, rev = value.removeprefix("git+").partition("@")
-        if "://" not in url:
+        match = _GIT_URL_RE.fullmatch(value.removeprefix("git+"))
+        if match is None:
             raise ValueError(f"Invalid --karu-source git URL: {value!r}.")
+        url, rev = match.groups()
         source: KaruSource = {"git": url}
         if rev:
             source["rev"] = rev

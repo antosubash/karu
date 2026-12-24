@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Mapping
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from types import MappingProxyType
 from typing import Final
 
@@ -33,6 +33,7 @@ _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
 
 _FILE_SIZE_UNITS: Final[tuple[str, ...]] = ("B", "KB", "MB", "GB", "TB", "PB")
 _ABBREVIATE_UNITS: Final[tuple[str, ...]] = ("", "K", "M", "B", "T")
+_MAX_EXPONENT: Final[int] = 1000
 _KILO_BINARY: Final[Decimal] = Decimal(1024)
 _KILO_DECIMAL: Final[Decimal] = Decimal(1000)
 
@@ -50,6 +51,8 @@ def _to_finite_decimal(value: int | float | Decimal) -> Decimal:
         raise TypeError(f"Unsupported numeric type: {type(value).__name__}.")
     if not dec.is_finite():
         raise ValueError(f"Number must be finite, got {value!r}.")
+    if abs(dec.adjusted()) > _MAX_EXPONENT:  # "1e400000000" is short, but not once written out
+        raise ValueError("Number is too large or too small to format.")
     return dec
 
 
@@ -63,20 +66,9 @@ def _validate_precision(precision: int | None, max_precision: int | None) -> Non
 
 
 def _round_decimal(value: Decimal, places: int) -> Decimal:
-    quantum = Decimal(1) if places == 0 else Decimal(1).scaleb(-places)
-    rounded = value.quantize(quantum, rounding=ROUND_HALF_UP)
-    if rounded == 0:
-        return Decimal(0).quantize(quantum)
-    return rounded
-
-
-def _group_digits(whole: str, group_sep: str) -> str:
-    if not group_sep or len(whole) <= 3:
-        return whole
-    groups: list[str] = []
-    for end in range(len(whole), 0, -3):
-        groups.append(whole[max(0, end - 3) : end])
-    return group_sep.join(reversed(groups))
+    """Round half up to ``places``; a result of zero has no sign."""
+    with localcontext(rounding=ROUND_HALF_UP):
+        return Decimal(builtins.format(value, f"z.{places}f"))
 
 
 def _format_decimal(
@@ -98,27 +90,11 @@ def _format_decimal(
         dec = Decimal(0) if value == 0 else value
         min_places = 0
 
-    text = builtins.format(dec, "f")
-    sign = ""
-    if text.startswith("-"):
-        sign, text = "-", text[1:]
-
-    if "." in text:
-        whole, frac = text.split(".", 1)
-    else:
-        whole, frac = text, ""
-
-    if max_precision is not None and frac:
-        stripped = frac.rstrip("0")
-        if len(stripped) < min_places:
-            frac = stripped + ("0" * (min_places - len(stripped)))
-        else:
-            frac = stripped
-
-    grouped = _group_digits(whole, group_sep)
-    if frac:
-        return f"{sign}{grouped}{decimal_sep}{frac}"
-    return f"{sign}{grouped}"
+    whole, _, frac = builtins.format(dec, ",f").partition(".")
+    if max_precision is not None:
+        frac = frac.rstrip("0").ljust(min_places, "0")
+    grouped = whole.replace(",", group_sep)
+    return f"{grouped}{decimal_sep}{frac}" if frac else grouped
 
 
 def format(
@@ -167,7 +143,7 @@ def cents(amount_cents: int, *, currency: str = "USD") -> str:
     """Format an exact integer amount of cents without floating-point rounding."""
     if isinstance(amount_cents, bool) or not isinstance(amount_cents, int):
         raise TypeError("amount_cents must be an int.")
-    amount = Decimal(amount_cents).scaleb(-2)
+    amount = Decimal(f"{amount_cents}e-2")  # exact, where arithmetic keeps only 28 digits
     return _format_currency_value(amount, code=currency, precision=2)
 
 

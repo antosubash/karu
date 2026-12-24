@@ -6,13 +6,15 @@ import contextlib
 import inspect
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from starlette.datastructures import Headers
 
+from karu._internal.hostpattern import parse_digits
 from karu._internal.protocols import ErrorReporterProtocol, TelemetryTracer
 from karu._internal.routepattern import normalize_uri
+from karu.log.scrubber import scrub_value
 from karu.web.body import ASGIReceive
 from karu.web.conditional import cache_directives
 from karu.web.request import LifecycleHook, Request
@@ -106,7 +108,7 @@ def log_access(
     if app_logger is None:
         return
     level = access_level.strip().lower()
-    if level in ("off", "none", "false", "0"):
+    if level == "off":
         return
     if level == "info":
         log_fn = app_logger.info
@@ -133,8 +135,7 @@ def resolve_request_id(headers: Headers) -> str:
 
 def parse_content_length(headers: Headers) -> int | None:
     """Parse a non-negative integer Content-Length header if present."""
-    raw = headers.get("content-length", "").strip()
-    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 19 else None
+    return parse_digits(headers.get("content-length", "").strip())
 
 
 def resolve_reporter(app: Any) -> ErrorReporterProtocol | None:
@@ -169,8 +170,18 @@ async def handle_lifespan(
     send: ASGISend,
     startup: Callable[[], Awaitable[None]] | None,
     shutdown: Callable[[], Awaitable[None]] | None,
+    *,
+    secret_keys: Collection[str] = (),
 ) -> None:
-    """Handle ASGI lifespan.startup and lifespan.shutdown protocol messages."""
+    """Handle ASGI lifespan.startup and lifespan.shutdown messages.
+
+    Servers print the message of a failure, so it is redacted.
+    """
+
+    def failed(event: str, exc: Exception) -> dict[str, Any]:
+        message = scrub_value(str(exc), extra_secret_keys=secret_keys)
+        return {"type": f"lifespan.{event}.failed", "message": message}
+
     while True:
         msg_type = (await receive()).get("type")
         if msg_type == "lifespan.startup":
@@ -178,7 +189,7 @@ async def handle_lifespan(
                 if startup is not None:
                     await startup()
             except Exception as exc:
-                await send({"type": "lifespan.startup.failed", "message": str(exc)})
+                await send(failed("startup", exc))
                 return
             await send({"type": "lifespan.startup.complete"})
         elif msg_type == "lifespan.shutdown":
@@ -186,7 +197,7 @@ async def handle_lifespan(
                 if shutdown is not None:
                     await shutdown()
             except Exception as exc:
-                await send({"type": "lifespan.shutdown.failed", "message": str(exc)})
+                await send(failed("shutdown", exc))
                 return
             await send({"type": "lifespan.shutdown.complete"})
             return

@@ -98,7 +98,9 @@ def _build_otel_provider(config: OTelConfig) -> Any:
         raise ImportError(_MISSING_OTEL_MSG) from exc
 
     resource = resources_mod.Resource.create({"service.name": config.service_name})
-    sampler = sampling_mod.TraceIdRatioBased(float(config.sample_ratio))
+    # A caller that already decided whether to sample the trace is followed, so that no trace
+    # is recorded in part.
+    sampler = sampling_mod.ParentBased(sampling_mod.TraceIdRatioBased(float(config.sample_ratio)))
     provider = trace_mod.TracerProvider(resource=resource, sampler=sampler)
 
     if config.otlp_endpoint:

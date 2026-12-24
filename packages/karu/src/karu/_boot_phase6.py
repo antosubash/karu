@@ -128,7 +128,7 @@ def init_phase6_state(app: Any, registrar: Any) -> None:
     app._notifications = None
     app._search = None
     app._ai = None
-    app._http = app.options.http_client
+    app._http = None
     if app._searchable_models:
         from karu.search.sync import wire_searchable_models
 
@@ -274,7 +274,7 @@ def build_search(app: Any) -> Any:
 
 
 async def shutdown_phase6(app: Any) -> None:
-    """Close lazy Phase 6 resources (app.http, app.ai) and reset Phase 6 managers on shutdown."""
+    """Close ``app.ai`` and the ``app.http`` client the app built, and reset the managers."""
     app._mail = None
     app._notifications = None
     app._search = None
@@ -285,9 +285,8 @@ async def shutdown_phase6(app: Any) -> None:
             await ai_manager.close()
         except Exception:
             _logger.exception("Error closing app.ai during shutdown.")
-    http_client = getattr(app, "_http", None)
-    if http_client is not None:
-        app._http = None
+    http_client, app._http = getattr(app, "_http", None), None
+    if http_client is not None and http_client is not app.options.http_client:
         close_fn = getattr(http_client, "close", None)
         if callable(close_fn):
             try:
@@ -299,6 +298,7 @@ async def shutdown_phase6(app: Any) -> None:
 class Phase6AppMixin:
     """Lazy Phase 6 runtime properties mixed into App (storage, http, mail, notif, search, AI)."""
 
+    options: Any
     _storage: Any
     _http: Any
     _mail: Any
@@ -316,7 +316,8 @@ class Phase6AppMixin:
     @property
     def http(self) -> Client:
         if self._http is None:
-            self._http = build_http_client(self)
+            given = self.options.http_client
+            self._http = given if given is not None else build_http_client(self)
         return self._http
 
     @property

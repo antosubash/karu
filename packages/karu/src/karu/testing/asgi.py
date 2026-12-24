@@ -152,6 +152,19 @@ async def call_asgi(
     )
 
 
+async def _next_message(
+    from_app: asyncio.Queue[dict[str, Any]], task: asyncio.Task[None]
+) -> dict[str, Any]:
+    """Return the app's next message; raise when the app ends without sending one."""
+    getter = asyncio.ensure_future(from_app.get())
+    await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
+    if getter.done():
+        return getter.result()
+    getter.cancel()
+    task.result()  # raises the app's own error, if it had one
+    raise RuntimeError("The ASGI app returned without completing its lifespan.")
+
+
 @contextlib.asynccontextmanager
 async def run_lifespan(app: Any) -> AsyncGenerator[dict[str, bool]]:
     """Run ASGI lifespan.startup and lifespan.shutdown around an async context block."""
@@ -171,7 +184,7 @@ async def run_lifespan(app: Any) -> AsyncGenerator[dict[str, bool]]:
 
     task = asyncio.create_task(app(scope, receive, send))
     await to_app.put({"type": "lifespan.startup"})
-    startup_msg = await from_app.get()
+    startup_msg = await _next_message(from_app, task)
     if startup_msg.get("type") == "lifespan.startup.failed":
         await task
         raise RuntimeError(f"ASGI lifespan startup failed: {startup_msg.get('message', '')}")
@@ -180,7 +193,7 @@ async def run_lifespan(app: Any) -> AsyncGenerator[dict[str, bool]]:
         yield state
     finally:
         await to_app.put({"type": "lifespan.shutdown"})
-        shutdown_msg = await from_app.get()
+        shutdown_msg = await _next_message(from_app, task)
         await task
         if shutdown_msg.get("type") == "lifespan.shutdown.failed":
             raise RuntimeError(f"ASGI lifespan shutdown failed: {shutdown_msg.get('message', '')}")

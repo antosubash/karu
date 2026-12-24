@@ -13,6 +13,8 @@ from pydantic_core import to_json
 
 from karu._internal.annotations import (
     InputKeys,
+    config_of,
+    config_owner,
     declared_fields,
     field_infos,
     field_input_keys,
@@ -41,6 +43,11 @@ class _Item:
     value: Any
     depth: int
     """How many of the field's names lead to the item."""
+    outer: Any
+    """The type whose Pydantic config the item takes, if it has none itself."""
+
+    def parsed(self) -> Any:
+        return parse_as(self.annotation, self.value, self.outer)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -57,6 +64,12 @@ class FieldTarget:
     """The submitted value, or ``UNRESOLVED`` when the client left it out."""
     item: _Item | None = None
     """The innermost list or mapping item that holds the field, when there is one."""
+    outer: Any = None
+    """The type whose Pydantic config the field takes."""
+
+    def parse(self, value: Any) -> Any:
+        """Return a value parsed as the field's declared type, else ``UNRESOLVED``."""
+        return parse_as(self.annotation, value, self.outer)
 
     def final_value(self, validated: Any, parsed_items: dict[tuple[str, ...], Any]) -> Any:
         """Return the value the handler receives, else ``UNRESOLVED``.
@@ -69,19 +82,20 @@ class FieldTarget:
         else:
             key = self.names[: self.item.depth]
             if key not in parsed_items:
-                parsed_items[key] = parse_as(self.item.annotation, self.item.value)
+                parsed_items[key] = self.item.parsed()
             out = read_validated(parsed_items[key], self.names[self.item.depth :])
         if out is UNRESOLVED and self.value is not UNRESOLVED:
-            return parse_as(self.annotation, self.value)
+            return self.parse(self.value)
         return out
 
 
-def _find_field(owner: Any, segment: str) -> str | None:
+def _find_field(owner: Any, segment: str, outer: Any) -> str | None:
     """Return the name of the field that ``segment`` refers to by name or alias."""
     fields = declared_fields(owner)
     if segment in fields:
         return segment
-    return next((name for name in fields if (segment,) in field_input_keys(owner, name)), None)
+    names = (name for name in fields if (segment,) in field_input_keys(owner, name, outer))
+    return next(names, None)
 
 
 def _item_type(tp: Any, segment: str) -> Any:
@@ -113,12 +127,12 @@ def _read(node: Any, keys: InputKeys) -> Any:
     return node
 
 
-def _branch_of(tp: Any, node: Any) -> Any:
+def _branch_of(tp: Any, node: Any, outer: Any) -> Any:
     """Return the member of a union that Pydantic picks for a value, else the union itself."""
-    parsed = parse_as(tp, node)
+    parsed = parse_as(tp, node, outer)
     if parsed is not UNRESOLVED:
         for choice in union_choices(unwrap(tp)):
-            candidate = parse_as(choice, node)
+            candidate = parse_as(choice, node, outer)
             if type(candidate) is type(parsed) and candidate == parsed:
                 return _structure(choice)
     return tp
@@ -155,15 +169,18 @@ def locate(
         path: InputKeys,
         names: tuple[str, ...],
         item: _Item | None,
+        outer: Any,
     ) -> Iterator[FieldTarget]:
         if not segments:
-            yield FieldTarget(".".join(map(str, path)), names, tp, node, item)
+            yield FieldTarget(".".join(map(str, path)), names, tp, node, item, outer)
             return
         declared, tp = tp, _structure(tp)
         if union_choices(tp) and node is not UNRESOLVED:
             if names not in branches:
-                branches[names] = _branch_of(declared if tp is unwrap(declared) else tp, node)
+                union = declared if tp is unwrap(declared) else tp
+                branches[names] = _branch_of(union, node, outer)
             tp = branches[names]
+        outer = config_owner(tp, outer)
         segment, rest = segments[0], segments[1:]
         if segment is _EVERY:
             items = (
@@ -176,31 +193,34 @@ def locate(
             for key, value in items:
                 step = str(key)
                 child_type = _item_type(tp, step)
-                inside = _Item(child_type, value, len(names) + 1)
-                yield from _walk(value, child_type, rest, (*path, step), (*names, step), inside)
+                inside = _Item(child_type, value, len(names) + 1, outer)
+                yield from _walk(
+                    value, child_type, rest, (*path, step), (*names, step), inside, outer
+                )
             return
         is_index = _is_list(node) and segment.isdecimal()
         if item and node is not UNRESOLVED and not is_index and not isinstance(node, Mapping):
             return  # an item of another shape, which Pydantic has already judged
-        name = _find_field(tp, segment)
-        if name is None and _EVERY not in rest and (name := _find_field(tp, ".".join(segments))):
-            rest = []  # an alias that contains dots
+        name = _find_field(tp, segment, outer)
+        if name is None and _EVERY not in rest:  # perhaps an alias that contains dots
+            name = _find_field(tp, ".".join(segments), outer)
+            rest = rest if name is None else []
         if name is None:
             name, child, candidates = segment, _item_type(tp, segment), [(segment,)]
         else:
-            child, candidates = declared_fields(tp)[name], field_input_keys(tp, name)
+            child, candidates = declared_fields(tp)[name], field_input_keys(tp, name, outer)
         for keys in candidates:
             if (value := _read(node, keys)) is not UNRESOLVED:
                 break
         else:
             keys, value = candidates[0], UNRESOLVED
         if is_index:
-            item = _Item(child, value, len(names) + 1)
-        yield from _walk(value, child, rest, (*path, *keys), (*names, name), item)
+            item = _Item(child, value, len(names) + 1, outer)
+        yield from _walk(value, child, rest, (*path, *keys), (*names, name), item, outer)
 
     if isinstance(pattern, str):
         pattern = [_EVERY if part == "*" else part for part in pattern.split(".")]
-    return _walk(data, cls, list(pattern), (), (), None)
+    return _walk(data, cls, list(pattern), (), (), None, None)
 
 
 def locate_one(
@@ -235,6 +255,12 @@ def _cached_adapter(tp: Any) -> TypeAdapter[Any]:
     return TypeAdapter(tp)
 
 
+@lru_cache(maxsize=512)
+def _list_adapter(tp: Any, outer: Any) -> TypeAdapter[Any]:
+    # Pydantic takes no config beside a model, dataclass or TypedDict itself, only around one.
+    return TypeAdapter(list[tp], config=config_of(outer))
+
+
 def adapter_for(tp: Any) -> TypeAdapter[Any]:
     """Return the type's adapter, which takes Pydantic long to build for some types."""
     try:
@@ -243,20 +269,26 @@ def adapter_for(tp: Any) -> TypeAdapter[Any]:
         return TypeAdapter(tp)
 
 
-def parse_as(annotation: Any, value: Any) -> Any:
-    """Validate value against a declared type; return UNRESOLVED if impossible or invalid."""
+def parse_as(annotation: Any, value: Any, outer: Any = None) -> Any:
+    """Validate value against a declared type; return UNRESOLVED if impossible or invalid.
+
+    ``outer`` is the type whose Pydantic config applies, as ``config_owner`` returns it.
+    """
     if annotation is UNRESOLVED:
         return UNRESOLVED
     try:
-        adapter = adapter_for(annotation)
+        adapter = _list_adapter(annotation, outer)
     except Exception:
-        return UNRESOLVED
+        try:  # unhashable annotation metadata, or a config that this type refuses
+            adapter = TypeAdapter(list[annotation])
+        except Exception:
+            return UNRESOLVED
     try:
-        return adapter.validate_python(value)
+        return adapter.validate_python([value])[0]
     except (PydanticValidationError, TypeError, ValueError):
         pass
     try:  # a strict type takes a date or UUID as a string, but only from JSON
-        return adapter.validate_json(to_json(value, inf_nan_mode="constants"))
+        return adapter.validate_json(to_json([value], inf_nan_mode="constants"))[0]
     except (PydanticValidationError, TypeError, ValueError):
         return UNRESOLVED
 
@@ -278,7 +310,7 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
 
     ``v: int | UUID`` reports ``("v", "int")`` and ``("v", "uuid")``, but the form has only ``v``.
     """
-    tp, out = cls, []
+    tp, outer, out = cls, None, []
     for segment in loc:
         tp = _structure(tp)
         choices = union_choices(tp)
@@ -286,6 +318,7 @@ def strip_union_labels(cls: Any, loc: Sequence[int | str]) -> list[str]:
             tp = _choose_branch(choices, segment)
             continue
         out.append(str(segment))
-        name = _find_field(tp, str(segment))
+        outer = config_owner(tp, outer)
+        name = _find_field(tp, str(segment), outer)
         tp = _item_type(tp, str(segment)) if name is None else declared_fields(tp)[name]
     return out

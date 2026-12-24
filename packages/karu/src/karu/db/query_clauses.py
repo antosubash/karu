@@ -55,6 +55,8 @@ def bind_value(val: Any, dialect_name: str) -> Any:
     val = coerce_dialect_value(val, dialect_name)
     if dialect_name == "postgresql" and isinstance(val, str):
         return sa.literal(val, sa.types.NullType())
+    if isinstance(val, bool):  # which SQLAlchemy would only compare with = and !=
+        return sa.literal(val, sa.Boolean())
     return val
 
 

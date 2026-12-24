@@ -8,7 +8,12 @@ from typing import Any
 from pydantic import Secret, SecretBytes
 from pydantic import SecretStr as PydanticSecretStr
 
-from karu._internal.annotations import declared_fields, field_input_keys, iter_types
+from karu._internal.annotations import (
+    config_owner,
+    declared_fields,
+    field_input_keys,
+    iter_types,
+)
 from karu._internal.errors import ValidationError as _BaseValidationError
 from karu._internal.json import is_secret_type
 from karu._internal.passwords import PASSWORD_FIELDS
@@ -68,27 +73,31 @@ def _is_secret(tp: Any) -> bool:
     return is_secret_type(tp) or (isinstance(tp, type) and issubclass(tp, pydantic_secrets))
 
 
-def _collect_model_secrets(model_cls: Any, excluded: set[str], seen: set[Any]) -> None:
-    seen.add(model_cls)
-    excluded |= _excluded_names(getattr(model_cls, "dont_flash", None) or ())
-    for name, annotation in declared_fields(model_cls).items():
-        parts = list(iter_types(annotation))
-        if name.lower() in excluded or any(_is_secret(part) for part in parts):
-            excluded.add(name.lower())
-            for keys in field_input_keys(model_cls, name):
+def _collect_model_secrets(
+    tp: Any, outer: Any, excluded: set[str], seen: set[tuple[Any, Any]]
+) -> None:
+    """Add the names of a type's secret fields, by every name that a client can use."""
+    seen.add((tp, outer))
+    outer = config_owner(tp, outer)
+    excluded |= _excluded_names(getattr(tp, "dont_flash", None) or ())
+    parts = {name: list(iter_types(hint)) for name, hint in declared_fields(tp).items()}
+    excluded |= _excluded_names(name for name in parts if any(map(_is_secret, parts[name])))
+    for name in parts:
+        if name.lower() in excluded:
+            for keys in field_input_keys(tp, name, outer):
                 excluded.add(next(k for k in reversed(keys) if isinstance(k, str)).lower())
-        for part in parts:
-            if isinstance(part, type) and part not in seen:
-                _collect_model_secrets(part, excluded, seen)
+    for part in {part for found in parts.values() for part in found if isinstance(part, type)}:
+        if (part, outer) not in seen:
+            _collect_model_secrets(part, outer, excluded, seen)
 
 
 def model_dont_flash(model_cls: type[Any] | None) -> frozenset[str]:
     """Recursively collect DEFAULT_DONT_FLASH, dont_flash, aliases, and secret fields."""
     excluded = set(DEFAULT_DONT_FLASH)
     if model_cls is not None:
-        seen: set[Any] = set()
+        seen: set[tuple[Any, Any]] = set()
         for part in iter_types(model_cls):
-            _collect_model_secrets(part, excluded, seen)
+            _collect_model_secrets(part, None, excluded, seen)
     return _excluded_names(excluded)
 
 

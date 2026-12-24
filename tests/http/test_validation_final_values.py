@@ -20,6 +20,7 @@ from pydantic import (
     SecretStr,
     field_validator,
 )
+from pydantic.alias_generators import to_camel
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from karu import Options, Routes
@@ -431,3 +432,52 @@ def test_every_password_field_is_scrubbed_from_logs() -> None:
     assert scrub_value({"new_password_confirmation": "x"}) == {
         "new_password_confirmation": "[REDACTED]"
     }
+
+
+async def test_the_default_of_an_omitted_field_is_not_parsed() -> None:
+    class _Handle(BaseModel):
+        handle: Annotated[str | None, BeforeValidator(lambda value: value.strip())] = None
+
+    assert (await validate(_Handle, {}, field("handle", NotIn(["admin"])))).handle is None
+
+
+class _CamelLine(TypedDict, total=False):
+    product_id: int
+    bar_code: str
+    api_key: SecretStr
+
+
+@dataclass
+class _CamelNote:
+    note_text: str
+
+
+class _CamelOrder(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel)
+    lines: list[_CamelLine] = []
+    note: _CamelNote | None = None
+    access_pin: SecretStr | None = None
+    access_pin_confirmation: str = ""
+
+
+async def test_nested_types_take_the_aliases_of_the_model_around_them() -> None:
+    rule = field("lines.*.product_id", RequiredWithout("lines.*.bar_code"), NotIn([6]))
+    await validate(_CamelOrder, {"lines": [{"productId": "5"}]}, rule)
+    assert await _errors(_CamelOrder, {"lines": [{"productId": "6"}]}, rule) == [
+        "lines.0.productId"
+    ]
+    decoy = {"note": {"noteText": "evil", "note_text": "ok"}}
+    assert await _errors(_CamelOrder, decoy, field("note.note_text", In(["ok"]))) == [
+        "note.noteText"
+    ]
+
+
+async def test_aliased_secrets_and_their_confirmations_stay_out_of_old_input() -> None:
+    data = {
+        "accessPin": "1",
+        "accessPinConfirmation": "1",
+        "lines": [{"productId": "x", "apiKey": "hush"}],
+    }
+    with pytest.raises(ValidationError) as caught:
+        await validate(_CamelOrder, data)
+    assert caught.value.old_input == {"lines": [{"productId": "x"}]}

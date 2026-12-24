@@ -6,7 +6,6 @@ import contextlib
 from collections.abc import Hashable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from itertools import batched
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +15,6 @@ from karu.validation.rule import ValidationContext
 __all__ = ["Exists", "Unique"]
 
 
-_BATCH_SIZE = 500
 _SCALARS = (str, bytes, bool, int, float, Decimal, UUID, date, datetime, time, timedelta)
 
 
@@ -109,7 +107,7 @@ class _RowRule:
     async def check_many(
         self, values: Sequence[Any], contexts: Sequence[ValidationContext]
     ) -> list[str | None]:
-        """Check every item of a wildcard path with one query per batch, not one per item."""
+        """Check every item of a wildcard path in batches, not with one query per item."""
         dialect = _resolve_db(contexts[0]).dialect.name
         pairs = list(zip(values, contexts, strict=True))
         bound = [
@@ -119,10 +117,8 @@ class _RowRule:
         if overridden or not all(isinstance(bind, Hashable) for bind in bound):
             return [await self.check(value, ctx) for value, ctx in pairs]
         query, col = self._query(contexts[0])
-        found: dict[Any, bool] = {}
-        wanted = dict.fromkeys(bind for bind in bound if bind is not None)
-        for batch in batched(wanted, _BATCH_SIZE):
-            found.update(zip(batch, await query.exists_each(col, batch), strict=True))
+        wanted = list(dict.fromkeys(bind for bind in bound if bind is not None))
+        found = dict(zip(wanted, await query.exists_each(col, wanted), strict=True))
         return [
             None if bind is None else self._outcome(found[bind], ctx)
             for bind, ctx in zip(bound, contexts, strict=True)

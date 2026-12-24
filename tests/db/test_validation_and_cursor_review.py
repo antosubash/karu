@@ -182,6 +182,8 @@ async def test_exists_each_answers_for_every_value(db: DB) -> None:
     assert await db.table("people").exists_each("id", [5, 6, 5]) == [True, False, True]
     assert await db.table("people").where("email", "no").exists_each("id", [5]) == [False]
     assert await db.table("people").exists_each("id", []) == []
+    many = await db.table("people").exists_each("id", range(2500))
+    assert [idx for idx, found in enumerate(many) if found] == [5]
     ordered = db.table("people").latest("born").limit(1)
     assert await ordered.exists_each("email", ["foo@x.test", "no"]) == [True, False]
     assert await db.table("people").exists_each("id", [None, 9]) == [False, False]
@@ -262,6 +264,8 @@ async def test_later_pages_seek_in_an_index(column: str, direction: str) -> None
 
 async def test_cursor_orders_by_a_boolean_column(db: DB) -> None:
     await db.exec("CREATE TABLE rows_t (id INTEGER, done BOOLEAN)")
+    raw = Cursor(values=(True, 1)).encode()
+    await cursor_paginate_query(db.table("rows_t"), order_column="done", cursor=raw)
     for idx, done in enumerate([True, False, None, True, False], start=1):
         await db.table("rows_t").insert({"id": idx, "done": done})
     ordered = await db.table("rows_t").order_by("done").order_by("id").pluck("id")

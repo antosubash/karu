@@ -27,6 +27,8 @@ from pydantic.fields import FieldInfo
 
 __all__ = [
     "InputKeys",
+    "config_of",
+    "config_owner",
     "declared_fields",
     "expand_alias",
     "field_infos",
@@ -102,14 +104,30 @@ def iter_types(annotation: Any) -> Iterator[Any]:
             pending.extend(get_args(tp))
 
 
+def config_owner(tp: Any, outer: Any = None) -> Any:
+    """Return the type whose Pydantic config applies to ``tp`` inside ``outer``.
+
+    A model always has its own. A TypedDict or plain dataclass without one takes the config,
+    and so the alias generator, of the model around it.
+    """
+    origin = get_origin(tp) or tp
+    has_own = hasattr(origin, "model_config") or hasattr(origin, "__pydantic_config__")
+    return origin if isinstance(origin, type) and has_own else outer
+
+
+def config_of(owner: Any) -> Any:
+    """Return the Pydantic config that a type sets, or ``{}``."""
+    return getattr(owner, "model_config", None) or getattr(owner, "__pydantic_config__", None) or {}
+
+
 @lru_cache(maxsize=512)
-def _read_fields(tp: type[Any]) -> Mapping[str, FieldInfo]:
+def _read_fields(tp: type[Any], outer: Any) -> Mapping[str, FieldInfo]:
     hints = get_type_hints(tp, include_extras=True)
     specs: dict[str, Any] = {}
     if dataclasses.is_dataclass(tp):
         specs = {spec.name: spec for spec in dataclasses.fields(tp)}
         hints = {name: hints[name] for name in specs}  # without the class variables
-    config = getattr(tp, "__pydantic_config__", {})
+    config = config_of(config_owner(tp, outer))
     infos: dict[str, FieldInfo] = {}
     for name, hint in hints.items():
         while get_origin(hint) in (Required, NotRequired):
@@ -128,11 +146,14 @@ def _read_fields(tp: type[Any]) -> Mapping[str, FieldInfo]:
     return infos
 
 
-def field_infos(tp: Any) -> Mapping[str, FieldInfo]:
-    """Return the fields of a Pydantic model, dataclass or TypedDict, else ``{}``."""
+def field_infos(tp: Any, outer: Any = None) -> Mapping[str, FieldInfo]:
+    """Return the fields of a Pydantic model, dataclass or TypedDict, else ``{}``.
+
+    ``outer`` is the type around it whose config it takes, as ``config_owner`` returns it.
+    """
     if isinstance(origin := get_origin(tp), type):  # a generic one, such as Page[int]
         given = dict(zip(getattr(origin, "__parameters__", ()), get_args(tp), strict=False))
-        infos = {name: copy(info) for name, info in field_infos(origin).items()}
+        infos = {name: copy(info) for name, info in field_infos(origin, outer).items()}
         for info in infos.values():
             info.annotation = _substitute(info.annotation, given)
         return infos
@@ -143,7 +164,7 @@ def field_infos(tp: Any) -> Mapping[str, FieldInfo]:
     if not (dataclasses.is_dataclass(tp) or is_typeddict(tp)):
         return {}
     try:
-        return _read_fields(tp)
+        return _read_fields(tp, outer)
     except (NameError, TypeError):  # a forward reference that can't be resolved here
         hints = getattr(tp, "__annotations__", {})
         return {name: FieldInfo.from_annotation(hint) for name, hint in hints.items()}
@@ -158,13 +179,13 @@ def declared_fields(tp: Any) -> dict[str, Any]:
     return fields
 
 
-def field_input_keys(owner: Any, name: str) -> list[InputKeys]:
+def field_input_keys(tp: Any, name: str, outer: Any = None) -> list[InputKeys]:
     """Return the input locations Pydantic reads a field from, in the order it tries them."""
-    info = field_infos(owner).get(name)
+    info = field_infos(tp, outer).get(name)
     alias = getattr(info, "validation_alias", None)
     if alias is None:
         return [(name,)]
-    config = getattr(owner, "model_config", None) or getattr(owner, "__pydantic_config__", {})
+    config = config_of(config_owner(tp, outer))
     keys: list[InputKeys] = []
     if config.get("validate_by_alias") is not False:
         for choice in alias.choices if isinstance(alias, AliasChoices) else [alias]:

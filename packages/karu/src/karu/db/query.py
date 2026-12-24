@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Hashable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Hashable,
+    Iterable,
+    Sequence,
+)
 from dataclasses import dataclass, replace
+from itertools import batched
 from typing import Any, Literal
 from uuid import UUID
 
@@ -284,24 +293,30 @@ class Query(QueryWriteMixin):
             self, replace(self, _limit=1).to_select(override_select=(sa.literal(1),))
         )
 
-    async def exists_each(self, col: str, values: Sequence[Any]) -> list[bool]:
+    async def exists_each(self, col: str, values: Iterable[Any]) -> list[bool]:
         """Return, for each hashable value, whether a matching row has it in ``col``."""
+        values = list(values)
         query = replace(self, orders=(), _limit=None, _offset=None, _for_update=False)
-        rows: list[Any] = []
-        if given := [value for value in values if value is not None]:
-            rows = await query.where_in(col, given).distinct().pluck(col)
+        found: dict[Any, bool] = {}
+        for batch in batched(dict.fromkeys(values), 500):
+            found.update(await query._exists_batch(col, batch))
+        return [found[value] for value in values]
+
+    async def _exists_batch(self, col: str, values: Sequence[Any]) -> dict[Any, bool]:
+        given = [value for value in values if value is not None]
+        rows = await self.where_in(col, given).distinct().pluck(col) if given else []
         seen = {row for row in rows if isinstance(row, Hashable)}
         seen |= {str(row) for row in rows if isinstance(row, UUID)}
+        found = {value: value is not None and value in seen for value in values}
         # The database may call values equal that Python doesn't, such as "A" and "a", so it is
         # asked about each value that seems to be absent, unless it found none of them.
-        unsure = [val for val in values if val is None or (rows and val not in seen)]
-        found = dict.fromkeys(seen, True)
+        unsure = [val for val in values if val is None or (rows and not found[val])]
         if unsure:
-            matches = (replace(query.where(col, value), _limit=1) for value in unsure)
+            matches = (replace(self.where(col, value), _limit=1) for value in unsure)
             checks = [match.to_select(override_select=(sa.literal(1),)) for match in matches]
             labelled = [check.exists().label(f"v{idx}") for idx, check in enumerate(checks)]
-            found.update(zip(unsure, await exec_row(query, sa.select(*labelled)), strict=True))
-        return [bool(found.get(value)) for value in values]
+            found.update(zip(unsure, await exec_row(self, sa.select(*labelled)), strict=True))
+        return {value: bool(answer) for value, answer in found.items()}
 
     async def _aggregate(self, expr: Any) -> Any:
         agg_q = replace(

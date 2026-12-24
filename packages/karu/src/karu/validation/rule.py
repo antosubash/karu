@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from typing import Any, Protocol, runtime_checkable
 
-from karu.validation._typed import UNRESOLVED, FieldTarget, locate_one, parse_as
+from karu.validation._typed import UNRESOLVED, FieldTarget, locate_one
 
 __all__ = [
     "FieldError",
@@ -55,7 +55,7 @@ class ValidationContext:
         e.g. ``int`` / ``Decimal`` / nested models. Returns ``default`` (or the raw value) when
         the path has no declared type or the value does not validate.
         """
-        out = parse_as(self._own_target().annotation, value)
+        out = self._own_target().parse(value)
         if out is UNRESOLVED:
             return value if default is UNRESOLVED else default
         return out
@@ -66,7 +66,11 @@ class ValidationContext:
         Unlike ``parsed()``, this includes what the model's own validators did to it. It falls
         back to ``parsed()`` when the model did not validate.
         """
-        if self.target is None or value is not self.target.value:
+        if self.target is None:
+            return self.parsed(value)
+        if self.target.value is UNRESOLVED:  # a default, which Pydantic doesn't validate
+            return value
+        if value is not self.target.value:
             return self.parsed(value)
         out = self.target.final_value(self.validated, self.parsed_items)
         return value if out is UNRESOLVED else out

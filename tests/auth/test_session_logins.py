@@ -549,26 +549,29 @@ async def test_login_uses_the_stored_password_after_a_rolled_back_change() -> No
         assert await site.status("/me", site.cookies("remember")) == 200
 
 
-async def test_password_replaced_during_a_login_ends_that_login(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("new_password", "logged_in"), [("new-password", False), (PASSWORD, True)])
+async def test_password_replaced_during_a_login_is_checked_again(
+    monkeypatch: pytest.MonkeyPatch, new_password: str, logged_in: bool
 ) -> None:
     async def log_in(request: Request) -> Response:
         guard = request.app.session_guard
         check = request.app.hasher.check
 
         async def reset_meanwhile(password: str, hashed: str) -> bool:
+            monkeypatch.setattr(request.app.hasher, "check", check)  # only during the first check
             matches = await check(password, hashed)
-            new_hash = await request.app.hasher.make("new-password")
+            new_hash = await request.app.hasher.make(new_password)
             await request.app.users.update_password(await site.customer(), new_hash)
             return matches
 
         monkeypatch.setattr(request.app.hasher, "check", reset_meanwhile)
-        await guard.attempt(request, "ada@example.com", PASSWORD, remember=True)
-        return no_content()
+        found = await guard.attempt(request, "ada@example.com", PASSWORD, remember=True)
+        assert found is user()
+        return json_response(found is not None)
 
     async with _site(handlers={"/slow-login": log_in}) as site:
-        assert await site.status("/slow-login") == 401
-        assert await site.status("/me") == 401
+        assert (await site.client.get("/slow-login")).json() is logged_in
+        assert await site.status("/me") == (200 if logged_in else 401)
 
 
 async def test_replica_does_not_accept_a_replaced_password(monkeypatch: pytest.MonkeyPatch) -> None:

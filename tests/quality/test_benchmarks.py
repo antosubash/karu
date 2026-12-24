@@ -7,10 +7,10 @@ import time
 from typing import Annotated
 
 import pytest
-from pydantic import BaseModel
+from pydantic import MISSING, BaseModel
 
 from karu import App, Options, Routes, model
-from karu._internal.json import SecretStr, Sometimes
+from karu._internal.json import SecretStr
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
@@ -127,7 +127,7 @@ async def test_benchmark_model_hydration() -> None:
 class _BenchPatchPayload(BaseModel):
     title: str
     score: int
-    note: Sometimes[str] = Sometimes()
+    note: str | MISSING = MISSING
 
 
 @pytest.mark.benchmark
@@ -136,7 +136,11 @@ async def test_benchmark_json_validation() -> None:
         async def patch_item(request: Request) -> Response:
             payload = await validate_request(request, _BenchPatchPayload)
             return json_response(
-                {"title": payload.title, "score": payload.score, "has_note": payload.note.is_set}
+                {
+                    "title": payload.title,
+                    "score": payload.score,
+                    "has_note": payload.note is not MISSING,
+                }
             )
 
         router.post("/items", patch_item)
@@ -164,7 +168,7 @@ async def test_benchmark_json_validation() -> None:
     p50_us = statistics.median(samples_us)
     p95_us = sorted(samples_us)[int(len(samples_us) * 0.95) - 1]
     print(
-        "\n[benchmark] Pydantic v2 + Sometimes raw JSON (n=500): "
+        "\n[benchmark] Pydantic v2 + MISSING raw JSON (n=500): "
         f"p50={p50_us:.1f} us, p95={p95_us:.1f} us"
     )
     assert p50_us < 3000.0

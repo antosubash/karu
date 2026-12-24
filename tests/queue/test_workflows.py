@@ -724,10 +724,10 @@ async def test_workflow_validation_and_cli_error_boundaries(tmp_path: Path) -> N
                 # workflow:list invalid CLI flags
                 cmd = client.command()
                 res_bad_status = await cmd.run("workflow:list", "--status=bogus")
-                assert res_bad_status.exit_code == 1
+                assert res_bad_status.exit_code == 2
                 res_zero_limit = await cmd.run("workflow:list", "--limit=0")
-                assert res_zero_limit.exit_code == 1
+                assert res_zero_limit.exit_code == 2
                 res_nan_limit = await cmd.run("workflow:list", "--limit=abc")
-                assert res_nan_limit.exit_code == 1
+                assert res_nan_limit.exit_code == 2
     finally:
         await app.close()

@@ -68,7 +68,7 @@ s3 = S3Disk(
 
 ## HTTP Client (`karu.httpclient`)
 
-Async `httpx`-backed fluent client (`app.http` or module-level facade functions):
+Async `httpx2`-backed fluent client (`app.http` or module-level facade functions):
 
 ```python
 from karu import httpclient
@@ -86,7 +86,7 @@ Exports:
 
 - Types & errors: `Client`, `HttpResponse`, `HttpClientError`, `HttpConnectionError`.
 - Configuration: `base_url`, `timeout`, `connect_timeout`, `retry`, `accept_json`, `as_json`, `as_form`, `as_multipart`, `attach`, `with_basic_auth`, `with_follow_redirects`, `with_header`, `with_headers`, `with_token`, `with_transport`, `with_url_parameters`.
-- Redirects: **off by default** (as in `httpx`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
+- Redirects: **off by default** (as in `httpx2`, so a 3xx comes back as-is and credentials are never forwarded to another host by surprise). `with_follow_redirects()` turns them on; `with_follow_redirects(False)` turns them off again. Cross-origin redirects drop the `Authorization` header (httpx2 behaviour). Before following redirects to user-supplied URLs, consider that a redirect can point at internal hosts.
 - Verbs: `send`, `stream`, `get`, `get_json`, `post`, `post_json`, `put`, `put_json`, `patch`, `patch_json`, `delete`, `delete_json`, `head`, `options`.
 
 > **Streaming & retries (`Client.stream()`):** `Client.stream()` honors configured retries while **opening** the stream (transient `429`/`5xx` and `TransportError` failures before headers are accepted), and never replays once response bytes start yielding. When proxying an upstream stream through `karu.web.stream()`, open and close the `Client` (or reuse an app-managed client such as `app.http`) and enter `async with client.stream(...)` **inside** the async generator rather than in the handler body — otherwise the upstream stream closes before response chunks are sent.

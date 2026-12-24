@@ -98,7 +98,6 @@ async def test_a_scheduled_command_leaves_the_app_running() -> None:
     class Hello:
         name = "hello"
         description = "Say hello."
-        usage = "hello"
 
         async def handle(self, c: Any) -> int:
             ran.append("hello")

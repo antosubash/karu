@@ -7,7 +7,7 @@ import gzip
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from karu import Options, Routes, on_finish, process
@@ -165,13 +165,13 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
     assert "secret-cookie" not in rendered
 
     # Cross-origin stripping verified via real MockTransport AND HttpFake.
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def handler(req: httpx.Request) -> httpx.Response:
+    def handler(req: httpx2.Request) -> httpx2.Response:
         seen.append(req)
-        return httpx.Response(200, content=b"0123456789abcdef")
+        return httpx2.Response(200, content=b"0123456789abcdef")
 
-    wired = client.with_transport(httpx.MockTransport(handler))
+    wired = client.with_transport(httpx2.MockTransport(handler))
     await wired.get("/same-origin")
     await wired.get("https://evil.other-origin.example/steal")
 
@@ -192,7 +192,7 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
         assert "cookie" not in {k.lower() for k in rec_req.headers}
 
     # max_response_bytes enforces cap on send() and stream().
-    capped = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(8)
+    capped = Client().with_transport(httpx2.MockTransport(handler)).max_response_bytes(8)
     with pytest.raises(HttpClientError, match="max_response_bytes"):
         await capped.get("https://api.example.com/big")
 
@@ -200,7 +200,7 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
         with pytest.raises(HttpClientError, match="max_response_bytes"):
             await stream_resp.aread()
 
-    ok_capped = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(64)
+    ok_capped = Client().with_transport(httpx2.MockTransport(handler)).max_response_bytes(64)
     resp = await ok_capped.get("https://api.example.com/small")
     assert resp.body == b"0123456789abcdef"
 
@@ -210,9 +210,9 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
             Client().max_response_bytes(bad)  # type: ignore[arg-type]
 
     # Exact boundary succeeds, limit + 1 fails, and aiter_bytes enforces limit.
-    exact = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(16)
+    exact = Client().with_transport(httpx2.MockTransport(handler)).max_response_bytes(16)
     assert (await exact.get("https://api.example.com/exact")).body == b"0123456789abcdef"
-    under = Client().with_transport(httpx.MockTransport(handler)).max_response_bytes(15)
+    under = Client().with_transport(httpx2.MockTransport(handler)).max_response_bytes(15)
     with pytest.raises(HttpClientError, match="max_response_bytes"):
         await under.get("https://api.example.com/under")
     async with under.stream("GET", "https://api.example.com/under") as stream_resp:
@@ -223,16 +223,16 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
     # Content-Length fast-fail rejects before reading stream body.
     stream_read_called = False
 
-    class _FailIfReadStream(httpx.AsyncByteStream):
+    class _FailIfReadStream(httpx2.AsyncByteStream):
         async def __aiter__(self) -> Any:
             nonlocal stream_read_called
             stream_read_called = True
             yield b"should-not-read"
 
-    def cl_handler(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, headers={"Content-Length": "999"}, stream=_FailIfReadStream())
+    def cl_handler(_req: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"Content-Length": "999"}, stream=_FailIfReadStream())
 
-    cl_capped = Client().with_transport(httpx.MockTransport(cl_handler)).max_response_bytes(16)
+    cl_capped = Client().with_transport(httpx2.MockTransport(cl_handler)).max_response_bytes(16)
     with pytest.raises(HttpClientError, match="max_response_bytes"):
         await cl_capped.get("https://api.example.com/cl")
     assert stream_read_called is False
@@ -242,7 +242,7 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
     closed_before_second = False
     first_closed = False
 
-    class _TrackedStream(httpx.AsyncByteStream):
+    class _TrackedStream(httpx2.AsyncByteStream):
         async def __aiter__(self) -> Any:
             yield b"retry"
 
@@ -250,17 +250,17 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
             nonlocal first_closed
             first_closed = True
 
-    def retry_handler(_req: httpx.Request) -> httpx.Response:
+    def retry_handler(_req: httpx2.Request) -> httpx2.Response:
         nonlocal attempts, closed_before_second
         attempts += 1
         if attempts == 1:
-            return httpx.Response(503, stream=_TrackedStream())
+            return httpx2.Response(503, stream=_TrackedStream())
         closed_before_second = first_closed
-        return httpx.Response(200, content=b"ok")
+        return httpx2.Response(200, content=b"ok")
 
     retry_client = (
         Client()
-        .with_transport(httpx.MockTransport(retry_handler))
+        .with_transport(httpx2.MockTransport(retry_handler))
         .max_response_bytes(64)
         .retry(1, backoff=0.001, retry_on=(503,))
     )
@@ -273,31 +273,31 @@ async def test_sec15_httpclient_repr_cross_origin_stripping_and_max_bytes() -> N
     payload = b'{"ok":true,"data":"compressed-payload"}'
     gz_payload = gzip.compress(payload)
 
-    def gz_handler(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def gz_handler(_req: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
             content=gz_payload,
         )
 
-    gz_ok = Client().with_transport(httpx.MockTransport(gz_handler)).max_response_bytes(128)
+    gz_ok = Client().with_transport(httpx2.MockTransport(gz_handler)).max_response_bytes(128)
     gz_resp = await gz_ok.get("https://api.example.com/gz")
     assert gz_resp.json() == {"ok": True, "data": "compressed-payload"}
 
-    gz_small = Client().with_transport(httpx.MockTransport(gz_handler)).max_response_bytes(10)
+    gz_small = Client().with_transport(httpx2.MockTransport(gz_handler)).max_response_bytes(10)
     with pytest.raises(HttpClientError, match="max_response_bytes"):
         await gz_small.get("https://api.example.com/gz")
 
     # Bounded stream aread() caches _content so body/json/repeated aread() all work.
-    class _JsonStream(httpx.AsyncByteStream):
+    class _JsonStream(httpx2.AsyncByteStream):
         async def __aiter__(self) -> Any:
             yield b'{"streamed":true}'
 
-    def stream_json_handler(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, stream=_JsonStream())
+    def stream_json_handler(_req: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=_JsonStream())
 
     stream_client = (
-        Client().with_transport(httpx.MockTransport(stream_json_handler)).max_response_bytes(64)
+        Client().with_transport(httpx2.MockTransport(stream_json_handler)).max_response_bytes(64)
     )
     async with stream_client.stream("GET", "https://api.example.com/s") as sresp:
         first_read = await sresp.aread()

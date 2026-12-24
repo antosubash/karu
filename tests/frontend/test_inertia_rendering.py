@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from karu import inertia
@@ -339,13 +339,13 @@ async def test_ssr_does_not_repeat_the_head(tmp_path: Path) -> None:
     title = '<title data-inertia="server-head-0">Ours - Shop</title>'  # in the app's own format
     extra = '<meta name="extra" data-inertia="extra">'
 
-    def answer(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"head": [title, extra], "body": "<p>hi</p>"})
+    def answer(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"head": [title, extra], "body": "<p>hi</p>"})
 
     async def show(request: Request) -> Response:
         return await inertia.render("Show", {}, request=request, head=Head().title("Ours"))
 
-    ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(answer))
+    ssr = SSRClient("http://ssr.test/render", transport=httpx2.MockTransport(answer))
     app = _app(tmp_path, lambda router: router.get("/", show), inertia_ssr=ssr)
     async with TestClient(app) as client:
         html = (await client.get("/")).assert_ok().text
@@ -355,11 +355,11 @@ async def test_ssr_does_not_repeat_the_head(tmp_path: Path) -> None:
 
 
 async def test_an_undecodable_ssr_response_falls_back_to_the_client() -> None:
-    def garbled(_request: httpx.Request) -> httpx.Response:
-        stream = httpx.ByteStream(b"not gzip")
-        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=stream)
+    def garbled(_request: httpx2.Request) -> httpx2.Response:
+        stream = httpx2.ByteStream(b"not gzip")
+        return httpx2.Response(200, headers={"Content-Encoding": "gzip"}, stream=stream)
 
-    ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(garbled))
+    ssr = SSRClient("http://ssr.test/render", transport=httpx2.MockTransport(garbled))
     assert await ssr.render({"component": "Show"}) is None
 
 

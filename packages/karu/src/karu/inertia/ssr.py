@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+import httpx2
 
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import decode_json, encode_client_json
@@ -40,7 +40,7 @@ class SSRClient:
         url: str,
         *,
         timeout: float = 2.0,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         logger: Any = None,
     ) -> None:
         self._url = url
@@ -67,7 +67,7 @@ class SSRClient:
         try:
             body_bytes = encode_client_json(dict(page_dict))
             transport = resolve_http_transport(self._transport)
-            async with httpx.AsyncClient(
+            async with httpx2.AsyncClient(
                 timeout=self._timeout,
                 transport=transport,
                 follow_redirects=False,
@@ -77,7 +77,7 @@ class SSRClient:
                     content=body_bytes,
                     headers={"Content-Type": "application/json", "Accept": "application/json"},
                 )
-        except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
+        except (httpx2.HTTPError, OSError, ValueError, TypeError) as exc:
             self._warn(f"SSR request failed for {self._url}: {exc}", error=str(exc))
             return None
 

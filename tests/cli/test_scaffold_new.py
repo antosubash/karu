@@ -123,7 +123,7 @@ async def test_new_with_pypi_source_reports_pypi_install(tmp_path: Path) -> None
 
 async def test_new_rejects_unknown_options(tmp_path: Path) -> None:
     code, out = await _new(["demo", f"--dir={tmp_path}", "--apii"])
-    assert code == 1
+    assert code == 2
     assert "--api" in out
 
 

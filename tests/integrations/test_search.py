@@ -215,9 +215,9 @@ async def test_search_cli_commands_and_registrar(tmp_path: Path) -> None:
 
         # Boundary / error paths on search:import
         bad_chunk_zero = await tester.run("search:import", "--chunk=0")
-        assert bad_chunk_zero.exit_code == 1
+        assert bad_chunk_zero.exit_code == 2
         bad_chunk_str = await tester.run("search:import", "--chunk=abc")
-        assert bad_chunk_str.exit_code == 1
+        assert bad_chunk_str.exit_code == 2
         unknown_idx = await tester.run("search:import", "nonexistent")
         assert unknown_idx.exit_code == 1
     finally:

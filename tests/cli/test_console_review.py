@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from rich.console import Console as RichConsole
 
@@ -98,7 +98,7 @@ async def test_key_generate_asks_for_a_production_file_in_another_environment(
     ctx, _ = _context(
         app=App(Options(env=read_testing_env())),
         env_name="testing",
-        args=(f"--env-file={env_file}",),
+        params={"show": False, "env_file": env_file},
         input_fn=lambda _prompt: "n",
     )
     assert await KeyGenerateCommand().handle(ctx) == 1
@@ -108,22 +108,22 @@ async def test_key_generate_asks_for_a_production_file_in_another_environment(
 async def test_key_generate_asks_before_replacing_a_production_key(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text("APP_KEY=base64:old\n")
-    args = (f"--env-file={env_file}",)
+    params = {"show": False, "env_file": env_file}
 
-    ctx, _ = _context(args=args, input_fn=lambda _prompt: "n")
+    ctx, _ = _context(params=params, input_fn=lambda _prompt: "n")
     assert await KeyGenerateCommand().handle(ctx) == 1
     assert env_file.read_text() == "APP_KEY=base64:old\n"
 
-    ctx, _ = _context(args=args, force=True)
+    ctx, _ = _context(params=params, force=True)
     assert await KeyGenerateCommand().handle(ctx) == 0
     assert "old" not in env_file.read_text()
 
     env_file.write_text("APP_ENV=local\nAPP_KEY=base64:old\n")
-    ctx, _ = _context(args=args, input_fn=lambda _prompt: pytest.fail("asked"))
+    ctx, _ = _context(params=params, input_fn=lambda _prompt: pytest.fail("asked"))
     assert await KeyGenerateCommand().handle(ctx) == 0
 
     env_file.write_text("APP_KEY=\n")  # nothing to lose
-    ctx, _ = _context(args=args, input_fn=lambda _prompt: pytest.fail("asked"))
+    ctx, _ = _context(params=params, input_fn=lambda _prompt: pytest.fail("asked"))
     assert await KeyGenerateCommand().handle(ctx) == 0
 
 
@@ -157,11 +157,11 @@ async def test_a_failing_output_callback_stops_the_process() -> None:
 async def test_headers_that_differ_in_case_are_sent_once() -> None:
     seen: list[list[str]] = []
 
-    def reply(request: httpx.Request) -> httpx.Response:
+    def reply(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.headers.get_list("authorization"))
-        return httpx.Response(200, json={})
+        return httpx2.Response(200, json={})
 
-    client = httpclient.with_transport(httpx.MockTransport(reply)).with_token("old")
+    client = httpclient.with_transport(httpx2.MockTransport(reply)).with_token("old")
     async with client:
         await client.get("https://api.test/", headers={"authorization": "Bearer new"})
         async with client.with_header("AUTHORIZATION", "Bearer newer") as newer:

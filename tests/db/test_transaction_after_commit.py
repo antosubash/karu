@@ -102,7 +102,7 @@ async def test_connect_os_and_timeout_errors_still_translate_to_db_error() -> No
 
     import pytest
 
-    from karu.db.engine import connect_with_retry, execute_standalone
+    from karu.db.engine import execute_standalone, open_connection
     from karu.db.errors import DBError
 
     class _FailingEngine:
@@ -115,7 +115,7 @@ async def test_connect_os_and_timeout_errors_still_translate_to_db_error() -> No
     for exc in (ConnectionRefusedError("refused"), TimeoutError("connect timed out")):
         engine = cast(Any, _FailingEngine(exc))
         with pytest.raises(DBError):
-            await connect_with_retry(engine, "postgresql")
+            await open_connection(engine, "postgresql")
         with pytest.raises(DBError):
             await execute_standalone(
                 engine,

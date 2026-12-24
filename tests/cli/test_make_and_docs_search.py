@@ -84,7 +84,7 @@ async def test_docs_search_helper_and_cli_command() -> None:
     assert 1 <= len(hit_lines) <= 3
 
     code_empty, output_empty = await _run_console(["docs:search"], standalone=True)
-    assert code_empty == 1
+    assert code_empty == 2
     assert "Usage:" in output_empty
 
     code_none, output_none = await _run_console(
@@ -95,7 +95,7 @@ async def test_docs_search_helper_and_cli_command() -> None:
 
     for bad_limit in ("--limit=0", "--limit=-1", "--limit=abc"):
         bad_code, _ = await _run_console(["docs:search", "UnitScope", bad_limit], standalone=True)
-        assert bad_code == 1
+        assert bad_code == 2
 
     flag_code, flag_output = await _run_console(
         ["docs:search", "--", "--karu-source"], standalone=True
@@ -130,11 +130,11 @@ def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> N
     assert any(".md:" in line for line in multi_res.output.splitlines())
 
     empty_res = runner.invoke(main, ["docs:search"])
-    assert empty_res.exit_code == 1
+    assert empty_res.exit_code == 2
     assert "Usage:" in empty_res.output
 
     bad_res = runner.invoke(main, ["docs:search", "workflow", "--limit=0"])
-    assert bad_res.exit_code == 1
+    assert bad_res.exit_code == 2
 
     flag_res = runner.invoke(main, ["docs:search", "--", "--karu-source"])
     assert flag_res.exit_code == 0, flag_res.output
@@ -156,18 +156,3 @@ def test_cli_entrypoint_registers_docs_search_and_all_standalone_commands() -> N
     help_query_res = runner.invoke(main, ["docs:search", "--", "--help"])
     assert help_query_res.exit_code == 0, help_query_res.output
     assert "Usage: docs:search" not in help_query_res.output
-
-
-def test_console_args_helpers_honor_end_of_options_separator() -> None:
-    from karu.console._args import flag_value, has_flag, positional_args
-
-    assert has_flag(["--", "--force"], "--force") is False
-    assert has_flag(["--force", "--"], "--force") is True
-    assert flag_value(["--", "--limit=5"], "--limit") is None
-    assert flag_value(["--limit=5", "--", "--limit=0"], "--limit") == "5"
-    assert positional_args(
-        ["--limit", "3", "--", "--force", "--limit=0"], value_flags=("--limit",)
-    ) == [
-        "--force",
-        "--limit=0",
-    ]

@@ -25,7 +25,6 @@ __all__ = [
     "build_select_stmt",
     "coerce_dialect_value",
     "col_ref",
-    "escape_like",
     "validate_operator",
 ]
 
@@ -52,11 +51,6 @@ def validate_operator(op: str) -> str:
     if normalized not in ALLOWED_OPS:
         raise InvalidIdentifierError(f"Unsupported SQL comparison operator: {op!r}")
     return normalized
-
-
-def escape_like(needle: str) -> str:
-    """Escape LIKE wildcard characters using backslash."""
-    return needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def col_ref(
@@ -154,8 +148,7 @@ def _compile_where_clause(
         )
     if kind == "contains":
         col, needle = args
-        pattern = f"%{escape_like(needle)}%"
-        return col_ref(registry, table_name, col).ilike(pattern, escape="\\")
+        return col_ref(registry, table_name, col).icontains(needle, autoescape=True)
     if kind == "exists":
         subq, negate = args
         pred = sa.exists(subq.to_select())
@@ -196,7 +189,6 @@ def _compile_where_clause(
             query=query_text,
             language=language,
             col_ref_fn=col_ref,
-            escape_like_fn=escape_like,
         )
     if kind == "raw":
         (expr,) = args

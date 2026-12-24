@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import time
 from decimal import Decimal
@@ -11,10 +10,11 @@ from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
+from pydantic import MISSING
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError
 
-from karu._internal.json import UNSET, SecretStr, Sometimes
+from karu._internal.json import SecretStr
 from karu._internal.scope import after_commit, current_tx, enter_unit
 from karu.config.models import DatabaseConfig
 from karu.db import (
@@ -33,7 +33,6 @@ from karu.db import (
     TransactionConcurrencyError,
     UniqueViolationError,
     Vector,
-    create_async_db_engine,
     in_transaction,
     is_connection_lost,
     normalize_db_url,
@@ -545,15 +544,15 @@ async def test_replica_routing_sticky_writes_and_writer_override(tmp_path: Path)
         await db.close()
 
 
-async def test_json_vector_decimal_and_idle_ping() -> None:
+async def test_json_vector_and_decimal() -> None:
     @dataclasses.dataclass
     class Patch:
         name: str
-        bio: Sometimes[str] = dataclasses.field(default_factory=lambda: Sometimes(UNSET))
+        bio: str | MISSING = MISSING
         meta: JSON[dict[str, Any]] = dataclasses.field(default_factory=lambda: JSON({"a": 1}))
         _karu_internal: str = "skip"
 
-    extracted = values(Patch(name="Ada", meta=JSON({"ok": True, "omit": Sometimes(UNSET)})))
+    extracted = values(Patch(name="Ada", meta=JSON({"ok": True, "omit": MISSING})))
     assert extracted == {"name": "Ada", "meta": '{"ok":true}'}
 
     with pytest.raises(TypeError, match="secret"):
@@ -580,25 +579,6 @@ async def test_json_vector_decimal_and_idle_ping() -> None:
         assert Decimal(await db.table("orders").value("amount")) == Decimal("12.340")
     finally:
         await db.close()
-
-    # Idle checkout ping triggers on stale connection and detects dead connection.
-    eng, dialect_name = create_async_db_engine(
-        "sqlite+aiosqlite:///:memory:", idle_ping_seconds=0.01
-    )
-    try:
-        async with eng.connect() as c:
-            await c.execute(sa.text("SELECT 1"))
-        await asyncio.sleep(0.03)
-        async with eng.connect() as c:
-            raw_conn = await c.get_raw_connection()
-            assert raw_conn.info.get("karu_needs_ping") is True
-            # Verify ensure_fresh_connection consumes flag and pings cleanly.
-            from karu.db.engine import ensure_fresh_connection
-
-            await ensure_fresh_connection(c, dialect_name)
-            assert "karu_needs_ping" not in raw_conn.info
-    finally:
-        await eng.dispose()
 
 
 def test_postgres_dialect_and_error_translation() -> None:

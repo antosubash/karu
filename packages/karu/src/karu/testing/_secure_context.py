@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 
-import httpx
+import httpx2
 
 __all__ = ["insecure_secure_cookie_name", "is_loopback_host"]
 
@@ -23,7 +23,7 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
-def insecure_secure_cookie_name(raw_header: str, request_url: httpx.URL) -> str | None:
+def insecure_secure_cookie_name(raw_header: str, request_url: httpx2.URL) -> str | None:
     """Name of a ``Secure`` cookie set over plain http to a non-loopback host (never sent back)."""
     if request_url.scheme != "http" or is_loopback_host(request_url.host or ""):
         return None

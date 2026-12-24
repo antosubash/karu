@@ -14,13 +14,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import MISSING, BaseModel
 from rich.console import Console as RichConsole
 from starlette.datastructures import UploadFile
 
 from karu import Options, Routes
-from karu._internal.json import Sometimes
 from karu.config.env import Env, read_testing_env
+from karu.console import help_text, parse_params
 from karu.console.builtin import InfoCommand, RouteListCommand, default_commands
 from karu.console.command import ConsoleContext
 from karu.console.runner import Console
@@ -59,11 +59,12 @@ def _console_ctx(
     *,
     width: int = 80,
     force_terminal: bool = False,
+    command: Any,
 ) -> tuple[ConsoleContext, io.StringIO]:
     buf = io.StringIO()
     ctx = ConsoleContext(
         app=app,
-        args=args,
+        params=parse_params(command, args),
         console=RichConsole(file=buf, width=width, force_terminal=force_terminal, no_color=True),
     )
     return ctx, buf
@@ -165,7 +166,7 @@ async def test_merges_pydantic_defaults_without_clobbering_none_or_unset() -> No
     class _TagAttachForm(BaseModel):
         title: str
         new_tag_color: str = "teal"
-        note: Sometimes[str] = Sometimes()
+        note: str | MISSING = MISSING
 
         @classmethod
         def rules(cls) -> tuple[Any, ...]:
@@ -176,10 +177,10 @@ async def test_merges_pydantic_defaults_without_clobbering_none_or_unset() -> No
                 ),
             )
 
-    # Omitted default field uses "teal"; omitted Sometimes field stays absent.
+    # Omitted default field uses "teal"; omitted MISSING field stays absent.
     parsed = await validate(_TagAttachForm, {"title": "Docs"})
     assert parsed.new_tag_color == "teal"
-    assert not parsed.note.is_set
+    assert parsed.note is MISSING
     assert seen_ctx["val"] is None
     assert "note" not in seen_ctx["data"]
     assert seen_ctx["data"]["new_tag_color"] == "teal"
@@ -230,7 +231,7 @@ async def test_migrate_status_columns_readable_at_80_cols_tty(tmp_path: Path) ->
     m2 = Migration(name="m20261220100002_create_ticket_attachments_table", up=_up2)
 
     async with TestClient(Options(env=env, migrations=(m1, m2))) as client:
-        ctx_run, _ = _console_ctx(client.app)
+        ctx_run, _ = _console_ctx(client.app, command=MigrateCommand())
         assert await MigrateCommand().handle(ctx_run) == 0
 
     async def _up3(s: Schema) -> None:
@@ -238,7 +239,9 @@ async def test_migrate_status_columns_readable_at_80_cols_tty(tmp_path: Path) ->
 
     m3 = Migration(name="m20261220100003_create_helpdesk_tags_table", up=_up3)
     async with TestClient(Options(env=env, migrations=(m1, m2, m3))) as client:
-        ctx_tty, buf_tty = _console_ctx(client.app, width=80, force_terminal=True)
+        ctx_tty, buf_tty = _console_ctx(
+            client.app, width=80, force_terminal=True, command=MigrateStatusCommand()
+        )
         assert await MigrateStatusCommand().handle(ctx_tty) == 0
         out = buf_tty.getvalue()
         assert "Status" in out
@@ -297,21 +300,21 @@ async def test_info_route_count_matches_route_list() -> None:
         router.get("/", home).name("home")
 
     async with TestClient(Options(routes=Routes(web=_web, health="/up"))) as client:
-        ctx_info, buf_info = _console_ctx(client.app)
+        ctx_info, buf_info = _console_ctx(client.app, command=InfoCommand())
         assert await InfoCommand().handle(ctx_info) == 0
         assert "1 (+1 /up)" in buf_info.getvalue()
 
-        ctx_rl, buf_rl = _console_ctx(client.app, ("--json",))
+        ctx_rl, buf_rl = _console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx_rl) == 0
         assert len(json.loads(buf_rl.getvalue())) == 2
 
     async with TestClient(Options(routes=Routes(web=_web, health=None))) as client:
-        ctx_info, buf_info = _console_ctx(client.app)
+        ctx_info, buf_info = _console_ctx(client.app, command=InfoCommand())
         assert await InfoCommand().handle(ctx_info) == 0
         assert "(+1" not in buf_info.getvalue()
         assert "Routes" in buf_info.getvalue()
 
-        ctx_rl, buf_rl = _console_ctx(client.app, ("--json",))
+        ctx_rl, buf_rl = _console_ctx(client.app, ("--json",), command=RouteListCommand())
         assert await RouteListCommand().handle(ctx_rl) == 0
         assert len(json.loads(buf_rl.getvalue())) == 1
 
@@ -322,7 +325,9 @@ async def test_info_route_count_matches_route_list() -> None:
 
 
 async def test_make_migration_reminds_to_register(tmp_path: Path) -> None:
-    ctx, buf = _console_ctx(None, ("CreateTicketsTable", "--dir", str(tmp_path)))
+    ctx, buf = _console_ctx(
+        None, ("CreateTicketsTable", "--dir", str(tmp_path)), command=MakeMigrationCommand()
+    )
     assert await MakeMigrationCommand().handle(ctx) == 0
     out = buf.getvalue()
     assert "MIGRATION" in out
@@ -335,8 +340,8 @@ async def test_make_migration_reminds_to_register(tmp_path: Path) -> None:
 
 
 async def test_vendor_publish_and_event_list_usage() -> None:
-    assert VendorPublishCommand.usage == "vendor:publish [--namespace=<ns>] [--force]"
-    assert EventListCommand.usage == "event:list [--json]"
+    assert "--namespace" in help_text(VendorPublishCommand())
+    assert "--json" in help_text(EventListCommand())
 
     buf = io.StringIO()
     cli = Console(
@@ -346,12 +351,12 @@ async def test_vendor_publish_and_event_list_usage() -> None:
     )
     assert await cli.arun(["help", "vendor:publish"]) == 0
     vp_help = buf.getvalue()
-    assert "Usage: vendor:publish [--namespace=<ns>] [--force]" in vp_help
+    assert "Usage: vendor:publish [OPTIONS]" in vp_help and "--namespace" in vp_help
 
     buf.seek(0)
     buf.truncate(0)
     assert await cli.arun(["help", "event:list"]) == 0
-    assert "Usage: event:list [--json]" in buf.getvalue()
+    assert "--json" in buf.getvalue()
 
 
 # ---------------------------------------------------------------------------

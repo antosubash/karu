@@ -9,8 +9,6 @@ from collections.abc import Callable, Mapping, Sequence
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import FileResponse
 
-from karu.web.response import Response
-
 DEFAULT_FILE_CHUNK_SIZE = 64 * 1024
 _MAX_RANGES = 100
 _MAX_POSITION_DIGITS = 20  # any file size fits, and int() raises on very long input
@@ -59,17 +57,10 @@ def prepare_multipart_byteranges(
 
 
 def build_range_error_headers(
-    source: Response | Headers | MutableHeaders | Mapping[str, str],
-    extra: Mapping[str, str] | None = None,
+    source: Headers, extra: Mapping[str, str] | None = None
 ) -> MutableHeaders:
     hdrs = MutableHeaders()
-    if isinstance(source, Response):
-        raw_items = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in source.headers.raw]
-    elif isinstance(source, (Headers, MutableHeaders)):
-        raw_items = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in source.raw]
-    else:
-        raw_items = list(source.items())
-    for k, v in raw_items:
+    for k, v in source.items():
         if k.lower() not in _REPRESENTATION_HEADERS:
             hdrs.append(k, v)
     if extra:

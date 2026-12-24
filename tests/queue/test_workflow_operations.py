@@ -489,7 +489,7 @@ async def test_commands(tmp_path: Path) -> None:
         client.travel(timedelta(hours=2))
         assert "Deleted 0" in (await client.command().run("workflow:prune")).output
         for bad in ("soon", "-1", "nan", "inf"):
-            assert (await client.command().run("workflow:prune", f"--hours={bad}")).exit_code == 1
+            assert (await client.command().run("workflow:prune", f"--hours={bad}")).exit_code == 2
         assert "Deleted 1" in (await client.command().run("workflow:prune", "--hours", "1")).output
 
 

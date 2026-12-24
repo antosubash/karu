@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
-import httpx
+import httpx2
 
 from karu.httpclient.client import DEFAULT_RETRY_STATUSES, Client, JsonValue
 from karu.httpclient.response import HttpResponse
@@ -121,7 +121,7 @@ def with_follow_redirects(flag: bool = True) -> Client:
     return Client().with_follow_redirects(flag)
 
 
-def with_transport(transport: httpx.AsyncBaseTransport | None) -> Client:
+def with_transport(transport: httpx2.AsyncBaseTransport | None) -> Client:
     return Client().with_transport(transport)
 
 

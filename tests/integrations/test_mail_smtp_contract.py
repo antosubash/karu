@@ -12,7 +12,7 @@ from email.parser import BytesParser
 from email.utils import getaddresses
 from typing import Self
 
-import httpx
+import httpx2
 import pytest
 
 from karu.mail import Address, Attachment, MailError, Message, SmtpTransport
@@ -284,7 +284,7 @@ async def test_mail_contract_smtp_live_mailpit() -> None:
         return
 
     base = mailpit_url.rstrip("/")
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    async with httpx2.AsyncClient(timeout=5.0) as client:
         resp = await client.get(f"{base}/api/v1/messages", params={"limit": 50})
         resp.raise_for_status()
         messages = resp.json().get("messages", [])

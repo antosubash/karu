@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu._internal.json import decode_json
 from karu.testing._json_paths import JsonPath, resolve_path
@@ -40,7 +40,7 @@ def _live_channel_name(channel: Mapping[str, str]) -> str:
     return name if kind == "public" else f"{kind}-{name}"
 
 
-def extract_inertia_page(response: httpx.Response) -> dict[str, Any]:
+def extract_inertia_page(response: httpx2.Response) -> dict[str, Any]:
     """Extract the Inertia page dict from either an X-Inertia JSON or initial HTML response."""
     ctype = response.headers.get("content-type", "").lower()
     if response.headers.get("x-inertia", "").lower() == "true" and "json" in ctype:
@@ -71,7 +71,7 @@ def extract_inertia_page(response: httpx.Response) -> dict[str, Any]:
     )
 
 
-def _response_context(response: httpx.Response) -> str:
+def _response_context(response: httpx2.Response) -> str:
     hdrs = response.headers
     parts = [
         f"{name}: {hdrs[name]}"

@@ -6,7 +6,7 @@ import contextlib
 from collections.abc import AsyncGenerator, Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 
 from karu.testing._helpers import PrecognitionClient
 from karu.testing._inertia_client import InertiaClient
@@ -23,7 +23,7 @@ class ClientExtrasMixin:
 
     _app: Any
 
-    def _require_http(self) -> httpx.AsyncClient:  # pragma: no cover - TestClient overrides
+    def _require_http(self) -> httpx2.AsyncClient:  # pragma: no cover - TestClient overrides
         raise NotImplementedError
 
     async def _asgi_entry(  # pragma: no cover - TestClient overrides
@@ -31,7 +31,7 @@ class ClientExtrasMixin:
     ) -> None:
         raise NotImplementedError
 
-    def _record_cookie_expiries(self, response: httpx.Response) -> None:  # pragma: no cover
+    def _record_cookie_expiries(self, response: httpx2.Response) -> None:  # pragma: no cover
         raise NotImplementedError
 
     def with_precognition(

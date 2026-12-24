@@ -6,15 +6,15 @@ import os
 import re
 from pathlib import Path
 
+import click
 from dotenv import dotenv_values
 
 from karu import __version__
 from karu._internal.fs import resolve_app_root
 from karu._internal.json import encode_json_str
 from karu.config.env import is_production_env
-from karu.console._args import flag_value, has_flag, positional_args
+from karu.console._click import ValueOption, help_text, unknown_command_message
 from karu.console._serve import GracefulServer, build_uvicorn_config
-from karu.console._validate import unknown_command_message
 from karu.console.command import Command, ConsoleContext
 from karu.crypt.encrypter import generate_key
 from karu.log.scrubber import scrub_url
@@ -59,22 +59,16 @@ class HelpCommand:
 
     name = "help"
     description = "Show available commands or help for a specific command."
-    usage = "help [command]"
+    params = (click.Argument(["command"], required=False),)
 
     async def handle(self, c: ConsoleContext) -> int:
-        if c.args:
-            target = c.args[0]
+        target = c.params["command"]
+        if target is not None:
             cmd = c.commands.get(target)
             if cmd is None:
                 c.error(unknown_command_message(target, c.commands))
                 return 1
-            c.echo(f"{cmd.name} — {cmd.description}")
-            usage = getattr(cmd, "usage", None)
-            if isinstance(usage, str) and usage:
-                c.echo(f"Usage: {usage}")
-            elif usage:
-                for line in usage:
-                    c.echo(f"Usage: {line}")
+            c.echo_raw(help_text(cmd))
             return 0
         c.echo(f"Karu {__version__}")
         rows = [(cmd.name, cmd.description) for _, cmd in sorted(c.commands.items())]
@@ -87,7 +81,6 @@ class ListCommand:
 
     name = "list"
     description = "List all registered commands."
-    usage = "list"
 
     async def handle(self, c: ConsoleContext) -> int:
         rows = [(cmd.name, cmd.description) for _, cmd in sorted(c.commands.items())]
@@ -107,7 +100,6 @@ class InfoCommand:
 
     name = "info"
     description = "Display framework and application information."
-    usage = "info"
 
     async def handle(self, c: ConsoleContext) -> int:
         c.echo(f"karu {__version__}")
@@ -140,15 +132,23 @@ class KeyGenerateCommand:
 
     name = "key:generate"
     description = "Generate a new 256-bit base64 APP_KEY."
-    usage = "key:generate [--show] [--env-file=<path>] [--force]"
+    params = (
+        click.Option(
+            ["--show"], is_flag=True, help="Print the generated key instead of writing .env."
+        ),
+        ValueOption(
+            ["--env-file"],
+            type=click.Path(dir_okay=False, path_type=Path),
+            help="Target .env file path.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         key = generate_key()
-        if c.options.get("show") or has_flag(c.args, "--show"):
+        if c.params["show"]:
             c.echo(key)
             return 0
-        env_file_arg = flag_value(c.args, "--env-file") or c.options.get("env_file")
-        env_path = Path(str(env_file_arg)) if env_file_arg else resolve_app_root(c.app) / ".env"
+        env_path = c.params["env_file"] or resolve_app_root(c.app) / ".env"
         current = dotenv_values(env_path) if env_path.is_file() else {}
         # The key belongs to the file's environment, which may not be the one of this process.
         known = [current.get("APP_ENV"), os.environ.get("APP_ENV")]
@@ -174,7 +174,10 @@ class RouteListCommand:
     name = "route:list"
     with_startup_hooks = False
     description = "List all registered HTTP routes."
-    usage = "route:list [--json] [-v|--verbose]"
+    params = (
+        click.Option(["--json"], is_flag=True, help="Print JSON."),
+        click.Option(["-v", "--verbose"], is_flag=True, help="Name each route's middleware."),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         from karu.routing._table import ROUTE_LIST_KEYS, format_route_list_items
@@ -184,12 +187,12 @@ class RouteListCommand:
             return 1
         health, ready = _probe_paths(c.app)
         items = format_route_list_items(c.app.route_entries(), health, ready)
-        if c.options.get("json") or has_flag(c.args, "--json"):
+        if c.params["json"]:
             c.echo_raw(
                 encode_json_str([dict(zip(ROUTE_LIST_KEYS, row, strict=True)) for row in items])
             )
             return 0
-        if has_flag(c.args, "-v") or has_flag(c.args, "--verbose"):
+        if c.params["verbose"]:
             rows = [(*row[:5], ", ".join(row[8]) or "-") for row in items]
             last = "Middleware"
         else:
@@ -209,23 +212,18 @@ class ServeCommand:
     name = "serve"
     manages_lifespan = True
     description = "Run the HTTP application with Uvicorn (defaults: SERVER_HOST/SERVER_PORT)."
-    usage = "serve [--host=<host>] [--port=<port>]"
+    params = (
+        ValueOption(["--host"], help="Address to listen on (SERVER_HOST)."),
+        ValueOption(["--port"], type=click.IntRange(0, 65535), help="Port (SERVER_PORT)."),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         if c.app is None:
             c.error("serve requires an application instance.")
             return 1
         cfg = c.app.config
-        host = flag_value(c.args, "--host") or cfg.server.host
-        port_raw = flag_value(c.args, "--port")
-        if port_raw is not None:
-            try:
-                port = int(port_raw)
-            except ValueError:
-                c.error(f"Invalid port: {port_raw!r}")
-                return 1
-        else:
-            port = cfg.server.port
+        host = c.params["host"] or cfg.server.host
+        port = cfg.server.port if c.params["port"] is None else c.params["port"]
         uv_config = build_uvicorn_config(
             c.app,
             host=host,
@@ -255,30 +253,22 @@ class DocsSearchCommand:
     name = "docs:search"
     with_startup_hooks = False
     description = "Search bundled Karu documentation by keyword or phrase."
-    usage = "docs:search <query> [--limit=<n>]"
+    params = (
+        click.Argument(["query"], nargs=-1, required=True),
+        ValueOption(
+            ["--limit"],
+            type=click.IntRange(min=1),
+            default=10,
+            show_default=True,
+            help="Maximum number of matches to show.",
+        ),
+    )
 
     async def handle(self, c: ConsoleContext) -> int:
         from karu.docs import search_docs
 
-        limit = 10
-        raw_limit = flag_value(c.args, "--limit")
-        if raw_limit is not None:
-            try:
-                limit = int(raw_limit)
-            except ValueError:
-                c.error(f"Invalid --limit value: {raw_limit!r}")
-                return 1
-            if limit <= 0:
-                c.error("--limit must be a positive integer.")
-                return 1
-
-        terms = positional_args(c.args, value_flags=("--limit",))
-        query = " ".join(terms).strip()
-        if not query:
-            c.error(f"Usage: {self.usage}")
-            return 1
-
-        hits = search_docs(query, limit=limit)
+        query = " ".join(c.params["query"]).strip()
+        hits = search_docs(query, limit=c.params["limit"])
         if not hits:
             c.info(f"No documentation matches for {query!r}.")
             return 0

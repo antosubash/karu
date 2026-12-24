@@ -18,7 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
-import httpx
+import httpx2
 import pytest
 from rich.console import Console as RichConsole
 
@@ -26,6 +26,7 @@ from karu import App, Options, Routes, model
 from karu._internal.json import SecretStr
 from karu.config.env import read_testing_env
 from karu.config.models import DatabaseConfig
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.db import DialectCapabilityError, QueryEvent, normalize_db_url, open_db
 from karu.inertia import InertiaMiddleware, SSRClient
@@ -270,7 +271,7 @@ async def test_schema_dump_stdout_does_not_wrap() -> None:
         buf = io.StringIO()
         ctx = ConsoleContext(
             app=app,
-            args=("--stdout",),
+            params=parse_params(SchemaDumpCommand(), ("--stdout",)),
             console=RichConsole(file=buf, width=80, force_terminal=False, no_color=True),
         )
         code = await SchemaDumpCommand().handle(ctx)
@@ -335,11 +336,11 @@ async def test_ssr_client_honors_ambient_http_fake() -> None:
         fake.assert_sent_count(1)
 
     # Explicit transport overrides ambient HttpFake.
-    async def _explicit(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"head": [], "body": "<span>explicit</span>"})
+    async def _explicit(_req: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"head": [], "body": "<span>explicit</span>"})
 
     explicit_client = SSRClient(
-        "http://127.0.0.1:13714/render", transport=httpx.MockTransport(_explicit)
+        "http://127.0.0.1:13714/render", transport=httpx2.MockTransport(_explicit)
     )
     with HttpFake() as fake:
         fake.prevent_stray_requests()

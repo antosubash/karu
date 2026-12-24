@@ -30,8 +30,8 @@ from karu.auth import (
     with_user,
 )
 from karu.auth import id as auth_id
-from karu.auth.social import OAuthError
-from karu.auth.social._security import consume_pending_atomic
+from karu.auth.social import GitHubProvider, OAuthConfig, OAuthError
+from karu.auth.social.oauth import PENDING_LOGIN_SESSION_KEY
 from karu.config import DatabaseConfig, read_testing_env
 from karu.crypt import SecretStr, generate_key
 from karu.db import open_db
@@ -387,14 +387,16 @@ async def test_request_still_running_does_not_undo_logout(
 
 
 async def test_social_login_callback_does_not_undo_logout() -> None:
+    provider = GitHubProvider(OAuthConfig("c", SecretStr("s"), "https://app.example.test/cb"))
+
     async def callback(request: Request) -> Response:
         request.session.put(
-            "pending",
-            {"provider": "p", "client_id": "c", "state": "s", "expires_at": time.time() + 60},
+            PENDING_LOGIN_SESSION_KEY,
+            {"provider": "github", "client_id": "c", "state": "s", "expires_at": time.time() + 60},
         )
         await request.app.db.table("sessions").delete()  # a logout in another tab
         with pytest.raises(OAuthError, match="has ended"):
-            await consume_pending_atomic(request, "pending", "p", "c", time.time())
+            await provider.user(request)
         return no_content()
 
     async with _site("database", handlers={"/callback": callback}) as site:

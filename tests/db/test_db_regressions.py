@@ -6,11 +6,13 @@ import asyncio
 import importlib
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import pytest
 import sqlalchemy as sa
+from pydantic import MISSING
 from sqlalchemy.exc import DBAPIError
 
 from karu._internal.json import SecretStr, encode_json_str
@@ -20,6 +22,7 @@ from karu.db import (
     ConnectionLostError,
     DBError,
     DialectCapabilityError,
+    ForeignKeyViolationError,
     InvalidIdentifierError,
     TransactionConcurrencyError,
     in_transaction,
@@ -28,7 +31,6 @@ from karu.db import (
 )
 from karu.db import dialect as dialect_mod
 from karu.db.dialect import _validate_json_path
-from karu.db.engine import create_async_db_engine, ensure_fresh_connection
 from karu.migrate import Migration, Migrator
 from karu.schema import Schema, dump_schema, parse_dump_migrations
 from karu.schema.ops import verify_pg_index_row
@@ -92,25 +94,6 @@ async def test_joined_and_union_writes_rejected() -> None:
                 await q.delete()
     finally:
         await db.close()
-
-
-# --- #3 Idle ping must not leave autobegin transaction open ---
-async def test_idle_ping_allows_subsequent_begin_and_write(tmp_path: Path) -> None:
-    eng, dialect_name = create_async_db_engine(
-        f"sqlite+aiosqlite:///{tmp_path / 'r03.db'}", idle_ping_seconds=0.01
-    )
-    try:
-        async with eng.connect() as c:
-            await c.execute(sa.text("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)"))
-            await c.commit()
-        await asyncio.sleep(0.03)
-        async with eng.connect() as c:
-            await ensure_fresh_connection(c, dialect_name)
-            assert not c.in_transaction()
-            async with c.begin():
-                await c.execute(sa.text("INSERT INTO t (v) VALUES ('ok')"))
-    finally:
-        await eng.dispose()
 
 
 # --- #4 Concurrent savepoint task ownership ---
@@ -519,5 +502,106 @@ async def test_live_postgres_where_date_and_schema_guards() -> None:
         )
         assert any(i["name"] == "idx_reg_events_code_conc" for i in await s.indexes("reg_events"))
         await s.drop_if_exists("reg_events")
+    finally:
+        await db.close()
+
+
+async def test_sqlite_restricted_delete_is_a_foreign_key_violation(tmp_path: Path) -> None:
+    db = await _sqlite_file_db(tmp_path / "restrict.db")
+    try:
+        await db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY)")
+        await db.exec("CREATE TABLE c (p_id INTEGER REFERENCES p(id) ON DELETE RESTRICT)")
+        await db.table("p").insert({"id": 1})
+        await db.table("c").insert({"p_id": 1})
+        with pytest.raises(ForeignKeyViolationError):
+            await db.table("p").where("id", 1).delete()
+    finally:
+        await db.close()
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+async def test_partial_index_condition_is_used_as_written(backend: str, tmp_path: Path) -> None:
+    online = backend == "postgres"
+    if online:
+        db = open_db(DatabaseConfig(url=SecretStr(require_postgres())))
+        listing = "SELECT indexdef AS sql FROM pg_indexes WHERE indexname = 'idx_reg_colon'"
+    else:
+        db = await _sqlite_file_db(tmp_path / "partial.db")
+        listing = "SELECT sql FROM sqlite_master WHERE name = 'idx_reg_colon'"
+    schema = Schema(db)
+    try:
+        await schema.drop_if_exists("reg_colon")
+        await schema.create("reg_colon", lambda t: (t.id(), t.string("path", 40)))
+        await schema.alter(
+            "reg_colon",
+            lambda t: t.index(
+                ("path",), name="idx_reg_colon", where="path LIKE ':tmp%'", online=online
+            ),
+        )
+        rows = await db.select(listing)
+        assert "':tmp%'" in rows[0]["sql"]
+    finally:
+        await schema.drop_if_exists("reg_colon")
+        await db.close()
+
+
+async def test_a_dropped_new_connection_is_retried_once() -> None:
+    from karu.db.engine import open_connection
+
+    attempts: list[int] = []
+
+    class _Engine:
+        def __init__(self, failures: int) -> None:
+            self._failures = failures
+
+        async def connect(self) -> str:
+            attempts.append(1)
+            if len(attempts) <= self._failures:
+                raise ConnectionResetError("server closed the connection")
+            return "connection"
+
+    assert await open_connection(cast(Any, _Engine(1)), "postgresql") == cast(Any, "connection")
+    attempts.clear()
+    with pytest.raises(ConnectionLostError):
+        await open_connection(cast(Any, _Engine(9)), "postgresql")
+    assert len(attempts) == 2
+
+
+async def test_enum_members_as_column_defaults(tmp_path: Path) -> None:
+    class Status(IntEnum):
+        DRAFT = 1
+
+    class Kind(StrEnum):
+        POST = "post"
+
+    db = await _sqlite_file_db(tmp_path / "defaults.db")
+    try:
+        await Schema(db).create(
+            "posts",
+            lambda t: (
+                t.id(),
+                t.integer("status").default(Status.DRAFT),
+                t.string("kind").default(Kind.POST),
+            ),
+        )
+        await db.exec("INSERT INTO posts (id) VALUES (1)")
+        row = await db.table("posts").first()
+        assert (row["status"], row["kind"]) == (1, "post")
+    finally:
+        await db.close()
+
+
+async def test_optional_filters_skip_a_field_left_out_of_the_form(tmp_path: Path) -> None:
+    db = await _sqlite_file_db(tmp_path / "filters.db")
+    try:
+        await Schema(db).create("posts", lambda t: (t.id(), t.string("title")))
+        await db.table("posts").insert({"title": "a"})
+        query = db.table("posts")
+        for skipped in (
+            query.where_contains_if("title", MISSING),
+            query.where_eq_if("title", MISSING),
+            query.when(MISSING, lambda q: q.where("title", MISSING)),
+        ):
+            assert len(await skipped.get()) == 1
     finally:
         await db.close()

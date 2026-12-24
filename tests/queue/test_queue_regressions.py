@@ -23,6 +23,7 @@ from karu._internal.scope import enter_unit
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
 from karu.config.models import DatabaseConfig
+from karu.console import parse_params
 from karu.console.command import ConsoleContext
 from karu.db import open_db
 from karu.db.tx_context import _db_tx_map
@@ -69,8 +70,7 @@ def _ctx(app: Any, *args: str) -> ConsoleContext:
     return ConsoleContext(
         app=app,
         console=RichConsole(file=io.StringIO(), force_terminal=False),
-        args=args,
-        options={},
+        params=parse_params(QueueWorkCommand(), args),
         env_name="testing",
     )
 

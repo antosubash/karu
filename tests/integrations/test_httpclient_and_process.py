@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from urllib.parse import parse_qs
 
-import httpx
+import httpx2
 import pytest
 
 from karu import httpclient, process
@@ -23,7 +23,7 @@ from karu.testing.httpclient import current_http_fake
 from karu.testing.process import current_process_fake
 
 
-class _ChunkStream(httpx.AsyncByteStream):
+class _ChunkStream(httpx2.AsyncByteStream):
     def __init__(self, chunks: list[bytes]) -> None:
         self._chunks = chunks
 
@@ -205,13 +205,13 @@ async def test_client_retry_on_503_with_backoff_and_transport_error() -> None:
         # Exhausted transport error raises HttpConnectionError
         attempts = 0
 
-        def _failing_handler(request: httpx.Request) -> httpx.Response:
+        def _failing_handler(request: httpx2.Request) -> httpx2.Response:
             nonlocal attempts
             attempts += 1
-            raise httpx.ConnectError("connection refused", request=request)
+            raise httpx2.ConnectError("connection refused", request=request)
 
         failing = (
-            Client().with_transport(httpx.MockTransport(_failing_handler)).retry(1, backoff=0.01)
+            Client().with_transport(httpx2.MockTransport(_failing_handler)).retry(1, backoff=0.01)
         )
         with pytest.raises(HttpConnectionError, match="connection refused"):
             await failing.get("https://down.test/")
@@ -222,12 +222,12 @@ async def test_client_retry_on_503_with_backoff_and_transport_error() -> None:
 
 
 async def test_client_follow_redirects_default_false_and_close() -> None:
-    def _redirect_handler(request: httpx.Request) -> httpx.Response:
+    def _redirect_handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/start":
-            return httpx.Response(302, headers={"Location": "https://redir.test/end"})
-        return httpx.Response(200, text="arrived")
+            return httpx2.Response(302, headers={"Location": "https://redir.test/end"})
+        return httpx2.Response(200, text="arrived")
 
-    transport = httpx.MockTransport(_redirect_handler)
+    transport = httpx2.MockTransport(_redirect_handler)
     default_client = Client().with_transport(transport)
     r_no_follow = await default_client.get("https://redir.test/start")
     assert r_no_follow.status == 302
@@ -246,10 +246,10 @@ async def test_client_follow_redirects_default_false_and_close() -> None:
 
 
 async def test_client_streaming_response() -> None:
-    def _stream_handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, stream=_ChunkStream([b"hello ", b"stream", b"!"]))
+    def _stream_handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=_ChunkStream([b"hello ", b"stream", b"!"]))
 
-    client = Client().with_transport(httpx.MockTransport(_stream_handler))
+    client = Client().with_transport(httpx2.MockTransport(_stream_handler))
     collected: list[bytes] = []
     async with client.stream("GET", "https://stream.test/data") as resp:
         assert resp.ok
@@ -301,7 +301,7 @@ async def test_http_fake_assertions_stray_prevention_and_contextvar_cleanup() ->
     # Async responder + sequence exhaustion & repeat_last
     with HttpFake() as fake:
 
-        async def async_responder(_req: httpx.Request) -> httpx.Response:
+        async def async_responder(_req: httpx2.Request) -> httpx2.Response:
             await asyncio.sleep(0)
             return fake.response("async-ok")
 

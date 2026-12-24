@@ -10,6 +10,7 @@ from typing import Annotated as TypingAnnotated
 from typing import Any
 
 import pytest
+from pydantic import MISSING
 from rich.console import Console as RichConsole
 
 from karu import App, Options, model
@@ -22,7 +23,7 @@ from karu.model import HasMany as Children
 from karu.queue import DatabaseDriver, MemoryDriver, QueueManager, create_queue_tables, job
 from karu.schema import Schema
 from karu.storage.path_safety import filter_listed_keys
-from karu.validation import FieldRule, Sometimes, ValidationError, validate
+from karu.validation import FieldRule, ValidationError, validate
 
 
 def test_model_unresolved_ordinary_and_misleading_column_raise() -> None:
@@ -161,7 +162,7 @@ async def test_validation_empty_dict_and_json_preserve_defaults() -> None:
     @dataclass
     class Form:
         color: str = "teal"
-        note: Sometimes[str] = field(default_factory=Sometimes)
+        note: str | MISSING = MISSING
 
     seen: list[dict[str, Any]] = []
 

@@ -1,4 +1,4 @@
-"""Shared JSON encoder/decoder, Sometimes[T], SecretStr, and HTML-safe JSON."""
+"""Shared JSON encoder/decoder, SecretStr, and HTML-safe JSON."""
 
 from __future__ import annotations
 
@@ -11,133 +11,33 @@ from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from functools import partial
-from typing import Any, ClassVar, Final
+from typing import Any, ClassVar, NoReturn
 from uuid import UUID
 
+import pydantic
 import pydantic_core
+from pydantic import MISSING
 from pydantic_core import core_schema
 
 
-class _UnsetType:
-    """Singleton sentinel distinguishing omitted keys from explicit None."""
+class SecretStr(pydantic.SecretStr):
+    """Pydantic's ``SecretStr``, refused in JSON instead of written as asterisks."""
 
-    __slots__ = ()
-
-    def __repr__(self) -> str:
-        return "UNSET"
-
-    def __bool__(self) -> bool:
-        return False
-
-    def __copy__(self) -> _UnsetType:
-        return UNSET
-
-    def __deepcopy__(self, memo: Any) -> _UnsetType:
-        return UNSET
-
-
-UNSET: Final[_UnsetType] = _UnsetType()
-
-
-class SecretStr:
-    """Secret string wrapper that redacts repr/str and refuses plain JSON encoding."""
-
-    __slots__ = ("_value",)
     __karu_refuse_json__: ClassVar[bool] = True
 
-    def __init__(self, value: str) -> None:
-        self._value = value
-
-    def get_secret_value(self) -> str:
-        return self._value
-
-    def __bool__(self) -> bool:
-        return bool(self._value)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, SecretStr):
-            return self._value == other._value
-        return NotImplemented
-
-    def __hash__(self) -> int:
-        return hash(self._value)
-
-    def __repr__(self) -> str:
-        return "SecretStr('**********')"
-
-    def __str__(self) -> str:
-        return "**********"
-
     @classmethod
     def __get_pydantic_core_schema__(
-        cls,
-        source_type: Any,
-        handler: Any,
+        cls, source: Any, handler: pydantic.GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
-        def validate(value: Any) -> SecretStr:
-            if isinstance(value, SecretStr):
-                return value
-            if isinstance(value, str):
-                return cls(value)
-            raise TypeError("Expected a string for SecretStr")
-
-        return core_schema.no_info_plain_validator_function(validate)
-
-
-class Sometimes[T]:
-    """Generic wrapper distinguishing omitted fields (UNSET) from explicit values."""
-
-    __slots__ = ("_value",)
-
-    def __init__(self, value: T | _UnsetType = UNSET) -> None:
-        self._value = value
-
-    @property
-    def is_set(self) -> bool:
-        return not isinstance(self._value, _UnsetType)
-
-    @property
-    def value(self) -> T:
-        if isinstance(self._value, _UnsetType):
-            raise ValueError("Sometimes value is UNSET; check .is_set first.")
-        return self._value
-
-    def value_or[D](self, default: D) -> T | D:
-        if isinstance(self._value, _UnsetType):
-            return default
-        return self._value
-
-    def __bool__(self) -> bool:
-        return self.is_set
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, Sometimes):
-            return self._value == other._value
-        return NotImplemented
-
-    def __repr__(self) -> str:
-        if isinstance(self._value, _UnsetType):
-            return "Sometimes(UNSET)"
-        return f"Sometimes({self._value!r})"
-
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls,
-        source_type: Any,
-        handler: Any,
-    ) -> core_schema.CoreSchema:
-        args = getattr(source_type, "__args__", ())
-        inner_schema = handler(args[0]) if args else core_schema.any_schema()
-        wrapped = core_schema.no_info_after_validator_function(cls, inner_schema)
-        return core_schema.with_default_schema(
-            core_schema.union_schema(
-                [
-                    core_schema.is_instance_schema(cls),
-                    wrapped,
-                ]
-            ),
-            default=cls(UNSET),
+        schema = super().__get_pydantic_core_schema__(source, handler)
+        schema["serialization"] = core_schema.plain_serializer_function_ser_schema(
+            _refuse_secret, return_schema=core_schema.str_schema(), when_used="json"
         )
+        return schema
+
+
+def _refuse_secret(value: object) -> NoReturn:
+    raise TypeError(f"Refusing to serialize secret value of type {type(value).__name__} to JSON.")
 
 
 def _is_secret_refusal(obj: Any) -> bool:
@@ -165,21 +65,19 @@ def _json_key(key: Any) -> str:
 
 def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> Any:
     """Normalize Karu wrappers, hidden fields, and fail closed on secret types."""
-    if convert is None and (obj is None or type(obj) in (bool, int, float, str)):
+    if obj is MISSING or (
+        convert is None and (obj is None or type(obj) in (bool, int, float, str))
+    ):
         return obj
     prepare = partial(prepare_for_json, convert=convert)
     if _is_secret_refusal(obj):
-        raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
+        _refuse_secret(obj)
     if bool(getattr(type(obj), "__karu_hidden__", False)):
-        return UNSET
+        return MISSING
     if convert is not None:
         converted = convert(obj)
         if converted is not obj:
             return prepare(converted)
-    if isinstance(obj, Sometimes):
-        if not obj.is_set:
-            return UNSET
-        return prepare(obj.value)
     if isinstance(obj, Decimal):
         return _format_decimal(obj)
     if isinstance(obj, (datetime, date)):
@@ -198,11 +96,11 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
                     f"Refusing to serialize hidden dict key of type {type(k).__name__} to JSON."
                 )
             prepared = prepare(v)
-            if prepared is not UNSET:
+            if prepared is not MISSING:
                 out[_json_key(k)] = prepared
         return out
     if isinstance(obj, (list, tuple, set, frozenset)):
-        return [item for item in (prepare(v) for v in obj) if item is not UNSET]
+        return [item for item in (prepare(v) for v in obj) if item is not MISSING]
     to_json = getattr(type(obj), "__karu_json__", None)
     if callable(to_json):  # explicit JSON shape (e.g. paginators' to_dict())
         return prepare(to_json(obj))
@@ -218,26 +116,20 @@ def prepare_for_json(obj: Any, convert: Callable[[Any], Any] | None = None) -> A
                 continue
             val = getattr(obj, field.name)
             prepared = prepare(val)
-            if prepared is not UNSET:
+            if prepared is not MISSING:
                 out[field.name] = prepared
         return out
     if hasattr(obj, "model_dump") and callable(obj.model_dump):
         return prepare(obj.model_dump(mode="python"))
+    if isinstance(obj, Enum):
+        return prepare(obj.value)
     if isinstance(obj, (deque, Iterator)):
         # The encoder accepts these too, and would write the hidden fields of models in them.
         return prepare(list(obj))
     return obj
 
 
-def _json_fallback(obj: Any) -> Any:
-    if _is_secret_refusal(obj):
-        raise TypeError(f"Refusing to serialize secret value of type {type(obj).__name__} to JSON.")
-    if isinstance(obj, Decimal):
-        return _format_decimal(obj)
-    if isinstance(obj, (datetime, date)):
-        return obj.isoformat()
-    if isinstance(obj, UUID):
-        return str(obj)
+def _json_fallback(obj: Any) -> NoReturn:
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
@@ -248,7 +140,7 @@ def encode_json(obj: Any, *, convert: Callable[[Any], Any] | None = None) -> byt
     never gets secret or hidden values, and must return a value it already converted unchanged.
     """
     prepared = prepare_for_json(obj, convert)
-    if prepared is UNSET:
+    if prepared is MISSING:
         return b"null"
     return pydantic_core.to_json(prepared, fallback=_json_fallback)
 
@@ -265,7 +157,7 @@ def encode_client_json(obj: Any) -> bytes:
     values that Karu itself reads back.
     """
     prepared = prepare_for_json(obj)
-    if prepared is UNSET:
+    if prepared is MISSING:
         return b"null"
     return pydantic_core.to_json(prepared, inf_nan_mode="null", fallback=_json_fallback)
 

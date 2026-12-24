@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-import httpx
+import httpx2
 
 from karu._internal.fakes import active_http_fake
 from karu.httpclient._pool import IDEMPOTENT_HTTP_METHODS
@@ -62,13 +62,15 @@ def max_retries_for(method: str, retry_times: int, allow_non_idempotent: bool) -
     return 0
 
 
-def format_transport_error(exc: httpx.TransportError, method: str, url: str) -> HttpConnectionError:
+def format_transport_error(
+    exc: httpx2.TransportError, method: str, url: str
+) -> HttpConnectionError:
     message = str(exc) or f"{type(exc).__name__} ({method} {url})"
     return HttpConnectionError(message)
 
 
 def multipart_fields(data: Any) -> list[tuple[str, tuple[None, str]]]:
-    """Convert form mapping or pair sequence into httpx multipart field tuples."""
+    """Convert form mapping or pair sequence into httpx2 multipart field tuples."""
     pairs: list[tuple[str, Any]]
     if isinstance(data, Mapping):
         pairs = [(str(k), v) for k, v in data.items()]
@@ -143,7 +145,7 @@ def prepare_request_kwargs(
     if params is not None:
         kwargs["params"] = params
     if effective_auth is not None:
-        kwargs["auth"] = httpx.BasicAuth(*effective_auth)
+        kwargs["auth"] = httpx2.BasicAuth(*effective_auth)
     if content is not None:
         kwargs["content"] = content
     has_files = files is not None or bool(attachments)
@@ -164,13 +166,13 @@ def prepare_request_kwargs(
     return kwargs
 
 
-async def _read_bounded_response(raw: httpx.Response, limit: int) -> HttpResponse:
+async def _read_bounded_response(raw: httpx2.Response, limit: int) -> HttpResponse:
     await HttpResponse(raw, max_bytes=limit).aread()
     return HttpResponse(raw)
 
 
 async def send_with_retry(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     method: str,
     url: str,
     kwargs: dict[str, Any],
@@ -193,7 +195,7 @@ async def send_with_retry(
                     await asyncio.sleep(retry_backoff * (2**attempt))
                     continue
             raw = await client.request(method, url, **kwargs)
-        except httpx.TransportError as exc:
+        except httpx2.TransportError as exc:
             if attempt < max_retries:
                 await asyncio.sleep(retry_backoff * (2**attempt))
                 continue
@@ -207,7 +209,7 @@ async def send_with_retry(
 
 @asynccontextmanager
 async def stream_with_retry(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     method: str,
     url: str,
     kwargs: dict[str, Any],
@@ -218,12 +220,12 @@ async def stream_with_retry(
     max_response_bytes: int | None = None,
 ) -> AsyncGenerator[HttpResponse]:
     stream_cm: Any = None
-    raw: httpx.Response | None = None
+    raw: httpx2.Response | None = None
     for attempt in range(max_retries + 1):
         stream_cm = client.stream(method, url, **kwargs)
         try:
             raw = await stream_cm.__aenter__()
-        except httpx.TransportError as exc:
+        except httpx2.TransportError as exc:
             if attempt < max_retries:
                 await asyncio.sleep(retry_backoff * (2**attempt))
                 continue
@@ -238,7 +240,7 @@ async def stream_with_retry(
         raise HttpConnectionError("HTTP request failed without a response.")
     try:
         yield HttpResponse(raw, max_bytes=max_response_bytes)
-    except httpx.TransportError as exc:
+    except httpx2.TransportError as exc:
         await stream_cm.__aexit__(type(exc), exc, exc.__traceback__)
         raise format_transport_error(exc, method, url) from exc
     except BaseException as exc:

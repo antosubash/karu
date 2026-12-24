@@ -154,7 +154,6 @@ class DatabaseConfig:
     sticky: bool = True
     pool_size: int = 5
     max_overflow: int = 10
-    idle_ping_seconds: float = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,7 +301,6 @@ def from_env(env: Env) -> Config:
             sticky=env.bool_("DB_STICKY", base.database.sticky),
             pool_size=env.int_("DB_POOL_SIZE", base.database.pool_size),
             max_overflow=env.int_("DB_MAX_OVERFLOW", base.database.max_overflow),
-            idle_ping_seconds=env.duration("DB_IDLE_PING", base.database.idle_ping_seconds),
         ),
         cache=CacheConfig(
             driver=env.string("CACHE_DRIVER", base.cache.driver),

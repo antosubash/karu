@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pydantic import BaseModel
+from pydantic import MISSING, BaseModel
 
 from karu._internal.errors import (
     CSRFTokenMismatchError,
@@ -20,9 +20,7 @@ from karu._internal.errors import (
 )
 from karu._internal.hostpattern import is_subdomain, is_valid_host, match_host, matches_wildcard
 from karu._internal.json import (
-    UNSET,
     SecretStr,
-    Sometimes,
     decode_json,
     encode_json,
     html_safe_json_dumps,
@@ -277,20 +275,19 @@ def test_json_secret_refusal_hidden_fields_and_html_safe_dumps() -> None:
     assert decode_json(safe)["html"] == "</script><script>alert('&')</script>\u2028\u2029"
 
 
-def test_sometimes_with_pydantic_model() -> None:
+def test_missing_with_pydantic_model() -> None:
     class PatchPost(BaseModel):
-        title: Sometimes[str] = Sometimes(UNSET)
-        note: Sometimes[str | None] = Sometimes(UNSET)
+        title: str | MISSING = MISSING
+        note: str | MISSING | None = MISSING
 
     omitted = PatchPost.model_validate({})
-    assert not omitted.title.is_set
-    assert not omitted.note.is_set
+    assert omitted.title is MISSING
+    assert omitted.note is MISSING
     assert decode_json(encode_json(omitted)) == {}
 
     explicit_null = PatchPost.model_validate({"title": "Hi", "note": None})
-    assert explicit_null.title.value == "Hi"
-    assert explicit_null.note.is_set
-    assert explicit_null.note.value is None
+    assert explicit_null.title == "Hi"
+    assert explicit_null.note is None
     assert decode_json(encode_json(explicit_null)) == {"title": "Hi", "note": None}
 
 

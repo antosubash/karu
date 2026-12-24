@@ -75,6 +75,15 @@ def _find_event_type(registered: type[Any], name: str | None) -> type[Any]:
     )
 
 
+def _stored_event_type(registered: type[Any], dispatched: type[Any]) -> str | None:
+    """Return the name to store for an event's class; None when it is the listener's own."""
+    if dispatched is not registered:
+        # ``Event[int]`` exists only where some code evaluated it, so store ``Event`` instead.
+        generic = getattr(dispatched, "__pydantic_generic_metadata__", {}).get("origin")
+        dispatched = generic or dispatched
+    return None if dispatched is registered else event_type_name(dispatched)
+
+
 @dataclass
 class QueuedEventJob:
     """Allowlisted JSON-only job wrapper dispatching registered queued event listeners.
@@ -140,7 +149,7 @@ def wire_queued_events(app: Any) -> None:
         job_obj = QueuedEventJob(
             listener_name=listener_name,
             event_data=to_payload(event),
-            event_type=None if type(event) is reg.event_type else event_type_name(type(event)),
+            event_type=_stored_event_type(reg.event_type, type(event)),
             listener=reg.handler,
             event=event,
             **overrides,

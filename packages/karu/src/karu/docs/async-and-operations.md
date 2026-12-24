@@ -292,7 +292,7 @@ Events: `ScheduledTaskStarting`, `ScheduledTaskFinished`, `ScheduledTaskFailed`,
 
 `when(pred)` and `skip(pred)` take a sync or async function with no argument or with the current time. An error in one fails that task only; the other tasks still run.
 
-**Overlapping runs.** `schedule:work` starts the due tasks of each minute on time, even while an earlier minute's tasks are still running. Within a minute, tasks run one after another. Add `without_overlapping()` to a task that must not run twice at once. Its lock expires after `expires_after` seconds (one hour by default), in case a process dies. If you run the scheduler on several servers, make that longer than the task ever takes. Sync functions run in a thread.
+**Overlapping runs.** `schedule:work` starts the due tasks of each minute on time, even while an earlier minute's tasks are still running. Within a minute, tasks run one after another. Add `without_overlapping()` to a task that must not run twice at once. Its lock expires after `expires_after` seconds (one hour by default), in case a process dies. If you run the scheduler on several servers, make that longer than the task ever takes. Sync functions run in a thread without an event loop, so use `async def` for a task that calls asyncio.
 
 **Task names.** `without_overlapping()` and `on_one_server()` recognize a task by its `name(...)`, or else by its function, job or command. If you schedule the same function more than once, give each a name. Without names they are told apart by their order in the schedule, so changing that order during a deploy can mix up their locks.
 

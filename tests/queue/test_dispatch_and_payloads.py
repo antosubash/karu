@@ -6,16 +6,17 @@ import enum
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_serializer
 
 from karu import App, Options, StartupError, model
-from karu._internal.payload import to_payload
+from karu._internal.json import Sometimes
+from karu._internal.payload import from_payload, to_payload
 from karu.cache import CacheManager, MemoryStore
 from karu.config import read_testing_env
 from karu.queue import (
@@ -277,6 +278,31 @@ def test_events_leave_out_excluded_fields_and_broadcasts_follow_the_models_alias
     assert to_payload(event, computed=True) == {"userId": 1}
 
 
+def test_a_job_models_values_are_stored_as_they_are() -> None:
+    class Charge(BaseModel):
+        price: Decimal
+        wait: timedelta
+        tags: set[str]
+        note: Sometimes[str] = Sometimes()
+
+        @field_serializer("price")
+        def _show(self, value: Decimal) -> str:
+            return f"{value} EUR"
+
+    charge = Charge(price=Decimal("1.24"), wait=timedelta(seconds=5), tags={"a"})
+    assert from_payload(Charge, to_payload(charge, excluded=True)) == charge
+
+
+def test_pydantic_secrets_are_refused_instead_of_masked() -> None:
+    class Sync(BaseModel):
+        token: SecretStr
+
+    sync = Sync(token=SecretStr("s3cret"))
+    for value in (sync, {"items": [sync]}, {"token": sync.token}):
+        with pytest.raises(TypeError, match="mask its secret"):
+            to_payload(value)
+
+
 @model.dataclass(table="patients")
 class Patient:
     id: int = 0
@@ -352,6 +378,23 @@ async def test_a_queued_listener_gets_the_subclass_that_was_dispatched() -> None
         await app.events.dispatch(OrderPlaced(2))
         await Worker(app.queue, stop_when_empty=True).run()
     assert ran == [GiftOrderPlaced(1, "hi"), OrderPlaced(2)]
+
+
+async def test_a_queued_generic_event_does_not_need_its_parameters_on_the_worker() -> None:
+    class Changed[T](BaseModel):
+        value: T
+
+    def on_change(event: Changed[Any]) -> None:
+        ran.append((type(event), event.value))
+
+    def register(r: Any) -> None:
+        r.listen(Changed, on_change, queued=True)
+
+    app = App(Options(env=read_testing_env({"QUEUE_DRIVER": "memory"}), register=register))
+    async with app:
+        await app.events.dispatch(Changed[int](value=1))
+        await Worker(app.queue, stop_when_empty=True).run()
+    assert ran == [(Changed, 1)]
 
 
 async def test_a_queued_listener_refuses_a_class_that_is_no_subclass() -> None:

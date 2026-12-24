@@ -848,3 +848,5 @@ async def test_observability_boundary_helpers_and_pending_count_collector() -> N
         assert app.metrics is not None
         rendered = await app.metrics.render_async()
         assert 'karu_queue_depth{queue="default"} 7\n' in rendered
+        app.queue.default_queue = "main"
+        assert 'karu_queue_depth{queue="main"} 0\n' in await app.metrics.render_async()

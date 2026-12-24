@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from typing import Any, get_args, get_type_hints
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Secret, SecretBytes, SecretStr, TypeAdapter, ValidationError
 from pydantic.errors import PydanticUserError
 
 from karu._internal.json import decode_json, encode_json
@@ -31,9 +31,12 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         raw = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.init or computed}
     elif isinstance(obj, BaseModel):
-        raw = obj.model_dump(mode="json", by_alias=None if computed else False)
-        if not computed:
-            raw = {name: raw.get(name, v) for name, v in obj if excluded or name in raw}
+        if computed:
+            raw = obj.model_dump(mode="json")
+        else:
+            # The values themselves: a custom serializer may write what validation can't read.
+            fields = type(obj).model_fields
+            raw = {n: v for n, v in obj if excluded or n not in fields or not fields[n].exclude}
     elif isinstance(obj, Mapping):
         raw = obj
     elif hasattr(obj, "__dict__"):
@@ -45,8 +48,29 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
             f"Can't store {type(obj).__qualname__} on a queue: make it a dataclass or give it a "
             "to_payload() method."
         )
+    if not computed and _holds_masked_secret(raw):
+        raise TypeError(
+            f"Can't store {type(obj).__qualname__} on a queue: JSON would mask its secret. "
+            "Pass an id, and read the secret in the worker."
+        )
     decoded: dict[str, Any] = decode_json(encode_json(dict(raw)))
     return decoded
+
+
+def _holds_masked_secret(value: Any) -> bool:
+    """Return True if ``value`` holds a Pydantic secret, which JSON stores as asterisks."""
+    if isinstance(value, Secret | SecretStr | SecretBytes):
+        return True
+    if isinstance(value, Mapping):
+        return any(_holds_masked_secret(item) for item in value.values())
+    if isinstance(value, list | tuple | set | frozenset):
+        return any(_holds_masked_secret(item) for item in value)
+    if isinstance(value, BaseModel):
+        return any(_holds_masked_secret(item) for _, item in value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        # ``vars`` rather than ``getattr``: a relation that isn't loaded raises when read.
+        return any(_holds_masked_secret(item) for item in getattr(value, "__dict__", {}).values())
+    return False
 
 
 def from_payload(cls: Any, payload: Mapping[str, Any]) -> Any:

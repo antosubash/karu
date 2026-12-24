@@ -240,6 +240,25 @@ async def test_a_jobs_own_cancelled_error_only_fails_that_job() -> None:
     assert "cancelled by its own code" in (await driver.failed_jobs())[0]["exception"]
 
 
+async def test_a_job_that_cancels_its_own_task_fails_after_its_tries() -> None:
+    @job(tries=2, backoff=0.0)
+    async def cancels() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+        await asyncio.sleep(0)
+
+    driver = MemoryDriver()
+    mgr = manager(driver)
+    mgr.register_job(cancels)
+    await mgr.dispatch(cancels())
+    await mgr.dispatch(Work("after"))
+    worker = Worker(mgr, stop_when_empty=True)
+    assert await worker.run() == 3
+    assert events == ["after"]
+    assert await driver.failed_count() == 1
+
+
 async def test_a_cancelled_worker_still_stops_at_once() -> None:
     mgr = manager(MemoryDriver())
     await mgr.dispatch(Work("long", seconds=30))

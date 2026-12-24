@@ -8,7 +8,7 @@ import signal
 from collections.abc import Generator
 from contextvars import ContextVar
 
-__all__ = ["being_cancelled", "stop_on_signals", "wait_for_stop"]
+__all__ = ["being_cancelled", "clear_cancellation", "stop_on_signals", "wait_for_stop"]
 
 
 # The events that the signal handlers of an enclosing ``stop_on_signals`` set.
@@ -72,3 +72,10 @@ def being_cancelled() -> bool:
     """Whether someone cancelled the current task, as opposed to its code raising the error."""
     task = asyncio.current_task()
     return task is not None and task.cancelling() > 0
+
+
+def clear_cancellation() -> None:
+    """Take back every cancellation of the current task, so that it can go on."""
+    task = asyncio.current_task()
+    while task is not None and task.cancelling():
+        task.uncancel()

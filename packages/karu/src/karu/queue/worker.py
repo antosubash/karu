@@ -8,7 +8,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from karu._internal.signals import being_cancelled
+from karu._internal.signals import clear_cancellation
 from karu.queue._job_run import JobRun
 from karu.queue._report import report_queue_error
 from karu.queue.contracts import JobEnvelope
@@ -65,6 +65,7 @@ class Worker:
         self._max_sleep = max(self._min_sleep, float(max_sleep))
         self._stop_event = stop_event if stop_event is not None else asyncio.Event()
         self._log_jobs = bool(log_jobs)
+        self._interrupting = False
         if shutdown_timeout is None:
             self._shutdown_timeout: float | None = None
         else:
@@ -88,9 +89,11 @@ class Worker:
         try:
             await run.execute()
         except asyncio.CancelledError as exc:
-            if being_cancelled():
+            if self._interrupting:
                 await run.give_back_interrupted()
                 raise
+            # The job cancelled its own task, which must not stop the worker.
+            clear_cancellation()
             await run.recover_from_crash(exc)
         except Exception as exc:
             await run.recover_from_crash(exc)
@@ -104,6 +107,7 @@ class Worker:
     async def run(self) -> int:
         driver = self._manager.use(self._connection)
         self.succeeded_count, self.failed_count, self.released_count = 0, 0, 0
+        self._interrupting = False
         claimed = 0
         one_shot = self._once or self._stop_when_empty
         polled = False
@@ -147,8 +151,21 @@ class Worker:
                 if not done:
                     delay = min(max_delay, delay * 2.0)
         finally:
-            await _drain_in_flight(in_flight, self._shutdown_timeout)
+            await self._drain(in_flight)
         return self.succeeded_count + self.failed_count + self.released_count
+
+    async def _drain(self, in_flight: set[asyncio.Task[None]]) -> None:
+        """Wait up to ``shutdown_timeout`` for the running jobs, then cancel the rest."""
+        if not in_flight:
+            return
+        try:
+            done, _ = await asyncio.wait(in_flight, timeout=self._shutdown_timeout)
+        finally:
+            self._interrupting = True
+            for task in in_flight:
+                task.cancel()
+            await asyncio.gather(*in_flight, return_exceptions=True)
+        _raise_first_error(done)
 
 
 def _raise_first_error(done: set[asyncio.Task[None]]) -> None:
@@ -180,26 +197,3 @@ async def _wait_in_flight_or_stop(
     done_jobs: set[asyncio.Task[None]] = {t for t in in_flight if t in done}
     remaining: set[asyncio.Task[None]] = in_flight - done_jobs
     return done_jobs, remaining
-
-
-async def _drain_in_flight(
-    in_flight: set[asyncio.Task[None]],
-    shutdown_timeout: float | None,
-) -> None:
-    """Await in-flight worker tasks up to shutdown_timeout, cancelling stragglers."""
-    if not in_flight:
-        return
-    timeout = None if shutdown_timeout is None else max(0.0, shutdown_timeout)
-    try:
-        done, pending = await asyncio.wait(in_flight, timeout=timeout)
-        if pending:
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-    except BaseException:
-        for task in in_flight:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*in_flight, return_exceptions=True)
-        raise
-    _raise_first_error(done)

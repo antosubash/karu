@@ -274,7 +274,7 @@ def api_routes(r: Router) -> None:
 - `GET` shows a page with one button, named by `label`, and changes nothing, because mail scanners and link previews open links on their own. Pressing the button sends a `POST`, which resumes the run and answers `202`.
 - A bad or expired link gets `403`. A link to a run that has ended or doesn't exist gets `404`.
 - Anyone with the link can use it, more than once while the run is active, and can read the value in it. The first answer to a wait counts; the page says so, but it does not say whether an earlier answer exists. Give each wait in a workflow its own signal name, so that a late click, or a claim token used twice, can't answer a later wait, and put sensitive decisions behind a page that needs a login.
-- For a page of your own, name your route `workflow.resume`, give it a `{token}` parameter, and call `karu.workflow.resume_with_link(token)` from its `POST` handler. It raises `InvalidClaimTokenError` or `WorkflowNotFoundError`.
+- For a page of your own, name your route `workflow.resume` and call `karu.workflow.resume_with_link(request.query_params.get("token", ""))` from its `POST` handler. Don't add a `{token}` parameter to its path: Karu logs the path of a request, but not its query. It raises `InvalidClaimTokenError` or `WorkflowNotFoundError`.
 
 **Events.** Each time a run ends, Karu dispatches `RunCompleted`, `RunFailed` (with `error`) or `RunCancelled` (with `reason`), each with `run_id` and `workflow_name`. Listen with `r.listen(RunFailed, on_run_failed)`. An event is sent at most once: if the worker dies right after saving the result, it is lost.
 

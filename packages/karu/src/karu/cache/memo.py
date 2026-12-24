@@ -6,18 +6,24 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from karu._internal.json import copy_value
 from karu._internal.scope import current_unit
+from karu.cache.lock import AtomicLock
+from karu.cache.repository import FactoryFn, Repository
 
 __all__ = ["MemoRepository"]
 
 _MISS: Any = object()
-type _FactoryFn[T] = Callable[[], Awaitable[T] | T]
 
 
 class MemoRepository:
-    """Bounded per-UnitScope LRU memoization layer over a Repository."""
+    """Bounded per-UnitScope LRU memoization layer over a Repository.
 
-    def __init__(self, repo: Any, *, max_entries: int = 1024) -> None:
+    Reads are kept for the rest of the unit of work. A write goes to the repository and drops the
+    kept value, so the next read sees what the store holds.
+    """
+
+    def __init__(self, repo: Repository, *, max_entries: int = 1024) -> None:
         self._repo = repo
         self._max_entries = max(1, int(max_entries))
         self._extra_key = f"_karu_cache_memo:{id(repo)}"
@@ -38,154 +44,123 @@ class MemoRepository:
             return
         if key in cache:
             cache.move_to_end(key)
-        cache[key] = value
+        cache[key] = value if value is _MISS else copy_value(value)
         while len(cache) > self._max_entries:
             cache.popitem(last=False)
 
-    def _drop_local(self, key: str) -> None:
+    def _drop_local(self, *keys: str) -> None:
         cache = self._lru()
         if cache is not None:
-            cache.pop(key, None)
+            for key in keys:
+                cache.pop(key, None)
+
+    def _get_local(self, key: str) -> tuple[bool, Any]:
+        """Return ``(found, value)``; the value is a copy, or ``_MISS`` for a known miss."""
+        cache = self._lru()
+        if cache is None or key not in cache:
+            return False, None
+        cache.move_to_end(key)
+        val = cache[key]
+        return True, val if val is _MISS else copy_value(val)
+
+    async def _write[T](self, op: Awaitable[T], *keys: str) -> T:
+        try:
+            return await op
+        finally:
+            self._drop_local(*keys)
+
+    async def _read(self, key: str) -> Any:
+        found, val = self._get_local(key)
+        if not found:
+            val = await self._repo.get(key, _MISS)
+            self._set_local(key, val)
+        return val
 
     async def get(self, key: str, default: Any = None) -> Any:
-        cache = self._lru()
-        if cache is not None and key in cache:
-            cache.move_to_end(key)
-            val = cache[key]
-            return default if val is _MISS else val
-        val = await self._repo.get(key, _MISS)
-        self._set_local(key, val)
+        val = await self._read(key)
         return default if val is _MISS else val
 
     async def has(self, key: str) -> bool:
-        cache = self._lru()
-        if cache is not None and key in cache:
-            cache.move_to_end(key)
-            return cache[key] is not _MISS
-        val = await self._repo.get(key, _MISS)
-        self._set_local(key, val)
-        return val is not _MISS
+        return await self._read(key) is not _MISS
 
     async def many(self, keys: list[str] | tuple[str, ...]) -> dict[str, Any]:
-        cache = self._lru()
-        key_list = list(keys)
-        result: dict[str, Any] = {}
+        result: dict[str, Any] = dict.fromkeys(keys)
         missing: list[str] = []
-        for key in key_list:
-            if cache is not None and key in cache:
-                cache.move_to_end(key)
-                val = cache[key]
-                result[key] = None if val is _MISS else val
-            else:
+        for key in result:
+            found, val = self._get_local(key)
+            if not found:
                 missing.append(key)
-        if missing:
-            fetched: dict[str, Any] = await self._repo.many(missing)
-            for key in missing:
-                val = fetched.get(key)
+            elif val is not _MISS:
                 result[key] = val
-                # Do not cache None as _MISS: Store.many() collapses absent keys and None.
+        if missing:
+            for key, val in (await self._repo.many(missing)).items():
+                result[key] = val
+                # None may mean an absent key or a stored None, so it can't be kept.
                 if val is not None:
                     self._set_local(key, val)
-        return {key: result[key] for key in key_list}
+        return result
 
     async def put(self, key: str, value: Any, ttl: float | None = None) -> bool:
-        ok = bool(await self._repo.put(key, value, ttl))
-        if ok:
-            self._set_local(key, value)
-        return ok
+        return await self._write(self._repo.put(key, value, ttl), key)
 
     async def put_many(self, values: dict[str, Any], ttl: float | None = None) -> bool:
-        ok = bool(await self._repo.put_many(values, ttl))
-        if ok:
-            for k, v in values.items():
-                self._set_local(k, v)
-        return ok
+        return await self._write(self._repo.put_many(values, ttl), *values)
 
     async def add(self, key: str, value: Any, ttl: float | None = None) -> bool:
-        ok = bool(await self._repo.add(key, value, ttl))
-        if ok:
-            self._set_local(key, value)
-        else:
-            self._drop_local(key)
-        return ok
+        return await self._write(self._repo.add(key, value, ttl), key)
 
     async def compare_and_swap(
         self, key: str, expected: Any, new_value: Any, ttl: float | None = None
     ) -> bool:
-        ok = bool(await self._repo.compare_and_swap(key, expected, new_value, ttl))
-        if ok:
-            self._set_local(key, new_value)
-        else:
-            self._drop_local(key)
-        return ok
+        return await self._write(self._repo.compare_and_swap(key, expected, new_value, ttl), key)
 
     async def touch(self, key: str, ttl: float | None) -> bool:
-        ok = bool(await self._repo.touch(key, ttl))
-        if not ok:
-            self._drop_local(key)
-        return ok
+        return await self._write(self._repo.touch(key, ttl), key)
 
     async def increment(self, key: str, amount: int | float = 1) -> int | float:
-        val: int | float = await self._repo.increment(key, amount)
-        self._set_local(key, val)
-        return val
+        return await self._write(self._repo.increment(key, amount), key)
 
     async def decrement(self, key: str, amount: int | float = 1) -> int | float:
-        val: int | float = await self._repo.decrement(key, amount)
-        self._set_local(key, val)
-        return val
+        return await self._write(self._repo.decrement(key, amount), key)
 
     async def pull(self, key: str, default: Any = None) -> Any:
-        val = await self._repo.pull(key, default)
-        self._drop_local(key)
-        return val
+        return await self._write(self._repo.pull(key, default), key)
 
     async def forget(self, key: str) -> bool:
-        ok = bool(await self._repo.forget(key))
-        self._drop_local(key)
-        return ok
+        return await self._write(self._repo.forget(key), key)
 
     async def flush(self) -> int:
-        cache = self._lru()
-        if cache is not None:
-            cache.clear()
-        return int(await self._repo.flush())
+        return await self._write(self._repo.flush(), *(self._lru() or ()))
 
     async def prune(self) -> int:
-        count = int(await self._repo.prune())
-        cache = self._lru()
-        if cache is not None:
-            cache.clear()
-        return count
+        return await self._write(self._repo.prune(), *(self._lru() or ()))
 
-    def lock(self, name: str, seconds: float = 10.0, owner: str | None = None) -> Any:
+    def lock(self, name: str, seconds: float = 10.0, owner: str | None = None) -> AtomicLock:
         return self._repo.lock(name, seconds=seconds, owner=owner)
 
-    def restore_lock(self, name: str, owner: str, seconds: float = 10.0) -> Any:
+    def restore_lock(self, name: str, owner: str, seconds: float = 10.0) -> AtomicLock:
         return self._repo.restore_lock(name, owner, seconds=seconds)
 
     async def force_release_lock(self, name: str) -> None:
         await self._repo.force_release_lock(name)
 
-    async def remember(self, key: str, ttl: float | None, factory: _FactoryFn[Any]) -> Any:
-        cache = self._lru()
-        if cache is not None and key in cache and cache[key] is not _MISS:
-            cache.move_to_end(key)
-            return cache[key]
-        val = await self._repo.remember(key, ttl, factory)
+    async def _computed(self, key: str, compute: Callable[[], Awaitable[Any]]) -> Any:
+        found, val = self._get_local(key)
+        if found and val is not _MISS:
+            return val
+        val = await compute()
         self._set_local(key, val)
         return val
 
-    async def remember_forever(self, key: str, factory: _FactoryFn[Any]) -> Any:
-        return await self.remember(key, None, factory)
+    async def remember(self, key: str, ttl: float | None, factory: FactoryFn[Any]) -> Any:
+        return await self._computed(key, lambda: self._repo.remember(key, ttl, factory))
+
+    async def remember_forever(self, key: str, factory: FactoryFn[Any]) -> Any:
+        return await self._computed(key, lambda: self._repo.remember_forever(key, factory))
 
     async def flexible(
-        self, key: str, fresh_ttl: float, stale_ttl: float, factory: _FactoryFn[Any]
+        self, key: str, fresh_ttl: float, stale_ttl: float, factory: FactoryFn[Any]
     ) -> Any:
-        cache = self._lru()
-        if cache is not None and key in cache and cache[key] is not _MISS:
-            cache.move_to_end(key)
-            return cache[key]
-        val = await self._repo.flexible(key, fresh_ttl, stale_ttl, factory)
-        self._set_local(key, val)
-        return val
+        return await self._computed(
+            key, lambda: self._repo.flexible(key, fresh_ttl, stale_ttl, factory)
+        )

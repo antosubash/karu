@@ -53,7 +53,12 @@ def _sqlite_ddl(conn: Any, exclude: frozenset[str]) -> list[str]:
         "ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, "
         "CASE type WHEN 'view' THEN rowid END, name"
     )
-    return [f"{sql};" for table, sql in rows if table not in exclude]
+    # The SQL may end in a comment, which would swallow a ";" on the same line.
+    return [
+        f"{sql}\n;" if "--" in sql.splitlines()[-1] else f"{sql};"
+        for table, sql in rows
+        if table not in exclude
+    ]
 
 
 def _reflected_ddl(conn: Any, exclude: frozenset[str]) -> list[str]:

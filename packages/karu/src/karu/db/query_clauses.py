@@ -342,16 +342,16 @@ def _order_and_limit(stmt: Any, query: Any, ref: Callable[[str | RawExpr], Any])
 
 def _derived(stmt: Any, columns: tuple[Any, ...]) -> Any:
     """Select ``columns`` from a subquery. SQLAlchemy counts them when it combines a union."""
-    listed: list[Any] = []
-    for col in columns:
-        if alias := _alias_of(col):
-            listed.append(alias.ref)
-        elif isinstance(col, RawExpr) or col.endswith("*"):
-            listed = []
-            break
-        else:
-            listed.append(sa.column(col.split(".")[-1]))
-    return sa.select(*(listed or [sa.literal_column("*")])).select_from(stmt.subquery())
+    inner = stmt.subquery()
+    if not columns or any(isinstance(col, str) and col.endswith("*") for col in columns):
+        return sa.select(sa.literal_column("*")).select_from(inner)
+    if not any(isinstance(col, RawExpr) for col in columns):
+        return sa.select(*inner.c)  # by position, as two tables may share a name
+    names = [_alias_of(col) if isinstance(col, RawExpr) else col.split(".")[-1] for col in columns]
+    listed = [sa.column(n) if isinstance(n, str) else n.ref for n in names if n is not None]
+    if len({str(col) for col in listed}) < len(columns):
+        raise ValueError("Give each selected column its own name to combine it in a union.")
+    return sa.select(*listed).select_from(inner)
 
 
 def _union_stmt(first: Any, query: Any) -> Any:

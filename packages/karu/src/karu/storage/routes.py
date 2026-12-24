@@ -2,30 +2,32 @@
 
 from __future__ import annotations
 
-import functools
-import inspect
+from collections.abc import Callable
 from datetime import datetime
 from email.utils import formatdate
 from pathlib import PurePosixPath
-from typing import Any
 
-from karu._internal.errors import (
-    ExpiredSignatureError,
-    InvalidSignatureError,
-    PayloadTooLargeError,
-)
+from karu._internal.errors import PayloadTooLargeError
+from karu.crypt.types import MissingKeyError
 from karu.routing.router import Router
 from karu.storage._range import format_etag, maybe_conditional_or_range, validate_media_type
 from karu.storage.contracts import (
     Disk,
     FileNotFoundOnDiskError,
+    PathConflictError,
     PathTraversalError,
     StorageError,
     StorageForbiddenError,
+    VerifiedStorageSignature,
 )
 from karu.storage.path_safety import normalize_storage_path
-from karu.storage.signing import normalize_url_prefix, safe_content_disposition
+from karu.storage.signing import (
+    has_signature,
+    normalize_url_prefix,
+    safe_content_disposition,
+)
 from karu.web._mime import SANDBOX_CSP
+from karu.web.asgi import parse_content_length
 from karu.web.request import Request
 from karu.web.response import Response, no_content, stream, text
 
@@ -44,6 +46,7 @@ __all__ = [
 
 def _security_headers(
     *,
+    public: bool,
     size: int | None = None,
     filename: str | None = None,
     disposition: str = "inline",
@@ -54,6 +57,9 @@ def _security_headers(
         "Content-Security-Policy": SANDBOX_CSP,
         "X-Content-Type-Options": NOSNIFF_VALUE,
     }
+    if not public:
+        # Keep the file out of shared caches, where it would outlive the signature or login.
+        headers["Cache-Control"] = "private, no-cache"
     if size is not None:
         headers["Content-Length"] = str(size)
         headers["Accept-Ranges"] = "bytes"
@@ -65,6 +71,12 @@ def _security_headers(
     if filename is not None:
         headers["Content-Disposition"] = safe_content_disposition(filename, disposition=disposition)
     return headers
+
+
+def _with_charset(media_type: str) -> str:
+    if media_type.startswith("text/") and "charset=" not in media_type.lower():
+        return f"{media_type}; charset=utf-8"
+    return media_type
 
 
 async def disk_file(
@@ -79,8 +91,9 @@ async def disk_file(
     """Stream a file from ``disk`` with sandbox CSP, ``nosniff``, ETag, and range support."""
     norm = normalize_storage_path(path)
     meta = await disk.stat(norm)
-    media_type = validate_media_type(content_type or meta.content_type)
+    media_type = _with_charset(validate_media_type(content_type or meta.content_type))
     headers = _security_headers(
+        public=_is_public(disk),
         size=meta.size,
         filename=filename,
         disposition=disposition,
@@ -115,23 +128,10 @@ async def disk_download(
     )
 
 
-@functools.lru_cache(maxsize=64)
-def _accepts_url_prefix_cached(func: Any) -> bool:
-    try:
-        sig = inspect.signature(func)
-    except (TypeError, ValueError):
-        return False
-    return "url_prefix" in sig.parameters or any(
-        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
-
-
-def _supports_url_prefix(verifier: Any) -> bool:
-    target = getattr(verifier, "__func__", verifier)
-    try:
-        return _accepts_url_prefix_cached(target)
-    except TypeError:
-        return _accepts_url_prefix_cached.__wrapped__(verifier)
+def _signature_verifier(disk: Disk) -> Callable[..., VerifiedStorageSignature] | None:
+    # Not an isinstance() check on a protocol, which misses wrappers that use __getattr__.
+    verify = getattr(disk, "verify_signed_request", None)
+    return verify if callable(verify) else None
 
 
 def _verify_request(
@@ -140,21 +140,19 @@ def _verify_request(
     norm_path: str,
     raw_query: bytes,
     *,
+    url_prefix: str,
     content_type: str | None = None,
-    url_prefix: str | None = None,
-) -> Any:
-    verifier = getattr(disk, "verify_signed_request", None)
-    if not callable(verifier):
+) -> VerifiedStorageSignature:
+    verify = _signature_verifier(disk)
+    if verify is None:
         raise StorageForbiddenError("Disk does not support signed route verification.")
-    if url_prefix is not None and _supports_url_prefix(verifier):
-        return verifier(
-            method,
-            norm_path,
-            raw_query,
-            content_type=content_type,
-            url_prefix=url_prefix,
+    try:
+        return verify(
+            method, norm_path, raw_query, content_type=content_type, url_prefix=url_prefix
         )
-    return verifier(method, norm_path, raw_query, content_type=content_type)
+    except MissingKeyError as exc:
+        # Without a key no URL can have been signed, so there is nothing to accept.
+        raise StorageForbiddenError("Disk does not accept signed requests.") from exc
 
 
 def _error_response(exc: Exception) -> Response:
@@ -162,16 +160,19 @@ def _error_response(exc: Exception) -> Response:
         return text("Invalid storage path.", status=400)
     if isinstance(exc, FileNotFoundOnDiskError):
         return text("File not found.", status=404)
-    if isinstance(exc, (StorageForbiddenError, ExpiredSignatureError, InvalidSignatureError)):
-        return text(str(exc) or "Forbidden.", status=403)
+    if isinstance(exc, (StorageForbiddenError, PathConflictError)):
+        return text(str(exc), status=exc.status_code)
     if isinstance(exc, PayloadTooLargeError):
         return text("Payload too large.", status=413)
     raise exc
 
 
+def _is_public(disk: Disk) -> bool:
+    return bool(getattr(disk, "public", False))
+
+
 def _check_verifier_if_private(disk: Disk) -> None:
-    is_public = bool(getattr(disk, "public", False))
-    if not is_public and not callable(getattr(disk, "verify_signed_request", None)):
+    if not _is_public(disk) and _signature_verifier(disk) is None:
         raise TypeError(
             f"{type(disk).__name__} does not support signed route verification "
             "(verify_signed_request). Use disk_file()/disk_download() or "
@@ -218,11 +219,9 @@ def mount_storage_routes(
     async def _serve(request: Request) -> Response:
         try:
             active_disk = _resolve_disk(request)
-            is_public = bool(getattr(active_disk, "public", False))
             norm = normalize_storage_path(request.path_value("path"))
             signed_filename: str | None = None
-            has_query_sig = b"signature" in request.raw_query.lower()
-            if not is_public or has_query_sig:
+            if not _is_public(active_disk) or has_signature(request.raw_query):
                 sig_method = "GET" if request.method == "HEAD" else request.method
                 verified = _verify_request(
                     active_disk, sig_method, norm, request.raw_query, url_prefix=route_prefix
@@ -251,13 +250,11 @@ def mount_storage_routes(
                 content_type=req_ct,
                 url_prefix=route_prefix,
             )
-            cl_header = request.headers.get("content-length")
-            if cl_header is not None:
-                try:
-                    if int(cl_header) > max_upload_bytes:
-                        return text("Payload too large.", status=413)
-                except ValueError:
-                    return text("Invalid Content-Length header.", status=400)
+            if (
+                "content-length" in request.headers
+                and parse_content_length(request.headers) is None
+            ):
+                return text("Invalid Content-Length header.", status=400)
             await active_disk.put_stream(
                 norm,
                 request.stream_limited(max_upload_bytes),

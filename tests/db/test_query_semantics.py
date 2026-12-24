@@ -437,3 +437,24 @@ async def test_aliases_may_have_capital_letters(db: DB) -> None:
         assert [r["b"] for r in await totals.order_by("Total", "desc").get()] == [5, 4, 3, 2, 1]
         assert await totals.order_by("b").pluck("Total") == [1, 2, 3, 4, 5]
         assert await totals.sum("Total") == 15
+
+
+async def test_union_arms_keep_columns_that_share_a_name(db: DB) -> None:
+    schema = Schema(db)
+    await schema.create("authors", lambda t: t.id())
+    await schema.create("posts", lambda t: (t.id(), t.integer("by")))
+    await db.table("authors").insert({"id": 1})
+    await db.table("posts").insert({"id": 7, "by": 1})
+    joined = db.table("authors").join("posts", "authors.id", "=", "posts.by")
+    pairs = joined.select("authors.id", "posts.id")
+    rows = await pairs.union_all(pairs.order_by("authors.id").limit(1)).get()
+    assert [tuple(row.values()) for row in rows] == [(1, 7), (1, 7)]
+
+
+async def test_rows_have_the_columns_added_since_the_last_read(db: DB) -> None:
+    schema = Schema(db)
+    await schema.create("grows", lambda t: t.id())
+    await db.table("grows").insert({"id": 1})
+    assert await db.table("grows").get() == [{"id": 1}]
+    await schema.alter("grows", lambda t: t.integer("n").default(2))
+    assert await db.table("grows").get() == [{"id": 1, "n": 2}]

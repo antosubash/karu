@@ -284,6 +284,8 @@ async def stream_mappings(result: Any) -> AsyncIterator[dict[str, Any]]:
 
 def rows_as_dicts(result: Any) -> list[dict[str, Any]]:
     keys = tuple(result.keys())
+    if len(keys) == 1:  # SQLAlchemy may have cached this from before "*" got more columns
+        keys = tuple(column[0] for column in result.cursor.description)
     if len(set(keys)) < len(keys):  # refuses the names that two joined tables share
         return [dict(row) for row in result.mappings()]
     return [dict(zip(keys, row, strict=True)) for row in result]

@@ -189,12 +189,16 @@ def dropped_fk_names(conn: Any, bp: Blueprint) -> list[str]:
     if not bp.dropped_foreigns:
         return []
     stored: dict[str, str] = {}
+    gone: set[str] = set()
     for fk in sa.inspect(conn).get_foreign_keys(bp.table):
         generated = fk_name(bp.table, fk["constrained_columns"])
         name = fk["name"] or generated
         stored |= {name: name, **({} if generated in stored else {generated: name})}
+        if {*fk["constrained_columns"]} & {*bp.dropped_columns}:
+            gone.add(name)  # with its column
     names = [(name, short_name(name)) for name in bp.dropped_foreigns]
-    return [stored.get(name) or stored.get(short, short) for name, short in names]
+    found = [stored.get(name) or stored.get(short, short) for name, short in names]
+    return [name for name in found if name not in gone]
 
 
 def check_name(table: str, chk: CheckDef) -> str:

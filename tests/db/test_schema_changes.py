@@ -688,3 +688,41 @@ async def test_constraints_go_with_their_column(db: DB) -> None:
     await s.alter("seats", lambda t: t.drop_column("b"))
     await db.table("seats").insert_many([{"a": 1}, {"a": 1}])
     assert [c["name"] for c in await s.columns("seats")] == ["a"]
+
+
+async def test_a_key_and_its_column_are_dropped_together(db: DB) -> None:
+    s = Schema(db)
+    await _parent_and_child(s)
+    await s.alter(
+        "members", lambda t: (t.drop_foreign("fk_members_team_id"), t.drop_column("team_id"))
+    )
+    assert await s.foreign_keys("members") == []
+
+
+async def test_functions_named_like_a_dropped_column_keep_their_index_and_check(
+    sqlite_db: DB,
+) -> None:
+    s = Schema(sqlite_db)
+    await sqlite_db.exec(
+        'CREATE TABLE t (title TEXT, length INT, "desc" INT, CHECK (length(title) > 1))'
+    )
+    await sqlite_db.exec("CREATE INDEX by_length ON t (length(title))")
+    await sqlite_db.exec("CREATE INDEX by_title ON t (title DESC)")
+    await sqlite_db.exec('CREATE INDEX by_desc ON t ("desc")')
+    await s.alter("t", lambda t: t.drop_column("length", "desc"))
+    names = await sqlite_db.select("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY 1")
+    assert [row["name"] for row in names] == ["by_length", "by_title"]
+    with pytest.raises(DBError):
+        await sqlite_db.table("t").insert({"title": "x"})
+
+
+async def test_dumps_keep_comments(sqlite_db: DB, tmp_path: Path) -> None:
+    await sqlite_db.exec("CREATE TABLE d (b INT)")
+    await sqlite_db.exec("CREATE INDEX first ON d (b) WHERE b > 0 -- note")
+    await sqlite_db.exec("CREATE INDEX second ON d (b)")
+    copy = _open(f"sqlite:///{tmp_path / 'copy.db'}")
+    try:
+        await load_schema_dump(copy, await dump_schema(sqlite_db))
+        assert len(await Schema(copy).indexes("d")) == 2
+    finally:
+        await copy.close()

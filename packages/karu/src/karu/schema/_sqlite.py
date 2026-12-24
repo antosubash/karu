@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import BatchOperations, Operations
+from sqlalchemy.dialects.sqlite.base import SQLiteIdentifierPreparer
 from sqlalchemy.exc import OperationalError
 
 from karu.db.errors import DialectCapabilityError
@@ -88,13 +89,18 @@ def sqlite_foreign_key_violations(conn: Any) -> dict[tuple[Any, ...], list[str]]
         except OperationalError as exc:  # the parent has no unique index on the key's columns
             found.setdefault(("mismatch",), []).append(str(exc.orig))
             continue
-        for _, rowid, parent, key_id in broken:
-            key: tuple[Any, ...] = (table, parent)
-            if rowid is not None:  # None in a table without row ids
-                columns = [sa.column(c) for c in _foreign_keys(conn, table)[key_id].columns]
-                stmt = sa.select(*columns).select_from(sa.table(table))
-                key = tuple(conn.execute(stmt.where(sa.literal_column("rowid") == rowid)).one())
-            found.setdefault(key, []).append(f"{table} -> {parent}")
+        keys = _foreign_keys(conn, table) if broken else {}
+        check = sa.func.pragma_foreign_key_check(table).table_valued("rowid", "fkid")
+        for key_id, parent in {(row[3], row[2]) for row in broken}:
+            label = f"{table} -> {parent}"
+            if any(row[1] is None for row in broken):  # a table without row ids
+                found[table, parent] = [label for row in broken if row[3] == key_id]
+                continue
+            columns = [sa.column(name) for name in keys[key_id].columns]
+            rows = sa.select(check.c.rowid).where(check.c.fkid == key_id)
+            stmt = sa.select(*columns).select_from(sa.table(table))
+            for row in conn.execute(stmt.where(sa.literal_column("rowid").in_(rows))):
+                found.setdefault(tuple(row), []).append(label)
     return found
 
 
@@ -124,6 +130,19 @@ _TEXT = re.compile(r"'(?:[^']|'')*'")
 def _words(sql: str) -> set[str]:
     """Return the identifiers and keywords in ``sql``, in lower case, without its text."""
     return {word.lower() for word in re.findall(r"\w+", _TEXT.sub(" ", sql))}
+
+
+_COLUMN = re.compile(r'"((?:[^"]|"")+)"|`([^`]+)`|\[([^\]]+)\]|(\w+)(?!\w)(?!\s*\()')
+
+
+def _columns_in(sql: str) -> set[str]:
+    """Return the names in ``sql`` that can be columns, in lower case."""
+    found: set[str] = set()
+    for *quoted, bare in _COLUMN.findall(_TEXT.sub(" ", sql)):
+        found.add("".join(quoted).replace('""', '"').lower())
+        if bare.lower() not in SQLiteIdentifierPreparer.reserved_words:
+            found.add(bare.lower())
+    return found
 
 
 def _to_closing_parenthesis(sql: str) -> str:
@@ -174,7 +193,7 @@ def _reflect(conn: Any, table: str, dropped: set[str]) -> sa.Table:
         if isinstance(const, sa.CheckConstraint) or used & dropped:
             found.constraints.remove(const)
     for chk in sa.inspect(conn).get_check_constraints(table):
-        if not _words(chk["sqltext"]) & dropped:
+        if not _columns_in(chk["sqltext"]) & dropped:
             check = sa.CheckConstraint(sql_text(chk["sqltext"]), name=chk["name"])
             found.append_constraint(check)
     keys = {key.columns: key for key in _foreign_keys(conn, table).values()}
@@ -197,7 +216,7 @@ def _take_indexes_and_triggers(conn: Any, table: str, dropped: set[str]) -> list
     ).fetchall()
     replay: list[str] = []
     for kind, name, sql in objects:
-        columns = _words(sql.partition("(")[2]) if kind == "index" else set()
+        columns = _columns_in(sql.partition("(")[2]) if kind == "index" else set()
         if not columns & dropped:
             replay.append(sql)
         conn.exec_driver_sql(f"DROP {kind} {_quote(name)}")

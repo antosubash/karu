@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from enum import Enum
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from karu import orm
+from karu import model, orm
 from karu._internal.json import SecretStr
 from karu.config.models import DatabaseConfig
 from karu.db import DB, DBError, open_db
@@ -66,6 +66,14 @@ class Staff(Base):
 class Boss(Staff):
     __mapper_args__ = {"polymorphic_identity": "boss"}  # noqa: RUF012
 
+    badge: Mapped[str | None] = mapped_column(use_existing_column=True, default=None)
+
+
+class Guard(Staff):
+    __mapper_args__ = {"polymorphic_identity": "guard"}  # noqa: RUF012
+
+    badge: Mapped[str | None] = mapped_column(use_existing_column=True, default=None)
+
 
 class Remote(Base):
     __tablename__ = "rule_remote"
@@ -112,6 +120,7 @@ def _staff(t: Blueprint) -> None:
     t.string("name")
     t.uuid("token")
     t.text("code").nullable()
+    t.string("badge").nullable()
 
 
 def _seats(t: Blueprint) -> None:
@@ -189,6 +198,25 @@ async def test_rules_compare_enums_as_they_are_stored(handle: DB) -> None:
     assert not await _fails(handle, data, "email", Unique(Member, where={"role": Role.GUEST}))
 
 
+async def test_rules_compare_an_enums_value_with_a_text_column(handle: DB) -> None:
+    async with handle.session() as s:
+        s.add(Member(email="a"))
+    assert not await _fails(handle, {"role": "a"}, "role", Exists(Member, "email"))
+    assert await _fails(handle, {"role": "g"}, "role", Exists(Member, "email"))
+
+
+async def test_where_of_a_karu_model_takes_field_names(handle: DB) -> None:
+    @model.dataclass(table="rule_seats")
+    class OldSeat:
+        row: Annotated[int, model.pk()]
+        number: Annotated[int, model.Column(name="place")]
+        name: str
+
+    await handle.table("rule_seats").insert({"row": 1, "place": 7, "name": "A"})
+    assert await _fails(handle, {"name": "A"}, "name", Unique(OldSeat, where={"number": 7}))
+    assert not await _fails(handle, {"name": "A"}, "name", Unique(OldSeat, where={"number": 8}))
+
+
 async def test_rules_find_inherited_columns_in_the_parents_table(handle: DB) -> None:
     async with handle.session() as s:
         s.add(rex := Dog(name="Rex", breed="Boxer"))
@@ -201,15 +229,17 @@ async def test_rules_find_inherited_columns_in_the_parents_table(handle: DB) -> 
 async def test_rules_of_subclasses(handle: DB) -> None:
     async with handle.session() as s:
         s.add_all([Animal(name="Tom"), Dog(name="Rex", breed="Boxer"), Staff(name="Ann")])
-        s.add(bo := Boss(name="Bo"))
+        s.add(bo := Boss(name="Bo", badge="b1"))
     boxer = Unique(Dog, where={"breed": "Boxer"})
     assert await _fails(handle, {"name": "Rex"}, "name", boxer)
     assert not await _fails(handle, {"name": "Tom"}, "name", boxer)
     # Exists wants a row of this class. Unique covers all rows of the table, as an index does.
-    for model, own, other in ((Dog, "Rex", "Tom"), (Boss, "Bo", "Ann")):
-        assert not await _fails(handle, {"name": own}, "name", Exists(model))
-        assert await _fails(handle, {"name": other}, "name", Exists(model))
-        assert await _fails(handle, {"name": other}, "name", Unique(model))
+    for kind, own, other in ((Dog, "Rex", "Tom"), (Boss, "Bo", "Ann")):
+        assert not await _fails(handle, {"name": own}, "name", Exists(kind))
+        assert await _fails(handle, {"name": other}, "name", Exists(kind))
+        assert await _fails(handle, {"name": other}, "name", Unique(kind))
+    assert await _fails(handle, {"name": "b1"}, "name", Unique(Guard, "badge"))
+    assert await _fails(handle, {"name": "b1"}, "name", Exists(Guard, "badge"))
     assert not await _fails(handle, {"name": "Bo"}, "name", Unique("rule_staff", ignore=bo))
     assert not await _fails(handle, {"name": "Bo"}, "name", Unique(Boss, ignore=bo))
 

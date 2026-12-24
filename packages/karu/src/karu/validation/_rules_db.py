@@ -135,7 +135,7 @@ class _RowRule:
             return rows, col
         query = _resolve_db(ctx).table(table)
         for k, v in self._where.items():
-            query = query.where(_validate_identifier(k), v)
+            query = query.where(_resolve_target(self._target, k, ctx)[1], v)
         return query, col
 
     def _model_rows(self, db: Any, model: type[Any], column: str) -> ModelRows:

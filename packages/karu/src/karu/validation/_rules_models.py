@@ -6,6 +6,7 @@ import contextlib
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, time
+from enum import Enum
 from itertools import batched
 from typing import Any, Self
 from uuid import UUID
@@ -14,6 +15,9 @@ import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, StatementError
 
 __all__ = ["ModelRows", "ignored_key", "is_mapped", "refused_by_type"]
+
+
+_PLAIN = (str, int, float)
 
 
 def is_mapped(target: Any) -> bool:
@@ -42,22 +46,30 @@ class ModelRows:
     """
 
     db: Any
-    entity: type[Any]
+    model: type[Any]
+    #: The table to read without a condition on the class, or ``None`` to read the class.
+    table: Any = None
     conditions: tuple[Any, ...] = ()
 
     @classmethod
-    def of_table(cls, db: Any, target: type[Any], names: Iterable[str]) -> Self:
+    def of_table(cls, db: Any, model: type[Any], names: Iterable[str]) -> Self:
         """Look at every row that a unique index on the columns covers.
 
         They can be in the table of a parent class, which has the rows of other classes too.
         """
-        owners = [getattr(getattr(target, name), "property", None) for name in names]
-        mappers = [target.__mapper__ if owner is None else owner.parent for owner in owners]
-        lowest = max(mappers, key=lambda mapper: len(list(mapper.iterate_to_root())))
-        return cls(db, lowest.class_)
+        mapper = sa.inspect(model)
+        columns = [mapper.columns[name] for name in names]
+        tables = [parent.persist_selectable for parent in mapper.iterate_to_root()]
+        whole = [table for table in tables if all(table.c.contains_column(col) for col in columns)]
+        return cls(db, model, whole[-1])
+
+    def _column(self, name: str) -> Any:
+        if self.table is None:
+            return getattr(self.model, name)
+        return sa.inspect(self.model).columns[name]
 
     def where(self, name: str, value: Any) -> Self:
-        column = getattr(self.entity, name)
+        column = self._column(name)
         condition = sa.false()
         with contextlib.suppress(ValueError):  # the text isn't a number or UUID, so no row has it
             condition = column == _fitted(column, value)
@@ -65,17 +77,14 @@ class ModelRows:
 
     def except_row(self, ignore: Any, name: str) -> Self:
         """Leave out a model object, or the row with a value in a column, by default its key."""
-        mapper = self.entity.__mapper__
+        key = sa.inspect(self.model).primary_key
         if is_mapped(type(ignore)):
-            columns = mapper.primary_key
-            values = type(ignore).__mapper__.primary_key_from_instance(ignore)
+            columns, values = key, sa.inspect(type(ignore)).primary_key_from_instance(ignore)
         else:
-            columns = mapper.primary_key if name == "id" else (getattr(self.entity, name),)
-            values = [ignore]
+            columns, values = key if name == "id" else (self._column(name),), [ignore]
         if len(columns) != len(values):
-            raise TypeError(
-                f"Pass a {self.entity.__name__} to ignore: its key has several columns."
-            )
+            name = self.model.__name__
+            raise TypeError(f"Pass a {name} to ignore: its key has several columns.")
         try:
             same = [col == _fitted(col, value) for col, value in zip(columns, values, strict=True)]
         except ValueError:
@@ -93,8 +102,9 @@ class ModelRows:
         return answers
 
     async def _answers(self, queries: list[Self]) -> list[bool]:
+        source = self.model if self.table is None else self.table
         checks = [
-            sa.select(sa.literal(1)).select_from(query.entity).where(*query.conditions).exists()
+            sa.select(sa.literal(1)).select_from(source).where(*query.conditions).exists()
             for query in queries
         ]
         stmt = sa.select(*(check.label(f"v{idx}") for idx, check in enumerate(checks)))
@@ -110,6 +120,8 @@ def _fitted(column: Any, value: Any) -> Any:
     kind = None
     with contextlib.suppress(NotImplementedError, AttributeError):  # a hybrid property has no type
         kind = column.type.python_type
+    if isinstance(value, Enum) and kind in _PLAIN:
+        value = value.value
     if kind is str and isinstance(value, (UUID, date, time)):
         return str(value)
     if kind in (int, UUID) and isinstance(value, str):

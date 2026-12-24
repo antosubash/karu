@@ -162,7 +162,11 @@ def move_file_safe(root: Path, src: str, dst: str) -> None:
         try:
             os.replace(src_leaf, dst_leaf, src_dir_fd=src_pfd, dst_dir_fd=dst_pfd)
         except OSError as exc:
-            raise translate_oserror(exc, src_norm) from exc
+            try:
+                os.lstat(src_leaf, dir_fd=src_pfd)
+            except OSError as src_exc:
+                raise translate_oserror(src_exc, src_norm) from exc
+            raise translate_oserror(exc, dst_norm, writing=True) from exc
     finally:
         if src_pfd >= 0:
             os.close(src_pfd)

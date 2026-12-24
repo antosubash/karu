@@ -319,7 +319,7 @@ async def test_writes_that_collide_with_a_file_or_folder(tmp_path: Path) -> None
 async def test_a_folder_removed_during_a_write_is_a_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from karu.storage import path_safety
+    from karu.storage import _fs_ops, path_safety
 
     real_check = path_safety.check_target
 
@@ -330,6 +330,12 @@ async def test_a_folder_removed_during_a_write_is_a_conflict(
     monkeypatch.setattr(path_safety, "check_target", remove_folder_first)
     with pytest.raises(PathConflictError):
         await LocalDisk(tmp_path).put("docs/a.txt", b"x")
+
+    (tmp_path / "a.txt").write_bytes(b"a")
+    monkeypatch.setattr(_fs_ops, "check_target", remove_folder_first)
+    with pytest.raises(PathConflictError, match=r"docs/a\.txt"):
+        await LocalDisk(tmp_path).move("a.txt", "docs/a.txt")
+    assert (tmp_path / "a.txt").exists()
 
 
 async def test_a_symlink_is_still_refused_as_a_folder(tmp_path: Path) -> None:

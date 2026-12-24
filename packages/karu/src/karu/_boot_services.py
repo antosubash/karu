@@ -271,7 +271,8 @@ def build_mail(app: Any) -> Any:
     transports: dict[str, Any] = {}
 
     if "log" not in app._mailers:
-        transports["log"] = LogTransport(logger=app.logger)
+        local = app.config.app.env.strip().lower() == "local"
+        transports["log"] = LogTransport(logger=app.logger, show_body=local)
     if "discard" not in app._mailers:
         transports["discard"] = DiscardTransport()
     if "memory" not in app._mailers:

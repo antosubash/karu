@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A signed storage link works when the disk is mounted inside a route group with a prefix.
 - A missing S3 bucket raises `StorageError` naming the cause, instead of `FileNotFoundError` or a generic error.
+- With `APP_ENV=local`, the `log` mailer prints each message body to stderr, so that verification and password reset links can be opened in local development. Other environments never write the body.
 
 
 ## [0.2.1] - 2026-12-24

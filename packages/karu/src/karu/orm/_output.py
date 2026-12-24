@@ -5,13 +5,14 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping
 from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any, ClassVar, cast
 
 import sqlalchemy as sa
 from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler, TypeAdapter
 from pydantic.errors import PydanticSchemaGenerationError
 from pydantic_core import SchemaSerializer, core_schema
-from sqlalchemy.orm import Mapper
+from sqlalchemy.orm import Mapper, RelationshipProperty
 from sqlalchemy.util import immutabledict
 
 from karu._internal.json import drop_hidden
@@ -40,6 +41,8 @@ _SERIALIZATION = core_schema.wrap_serializer_function_ser_schema(
 
 #: The models whose JSON is being written, from the outermost one to the innermost one.
 _inside: ContextVar[tuple[Any, ...]] = ContextVar("karu_json_inside", default=())
+#: The name of the relation that leads back from the innermost model to the one around it.
+_back: ContextVar[str | None] = ContextVar("karu_json_back", default=None)
 
 
 class Output:
@@ -56,22 +59,22 @@ class Output:
     def __karu_json__(self) -> dict[str, Any]:
         """Return the values that JSON shows. Override it to change them.
 
-        A relation leaves out the models it is inside, or two that point at each other never end.
+        A model that is written as part of a relation leaves out the other side of that relation,
+        and every model it is inside. Two that point at each other would never end.
         """
         state = sa.inspect(self)
         hidden = hidden_names(state.mapper)
         values = _columns(state)
-        token = _inside.set((*_inside.get(), self))
-        try:
-            for relation in state.mapper.relationships.keys() & state.dict.keys():
-                value = _related(state.dict[relation])
+        inside, back = (*_inside.get(), self), _back.get()
+        for relation in state.mapper.relationships:
+            name = relation.key
+            if name in state.dict and name not in hidden and name != back:
+                value = _written(state.dict[name], inside, relation)
                 if value is not _LEFT_OUT:
-                    values[relation] = value
-        finally:
-            _inside.reset(token)
+                    values[name] = value
         declared = [field.name for field in dataclasses.fields(cast(Any, self))]
-        names = [name for name in dict.fromkeys((*declared, *values)) if name in values]
-        return {name: values[name] for name in names if name not in hidden}
+        shown = [name for name in dict.fromkeys((*declared, *values)) if name in values]
+        return {name: values[name] for name in shown if name not in hidden}
 
     def __structlog__(self) -> dict[str, Any]:
         state = sa.inspect(self)
@@ -110,14 +113,23 @@ class Output:
         return {"title": cls.__name__, **described}
 
 
-def hidden_names(mapper: Mapper[Any]) -> set[str]:
+def hidden_names(mapper: Mapper[Any]) -> frozenset[str]:
     """Return the attributes that are marked as hidden, and the encrypted ones."""
+    return _hidden_names(mapper, len(mapper.attrs))
+
+
+@lru_cache(maxsize=512)
+def _hidden_names(mapper: Mapper[Any], _count: int) -> frozenset[str]:
+    # An app can add columns to a model later, so the cache depends on their number.
     names = {attr.key for attr in mapper.attrs if attr.info.get(_MARK)}
+    for composite in mapper.composites:
+        if composite.key in names:
+            names.update(attr.key for attr in composite.props)
     for attr in mapper.column_attrs:
         column = attr.columns[0]
         if isinstance(column.type, EncryptedText) or getattr(column, "info", {}).get(_MARK):
             names.add(attr.key)
-    return names
+    return frozenset(names)
 
 
 def _columns(state: Any) -> dict[str, Any]:
@@ -131,6 +143,16 @@ def _columns(state: Any) -> dict[str, Any]:
             attr.deferred or attr.key in state.expired_attributes or attr.key in state.callables
         )
     }
+
+
+def _written(value: Any, inside: tuple[Any, ...], relation: RelationshipProperty[Any]) -> Any:
+    """Return the JSON of a relation's value, or ``_LEFT_OUT``."""
+    outer, back = _inside.set(inside), _back.set(relation.back_populates)
+    try:
+        return _related(value)
+    finally:
+        _back.reset(back)
+        _inside.reset(outer)
 
 
 def _related(value: Any) -> Any:

@@ -114,7 +114,7 @@ def test_hidden_fields_are_left_out(kind: type[Member]) -> None:
 def test_json_has_loaded_values_and_stops_at_cycles() -> None:
     member = _member()
     assert member.team is not None
-    assert encode_json_str(member) == '{"id":1,"team_id":null,"team":{"id":2,"members":[]}}'
+    assert encode_json_str(member) == '{"id":1,"team_id":null,"team":{"id":2}}'
     assert encode_json_str(member.team) == '{"id":2,"members":[{"id":1,"team_id":null}]}'
 
 
@@ -165,6 +165,44 @@ def test_json_has_only_columns_and_relations_and_can_be_extended() -> None:
         "url": "/people/1",
     }
     assert TypeAdapter(Person).json_schema() == {"title": "Person"}
+
+
+def test_many_to_many_models_and_hidden_composites() -> None:
+    class Own(orm.Model, DeclarativeBase):
+        pass
+
+    links = sa.Table(
+        "links",
+        Own.metadata,
+        sa.Column("post", sa.ForeignKey("posts.id")),
+        sa.Column("tag", sa.ForeignKey("tags.id")),
+    )
+
+    class Post(Own):
+        __tablename__ = "posts"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        tags: Mapped[list[Tag]] = relationship(
+            secondary=links, back_populates="posts", default_factory=list
+        )
+        card: Mapped[Card | None] = composite(
+            mapped_column("number", sa.String, nullable=True),
+            mapped_column("holder", sa.String, nullable=True),
+            default=None,
+            info=orm.HIDDEN,
+        )
+
+    class Tag(Own):
+        __tablename__ = "tags"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        posts: Mapped[list[Post]] = relationship(secondary=links, back_populates="tags", init=False)
+
+    tags = [Tag(id=n) for n in range(20)]
+    posts = [Post(id=n, tags=list(tags), card=Card("card-secret", "x")) for n in range(20)]
+    # Following every path between them would never end.
+    assert decode_json(encode_json_str(posts[0])) == {
+        "id": 0,
+        "tags": [{"id": n} for n in range(20)],
+    }
 
 
 def test_a_column_that_is_added_later_can_be_hidden() -> None:

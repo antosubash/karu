@@ -104,7 +104,7 @@ class SendWelcomeEmail:
     async def handle(self) -> None: ...
 ```
 
-**Arguments.** A job's arguments are stored as JSON and converted back to the types its parameters declare: `datetime`, `date`, `UUID`, `Decimal`, enums, `Path`, dataclasses, Pydantic models, and lists or dicts of these. Dispatching a job with an argument that is missing, unknown or can't be converted to its declared type raises `TypeError`. A parameter without an annotation arrives as plain JSON. The declared type decides: a value of a subclass comes back as the declared class, without the subclass's own fields. Database models arrive as dicts, because their hidden columns aren't stored; pass the ID and load the model in the job instead. For a union of similar classes, use Pydantic models with a discriminator field.
+**Arguments.** A job's arguments are stored as JSON and converted back to the types its parameters declare: `datetime`, `date`, `UUID`, `Decimal`, enums, `Path`, dataclasses, Pydantic models, and lists or dicts of these. Dispatching a job with an argument that is missing, unknown or can't be converted to its declared type raises `TypeError`. A queued event's fields aren't checked. A parameter without an annotation arrives as plain JSON. The declared type decides: a value of a subclass comes back as the declared class, without the subclass's own fields. Database models arrive as dicts, because their hidden columns aren't stored; pass the ID and load the model in the job instead. For a union of similar classes, use Pydantic models with a discriminator field.
 
 **Default queue and timeout.** Without `queue=` or `timeout=`, a job uses `QUEUE_DEFAULT` and `QUEUE_TIMEOUT`. `queue:work` without `--queue` also works on `QUEUE_DEFAULT`.
 

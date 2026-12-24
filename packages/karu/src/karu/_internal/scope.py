@@ -328,6 +328,7 @@ def snapshot_for_finish() -> contextvars.Context:
     """Copy the current ContextVar mapping with active and test DB tx maps cleared."""
     snap = contextvars.copy_context()
     snap.run(_tx_scope.set, None)
+    snap.run(_committed.set, False)
     snap.run(_clear_tx_maps)
     return snap
 

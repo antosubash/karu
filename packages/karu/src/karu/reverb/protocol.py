@@ -168,10 +168,9 @@ async def serve(
         if not handshake.allowed:
             await ws.close(code=1008)
             return
-    await ws.accept()
-    broadcaster = getattr(app, "_broadcaster", None)
-    if broadcaster is not None:
+    elif (broadcaster := getattr(app, "_broadcaster", None)) is not None:
         await broadcaster.start()
+    await ws.accept()
     conn = target.connect(ws)
     conn.presence_events = True
     if (unit := current_unit()) is not None:

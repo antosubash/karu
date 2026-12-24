@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Live updates follow the login:** A WebSocket is closed (code `4001`) when its user logs out, gets a new password, or is replaced by another login in the same session, on every server. Clients connect again on their own, and are checked again. New `karu.broadcast.disconnect_user(user)` and `remove_from_channel(channel, user)` do the same when your app blocks a user or removes them from a room: call them there. See "When a user loses access" in the HTTP and routing guide.
 
+### Fixed
+
+- **Live updates after a Redis outage:** a server that lost its subscription makes its clients connect again (close code `4200`), so that they load what they missed.
+
 ### Changed
 
 - **Breaking for custom broadcast code:** a `BroadcastDriver` needs an `end_access(user, channel)` method, a `BroadcastRecorder` a `record_ended_access(user, channel)` method, `ChannelAuthSigner.sign()` takes `access=`, and `verify()` returns the `Access` or `None`. Channel auth tokens have a new format and expire after five minutes, so servers of both versions behind one address refuse each other's tokens: replace them together, or expect live updates to need a page reload.

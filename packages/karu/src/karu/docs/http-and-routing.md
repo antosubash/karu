@@ -156,8 +156,11 @@ async def block(user: User) -> None:
 ```
 
 - Both reach every server with `BROADCAST_DRIVER=redis`, and wait for the active transaction to commit. Make the change first, so that the user is refused when the client tries again. `user` is the object `auth.user()` returns, of the same class.
-- `SessionGuard` disconnects the user after a logout, a new password (also one set with a reset link) and when someone else logs in to the same session. If you end a session in another way, such as `session.invalidate()`, or delete an account, call `disconnect_user()` yourself.
+- `SessionGuard` disconnects the user after a logout, a new password (also one set with a reset link) and when someone else logs in to the same session. If you end a session in another way, such as `session.invalidate()`, store a password hash yourself, or delete an account, call `disconnect_user()` yourself.
 - A disconnected socket is closed with `4001` (`ACCESS_ENDED_CLOSE`). All of the user's sockets are closed, on their other devices too. Clients should connect again, as `karuLive` does: a device that is still logged in is let in again. A user removed from a channel gets `karu:subscription_error` with status `403` for it.
+- A server that lost its connection to Redis may have missed messages or the end of someone's access. Once it is back, it closes all its sockets with `4200` (`RECONNECT_CLOSE`), and clients connect again and load what they missed.
+- A handler with its own protocol should subscribe soon after `authenticate_websocket()`: after five minutes the hub no longer trusts that check, and closes the socket.
+- Keep the clocks of your servers synchronized: a channel token made before a logout is refused by its time.
 - A session that expires doesn't close the socket that was opened with it.
 
 **Broadcasting events (`karu.broadcast`).** An event opts in by defining `broadcast_on()` (protocol `BroadcastsOn`), returning channel names or `Channel("news")` / `PrivateChannel("orders.1")` / `PresenceChannel("room.1")`. Optional: `broadcast_as()` (event name, default class name), `broadcast_with()` (payload, default the event's JSON fields through the fail-closed encoder — `SecretStr` raises), `broadcast_when()`, class attributes `broadcast_queued = True` (publish from a `karu.broadcast.publish` queue job; otherwise it publishes synchronously), `broadcast_queue`, `broadcast_connection`. Dispatching it with `karu.event.dispatch(event)` broadcasts after the dispatcher's listeners and, inside a transaction, after commit. Faked or muted events do not broadcast.

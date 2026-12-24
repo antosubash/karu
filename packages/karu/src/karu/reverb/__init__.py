@@ -21,6 +21,7 @@ from karu.reverb.commands import ReverbStartCommand
 from karu.reverb.connection import (
     ACCESS_ENDED_CLOSE,
     DEFAULT_OUTBOX_SIZE,
+    RECONNECT_CLOSE,
     SLOW_CONSUMER_CLOSE,
     ChannelMember,
     Connection,
@@ -39,6 +40,7 @@ __all__ = [
     "DEFAULT_OUTBOX_SIZE",
     "MEMBER_ADDED",
     "MEMBER_REMOVED",
+    "RECONNECT_CLOSE",
     "RESUME_FAILED",
     "SLOW_CONSUMER_CLOSE",
     "SUBSCRIPTION_SUCCEEDED",

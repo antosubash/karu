@@ -8,8 +8,9 @@ from typing import Any
 from karu._internal.callables import await_if_needed
 from karu._internal.scope import after_commit, current_app, current_unit, require_app
 from karu.broadcast.channels import Channel, channel_name
-from karu.finish import on_finish
+from karu.finish import on_finish_for
 from karu.reverb.access import user_key
+from karu.reverb.handshake import WS_MIDDLEWARE_SCOPE_KEY
 
 __all__ = ["disconnect_user", "disconnect_when_finished", "remove_from_channel"]
 
@@ -44,10 +45,11 @@ def disconnect_when_finished(user: str) -> None:
     if app is None or unit is None or getattr(app, "broadcaster", None) is None:
         return
     end = _ending(app, user, None)
-    if unit.finisher is None:
-        app.background(end)
+    request = unit.request
+    if request is None or unit.finisher is None or WS_MIDDLEWARE_SCOPE_KEY in request.scope:
+        app.background(end)  # no session to wait for, or a socket, which can stay open for hours
         return
-    after_commit(lambda: on_finish(end))
+    after_commit(lambda: on_finish_for(("karu.disconnect", user), end))
 
 
 def _ending(app: Any, user: str, channel: str | None) -> Callable[[], Awaitable[None]]:

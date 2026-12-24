@@ -15,6 +15,8 @@ import pytest
 from karu import App, Options, Routes
 from karu import auth as karu_auth
 from karu._internal.clock import FrozenClock
+from karu._internal.errors import UnauthorizedError
+from karu.auth.events import LoggedIn
 from karu.broadcast import (
     PresenceChannel,
     PrivateChannel,
@@ -24,7 +26,13 @@ from karu.broadcast import (
 from karu.broadcast import routes as broadcast_routes
 from karu.config.env import read_testing_env
 from karu.crypt import generate_key
-from karu.reverb import ACCESS_ENDED_CLOSE, SUBSCRIPTION_SUCCEEDED, authenticate_websocket, serve
+from karu.reverb import (
+    ACCESS_ENDED_CLOSE,
+    RECONNECT_CLOSE,
+    SUBSCRIPTION_SUCCEEDED,
+    authenticate_websocket,
+    serve,
+)
 from karu.reverb.access import ACCESS_LIFETIME, EndedAccess, user_key
 from karu.routing import Router
 from karu.session import EncryptCookies, MemorySessionStore, StartSession
@@ -105,6 +113,11 @@ def _options() -> Options:
         await remove_from_channel(PrivateChannel("room.1"), user)
         return json_response({"ok": True})
 
+    async def change_password(_conn: Any, _message: Any) -> None:
+        user = karu_auth.user(_User)
+        assert user is not None
+        await _conn.ws.app.session_guard.update_password(user, "a new password")
+
     async def own_protocol(ws: WebSocket) -> None:
         await authenticate_websocket(ws)
         await ws.accept()
@@ -120,6 +133,7 @@ def _options() -> Options:
             broadcast_routes(g)
             g.websocket("/ws", lambda ws: serve(ws))
             g.websocket("/own", own_protocol)
+            g.websocket("/password", lambda ws: serve(ws, on_message=change_password))
 
         router.middleware(EncryptCookies(), StartSession(store)).group(group)
 
@@ -177,6 +191,44 @@ async def test_socket_closes_when_its_login_ends(path: str) -> None:
             assert (await _subscribe(ws))["event"] == SUBSCRIPTION_SUCCEEDED
             (await client.get(path)).assert_ok()
             await client.app.broadcaster.publish(ROOM, "Secret", {})
+            await _assert_disconnected(ws)
+
+
+async def test_password_changed_over_a_socket_closes_the_others_at_once() -> None:
+    async with _client() as client:
+        await client.get("/login/1")
+        async with client.websocket("/ws") as ws, client.websocket("/password") as active:
+            await _hello(ws)
+            await _subscribe(ws)
+            await _hello(active)
+            await active.send_json({"event": "new-password"})
+            await _assert_disconnected(ws)
+
+
+async def test_logout_of_a_user_that_is_gone_closes_the_socket() -> None:
+    async with _client() as client:
+        users: Any = client.app.users
+        await client.get("/login/1")
+        async with client.websocket("/ws") as ws:
+            await _hello(ws)
+            await _subscribe(ws)
+            del users.rows[1]
+            await client.get("/logout")
+            await _assert_disconnected(ws)
+
+
+async def test_refused_second_login_closes_the_socket() -> None:
+    async with _client() as client:
+        await client.get("/login/1")
+        async with client.websocket("/ws") as ws:
+            await _hello(ws)
+            await _subscribe(ws)
+
+            async def refuse(_event: LoggedIn) -> None:
+                raise UnauthorizedError("blocked")
+
+            client.app.events.listen(LoggedIn, refuse)
+            (await client.get("/login/1")).assert_status(401)
             await _assert_disconnected(ws)
 
 
@@ -272,13 +324,14 @@ async def test_login_that_ends_during_the_handshake_is_refused(
 ) -> None:
     async with _client() as client:
         await client.get("/login/1")
-        start = client.app.broadcaster.start
+        hub = client.app.reverb
+        connect = hub.connect
 
-        async def logout_meanwhile() -> None:
-            await start()
-            await client.app.broadcaster.end_access(user_key(_User(1)))
+        def logout_meanwhile(ws: Any) -> Any:
+            hub.end_access(user_key(_User(1)))
+            return connect(ws)
 
-        monkeypatch.setattr(client.app.broadcaster, "start", logout_meanwhile)
+        monkeypatch.setattr(hub, "connect", logout_meanwhile)
         async with client.websocket("/ws") as ws:
             await _assert_disconnected(ws)
 
@@ -350,6 +403,30 @@ def test_ended_access_is_forgotten_after_a_while() -> None:
     clock.travel(timedelta(seconds=ACCESS_LIFETIME + 1))
     ended.add("eve", None)
     assert list(ended._ended) == [("eve", None)]
+
+
+async def test_clients_connect_again_after_the_node_was_cut_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = f"kea_{secrets.token_hex(4)}"
+    env = {"APP_KEY": generate_key(), "BROADCAST_DRIVER": "redis", "BROADCAST_PREFIX": prefix}
+    env["REDIS_URL"] = require_redis()
+    options = replace(_options(), env=None)
+    async with TestClient(options, env=env, base_url="https://localhost") as client:
+        redis = client.app.redis.from_()
+        pubsub, opened = redis.pubsub, []
+        monkeypatch.setattr(redis, "pubsub", lambda: opened.append(pubsub()) or opened[-1])
+        await client.get("/login/1")
+        async with client.websocket("/ws") as ws:
+            await _hello(ws)
+            assert (await _subscribe(ws))["event"] == SUBSCRIPTION_SUCCEEDED
+            opened[0].connection._writer.transport.abort()
+            with pytest.raises(WebSocketClosed) as closed:
+                await ws.receive_json()
+            assert closed.value.code == RECONNECT_CLOSE
+        async with client.websocket("/ws") as ws:
+            await _hello(ws)
+            assert (await _subscribe(ws))["event"] == SUBSCRIPTION_SUCCEEDED
 
 
 @pytest.mark.parametrize("path", ["/logout", "/kick/1"])

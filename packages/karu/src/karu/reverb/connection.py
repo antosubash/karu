@@ -13,6 +13,7 @@ from typing import Any
 __all__ = [
     "ACCESS_ENDED_CLOSE",
     "DEFAULT_OUTBOX_SIZE",
+    "RECONNECT_CLOSE",
     "SLOW_CONSUMER_CLOSE",
     "SOCKET_ID_KEY",
     "ChannelMember",
@@ -24,6 +25,7 @@ __all__ = [
 
 SLOW_CONSUMER_CLOSE = 4008
 ACCESS_ENDED_CLOSE = 4001
+RECONNECT_CLOSE = 4200
 DEFAULT_OUTBOX_SIZE = 1024
 SOCKET_ID_KEY = "karu.broadcast.socket_id"  # where the unit scope keeps the current socket id
 _SOCKET_ID_RE = re.compile(r"[0-9]{1,20}\.[0-9]{1,20}")
@@ -128,11 +130,14 @@ class Connection:
         """Number of frames waiting in the outbox."""
         return self._outbox.qsize()
 
-    def offer(self, payload: Any, *, channel: str | None = None) -> bool:
-        """Queue payload for the writer; False when closed or the outbox overflowed."""
+    def offer(self, payload: Any, *, channel: str | None = None, replay: bool = False) -> bool:
+        """Queue payload for the writer; False when closed or the outbox overflowed.
+
+        A ``replay`` frame doesn't wait for :meth:`release`.
+        """
         if self.closed:
             return False
-        held = self._held.get(channel) if channel is not None else None
+        held = self._held.get(channel) if channel is not None and not replay else None
         if held is not None:
             if len(held) >= self._outbox.maxsize:
                 if self._on_overflow is not None:

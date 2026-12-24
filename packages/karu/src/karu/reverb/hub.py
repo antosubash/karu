@@ -15,11 +15,18 @@ from karu.reverb._authorize import (
     compile_channel_pattern,
     invoke_authorizer,
 )
-from karu.reverb.access import Access, AccessEndedError, EndedAccess, current_access
+from karu.reverb.access import (
+    ACCESS_LIFETIME,
+    Access,
+    AccessEndedError,
+    EndedAccess,
+    current_access,
+)
 from karu.reverb.backends import MEMBER_ADDED, MEMBER_REMOVED, HistoryBackend, PresenceBackend
 from karu.reverb.connection import (
     ACCESS_ENDED_CLOSE,
     DEFAULT_OUTBOX_SIZE,
+    RECONNECT_CLOSE,
     SLOW_CONSUMER_CLOSE,
     ChannelMember,
     Connection,
@@ -110,7 +117,7 @@ class ChannelHub:
         """Register ``ws`` (idempotent) and return its Connection with a fresh socket id.
 
         The connection belongs to ``auth.user()``. It is closed at once if that user's access
-        ended while the socket was being opened.
+        ended while the socket was being opened, or if that was too long ago to tell.
         """
         existing = self.connection(ws)
         if existing is not None:
@@ -127,7 +134,13 @@ class ChannelHub:
         self._by_socket[conn.socket_id] = conn
         if self.on_connect is not None:
             self.on_connect(conn)
-        if access is not None and self.ended.covers(access):
+        if (
+            conn.user
+            and access is not None
+            and (
+                self.ended.covers(access) or self.ended.now() - access.checked_at > ACCESS_LIFETIME
+            )
+        ):
             self.drop(conn, ACCESS_ENDED_CLOSE)
         return conn
 
@@ -247,6 +260,15 @@ class ChannelHub:
             elif channel in conn.channels:
                 self._leave(conn, channel)
                 self.send(conn, "karu:subscription_error", {"status": 403}, channel=channel)
+
+    def missed_messages(self) -> None:
+        """Make every client connect again, because this node was cut off from the others.
+
+        It may have missed broadcasts and the end of someone's access.
+        """
+        self.ended.reset()
+        for conn in list(self._by_socket.values()):
+            self.drop(conn, RECONNECT_CLOSE)
 
     def drop_slow(self, conn: Connection) -> None:
         """Disconnect a socket that doesn't keep up and close it with code 4008."""

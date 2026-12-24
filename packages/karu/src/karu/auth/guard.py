@@ -180,6 +180,9 @@ class SessionGuard[U: Authenticatable]:
         sess = request.session
         if sess is None:
             return
+        former = self._session_user_key(request)
+        if former is not None and former != user_key(u):
+            disconnect_when_finished(former)
         sess.regenerate(destroy_old=True)
         sess.user_id = u.auth_id()
         proofs = [_sign_login(request, u, _SESSION), *former_proofs]
@@ -396,7 +399,6 @@ class SessionGuard[U: Authenticatable]:
         elif self._cookie_name in request.cookies or self._read_remember_cookie(request):
             self._queue_forget_cookie(request)  # it would log its user in again later
         had_login = request.session is not None and request.session.user_id is not None
-        self._disconnect_former_user(request, stored)
         self._start_session(request, stored)
         set_current_user(u, remember=False)
         try:
@@ -405,6 +407,7 @@ class SessionGuard[U: Authenticatable]:
             if (sess := request.session) is not None:  # an error response still saves it
                 if had_login:
                     sess.invalidate()  # the data belongs to whoever was logged in before
+                    disconnect_when_finished(user_key(stored))
                 else:
                     sess.user_id = None
                     sess.forget(_LOGIN_KEY)
@@ -417,29 +420,29 @@ class SessionGuard[U: Authenticatable]:
         return cookie
 
     @staticmethod
-    def _disconnect_former_user(request: Request, u: Authenticatable) -> None:
-        """Close the open sockets of someone else who was logged in to this session."""
+    def _session_user_key(request: Request) -> str | None:
+        """Name who logged in to this session, even if that login no longer counts."""
         sess = request.session
         login = sess.get(_LOGIN_KEY) if sess is not None else None
         if sess is None or sess.user_id is None or not isinstance(login, dict):
-            return
-        former = identity_key(str(login.get("type")), sess.user_id)
-        if former != user_key(u):
-            disconnect_when_finished(former)
+            return None
+        return identity_key(str(login.get("type")), sess.user_id)
 
     async def logout(self, request: Request) -> Cookie:
         """Log out here and cancel the user's remember cookies on every device.
 
         Emits LoggedOut. A listener that fails is reported and doesn't undo the logout.
         """
+        former = self._session_user_key(request)
         current = await self._logged_in_user(request)
         if current is not None:
             await self._users.update_remember_token(current, None)
-        return await self._end_session(request, current)
+        return await self._end_session(request, current, former)
 
     async def logout_current_device(self, request: Request) -> Cookie:
         """Log out here only: remember cookies on the user's other devices keep working."""
-        return await self._end_session(request, await self._logged_in_user(request))
+        former = self._session_user_key(request)
+        return await self._end_session(request, await self._logged_in_user(request), former)
 
     async def _logged_in_user(self, request: Request) -> U | None:
         """Return who is logged in here, or was bound by ``via()`` or ``set_current_user()``."""
@@ -451,13 +454,13 @@ class SessionGuard[U: Authenticatable]:
             return stored if _is_same_user(stored, bound) else None
         return found
 
-    async def _end_session(self, request: Request, current: U | None) -> Cookie:
+    async def _end_session(self, request: Request, current: U | None, former: str | None) -> Cookie:
         if request.session is not None:
             request.session.invalidate()
         set_current_user(None)
         forget = self._queue_forget_cookie(request)
-        if current is not None:
-            disconnect_when_finished(user_key(current))
+        for key in {former, user_key(current) if current is not None else None} - {None}:
+            disconnect_when_finished(str(key))
         try:
             await self._dispatch(request, LoggedOut(user=current))
         except Exception as exc:  # raising here would keep the old session cookie in the browser

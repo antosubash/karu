@@ -68,6 +68,7 @@ class RedisDriver:
         self._reconnect_delay = reconnect_delay
         self._task: asyncio.Task[None] | None = None
         self._ready = asyncio.Event()
+        self._missed_messages = False
         self.history: RedisHistory | None = None
         self.presence: RedisPresence | None = None
         if int(history) > 0:
@@ -115,14 +116,17 @@ class RedisDriver:
     async def start(self, *, timeout: float = 5.0) -> None:
         """Start the listener (idempotent) and wait until the subscription is active."""
         self.start_soon()
-        with contextlib.suppress(TimeoutError):
+        try:
             await asyncio.wait_for(self._ready.wait(), timeout)
+        except TimeoutError:
+            self._missed_messages = True
 
     async def stop(self) -> None:
         if self.presence is not None:
             await self.presence.stop()
         task, self._task = self._task, None
         self._ready.clear()
+        self._missed_messages = False
         if task is not None:
             await cancel_task(task)
 
@@ -131,6 +135,7 @@ class RedisDriver:
             try:
                 await self._listen()
             except Exception:
+                self._missed_messages = True
                 _logger.warning("broadcast redis listener failed; reconnecting", exc_info=True)
             await asyncio.sleep(self._reconnect_delay)
 
@@ -138,14 +143,23 @@ class RedisDriver:
         pubsub = self._client().pubsub()
         try:
             await pubsub.subscribe(self.channel)
-            self._ready.set()
             async for item in pubsub.listen():
-                if item.get("type") == "message":
+                if item.get("type") == "subscribe":  # also after the client reconnected by itself
+                    self._subscribed()
+                elif item.get("type") == "message":
                     await self._deliver(item.get("data"))
         finally:
             self._ready.clear()
             with contextlib.suppress(Exception):  # must not replace a cancellation
                 await pubsub.aclose()
+
+    def _subscribed(self) -> None:
+        if self._missed_messages:
+            self.hub.missed_messages()
+        else:
+            self.hub.ended.reset()
+        self._missed_messages = True  # if it happens again
+        self._ready.set()
 
     async def _deliver(self, raw: Any) -> None:
         try:

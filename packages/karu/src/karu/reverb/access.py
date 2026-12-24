@@ -77,6 +77,7 @@ class EndedAccess:
 
     def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
         self._clock = clock if clock is not None else SystemClock().now
+        self._unknown_before = 0.0
         self._ended: dict[tuple[str, str | None], float] = {}  # oldest first
 
     def now(self) -> float:
@@ -91,9 +92,15 @@ class EndedAccess:
         self._ended.pop((user, channel), None)
         self._ended[(user, channel)] = now
 
+    def reset(self) -> None:
+        """Trust no earlier check: this node may have missed the end of any access until now."""
+        self._unknown_before = self.now()
+
     def covers(self, access: Access, channel: str | None = None) -> bool:
         """Return whether ``access`` ended, everywhere or on ``channel``, after its check."""
         if not access.user:
             return False
+        if access.checked_at < self._unknown_before:
+            return True
         ended = (self._ended.get((access.user, name)) for name in (None, channel))
         return any(at is not None and at > access.checked_at for at in ended)

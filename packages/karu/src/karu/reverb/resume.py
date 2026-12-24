@@ -89,5 +89,6 @@ async def subscribe_and_reply(
                 return
             if channel not in conn.channels:
                 break
-            conn.offer({"channel": channel, "event": event, "data": data, "seq": seq})
+            frame = {"channel": channel, "event": event, "data": data, "seq": seq}
+            conn.offer(frame, channel=channel, replay=True)
     conn.release(channel, after_seq=window.last_seq if window is not None else None)

@@ -278,7 +278,7 @@ A missing `await` fails closed: `authorize(...)` returns an awaitable that regis
 | `await guard.change_password(user, current_password, new_password)` | The same for a form that asks for the old password: a wrong one raises `UnauthorizedError`, and a password reset at the same moment isn't undone |
 | `await broker.reset(email, token, new_password)` | Stores the password and logs out everywhere |
 
-Changing `auth_password()` in any other way, such as by saving a new hash on the model, also ends all logins of that user. A `LoggedOut` listener that raises is reported and doesn't stop the logout. Remember cookies expire on the server after `SessionGuard(remember_for=...)` seconds, 30 days by default.
+Changing `auth_password()` in any other way, such as by saving a new hash on the model, also ends all logins of that user. Call `karu.broadcast.disconnect_user(user)` after it, to close their open WebSockets too. A `LoggedOut` listener that raises is reported and doesn't stop the logout. Remember cookies expire on the server after `SessionGuard(remember_for=...)` seconds, 30 days by default.
 
 **Store email addresses in lower case.** `ModelUsers.find_by_email()` looks for the address as typed and in lower case. An address saved as `Ada@Example.com` is only found when it is typed exactly like that.
 

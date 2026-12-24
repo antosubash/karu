@@ -290,9 +290,11 @@ def default_commands() -> tuple[Command, ...]:
     """Return all built-in Karu console commands (skipping DB commands if sqlalchemy is absent)."""
     import importlib.util
 
+    from karu.ai.commands import AIPruneCommand
     from karu.cache.commands import CacheClearCommand, CachePruneCommand
     from karu.event.commands import EventListCommand
     from karu.feature.commands import FeaturePurgeCommand
+    from karu.i18n.commands import I18nCheckCommand, I18nExtractCommand
     from karu.openapi.commands import OpenAPIExportCommand
     from karu.queue.commands import (
         MakeJobCommand,
@@ -346,6 +348,8 @@ def default_commands() -> tuple[Command, ...]:
         CacheClearCommand(),
         CachePruneCommand(),
         FeaturePurgeCommand(),
+        I18nCheckCommand(),
+        I18nExtractCommand(),
         SearchImportCommand(),
         SearchFlushCommand(),
         SearchStatusCommand(),
@@ -355,6 +359,7 @@ def default_commands() -> tuple[Command, ...]:
         WorkflowRetryCommand(),
         WorkflowRecoverCommand(),
         WorkflowPruneCommand(),
+        AIPruneCommand(),
         *make_commands(),
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:

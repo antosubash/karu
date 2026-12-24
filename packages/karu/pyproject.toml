@@ -54,7 +54,9 @@ storage = ["obstore>=0.5"]
 mail = ["aiosmtplib>=3.0"]
 bcrypt = ["bcrypt>=4.2"]
 schedule = ["croniter>=5.0"]
+i18n = ["babel>=2.16"]
 testing = ["faker>=33.0"]
+ai = ["pydantic-ai-slim>=2.84,<3"]
 otel = [
     "opentelemetry-api>=1.29",
     "opentelemetry-sdk>=1.29",

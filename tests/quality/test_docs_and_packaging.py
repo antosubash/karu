@@ -37,12 +37,14 @@ DOCS_DIR = REPO_ROOT / "packages" / "karu" / "src" / "karu" / "docs"
 _PYTHON_FENCE_RE = re.compile(r"```python\n(.*?)\n```", re.DOTALL)
 
 EXPECTED_DOCS = (
+    "ai.md",
     "async-and-operations.md",
     "database-and-migrations.md",
     "documentation.md",
     "frontend-and-inertia.md",
     "http-and-routing.md",
     "integrations-and-io.md",
+    "localization.md",
     "models-and-factories.md",
     "structure-and-config.md",
     "testing.md",
@@ -100,6 +102,7 @@ _OPTIONAL_EXTRA_ROOTS: tuple[str, ...] = (
     "faker",
     "croniter",
     "bcrypt",
+    "pydantic_ai",
 )
 
 
@@ -259,7 +262,6 @@ def test_bundled_docs_complete_and_linked() -> None:
 
     docs = list_docs()
     assert docs == EXPECTED_DOCS
-    assert len(docs) == 10
 
     for name in docs:
         content = read_doc(name)

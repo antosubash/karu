@@ -72,7 +72,9 @@ class Throttle:
         return self._key_fn(request) if self._key_fn is not None else request.ip_network
 
     def _resolve_key(self, request: Request) -> str:
-        return f"{self._prefix}:{self._identity(request)}"
+        # The limit is part of the key: throttles with different limits must not share a window.
+        limit = f"{self._max_attempts}/{self._decay_seconds:g}"
+        return f"{self._prefix}:{limit}:{self._identity(request)}"
 
     async def handle(self, request: Request, next: Next) -> Response:
         limiter = self._resolve_limiter(request)

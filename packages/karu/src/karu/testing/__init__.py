@@ -1,6 +1,7 @@
 """Three-tier testing harness for Karu applications (HTTP, ASGI, and console)."""
 
 from karu.testing._streaming import ServerSentEvent, StreamingTestResponse
+from karu.testing.ai import AIFake, fake_ai
 from karu.testing.asgi import ASGIResult, call_asgi, run_lifespan
 from karu.testing.broadcast import BroadcastFake, fake_broadcast
 from karu.testing.client import TestClient, fake_file, fake_image
@@ -8,6 +9,7 @@ from karu.testing.command import CommandResult, CommandTester
 from karu.testing.event import EventFake
 from karu.testing.feature import FeatureFake, fake_features
 from karu.testing.httpclient import HttpFake
+from karu.testing.i18n import assert_translations_complete
 from karu.testing.live import LiveServer, live_server
 from karu.testing.mail import MailFake
 from karu.testing.notification import NotificationFake, fake_notifications
@@ -24,6 +26,7 @@ from karu.testing.workflow import WorkflowFake, fake_workflows
 from karu.tracing.recording import RecordedSpan, RecordingTracer
 
 __all__ = [
+    "AIFake",
     "ASGIResult",
     "AppPair",
     "BroadcastFake",
@@ -49,7 +52,9 @@ __all__ = [
     "WebSocketClosed",
     "WebSocketSession",
     "WorkflowFake",
+    "assert_translations_complete",
     "call_asgi",
+    "fake_ai",
     "fake_broadcast",
     "fake_features",
     "fake_file",

@@ -56,6 +56,7 @@ class Registrar:
         self.error_configs: list[Errors] = []
         self.view_namespaces: dict[str, Path] = {}
         self.vendor_asset_dirs: dict[str, Path] = {}
+        self.translation_dirs: list[Path] = []
         self.disk_items: dict[str, Any] = {}
         self.mailer_items: dict[str, Any] = {}
         self.notification_channel_items: dict[str, Any] = {}
@@ -239,6 +240,14 @@ class Registrar:
             self.problems.append(exc)
             return
         self.vendor_asset_dirs[valid_ns] = Path(path)
+
+    def translations(self, path: str | Path) -> None:
+        """Add a package's ``locales`` folder. The app and later packages win on conflicts."""
+        folder = Path(path)
+        if not folder.is_dir():
+            self.problems.append(ValueError(f"Translations folder does not exist: {folder}."))
+            return
+        self.translation_dirs.append(folder)
 
     def disk(self, name: str, disk: Any) -> None:
         if not name or not name.strip():

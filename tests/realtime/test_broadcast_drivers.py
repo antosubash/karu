@@ -31,6 +31,7 @@ from karu.reverb import ChannelHub
 from karu.routing import Router
 from karu.testing import TestClient, fake_broadcast
 from karu.testing.contracts import contract_broadcast_driver
+from karu.testing.contracts._helpers import FrameRecorder
 from karu.testing.services import require_redis
 from karu.web import json_response
 from karu.web.request import Request
@@ -73,14 +74,6 @@ class Skipped:
         return False
 
 
-class _Sock:
-    def __init__(self) -> None:
-        self.frames: list[dict[str, Any]] = []
-
-    async def send_json(self, payload: dict[str, Any]) -> None:
-        self.frames.append(payload)
-
-
 def _app(extra: dict[str, str] | None = None, **opts: Any) -> App:
     return App(Options(env=read_testing_env(extra or {}), **opts))
 
@@ -99,7 +92,7 @@ def test_channels_and_protocol() -> None:
 
 async def test_dispatching_a_broadcasts_on_event_delivers_to_local_hub() -> None:
     app = _app()
-    sock = _Sock()
+    sock = FrameRecorder()
     app.reverb.subscribe("private-board.7", sock)
     async with app, app.scope():
         await dispatch(CardMoved(7, 3))
@@ -127,7 +120,7 @@ async def test_queued_broadcast_goes_through_queue_and_sync_one_does_not() -> No
 
 async def test_queued_broadcast_job_publishes_when_worked() -> None:
     app = _app({"QUEUE_DRIVER": "sync"})
-    sock = _Sock()
+    sock = FrameRecorder()
     app.reverb.subscribe("cards", sock)
     async with app, app.scope():
         await dispatch(CardArchived(9))
@@ -137,7 +130,7 @@ async def test_queued_broadcast_job_publishes_when_worked() -> None:
 
 async def test_local_driver_with_cross_process_queue_defers_in_process() -> None:
     app = _app({"QUEUE_DRIVER": "redis", "REDIS_URL": _DUMMY_REDIS_URL})
-    sock = _Sock()
+    sock = FrameRecorder()
     app.reverb.subscribe("cards", sock)
     async with app, app.scope():
         await dispatch(CardArchived(4))
@@ -159,7 +152,7 @@ async def test_to_others_excludes_x_socket_id_sender_from_http_handlers() -> Non
 
     async with TestClient(Options(routes=Routes(bare=web))) as client:
         hub = client.app.reverb
-        sender, other = _Sock(), _Sock()
+        sender, other = FrameRecorder(), FrameRecorder()
         hub.subscribe("private-board.1", sender)
         hub.subscribe("private-board.1", other)
         sid = hub.socket_id(sender)
@@ -285,7 +278,7 @@ async def test_redis_driver_fans_out_across_nodes() -> None:
         "BROADCAST_PREFIX": "kbc_nodes",
     }
     node_a, node_b, worker = _app(env), _app(env), _app(env)
-    on_a, on_b = _Sock(), _Sock()
+    on_a, on_b = FrameRecorder(), FrameRecorder()
     async with node_a, node_b, worker:
         await node_a.broadcaster.start()
         await node_b.broadcaster.start()

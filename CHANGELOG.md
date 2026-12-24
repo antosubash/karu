@@ -5,6 +5,18 @@ All notable changes to **Karu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Localization (`karu.i18n`):** Translate an app with gettext `.po` files (`Options(locales_path=...)` and the `karu[i18n]` extra, which installs Babel). `SetLocale` picks the language from the user's `preferred_locale`, the session, or the browser. Python code, Jinja templates, React pages (`useI18n`), validation and error messages, notifications, auth emails and queued jobs all follow it. `i18n:extract` collects the text, `i18n:check` and `assert_translations_complete()` find what is missing, and packages can bring their own translations. The starter app is in English and Spanish.
+- **AI agents (`karu.ai`, optional extra `karu[ai]`):** Pydantic AI agents get the app's model (`AI_MODEL`, `Options(ai_model=...)`), its API keys from `.env`, and its tracer through the `ai.Karu()` capability. `ai.chat()` streams answers in the Vercel AI SDK's format and saves the conversation, also when the client leaves halfway. Conversations are kept in SQLite or PostgreSQL (`ai.conversations_migration()`, `ai:prune`) and belong to one user. Tests use `client.fake_ai()` and `contract_conversation_store`. The starter app has a chat page.
+
+### Changed
+
+- Karu's own validation rules use the names from a model's `labels()`, as Pydantic's messages already did.
+- The app doesn't start when `APP_LOCALE` is not a language name such as `es` or `pt_BR`.
+
 ## [0.2.0] - 2026-12-24
 
 Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi-channel notifications, full-text and vector search, realtime live Inertia props, durable replayable workflows with v2 primitives, OpenAPI AST introspection, expanded CLI generators & `docs:search`, full `.env`/`Config` wiring, Playwright browser E2E, and CI/release hardening.
@@ -46,6 +58,15 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
 - **Breaking: bulk writes refuse what they can't apply:** `update()`, `delete()`, `increment()` and `decrement()` raise `ValueError` when the query has `limit()`, `offset()`, `group_by()`, `having()`, `distinct()` or a filter on another table. They used to ignore it and change every matching row.
 - **Several server workers:** New apps have a `create_app()` factory in `app/bootstrap.py` for `uvicorn app.bootstrap:create_app --factory`.
 - **Typed `@job`:** A decorated class keeps its type, and a decorated function is typed as a factory for its job.
+- **Mail fixes:** An address must be exactly one valid mailbox, so `"a,b@example.com"` or `"Bob <bob@example.com>"` as an `Address` is refused. Messages carry `Date` and `Message-ID`. `MAIL_USE_TLS=true` works without also turning STARTTLS off. Inline images work in HTML-only mail that also has attachments, attachments keep their `charset`, and a named recipient on an international domain no longer fails.
+- **Notification fixes:** A retried `database` notification is stored once, and a queued notification with one unsupported channel no longer queues the others first.
+- **Live update fixes:** A socket dropped while its subscription was being authorized no longer stays in the presence roster. A binary frame (closed with `1003`) or a malformed auth token (refused) no longer causes a server error. A replay longer than `BROADCAST_OUTBOX_SIZE` no longer disconnects the client. Members who join while the roster is read are announced after it. `reverb:start` no longer reports ordinary disconnects as errors, and warns when `BROADCAST_DRIVER` is `local`.
+- **Broadcast history survives restarts correctly:** A channel's `seq` now starts at the current time in milliseconds instead of 1. After a restart or an expiry, a reconnecting client is told `resume_failed` instead of silently missing messages. `BROADCAST_HISTORY_TTL` also applies to the `local` driver, whose memory used to grow with every channel.
+- **Routing and request fixes:**
+  - *Security:* A client can no longer choose the app's host or scheme with its own `Forwarded` header behind a proxy that uses `X-Forwarded-*`, or by sending its own `X-Forwarded-Host`, `-Proto` or `-Port` through a proxy that appends to them. With several proxies, list them all in `TRUSTED_PROXIES`: `*` believes only the nearest one. A malformed port in `Host` no longer crashes the request. Responses that set cookies are always marked `private`, so a CDN can't hand out one visitor's session. Throttles with different limits no longer share a count.
+  - *Limits and bodies:* A route's `limits()` can be higher than the global ones. A streamed response can read the request body without losing parts of it. A JSON request without a body counts as no input in `input()`, `all_input()` and `validate()`.
+  - *Errors:* Errors inside a stream, or from sending a missing file, are reported. A `TimeoutError` from your own code is no longer reported as a `408`. An `Errors(render=...)` hook that raises falls back to the default response, and one that raises an `HttpError`, such as `abort(404)`, answers with that error. Errors from global middleware carry CORS headers. A stream notices that the client left even behind a large unread request body. Routes under the API prefix always answer errors in JSON unless they set `json_only(False)`.
+  - *Routing:* `without()` also skips middleware from enclosing groups. Request paths keep leading and trailing spaces. `redirect()` and `created(location=...)` accept non-ASCII URLs. `CacheHeaders` leaves redirects and form posts alone unless its value forbids reuse. CORS origins match with or without the default port. An `SSEEvent` with only a comment no longer triggers `onmessage`.
 - **Unsupported databases stop startup:** A `DB_URL` or `DB_READ_URLS` with an unknown scheme, such as `mysql://`, now fails at startup instead of at the first query.
 - **Breaking: Python names for modules, routes and requests:** Change these when you upgrade from `0.1.0`:
   - `karu.str`, `karu.json` and `karu.date` are now `karu.strings`, `karu.jsonlib` and `karu.dates`, so they no longer hide Python's own names. The response builder `karu.web.json()` is now `json_response()`.
@@ -53,6 +74,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `abortf()` is gone: use `abort(404, f"...")`.
   - Functions that take the request name it `request` instead of `r`, which matters where you pass it by keyword: `inertia.render(..., request=request)`.
 - **Breaking: `StartupError` is an `ExceptionGroup`:** `except*` works on it and its traceback shows every collected error. It no longer accepts an empty list, and a subclass with its own arguments must override `__new__` instead of `__init__`. `errors` still works and is the same as `exceptions`.
+- **Breaking: smaller mail and live update API:** `karu.reverb.Reverb` is gone: use `ChannelHub`. `Mailer` takes `queue_resolver` instead of `queue_manager`. `Email.header()` refuses headers the message builds itself, such as `Subject` and `Bcc`. Queued mail with attachments uses a new payload format, so let the queue drain before you upgrade.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

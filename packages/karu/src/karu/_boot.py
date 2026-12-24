@@ -154,6 +154,7 @@ def register_and_validate_routes(
     if registrar.vendor_asset_dirs:
 
         async def _serve_vendor_asset(request: Any) -> Any:
+            request.same_for_everyone()
             return request.app.vendor_assets.serve_response(
                 request.path_value("ns"),
                 request.path_value("path"),

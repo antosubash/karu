@@ -17,6 +17,9 @@ from karu.routing.router import Router
 from karu.web.errors import Errors
 
 if TYPE_CHECKING:
+    from pydantic_ai.conversation_store import ConversationStore
+    from pydantic_ai.models import Model
+
     from karu.feature.types import FeatureDefinition, FeatureStore
     from karu.metrics.config import MetricsConfig
     from karu.notification.types import NotificationChannel
@@ -113,6 +116,7 @@ class Options:
     inertia_ssr: Any = None
     views_path: str | None = None
     public_path: str | None = None
+    locales_path: str | None = None
     disks: Mapping[str, Any] = field(default_factory=dict)
     mailers: Mapping[str, Any] = field(default_factory=dict)
     http_client: Any = None
@@ -128,3 +132,5 @@ class Options:
     searchable_models: Sequence[type[Any]] | None = None
     workflows: Sequence[type[Any]] | None = None
     workflow_store: WorkflowStore | Callable[[Any], WorkflowStore] | None = None
+    ai_model: Model | str | Callable[[Any], Model | str] | None = None
+    ai_conversation_store: ConversationStore | Callable[[Any], ConversationStore] | None = None

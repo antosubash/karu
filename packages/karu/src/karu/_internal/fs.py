@@ -57,22 +57,27 @@ def read_nofollow(path: Path) -> bytes | None:
         return handle.read()
 
 
+def _configured_root(app: Any) -> Any:
+    """Return the folder of the app's ``.env``, or else ``Options.base_path``."""
+    return getattr(getattr(app, "env", None), "root", None) or getattr(
+        getattr(app, "options", None), "base_path", None
+    )
+
+
 def resolve_app_root(app: Any) -> Path:
-    """Resolve the app root path checking root_path, app_root, env.root, then cwd."""
+    """Resolve the app root path checking root_path, app_root, env.root, base_path, then cwd."""
     root = (
-        getattr(app, "root_path", None)
-        or getattr(app, "app_root", None)
-        or getattr(getattr(app, "env", None), "root", None)
+        getattr(app, "root_path", None) or getattr(app, "app_root", None) or _configured_root(app)
     )
     return Path(root) if root is not None else Path.cwd()
 
 
 def resolve_app_dir(app: Any, raw_path: str, *, fallback_cwd: bool = False) -> Path:
-    """Resolve ``raw_path`` against ``app.env.root`` when relative."""
+    """Resolve ``raw_path`` against the app's configured root when relative."""
     path = Path(raw_path)
     if path.is_absolute():
         return path
-    root = getattr(getattr(app, "env", None), "root", None)
+    root = _configured_root(app)
     if root is not None:
         return Path(root) / path
     return Path.cwd() / path if fallback_cwd else path

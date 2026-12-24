@@ -7,9 +7,10 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from karu._internal.json import decode_json
+from karu._internal.scope import current_unit
 from karu.reverb._authorize import RESTRICTED_PREFIXES, is_valid_channel_name
-from karu.reverb.connection import ChannelMember, Connection
-from karu.reverb.handshake import run_websocket_handshake
+from karu.reverb.connection import SOCKET_ID_KEY, ChannelMember, Connection
+from karu.reverb.handshake import current_user_id, run_websocket_handshake
 from karu.reverb.hub import ChannelHub, MaxChannelsExceededError
 from karu.reverb.resume import parse_since_seq, subscribe_and_reply
 from karu.reverb.signing import ChannelAuthSigner, signer_for
@@ -43,12 +44,6 @@ def member_from_auth(outcome: object, fallback_id: object = None) -> ChannelMemb
     return None
 
 
-def _auth_id() -> object:
-    from karu.auth.via import id as auth_id
-
-    return auth_id()
-
-
 async def _authorize(
     hub: ChannelHub, conn: Connection, channel: str, data: dict[str, Any], signer: Any
 ) -> tuple[bool, ChannelMember | None]:
@@ -75,7 +70,7 @@ async def _authorize(
         return False, None
     if not presence:
         return True, None
-    member = member_from_auth(outcome, _auth_id())
+    member = member_from_auth(outcome, current_user_id())
     return member is not None, member
 
 
@@ -150,8 +145,6 @@ async def serve(
     """
     from starlette.websockets import WebSocketDisconnect
 
-    from karu._internal.scope import current_unit
-
     if int(max_frame_bytes) < 1:
         raise ValueError("max_frame_bytes must be >= 1.")
     frame_limit = int(max_frame_bytes)
@@ -170,12 +163,18 @@ async def serve(
     conn = target.connect(ws)
     conn.presence_events = True
     if (unit := current_unit()) is not None:
-        unit.set_extra("karu.broadcast.socket_id", conn.socket_id)
+        unit.set_extra(SOCKET_ID_KEY, conn.socket_id)
     signer = signer_for(app)
     target.send(conn, CONNECTION_ESTABLISHED, {"socket_id": conn.socket_id})
     try:
         while not conn.closed:
-            raw = await ws.receive_text()
+            try:
+                raw = await ws.receive_text()
+            except KeyError:  # a binary frame has no "text"
+                raw = None
+            if not isinstance(raw, str):
+                await ws.close(code=1003)  # unsupported data
+                return
             if len(raw.encode("utf-8")) > frame_limit:
                 await ws.close(code=1009)
                 return
@@ -191,3 +190,5 @@ async def serve(
         pass
     finally:
         target.disconnect(ws)
+        if conn.closing is not None:
+            await conn.closing  # so that the client sees 4008, not the default code

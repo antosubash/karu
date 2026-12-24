@@ -8,17 +8,20 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from starlette.datastructures import QueryParams
 
+from karu._internal.quality import split_quality
+
 type InputTransform = Callable[[str, Any], Any]
 
 __all__ = [
     "InputTransform",
     "apply_transforms",
-    "apply_transforms_to_mapping",
     "build_full_url_with_query",
     "expects_json_request",
     "extract_bearer_token",
     "format_full_url",
     "format_request_root",
+    "is_json_media_type",
+    "media_type",
     "negotiate_media_type",
     "parse_accept",
     "parse_cookies",
@@ -39,6 +42,11 @@ def expects_json_request(
         or (not is_inertia and x_requested_with.lower() == "xmlhttprequest")
         or wants_json_accept(accept)
     )
+
+
+def is_json_media_type(value: str) -> bool:
+    """Return True for ``application/json`` and structured ``+json`` media types."""
+    return value == "application/json" or value.endswith("+json")
 
 
 def format_request_root(is_secure: bool, host: str) -> str:
@@ -93,20 +101,6 @@ def apply_transforms(
     return current
 
 
-def apply_transforms_to_mapping(
-    data: Mapping[str, Any],
-    transforms: Sequence[InputTransform],
-) -> dict[str, Any]:
-    """Apply transforms to a top-level mapping."""
-    if not transforms:
-        return dict(data)
-    result: dict[str, Any] = {}
-    for k, v in data.items():
-        key = str(k)
-        result[key] = apply_transforms(v, transforms, key)
-    return result
-
-
 def parse_cookies(header_values: Sequence[str]) -> dict[str, str]:
     """Parse one or more Cookie request headers without failing on malformed pairs."""
     cookies: dict[str, str] = {}
@@ -129,28 +123,9 @@ def parse_accept(header: str) -> list[tuple[str, float]]:
     """Parse an HTTP Accept header into (media_range, q_weight) tuples sorted by preference."""
     items: list[tuple[str, float, int]] = []
     for raw_range in header.split(","):
-        part = raw_range.strip()
-        if not part:
-            continue
-        segments = [s.strip() for s in part.split(";")]
-        media = segments[0].lower()
-        if not media or "/" not in media:
-            continue
-        q = 1.0
-        extra_params = 0
-        for param in segments[1:]:
-            if "=" not in param:
-                continue
-            k, v = param.split("=", 1)
-            if k.strip().lower() == "q":
-                try:
-                    q = float(v.strip())
-                except ValueError:
-                    q = 0.0
-            else:
-                extra_params += 1
-        q = max(0.0, min(1.0, q))
-        if q <= 0.0:
+        value, q, extra_params = split_quality(raw_range)
+        media = value.lower()
+        if "/" not in media or q <= 0.0:
             continue
         type_part, subtype_part = media.split("/", 1)
         specificity = (
@@ -241,3 +216,8 @@ def build_full_url_with_query(
             merged.append((k, str(v)))
     query = urlencode(merged)
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
+def media_type(headers: Mapping[str, str]) -> str:
+    """The media type in ``Content-Type``, in lower case and without its parameters."""
+    return headers.get("content-type", "").split(";", 1)[0].strip().lower()

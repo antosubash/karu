@@ -2,6 +2,7 @@
 
 from karu.migrate.commands import (
     MakeMigrationCommand,
+    MigrateCheckCommand,
     MigrateCommand,
     MigrateFreshCommand,
     MigrateStatusCommand,
@@ -17,6 +18,7 @@ from karu.migrate.migration import (
 
 __all__ = [
     "MakeMigrationCommand",
+    "MigrateCheckCommand",
     "MigrateCommand",
     "MigrateFreshCommand",
     "MigrateStatusCommand",

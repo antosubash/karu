@@ -366,6 +366,7 @@ def default_commands() -> tuple[Command, ...]:
     ]
     if importlib.util.find_spec("sqlalchemy") is not None:
         from karu.migrate.commands import (
+            MigrateCheckCommand,
             MigrateCommand,
             MigrateFreshCommand,
             MigrateStatusCommand,
@@ -377,6 +378,7 @@ def default_commands() -> tuple[Command, ...]:
             (
                 MigrateCommand(),
                 MigrateFreshCommand(),
+                MigrateCheckCommand(),
                 MigrateStatusCommand(),
                 SchemaDumpCommand(),
                 DbSeedCommand(),

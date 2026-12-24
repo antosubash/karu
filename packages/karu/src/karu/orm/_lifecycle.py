@@ -14,18 +14,19 @@ from karu.orm.model import Model, SoftDeletes
 
 __all__ = ["Changes"]
 
-#: For each kind of change: the hook methods and events before and after it.
+#: For each kind of change: the hook methods and events before and after it. A model can have more
+#: than one kind. They are sent in this order, so that a deletion is always the last news of a row.
 _STEPS: dict[str, tuple[tuple[str, type[Any], type[Any]], ...]] = {
     "create": (
         ("create", events.Creating, events.Created),
         ("save", events.Saving, events.Saved),
     ),
+    "restore": (("restore", events.Restoring, events.Restored),),
     "update": (
         ("update", events.Updating, events.Updated),
         ("save", events.Saving, events.Saved),
     ),
     "delete": (("delete", events.Deleting, events.Deleted),),
-    "restore": (("restore", events.Restoring, events.Restored),),
 }
 
 
@@ -43,7 +44,8 @@ class Changes:
             new = [
                 (model, kind)
                 for model, kinds in self._found.items()
-                for kind in sorted(kinds - announced.get(model, set()))
+                for kind in _STEPS
+                if kind in kinds - announced.get(model, set())
             ]
             if not new:
                 return
@@ -60,7 +62,7 @@ class Changes:
     def after_flush(self) -> None:
         saved, self._found = self._found, {}
         for model, kinds in saved.items():
-            for kind in sorted(kinds):
+            for kind in (kind for kind in _STEPS if kind in kinds):
                 for name, _before, after in _STEPS[kind]:
                     await_only(events.fire_hook(model, f"after_{name}", after(model)))
 

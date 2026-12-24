@@ -293,8 +293,10 @@ async def test_a_change_can_be_of_two_kinds_or_turn_into_another(app: App) -> No
     seen = _listen(app)
     async with db.session() as s:
         user = (await s.scalars(sa.select(User))).one()
+        user.name = "Lee"
         await s.delete(user)
         await s.flush()
+        assert seen[-3:] == ["Updated:Lee", "Saved:Lee", "Deleted:Lee"]
         seen.clear()
         user.deleted_at = None
         user.name = "Mei"

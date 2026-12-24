@@ -33,10 +33,10 @@ async def run_startup_hooks(app: Any) -> None:
                 if inspect.isawaitable(outcome):
                     await outcome
             except BaseException:
-                # Packages whose first hook was never reached have nothing to shut down.
-                reached = {h.owner for h in hooks[: index + 1]} | {None}
-                skipped = {h.owner for h in hooks[index + 1 :]} - reached
-                app._hooks_to_stop = tuple(h for h in app._hooks_to_stop if h.owner not in skipped)
+                # An owned shutdown hook follows its package's startup hooks (see Hook.owner):
+                # keep it only if startup reached one of them.
+                reached = {None, *(h.owner for h in hooks[: index + 1])}
+                app._hooks_to_stop = tuple(h for h in app._hooks_to_stop if h.owner in reached)
                 raise
 
 

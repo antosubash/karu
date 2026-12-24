@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -261,40 +260,23 @@ async def test_the_head_prop_is_reserved(tmp_path: Path, shared: bool) -> None:
     assert "is reserved for the page's head tags" in resp.text
 
 
-async def test_ssr_does_not_repeat_the_head_and_reuses_its_connections(tmp_path: Path) -> None:
-    class Transport(httpx.AsyncBaseTransport):
-        closed = 0
+async def test_ssr_does_not_repeat_the_head(tmp_path: Path) -> None:
+    title = '<title data-inertia="server-head-0">Ours - Shop</title>'  # in the app's own format
+    extra = '<meta name="extra" data-inertia="extra">'
 
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
-                200,
-                json={
-                    "head": [
-                        '<title data-inertia="server-head-0">Ours - Shop</title>',
-                        '<meta name="extra" data-inertia="extra">',
-                    ],
-                    "body": "<p>hi</p>",
-                },
-            )
-
-        async def aclose(self) -> None:
-            self.closed += 1
+    def answer(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"head": [title, extra], "body": "<p>hi</p>"})
 
     async def show(request: Request) -> Response:
         return await inertia.render("Show", {}, request=request, head=Head().title("Ours"))
 
-    transport = Transport()
-    ssr = SSRClient("http://ssr.test/render", transport=transport)
+    ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(answer))
     app = _app(tmp_path, lambda router: router.get("/", show), inertia_ssr=ssr)
     async with TestClient(app) as client:
-        for _ in range(2):
-            html = (await client.get("/")).assert_ok().text
-            assert html.count("<title") == 1
-            assert "Ours - Shop</title>" in html  # with the app's own title format
-            assert html.count("server-head-0") >= 1
-            assert '<meta name="extra"' in html
-        assert transport.closed == 0
-    assert transport.closed == 1
+        html = (await client.get("/")).assert_ok().text
+    assert html.count("<title") == 1
+    assert title in html
+    assert extra in html
 
 
 async def test_an_undecodable_ssr_response_falls_back_to_the_client() -> None:
@@ -304,7 +286,6 @@ async def test_an_undecodable_ssr_response_falls_back_to_the_client() -> None:
 
     ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(garbled))
     assert await ssr.render({"component": "Show"}) is None
-    await ssr.close()
 
 
 async def test_test_apps_find_their_views_under_base_path(tmp_path: Path) -> None:
@@ -342,23 +323,3 @@ async def test_error_hooks_can_redirect_or_answer_with_another_error(
         resp.assert_status(403).assert_inertia("Error")
     else:
         resp.assert_status(404).assert_inertia("Error").where("message", "Nothing here.")
-
-
-def test_an_ssr_client_opens_new_connections_in_another_event_loop() -> None:
-    def answer(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"head": [], "body": "<p>hi</p>"})
-
-    ssr = SSRClient("http://ssr.test/render", transport=httpx.MockTransport(answer))
-
-    async def visit() -> list[object]:
-        used = []
-        for _ in range(2):
-            assert await ssr.render({"component": "Show"}) is not None
-            used.append(ssr._http)
-        await ssr.close()
-        return used
-
-    first, second = asyncio.run(visit()), asyncio.run(visit())
-    assert first[0] is first[1]
-    assert second[0] is second[1]
-    assert first[0] is not second[0]

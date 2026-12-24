@@ -43,7 +43,6 @@ class Client:
     _attachments: tuple[Attachment, ...] = ()
     _timeout: float = 30.0
     _connect_timeout: float = 10.0
-    _keepalive: float = 5.0
     _max_response_bytes: int | None = None
     _retry_times: int = 0
     _retry_backoff: float = 0.05
@@ -117,10 +116,6 @@ class Client:
     def connect_timeout(self, seconds: float) -> Self:
         return self._clone(_connect_timeout=seconds)
 
-    def keepalive(self, seconds: float) -> Self:
-        """Close connections idle for ``seconds``: set it below the server's own idle limit."""
-        return self._clone(_keepalive=seconds)
-
     def max_response_bytes(self, limit: int | None) -> Self:
         if limit is not None and (isinstance(limit, bool) or limit < 1):
             raise ValueError("max_response_bytes must be a positive integer or None.")
@@ -151,9 +146,6 @@ class Client:
         timeout_cfg = httpx.Timeout(self._timeout, connect=self._connect_timeout)
         return httpx.AsyncClient(
             timeout=timeout_cfg,
-            limits=httpx.Limits(
-                max_connections=100, max_keepalive_connections=20, keepalive_expiry=self._keepalive
-            ),
             follow_redirects=self._follow_redirects,
             transport=transport,
         )

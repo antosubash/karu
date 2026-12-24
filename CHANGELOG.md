@@ -64,7 +64,6 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `inertia.scroll()` also takes `Paginator` and `SimplePaginator`. A value without pages now raises `TypeError` instead of sending scroll data that never loads more.
   - Partial reloads with a dotted path in `only` or `except`, such as `only: ["auth.notes"]`, or with just `except`, load the right props.
   - `preserve_big_integers` covers integers inside models, dataclasses, paginators and sets.
-  - The SSR client keeps its connections open between pages, and closes them on shutdown.
 - **Hidden model fields in JSON:** `model.hidden()` fields, such as password hashes, were written when the models were in a generator, `map()`, set or deque instead of a list. They are now left out there too.
 - **Package assets:** Files copied with `vendor:publish` now replace the package's own, and follow `VIEWS_PATH` and `PUBLIC_PATH`. Asset URLs without the current content hash are no longer cached for a year.
 - **`karu new --ssr`:** The generated app and its tests find `public/` and the views when they are started from another folder.

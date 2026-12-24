@@ -276,7 +276,6 @@ async def shutdown_runtime(app: Any) -> None:
                     errors.append(("shutdown_hook", exc))
     await shutdown_phase5(app)
     await shutdown_phase6(app)
-    ssr_client = getattr(getattr(app, "_inertia", None), "ssr_client", None)
     for attr in (
         "_features",
         "_storage",
@@ -292,8 +291,6 @@ async def shutdown_runtime(app: Any) -> None:
         ("redis", app._redis, True),
         ("hasher", app._hasher, False),
     ]
-    if ssr_client is not None:
-        targets.append(("inertia", ssr_client, True))
     for name, _, _ in targets:
         setattr(app, f"_{name}", None)
     if getattr(app, "_owns_db", False) and getattr(app, "_db", None) is not None:

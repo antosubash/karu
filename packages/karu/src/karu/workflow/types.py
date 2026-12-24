@@ -81,6 +81,11 @@ def validate_workflow_class(
 class WorkflowError(KaruError):
     """Base exception for Karu durable workflow errors."""
 
+    #: The ``(kind, key)`` of the history event that a saved failure was raised from.
+    _saved_as: tuple[str, str] | None = None
+    #: The ended child runs that caused the failure.
+    _child_run_ids: tuple[str, ...] = ()
+
 
 class WorkflowCancelledError(WorkflowError):
     """Raised when a workflow run or child workflow is cancelled."""
@@ -169,10 +174,11 @@ class _TurnLostError(_TurnEndedError):
 
 
 class _StoreFailedError(_TurnEndedError):
-    """The store could not be read or written."""
+    """The store refused a call (``is_permanent``) or can't be reached at the moment."""
 
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: Exception, *, is_permanent: bool) -> None:
         self.error = error
+        self.is_permanent = is_permanent
         super().__init__(str(error))
 
 

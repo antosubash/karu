@@ -7,9 +7,9 @@ from collections import Counter
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from karu.workflow.types import MAX_KEY_LENGTH
+from karu.workflow.types import MAX_KEY_LENGTH, WorkflowError
 
-__all__ = ["Scope", "active_scope", "root_scope", "stored_key"]
+__all__ = ["FailureOrigin", "Scope", "active_scope", "stored_key"]
 
 _SEPARATOR = " > "
 
@@ -59,11 +59,6 @@ class Scope:
         )
 
 
-def root_scope(ctx: object, *, retries: int) -> Scope:
-    """The scope of the workflow itself. Each ``retry()`` leaves the earlier failures behind."""
-    return Scope(ctx, failure_path=f"retry {retries}{_SEPARATOR}" if retries else "")
-
-
 def _escape(name: str) -> str:
     """Keep a name that contains the separator apart from a nested one."""
     return name.replace(">", ">>")
@@ -71,3 +66,29 @@ def _escape(name: str) -> str:
 
 #: The innermost step attempt or branch that the current task runs in.
 active_scope: ContextVar[Scope | None] = ContextVar("karu_workflow_scope", default=None)
+
+
+@dataclass(frozen=True, slots=True)
+class FailureOrigin:
+    """The saved failures that an exception comes from, and the child runs behind them.
+
+    ``retry()`` undoes these and no others: undoing a failure that the workflow handled would send
+    the replay down another path than the rest of its history.
+    """
+
+    events: tuple[tuple[str, str], ...] = ()
+    child_run_ids: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, exc: BaseException | None) -> FailureOrigin:
+        while exc is not None:
+            if isinstance(exc, WorkflowError) and exc._saved_as is not None:
+                return cls((exc._saved_as,), exc._child_run_ids)
+            if isinstance(exc, BaseExceptionGroup):
+                parts = [cls.of(inner) for inner in exc.exceptions]
+                return cls(
+                    tuple(event for part in parts for event in part.events),
+                    tuple(run_id for part in parts for run_id in part.child_run_ids),
+                )
+            exc = exc.__cause__ or exc.__context__
+        return cls()

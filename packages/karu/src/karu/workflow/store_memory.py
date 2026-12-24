@@ -262,6 +262,9 @@ class MemoryWorkflowStore:
     ) -> tuple[bool, Any]:
         async with self._lock:
             self._check_lease(run_id, lease_token)
+            read = self._event_index.get((run_id, "signal", event_key or ""))
+            if read is not None:
+                return True, read.decode_payload()["payload"]
             q = self._signals.get((run_id, name))
             if not q:
                 return False, None
@@ -270,7 +273,7 @@ class MemoryWorkflowStore:
                 self._signals.pop((run_id, name), None)
             payload = decode_json(raw)
             if event_key is not None:
-                encoded = encode_json_str({"timed_out": False, "payload": payload})
+                encoded = encode_json_str({"payload": payload})
                 self._append_event(run_id, "signal", event_key, encoded, self._now())
         return True, payload
 
@@ -284,6 +287,9 @@ class MemoryWorkflowStore:
     ) -> list[Any]:
         async with self._lock:
             self._check_lease(run_id, lease_token)
+            read = self._event_index.get((run_id, "signal_drain", event_key or ""))
+            if read is not None:
+                return list(read.decode_payload())
             items = [decode_json(raw) for raw in self._signals.pop((run_id, name), ())]
             if event_key is not None:
                 encoded = encode_json_str(items)

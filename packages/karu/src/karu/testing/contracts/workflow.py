@@ -245,10 +245,16 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
         run_id, "go", event_key="go:1", lease_token=second.lease_token
     )
     check(taken == (True, {"n": 1}), "consume_signal() must return the signal's payload")
+    await store.record_signal(run_id, "go", {"n": 2}, now=base_time)
+    again = await store.consume_signal(
+        run_id, "go", event_key="go:1", lease_token=second.lease_token
+    )
+    check(again == taken, "consume_signal() must repeat the signal recorded under event_key")
+    check(await store.has_pending_signal(run_id, "go"), "a repeated read must take no signal")
     events = await store.list_events(run_id)
     check(
         [(e.kind, e.key, e.decode_payload()) for e in events]
-        == [("signal", "go:1", {"timed_out": False, "payload": {"n": 1}})],
+        == [("signal", "go:1", {"payload": {"n": 1}})],
         "consume_signal(event_key=...) must record the signal in the history",
     )
 
@@ -260,7 +266,7 @@ async def _check_leases(store: Any, base_time: datetime) -> None:
         pass
     else:
         raise AssertionError("drain_signals() must raise for a lost lease")
-    for event_key, expected in (("b:1", [1, 2]), ("b:2", [])):
+    for event_key, expected in (("b:1", [1, 2]), ("b:1", [1, 2]), ("b:2", [])):
         batch = await store.drain_signals(
             run_id, "batch", event_key=event_key, lease_token=second.lease_token
         )

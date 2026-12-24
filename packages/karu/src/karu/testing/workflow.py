@@ -7,7 +7,7 @@ from typing import Any, Self
 
 from karu.workflow.manager import WorkflowManager
 from karu.workflow.store import MemoryWorkflowStore
-from karu.workflow.types import WorkflowRun, clean_signal_name, workflow_name_of
+from karu.workflow.types import Workflow, WorkflowRun, clean_signal_name, workflow_name_of
 
 __all__ = ["WorkflowFake", "fake_workflows"]
 
@@ -25,6 +25,13 @@ class _RecordingWorkflowManager(WorkflowManager):
         )
         self._fake = fake
 
+    def _resolve_workflow(self, workflow_cls_or_name: type[Any] | str) -> tuple[str, type[Any]]:
+        """Accept a workflow that the app doesn't register: a fake start doesn't run it."""
+        name = workflow_name_of(workflow_cls_or_name)
+        if name not in self._registry and isinstance(workflow_cls_or_name, type):
+            self.register(workflow_cls_or_name)
+        return name, self._registry.get(name, Workflow)
+
     async def start(
         self,
         workflow_cls_or_name: type[Any] | str,
@@ -34,9 +41,6 @@ class _RecordingWorkflowManager(WorkflowManager):
         queue: str | None = None,
         parent_run_id: str | None = None,
     ) -> str:
-        name = workflow_name_of(workflow_cls_or_name)
-        if name not in self._registry and isinstance(workflow_cls_or_name, type):
-            self.register(workflow_cls_or_name)
         rid = await super().start(
             workflow_cls_or_name,
             payload,
@@ -44,7 +48,13 @@ class _RecordingWorkflowManager(WorkflowManager):
             queue=queue,
             parent_run_id=parent_run_id,
         )
-        self._fake.started.append((rid, name, dict(payload) if payload is not None else {}))
+        self._fake.started.append(
+            (
+                rid,
+                workflow_name_of(workflow_cls_or_name),
+                dict(payload) if payload is not None else {},
+            )
+        )
         return rid
 
     async def signal(self, run_id: str, name: str, payload: Any = None) -> None:

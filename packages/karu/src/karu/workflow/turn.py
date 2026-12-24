@@ -11,10 +11,13 @@ from typing import TYPE_CHECKING, Any
 from karu._internal.json import encode_json_str
 from karu.workflow.engine import WorkflowContext
 from karu.workflow.job import QUEUE_TIMER_FIRST
+from karu.workflow.replay import FailureOrigin
 from karu.workflow.types import (
     _UNSET,
     TERMINAL_STATUSES,
     WorkflowCancelledError,
+    WorkflowLeaseLostError,
+    WorkflowNotFoundError,
     WorkflowRun,
     WorkflowStatus,
     _StoreFailedError,
@@ -51,6 +54,7 @@ async def _execute(
     status: WorkflowStatus = "completed"
     result: Any = _UNSET
     error: str | None = None
+    origin = FailureOrigin()
     try:
         result = await workflow_cls().run(ctx, dict(run.payload))
         encode_json_str(result)
@@ -61,7 +65,7 @@ async def _execute(
         if ctx.ended is None and not isinstance(exc, Exception):
             raise
         status = "cancelled" if isinstance(exc, WorkflowCancelledError) else "failed"
-        result, error = _UNSET, error_text(exc)
+        result, error, origin = _UNSET, error_text(exc), FailureOrigin.of(exc)
         if ctx.ended is None and status == "failed":
             span.record_exception(exc)
 
@@ -69,12 +73,34 @@ async def _execute(
     if isinstance(ctx.ended, _TurnLostError):
         return await manager.store.get_run(run.id)
     if isinstance(ctx.ended, _StoreFailedError):
-        raise ctx.ended.error
+        if not ctx.ended.is_permanent:
+            raise ctx.ended.error
+        status, result, origin = "failed", _UNSET, FailureOrigin()
+        error = f"The workflow store refused to go on: {error_text(ctx.ended.error)}"
+        span.record_exception(ctx.ended.error)
     if isinstance(ctx.ended, _SuspendWorkflowError):
         span.set_attribute("karu.workflow.status", "waiting")
         return await _wait(manager, run, ctx.ended)
     span.set_attribute("karu.workflow.status", status)
+    if origin.events:
+        await _save_origin(manager, run, origin)
     return await _finish(manager, run, status, result=result, error=error)
+
+
+async def _save_origin(manager: WorkflowManager, run: WorkflowRun, origin: FailureOrigin) -> None:
+    """Note which failures end the run, for ``retry()``.
+
+    If the worker dies before the run is saved as failed, they are only tried once more.
+    """
+    with contextlib.suppress(WorkflowLeaseLostError, WorkflowNotFoundError):
+        await manager.store.record_event(
+            run.id,
+            "run_failed",
+            run.lease_token or "",
+            {"events": origin.events, "child_run_ids": origin.child_run_ids},
+            lease_token=run.lease_token,
+            now=manager._now(),
+        )
 
 
 async def _wait(

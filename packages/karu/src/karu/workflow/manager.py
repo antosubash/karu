@@ -260,12 +260,12 @@ class WorkflowManager:
         """Reset a run back to pending and re-enqueue it, keeping its completed steps.
 
         Accepts failed and cancelled runs, and stranded ones: a pending or waiting run whose job
-        was lost, or a running one whose worker died. A failed or cancelled run runs its failed
-        steps and children again, also those whose failure the workflow handled.
+        was lost, or a running one whose worker died. The step, wait or child that ended the run
+        is tried again. Failures that the workflow handled stay as they are.
         """
         existing = await self.status(run_id)
         if existing.status in ("failed", "cancelled"):
-            await self._forget_failures(existing)
+            await self._retry_children_behind(existing)
         abandoned = existing.is_abandoned(self._now())
         updated = await self._store.transition_status(
             run_id,
@@ -292,18 +292,16 @@ class WorkflowManager:
         await self._enqueue(run_id, workflow_name=updated.name, queue=updated.queue)
         return updated
 
-    async def _forget_failures(self, run: WorkflowRun) -> None:
+    async def _retry_children_behind(self, run: WorkflowRun) -> None:
+        """Retry the child runs because of which ``run`` ended."""
         for event in await self._store.list_events(run.id):
-            if event.kind != "child":
+            if (event.kind, event.key) != ("run_failed", run.lease_token):
                 continue
-            child = await self._store.get_run(str(event.decode_payload()["child_run_id"]))
-            if child is not None and child.status in ("failed", "cancelled"):
-                with contextlib.suppress(WorkflowError):  # someone else just retried it
-                    await self.retry(child.id)
-        # The key names this ending of the run, so two retries at the same time count as one. A run
-        # cancelled between turns has no lease.
-        ending = run.lease_token or (run.completed_at or run.updated_at).isoformat()
-        await self._store.record_event(run.id, "retry", ending, None, now=self._now())
+            for child_run_id in event.decode_payload()["child_run_ids"]:
+                child = await self._store.get_run(child_run_id)
+                if child is not None and child.status in ("failed", "cancelled"):
+                    with contextlib.suppress(WorkflowError):  # someone else just retried it
+                        await self.retry(child.id)
 
     async def status(self, run_id: str) -> WorkflowRun:
         """Return the current ``WorkflowRun`` snapshot or raise ``WorkflowNotFoundError``."""

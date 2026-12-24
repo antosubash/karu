@@ -292,6 +292,16 @@ class DatabaseWorkflowStore:
         async with self._resolve_db().transaction():
             await self._lock_run(run_id, lease_token)
             await self._insert_event(run_id, kind, key, encoded, self._now(now))
+        event = await self._find_event(run_id, kind, key)
+        if event is None:
+            raise WorkflowNotFoundError(
+                f"Failed to read recorded event ({kind}, {key}) for {run_id!r}."
+            )
+        return event
+
+    async def _find_event(self, run_id: str, kind: str, key: str | None) -> WorkflowEvent | None:
+        if key is None:
+            return None
         row: dict[str, Any] | None = await (
             self._resolve_db()
             .table(self._history_table)
@@ -301,11 +311,7 @@ class DatabaseWorkflowStore:
             .use_writer()
             .first()
         )
-        if row is None:
-            raise WorkflowNotFoundError(
-                f"Failed to read recorded event ({kind}, {key}) for {run_id!r}."
-            )
-        return _row_to_event(row)
+        return None if row is None else _row_to_event(row)
 
     async def _lock_run(self, run_id: str, lease_token: str | None) -> None:
         """Lock the run's row for this transaction, so no other worker can claim it meanwhile."""
@@ -392,6 +398,9 @@ class DatabaseWorkflowStore:
         )
         async with self._resolve_db().transaction():
             await self._lock_run(run_id, lease_token)
+            read = await self._find_event(run_id, "signal", event_key)
+            if read is not None:
+                return True, read.decode_payload()["payload"]
             res = await self._resolve_db().exec(
                 sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
             )
@@ -399,7 +408,7 @@ class DatabaseWorkflowStore:
                 return False, None
             payload = decode_json(str(res.rows[0]["payload_json"]))
             if event_key is not None:
-                encoded = encode_json_str({"timed_out": False, "payload": payload})
+                encoded = encode_json_str({"payload": payload})
                 await self._insert_event(run_id, "signal", event_key, encoded, ts)
         return True, payload
 
@@ -420,6 +429,9 @@ class DatabaseWorkflowStore:
         )
         async with self._resolve_db().transaction():
             await self._lock_run(run_id, lease_token)
+            read = await self._find_event(run_id, "signal_drain", event_key)
+            if read is not None:
+                return list(read.decode_payload())
             res = await self._resolve_db().exec(
                 sql, {"now": self._db_dt(ts), "run_id": run_id, "name": name}
             )

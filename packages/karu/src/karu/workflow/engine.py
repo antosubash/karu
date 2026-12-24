@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import inspect
 import uuid
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, NoReturn
 
@@ -15,7 +14,8 @@ from karu._internal.json import encode_json_str
 from karu.workflow.durations import duration_seconds, parse_backoff, positive_duration
 from karu.workflow.inbox import Inbox
 from karu.workflow.job import QUEUE_TIMER_FIRST
-from karu.workflow.replay import Scope, active_scope, root_scope, stored_key
+from karu.workflow.journal import Journal
+from karu.workflow.replay import FailureOrigin, Scope, active_scope, stored_key
 from karu.workflow.tokens import sign_claim_token
 from karu.workflow.types import (
     FatalStepError,
@@ -23,54 +23,30 @@ from karu.workflow.types import (
     WorkflowCancelledError,
     WorkflowError,
     WorkflowEvent,
-    WorkflowLeaseLostError,
     WorkflowNotFoundError,
     WorkflowRun,
-    WorkflowTimeoutError,
-    _StoreFailedError,
-    _SuspendWorkflowError,
     _TurnEndedError,
-    _TurnLostError,
     clean_name,
     clean_signal_name,
     error_text,
     fatal,
+    workflow_name_of,
 )
 
 __all__ = ["WorkflowContext"]
 
 
-def _is_final(exc: Exception) -> bool:
+def _is_final(exc: BaseException) -> bool:
     """Whether trying again is pointless: ``fatal()``, here or in an inner step, or a cancel."""
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_is_final(inner) for inner in exc.exceptions)
     return isinstance(exc, (FatalStepError, WorkflowCancelledError)) or (
         isinstance(exc, StepFailedError) and exc.fatal
     )
 
 
-def _saved_error(step: str, failure: Mapping[str, Any]) -> WorkflowError:
-    """The exception for a failure in the history: the same in every turn."""
-    if failure["cancelled"]:
-        return WorkflowCancelledError(failure["error"])
-    return StepFailedError(step, failure["error"], fatal=failure["fatal"])
-
-
-class WorkflowContext:
+class WorkflowContext(Journal):
     """Deterministic execution context replaying recorded steps, timers, signals, and children."""
-
-    def __init__(
-        self,
-        run: WorkflowRun,
-        manager: Any,
-        events: Sequence[WorkflowEvent],
-    ) -> None:
-        self._run = run
-        self._manager = manager
-        self._history: dict[tuple[str, str], WorkflowEvent] = {
-            (ev.kind, ev.key): ev for ev in events
-        }
-        self._root = root_scope(self, retries=sum(ev.kind == "retry" for ev in events))
-        self._ended: _TurnEndedError | None = None
-        self._write_lock = asyncio.Lock()
 
     @property
     def run(self) -> WorkflowRun:
@@ -83,125 +59,6 @@ class WorkflowContext:
     @property
     def workflow_name(self) -> str:
         return self._run.name
-
-    # --- Names and history ---
-
-    def _scope(self) -> Scope:
-        # The active scope is another run's when the sync queue runs a child inside a step.
-        scope = active_scope.get()
-        return scope if scope is not None and scope.ctx is self else self._root
-
-    def _enter(
-        self, kind: str, auto: str, explicit: str | None
-    ) -> tuple[str, WorkflowEvent | None]:
-        """Name an operation; return its history key, and its event if an earlier turn saved one.
-
-        A second operation under the same name is refused: it would silently replay the first.
-        """
-        if self._ended is not None:
-            raise self._ended
-        scope = self._scope()
-        if explicit is None:
-            scope.counts[auto] += 1
-            name = f"{auto}:{scope.counts[auto]}"
-        else:
-            name = clean_name(explicit, label=f"{kind} name")
-        if (kind, name) in scope.used:
-            raise WorkflowError(
-                f"Workflow {kind} {name!r} is used twice in {self._run.name!r}: give each {kind} "
-                "its own name (in a loop, include the index)."
-            )
-        scope.used.add((kind, name))
-        key = stored_key(scope.key(name))
-        return key, self._history.get((kind, key))
-
-    def _now(self) -> datetime:
-        ts: datetime = self._manager._now()
-        return ts
-
-    async def _record(self, kind: str, key: str, payload: Any) -> Any:
-        """Save an event and return its payload as later turns will read it."""
-        async with self._storing():
-            event: WorkflowEvent = await self._manager.store.record_event(
-                self._run.id,
-                kind,
-                key,
-                payload,
-                lease_token=self._run.lease_token,
-                now=self._now(),
-            )
-        self._history[(kind, key)] = event
-        return event.decode_payload()
-
-    def _remember(self, kind: str, key: str, payload: Any) -> None:
-        """Keep an event the store recorded with a signal read, for a retry within this turn."""
-        self._history[(kind, key)] = WorkflowEvent(
-            seq=0,
-            run_id=self._run.id,
-            kind=kind,
-            key=key,
-            payload_json=encode_json_str(payload),
-            created_at=self._now(),
-        )
-
-    async def _once(
-        self, kind: str, auto: str, explicit: str | None, make: Callable[[], Any]
-    ) -> Any:
-        """Return the value that ``make`` gave the first time the workflow got here."""
-        key, saved = self._enter(kind, auto, explicit)
-        return saved.decode_payload() if saved else await self._record(kind, key, make())
-
-    # --- Ending the turn ---
-
-    @property
-    def ended(self) -> _TurnEndedError | None:
-        """Why this turn has to end, even if the workflow caught the exception saying so."""
-        return self._ended
-
-    def _end(self, reason: _TurnEndedError) -> _TurnEndedError:
-        """Note why the turn ends, and return the exception to raise."""
-        scope: Scope | None = self._scope()
-        while scope is not None:
-            scope.ended = True
-            scope = scope.outer
-        if self._ended is None:
-            self._ended = reason
-        return reason
-
-    def _suspension(
-        self,
-        *,
-        wake_at: datetime | None = None,
-        waiting_signal: str | None = None,
-        waiting_child_id: str | None = None,
-    ) -> BaseException:
-        """Return the exception that suspends the run until one of these arrives."""
-        if self._scope().in_branch:
-            return WorkflowError("A parallel branch cannot suspend; use leaf step callables.")
-        return self._end(
-            _SuspendWorkflowError(
-                wake_at=wake_at, waiting_signal=waiting_signal, waiting_child_id=waiting_child_id
-            )
-        )
-
-    @contextlib.asynccontextmanager
-    async def _storing(self) -> AsyncGenerator[None]:
-        """Guard a store call: if it fails, the turn ends and the queue repeats it later."""
-        try:
-            # One at a time: parallel branches may share a test's single transaction.
-            async with self._write_lock:
-                yield
-        except (WorkflowLeaseLostError, WorkflowNotFoundError) as exc:
-            raise self._end(_TurnLostError(str(exc))) from exc
-        except Exception as exc:
-            raise self._end(_StoreFailedError(exc)) from exc
-
-    async def _begin_work(self) -> None:
-        """Start nothing new for a run that was cancelled or that another worker took over."""
-        async with self._storing():
-            held = await self._manager._renew_lease(self._run)
-        if not held:
-            raise self._end(_TurnLostError(f"This worker no longer holds run {self._run.id!r}."))
 
     # --- Steps ---
 
@@ -247,21 +104,23 @@ class WorkflowContext:
         is_branch: bool = False,
     ) -> Any:
         scope = self._scope()
-        key, saved = self._enter("step", name, name)
+        _, key, saved = self._enter("step", name, name)
+
+        # Failures come first: an earlier call under this name may have failed before this one.
+        before = scope.attempts[name]
+        failed: WorkflowEvent | None = None  # the last failure of this call
+        while past := self._history.get(self._failure_id(scope, name, scope.attempts[name] + 1)):
+            scope.attempts[name] += 1
+            if (past.kind, past.key) in self._undone:
+                before, failed = scope.attempts[name], None
+                continue
+            failed = past
+            if past.decode_payload()["final"]:
+                scope.used.discard(("step", name))
+                raise self._saved_error(past)
         if saved is not None:
             return saved.decode_payload()
 
-        before = scope.attempts[name]  # those of an earlier call that raised
-        failure: dict[str, Any] = {}  # the last one
-        while past := self._history.get(self._failure_id(scope, name, scope.attempts[name] + 1)):
-            scope.attempts[name] += 1
-            failure = past.decode_payload()
-            if failure["final"]:
-                scope.used.discard(("step", name))
-                raise _saved_error(name, failure)
-
-        cause: Exception | None = None
-        ended: _TurnEndedError | None = None
         async with self._manager._tracer().start_span(
             "workflow.step",
             {
@@ -271,9 +130,10 @@ class WorkflowContext:
             },
         ) as span:
             try:
-                while not failure.get("final"):
-                    if failure:
-                        await self._wait_to_retry(karu_date.parse(failure["retry_at"]))
+                while True:
+                    if failed is not None:
+                        retry_at = failed.decode_payload()["retry_at"]
+                        await self._wait_to_retry(karu_date.parse(retry_at))
                     scope.attempts[name] += 1
                     attempt = scope.attempts[name]
                     try:
@@ -281,44 +141,49 @@ class WorkflowContext:
                             scope.for_attempt(name, attempt, is_branch=is_branch), fn, timeout
                         )
                     except Exception as exc:
-                        cause = exc
                         tried = attempt - before
+                        is_final = tried >= tries or _is_final(exc)
                         delay = backoff[min(tried, len(backoff)) - 1] if backoff else 0.0
-                        failure = await self._record(
+                        failed = await self._record(
                             *self._failure_id(scope, name, attempt),
                             {
+                                "step": name,
                                 "error": error_text(exc),
-                                "final": tried >= tries or _is_final(exc),
+                                "final": is_final,
                                 "fatal": _is_final(exc),
                                 "cancelled": isinstance(exc, WorkflowCancelledError),
                                 "retry_at": (self._now() + timedelta(seconds=delay)).isoformat(),
+                                "child_run_ids": FailureOrigin.of(exc).child_run_ids,
                             },
                         )
+                        if is_final:
+                            span.record_exception(exc)
+                            stop, cause = self._saved_error(failed), exc
+                            scope.used.discard(("step", name))
+                            break
                     else:
-                        return await self._record("step", key, value)
-                if cause is not None:
-                    span.record_exception(cause)
+                        return (await self._record("step", key, value)).decode_payload()
             except _TurnEndedError as exc:
-                ended = exc
+                stop, cause = exc, exc.__cause__
             finally:
                 span.set_attribute("karu.workflow.step.attempts", scope.attempts[name] - before)
         # Raised out here so that the span doesn't show a suspended step as failed.
-        if ended is not None:
-            raise ended
-        scope.used.discard(("step", name))
-        raise _saved_error(name, failure) from cause
+        raise stop from cause
 
     def _failure_id(self, scope: Scope, name: str, attempt: int) -> tuple[str, str]:
         return "step_failed", stored_key(scope.failure_key(name, attempt))
 
     async def _wait_to_retry(self, retry_at: datetime) -> None:
-        """Free the worker during a long backoff where the queue can wake the run up again."""
+        """Free the worker during a long backoff, if the queue can wake the run up again.
+
+        Not inside another step, whose work so far would then run again.
+        """
         delay = retry_at - self._now()
         if delay <= timedelta(0):
             return
         if (
             delay >= QUEUE_TIMER_FIRST
-            and not self._scope().in_branch
+            and self._scope().outer is None
             and self._manager._can_delay_jobs()
         ):
             raise self._suspension(wake_at=retry_at)
@@ -379,13 +244,12 @@ class WorkflowContext:
             resolved[name] = branch_fn
 
         failed = [
-            (event.seq, name, event)
+            event
             for name in resolved
-            if (event := self._history.get(self._failure_id(scope, name, 1))) is not None
+            if (event := self._current_failure("step_failed", name)[1]) is not None
         ]
         if failed:
-            _, name, event = min(failed)
-            raise _saved_error(name, event.decode_payload())
+            raise self._saved_error(min(failed, key=lambda event: event.seq))
 
         tasks = [
             asyncio.create_task(self._run_step(name, branch_fn, is_branch=True))
@@ -406,16 +270,17 @@ class WorkflowContext:
         return Inbox(self, signal_name, schema=schema)
 
     async def _drain_signals(self, signal_name: str, *, key: str | None = None) -> list[Any]:
-        drain_key, saved = self._enter("signal_drain", f"signal_drain:{signal_name}", key)
+        _, drain_key, saved = self._enter("signal_drain", f"signal_drain:{signal_name}", key)
         if saved is not None:
             return list(saved.decode_payload())
-        async with self._storing():
-            items: list[Any] = await self._manager.store.drain_signals(
+        items: list[Any] = await self._store_call(
+            lambda: self._manager.store.drain_signals(
                 self._run.id,
                 signal_name,
                 event_key=drain_key,
                 lease_token=self._run.lease_token,
             )
+        )
         self._remember("signal_drain", drain_key, items)
         return items
 
@@ -472,39 +337,36 @@ class WorkflowContext:
     ) -> Any:
         """Wait durably for an external signal ``name``, optionally raising on timeout."""
         signal = clean_signal_name(name)
-        event_key, saved = self._enter("signal", f"signal:{signal}", key)
+        name, event_key, saved = self._enter("signal", f"signal:{signal}", key)
         if saved is not None:
-            data = saved.decode_payload()
-            if data["timed_out"]:
-                raise WorkflowTimeoutError(f"Workflow signal {signal!r} timed out.")
-            return data["payload"]
+            return saved.decode_payload()["payload"]
+        timeout_key, timed_out = self._current_failure("signal_timeout", name)
+        if timed_out is not None:
+            raise self._saved_error(timed_out)
 
         deadline: datetime | None = None
         if timeout is not None:
-            seconds = duration_seconds(timeout, label="signal timeout")
-            started = self._history.get(("signal_deadline", event_key))
-            limit = (
-                started.decode_payload()
-                if started is not None
-                else await self._record(
-                    "signal_deadline",
-                    event_key,
-                    {"deadline": (self._now() + timedelta(seconds=seconds)).isoformat()},
+            started = self._history.get(("signal_deadline", timeout_key))
+            if started is None:
+                seconds = duration_seconds(timeout, label="signal timeout")
+                ends_at = self._now() + timedelta(seconds=seconds)
+                started = await self._record(
+                    "signal_deadline", timeout_key, {"deadline": ends_at.isoformat()}
                 )
-            )
-            deadline = karu_date.parse(limit["deadline"])
+            deadline = karu_date.parse(started.decode_payload()["deadline"])
 
-        async with self._storing():
-            found, payload = await self._manager.store.consume_signal(
+        found, payload = await self._store_call(
+            lambda: self._manager.store.consume_signal(
                 self._run.id, signal, event_key=event_key, lease_token=self._run.lease_token
             )
+        )
         if found:
-            self._remember("signal", event_key, {"timed_out": False, "payload": payload})
+            self._remember("signal", event_key, {"payload": payload})
             return payload
 
         if deadline is not None and self._now() >= deadline:
-            await self._record("signal", event_key, {"timed_out": True, "payload": None})
-            raise WorkflowTimeoutError(f"Workflow signal {signal!r} timed out.")
+            error = {"error": f"Workflow signal {signal!r} timed out."}
+            raise self._saved_error(await self._record("signal_timeout", timeout_key, error))
 
         raise self._suspension(wake_at=deadline, waiting_signal=signal)
 
@@ -512,13 +374,13 @@ class WorkflowContext:
 
     async def sleep(self, duration: timedelta | float, *, key: str | None = None) -> None:
         """Suspend the workflow durably until ``duration`` has elapsed on the app clock."""
-        seconds = duration_seconds(duration, label="sleep duration")
-        timer = await self._once(
-            "sleep",
-            "sleep",
-            key,
-            lambda: {"wake_at": (self._now() + timedelta(seconds=seconds)).isoformat()},
-        )
+
+        def _timer() -> dict[str, str]:
+            # Only the first turn uses the duration: one computed up to a fixed time shrinks.
+            seconds = duration_seconds(duration, label="sleep duration")
+            return {"wake_at": (self._now() + timedelta(seconds=seconds)).isoformat()}
+
+        timer = await self._once("sleep", "sleep", key, _timer)
         wake_at = karu_date.parse(timer["wake_at"])
         if self._now() < wake_at:
             raise self._suspension(wake_at=wake_at)
@@ -532,35 +394,40 @@ class WorkflowContext:
         queue: str | None = None,
     ) -> Any:
         """Start a durable child workflow and suspend until it reaches a terminal state."""
-        child_key, saved = self._enter("child", "child", key)
-        failure_key = stored_key(self._scope().failure_path + child_key)
-        failed = self._history.get(("child_failed", failure_key))
-        failure = None if failed is None else failed.decode_payload()
-        if failure is None:
-            if saved is not None:
-                child_run_id = str(saved.decode_payload()["child_run_id"])
-            else:
-                child_run_id = await self._start_child(child_key, workflow_cls, payload, queue)
-            async with self._storing():
-                child_run: WorkflowRun | None = await self._manager.store.get_run(child_run_id)
-            if child_run is None:
-                raise WorkflowNotFoundError(f"Child workflow run {child_run_id!r} not found.")
-            if child_run.status == "completed":
-                return child_run.result
-            if child_run.status not in ("failed", "cancelled"):
-                raise self._suspension(waiting_child_id=child_run_id)
-            # Saved, so that retrying the child on its own doesn't change this run's history.
-            is_cancelled = child_run.status == "cancelled"
-            outcome = "was cancelled" if is_cancelled else f"failed: {child_run.error}"
-            failure = await self._record(
-                "child_failed",
-                failure_key,
-                {
-                    "error": f"Child workflow {child_run.name!r} ({child_run_id}) {outcome}",
-                    "cancelled": is_cancelled,
-                },
-            )
-        raise (WorkflowCancelledError if failure["cancelled"] else WorkflowError)(failure["error"])
+        name, child_key, saved = self._enter("child", "child", key)
+        failure_key, failed = self._current_failure("child_failed", name)
+        if failed is not None:
+            raise self._saved_error(failed)
+        child_name = workflow_name_of(workflow_cls)
+        if saved is not None:
+            started = saved.decode_payload()
+            if started["workflow"] != child_name:
+                raise WorkflowError(
+                    f"Workflow child {name!r} was {started['workflow']!r} in an earlier turn and "
+                    f"is now {child_name!r}: a workflow must take the same path in every turn. "
+                    "Give children that start only in some cases their own key."
+                )
+            child_run_id = str(started["child_run_id"])
+        else:
+            child_run_id = await self._start_child(child_key, workflow_cls, payload, queue)
+        child_run: WorkflowRun | None = await self._store_call(
+            lambda: self._manager.store.get_run(child_run_id)
+        )
+        if child_run is None:
+            raise WorkflowNotFoundError(f"Child workflow run {child_run_id!r} not found.")
+        if child_run.status == "completed":
+            return child_run.result
+        if child_run.status not in ("failed", "cancelled"):
+            raise self._suspension(waiting_child_id=child_run_id)
+        # Saved, so that retrying the child on its own doesn't change this run's path.
+        is_cancelled = child_run.status == "cancelled"
+        outcome = "was cancelled" if is_cancelled else f"failed: {child_run.error}"
+        ended = {
+            "error": f"Child workflow {child_name!r} ({child_run_id}) {outcome}",
+            "cancelled": is_cancelled,
+            "child_run_ids": [child_run_id],
+        }
+        raise self._saved_error(await self._record("child_failed", failure_key, ended))
 
     async def _start_child(
         self,
@@ -576,11 +443,13 @@ class WorkflowContext:
         await self._begin_work()
         # A fixed id, so a turn repeated after a crash finds the child it already started.
         child_run_id = uuid.uuid5(uuid.NAMESPACE_OID, f"{self._run.id}:{child_key}").hex
-        async with self._storing():
-            await self._manager._start_child(
+        await self._store_call(
+            lambda: self._manager._start_child(
                 workflow_cls, data, run_id=child_run_id, parent_run_id=self._run.id, queue=queue
             )
-        await self._record("child", child_key, {"child_run_id": child_run_id})
+        )
+        started = {"child_run_id": child_run_id, "workflow": workflow_name_of(workflow_cls)}
+        await self._record("child", child_key, started)
         return child_run_id
 
     async def now(self, *, key: str | None = None) -> datetime:

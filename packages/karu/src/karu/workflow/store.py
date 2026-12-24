@@ -132,7 +132,8 @@ class WorkflowStore(Protocol):
         """Take the oldest unread signal, if any.
 
         With ``event_key``, its ``signal`` history event is recorded atomically, so a worker that
-        dies cannot take a signal without leaving a trace of it.
+        dies cannot take a signal without leaving a trace of it. If that event exists already, its
+        payload is returned and no other signal is taken.
         """
         ...
 
@@ -147,7 +148,7 @@ class WorkflowStore(Protocol):
         """Take every unread signal, oldest first.
 
         With ``event_key``, the batch (even an empty one) is recorded atomically as a
-        ``signal_drain`` history event, for the same reason as in ``consume_signal``.
+        ``signal_drain`` history event, which works as in ``consume_signal``.
         """
         ...
 

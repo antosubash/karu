@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from click.testing import CliRunner
 from rich.console import Console as RichConsole
@@ -367,7 +367,7 @@ async def test_queue_failed_json_on_non_failer_driver() -> None:
 
 def test_http_response_status_code_and_fake_text_kwarg() -> None:
     raw = HttpFake.response(text="boom", status=502, headers={"X-Test": "1"})
-    assert isinstance(raw, httpx.Response)
+    assert isinstance(raw, httpx2.Response)
     wrapped = HttpResponse(raw)
     assert wrapped.status == 502
     assert wrapped.status_code == 502

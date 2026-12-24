@@ -9,7 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any
 
-import httpx
+import httpx2
 import pytest
 from starlette.datastructures import Headers, MutableHeaders
 
@@ -49,7 +49,7 @@ async def test_storage_upload_reuses_bounded_receive_for_chunked_and_kernel_cap(
     app = App(Options(routes=Routes(api=_routes, api_prefix="")))
     signed = disk.temporary_upload_url("up.bin", timedelta(minutes=5), content_type="text/plain")
 
-    class _ChunkedStream(httpx.AsyncByteStream):
+    class _ChunkedStream(httpx2.AsyncByteStream):
         def __init__(self, chunks: list[bytes]) -> None:
             self._chunks = chunks
 

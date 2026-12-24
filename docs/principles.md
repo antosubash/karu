@@ -49,6 +49,7 @@ Let apps use the package's own API. Do not wrap it only to rename it. Record eac
 
 | Package | Where | Why |
 | --- | --- | --- |
+| `httpx2` | Core, in place of `httpx` | The maintained successor of `httpx`, from the Pydantic team, with the same API |
 
 ## Application conventions
 

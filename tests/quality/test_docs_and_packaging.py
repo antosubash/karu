@@ -153,6 +153,12 @@ class BlockOptionalExtras(MetaPathFinder):
                     return spec
         return None
 
+    def find_distributions(self, *args, **kwargs):
+        for finder in self._inner:
+            find_distributions = getattr(finder, "find_distributions", None)
+            if find_distributions is not None:
+                yield from find_distributions(*args, **kwargs)
+
 sys.meta_path[:] = [BlockOptionalExtras(list(sys.meta_path))]
 
 import karu

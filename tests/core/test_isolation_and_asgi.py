@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from io import StringIO
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 
@@ -244,7 +244,7 @@ async def test_uvicorn_real_socket_proxy_headers_false() -> None:
             await asyncio.sleep(0.01)
 
         base = f"http://127.0.0.1:{port}"
-        async with httpx.AsyncClient(base_url=base, timeout=5.0) as client:
+        async with httpx2.AsyncClient(base_url=base, timeout=5.0) as client:
             health = await client.get("/up")
             assert health.status_code == 200
             assert health.text == "ok"

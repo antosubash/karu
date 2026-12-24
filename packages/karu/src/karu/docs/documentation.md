@@ -28,7 +28,7 @@
 
 ## Installation Extras
 
-Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `pydantic`, `jinja2`, `httpx`, `cryptography`, `argon2-cffi`, `python-dotenv`, `python-multipart`, `structlog`, `click`, and `rich`.
+Base install (`pip install karu`) includes `starlette`, `uvicorn[standard]`, `pydantic`, `jinja2`, `httpx2`, `cryptography`, `argon2-cffi`, `python-dotenv`, `python-multipart`, `structlog`, `click`, and `rich`.
 
 | Extra | Packages | Enables |
 | --- | --- | --- |

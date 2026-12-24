@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from starlette.datastructures import MutableHeaders
 
@@ -77,7 +77,7 @@ async def test_response_dict_headers_work_with_downstream_middleware() -> None:
 
 
 # ---------------------------------------------------------------------------
-# GW-002: HttpFake records requests raising httpx.TransportError
+# GW-002: HttpFake records requests raising httpx2.TransportError
 # ---------------------------------------------------------------------------
 
 
@@ -93,8 +93,8 @@ async def test_http_fake_records_transport_errors_for_assertions() -> None:
         with HttpFake() as fake:
             fake.prevent_stray_requests()
 
-            def _timeout(request: httpx.Request) -> httpx.Response:
-                raise httpx.ReadTimeout("timed out", request=request)
+            def _timeout(request: httpx2.Request) -> httpx2.Response:
+                raise httpx2.ReadTimeout("timed out", request=request)
 
             fake.fake("https://slow.test/*", _timeout)
             fake.fake("https://ok.test/*", HttpFake.response(json={"ok": True}))

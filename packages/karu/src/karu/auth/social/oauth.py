@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-import httpx
+import httpx2
 
 from karu._internal.clock import clock_timestamp
 from karu._internal.errors import HttpError
@@ -89,7 +89,7 @@ def validate_oauth_url(url: str, *, allow_http_for_testing: bool = False) -> str
     raise ValueError(f"OAuth endpoint must use HTTPS, got {url!r}.")
 
 
-def decode_provider_json(resp: httpx.Response, endpoint: str) -> Any:
+def decode_provider_json(resp: httpx2.Response, endpoint: str) -> Any:
     """Decode a provider's response, which may be an HTML error page despite its status."""
     try:
         return resp.json()
@@ -117,7 +117,7 @@ class OAuthProvider:
         config: OAuthConfig | None = None,
         *,
         pending_ttl: float = 600.0,
-        transport: httpx.AsyncBaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         allow_http_for_testing: bool = False,
         clock: Clock | None = None,
         id_token_verifier: IdTokenVerifier | None = None,
@@ -139,8 +139,8 @@ class OAuthProvider:
             raise OAuthError(f"OAuth provider {self.name!r} has no default OAuthConfig.")
         return self._config
 
-    def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
+    def _client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
             follow_redirects=False, transport=resolve_http_transport(self._transport), timeout=15.0
         )
 
@@ -233,12 +233,12 @@ class OAuthProvider:
         try:
             async with self._client() as client:
                 return await self._exchange(client, form, cfg, pending)
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise OAuthError(f"Could not reach the OAuth provider {self.name!r}.") from exc
 
     async def _exchange(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         form: Mapping[str, str],
         cfg: OAuthConfig,
         pending: Mapping[str, Any],
@@ -276,7 +276,9 @@ class OAuthProvider:
             raise OAuthError("OAuth userinfo response has no user id.")
         return user
 
-    async def _fetch_userinfo(self, client: httpx.AsyncClient, access_token: str) -> dict[str, Any]:
+    async def _fetch_userinfo(
+        self, client: httpx2.AsyncClient, access_token: str
+    ) -> dict[str, Any]:
         resp = await client.get(
             self.userinfo_url,
             headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},

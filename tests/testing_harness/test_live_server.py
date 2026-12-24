@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 
 from karu import Options, Routes
@@ -28,12 +28,12 @@ async def test_live_server_serves_over_tcp_and_shuts_down() -> None:
         assert server.port > 0
         assert server.url == f"http://127.0.0.1:{server.port}"
         assert server.ws_url.startswith("ws://127.0.0.1:")
-        async with httpx.AsyncClient(base_url=server.url) as http:
+        async with httpx2.AsyncClient(base_url=server.url) as http:
             assert (await http.get("/up")).status_code == 200
             body = (await http.get("/api/hello")).json()
         assert body == {"host": f"127.0.0.1:{server.port}", "env": "testing"}
-    async with httpx.AsyncClient() as http:
-        with pytest.raises(httpx.ConnectError):
+    async with httpx2.AsyncClient() as http:
+        with pytest.raises(httpx2.ConnectError):
             await http.get(server.url_for("/up"))
 
 

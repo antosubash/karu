@@ -27,7 +27,7 @@ async with TestClient(app) as client:
 ```
 
 2. **Tier 2 — `call_asgi` (raw ASGI 3.0 protocol):** sends raw ASGI scopes/messages and returns `ASGIResult` (`text` property, `header(name)`). Pair with `run_lifespan` for low-level streaming, SSE, `413`/`408`, disconnect, and lifespan tests.
-3. **Tier 3 — Live TCP server:** `async with live_server(options) as server:` (from `karu.testing`) serves the app via uvicorn on a free `127.0.0.1` port with the testing env and full lifespan; hit `server.url` with `httpx.AsyncClient`, `websockets` or Playwright.
+3. **Tier 3 — Live TCP server:** `async with live_server(options) as server:` (from `karu.testing`) serves the app via uvicorn on a free `127.0.0.1` port with the testing env and full lifespan; hit `server.url` with `httpx2.AsyncClient`, `websockets` or Playwright.
 
 - **Sessions & CSRF just work:** the cookie jar treats `http://localhost` as a secure context (like browsers), so `Secure` session cookies come back and form POSTs with `_token` pass. A non-loopback `http://` `base_url` drops them with a `UserWarning`.
 - **Inertia visits:** `await client.inertia().get("/")` sends `X-Inertia` + the current `X-Inertia-Version` (a stale/missing version gives `409`); `client.inertia(component="Posts", only=["posts"])` makes partial reloads.

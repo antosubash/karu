@@ -46,7 +46,7 @@ options = Options(routes=Routes(web=web_routes), configure_views=configure_views
 >
 > **Error responses bypass `stacks.web`:** Unmatched `404` responses and global-middleware errors (`400`/`403`) run outside `stacks.web` so invalid hosts or 404 scans never create sessions or run auth lookups. On shared error layouts, expect `auth_user()` to be `None` and `csrf_field()` to emit `value=""` (omit CSRF forms inside error views).
 >
-> **SSR tests with `TestClient` / `httpx`:** Wildcard `Accept: */*` (the `httpx` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
+> **SSR tests with `TestClient` / `httpx2`:** Wildcard `Accept: */*` (the `httpx2` default) resolves to JSON in `wants_json_accept()`. Pass `headers={"Accept": "text/html"}` when testing classic HTML redirects, flash+`303` validation responses, and HTML error pages.
 
 ```python
 from karu import Options

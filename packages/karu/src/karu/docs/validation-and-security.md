@@ -251,7 +251,7 @@ router.middleware(via(api_token_user)).group(api_routes)  # ApiPrincipal only ne
 
 > **`Authenticatable.remember_token()` vs dataclass column name:** Because `Authenticatable` defines a method named `remember_token(self) -> str | None`, a `@model.dataclass` `User` cannot also declare a field named `remember_token`. Name the field `remember_token_hash: Annotated[str | None, model.hidden(name="remember_token")] = None`, pass `remember_token_col="remember_token"` (the default) to `ModelUsers`, and implement `def remember_token(self) -> str | None: return self.remember_token_hash` and `def set_remember_token(self, token: str | None) -> None: self.remember_token_hash = token`.
 >
-> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
+> **HTML redirects vs JSON `401` on `Authenticate`:** `Authenticate` returns `401` JSON when `request.expects_json()` is true (including requests with `Accept: */*`, the `httpx2` / `TestClient` default) and redirects to `redirect_to` when `Accept: text/html` is sent.
 
 ## Social OAuth2 (`karu.auth.social`)
 

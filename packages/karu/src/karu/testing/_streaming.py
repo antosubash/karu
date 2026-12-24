@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+import httpx2
 
 from karu._internal.json import decode_json
 from karu.testing.web import TestResponse
@@ -31,7 +31,7 @@ class ServerSentEvent:
         return decode_json(self.data)
 
 
-class _QueueStream(httpx.AsyncByteStream):
+class _QueueStream(httpx2.AsyncByteStream):
     def __init__(self, queue: asyncio.Queue[bytes | None]) -> None:
         self._queue = queue
 
@@ -82,7 +82,7 @@ class StreamingTestResponse(TestResponse):
                 fields[name] = value
 
 
-def _asgi_scope(request: httpx.Request) -> dict[str, Any]:
+def _asgi_scope(request: httpx2.Request) -> dict[str, Any]:
     return {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -101,8 +101,8 @@ def _asgi_scope(request: httpx.Request) -> dict[str, Any]:
 
 @contextlib.asynccontextmanager
 async def open_stream(
-    app: ASGIApp, request: httpx.Request, *, close_timeout: float = 5.0
-) -> AsyncGenerator[httpx.Response]:
+    app: ASGIApp, request: httpx2.Request, *, close_timeout: float = 5.0
+) -> AsyncGenerator[httpx2.Response]:
     """Run ``app`` for ``request``; yield once headers arrive, disconnect the client on exit."""
     body = await request.aread()
     started: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
@@ -139,7 +139,7 @@ async def open_stream(
     task = asyncio.create_task(run())
     try:
         start = await started
-        yield httpx.Response(
+        yield httpx2.Response(
             int(start["status"]),
             headers=list(start.get("headers", [])),
             stream=_QueueStream(chunks),

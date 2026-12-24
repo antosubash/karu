@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from karu.auth import PasswordBroker, SessionGuard, create_password_reset_tokens_table
 from karu.auth.social import GitHubProvider, OAuthConfig, SocialUser
@@ -72,12 +72,12 @@ class _MemUsers:
 
 
 async def test_sec03_github_provider_rejects_unverified_primary_email() -> None:
-    def handler(req: httpx.Request) -> httpx.Response:
+    def handler(req: httpx2.Request) -> httpx2.Response:
         url = str(req.url)
         if "github.com/login/oauth/access_token" in url:
-            return httpx.Response(200, json={"access_token": "gh-secret-tok"})
+            return httpx2.Response(200, json={"access_token": "gh-secret-tok"})
         if "api.github.com/user/emails" in url:
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json=[
                     {"email": "victim@example.com", "primary": True, "verified": False},
@@ -85,10 +85,10 @@ async def test_sec03_github_provider_rejects_unverified_primary_email() -> None:
                 ],
             )
         if "api.github.com/user" in url:
-            return httpx.Response(200, json={"id": 99, "login": "attacker"})
-        return httpx.Response(404)
+            return httpx2.Response(200, json={"id": 99, "login": "attacker"})
+        return httpx2.Response(404)
 
-    provider = GitHubProvider(transport=httpx.MockTransport(handler))
+    provider = GitHubProvider(transport=httpx2.MockTransport(handler))
     cfg = OAuthConfig("cid", SecretStr("csec"), "https://app.example.com/cb")
     sess = Session()
     sess.put(

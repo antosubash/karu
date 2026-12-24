@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from karu import process
@@ -71,12 +71,12 @@ async def test_process_timeout_kills_descendant_holding_pipes() -> None:
 async def test_httpclient_does_not_retry_non_idempotent_by_default(method: str) -> None:
     calls = 0
 
-    def _handler(_request: httpx.Request) -> httpx.Response:
+    def _handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(503, text="unavailable")
+        return httpx2.Response(503, text="unavailable")
 
-    client = Client().with_transport(httpx.MockTransport(_handler)).retry(2, backoff=0.0)
+    client = Client().with_transport(httpx2.MockTransport(_handler)).retry(2, backoff=0.0)
     try:
         resp = await client.send(method, "https://api.test/items")
         assert resp.status == 503
@@ -88,12 +88,12 @@ async def test_httpclient_does_not_retry_non_idempotent_by_default(method: str) 
 async def test_httpclient_non_idempotent_transport_error_not_retried_by_default() -> None:
     calls = 0
 
-    def _handler(request: httpx.Request) -> httpx.Response:
+    def _handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
-        raise httpx.ConnectError("boom", request=request)
+        raise httpx2.ConnectError("boom", request=request)
 
-    client = Client().with_transport(httpx.MockTransport(_handler)).retry(2, backoff=0.0)
+    client = Client().with_transport(httpx2.MockTransport(_handler)).retry(2, backoff=0.0)
     try:
         with pytest.raises(HttpConnectionError):
             await client.post("https://api.test/items")
@@ -105,16 +105,16 @@ async def test_httpclient_non_idempotent_transport_error_not_retried_by_default(
 async def test_httpclient_retries_non_idempotent_when_opted_in() -> None:
     calls = 0
 
-    def _handler(_request: httpx.Request) -> httpx.Response:
+    def _handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
         if calls < 2:
-            return httpx.Response(503, text="retry")
-        return httpx.Response(201, json={"created": True})
+            return httpx2.Response(503, text="retry")
+        return httpx2.Response(201, json={"created": True})
 
     client = (
         Client()
-        .with_transport(httpx.MockTransport(_handler))
+        .with_transport(httpx2.MockTransport(_handler))
         .retry(2, backoff=0.0, allow_non_idempotent=True)
     )
     try:
@@ -171,7 +171,7 @@ async def test_local_disk_failed_copy_does_not_leak_fd(tmp_path: Path) -> None:
 
 
 async def test_httpclient_parent_close_closes_derived_clients() -> None:
-    transport = httpx.MockTransport(lambda _r: httpx.Response(200, text="ok"))
+    transport = httpx2.MockTransport(lambda _r: httpx2.Response(200, text="ok"))
     parent = Client().with_transport(transport)
     child = parent.base_url("https://api.test").with_header("X-Derived", "1")
     grandchild = child.with_header("X-Grand", "2")

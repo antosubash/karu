@@ -14,7 +14,7 @@ from typing import Annotated, Any, ClassVar, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
@@ -120,15 +120,15 @@ async def test_oauth_id_token_validation_and_atomic_single_use_state() -> None:
     token_payload: dict[str, Any] = {}
     exchange_calls = 0
 
-    async def _handler(req: httpx.Request) -> httpx.Response:
+    async def _handler(req: httpx2.Request) -> httpx2.Response:
         nonlocal exchange_calls
         if req.url.path == "/token":
             exchange_calls += 1
             await asyncio.sleep(0.05)
-            return httpx.Response(200, json=token_payload)
-        return httpx.Response(200, json={"sub": "u1", "email": "a@example.test"})
+            return httpx2.Response(200, json=token_payload)
+        return httpx2.Response(200, json={"sub": "u1", "email": "a@example.test"})
 
-    transport = httpx.MockTransport(_handler)
+    transport = httpx2.MockTransport(_handler)
     verifier_calls: list[str] = []
 
     def _verifier(tok: str, _c: Any) -> dict[str, Any]:

@@ -75,10 +75,10 @@ async def live_server(
 
     ``Options`` get the same testing env as ``TestClient`` (``read_testing_env(env)``); the
     ASGI lifespan runs, readiness is awaited, and shutdown is graceful. ``port=0`` picks a free
-    port. Use ``httpx.AsyncClient(base_url=server.url)``, ``websockets`` or Playwright against it::
+    port. Use ``httpx2.AsyncClient(base_url=server.url)``, ``websockets`` or Playwright against it::
 
         async with live_server(create_options()) as server:
-            async with httpx.AsyncClient(base_url=server.url) as http:
+            async with httpx2.AsyncClient(base_url=server.url) as http:
                 assert (await http.get("/up")).status_code == 200
     """
     app = _build_app(options_or_app, env)

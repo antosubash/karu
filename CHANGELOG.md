@@ -47,6 +47,7 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - SQLAlchemy checks every pooled connection before use (`pool_pre_ping`). `DB_IDLE_PING` and `idle_ping_seconds` are gone.
   - `SecretStr` is a subclass of Pydantic's. The JSON encoder still refuses it.
   - Models that share a class name appear once each in the OpenAPI document, under names that include their module, such as `app__billing__User`, instead of `User` and `User_2`.
+- **Breaking: `httpx2` instead of `httpx`:** `karu.httpclient` and `karu.testing` now use [`httpx2`](https://github.com/pydantic/httpx2), the maintained successor with the same API. Where your code passes `httpx` objects to Karu or catches its exceptions, import `httpx2` instead.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

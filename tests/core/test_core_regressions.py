@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.request import Request as UrlRequest
 
-import httpx
+import httpx2
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
@@ -429,7 +429,7 @@ async def test_post_json_and_scoped_cookie_jar_edge_cases() -> None:
 
     now = datetime(2026, 1, 1, tzinfo=UTC)
     quoted = 'prefs="a; domain=other.example"; Path=/'
-    updates = parse_cookie_expiry_updates(quoted, now, httpx.URL("https://app.example/"))
+    updates = parse_cookie_expiry_updates(quoted, now, httpx2.URL("https://app.example/"))
     assert len(updates) == 1 and updates[0][0][0] == "prefs"
 
     jar = ScopedCookieJar(policy=http.cookiejar.DefaultCookiePolicy(rfc2965=True))

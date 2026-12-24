@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 
 import karu
@@ -98,13 +98,13 @@ async def test_oauth_uses_active_http_fake_and_explicit_transport_wins() -> None
     # Explicit transport takes precedence over active HttpFake.
     explicit_hits: list[str] = []
 
-    def explicit_handler(req: httpx.Request) -> httpx.Response:
+    def explicit_handler(req: httpx2.Request) -> httpx2.Response:
         explicit_hits.append(str(req.url))
         if req.url.path == "/token":
-            return httpx.Response(200, json={"access_token": "tok-explicit"})
-        return httpx.Response(200, json={"sub": "u-explicit"})
+            return httpx2.Response(200, json={"access_token": "tok-explicit"})
+        return httpx2.Response(200, json={"sub": "u-explicit"})
 
-    explicit_provider = GoogleProvider(cfg, transport=httpx.MockTransport(explicit_handler))
+    explicit_provider = GoogleProvider(cfg, transport=httpx2.MockTransport(explicit_handler))
     with HttpFake() as fake:
         fake.prevent_stray_requests()
         async with explicit_provider._client() as client:

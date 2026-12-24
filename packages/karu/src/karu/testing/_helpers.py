@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 
 from karu.web.redirect import _normalize_origin
 
@@ -39,7 +39,7 @@ def build_post_json_kwargs(
             )
         if data is None:
             raw_headers = out.get("headers")
-            hdrs = httpx.Headers(raw_headers) if raw_headers is not None else httpx.Headers()
+            hdrs = httpx2.Headers(raw_headers) if raw_headers is not None else httpx2.Headers()
             if "content-type" not in hdrs:
                 hdrs["Content-Type"] = "application/json"
             out["content"] = b"null"
@@ -53,7 +53,7 @@ def build_post_json_kwargs(
 
 
 def redirect_location_matches(
-    expected: str, actual: str | None, request_url: httpx.URL | None
+    expected: str, actual: str | None, request_url: httpx2.URL | None
 ) -> bool:
     """Match exact Location or same-origin absolute URL (preserving path, query, and fragment)."""
     if actual == expected:
@@ -113,13 +113,13 @@ def fake_file(
     *,
     content_type: str = "application/octet-stream",
 ) -> tuple[str, bytes, str]:
-    """Return an httpx multipart tuple (filename, bytes, content_type)."""
+    """Return an httpx2 multipart tuple (filename, bytes, content_type)."""
     data = content.encode("utf-8") if isinstance(content, str) else content
     return (name, data, content_type)
 
 
 def fake_image(name: str = "photo.png", *, fmt: str | None = None) -> tuple[str, bytes, str]:
-    """Return an httpx multipart tuple with real magic bytes for PNG, JPEG, GIF, or WebP."""
+    """Return an httpx2 multipart tuple with real magic bytes for PNG, JPEG, GIF, or WebP."""
     ext = (fmt or name.rsplit(".", 1)[-1]).lower().lstrip(".")
     if ext not in _FAKE_IMAGES:
         raise ValueError(f"Unsupported fake_image format: {ext!r}. Use png, jpeg, gif, or webp.")

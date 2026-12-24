@@ -12,7 +12,7 @@ from http.cookies import SimpleCookie
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 from starlette.requests import cookie_parser
 
 from karu._internal.clock import ensure_utc
@@ -117,7 +117,7 @@ class ScopedCookieJar(CookieJar):
     def make_cookies(self, response: Any, request: Any) -> Any:
         cookies = super().make_cookies(response, request)
         if is_loopback_host(urlsplit(request.get_full_url()).hostname or ""):
-            # httpx copies the jar into a default-policy CookieJar per request, so the
+            # httpx2 copies the jar into a default-policy CookieJar per request, so the
             # browser's "localhost is a secure context" rule is applied at storage time.
             for cookie in cookies:
                 cookie.secure = False
@@ -162,7 +162,7 @@ def _strip_unsupported_cookie_flags(raw_header: str) -> str:
 def parse_cookie_expiry_updates(
     raw_header: str,
     now: datetime,
-    request_url: httpx.URL,
+    request_url: httpx2.URL,
 ) -> list[tuple[CookieKey, datetime | None]]:
     """Parse Set-Cookie expiry updates; None clears prior expiry for session replacements."""
     updates: list[tuple[CookieKey, datetime | None]] = []
@@ -260,16 +260,18 @@ def _split_cookie_pairs(raw_headers: list[str]) -> list[tuple[str, str]]:
 
 
 def build_request_with_cookies(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     method: str,
     url: str,
     req_cookies: Mapping[str, str],
     kwargs: dict[str, Any],
-) -> httpx.Request:
+) -> httpx2.Request:
     """Select URL-scoped jar cookies via HTTPX, then merge header and per-request overrides."""
-    raw_headers = httpx.Headers(kwargs.get("headers"))
+    raw_headers = httpx2.Headers(kwargs.get("headers"))
     caller_cookie_headers = raw_headers.get_list("cookie")
-    stripped_headers = httpx.Headers([(k, v) for k, v in raw_headers.raw if k.lower() != b"cookie"])
+    stripped_headers = httpx2.Headers(
+        [(k, v) for k, v in raw_headers.raw if k.lower() != b"cookie"]
+    )
     req_kwargs: dict[str, Any] = dict(kwargs)
     req_kwargs["headers"] = stripped_headers
     request = client.build_request(method, url, **req_kwargs)

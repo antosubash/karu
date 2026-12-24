@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 
 from karu import Options, Routes
@@ -32,22 +32,22 @@ from karu.web import Request, Response, json_response
 CONFIG = OAuthConfig("client-1", SecretStr("top-secret"), "https://app.example.com/callback")
 TOKEN = {"access_token": "tok"}
 PROFILE = {"sub": "g-1", "id": "p-1"}
-NO_EMAILS = httpx.Response(404)
+NO_EMAILS = httpx2.Response(404)
 
-type Reply = Callable[[], httpx.Response] | httpx.Response | dict[str, Any]
+type Reply = Callable[[], httpx2.Response] | httpx2.Response | dict[str, Any]
 
 
-def _transport(token: Reply, profile: Reply, emails: Reply) -> httpx.MockTransport:
-    def _handle(request: httpx.Request) -> httpx.Response:
+def _transport(token: Reply, profile: Reply, emails: Reply) -> httpx2.MockTransport:
+    def _handle(request: httpx2.Request) -> httpx2.Response:
         if request.method == "POST":
             reply = token
         else:
             reply = emails if request.url.path.endswith("/emails") else profile
-        if isinstance(reply, httpx.Response):
+        if isinstance(reply, httpx2.Response):
             return reply
-        return httpx.Response(200, json=reply) if isinstance(reply, dict) else reply()
+        return httpx2.Response(200, json=reply) if isinstance(reply, dict) else reply()
 
-    return httpx.MockTransport(_handle)
+    return httpx2.MockTransport(_handle)
 
 
 async def _login(
@@ -66,8 +66,8 @@ async def _login(
     """
     nonces: list[str] = []
 
-    def _token() -> httpx.Response:
-        return httpx.Response(200, json={**TOKEN, "id_token": (id_token or str)(nonces[-1])})
+    def _token() -> httpx2.Response:
+        return httpx2.Response(200, json={**TOKEN, "id_token": (id_token or str)(nonces[-1])})
 
     transport = _transport(_token if id_token else token, profile, emails)
     provider = provider_cls(CONFIG, transport=transport, **options)
@@ -97,8 +97,8 @@ async def _login(
         return result
 
 
-def _refuse_connection() -> httpx.Response:
-    raise httpx.ConnectError("connection refused by 10.0.0.5")
+def _refuse_connection() -> httpx2.Response:
+    raise httpx2.ConnectError("connection refused by 10.0.0.5")
 
 
 @pytest.mark.parametrize(
@@ -109,19 +109,19 @@ def _refuse_connection() -> httpx.Response:
         ({"callback": {"code": ""}}, "Missing OAuth authorization code"),
         ({"callback": {"code": "", "error": "access_denied"}}, "refused the login: access_denied"),
         ({"callback": {"error": "<script>"}}, "refused the login: unknown error"),
-        ({"token": httpx.Response(401, json={"error": "invalid_client"})}, "status 401"),
-        ({"token": httpx.Response(302, headers={"location": "https://evil.test"})}, "status 302"),
+        ({"token": httpx2.Response(401, json={"error": "invalid_client"})}, "status 401"),
+        ({"token": httpx2.Response(302, headers={"location": "https://evil.test"})}, "status 302"),
         (
-            {"token": httpx.Response(200, text="<html>maintenance</html>")},
+            {"token": httpx2.Response(200, text="<html>maintenance</html>")},
             "token endpoint returned",
         ),
-        ({"token": httpx.Response(200, json=["tok"])}, "non-object payload"),
+        ({"token": httpx2.Response(200, json=["tok"])}, "non-object payload"),
         ({"token": {"error": "bad_verification_code"}}, "missing access_token"),
         ({"token": {"access_token": None}}, "missing access_token"),
         ({"token": _refuse_connection}, "Could not reach the OAuth provider"),
-        ({"profile": httpx.Response(503)}, "userinfo request failed with status 503"),
-        ({"profile": httpx.Response(200, text="oops")}, "userinfo endpoint returned invalid JSON"),
-        ({"profile": httpx.Response(200, json=[1])}, "userinfo endpoint returned a non-object"),
+        ({"profile": httpx2.Response(503)}, "userinfo request failed with status 503"),
+        ({"profile": httpx2.Response(200, text="oops")}, "userinfo endpoint returned invalid JSON"),
+        ({"profile": httpx2.Response(200, json=[1])}, "userinfo endpoint returned a non-object"),
         ({"profile": {"email": "someone@example.com"}}, "no user id"),
         ({"profile": _refuse_connection}, "Could not reach the OAuth provider"),
     ],
@@ -144,26 +144,26 @@ async def test_every_provider_needs_a_user_id(provider: type[OAuthProvider]) -> 
     ("emails", "expected"),
     [
         (
-            httpx.Response(200, json=[{"email": "a@b.test", "primary": True, "verified": True}]),
+            httpx2.Response(200, json=[{"email": "a@b.test", "primary": True, "verified": True}]),
             ("a@b.test", True),
         ),
         (
-            httpx.Response(200, json=[{"email": "a@b.test", "primary": True, "verified": False}]),
+            httpx2.Response(200, json=[{"email": "a@b.test", "primary": True, "verified": False}]),
             (None, False),
         ),
-        (httpx.Response(403), (None, None)),
-        (httpx.Response(200, json={"message": "odd"}), (None, None)),
+        (httpx2.Response(403), (None, None)),
+        (httpx2.Response(200, json={"message": "odd"}), (None, None)),
     ],
 )
 async def test_github_uses_only_a_verified_primary_email(
-    emails: httpx.Response, expected: tuple[str | None, bool | None]
+    emails: httpx2.Response, expected: tuple[str | None, bool | None]
 ) -> None:
     result = await _login(GitHubProvider, emails=emails)
     assert result.json() == {"id": "p-1", "email": expected[0], "email_verified": expected[1]}
 
 
 async def test_github_email_page_that_is_not_json() -> None:
-    result = await _login(GitHubProvider, emails=httpx.Response(200, text="<html>"))
+    result = await _login(GitHubProvider, emails=httpx2.Response(200, text="<html>"))
     assert result.status_code == 400
 
 

@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, cast
 
-import httpx
+import httpx2
 import pytest
 from redis.exceptions import RedisError
 from rich.console import Console as RichConsole
@@ -457,14 +457,14 @@ async def test_inertia_preserves_default_and_named_bags_including_collision() ->
 
 
 async def test_redirect_matching_fragments_ports_and_requestless_response() -> None:
-    raw_resp = httpx.Response(302, headers={"Location": "/standalone"})
+    raw_resp = httpx2.Response(302, headers={"Location": "/standalone"})
     TestResponse(raw_resp).assert_redirect("/standalone")
     with pytest.raises(AssertionError):
         TestResponse(raw_resp).assert_redirect("/other")
     with pytest.raises(AssertionError):
-        TestResponse(httpx.Response(302)).assert_redirect("/x")
+        TestResponse(httpx2.Response(302)).assert_redirect("/x")
     with pytest.raises(AssertionError):
-        TestResponse(httpx.Response(302, headers={"Location": "http://a/x"})).assert_redirect("/x")
+        TestResponse(httpx2.Response(302, headers={"Location": "http://a/x"})).assert_redirect("/x")
 
     def routes(r: Router) -> None:
         async def go_frag(_req: Request) -> Response:
@@ -572,7 +572,7 @@ async def test_file_send_ranges_head_fifo_conditional_and_charset(tmp_path: Path
     assert if_none_match_hits(['"other"', 'W/"a,b"'], '"a,b"')
     assert not if_none_match_hits(['"a"'], '"a,b"')
 
-    meta_hdrs = httpx.Headers(
+    meta_hdrs = httpx2.Headers(
         [
             ("ETag", '"e1"'),
             ("Content-Location", "/real.txt"),
@@ -763,7 +763,7 @@ async def test_cookie_domain_isolation_range_digits_etag_disconnect_and_factory_
     assert ("sid", "localhost", "/", True) in expiries
     assert (
         parse_cookie_expiry_updates(
-            "x=1; Domain=0.1; Max-Age=5", now, httpx.URL("http://127.0.0.1/")
+            "x=1; Domain=0.1; Max-Age=5", now, httpx2.URL("http://127.0.0.1/")
         )
         == []
     )

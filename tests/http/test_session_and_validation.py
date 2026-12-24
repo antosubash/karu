@@ -120,10 +120,10 @@ def _asgi_app(
 
 
 async def _httpx_client(asgi_app: Any) -> Any:
-    import httpx
+    import httpx2
 
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=asgi_app),
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=asgi_app),
         base_url="http://localhost",
         follow_redirects=False,
     )
@@ -943,9 +943,9 @@ async def test_precognition_short_circuit_handled_by_kernel_directly() -> None:
 
 
 def test_test_response_assert_session_has() -> None:
-    import httpx
+    import httpx2
 
-    resp = httpx.Response(200, json={"ok": True})
+    resp = httpx2.Response(200, json={"ok": True})
     tr = TestResponse(resp, session_data={"user_id": 7, "flash": "hi"})
     tr.assert_session_has("user_id").assert_session_has("user_id", 7).assert_session_has(
         "flash", "hi"

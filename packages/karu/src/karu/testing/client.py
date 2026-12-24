@@ -10,7 +10,7 @@ from contextlib import AbstractAsyncContextManager, AbstractContextManager, Asyn
 from datetime import datetime
 from typing import Any, Self
 
-import httpx
+import httpx2
 
 from karu._internal.clock import FrozenClock
 from karu._internal.scope import UnitScope
@@ -75,10 +75,10 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         self._original_clock = self._app.clock
         self._clock = self._app.clock if isinstance(self._app.clock, FrozenClock) else FrozenClock()
         self._app.set_clock(self._clock)
-        self._cookies = httpx.Cookies(ScopedCookieJar())
+        self._cookies = httpx2.Cookies(ScopedCookieJar())
         self._cookie_expiries: dict[CookieKey, datetime] = {}
         self._warned_secure: set[str] = set()
-        self._http: httpx.AsyncClient | None = None
+        self._http: httpx2.AsyncClient | None = None
         self._stack: AsyncExitStack | None = None
         self._session_sink_var: contextvars.ContextVar[dict[str, Any] | None] = (
             contextvars.ContextVar("karu_test_session_sink", default=None)
@@ -166,8 +166,8 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
         stack = AsyncExitStack()
         await stack.enter_async_context(self._app)
 
-        transport = httpx.ASGITransport(app=self._asgi_entry)
-        http_client = httpx.AsyncClient(
+        transport = httpx2.ASGITransport(app=self._asgi_entry)
+        http_client = httpx2.AsyncClient(
             transport=transport,
             base_url=self._base_url,
             cookies=self._cookies.jar,
@@ -193,7 +193,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
                 scope[SESSION_SNAPSHOT_SCOPE_KEY] = sink
         await self._app(scope, receive, send)
 
-    def _require_http(self) -> httpx.AsyncClient:
+    def _require_http(self) -> httpx2.AsyncClient:
         if self._http is None:
             raise RuntimeError("TestClient must be used inside `async with TestClient(...) as c:`.")
         return self._http
@@ -203,13 +203,13 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
             self._cookie_expiries, self._require_http().cookies.jar, self._clock.now()
         )
 
-    def _record_cookie_expiries(self, response: httpx.Response) -> None:
+    def _record_cookie_expiries(self, response: httpx2.Response) -> None:
         now = self._clock.now()
         for resp in (*response.history, response):
             try:
                 req_url = resp.request.url
             except RuntimeError:
-                req_url = httpx.URL(self._base_url)
+                req_url = httpx2.URL(self._base_url)
             for header_val in resp.headers.get_list("set-cookie"):
                 self._warn_dropped_secure_cookie(header_val, req_url)
                 for key, expires_at in parse_cookie_expiry_updates(header_val, now, req_url):
@@ -218,7 +218,7 @@ class TestClient(ClientModes, ClientExtrasMixin, ClientFakesMixin):
                     else:
                         self._cookie_expiries[key] = expires_at
 
-    def _warn_dropped_secure_cookie(self, header_val: str, req_url: httpx.URL) -> None:
+    def _warn_dropped_secure_cookie(self, header_val: str, req_url: httpx2.URL) -> None:
         name = insecure_secure_cookie_name(header_val, req_url)
         if name is None or name in self._warned_secure:
             return

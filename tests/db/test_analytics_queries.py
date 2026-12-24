@@ -18,7 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
-import httpx
+import httpx2
 import pytest
 from rich.console import Console as RichConsole
 
@@ -335,11 +335,11 @@ async def test_ssr_client_honors_ambient_http_fake() -> None:
         fake.assert_sent_count(1)
 
     # Explicit transport overrides ambient HttpFake.
-    async def _explicit(_req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"head": [], "body": "<span>explicit</span>"})
+    async def _explicit(_req: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"head": [], "body": "<span>explicit</span>"})
 
     explicit_client = SSRClient(
-        "http://127.0.0.1:13714/render", transport=httpx.MockTransport(_explicit)
+        "http://127.0.0.1:13714/render", transport=httpx2.MockTransport(_explicit)
     )
     with HttpFake() as fake:
         fake.prevent_stray_requests()

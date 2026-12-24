@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 import karu.inertia as inertia_mod
@@ -425,14 +425,14 @@ async def test_all_prop_types_partial_reload_errors_and_big_ints(tmp_path: Path)
 async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) -> None:
     seen_calls = 0
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         nonlocal seen_calls
         seen_calls += 1
         data = json.loads(request.content)
         if data["component"] == "Fail":
-            return httpx.Response(500, text="boom")
+            return httpx2.Response(500, text="boom")
         if data["component"] == "FullRoot":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "head": ["<title>Full SSR</title>"],
@@ -443,7 +443,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
                     ),
                 },
             )
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "head": ["<TITLE>SSR Title</TITLE>", '<meta name="x-ssr" content="1">'],
@@ -451,7 +451,7 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
             },
         )
 
-    ssr = SSRClient("http://ssr.local/render", transport=httpx.MockTransport(handler))
+    ssr = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(handler))
 
     def routes(router: Any) -> None:
         router.inertia("/ok", "Ok", {"a": 1})
@@ -508,15 +508,15 @@ async def test_ssr_title_deduplication_fallback_and_without_ssr(tmp_path: Path) 
 
 
 async def test_ssr_network_error_and_bad_json_fallback() -> None:
-    def boom(_request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("timed out")
+    def boom(_request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectTimeout("timed out")
 
-    c1 = SSRClient("http://ssr.local/render", transport=httpx.MockTransport(boom))
+    c1 = SSRClient("http://ssr.local/render", transport=httpx2.MockTransport(boom))
     assert await c1.render({"component": "X", "props": {}}) is None
 
     c2 = SSRClient(
         "http://ssr.local/render",
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, text="not-json")),
+        transport=httpx2.MockTransport(lambda _: httpx2.Response(200, text="not-json")),
     )
     assert await c2.render({"component": "X", "props": {}}) is None
 

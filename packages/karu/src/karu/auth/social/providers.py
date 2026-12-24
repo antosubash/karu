@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-import httpx
+import httpx2
 
 from karu.auth.social.oauth import (
     OAuthError,
@@ -37,7 +37,9 @@ class GitHubProvider(OAuthProvider):
     default_scopes = ("read:user", "user:email")
     emails_url = "https://api.github.com/user/emails"
 
-    async def _fetch_userinfo(self, client: httpx.AsyncClient, access_token: str) -> dict[str, Any]:
+    async def _fetch_userinfo(
+        self, client: httpx2.AsyncClient, access_token: str
+    ) -> dict[str, Any]:
         profile = await super()._fetch_userinfo(client, access_token)
         if not profile.get("email"):
             resp = await client.get(

@@ -61,8 +61,8 @@ def normalize_url_prefix(prefix: str) -> str:
 
 def split_storage_url(url: str) -> tuple[str, str]:
     """Split ``/files`` or ``https://example.com/files`` into a base URL and a route prefix."""
-    parts = urlsplit(url.strip())
-    base = f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+    parts = urlsplit(url)
+    base = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
     return base, normalize_url_prefix(parts.path)
 
 

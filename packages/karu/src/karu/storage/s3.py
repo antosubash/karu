@@ -37,6 +37,8 @@ from karu.storage.path_safety import (
 
 __all__ = ["S3Config", "S3Disk"]
 
+_STREAM_PART_BYTES = 4 * 1024 * 1024
+
 
 def _import_obstore() -> Any:
     try:
@@ -147,22 +149,34 @@ class S3Disk:
             raise ValueError("chunk_size must be positive.")
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
-        with s3_not_found(obstore, "get_stream", norm):
-            if start == 0 and end is None:
-                result = await obstore.get_async(store, full)
-            elif start == end:
-                await self.stat(norm)
-                return
-            else:
-                byte_range = {"offset": start} if end is None else (start, end)
+        if start == end:
+            await self.stat(norm)
+            return
+        # One long request would run into the timeout when the reader is slow, so the object is
+        # read in parts. ``if_match`` keeps every part on the version the first one came from.
+        options: dict[str, Any] = {}
+        pos = start
+        while end is None or pos < end:
+            part_end = (
+                pos + _STREAM_PART_BYTES if end is None else min(pos + _STREAM_PART_BYTES, end)
+            )
+            with s3_not_found(obstore, "get_stream", norm):
                 try:
-                    result = await obstore.get_async(store, full, options={"range": byte_range})
+                    result = await obstore.get_async(
+                        store, full, options={**options, "range": (pos, part_end)}
+                    )
+                    part = memoryview(await result.bytes_async())
                 except obstore.exceptions.BaseError as exc:
-                    if await self._starts_past_end(norm, start, exc):
+                    if pos == start and await self._starts_past_end(norm, start, exc):
                         return
                     raise
-            async for chunk in result.stream(min_chunk_size=chunk_size):
-                yield bytes(chunk)
+            for offset in range(0, len(part), chunk_size):
+                yield bytes(part[offset : offset + chunk_size])
+            pos += len(part)
+            size = int(result.meta["size"])
+            end = size if end is None else min(end, size)
+            if etag := result.meta.get("e_tag"):
+                options["if_match"] = etag
 
     async def put(
         self,

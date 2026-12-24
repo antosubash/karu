@@ -26,7 +26,6 @@ __all__ = [
     "PathConflictError",
     "PathTraversalError",
     "SignedRequest",
-    "SignedRequestVerifier",
     "StorageError",
     "StorageForbiddenError",
     "VerifiedStorageSignature",
@@ -203,18 +202,3 @@ class Disk(Protocol):
         ``S3Disk`` can't enforce ``content_type``: ``obstore.sign`` doesn't sign headers.
         """
         ...
-
-
-@runtime_checkable
-class SignedRequestVerifier(Protocol):
-    """A disk whose signed URLs Karu verifies itself, as ``mount_storage_routes`` needs."""
-
-    def verify_signed_request(
-        self,
-        method: str,
-        path: str,
-        raw_query: str | bytes,
-        *,
-        content_type: str | None = None,
-        url_prefix: str | None = None,
-    ) -> VerifiedStorageSignature: ...

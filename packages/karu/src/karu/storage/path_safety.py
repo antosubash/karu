@@ -113,6 +113,9 @@ def translate_oserror(exc: OSError, path: str, *, writing: bool = False) -> Exce
         return PathTraversalError(f"Symlink traversal rejected: {path!r}.")
     if exc.errno == errno.ENAMETOOLONG and writing:
         return PathTraversalError(f"Storage path is too long: {path!r}.")
+    if exc.errno == errno.EISDIR or (exc.errno == errno.ENOENT and writing):
+        # Another write took the name, or removed the folder this one was about to use.
+        return PathConflictError(f"Another write got in the way of {path!r}.")
     if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
         return FileNotFoundOnDiskError(f"File not found: {path!r}.")
     if exc.errno == errno.ENOTDIR:
@@ -259,7 +262,10 @@ def open_temp_write_safe(root: Path, rel_path: str) -> tuple[int, str, int, str]
     try:
         prepare_target(parent_fd, leaf, norm)
         tmp_name = f"{TMP_PREFIX}{secrets.token_hex(12)}"
-        tmp_fd = os.open(tmp_name, TMP_WRITE_FLAGS, mode=0o644, dir_fd=parent_fd)
+        try:
+            tmp_fd = os.open(tmp_name, TMP_WRITE_FLAGS, mode=0o644, dir_fd=parent_fd)
+        except OSError as exc:
+            raise translate_oserror(exc, norm, writing=True) from exc
     except BaseException:
         os.close(parent_fd)
         raise
@@ -270,7 +276,10 @@ def replace_temp_safe(parent_fd: int, leaf: str, tmp_name: str, rel_path: str) -
     """Atomically replace target leaf with sibling temp file if leaf is not a symlink."""
     try:
         prepare_target(parent_fd, leaf, rel_path)
-        os.replace(tmp_name, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        try:
+            os.replace(tmp_name, leaf, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        except OSError as exc:
+            raise translate_oserror(exc, rel_path, writing=True) from exc
     except BaseException:
         unlink_temp_safe(parent_fd, tmp_name)
         raise

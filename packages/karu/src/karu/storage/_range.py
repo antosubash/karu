@@ -75,7 +75,9 @@ def _stream_multipart_ranges(
     hdrs["Content-Length"] = str(total_len)
 
     async def _body() -> AsyncIterator[bytes]:
-        for s, e in ranges:
+        for index, (s, e) in enumerate(ranges):
+            if index and (await disk.stat(norm)).etag != meta.etag:
+                raise RuntimeError("File changed while its ranges were being sent.")
             yield hdr_gen(s, e)
             async for chunk in _iter_range(disk, norm, s, e):
                 yield chunk

@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from pydantic import BaseModel
 
-from karu import App, Options, Routes
+from karu import App, Options, Routes, StartupError
 from karu._internal.json import SecretStr
 from karu.config.env import read_testing_env
 from karu.crypt import Encrypter, generate_key
@@ -25,6 +25,7 @@ from karu.storage import (
     PathTraversalError,
     S3Config,
     S3Disk,
+    StorageError,
     StorageManager,
     disk_file,
     guess_content_type,
@@ -84,6 +85,29 @@ async def test_storage_url_settings_set_the_prefix_and_the_host(tmp_path: Path) 
         signed = local.temporary_url("a.txt", _MINUTE)
         assert signed.url.startswith("/private/a.txt?")
         assert (await client.get(signed.url)).content == b"private"
+
+
+@pytest.mark.parametrize(
+    "url", ["files.example.com/storage", "//cdn.example.com/x", "localhost:8000/x", "/x?a=1", ""]
+)
+def test_an_unclear_storage_url_stops_startup(tmp_path: Path, url: str) -> None:
+    with pytest.raises(StartupError, match="STORAGE_PUBLIC_URL"):
+        _app(_public_routes, tmp_path, STORAGE_PUBLIC_URL=url)
+
+
+async def test_a_wrapper_around_a_disk_can_be_mounted(tmp_path: Path) -> None:
+    class Wrapper:
+        def __init__(self, disk: LocalDisk) -> None:
+            self._disk = disk
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._disk, name)
+
+    disk = LocalDisk(tmp_path, encrypter=Encrypter(generate_key()))
+    await disk.put("a.txt", b"x")
+    wrapper: Any = Wrapper(disk)
+    async with TestClient(_app(lambda r: mount_storage_routes(r, wrapper), tmp_path)) as client:
+        assert (await client.get(disk.temporary_url("a.txt", _MINUTE).url)).content == b"x"
 
 
 async def test_a_disk_without_a_key_refuses_signed_requests(tmp_path: Path) -> None:
@@ -207,6 +231,22 @@ async def test_a_range_response_opens_the_file_once(tmp_path: Path) -> None:
     assert opened == [(5, 300_000)]
 
 
+async def test_several_ranges_never_mix_two_versions(tmp_path: Path) -> None:
+    class ReplacedDisk(MemoryDisk):
+        async def get_stream(
+            self, path: str, *, start: int = 0, end: int | None = None, chunk_size: int = 65536
+        ) -> AsyncIterator[bytes]:
+            async for chunk in super().get_stream(path, start=start, end=end):
+                yield chunk
+            await self.put(path, b"b" * 100)
+
+    disk = ReplacedDisk(public=True)
+    await disk.put("a.bin", b"a" * 100)
+    async with TestClient(_app(lambda r: mount_storage_routes(r, disk), tmp_path)) as client:
+        with pytest.raises(RuntimeError, match="File changed"):
+            await client.get("/storage/a.bin", headers={"Range": "bytes=0-1, 50-51"})
+
+
 # --- Keys on the local disk --------------------------------------------------------------------
 
 
@@ -239,6 +279,22 @@ async def test_writes_that_collide_with_a_file_or_folder(tmp_path: Path) -> None
         with pytest.raises(PathConflictError):
             await write
     assert await disk.list() == ["docs/a.txt"]
+
+
+async def test_a_folder_removed_during_a_write_is_a_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from karu.storage import path_safety
+
+    real_prepare = path_safety.prepare_target
+
+    def remove_folder_first(parent_fd: int, leaf: str, rel_path: str) -> None:
+        real_prepare(parent_fd, leaf, rel_path)
+        (tmp_path / "docs").rmdir()
+
+    monkeypatch.setattr(path_safety, "prepare_target", remove_folder_first)
+    with pytest.raises(PathConflictError):
+        await LocalDisk(tmp_path).put("docs/a.txt", b"x")
 
 
 async def test_a_symlink_is_still_refused_as_a_folder(tmp_path: Path) -> None:
@@ -333,6 +389,43 @@ async def test_s3_list_does_not_read_unrelated_folders(monkeypatch: pytest.Monke
         assert await disk.list("doc") == ["doc.txt"]
         assert await disk.list("sub/d") == ["sub/doc.txt"]
         assert listed == [f"{prefix}/doc/".lstrip("/"), f"{prefix}/sub/d/".lstrip("/")]
+
+
+async def test_s3_stream_stays_on_one_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("obstore")
+    from obstore.store import MemoryStore
+
+    monkeypatch.setattr("karu.storage.s3._STREAM_PART_BYTES", 10)
+    disk = S3Disk(S3Config(bucket="b"))
+    disk._store = MemoryStore()
+    await disk.put("a.bin", bytes(range(35)))
+
+    async def read(start: int, end: int | None) -> bytes:
+        return b"".join([c async for c in disk.get_stream("a.bin", start=start, end=end)])
+
+    assert await read(0, None) == bytes(range(35))
+    assert await read(3, 27) == bytes(range(3, 27))
+    assert await read(25, 99) == bytes(range(25, 35))
+    await disk.put("empty.bin", b"")
+    assert [c async for c in disk.get_stream("empty.bin")] == []
+
+    with pytest.raises(StorageError):
+        async for _ in disk.get_stream("a.bin"):
+            await disk.put("a.bin", b"new content, long enough for another part")
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        S3Config(bucket="b", access_key_id="AK"),
+        S3Config(bucket="b", secret_access_key=SecretStr("SK")),
+        S3Config(bucket="b", session_token=SecretStr("T")),
+    ],
+)
+def test_incomplete_s3_keys_are_an_error(config: S3Config) -> None:
+    pytest.importorskip("obstore")
+    with pytest.raises(StorageError, match="incomplete"):
+        S3Disk(config).temporary_url("a.txt", _MINUTE)
 
 
 # --- Fakes -------------------------------------------------------------------------------------

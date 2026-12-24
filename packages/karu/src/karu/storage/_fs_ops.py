@@ -159,7 +159,10 @@ def move_file_safe(root: Path, src: str, dst: str) -> None:
             raise FileNotFoundOnDiskError(f"Not a regular file: {src_norm!r}.")
         dst_pfd, dst_leaf = walk_parent_dir_fd(root_fd, dst_norm, create=True)
         prepare_target(dst_pfd, dst_leaf, dst_norm)
-        os.replace(src_leaf, dst_leaf, src_dir_fd=src_pfd, dst_dir_fd=dst_pfd)
+        try:
+            os.replace(src_leaf, dst_leaf, src_dir_fd=src_pfd, dst_dir_fd=dst_pfd)
+        except OSError as exc:
+            raise translate_oserror(exc, src_norm) from exc
     finally:
         if src_pfd >= 0:
             os.close(src_pfd)

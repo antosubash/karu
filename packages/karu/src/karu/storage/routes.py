@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from email.utils import formatdate
 from pathlib import PurePosixPath
@@ -15,7 +16,6 @@ from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     PathConflictError,
     PathTraversalError,
-    SignedRequestVerifier,
     StorageError,
     StorageForbiddenError,
     VerifiedStorageSignature,
@@ -128,6 +128,12 @@ async def disk_download(
     )
 
 
+def _signature_verifier(disk: Disk) -> Callable[..., VerifiedStorageSignature] | None:
+    # Not an isinstance() check on a protocol, which misses wrappers that use __getattr__.
+    verify = getattr(disk, "verify_signed_request", None)
+    return verify if callable(verify) else None
+
+
 def _verify_request(
     disk: Disk,
     method: str,
@@ -137,10 +143,11 @@ def _verify_request(
     url_prefix: str,
     content_type: str | None = None,
 ) -> VerifiedStorageSignature:
-    if not isinstance(disk, SignedRequestVerifier):
+    verify = _signature_verifier(disk)
+    if verify is None:
         raise StorageForbiddenError("Disk does not support signed route verification.")
     try:
-        return disk.verify_signed_request(
+        return verify(
             method, norm_path, raw_query, content_type=content_type, url_prefix=url_prefix
         )
     except MissingKeyError as exc:
@@ -165,7 +172,7 @@ def _is_public(disk: Disk) -> bool:
 
 
 def _check_verifier_if_private(disk: Disk) -> None:
-    if not _is_public(disk) and not isinstance(disk, SignedRequestVerifier):
+    if not _is_public(disk) and _signature_verifier(disk) is None:
         raise TypeError(
             f"{type(disk).__name__} does not support signed route verification "
             "(verify_signed_request). Use disk_file()/disk_download() or "

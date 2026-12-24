@@ -66,7 +66,13 @@ def build_s3_store(obstore: Any, cfg: S3Config) -> Any:
         "timeout": timedelta(seconds=cfg.timeout),
     }
     extra: dict[str, Any] = {}
-    if cfg.access_key_id or cfg.secret_access_key.get_secret_value():
+    has_id, has_secret = bool(cfg.access_key_id), bool(cfg.secret_access_key.get_secret_value())
+    if has_id != has_secret or (cfg.session_token.get_secret_value() and not has_id):
+        raise StorageError(
+            "S3 keys are incomplete: set both the access key ID and the secret access key, "
+            "or neither to use the credentials of the environment."
+        )
+    if has_id:
         extra["credential_provider"] = _static_credentials(cfg)
     with s3_errors(obstore, "init", cfg.bucket):
         return obstore.store.S3Store(

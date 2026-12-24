@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from karu._internal.json import SecretStr
 from karu.config.env import Env
@@ -57,6 +58,18 @@ def _optional_bool(env: Env, key: str) -> bool | None:
     return env.bool_(key, False)
 
 
+def _storage_url(env: Env, key: str, default: str) -> str:
+    """Read a path (``/files``) or a full URL, and report anything else as a config error."""
+    url = env.string(key, default).strip()
+    parts = urlsplit(url)
+    is_path = url.startswith("/") and not parts.netloc
+    is_full_url = parts.scheme in ("http", "https") and bool(parts.netloc)
+    if not (is_path or is_full_url) or parts.query or parts.fragment:
+        env.report(f"{key} must be a path like '/storage' or a full http(s) URL, got {url!r}.")
+        return default
+    return url
+
+
 def filesystems_from_env(env: Env) -> FilesystemsConfig:
     """Load FilesystemsConfig from an Env snapshot."""
     base = FilesystemsConfig()
@@ -64,8 +77,8 @@ def filesystems_from_env(env: Env) -> FilesystemsConfig:
         default=env.string("FILESYSTEM_DISK", base.default),
         local_root=env.string("STORAGE_LOCAL_ROOT", base.local_root),
         public_root=env.string("STORAGE_PUBLIC_ROOT", base.public_root),
-        local_url=env.string("STORAGE_LOCAL_URL", base.local_url),
-        public_url=env.string("STORAGE_PUBLIC_URL", base.public_url),
+        local_url=_storage_url(env, "STORAGE_LOCAL_URL", base.local_url),
+        public_url=_storage_url(env, "STORAGE_PUBLIC_URL", base.public_url),
         s3_bucket=env.string("S3_BUCKET", base.s3_bucket),
         s3_region=env.string("S3_REGION", base.s3_region),
         s3_endpoint=env.string("S3_ENDPOINT", base.s3_endpoint),

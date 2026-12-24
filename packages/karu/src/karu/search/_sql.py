@@ -26,21 +26,27 @@ __all__ = [
 _NOTHING = raw("1 = 0")
 
 
-def _key(dialect: str, name: str) -> str:
-    """Return the bound value that finds a field: its name, or a JSON path on SQLite."""
-    return name if dialect == "postgresql" else f"$.{encode_json_str(name)}"
-
-
 def _field(param: str) -> str:
     """The JSON value of a field on PostgreSQL, or SQL ``NULL`` when the document lacks it."""
     return f"(CAST(payload_json AS jsonb) -> CAST(:{param} AS text))"
+
+
+def _sqlite_field(column: str, param: str) -> str:
+    """The ``json_each()`` column of a field on SQLite, or ``NULL`` when the document lacks it.
+
+    A JSON path would be shorter, but before 3.46 it can't name a field that contains a quote.
+    """
+    return (
+        f"(SELECT field.{column} FROM json_each(payload_json) AS field "  # noqa: S608
+        f"WHERE field.key = :{param})"
+    )
 
 
 def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
     """Match documents whose field equals ``value``, or is a list containing it."""
     key, val = f"filter_name_{position}", f"filter_value_{position}"
     is_container = isinstance(value, (dict, list))
-    params: dict[str, Any] = {key: _key(dialect, name)}
+    params: dict[str, Any] = {key: name}
     if dialect == "postgresql":
         # For a plain value, @> is true for the value itself and for a list with it.
         operator = "=" if is_container else "@>"
@@ -48,16 +54,17 @@ def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
         if "\\u0000" in params[val].replace("\\\\", ""):
             return _NOTHING  # jsonb has no NUL character, so no document has one either
         return raw(f"coalesce({_field(key)}, 'null') {operator} CAST(:{val} AS jsonb)", params)
-    kind = f"json_type(payload_json, :{key})"
+    kind = _sqlite_field("type", key)
     if is_container:
         params[val] = encode_json_str(value)
-        return raw(
-            f"{kind} IN ('array', 'object') AND json_extract(payload_json, :{key}) = :{val}", params
-        )
-    # json_each() yields a plain value as one row, and a list as one row for each item.
+        value_text = _sqlite_field("value", key)
+        return raw(f"{kind} IN ('array', 'object') AND {value_text} = :{val}", params)
+    # A list has one row for each item, and a plain value has one row without an item.
     has_item = (
-        f"{kind} <> 'object' AND EXISTS (SELECT 1 FROM json_each(payload_json, :{key}) AS item "  # noqa: S608
-        "WHERE item.type IN "
+        "EXISTS (SELECT 1 FROM json_each(payload_json) AS field "  # noqa: S608
+        "LEFT JOIN json_each(iif(field.type = 'array', field.value, '[]')) AS item "
+        f"WHERE field.key = :{key} AND field.type <> 'object' "
+        "AND iif(field.type = 'array', item.type, field.type) IN "
     )
     if value is None:
         return raw(f"({kind} IS NULL OR {has_item} ('null')))", params)
@@ -71,7 +78,10 @@ def field_filter(dialect: str, name: str, value: Any, position: int) -> RawExpr:
         except OverflowError:
             return _NOTHING
     types = "'text'" if isinstance(value, str) else "'integer', 'real'"
-    return raw(f"{has_item} ({types}) AND item.value = :{val})", params)
+    return raw(
+        f"{has_item} ({types}) AND iif(field.type = 'array', item.value, field.value) = :{val})",
+        params,
+    )
 
 
 def field_order(
@@ -89,11 +99,10 @@ def field_order(
         )
         numeric_kinds = "'number', 'boolean'"
     else:
-        kind = f"json_type(payload_json, :{key})"
-        text = f"json_extract(payload_json, :{key})"
+        kind, text = _sqlite_field("type", key), _sqlite_field("value", key)
         numeric_kinds = "'integer', 'real', 'true', 'false'"
         number = f"CASE WHEN {kind} IN ({numeric_kinds}) THEN {text} END"
-    params = {key: _key(dialect, name)}
+    params = {key: name}
     return [
         (raw(f"CASE WHEN coalesce({kind}, 'null') = 'null' THEN 1 ELSE 0 END", params), "asc"),
         (raw(f"CASE WHEN {kind} IN ({numeric_kinds}) THEN 0 ELSE 1 END", params), direction),
@@ -107,12 +116,13 @@ def facet_columns(dialect: str, name: str) -> tuple[RawExpr, RawExpr]:
     if dialect == "postgresql":
         value = f"CAST({_field('facet_name')} AS text)"
     else:
-        kind = "json_type(payload_json, :facet_name)"
+        kind = _sqlite_field("type", "facet_name")
+        content = _sqlite_field("value", "facet_name")
         value = (
             f"CASE WHEN {kind} IN ('true', 'false') THEN {kind} "
-            "ELSE json_quote(json_extract(payload_json, :facet_name)) END"
+            f"WHEN {kind} IN ('array', 'object') THEN {content} ELSE json_quote({content}) END"
         )
-    params = {"facet_name": _key(dialect, name)}
+    params = {"facet_name": name}
     return raw(f"{value} AS value", params), raw(
         f"count(*) OVER (PARTITION BY {value}) AS documents", params
     )

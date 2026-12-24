@@ -1,0 +1,34 @@
+# Upgrading
+
+## Models from 0.1.0
+
+`karu.model` is being replaced by SQLAlchemy's ORM and a small package, `karu.orm`. Both work today. `karu.model` will be removed before the next release, and this page will be complete by then. Your tables and migrations stay as they are.
+
+| In 0.1.0 | Now |
+| --- | --- |
+| `@model.dataclass(table="posts")` | `class Post(Base)` with `__tablename__ = "posts"`, and one `class Base(orm.Model, DeclarativeBase)` per app |
+| `id: Annotated[int \| None, model.pk()] = None` | `id: Mapped[int] = mapped_column(primary_key=True, init=False)` |
+| `model.uuid7_pk()` | the mixin `orm.Uuid7Key`. The key is a `uuid.UUID`, not text |
+| `model.ulid_pk()` | the mixin `orm.UlidKey` |
+| `model.created_at_col()`, `model.updated_at_col()` | the mixin `orm.Timestamps` |
+| `model.soft_delete_col()` | the mixin `orm.SoftDeletes` |
+| `model.json_col()` | `mapped_column(orm.Json)` |
+| `BelongsTo`, `HasOne`, `HasMany` | `relationship()` |
+| `BelongsToMany` | `relationship(secondary=...)` |
+| `MorphTo`, `MorphMany`, `MorphToMany` | not available. Use one nullable foreign key, or one link table, per kind of model |
+| `await model.create(Post, {...})` | `session.add(Post(...))` |
+| `await model.update(post, {...})` | set the attributes inside `db.session()` |
+| `await model.find(Post, id)` | `await session.get(Post, id)` |
+| `await model.find_or_fail(Post, id)` | `await session.get_one(Post, id)` |
+| `await model.delete(post)` | `await session.delete(post)` |
+| `await model.delete(post, force=True)` | `await orm.force_delete(session, post)` |
+| `await model.restore(post)` | `post.deleted_at = None` |
+| `model.query(Post).where("title", "x").get()` | `(await session.scalars(select(Post).where(Post.title == "x"))).all()` |
+| `.with_("author")` | `.options(selectinload(Post.author))` |
+| `.with_trashed()` | `.execution_options(with_trashed=True)` |
+
+Things that behave differently:
+
+- Reading and writing happens inside `async with db.session() as session:`, which is one transaction. Without the block, nothing is saved.
+- An object from an earlier session is saved only after `session.add(post)`.
+- Two objects for the same row are equal only inside one session. Compare their `id` instead.

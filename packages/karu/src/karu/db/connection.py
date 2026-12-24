@@ -11,7 +11,6 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from karu._internal.protocols import NoOpTracer
-from karu.db._session import open_session
 from karu.db._sqlite import begin_as_writer, finish_even_if_cancelled
 from karu.db.cursor import open_db_cursor
 from karu.db.dialect import Dialect
@@ -141,6 +140,8 @@ class DB:
         database refuse changes. When no transaction is open, it may read from a replica and
         doesn't lock SQLite.
         """
+        from karu.db._session import open_session  # karu.orm imports karu.db
+
         async with open_session(self, read_only=read_only) as session:
             yield session
 

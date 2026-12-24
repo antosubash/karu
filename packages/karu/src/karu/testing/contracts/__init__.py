@@ -29,6 +29,7 @@ from karu.testing.contracts.model import (
     contract_model_relationships,
 )
 from karu.testing.contracts.notification import contract_notification_channel
+from karu.testing.contracts.orm import contract_orm_models
 from karu.testing.contracts.queue import contract_queue_driver
 from karu.testing.contracts.queue_batches import contract_batch_repository
 from karu.testing.contracts.rate import contract_atomic_window_counter
@@ -61,6 +62,7 @@ __all__ = [
     "contract_model_morphs_and_json",
     "contract_model_relationships",
     "contract_notification_channel",
+    "contract_orm_models",
     "contract_postgres_concurrent_index",
     "contract_queue_driver",
     "contract_replicas_and_sticky",

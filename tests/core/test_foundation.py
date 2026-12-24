@@ -10,6 +10,7 @@ import re
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -479,6 +480,12 @@ def test_urls_raw_path_signing_duplicates_ignore_rotation_and_route_keys() -> No
 
 
 def test_models_and_sets_with_a_secret_are_refused_as_json() -> None:
+    class Key(Enum):
+        LIVE = SecretStr("sek")
+
+    with pytest.raises(TypeError, match="Refusing to serialize"):
+        encode_json({"key": Key.LIVE})
+
     class Login(BaseModel):
         token: SecretStr
 

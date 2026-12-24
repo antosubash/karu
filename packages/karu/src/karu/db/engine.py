@@ -44,19 +44,8 @@ def _build_psycopg_async_creator(
     sa_url: str,
     password_provider: PasswordProvider,
 ) -> Callable[[], Awaitable[Any]]:
-    parsed = sa.make_url(sa_url)
-    base_kwargs: dict[str, Any] = {
-        k: v
-        for k, v in (
-            ("host", parsed.host),
-            ("port", parsed.port),
-            ("user", parsed.username),
-            ("dbname", parsed.database),
-        )
-        if v is not None
-    }
-    for key, val in parsed.query.items():
-        base_kwargs[key] = val[0] if isinstance(val, tuple) else val
+    url = sa.make_url(sa_url)
+    _, base_kwargs = url.get_dialect(_is_async=True)().create_connect_args(url)
 
     async def _async_creator() -> Any:
         import psycopg
@@ -64,7 +53,8 @@ def _build_psycopg_async_creator(
         pw = password_provider()
         if inspect.isawaitable(pw):
             pw = await pw
-        return await psycopg.AsyncConnection.connect(**base_kwargs, password=pw)
+        kwargs: dict[str, Any] = {**base_kwargs, "password": pw}
+        return await psycopg.AsyncConnection.connect(**kwargs)
 
     return _async_creator
 
@@ -175,10 +165,9 @@ async def execute_standalone[T](
     """Execute fn on a standalone connection with lost-connection retry policy."""
     max_attempts = 2 if (idempotent or (not is_write and retry_safe)) else 1
     for attempt in range(max_attempts):
-        start, err, conn, connected = time.perf_counter(), None, None, False
+        start, err, conn = time.perf_counter(), None, None
         try:
             conn = await engine.connect()
-            connected = True
             if is_write:
                 async with conn.begin():
                     return await fn(conn)
@@ -191,7 +180,7 @@ async def execute_standalone[T](
                     await conn.invalidate(exc)
             if attempt + 1 < max_attempts and lost:
                 continue
-            if not connected and _is_connect_exc(exc):
+            if conn is None and _is_connect_exc(exc):
                 raise translate_db_error(exc, dialect_name) from exc
             raise_mapped(exc, only_db=True)
         finally:

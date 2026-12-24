@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import secrets
 from collections.abc import Mapping, Sequence
@@ -16,13 +18,14 @@ from karu._internal.errors import HttpError
 from karu._internal.fakes import resolve_http_transport
 from karu._internal.json import SecretStr
 from karu._internal.protocols import Clock
-from karu.auth.social._security import consume_pending_atomic
+from karu._internal.scope import get_attr_without_masking
+from karu.session.stores import CookieSessionStore
 from karu.web.redirect import redirect
 from karu.web.request import Request
 from karu.web.response import Response
 
 if TYPE_CHECKING:
-    from karu.auth.social._authlib import AsyncOAuth2Client, SigningKeys
+    from karu.auth.social._authlib import AsyncOAuth2Client
 
 __all__ = [
     "PENDING_LOGIN_SESSION_KEY",
@@ -137,7 +140,7 @@ class OAuthProvider:
         clock: Clock | None = None,
     ) -> None:
         try:
-            from karu.auth.social._authlib import SigningKeys
+            from karu.auth.social import _authlib
         except ImportError as exc:
             raise ImportError(
                 "Social login requires the optional 'social' extra: pip install 'karu[social]'."
@@ -145,12 +148,13 @@ class OAuthProvider:
 
         if bool(self.jwks_url) != bool(self.issuers):
             raise ValueError(f"OAuth provider {self.name!r} needs both jwks_url and issuers.")
+        self._authlib = _authlib
         self._config = config
         self._pending_ttl = max(30.0, float(pending_ttl))
         self._transport = transport
         self._allow_http = bool(allow_http_for_testing)
         self._clock = clock
-        self._keys: SigningKeys | None = SigningKeys(self.jwks_url) if self.jwks_url else None
+        self._keys = _authlib.SigningKeys(self.jwks_url) if self.jwks_url else None
         for ep in (self.authorize_url, self.token_url, self.userinfo_url, self.jwks_url):
             if ep:
                 validate_oauth_url(ep, allow_http_for_testing=self._allow_http)
@@ -161,9 +165,7 @@ class OAuthProvider:
         return self._config
 
     def _client(self, cfg: OAuthConfig) -> AsyncOAuth2Client:
-        from karu.auth.social._authlib import AsyncOAuth2Client
-
-        return AsyncOAuth2Client(
+        return self._authlib.AsyncOAuth2Client(
             cfg.client_id,
             cfg.client_secret.get_secret_value(),
             token_endpoint_auth_method="client_secret_post",  # noqa: S106
@@ -185,8 +187,6 @@ class OAuthProvider:
         scopes: Sequence[str] = (),
     ) -> Response:
         """Initiate OAuth2 redirect using dynamic cfg and bind pendingLogin in session."""
-        from karu.auth.social._authlib import authorization_url
-
         sess = request.session
         if sess is None:
             raise OAuthError("OAuth redirect requires an active session.")
@@ -207,7 +207,7 @@ class OAuthProvider:
         }
         sess.put(PENDING_LOGIN_SESSION_KEY, pending)
 
-        location = authorization_url(
+        location = self._authlib.authorization_url(
             self.authorize_url,
             client_id=cfg.client_id,
             redirect_uri=cfg.redirect_uri,
@@ -219,14 +219,50 @@ class OAuthProvider:
         return redirect(location, status=302)
 
     async def _consume_pending(self, request: Request, cfg: OAuthConfig) -> dict[str, Any]:
-        return await consume_pending_atomic(
-            request,
-            PENDING_LOGIN_SESSION_KEY,
-            self.name,
-            cfg.client_id,
-            clock_timestamp(self._clock),
-            OAuthError,
-        )
+        """Take the pending login out of the session, so a second callback can't use it."""
+        now = clock_timestamp(self._clock)
+        sess = request.session
+        if sess is None:
+            raise OAuthError("OAuth callback requires an active session.")
+        pending = sess.pull(PENDING_LOGIN_SESSION_KEY)
+        if not isinstance(pending, Mapping):
+            raise OAuthError("Missing or already-consumed OAuth pending login state.")
+        if pending.get("provider") != self.name:
+            raise OAuthError("OAuth provider mismatch.")
+        if pending.get("client_id") != cfg.client_id:
+            raise OAuthError("OAuth client_id mismatch.")
+        expires_at = pending.get("expires_at")
+        if not isinstance(expires_at, (int, float)) or now > float(expires_at):
+            raise OAuthError("OAuth pending login state has expired.")
+        expected_state = str(pending.get("state", ""))
+        provided_state = request.query_params.get("state", "")
+        if not expected_state or not hmac.compare_digest(
+            expected_state.encode("utf-8"), provided_state.encode("utf-8")
+        ):
+            raise OAuthError("Invalid OAuth state parameter.")
+
+        remaining_ttl = max(1.0, float(expires_at) - now)
+        app = request.app
+        if app is not None:
+            from karu.session._resolve import request_session_store
+
+            store = request_session_store(request)
+            if (
+                store is not None
+                and not isinstance(store, CookieSessionStore)
+                and callable(getattr(store, "write", None))
+            ):
+                app_cfg = getattr(app, "config", None)
+                lifetime = float(getattr(getattr(app_cfg, "session", None), "lifetime", 7200.0))
+                await store.write(sess.id, sess.all(), lifetime, user_id=sess.user_id)
+
+            cache = get_attr_without_masking(app, "cache")
+            if cache is not None and callable(getattr(cache, "add", None)):
+                state_hash = hashlib.sha256(expected_state.encode("utf-8")).hexdigest()
+                if not await cache.add(f"oauth_state:{state_hash}", True, ttl=remaining_ttl):
+                    raise OAuthError("OAuth state has already been consumed.")
+
+        return dict(pending)
 
     async def user(self, request: Request) -> SocialUser:
         """Complete the OAuth2 callback using this provider's default config."""
@@ -256,8 +292,6 @@ class OAuthProvider:
         self, client: AsyncOAuth2Client, code: str, cfg: OAuthConfig, pending: Mapping[str, Any]
     ) -> SocialUser:
         """Trade the authorization code for a token and fetch the user it belongs to."""
-        from karu.auth.social import _authlib
-
         token = await self._fetch_token(client, code, cfg, pending)
         claims = None
         if token.get("id_token") is not None:
@@ -265,7 +299,7 @@ class OAuthProvider:
 
         try:
             profile = await self._fetch_userinfo(client)
-        except _authlib.OAuthError as exc:
+        except self._authlib.OAuthError as exc:
             # Such as one that has expired already, or isn't a bearer token.
             raise OAuthError("OAuth client can't use the access token it was given.") from exc
         if claims is not None and profile.get("sub", claims["sub"]) != claims["sub"]:
@@ -279,8 +313,6 @@ class OAuthProvider:
     async def _fetch_token(
         self, client: AsyncOAuth2Client, code: str, cfg: OAuthConfig, pending: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        from karu.auth.social import _authlib
-
         params: dict[str, Any] = {}
         if self.use_pkce:
             params["code_verifier"] = str(pending.get("pkce_verifier", ""))
@@ -292,7 +324,7 @@ class OAuthProvider:
                 redirect_uri=cfg.redirect_uri,
                 **params,
             )
-        except _authlib.OAuthError as exc:
+        except self._authlib.OAuthError as exc:
             raise OAuthError(f"OAuth token exchange failed: {_error_code(exc.error)}.") from exc
         except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -311,8 +343,6 @@ class OAuthProvider:
         pending: Mapping[str, Any],
     ) -> Mapping[str, Any]:
         """Return the id_token's claims once its signature, issuer, audience and nonce hold."""
-        from karu.auth.social import _authlib
-
         if self._keys is None:
             raise OAuthError(
                 f"OAuth provider {self.name!r} returned an id_token: set its jwks_url and issuers."
@@ -322,7 +352,7 @@ class OAuthProvider:
             raise OAuthError("Missing expected OAuth nonce for id_token verification.")
         try:
             decoded = await self._keys.decode(client, token["id_token"])
-            return _authlib.check_claims(
+            return self._authlib.check_claims(
                 decoded,
                 issuers=self.issuers,
                 client_id=cfg.client_id,
@@ -330,7 +360,7 @@ class OAuthProvider:
                 access_token=token["access_token"],
                 now=clock_timestamp(self._clock),
             )
-        except _authlib.JoseError as exc:
+        except self._authlib.JoseError as exc:
             raise OAuthError(f"OAuth id_token is not valid: {exc.error}.") from exc
         except httpx2.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -349,13 +379,12 @@ class OAuthProvider:
         return payload
 
     def _parse_user(self, raw: dict[str, Any], token_data: Mapping[str, Any]) -> SocialUser:
-        verified = raw.get("email_verified")
         return self._build_user(
             raw,
             token_data,
             id=raw.get("sub") or raw.get("id"),
             email=raw.get("email"),
-            email_verified=verified if isinstance(verified, bool) else None,
+            email_verified=raw.get("email_verified"),
             name=raw.get("name"),
             avatar=raw.get("picture"),
         )
@@ -367,16 +396,16 @@ class OAuthProvider:
         *,
         id: Any,
         email: Any = None,
-        email_verified: bool | None = None,
+        email_verified: Any = None,
         name: Any = None,
         avatar: Any = None,
     ) -> SocialUser:
-        """Build the user from a provider's fields, dropping any that isn't text."""
+        """Build the user from a provider's fields, dropping values of the wrong type."""
         expires_in = token_data.get("expires_in")
         return SocialUser(
             id=str(id or ""),
             email=_text(email),
-            email_verified=email_verified,
+            email_verified=email_verified if isinstance(email_verified, bool) else None,
             name=_text(name),
             avatar=_text(avatar),
             access_token=str(token_data.get("access_token", "")),

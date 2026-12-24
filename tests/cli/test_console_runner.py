@@ -15,6 +15,7 @@ from rich.text import Text
 from karu import Options, Routes
 from karu.config import read_testing_env
 from karu.console import Console, ConsoleContext, help_text, parse_params
+from karu.console._click import parse, split_params
 from karu.console.builtin import default_commands
 from karu.middleware import Next
 from karu.routing import Router
@@ -347,12 +348,10 @@ def test_option_values_are_converted_and_checked() -> None:
         "words": ("bob",),
         "limit": 3.0,
         "dry_run": False,
-        "force": False,
-        "isolated": None,
     }
     assert parse_params(command, ["--limit", "-.2"])["limit"] == -0.2
-    assert parse_params(command, ["--isolated"])["isolated"] == 0
-    assert parse_params(command, ["--isolated=5"])["isolated"] == 5
+    assert split_params(parse(command, ["--isolated"]).params)[2] == 0
+    assert split_params(parse(command, ["--isolated=5"]).params)[2] == 5
     with pytest.raises(click.UsageError, match="requires an argument"):
         parse_params(command, ["--limit"])
 
@@ -366,9 +365,10 @@ def test_db_seed_accepts_both_names_of_the_seeder_option() -> None:
 
 def test_a_bare_isolated_option_leaves_the_next_argument_alone() -> None:
     command = _Declared()
-    parsed = parse_params(command, ["--isolated", "bob", "--", "--isolated"])
-    assert parsed["isolated"] == 0
-    assert parsed["words"] == ("bob", "--isolated")
+    parsed = parse(command, ["--isolated", "bob", "--", "--isolated"])
+    own, _force, isolated_code = split_params(parsed.params)
+    assert isolated_code == 0
+    assert own["words"] == ("bob", "--isolated")
 
 
 async def test_files_opened_by_click_are_open_while_the_command_runs(tmp_path: Path) -> None:

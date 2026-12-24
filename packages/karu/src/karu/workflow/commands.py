@@ -29,9 +29,7 @@ __all__ = [
 _VALID_STATUSES = ACTIVE_STATUSES | TERMINAL_STATUSES
 
 
-def _hours(raw: str | timedelta) -> timedelta:
-    if isinstance(raw, timedelta):
-        return raw
+def _hours(raw: str) -> timedelta:
     try:
         value = timedelta(hours=float(raw))
     except OverflowError as exc:

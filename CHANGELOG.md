@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** a field that is missing or empty now says `The {field} field is required.` instead of `Field required` or `Input should be a valid string`. Translate the new sentence, and update tests that expect the old ones.
+- **Breaking:** a field that is missing or empty now says `The {field} field is required.` instead of `Field required` or `Input should be a valid string`. Translate the new sentence, and update tests that expect the old ones. An empty upload is now of error type `file_type`, so a `messages()` entry for its `value_error` needs that key instead.
 - **Breaking:** `request.validate()` refuses a body that is neither JSON nor a form with a `415`, instead of ignoring it. Broken JSON is a `400` instead of an error under `__root__`.
 - **Breaking:** a page number below 1 or past the database's largest offset raises `InvalidPageError` (a `400`). Before, the first was a `500` and the second an empty page.
 - A `GET` with a bad query and no page to go back to shows a `422` page, instead of redirecting to a page without the error.

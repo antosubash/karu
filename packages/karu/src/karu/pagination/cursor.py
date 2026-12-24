@@ -304,7 +304,10 @@ async def cursor_paginate_query[T](
     if tie_breaker is not None and _row_key(tie_breaker) != _row_key(order_column):
         columns += (tie_breaker,)
 
-    parsed = read_cursor(cursor, len(columns), keys=0 if tie_breaker is None else 1)
+    parsed = read_cursor(cursor, len(columns))
+    # A joined table's tie-breaker may be NULL, but not along with everything before it.
+    if parsed is not None and tie_breaker is not None and set(parsed.values) == {None}:
+        raise InvalidCursorError("The cursor doesn't name a row.")
     sort_dir = cursor_direction(direction, parsed)
     aliases = select_aliases(query)
     q, keys = _select_keys(replace(query, orders=()), columns, aliases)
@@ -367,14 +370,9 @@ def cursor_direction(direction: str, cursor: Cursor | None) -> str:
     return "desc" if wanted == "asc" else "asc"
 
 
-def read_cursor(cursor: str | Cursor | None, columns: int, *, keys: int) -> Cursor | None:
-    """Decode a cursor and check that it holds a value for each sort column.
-
-    The last ``keys`` columns identify a row, so their values can't be NULL.
-    """
+def read_cursor(cursor: str | Cursor | None, columns: int) -> Cursor | None:
+    """Decode a cursor and check that it holds a value for each sort column."""
     parsed = Cursor.decode(cursor) if isinstance(cursor, str) else cursor
     if parsed is not None and len(parsed.values) != columns:
         raise InvalidCursorError("The cursor doesn't fit this list's sort column and tie-breaker.")
-    if parsed is not None and None in parsed.values[columns - keys :]:
-        raise InvalidCursorError("The cursor doesn't name a row.")
     return parsed

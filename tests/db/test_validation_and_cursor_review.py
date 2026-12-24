@@ -402,7 +402,7 @@ async def test_a_page_the_database_cannot_reach_is_a_client_error(db: DB, page: 
         assert error.value.status_code == 400
 
 
-@pytest.mark.parametrize("values", [[None], [None, None], ["a", None]])
+@pytest.mark.parametrize("values", [[None], [None, None]])
 async def test_a_cursor_that_names_no_row_is_refused(db: DB, values: list[object]) -> None:
     await db.exec("CREATE TABLE rows_t (id INTEGER, title TEXT)")
     order = "title" if len(values) == 2 else "id"
@@ -573,3 +573,25 @@ async def test_a_distinct_join_must_select_what_it_is_sorted_by(db: DB) -> None:
         await cursor_paginate_query(query, order_column="people.name")
     page = await cursor_paginate_query(query, order_column="people.name", tie_breaker=None)
     assert page.items == [{"name": "n1"}, {"name": "n2"}]
+
+
+async def test_a_cursor_may_end_in_a_null_from_a_joined_table(db: DB) -> None:
+    await db.exec("CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT)")
+    await db.exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, post_id INTEGER)")
+    for number in (1, 2):
+        await db.table("posts").insert({"id": number, "title": f"t{number}"})
+    joined = db.table("posts").left_join("notes", "notes.post_id", "=", "posts.id")
+    query = joined.select("posts.title")
+
+    first = await cursor_paginate_query(
+        query, order_column="posts.title", tie_breaker="notes.id", per_page=1
+    )
+    second = await cursor_paginate_query(
+        query,
+        order_column="posts.title",
+        tie_breaker="notes.id",
+        per_page=1,
+        cursor=first.next_cursor,
+    )
+
+    assert [row["title"] for row in second.items] == ["t2"]

@@ -60,8 +60,10 @@ def _resolve_target(
 ) -> tuple[Any, str]:
     leaf = ctx.field_names[-1]
     if is_mapped(target):
+        import sqlalchemy as sa
+
         name = column or leaf
-        if not hasattr(target, name):
+        if not hasattr(target, name) or name in sa.inspect(target).relationships:
             model = getattr(target, "__name__", target)
             raise TypeError(
                 f"{model} has no column {name!r}: pass column= to the rule, "

@@ -8,6 +8,7 @@ import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from karu._internal.errors import ClientDisconnectedError, HttpError, ValidationError
 from karu.i18n._translate import current_locale, tr, translate_detail
@@ -139,10 +140,15 @@ def _is_bad_address(request: Request, exc: ValidationError) -> bool:
     """
     if not getattr(exc, "of_query", False) or request.is_inertia:
         return False
-    referer = request.headers.get("referer", "")
     scheme = "https" if request.is_secure else "http"
-    safe = is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme)
-    return not safe or referer == request.full_url
+    referer = request.headers.get("referer", "")
+    if is_safe_redirect(referer, allowed_host=request.host, allowed_scheme=scheme):
+        return referer == request.full_url
+    # Without a Referer, a form on this page still shows in the session's last one.
+    last = getattr(request.session, "previous_url", lambda: None)()
+    if not last or last == request.full_url:
+        return True
+    return urlsplit(last).path != urlsplit(request.full_url).path
 
 
 def render_error(

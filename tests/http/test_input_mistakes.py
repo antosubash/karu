@@ -156,3 +156,11 @@ async def test_exists_on_a_field_that_is_no_column_says_what_to_pass() -> None:
     with pytest.raises(TypeError, match="pass column="):
         await Exists(_User).check(1, context)
     assert field("assignee_id", Exists(_User, column="id"))
+
+
+async def test_a_form_without_a_referer_returns_to_its_own_page(client: TestClient) -> None:
+    await client.get("/search", headers={"accept": HTML})
+
+    response = await client.get("/search?status=bogus", headers={"accept": HTML})
+
+    assert response.status_code == 303

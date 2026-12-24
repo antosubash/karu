@@ -73,7 +73,9 @@ async def cursor_paginate[T](
     """
     check_per_page(per_page)
     columns: list[Any] = _sort_columns(query, order_by)
-    parsed = read_cursor(cursor, len(columns), keys=len(_primary_key(query)))
+    parsed = read_cursor(cursor, len(columns))
+    if parsed is not None and None in parsed.values[-len(_primary_key(query)) :]:
+        raise InvalidCursorError("The cursor doesn't name a row.")
     sort_dir = cursor_direction(direction, parsed)
     dialect = session.get_bind().dialect.name
     if dialect == "sqlite":

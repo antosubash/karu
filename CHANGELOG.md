@@ -41,6 +41,14 @@ Feature-complete `v0.2.0` release of **Karu** adding scoped feature flags, multi
   - `abortf()` is gone: use `abort(404, f"...")`.
   - Functions that take the request name it `request` instead of `r`, which matters where you pass it by keyword: `inertia.render(..., request=request)`.
 - **Breaking: `StartupError` is an `ExceptionGroup`:** `except*` works on it and its traceback shows every collected error. It no longer accepts an empty list, and a subclass with its own arguments must override `__new__` instead of `__init__`. `errors` still works and is the same as `exceptions`.
+- **Storage fixes:**
+  - A URL signed for one built-in disk no longer works on another. Before, a file uploaded through a URL of the private `local` disk could end up on `public`. Signed URLs made before the upgrade stop working. New `STORAGE_LOCAL_URL` and `STORAGE_PUBLIC_URL` set the path, and optionally the host, of each disk's URLs.
+  - Files from private disks are sent with `Cache-Control: private, no-cache`, and text files with `charset=utf-8`. `a.csv.gz` is served as gzip instead of CSV.
+  - A `Range` download reads the file once, so it can't mix two versions, and on S3 it is one request instead of one per 64 KiB.
+  - `LocalDisk` no longer trips over folders that became empty, and reports a key below a file as missing. Very long names and numbers, and a disk without a key, give a 4xx response instead of a 500.
+  - `S3Disk` never combines configured keys with an unrelated `AWS_SESSION_TOKEN` (new `S3_SESSION_TOKEN`), and `list("name")` no longer reads the whole bucket.
+- **File inputs left empty count as missing:** A required `UploadedFile` now fails validation, and an optional one is `None`. `FileRule` no longer reads the whole file to check its type.
+- **Breaking: Custom storage disks:** `get_stream()` takes `start=` and `end=`, and `verify_signed_request()` must accept `url_prefix=`. `StorageFake` is now a `MemoryDisk` instead of a wrapper around one, and `client.fake_disk()` replaces the app's default disk instead of always `local`.
 - **Breaking: Resend removed:** `ResendTransport`, `MAIL_MAILER=resend` and `RESEND_API_KEY` are gone, because Karu no longer ships integrations that need an outside service (see the scope in `docs/implementation-plan.md`). Use `smtp` with your provider's SMTP server, or register your own `Transport` with `Options(mailers=...)`.
 - **Leaner optional extras:** Dropped unused `mysql` and `websockets` optional extras (PostgreSQL and SQLite only).
 - **CI & release hardening:** Added `otel` to dev extras, switched CI Postgres service to `pgvector/pgvector:pg17`, added `--cov=karu` coverage reporting in CI, expanded live Postgres/pgvector test coverage and optional-extra isolation tests, and expanded `release.yml` with bare-wheel smoke checks, `_starter_template` frontend checks, and a `pytest` verification gate.

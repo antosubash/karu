@@ -22,11 +22,14 @@ class FilesystemsConfig:
     default: str = "local"
     local_root: str = "storage/app"
     public_root: str = "storage/app/public"
+    local_url: str = "/storage"
+    public_url: str = "/storage"
     s3_bucket: str = ""
     s3_region: str = "us-east-1"
     s3_endpoint: str = ""
     s3_access_key: str = ""
     s3_secret_key: SecretStr = field(default_factory=lambda: SecretStr(""))
+    s3_session_token: SecretStr = field(default_factory=lambda: SecretStr(""))
     s3_allow_http: bool = False
     s3_connect_timeout: float = 10.0
     s3_timeout: float = 30.0
@@ -61,11 +64,14 @@ def filesystems_from_env(env: Env) -> FilesystemsConfig:
         default=env.string("FILESYSTEM_DISK", base.default),
         local_root=env.string("STORAGE_LOCAL_ROOT", base.local_root),
         public_root=env.string("STORAGE_PUBLIC_ROOT", base.public_root),
+        local_url=env.string("STORAGE_LOCAL_URL", base.local_url),
+        public_url=env.string("STORAGE_PUBLIC_URL", base.public_url),
         s3_bucket=env.string("S3_BUCKET", base.s3_bucket),
         s3_region=env.string("S3_REGION", base.s3_region),
         s3_endpoint=env.string("S3_ENDPOINT", base.s3_endpoint),
         s3_access_key=env.string("S3_ACCESS_KEY_ID", base.s3_access_key),
         s3_secret_key=env.secret("S3_SECRET_ACCESS_KEY", ""),
+        s3_session_token=env.secret("S3_SESSION_TOKEN", ""),
         s3_allow_http=env.bool_("S3_ALLOW_HTTP", base.s3_allow_http),
         s3_force_path_style=_optional_bool(env, "S3_FORCE_PATH_STYLE"),
         s3_connect_timeout=env.duration("S3_CONNECT_TIMEOUT", base.s3_connect_timeout),

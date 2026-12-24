@@ -25,6 +25,7 @@ from karu.storage.contracts import (
     FileNotFoundOnDiskError,
     Metadata,
     SignedRequest,
+    StorageError,
     guess_content_type,
     validate_byte_range,
 )
@@ -56,6 +57,7 @@ class S3Config:
     region: str = "us-east-1"
     access_key_id: str = ""
     secret_access_key: SecretStr = field(default_factory=lambda: SecretStr(""))
+    session_token: SecretStr = field(default_factory=lambda: SecretStr(""))
     prefix: str = ""
     allow_http: bool = False
     connect_timeout: float = 10.0
@@ -113,29 +115,52 @@ class S3Disk:
         if end == start:
             await self.stat(norm)
             return b""
-        range_exc_cls = getattr(obstore.exceptions, "GenericError", obstore.exceptions.BaseError)
         with s3_not_found(obstore, "get_range", norm):
             try:
                 return bytes(await obstore.get_range_async(store, full, start=start, end=end))
-            except range_exc_cls as exc:
-                if is_range_out_of_bounds(exc):
-                    try:
-                        size = (await self.stat(norm)).size
-                    except FileNotFoundOnDiskError:
-                        raise
-                    except Exception:
-                        raise exc from None
-                    if start >= size:
-                        return b""
+            except obstore.exceptions.BaseError as exc:
+                if await self._starts_past_end(norm, start, exc):
+                    return b""
                 raise
 
-    async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
+    async def _starts_past_end(self, norm: str, start: int, exc: Exception) -> bool:
+        """Whether a ranged read failed only because ``start`` is at or past the object's end."""
+        if not is_range_out_of_bounds(exc):
+            return False
+        try:
+            return start >= (await self.stat(norm)).size
+        except FileNotFoundOnDiskError:
+            raise
+        except StorageError:
+            return False
+
+    async def get_stream(
+        self,
+        path: str,
+        *,
+        start: int = 0,
+        end: int | None = None,
+        chunk_size: int = 65536,
+    ) -> AsyncIterator[bytes]:
+        validate_byte_range(start, end)
         if chunk_size <= 0:
             raise ValueError("chunk_size must be positive.")
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
         with s3_not_found(obstore, "get_stream", norm):
-            result = await obstore.get_async(store, full)
+            if start == 0 and end is None:
+                result = await obstore.get_async(store, full)
+            elif start == end:
+                await self.stat(norm)
+                return
+            else:
+                byte_range = {"offset": start} if end is None else (start, end)
+                try:
+                    result = await obstore.get_async(store, full, options={"range": byte_range})
+                except obstore.exceptions.BaseError as exc:
+                    if await self._starts_past_end(norm, start, exc):
+                        return
+                    raise
             async for chunk in result.stream(min_chunk_size=chunk_size):
                 yield bytes(chunk)
 
@@ -241,14 +266,12 @@ class S3Disk:
                 except FileNotFoundError:
                     return dir_keys
             return [norm_prefix, *dir_keys]
-        parent_rel = norm_prefix.rsplit("/", 1)[0] if "/" in norm_prefix else ""
-        if self._prefix:
-            parent_full: str | None = (
-                f"{self._prefix}/{parent_rel}/" if parent_rel else f"{self._prefix}/"
-            )
-        else:
-            parent_full = f"{parent_rel}/" if parent_rel else None
-        return filter_listed_keys(await self._list_raw(obstore, store, parent_full), prefix)
+        # No such folder, so match names in the parent folder, without reading its subfolders.
+        parent = "/".join(p for p in (self._prefix, norm_prefix.rpartition("/")[0]) if p)
+        with s3_errors(obstore, "list", norm_prefix):
+            listing = await obstore.list_with_delimiter_async(store, parent or None)
+        siblings = [self._strip_prefix(meta["path"]) for meta in listing["objects"]]
+        return filter_listed_keys(siblings, prefix)
 
     def url(self, path: str) -> str:
         _, full = self._full_key(path)
@@ -256,7 +279,10 @@ class S3Disk:
         if self._config.public_url:
             return f"{self._config.public_url.rstrip('/')}/{quoted}"
         if self._config.endpoint:
-            return f"{self._config.endpoint.rstrip('/')}/{self._config.bucket}/{quoted}"
+            base = self._config.endpoint.rstrip("/")
+            if self._config.force_path_style is False:
+                return f"{base}/{quoted}"  # obstore expects the bucket in the endpoint here
+            return f"{base}/{self._config.bucket}/{quoted}"
         return f"https://{self._config.bucket}.s3.{self._config.region}.amazonaws.com/{quoted}"
 
     def temporary_url(
@@ -266,7 +292,11 @@ class S3Disk:
         *,
         filename: str | None = None,
     ) -> SignedRequest:
-        """Sign a GET URL; warns on ``filename`` (unsupported by ``obstore.sign``)."""
+        """Sign a GET URL; warns on ``filename`` (unsupported by ``obstore.sign``).
+
+        Without static keys, signing can fetch role credentials over the network. Call it through
+        ``asyncio.to_thread()`` then, so that it doesn't block the event loop.
+        """
         if filename is not None:
             warnings.warn(
                 "S3Disk.temporary_url() ignores filename= because obstore.sign() does not support "
@@ -285,6 +315,11 @@ class S3Disk:
     def temporary_upload_url(
         self, path: str, expires_in: timedelta, *, content_type: str | None = None
     ) -> SignedRequest:
+        """Sign a PUT URL; see ``temporary_url()`` for use without static keys.
+
+        ``content_type`` is only returned as the header to send. The URL accepts any other type
+        too, so check ``stat()`` after the upload when the type matters.
+        """
         obstore, store = self._ensure_store()
         norm, full = self._full_key(path)
         with s3_errors(obstore, "temporary_upload_url", norm):

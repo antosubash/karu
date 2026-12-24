@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -58,11 +58,6 @@ def build_s3_store(obstore: Any, cfg: S3Config) -> Any:
     s3_cfg: dict[str, Any] = {"region": cfg.region}
     if cfg.endpoint:
         s3_cfg["endpoint"] = cfg.endpoint
-    if cfg.access_key_id:
-        s3_cfg["aws_access_key_id"] = cfg.access_key_id
-    secret = cfg.secret_access_key.get_secret_value()
-    if secret:
-        s3_cfg["aws_secret_access_key"] = secret
     if cfg.force_path_style is not None:
         s3_cfg["virtual_hosted_style_request"] = not cfg.force_path_style
     client_opts: dict[str, Any] = {
@@ -70,12 +65,31 @@ def build_s3_store(obstore: Any, cfg: S3Config) -> Any:
         "connect_timeout": timedelta(seconds=cfg.connect_timeout),
         "timeout": timedelta(seconds=cfg.timeout),
     }
+    extra: dict[str, Any] = {}
+    if cfg.access_key_id or cfg.secret_access_key.get_secret_value():
+        extra["credential_provider"] = _static_credentials(cfg)
     with s3_errors(obstore, "init", cfg.bucket):
         return obstore.store.S3Store(
             bucket=cfg.bucket,
             config=s3_cfg,
             client_options=client_opts,
+            **extra,
         )
+
+
+def _static_credentials(cfg: S3Config) -> Callable[[], dict[str, Any]]:
+    """Provide exactly the configured keys.
+
+    ``obstore`` fills settings that are left out from ``AWS_*`` variables, so keys passed as
+    settings could be sent together with an unrelated ``AWS_SESSION_TOKEN``.
+    """
+    credentials = {
+        "access_key_id": cfg.access_key_id,
+        "secret_access_key": cfg.secret_access_key.get_secret_value(),
+        "token": cfg.session_token.get_secret_value() or None,
+        "expires_at": None,
+    }
+    return lambda: credentials
 
 
 def extract_s3_content_type(res: Any) -> str | None:

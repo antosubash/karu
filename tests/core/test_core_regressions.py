@@ -136,8 +136,10 @@ class _ShrinkingDisk:
     async def get_range(self, path: str, start: int, end: int) -> bytes:
         return b"01234567"[start:end]
 
-    async def get_stream(self, path: str, *, chunk_size: int = 65536) -> AsyncIterator[bytes]:
-        yield b"01234567"
+    async def get_stream(
+        self, path: str, *, start: int = 0, end: int | None = None, chunk_size: int = 65536
+    ) -> AsyncIterator[bytes]:
+        yield b"01234567"[start:end]
 
     async def put(self, path: str, data: bytes | str, *, content_type: str | None = None) -> None:
         pass

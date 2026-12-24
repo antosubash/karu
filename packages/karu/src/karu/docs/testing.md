@@ -45,7 +45,7 @@ async def test_over_tcp() -> None:
 - Lifecycle & time: `travel(delta_or_dt_or_seconds)` (timedelta, datetime, or a number of seconds; anything else raises `TypeError`), `freeze_time(dt=None)`, `wait_background(timeout=None)` (also awaits in-flight `cache.flexible()` background refreshes), `tick(name)` (run a registered `Tick` once; ticks never autostart under TestClient), `scope(with_finish=True)`, `get_route(name, *params, **named)`.
 - DB & CLI: `refresh_database(seed=False, statement_savepoints=True, fresh=False, scope=True)`, `seed_once(seeders=None, mute_events=False)`, `command()` (returns `CommandTester`; invoke `await client.command().run("schedule:list")` to get a `CommandResult`).
 - Request modes: `acting_as(user)` and `without_csrf()` (see below).
-- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name="local")`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_workflows()`, `lottery(sequence)`.
+- Fakes & lottery: `fake_events(except_=())`, `fake_queue()`, `fake_disk(name=None)`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, `fake_workflows()`, `lottery(sequence)`.
 - WebSockets: `async with client.websocket(path, headers=None, cookies=None, timeout=5.0) as ws:` drives a WebSocket route in-process (sends the client's cookie jar, so session auth applies) with `send_text`/`send_json`/`send_bytes`, `receive`/`receive_text`/`receive_json`, and `close(code)`. A server close (or a rejected handshake on enter) raises `WebSocketClosed` with `.code`.
 
 `TestResponse` assertions:
@@ -117,7 +117,7 @@ async def client():
 | --- | --- | --- |
 | `EventFake` | `with client.fake_events(except_=()) as fake:` | `assert_dispatched`, `assert_dispatched_times`, `assert_not_dispatched`, `assert_nothing_dispatched` |
 | `QueueFake` | `with client.fake_queue() as fake:` | `assert_pushed`, `assert_pushed_times`, `assert_pushed_on`, `assert_not_pushed`, `assert_nothing_pushed`, `assert_chained`, `assert_batched`, `assert_batched_job`, `assert_batched_job_times`, `assert_listener_queued(listener, pred=None)`, `assert_listener_not_queued`; read back with `pushed(Cls=None)`, `queued_listeners(listener=None)` |
-| `StorageFake` | `fake = client.fake_disk(name="local")` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
+| `StorageFake` | `fake = client.fake_disk()` | `assert_exists`, `assert_missing`, `assert_content`, `assert_size`, `assert_count` (+ full `Disk` interface) |
 | `HttpFake` | `with client.fake_http() as fake:` | `fake`, `response`, `sequence`, `prevent_stray_requests`, `assert_sent`, `assert_sent_count`, `assert_not_sent`, `assert_nothing_sent` |
 | `ProcessFake` | `with client.fake_process() as fake:` | `fake`, `result`, `sequence`, `prevent_stray_processes`, `assert_ran`, `assert_ran_times`, `assert_not_ran`, `assert_nothing_ran` |
 | `BroadcastFake` | `with client.fake_broadcast() as fake:` (or `karu.testing.fake_broadcast(app_or_client)`) | `assert_broadcast(EventCls or name, on=None, times=None, where=None, queued=None, except_socket=None)`, `assert_broadcast_on(channel, event=None)`, `assert_not_broadcast`, `assert_nothing_broadcast`, `broadcasts(event=None, on=None)` |
@@ -133,7 +133,7 @@ To read what a mail contained (for example a link to follow), use `sent()`: `[ma
 
 `MailFake` predicates (`assert_sent(pred)`, `assert_queued(Cls, pred)`, …) receive a view of the *built* message: `m.subject`, `m.to`, `m.cc`, `m.html`, `m.has_to(email)`, … come from the resolved `Message` (so `lambda m: m.subject == "Welcome"` works for a plain `Email()`), while attributes the message lacks fall through to your `Mailable` (`m.order`), and `isinstance(m, MyMailable)` still holds.
 
-`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, and `fake_workflows()` (also `async with`) are context managers; `fake_disk()` installs the fake disk immediately on `app.storage`. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
+`fake_events()`, `fake_queue()`, `fake_http()`, `fake_process()`, `fake_mail()`, `fake_broadcast()`, `features()` / `fake_features()`, `fake_notifications()`, `fake_search()`, and `fake_workflows()` (also `async with`) are context managers; `fake_disk()` installs the fake immediately on `app.storage`, in place of the app's default disk or the one you name. For upload tests, `karu.testing` also exports `fake_file` (returns a `(filename, bytes, content_type)` tuple directly) and `fake_image`.
 
 ## Contract Suites (`karu.testing.contracts`)
 

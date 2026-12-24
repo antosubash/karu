@@ -164,13 +164,16 @@ async def parse_form_data(
             raise PayloadTooLargeError(msg) from exc
         raise BadRequestError(msg) from exc
 
-    if not transforms:
-        return raw_form
-    transformed: list[tuple[str, str | UploadFile]] = [
-        (k, apply_transforms(v, transforms, k) if isinstance(v, str) else v)
-        for k, v in raw_form.multi_items()
-    ]
-    return FormData(transformed)
+    items: list[tuple[str, str | UploadFile]] = []
+    for key, value in raw_form.multi_items():
+        if isinstance(value, str):
+            items.append((key, apply_transforms(value, transforms, key) if transforms else value))
+        elif value.filename or value.size:
+            items.append((key, value))
+        else:
+            # A file input left empty arrives as a part with no name and no content.
+            await value.close()
+    return FormData(items)
 
 
 async def decode_request_json(

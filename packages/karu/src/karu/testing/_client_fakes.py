@@ -34,7 +34,8 @@ class ClientFakesMixin:
     def fake_queue(self) -> QueueFake:
         return QueueFake(self._app.queue)
 
-    def fake_disk(self, name: str = "local") -> StorageFake:
+    def fake_disk(self, name: str | None = None) -> StorageFake:
+        """Replace the named disk, or the app's default disk, with a fake."""
         return self._app.storage.fake(name)
 
     def fake_http(self) -> HttpFake:

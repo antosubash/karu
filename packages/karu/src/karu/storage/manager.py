@@ -53,24 +53,26 @@ class StorageManager:
 
     def fake(self, name: str | None = None) -> StorageFake:
         """Swap the named (or default) disk for an isolated ``StorageFake``."""
-        from karu.storage.memory import MemoryDisk
         from karu.testing.storage import StorageFake
 
-        def _unwrap(disk: Disk | None) -> Disk | None:
-            return disk.disk if isinstance(disk, StorageFake) else disk
-
         target = self._default_name if name is None else name
-        existing = _unwrap(self._disks.get(target))
-        fallback = (
-            existing if existing is not None else _unwrap(self._disks.get(self._default_name))
+        existing = self._disks.get(target)
+        # A disk that signs its own URLs, such as S3, has no encrypter to pass on.
+        signer = next(
+            (
+                disk
+                for disk in (existing, self._disks.get(self._default_name), *self._disks.values())
+                if getattr(disk, "_encrypter", None) is not None
+            ),
+            None,
         )
-        memory = MemoryDisk(
+        fake_disk = StorageFake(
+            name=getattr(existing, "_name", target),
             public=bool(getattr(existing, "public", False)),
             url_prefix=getattr(existing, "_url_prefix", "/storage"),
             base_url=getattr(existing, "_base_url", ""),
-            encrypter=getattr(fallback, "_encrypter", None),
-            clock=getattr(fallback, "_clock", None),
+            encrypter=getattr(signer, "_encrypter", None),
+            clock=getattr(existing, "_clock", None) or getattr(signer, "_clock", None),
         )
-        fake_disk = StorageFake(memory)
         self._disks[target] = fake_disk
         return fake_disk

@@ -110,6 +110,26 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
             streamed.extend(piece)
         require_capability(bytes(streamed) == b"".join(payload_parts), "stream round-trip mismatch")
 
+        for start, end, expected in (
+            (8, None, b"chunk-2-chunk-3"),
+            (6, 10, b"1-ch"),
+            (16, 99, b"chunk-3"),
+            (4, 4, b""),
+            (23, None, b""),
+        ):
+            part = b"".join(
+                [p async for p in disk.get_stream(k_stream, start=start, end=end, chunk_size=5)]
+            )
+            require_capability(
+                part == expected, f"get_stream(start={start}, end={end}) mismatch: {part!r}"
+            )
+
+        # A key below an existing file is a missing key
+        below = f"{k_txt}/nested.txt"
+        require_capability(not await disk.exists(below), "exists() below a file must be False")
+        require_capability(await disk.list(f"{below}/") == [], "list() below a file must be empty")
+        await disk.delete(below)
+
         # List with prefix
         docs_prefix = _key("docs/")
         listed = await disk.list(docs_prefix)
@@ -135,6 +155,13 @@ async def contract_disk_operations(disk: Disk, *, prefix: str = "") -> None:
         require_capability(not await disk.exists(k_moved), "delete() did not remove file")
         await disk.delete(k_moved)
         await disk.delete(k_missing)
+
+        # A folder name can be a key once the files below it are gone
+        k_folder = _key("archive")
+        require_capability(await disk.list(k_folder) == [], "list() reports an emptied folder")
+        created.append(k_folder)
+        await disk.put(k_folder, b"file")
+        require_capability(await disk.get(k_folder) == b"file", "put() on an emptied folder")
     finally:
         for key in created:
             with suppress(Exception):

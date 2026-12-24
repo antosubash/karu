@@ -14,12 +14,19 @@ from karu.storage import LocalDisk, mount_storage_routes
 disk = LocalDisk("storage/app/public", public=True, url_prefix="/storage")
 ```
 
+- **Built-in disks:** `local` (private) and `public` both build URLs under `/storage`, without a host. To mount both, give one its own path, such as `STORAGE_LOCAL_URL=/files` with `mount_storage_routes(router, "local", prefix="/files")`. For links in emails, set the full address, such as `STORAGE_PUBLIC_URL=https://example.com/storage`.
+- **Your own disks:** pass `encrypter=` so the disk can sign URLs, and `name=` when it shares its `url_prefix` with another disk. The name is part of the signature, so a URL signed for one disk is refused by the other.
+- **Content types:** a local disk has nowhere to keep the `content_type` given to `put()`, `put_stream()` or a signed upload, so it serves files by their extension. Use a key with the right extension.
+- **Files and folders:** a key can't be both. Writing `docs` while `docs/a.txt` exists, or the other way around, raises `PathConflictError` (409).
+
 Use `mount_storage_routes()` or `return await disk_file(..., request=request)` / `return await disk_download(..., request=request)` (both are async) to serve files safely. Every streamed file response sets:
 
 - `Content-Security-Policy: sandbox; default-src 'none'` (`SANDBOX_CSP`)
 - `X-Content-Type-Options: nosniff` (`NOSNIFF_VALUE`)
 - `Accept-Ranges: bytes` (when size is known), quoted `ETag` (when metadata provides one), and `Last-Modified` (when metadata provides one).
-- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_range(path, start, end)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
+- `Cache-Control: private, no-cache` for a disk that isn't public, so a CDN or proxy can't keep serving a file after its signed URL expired.
+- `charset=utf-8` for `text/*` types that don't name a charset.
+- When `request` is supplied (automatic in `mount_storage_routes()`), `If-None-Match` returns `304 Not Modified` on `GET`/`HEAD` (and `412 Precondition Failed` on non-`GET`/`HEAD`), and `GET` `Range` / `If-Range` requests stream `206 Partial Content` via `disk.get_stream(path, start=..., end=...)` (returning `400` on malformed ranges or `416` with `Content-Range: bytes */<size>` when unsatisfiable).
 - Sanitized `Content-Disposition` via `safe_content_disposition(filename, *, disposition="attachment")` (when a `filename` is supplied; note `disposition=`, not `attachment=True`).
 
 ### S3 Disk (`S3Disk`)
@@ -46,11 +53,15 @@ s3 = S3Disk(
 
 > **S3 presigned download filenames:** `obstore.sign()` does not support `response-content-disposition` overrides, so `S3Disk.temporary_url(..., filename=...)` emits a `UserWarning` and ignores `filename`. Serve downloads that require a forced `Content-Disposition` filename through an authenticated route using `disk_download()`. `S3Disk.stat()` reads stored `Content-Type` metadata via `obstore.get_async(..., options={"head": True})`, falling back to `guess_content_type()` when absent.
 >
+> **S3 presigned uploads:** S3 accepts any `Content-Type` on a URL from `temporary_upload_url(content_type=...)`, because `obstore.sign()` doesn't sign headers. `LocalDisk` and `MemoryDisk` do refuse another type. When the type matters, check `(await disk.stat(path)).content_type` after the upload.
+>
+> **S3 credentials:** With `access_key_id` and `secret_access_key` set, only those are used, plus `session_token` for temporary keys. Without them, `obstore` looks for credentials in the environment or the machine's role. Signing a URL can then make a network request, so use `await asyncio.to_thread(disk.temporary_url, path, expires_in)`.
+>
 > **Private `S3Disk` and `mount_storage_routes()`:** `mount_storage_routes()` requires `verify_signed_request()` for private disks (implemented by `LocalDisk` and `MemoryDisk`). Passing a private `S3Disk` (`public=False`) fails fast with `TypeError`; serve private S3 objects through explicit routes calling `disk_file()` / `disk_download()` or generate presigned URLs via `S3Disk.temporary_url()`.
 
 ### Signed Requests & Helpers
 
-`karu.storage` also exports `MemoryDisk`, `Disk`, `Metadata`, `SignedRequest`, `VerifiedStorageSignature`, `STORAGE_URL_DOMAIN`, `DEFAULT_MAX_UPLOAD_BYTES`, `guess_content_type`, `normalize_prefix`, `normalize_storage_path`, and errors `StorageError`, `StorageForbiddenError`, `FileNotFoundOnDiskError`, `InvalidSignatureError`, `PathTraversalError`.
+`karu.storage` also exports `MemoryDisk`, `Disk`, `Metadata`, `SignedRequest`, `SignedRequestVerifier` (the method a private disk needs for `mount_storage_routes()`), `VerifiedStorageSignature`, `STORAGE_URL_DOMAIN`, `DEFAULT_MAX_UPLOAD_BYTES`, `guess_content_type`, `normalize_prefix`, `normalize_storage_path`, and errors `StorageError`, `StorageForbiddenError`, `FileNotFoundOnDiskError`, `PathConflictError`, `InvalidSignatureError`, `PathTraversalError`.
 
 ## HTTP Client (`karu.httpclient`)
 

@@ -122,27 +122,37 @@ def build_storage(app: Any) -> Any:
     from karu.storage.manager import StorageManager
     from karu.storage.memory import MemoryDisk
     from karu.storage.s3 import S3Config, S3Disk
+    from karu.storage.signing import split_storage_url
 
     cfg = app.config.filesystems
     clock_proxy = AppClockProxy(app)
     disks: dict[str, Any] = {}
 
     if "local" not in app._disks:
+        base_url, url_prefix = split_storage_url(cfg.local_url)
         disks["local"] = LocalDisk(
             resolve_app_dir(app, cfg.local_root),
+            name="local",
             public=False,
+            url_prefix=url_prefix,
+            base_url=base_url,
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
     if "public" not in app._disks:
+        base_url, url_prefix = split_storage_url(cfg.public_url)
         disks["public"] = LocalDisk(
             resolve_app_dir(app, cfg.public_root),
+            name="public",
             public=True,
+            url_prefix=url_prefix,
+            base_url=base_url,
             encrypter=app.encrypter,
             clock=clock_proxy,
         )
     if "memory" not in app._disks:
         disks["memory"] = MemoryDisk(
+            name="memory",
             public=False,
             encrypter=app.encrypter,
             clock=clock_proxy,
@@ -155,6 +165,7 @@ def build_storage(app: Any) -> Any:
                 region=cfg.s3_region.strip() or "us-east-1",
                 access_key_id=cfg.s3_access_key.strip(),
                 secret_access_key=cfg.s3_secret_key,
+                session_token=cfg.s3_session_token,
                 allow_http=cfg.s3_allow_http,
                 force_path_style=cfg.s3_force_path_style,
                 connect_timeout=cfg.s3_connect_timeout,

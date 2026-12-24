@@ -8,6 +8,7 @@ from typing import Any, Self
 
 from karu._internal.asyncfn import guard_lambda, require_async_callable
 from karu._internal.routepattern import WEBSOCKET_METHOD, normalize_uri
+from karu.middleware.base import exclude_middleware
 from karu.routing.group import Constraint, GroupScope, Handler, Route, RouteGroup, join_prefix
 from karu.routing.matcher import CompiledRouter, compile_router
 from karu.routing.resource import register_resource, register_singleton
@@ -49,12 +50,12 @@ class Router:
     def _add(self, methods: Sequence[str], uri: str, handler: Handler) -> Route:
         prefix = name_prefix = domain = ""
         stack = self._default_stack
-        mw: list[Any] = []
+        mw: tuple[Any, ...] = ()
         without: list[Any] = []
         limits: Limits | None = None
         timeout: float | None = None
         constraints: dict[str, Callable[[str], bool]] = {}
-        json_only = False
+        json_only: bool | None = None
         precognitive = False
 
         for scope in self._scopes:
@@ -66,7 +67,7 @@ class Router:
                 domain = scope.domain
             if scope.stack is not None:
                 stack = scope.stack
-            mw.extend(scope.middleware)
+            mw = (*exclude_middleware(mw, scope.without), *scope.middleware)
             without.extend(scope.without)
             if scope.limits is not None:
                 limits = scope.limits
@@ -89,7 +90,7 @@ class Router:
             handler=handler,
             route_domain=domain,
             route_stack=stack,
-            route_middleware=tuple(mw),
+            group_middleware=mw,
             route_without=tuple(without),
             route_limits=limits,
             route_timeout=timeout,

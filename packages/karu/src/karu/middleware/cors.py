@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from karu._internal.hostpattern import parse_origin
 from karu.middleware.base import Next
 from karu.web.request import Request
 from karu.web.response import Response, no_content, text
@@ -12,8 +13,9 @@ from karu.web.response import Response, no_content, text
 __all__ = ["HandleCORS"]
 
 
-def _normalize_origin(origin: str) -> str:
-    return origin.strip().rstrip("/").lower()
+def _normalize_origin(origin: str) -> tuple[str, str, int] | str:
+    """Fill in the default port of an http(s) origin; keep ``*``, ``null`` and app schemes."""
+    return parse_origin(origin) or origin.strip().rstrip("/").lower()
 
 
 class HandleCORS:
@@ -45,7 +47,7 @@ class HandleCORS:
         self.max_age: int = max_age
         self.allow_credentials: bool = allow_credentials
         self._compiled_patterns: tuple[re.Pattern[str], ...] = self._try_compile_patterns()
-        self._normalized_origins: frozenset[str] = frozenset(
+        self._normalized_origins: frozenset[tuple[str, str, int] | str] = frozenset(
             _normalize_origin(o) for o in self.allowed_origins
         )
 

@@ -15,6 +15,8 @@ from typing import Any, Protocol, runtime_checkable
 from karu.reverb.connection import ChannelMember
 
 __all__ = [
+    "MEMBER_ADDED",
+    "MEMBER_REMOVED",
     "HistoryBackend",
     "HistoryWindow",
     "PresenceBackend",
@@ -22,6 +24,8 @@ __all__ = [
     "window_from",
 ]
 
+MEMBER_ADDED = "karu_internal:member_added"
+MEMBER_REMOVED = "karu_internal:member_removed"
 _INTERNAL_PREFIXES = ("karu:", "karu_internal:")
 
 

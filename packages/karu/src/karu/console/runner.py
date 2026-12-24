@@ -13,7 +13,7 @@ from rich.console import Console as RichConsole
 
 from karu import __version__
 from karu._internal.scope import enter_unit, get_attr_without_masking
-from karu.console._click import parse, split_params, unknown_command_message
+from karu.console._click import check_params, parse, split_params, unknown_command_message
 from karu.console.builtin import default_commands, standalone_commands
 from karu.console.command import Command, ConsoleContext, InputFn, Isolation, SearchFn
 
@@ -122,6 +122,7 @@ class Console:
         name = getattr(command, "name", "")
         if not name or not isinstance(name, str):
             raise ValueError(f"Command {command!r} must define a non-empty string name.")
+        check_params(command)
         self.commands[name] = command
 
     async def arun(
@@ -148,20 +149,20 @@ class Console:
 
         try:
             parsed = parse(command, raw_args[1:], echo=echo)
+            try:
+                return await self.execute(command, parsed.params, enter_app=enter_app)
+            finally:
+                parsed.close()
         except click.exceptions.Exit as exc:
             return exc.exit_code
-        except click.Abort:  # Ctrl+C, or no input, at the prompt of a click.Option(prompt=True)
-            errors.error("Cancelled: an option asked for input and got none.")
+        except click.Abort:  # Ctrl+C, or no input, at one of Click's own prompts
+            errors.error("Cancelled: the command asked for input and got none.")
             return 1
-        except click.UsageError as exc:
+        except click.ClickException as exc:
             errors.error(exc.format_message())
-            if exc.ctx is not None:
+            if isinstance(exc, click.UsageError) and exc.ctx is not None:
                 echo(exc.ctx.get_usage())
             return exc.exit_code
-        try:
-            return await self.execute(command, parsed.params, enter_app=enter_app)
-        finally:
-            parsed.close()
 
     async def execute(
         self, command: Command, params: Mapping[str, Any], *, enter_app: bool = True

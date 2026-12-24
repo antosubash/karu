@@ -12,13 +12,14 @@ This document defines the architecture, approved hybrid Python stack, complete s
 
 Karu is a learning experiment. It carries over the reference framework's design, not its full feature list. A feature belongs in Karu when it teaches something about the design and runs without outside help.
 
-**The rule:** everything in Karu works on one machine with Python and SQLite, or PostgreSQL. No feature needs an account with, or a server from, someone else. Python packages are welcome when they pass the [checks in the principles](principles.md#own-code-or-a-package).
+**The rule:** everything in Karu works on one machine with Python and SQLite, or PostgreSQL. No feature needs an account with, or a server from, someone else. `karu.ai` is the one exception, approved on 2026-12-24: it needs a model, from a provider or running on your own machine. Python packages are welcome when they pass the [checks in the principles](principles.md#own-code-or-a-package).
 
 | Status | What |
 | --- | --- |
 | **In scope** | The app core, HTTP, database and models, validation, auth, sessions, cache, storage on local disk, views and Inertia, events, queues, scheduling, workflows, broadcasting through Karu's own WebSocket server, feature flags, notifications (mail, database, broadcast), search on the app's own database, mail |
+| **In scope, optional extra** | AI agents on Pydantic AI: model configuration, saved conversations, streaming chat, a test fake. Approving tool calls through workflows and semantic search may follow |
 | **Optional adapters, kept as they are** | Redis, S3-compatible storage, SMTP, social login, OpenTelemetry export. All are off by default, and no new work is planned on them |
-| **Out of scope** | SMS, Slack, Amazon SQS, Amazon SES, Resend, Meilisearch, Typesense, Turbopuffer, MySQL, an AI SDK, compatibility with the Echo client |
+| **Out of scope** | SMS, Slack, Amazon SQS, Amazon SES, Resend, Meilisearch, Typesense, Turbopuffer, MySQL, compatibility with the Echo client |
 | **Not planned, could fit later** | Localization, pausing and restarting queue workers, debounced search updates, markdown mail, request-only channel authorization (`private_request`, `presence_request`), `attach_to` / `detach_from`. Add one when an app needs it |
 
 The integrations in the "out of scope" row that existed were removed in [step 1](#step-1-remove-the-outside-service-integrations-done). An app can still add its own through the mail `Transport`, queue `Driver`, `SearchEngine`, and `NotificationChannel` protocols.

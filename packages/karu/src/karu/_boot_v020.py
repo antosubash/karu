@@ -1,4 +1,4 @@
-"""v0.2.0 boot validation and lazy runtime builders (features, search, workflow)."""
+"""v0.2.0 boot validation and lazy runtime builders (features, search, workflow, AI)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ from typing import Any
 _BUILTIN_FEATURE_STORES = frozenset({"memory", "database"})
 _BUILTIN_WORKFLOW_STORES = frozenset({"memory", "database"})
 _BUILTIN_SEARCH_DRIVERS = frozenset({"null", "memory", "database", "pgvector"})
+_BUILTIN_AI_STORES = frozenset({"memory", "database"})
 
 __all__ = [
+    "build_ai_manager",
     "build_feature_manager",
     "build_search_engine",
     "build_workflow_store",
@@ -58,8 +60,23 @@ def _validate_search_config(opts: Any, cfg: Any, errors: list[Exception]) -> Non
         return
 
 
+def _validate_ai_config(opts: Any, cfg: Any, errors: list[Exception]) -> None:
+    if opts.ai_conversation_store is None:
+        store = str(cfg.ai.conversation_store).strip().lower()
+        if store not in _BUILTIN_AI_STORES:
+            errors.append(ValueError(f"Unsupported AI_CONVERSATION_STORE: {store!r}."))
+    model = str(cfg.ai.model).strip()
+    if opts.ai_model is None and model:
+        if ":" not in model and model != "test":
+            errors.append(ValueError(f"AI_MODEL must look like `provider:model`, got {model!r}."))
+        import importlib.util
+
+        if importlib.util.find_spec("pydantic_ai") is None:
+            errors.append(ValueError("AI_MODEL is set, but `karu[ai]` is not installed."))
+
+
 def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Exception]) -> None:
-    """Validate FEATURE_STORE, WORKFLOW_STORE, and SEARCH_DRIVER."""
+    """Validate FEATURE_STORE, WORKFLOW_STORE, SEARCH_DRIVER, and the AI settings."""
     if opts.feature_store is None:
         feature_store = str(cfg.features.store).strip().lower()
         if feature_store not in _BUILTIN_FEATURE_STORES:
@@ -69,6 +86,7 @@ def validate_v020_config(opts: Any, cfg: Any, registrar: Any, errors: list[Excep
         if wf_store not in _BUILTIN_WORKFLOW_STORES:
             errors.append(ValueError(f"Unsupported WORKFLOW_STORE: {wf_store!r}."))
     _validate_search_config(opts, cfg, errors)
+    _validate_ai_config(opts, cfg, errors)
 
 
 def build_feature_manager(app: Any) -> Any:
@@ -122,3 +140,10 @@ def build_search_engine(app: Any) -> Any:
     if driver == "pgvector":
         return PgVectorSearchEngine(app)
     return NullSearchEngine()
+
+
+def build_ai_manager(app: Any) -> Any:
+    """Create the per-App AIManager from Options and AIConfig (needs ``karu[ai]`` only in use)."""
+    from karu.ai.manager import AIManager
+
+    return AIManager(app)

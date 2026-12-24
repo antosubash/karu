@@ -44,60 +44,44 @@ def invoke_authorizer(
     ws: Any,
     params: dict[str, str],
 ) -> ChannelAuthResult | Awaitable[ChannelAuthResult]:
+    """Call ``fn`` with the requester and the pattern's parameters, however it declares them.
+
+    The requester is the first positional argument. A parameter goes to the argument of the
+    same name; the others fill the remaining arguments in pattern order. ``fn(ws)`` and
+    ``fn()`` may ignore the parameters; any other mismatch raises ``TypeError``.
+    """
     try:
-        sig = inspect.signature(fn)
+        declared = list(inspect.signature(fn).parameters.values())
     except (TypeError, ValueError):
         return fn(ws, **params)
-    sig_params = list(sig.parameters.values())
-    if not sig_params:
-        return fn()
-    pos_params = [
-        p
-        for p in sig_params
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    has_var_pos = any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in sig_params)
-    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig_params)
-    kw_only_names = {p.name for p in sig_params if p.kind is inspect.Parameter.KEYWORD_ONLY}
-    if not pos_params and not has_var_pos:
-        kw_args = params if has_var_kw else {k: v for k, v in params.items() if k in kw_only_names}
-        return fn(**kw_args)
-    kw_args = {k: v for k, v in params.items() if k in kw_only_names}
-    if has_var_kw:
-        first_pos = (
-            pos_params[0].name
-            if pos_params and pos_params[0].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
-            else None
-        )
-        if first_pos is not None and first_pos in params:
-            return fn(**params)
+    kinds = {p.kind for p in declared}
+    positional = [p for p in declared if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+    keyword_only = {p.name for p in declared if p.kind is p.KEYWORD_ONLY}
+    takes_any_keyword = inspect.Parameter.VAR_KEYWORD in kinds
+    by_keyword = {k: v for k, v in params.items() if takes_any_keyword or k in keyword_only}
+    if not positional and inspect.Parameter.VAR_POSITIONAL not in kinds:
+        return fn(**by_keyword)
+    if takes_any_keyword:
+        first = positional[0] if positional else None
+        if first and first.kind is first.POSITIONAL_OR_KEYWORD and first.name in params:
+            return fn(**params)  # the first argument asks for a parameter, not the requester
         return fn(ws, **params)
-    if has_var_pos:
-        named_pos_after = {
-            p.name
-            for p in pos_params[1:]
-            if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD and p.name in params
-        }
-        used = set(kw_only_names) | named_pos_after
-        remaining = iter(v for k, v in params.items() if k not in used)
-        pos_values: list[str] = []
-        for p in pos_params[1:]:
-            if p.name in named_pos_after:
-                pos_values.append(params[p.name])
-            elif (nxt := next(remaining, None)) is not None:
-                pos_values.append(nxt)
-        pos_values.extend(remaining)
-        return fn(ws, *pos_values, **kw_args)
-    if len(pos_params) == 1 and not kw_only_names:
+    if len(declared) == 1 and positional:
         return fn(ws)
-    named_pos = {
-        p.name for p in pos_params[1:] if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
-    }
-    accepted_kw = named_pos | kw_only_names
-    if params and set(params).issubset(accepted_kw):
-        return fn(ws, **params)
-    pos_values = [v for k, v in params.items() if k not in kw_only_names]
-    return fn(ws, *pos_values, **kw_args)
+
+    named = {p.name for p in positional[1:] if p.kind is p.POSITIONAL_OR_KEYWORD}
+    unnamed = [v for k, v in params.items() if k not in named | keyword_only]
+    args: list[Any] = []
+    for p in positional[1:]:
+        if p.name in named and p.name in params:
+            args.append(params[p.name])
+        elif unnamed:
+            args.append(unnamed.pop(0))
+        elif p.default is not p.empty:
+            args.append(p.default)
+        else:
+            raise TypeError(f"Channel authorizer argument {p.name!r} matches no pattern parameter.")
+    return fn(ws, *args, *unnamed, **by_keyword)
 
 
 _CHANNEL_NAME_RE = re.compile(r"[A-Za-z0-9_\-=@,.;]{1,200}")

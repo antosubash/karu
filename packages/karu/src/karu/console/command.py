@@ -59,7 +59,7 @@ class Command(Protocol):
         )
 
     Every command also accepts ``--force`` (read it from ``c.force``), ``--isolated`` and
-    ``--help``. Anything else is a usage error (exit 2).
+    ``-h``/``--help``, so don't declare those. Anything else is a usage error (exit 2).
     """
 
     name: str

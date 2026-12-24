@@ -29,16 +29,17 @@ async def deliver_locally(hub: ChannelHub, message: BroadcastMessage) -> int:
 class LocalDriver:
     """Delivers straight into this process's hub: only sockets on this node receive it.
 
-    With ``history`` > 0 each channel keeps its last ``history`` frames in memory, frames
-    carry ``seq`` and sockets can resume with ``since_seq`` (per process).
+    With ``history`` > 0 each channel keeps its last ``history`` frames in memory until
+    ``history_ttl`` seconds after its last publish, frames carry ``seq`` and sockets can
+    resume with ``since_seq`` (per process).
     """
 
     name = "local"
     in_process = True
 
-    def __init__(self, hub: ChannelHub, *, history: int = 0) -> None:
+    def __init__(self, hub: ChannelHub, *, history: int = 0, history_ttl: float = 86400.0) -> None:
         self.hub = hub
-        self.history = LocalHistory(history) if int(history) > 0 else None
+        self.history = LocalHistory(history, ttl=history_ttl) if int(history) > 0 else None
         if self.history is not None:
             hub.history = self.history
 

@@ -110,3 +110,14 @@ async def test_a_file_that_grows_while_it_is_sent_stops_at_its_first_size(tmp_pa
     await send_file(scope, receive, send, file(path))
     assert b"".join(m["body"] for m in messages[1:]) == b"x" * 100_000
     assert [m["more_body"] for m in messages[1:]][-1] is False
+
+
+async def test_a_quoted_cookie_header_survives_next_to_other_cookies() -> None:
+    async def show(req: Request) -> Response:
+        return json_response(dict(req.cookies))
+
+    async with TestClient(Options(routes=Routes(api=lambda r: r.get("/c", show)))) as client:
+        response = await client.get(
+            "/api/c", headers={"Cookie": 'k="a\\073b"; z=1'}, cookies={"q": "1"}
+        )
+    assert response.json() == {"k": "a;b", "z": "1", "q": "1"}

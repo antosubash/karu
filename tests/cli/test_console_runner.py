@@ -12,7 +12,7 @@ import pytest
 from rich.console import Console as RichConsole
 from rich.text import Text
 
-from karu import Options, Routes
+from karu import App, Options, Routes, StartupError
 from karu.config import read_testing_env
 from karu.console import Console, ConsoleContext, help_text, parse_params
 from karu.console._click import parse, split_params
@@ -405,3 +405,30 @@ async def test_a_prompt_without_input_ends_the_command(monkeypatch: pytest.Monke
     runner, buf = _runner(_Asks())
     assert await runner.arun(["demo:ask"], enter_app=False) == 1
     assert "Cancelled" in buf.getvalue()
+
+
+@pytest.mark.parametrize("names", [["--force"], ["--isolated"], ["-h", "--host"], ["--f", "force"]])
+def test_a_command_cannot_redeclare_the_common_options(names: list[str]) -> None:
+    class _Clashes(_Declared):
+        params = (click.Option(names),)
+
+    with pytest.raises(ValueError, match="every command already has"):
+        _runner(_Clashes())
+    with pytest.raises(StartupError, match="every command already has"):
+        App(Options(env=read_testing_env(), commands=(_Clashes(),)))
+
+
+async def test_click_errors_raised_while_the_command_runs_are_printed() -> None:
+    class _Raises:
+        name = "demo:raise"
+        description = "Raise a Click error."
+        params = (click.Argument(["out"], type=click.File("w")),)
+
+        async def handle(self, c: ConsoleContext) -> int:
+            c.params["out"].write("x")  # Click opens the file here
+            return 0
+
+    runner, buf = _runner(_Raises())
+    assert await runner.arun(["demo:raise", "/missing/x"], enter_app=False) == 1
+    assert "ERROR" in buf.getvalue()
+    assert "/missing/x" in buf.getvalue()

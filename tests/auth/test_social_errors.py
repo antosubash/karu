@@ -436,3 +436,12 @@ def test_checked_claims_are_a_plain_dict() -> None:
         now=time.time(),
     )
     assert type(claims) is dict
+
+
+@pytest.mark.parametrize("emails", [_refuse_connection, httpx2.Response(200, text="<html>")])
+async def test_github_login_with_a_public_email_survives_a_failed_email_page(emails: Reply) -> None:
+    result = await _login(
+        GitHubProvider, profile={"id": 1, "email": "public@b.test"}, emails=emails
+    )
+    assert result.json()["email"] == "public@b.test"
+    assert result.json()["email_verified"] is None

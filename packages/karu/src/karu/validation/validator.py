@@ -260,10 +260,7 @@ async def validate_request[T](
 
     if bag == "default":
         bag = request.headers.get("x-inertia-error-bag", "").strip() or bag
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    is_json = not query_only and (
-        content_type == "application/json" or content_type.endswith("+json")
-    )
+    is_json = not query_only and request.is_json
 
     payload: Any
     repeatable: Collection[str] = ()

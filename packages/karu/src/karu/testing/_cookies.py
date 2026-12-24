@@ -13,7 +13,6 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx2
-from starlette.requests import cookie_parser
 
 from karu._internal.clock import ensure_utc
 from karu.testing._secure_context import is_loopback_host
@@ -276,7 +275,7 @@ def build_request_with_cookies(
     req_kwargs["headers"] = stripped_headers
     request = client.build_request(method, url, **req_kwargs)
     jar_pairs = _split_cookie_pairs(request.headers.get_list("cookie"))
-    overrides = cookie_parser("; ".join(caller_cookie_headers))
+    overrides = dict(_split_cookie_pairs(caller_cookie_headers))
     for key, val in req_cookies.items():
         overrides[str(key)] = str(val)
     merged: list[tuple[str, str]] = [(k, v) for k, v in jar_pairs if k not in overrides]

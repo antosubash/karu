@@ -89,6 +89,10 @@ class RedisDriver:
     def _attempts_k(self) -> str:
         return f"{self._prefix}attempts"
 
+    def _new_settled_k(self) -> str:
+        """Return a key for one ``ack()`` or ``fail()``, which only a resend of it finds set."""
+        return f"{self._prefix}settled:{uuid.uuid4().hex}"
+
     def _failed_k(self) -> str:
         return f"{self._prefix}failed"
 
@@ -166,11 +170,12 @@ class RedisDriver:
         queue, job_id, token = split_receipt(receipt_id, 3, label="Redis receipt_id")
         removed = await self._client.eval(
             ACK_SCRIPT,
-            4,
+            5,
             self._reserved_k(queue),
             self._owners_k(queue),
             self._attempts_k(),
             self._payload_k(job_id),
+            self._new_settled_k(),
             job_id,
             token,
         )
@@ -240,11 +245,12 @@ class RedisDriver:
         record = failed_record(envelope, exc, connection=connection, failed_at=now_ts(self._clock))
         moved = await self._client.eval(
             FAIL_SCRIPT,
-            5,
+            6,
             self._reserved_k(queue),
             self._owners_k(queue),
             self._attempts_k(),
             self._payload_k(job_id),
+            self._new_settled_k(),
             self._failed_k(),
             job_id,
             token,

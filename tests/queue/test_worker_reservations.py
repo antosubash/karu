@@ -20,6 +20,7 @@ from karu.config.models import DatabaseConfig
 from karu.db import open_db
 from karu.queue import (
     DatabaseDriver,
+    JobEnvelope,
     JobTimeoutError,
     MemoryDriver,
     QueueError,
@@ -202,6 +203,39 @@ async def test_an_unreadable_record_becomes_a_failed_job(driver: Any) -> None:
     [failed] = await driver.failed_jobs()
     assert UNREADABLE_JOB in failed["payload"]
     assert "{broken" in failed["payload"]
+
+
+async def test_redis_settles_a_job_even_if_the_client_sends_the_script_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with redis_driver(require_redis()) as driver:
+        for number in range(2):
+            await driver.push(JobEnvelope(id=str(number), job_name="work", payload={}))
+        first, second = await driver.pop(["default"]), await driver.pop(["default"])
+        assert first is not None
+        assert second is not None
+        run_script = driver.client.eval
+
+        async def resend(*args: Any) -> Any:  # as after a reply that was lost
+            await run_script(*args)
+            return await run_script(*args)
+
+        monkeypatch.setattr(driver.client, "eval", resend)
+        assert await driver.ack(first[0])
+        assert not await driver.ack(first[0])
+        assert await driver.fail(*second, RuntimeError("boom"))
+        assert await driver.failed_count() == 1
+
+
+async def test_redis_clears_a_long_queue_but_not_the_running_job() -> None:
+    async with redis_driver(require_redis()) as driver:
+        for number in range(1101):
+            await driver.push(JobEnvelope(id=str(number), job_name="work", payload={}))
+        running = await driver.pop(["default"])
+        assert running is not None
+        assert await driver.clear() == 1100
+        assert await driver.size() == 0
+        assert await driver.ack(running[0])
 
 
 async def test_redis_moves_more_due_jobs_than_lua_can_unpack() -> None:

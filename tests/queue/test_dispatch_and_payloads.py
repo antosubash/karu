@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, NamedTuple, TypedDict
 
 import pytest
 from pydantic import (
@@ -18,6 +18,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    Json,
     PlainSerializer,
     RootModel,
     SecretStr,
@@ -418,6 +419,57 @@ async def test_a_sync_batch_records_an_error_outside_the_jobs_body() -> None:
     stored = await mgr.batches.find(batch.id)
     assert stored is not None
     assert (stored.pending_jobs, stored.failed_jobs) == (0, 2)
+
+
+def test_models_with_hidden_columns_are_refused_where_a_copy_would_replace_them() -> None:
+    class Admitted(BaseModel):
+        patient: Any
+
+    patient = Patient(id=1, name="a", note="hidden")
+    for state in (Admitted(patient=[patient]), patient):
+        for excluded in (True, False):
+            with pytest.raises(TypeError, match="Patient has hidden columns"):
+                to_payload(state, excluded=excluded)
+    assert to_payload(patient, computed=True) == {"id": 1, "name": "a"}
+
+
+class Encoded(BaseModel):
+    model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+    maybe: Base64Bytes | None
+    parsed: Json[list[int]]
+    raw: bytes
+
+
+@pytest.mark.parametrize("excluded", [True, False])
+def test_encoded_model_fields_are_decoded_once(excluded: bool) -> None:
+    encoded = Encoded.model_validate({"maybe": b"WVdKalpBPT0=", "parsed": "[1]", "raw": b"abcd"})
+    assert from_payload(Encoded, to_payload(encoded, excluded=excluded)) == encoded
+
+
+class Webhook(TypedDict):
+    id: int
+
+
+@job
+def takes_loose_types(hook: Webhook, hooks: list[Webhook], names: Iterable[str]) -> None:
+    ran.append((hook, hooks, names))
+
+
+async def test_loose_types_keep_what_they_do_not_declare() -> None:
+    mgr = manager(MemoryDriver())
+    mgr.register_job(takes_loose_types)
+    hook: Any = {"id": 1, "extra": 2}
+    await mgr.dispatch(takes_loose_types(hook, [hook], "abc"))
+    await Worker(mgr, once=True).run()
+    assert ran == [(hook, [hook], "abc")]
+
+
+def test_a_named_tuple_is_refused_as_an_event() -> None:
+    class Placed(NamedTuple):
+        order: int = 0
+
+    with pytest.raises(TypeError, match="make it a dataclass"):
+        to_payload(Placed(7))
 
 
 async def test_a_function_jobs_handle_can_be_awaited() -> None:

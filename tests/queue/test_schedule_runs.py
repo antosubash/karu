@@ -135,6 +135,26 @@ async def test_a_task_does_not_overlap_itself_after_its_lock_expired() -> None:
     assert [o.status for o in report.outcomes] == ["skipped"]
 
 
+async def test_a_cancelled_run_keeps_the_lock_while_a_sync_task_runs_on() -> None:
+    started, release = threading.Event(), threading.Event()
+
+    def slow() -> None:
+        ran.append("slow")
+        started.set()
+        release.wait(5)
+
+    app = _app(lambda s: s.call(slow).every_minute().without_overlapping())
+    async with app:
+        first = asyncio.create_task(app.schedule.run_due(app, now=NOW))
+        await asyncio.to_thread(started.wait, 5)
+        first.cancel()
+        await asyncio.wait([first])
+        report = await app.schedule.run_due_report(app, now=NOW + timedelta(minutes=1))
+        release.set()
+    assert ran == ["slow"]
+    assert [o.status for o in report.outcomes] == ["skipped"]
+
+
 async def test_a_sync_task_does_not_block_the_event_loop() -> None:
     finish = threading.Event()
 

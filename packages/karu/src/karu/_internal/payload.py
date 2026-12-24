@@ -6,13 +6,15 @@ import contextlib
 import dataclasses
 import inspect
 import sys
+from collections import deque
 from collections.abc import Iterator, Mapping
 from enum import Enum
 from functools import lru_cache
-from typing import Any, get_type_hints
+from typing import Any, Optional, get_args, get_type_hints, is_typeddict
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     EncodedBytes,
     EncodedStr,
     PlainSerializer,
@@ -45,14 +47,20 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     if callable(getattr(obj, "to_payload", None)):
         raw = obj.to_payload()
     elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        raw = {f.name: getattr(obj, f.name) for f in dataclasses.fields(obj) if f.init or computed}
+        if not computed:
+            _refuse_hidden_columns(obj)
+        hidden = getattr(obj, "_karu_hidden_fields", ())
+        fields = (f for f in dataclasses.fields(obj) if computed or f.init)
+        raw = {f.name: getattr(obj, f.name) for f in fields if f.name not in hidden}
     elif isinstance(obj, BaseModel) and computed:
         raw = obj.model_dump(mode="json")
     elif isinstance(obj, BaseModel | Mapping):
         raw = obj
     elif hasattr(obj, "__dict__"):
         raw = {k: v for k, v in vars(obj).items() if not k.startswith("_") and not callable(v)}
-    elif not any(vars(cls).get("__slots__") for cls in type(obj).__mro__):
+    elif not isinstance(obj, tuple) and not any(
+        vars(cls).get("__slots__") for cls in type(obj).__mro__
+    ):
         raw = {}  # it has no state
     else:
         raise TypeError(
@@ -64,23 +72,26 @@ def to_payload(obj: Any, *, computed: bool = False, excluded: bool = False) -> d
     return decoded
 
 
-def _plain(value: Any, excluded: bool) -> Any:
-    """Prepare ``value`` for ``encode_json``, and refuse secrets that JSON would mask."""
+def _plain(value: Any, excluded: bool, in_model: bool = False) -> Any:
+    """Prepare ``value`` for ``encode_json``, and refuse what the worker couldn't rebuild.
+
+    ``in_model`` is True inside a Pydantic model, which validation rebuilds as a whole.
+    """
     if isinstance(value, Secret | SecretStr | SecretBytes):
         raise TypeError("JSON would mask a secret: pass an id, and read the secret in the worker.")
     if isinstance(value, RootModel):
-        return _plain(value.root, excluded)
-    if isinstance(value, BaseModel) and excluded:
-        return {name: _job_field(value, name, item) for name, item in value}
+        return _plain(value.root, excluded, True)
     if isinstance(value, BaseModel):
-        _plain(value.model_dump(round_trip=True), excluded)  # only to find secrets
-        return value.model_dump(mode="json", by_alias=False, round_trip=True)
+        return _model_state(value, excluded)
     if isinstance(value, Mapping):
         return {
-            k.value if isinstance(k, Enum) else k: _plain(v, excluded) for k, v in value.items()
+            k.value if isinstance(k, Enum) else k: _plain(v, excluded, in_model)
+            for k, v in value.items()
         }
-    if isinstance(value, list | tuple | set | frozenset):
-        return [_plain(item, excluded) for item in value]
+    if isinstance(value, list | tuple | set | frozenset | deque):
+        return [_plain(item, excluded, in_model) for item in value]
+    if in_model:
+        _refuse_hidden_columns(value)
     if (
         dataclasses.is_dataclass(value)
         and not isinstance(value, type)
@@ -88,22 +99,66 @@ def _plain(value: Any, excluded: bool) -> Any:
         and not hasattr(value, "__karu_json__")
     ):
         fields = dataclasses.fields(value)
-        return {f.name: _plain(getattr(value, f.name), excluded) for f in fields}
+        return {f.name: _plain(getattr(value, f.name), excluded, in_model) for f in fields}
     return value
 
 
-def _job_field(model: BaseModel, name: str, value: Any) -> Any:
-    """Return the value of a field as the job's body reads it, even if the model's dumps differ.
+def _refuse_hidden_columns(value: Any) -> None:
+    if getattr(value, "_karu_hidden_fields", ()):
+        raise TypeError(
+            f"{type(value).__qualname__} has hidden columns, which a queue doesn't store, and "
+            "saving a copy without them would erase them: pass its id."
+        )
 
-    A type with a serializer of its own, such as ``Base64Bytes``, reads what that one writes.
+
+def _model_state(model: BaseModel, excluded: bool) -> dict[str, Any]:
+    """Return the fields of a Pydantic model in the form that its validation reads.
+
+    That is what Pydantic dumps, except in a job: there ``@field_serializer`` is taken to be for
+    display, and excluded fields are kept.
     """
-    field = type(model).model_fields.get(name)
-    plain = _plain(value, True)
-    own = field is not None and any(isinstance(m, _SERIALIZERS) for m in field.metadata)
-    if not own and _is_json(plain):
-        return plain
-    dumped = model.model_dump(mode="json", by_alias=False, round_trip=True, include={name})
-    return dumped.get(name, plain)
+    custom = model.__pydantic_decorators__
+    if custom.model_serializers and not excluded:
+        dumped: dict[str, Any] = model.model_dump(mode="json", by_alias=False, round_trip=True)
+        return dumped
+    decorated = {n for d in custom.field_serializers.values() for n in d.info.fields}
+    state: dict[str, Any] = {}
+    for name, value in model:
+        field = type(model).model_fields.get(name)
+        if field is not None and field.exclude and not excluded:
+            continue
+        typed = field is not None and any(isinstance(m, _SERIALIZERS) for m in field.metadata)
+        if typed or (name in decorated and not excluded):
+            state[name] = _dump_field(model, name, value)
+            continue
+        plain = _plain(value, excluded, True)
+        display = name in decorated or bool(custom.model_serializers)
+        if excluded and (display or _holds_model(value)) and _is_json(plain):
+            state[name] = plain
+        else:
+            state[name] = _dump_field(model, name, plain)
+    return state
+
+
+def _dump_field(model: BaseModel, name: str, default: Any) -> Any:
+    """Return what Pydantic dumps for one field, or ``default`` if it can't or doesn't dump it."""
+    try:
+        dumped = model.model_dump(
+            mode="json", by_alias=False, round_trip=True, include={name}, warnings=False
+        )
+    except PydanticSerializationError:
+        return default
+    return dumped.get(name, default)
+
+
+def _holds_model(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return any(map(_holds_model, value.values()))
+    if isinstance(value, list | tuple | set | frozenset | deque):
+        return any(map(_holds_model, value))
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return any(_holds_model(item) for item in getattr(value, "__dict__", {}).values())
+    return isinstance(value, BaseModel)
 
 
 def _is_json(value: Any) -> bool:
@@ -173,8 +228,10 @@ def _convert(value: Any, hint: Any) -> Any:
         if adapter is None:
             return value
         converted = adapter.validate_python(value, by_alias=False, by_name=True)
-        # Pydantic validates an Iterable only while it is read, and only once.
-        return list(converted) if isinstance(converted, Iterator) else converted
+        if isinstance(converted, Iterator):
+            # Pydantic validates an Iterable only while it is read, and only once.
+            return list(converted) if isinstance(value, list) else value
+        return converted
     except (ValidationError, PydanticUserError, TypeError):
         return value
 
@@ -183,7 +240,12 @@ def _convert(value: Any, hint: Any) -> Any:
 def _adapter(hint: Any) -> TypeAdapter[Any] | None:
     """Return the adapter of ``hint``, or None for a type that can't be rebuilt from JSON."""
     try:
-        adapter = TypeAdapter(hint)
+        if any(map(is_typeddict, (hint, *get_args(hint)))):
+            # Keep the keys that a TypedDict doesn't declare. Pydantic takes no config for the
+            # TypedDict itself, but does for a union with it.
+            adapter = TypeAdapter(Optional[hint], config=ConfigDict(extra="allow"))  # noqa: UP045
+        else:
+            adapter = TypeAdapter(hint)
     except PydanticUserError:
         return None
     return None if _holds_database_model(adapter.core_schema) else adapter

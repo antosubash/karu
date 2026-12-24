@@ -72,16 +72,20 @@ while true do
 end
 """
 
-# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key]
+# The client sends a script again when the reply is lost. ACK and FAIL set a key of their own call
+# for a minute, so that the second run doesn't look like a lapsed reservation.
+
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key]
 # ARGV: [job_id, owner_token]
 ACK_SCRIPT = """
 if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
-  return 0
+  return redis.call('EXISTS', KEYS[5])
 end
 redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
+redis.call('SET', KEYS[5], '1', 'EX', 60)
 return 1
 """
 
@@ -139,16 +143,17 @@ end
 return 1
 """
 
-# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, failed_hash]
+# KEYS: [reserved_zset, owners_hash, attempts_hash, payload_key, settled_key, failed_hash]
 # ARGV: [job_id, owner_token, fail_uuid, failed_json]
 FAIL_SCRIPT = """
 if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then
-  return 0
+  return redis.call('EXISTS', KEYS[5])
 end
 redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 redis.call('DEL', KEYS[4])
-redis.call('HSET', KEYS[5], ARGV[3], ARGV[4])
+redis.call('SET', KEYS[5], '1', 'EX', 60)
+redis.call('HSET', KEYS[6], ARGV[3], ARGV[4])
 return 1
 """
